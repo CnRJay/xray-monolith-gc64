@@ -60,9 +60,15 @@ float UnpackMtl(float mtlHemi)
     return float(packedMtl) * (1.0f / 31.0f) * 1.333333333f;
 }
 
-float3 SampleSkyFallback(float3 worldReflDir, float roughness)
+float3 SampleSkyFallback(float3 worldReflDir, float roughness, float hemiVis)
 {
     if (vSsrFog.w > 0.5f)
+        return float3(0.0f, 0.0f, 0.0f);
+
+    // Only rays angling upward into open sky should reflect the skybox; horizontal rays near walls/ground stay grounded
+    float upMask = smoothstep(-0.02f, 0.42f, worldReflDir.y);
+    float skyVis = smoothstep(0.06f, 0.55f, hemiVis) * upMask;
+    if (skyVis <= 0.002f)
         return float3(0.0f, 0.0f, 0.0f);
 
     float mip = clamp(roughness * 5.0f, 0.0f, 5.0f);
@@ -71,9 +77,9 @@ float3 SampleSkyFallback(float3 worldReflDir, float roughness)
     float3 env = lerp(e0, e1, saturate(vSsrConfig.w));
 
     float rawTm = g_Tonemap.Load(int3(0, 0, 0)).x;
-    float tmScale = (isnan(rawTm) || isinf(rawTm)) ? 1.0f : clamp(rawTm, 0.25f, 1.8f);
+    float tmScale = (isnan(rawTm) || isinf(rawTm)) ? 1.0f : clamp(rawTm, 0.25f, 1.15f);
 
-    float3 sky = env * vSsrEnv.rgb * (vSsrParams.y * tmScale);
+    float3 sky = env * vSsrEnv.rgb * (vSsrParams.y * tmScale * skyVis);
     return saturate(sky);
 }
 
@@ -158,15 +164,17 @@ void main(uint3 id : SV_DispatchThreadID)
     if (dot(reflDir, viewN) < 0.02f)
         reflDir = reflect(viewDir, viewN);
 
+    float hemiVis = UnpackGBufHemi(gpos.w);
     float3 worldRefl = normalize(mul(float4(reflDir, 0.0f), mInvView).xyz);
-    float3 fallbackSky = SampleSkyFallback(worldRefl, roughness);
+    float3 fallbackSky = SampleSkyFallback(worldRefl, roughness, hemiVis);
+    float skyFallbackWeight = smoothstep(0.06f, 0.55f, hemiVis) * smoothstep(-0.02f, 0.42f, worldRefl.y);
 
     // Rays pointing strongly toward the camera cannot reliably hit on-screen surfaces
     float cameraFade = smoothstep(-0.65f, -0.15f, reflDir.z);
     if (cameraFade <= 0.01f)
     {
         g_SsrRaw[id.xy] = float4(fallbackSky, 0.0f);
-        g_SsrMeta[id.xy] = float4(reflectWeight, roughness, 0.0f, 0.0f);
+        g_SsrMeta[id.xy] = float4(reflectWeight * skyFallbackWeight, roughness, 0.0f, 0.0f);
         return;
     }
 
@@ -287,6 +295,7 @@ void main(uint3 id : SV_DispatchThreadID)
     if (any(isnan(outColor)) || any(isinf(outColor)))
         outColor = fallbackSky;
 
+    float finalReflectWeight = reflectWeight * lerp(skyFallbackWeight, 1.0f, hitConfidence);
     g_SsrRaw[id.xy] = float4(clamp(outColor, 0.0f, 16.0f), hitZ);
-    g_SsrMeta[id.xy] = float4(reflectWeight, roughness, hitConfidence, saturate(hitDist * 0.02f));
+    g_SsrMeta[id.xy] = float4(finalReflectWeight, roughness, hitConfidence, saturate(hitDist * 0.02f));
 }

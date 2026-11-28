@@ -1418,7 +1418,7 @@ void CNativeGraphics::DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11Shader
 	m_cbData.vGtaoExtra.w = float(m_frameCounter & 63u);
 	m_cbData.vSsrParams.set(worldInt, skyInt, wpnInt, maxWpn);
 	m_cbData.vSsrConfig.set(kSteps[q], maxRough, temporal, envWeight);
-	m_cbData.vSsrEnv.set(hemiCol.x * 2.0f, hemiCol.y * 2.0f, hemiCol.z * 2.0f, rainDens);
+	m_cbData.vSsrEnv.set(hemiCol.x * 1.05f, hemiCol.y * 1.05f, hemiCol.z * 1.05f, rainDens);
 	m_cbData.vSsrFog.set(fogNear, 1.0f / _max(fogFar - fogNear, 1.0f), 140.0f, underground ? 1.0f : 0.0f);
 	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, 0.0f, 1.0f);
 	UploadFrameCB();
