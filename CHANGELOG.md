@@ -23,12 +23,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Native Compute Stochastic Hi-Z GGX SSR (`r4_native_ssr`)**:
   - Implemented tile-early-out Stochastic Hi-Z Screen-Space Reflections (`native_ssr_trace.cs`) with Heitz 2018 GGX VNDF importance sampling, STBN blue noise, hierarchical Hi-Z marching with 4-step binary refinement, HUD weapon foreground rejection, and roughness-mipmapped live weather skybox cubemap fallback.
   - Added roughness-adaptive 3x3 spatial reuse + reflection-parallax temporal reprojection with variance clipping (`native_ssr_resolve.cs`) and hardware alpha-blended scene composite (`native_ssr_apply.ps`), isolated per viewport (`TargetMain` and `TargetSVP`).
+- **Native PBR Wetness, Dynamic Puddles & Cached Rain Occlusion (`r4_native_wetness`)**:
+  - Implemented a dedicated cached `512x512` top-down orthographic rain occlusion depth map (`120m x 120m` texel-snapped around the camera, re-rendered only when moving > 3m) so interiors, sheds, roofs, bridges, and overhangs stay dry with realistic drip lines.
+  - Added native DX11 compute PBR wetness (`native_wetness.cs` + 1-draw MRT write-masked `native_wetness_apply.ps`) running directly after G-Buffer fill across all world geometry (asphalt roads, concrete, rooftops, mud, dirt, vehicles, and terrain): porosity darkening, staged dynamic puddle formation and drying with damp shoreline rims, mirror-flat water leveling, multi-layer procedural concentric raindrop ring ripples (gated by active rain and sky exposure), and downward-running vertical wall rain streaks feeding directly into direct lighting and GGX SSR.
+  - Tuned weather wetness accumulation (`Environment_misc.cpp`) so heavy downpours form puddles naturally faster while light drizzle ramps gradually and drying remains slow and smooth.
+- **Native Volumetric Storm Rain & Squalls (`r4_native_rain`)**:
+  - Implemented 4-layer depth- and roof-occluded parallax volumetric storm rain curtains + wind-driven ground splash spray mist (`native_rain_storm.ps`), enhanced 3D froxel storm visibility squalls (`froxel_inject.cs`), and sharper high-speed 3D close-up raindrop streaks (`dxRainRender.cpp`).
 - **Console Variables Added**:
   - `r4_native_graphics` (`0-1`, default `1`): Master toggle for the native DX11 compute graphics stack.
   - `r4_native_gtao` (`0-1`, default `1`), `r4_native_gtao_quality` (`0-2`, default `1`), `r4_native_gtao_radius` (`0.2-4.0`, default `1.25`), `r4_native_gtao_intensity` (`0.0-3.0`, default `1.20`).
   - `r4_native_contact_shadows` (`0-1`, default `1`), `r4_native_contact_shadows_quality` (`0-2`, default `1`), `r4_native_contact_shadows_len` (`0.2-3.0`, default `1.0`).
   - `r4_native_ssgi` (`0-1`, default `1`), `r4_native_ssgi_quality` (`0-2`, default `1`), `r4_native_ssgi_intensity` (`0.0-3.0`, default `1.25`), `r4_native_ssgi_radius` (`2.0-20.0`, default `9.0`).
   - `r4_native_ssr` (`0-1`, default `1`), `r4_native_ssr_quality` (`0-2`, default `1`), `r4_native_ssr_intensity` (`0.0-2.0`, default `1.0`), `r4_native_ssr_max_roughness` (`0.1-0.95`, default `0.72`).
+  - `r4_native_wetness` (`0-1`, default `1`), `r4_native_puddle_amount` (`0.0-2.0`, default `1.0`), `r4_native_wetness_override` (`-1.0-1.0`, default `-1.0`, `-1` = live weather).
+  - `r4_native_rain` (`0-1`, default `1`), `r4_native_rain_intensity` (`0.0-2.0`, default `1.0`).
 
 ### Fixed
 - **Decoupled Render Thread Use-After-Free Crash on Outfit Equip / HUD Swap / Quicksave**: Fixed a random `0xC0000005` crash in `CDSGraphManager::r_dsgraph_render_graph_sorted` (`apply_object` / `r_dsgraph_render_hud`) when destroying `IRenderable` objects (such as HUD `script_attachment` watch/wrist items or game objects), swapping actor/outfit visuals, or discarding models while `CRenderThread` is still submitting Frame N (`r__mt_decouple 1`). Added `Device.FlushRenderThread()` synchronization in `IRenderable::~IRenderable()`, `CObject::cNameVisual_set()`, `CRender::ros_destroy()`, `CRender::model_Delete(..., bDiscard=TRUE)`, `player_hud::load()`, `player_hud::~player_hud()`, `attachable_hud_item::~attachable_hud_item()`, and `player_hud::delete_script_anim_item_model()`.

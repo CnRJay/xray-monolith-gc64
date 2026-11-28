@@ -7,6 +7,7 @@ cbuffer NativeFrameCB : register(b0)
     row_major float4x4 mInvView;
     row_major float4x4 mProj;
     row_major float4x4 mPrevViewProj;
+    row_major float4x4 mRainOccViewProj;
 
     float4 vScreenParams;   // x = W, y = H, z = 1/W, w = 1/H
     float4 vProjParams;     // x = P00, y = P11, z = P20, w = P21
@@ -23,6 +24,9 @@ cbuffer NativeFrameCB : register(b0)
     float4 vSsrConfig;      // x = numSteps, y = maxRoughness, z = temporalWeight, w = envBlendWeight
     float4 vSsrEnv;         // xyz = hemiSkyColor (0 if underground), w = rainDensity
     float4 vSsrFog;         // x = fogNear, y = invFogRange, z = maxDist, w = isUnderground
+    float4 vWetParams;      // x = wetness (0..1), y = rainDensity (0..1), z = puddleAmount, w = timeSec
+    float4 vRainWind;       // x = windDirX, y = windDirZ, z = windSpeed (0..1), w = rainOccValid (0/1)
+    float4 vRainColor;      // xyz = lit storm rain color, w = rainIntensityMult
 };
 
 static const float NATIVE_PI = 3.14159265359f;
@@ -37,6 +41,26 @@ float3 UnpackGBufNormal(float2 enc)
     float3 n = float3(theta.y * phi.x, theta.x * phi.x, phi.y);
     float lenSq = dot(n, n);
     return (lenSq > 1e-6f) ? (n * rsqrt(lenSq)) : float3(0.0f, 0.0f, -1.0f);
+}
+
+float2 PackGBufNormal(float3 n)
+{
+    float lenSq = dot(n, n);
+    n = (lenSq > 1e-6f) ? (n * rsqrt(lenSq)) : float3(0.0f, 0.0f, -1.0f);
+    float2 xy = (abs(n.x) + abs(n.y) < 1e-5f) ? float2(1e-5f, 0.0f) : n.xy;
+    return float2(atan2(xy.y, xy.x) / 3.14159f, clamp(n.z, -1.0f, 1.0f));
+}
+
+float UnpackGBufHemi(float mtlHemi)
+{
+    return float((asuint(mtlHemi) >> 13u) & 255u) * (1.0f / 254.8f);
+}
+
+float UnpackGBufMtl(float mtlHemi)
+{
+    uint packed = asuint(mtlHemi);
+    uint packedMtl = ((packed >> 21u) & 15u) + (((packed & 0x8000u) == 0u) ? 0u : 16u);
+    return float(packedMtl) * (1.0f / 31.0f) * 1.333333333f;
 }
 
 float3 ReconstructViewPos(float2 uv, float viewZ)
@@ -78,6 +102,34 @@ float3 MultiBounceAO(float visibility, float3 albedo)
 float4 SampleSTBN(Texture3D<float4> stbn, uint2 pix, uint frameIdx)
 {
     return stbn.Load(int4(int2(pix & 31u), int(frameIdx & 63u), 0));
+}
+
+// Cached top-down orthographic rain occlusion query (1 = exposed to sky, 0 = under roof/bridge/indoors)
+float SampleRainCover(Texture2D<float> rainOccTex, SamplerComparisonState cmpSmp, float3 worldPos, float heightBias)
+{
+    if (vSsrFog.w > 0.5f)
+        return 0.0f;
+    if (vRainWind.w < 0.5f)
+        return 1.0f;
+
+    float4 proj = mul(float4(worldPos + float3(0.0f, heightBias, 0.0f), 1.0f), mRainOccViewProj);
+    float2 uv = float2(proj.x * 0.5f + 0.5f, 0.5f - proj.y * 0.5f);
+    float z = proj.z;
+
+    float2 edgeDist = min(uv, 1.0f - uv);
+    float inBox = smoothstep(0.01f, 0.08f, min(edgeDist.x, edgeDist.y));
+    if (inBox <= 0.001f || z <= 0.0f || z >= 1.0f)
+        return 1.0f;
+
+    const float texel = 1.0f / 512.0f;
+    float vis = 0.0f;
+    vis += rainOccTex.SampleCmpLevelZero(cmpSmp, uv + float2(-texel, -texel), z);
+    vis += rainOccTex.SampleCmpLevelZero(cmpSmp, uv + float2( texel, -texel), z);
+    vis += rainOccTex.SampleCmpLevelZero(cmpSmp, uv + float2(-texel,  texel), z);
+    vis += rainOccTex.SampleCmpLevelZero(cmpSmp, uv + float2( texel,  texel), z);
+    vis *= 0.25f;
+
+    return lerp(1.0f, vis, inBox);
 }
 
 #endif

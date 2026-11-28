@@ -1,0 +1,198 @@
+#include "native_common.hlsli"
+
+Texture2D<float2> g_HiZ      : register(t0);
+#ifdef USE_MSAA
+Texture2DMS<float4> g_Position : register(t1);
+#else
+Texture2D<float4>   g_Position : register(t1);
+#endif
+Texture2D<float>  g_RainOcc  : register(t2);
+Texture3D<float4> g_STBN     : register(t3);
+
+SamplerState g_SmpPoint             : register(s0);
+SamplerComparisonState g_SmpShadowCmp : register(s1);
+
+struct PSIn
+{
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+};
+
+float Hash21(float2 p)
+{
+    p = frac(p * float2(127.1f, 311.7f));
+    p += dot(p, p + 19.19f);
+    return frac(p.x * p.y);
+}
+
+float Noise2D(float2 p)
+{
+    float2 i = floor(p);
+    float2 f = frac(p);
+    float2 u = f * f * (3.0f - 2.0f * f);
+    return lerp(
+        lerp(Hash21(i), Hash21(i + float2(1.0f, 0.0f)), u.x),
+        lerp(Hash21(i + float2(0.0f, 1.0f)), Hash21(i + float2(1.0f, 1.0f)), u.x),
+        u.y);
+}
+
+// Sharp anisotropic falling raindrop streak field for one volumetric sheet layer
+float RainSheetPattern(float2 sheetUV, float timeSec, float fallSpeed, float density, float seed)
+{
+    // Two staggered horizontal column grids for rich natural non-repeating rain needles
+    float accum = 0.0f;
+
+    [unroll]
+    for (int k = 0; k < 2; ++k)
+    {
+        float fk = float(k);
+        float2 sc = float2(1.0f + fk * 0.63f, 0.11f + fk * 0.045f);
+        float2 p = sheetUV * sc + float2(seed * 7.13f + fk * 13.7f, 0.0f);
+
+        float col = floor(p.x);
+        float colRnd = Hash21(float2(col, seed + fk * 31.7f));
+        float colSpeed = fallSpeed * (0.82f + colRnd * 0.42f);
+
+        // Vertical drop streak phase
+        float yScroll = p.y + timeSec * colSpeed + colRnd * 37.0f;
+        float row = floor(yScroll);
+        float cellRnd = Hash21(float2(col, row + seed * 19.0f));
+
+        // Thin crisp drop profile across X, tapered tail across Y
+        float xCenter = 0.22f + 0.56f * Hash21(float2(col + row * 11.0f, seed + 5.3f));
+        float dx = abs(frac(p.x) - xCenter);
+        float width = lerp(0.11f, 0.19f, density);
+        float xMask = smoothstep(width, 0.0f, dx);
+
+        float fy = frac(yScroll);
+        // Sharp head at bottom of drop, fading motion-blurred tail upward
+        float yMask = smoothstep(0.0f, 0.14f, fy) * pow(1.0f - fy, 1.65f);
+
+        // Occupancy threshold scales smoothly with storm density
+        float thresh = lerp(0.84f, 0.22f, density);
+        float active = smoothstep(thresh, thresh + 0.16f, cellRnd);
+
+        accum += xMask * yMask * active * (1.0f - fk * 0.30f);
+    }
+
+    return saturate(accum);
+}
+
+float4 main(PSIn i) : SV_Target
+{
+    float rainDens = saturate(vWetParams.y);
+    float rainInt = clamp(vRainColor.w, 0.0f, 2.0f);
+    if (rainDens < 0.015f || rainInt < 0.01f || vSsrFog.w > 0.5f)
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+
+    uint2 pix = uint2(i.pos.xy);
+#ifdef USE_MSAA
+    float4 gpos = g_Position.Load(int2(pix), 0);
+#else
+    float4 gpos = g_Position.Load(int3(pix, 0));
+#endif
+
+    float sceneZ = gpos.z;
+    bool isSky = (sceneZ <= 0.001f || isnan(sceneZ) || isinf(sceneZ));
+    float effDepth = isSky ? 350.0f : sceneZ;
+
+    // Never draw volumetric rain curtains in front of the player's held HUD weapon
+    if (!isSky && sceneZ < 1.35f)
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+
+    float3 viewRay = normalize(ReconstructViewPos(i.uv, 1.0f));
+    float3 worldRay = normalize(mul(float4(viewRay, 0.0f), mInvView).xyz);
+    float3 camPos = mInvView[3].xyz;
+
+    // Looking nearly straight up/down attenuates cylindrical sheet pinching cleanly
+    float horizonFactor = smoothstep(0.97f, 0.55f, abs(worldRay.y));
+
+    float timeSec = vWetParams.w;
+    float2 windDir = vRainWind.xy;
+    float windSpeed = saturate(vRainWind.z);
+    // Wind tilts falling sheets dynamically with gusts
+    float gust = 0.75f + 0.45f * Noise2D(float2(timeSec * 0.35f, 2.1f));
+    float2 windTilt = windDir * ((0.14f + 0.42f * windSpeed) * gust);
+
+    // Cylindrical azimuth angle around camera + vertical height -> zero seams in 360 deg
+    float azim = atan2(worldRay.x, worldRay.z);
+    float4 stbn = SampleSTBN(g_STBN, pix, uint(vGtaoExtra.w));
+
+    // 4 depth-layered parallax storm rain curtains (near, mid-near, mid-far, distant downpour wall)
+    static const float kLayerDist[4]   = { 4.2f,  10.5f, 23.0f, 46.0f };
+    static const float kLayerFreq[4]   = { 24.0f, 46.0f, 84.0f, 130.0f };
+    static const float kLayerSpeed[4]  = { 3.4f,  2.8f,  2.1f,  1.5f };
+    static const float kLayerWeight[4] = { 0.48f, 0.44f, 0.36f, 0.28f };
+
+    float stormStrength = saturate(rainDens * 0.75f + rainDens * rainDens * 0.65f) * rainInt;
+    float totalSheet = 0.0f;
+
+    [unroll]
+    for (int l = 0; l < 4; ++l)
+    {
+        // Slight blue-noise depth dither breaks up any layered depth banding
+        float d = kLayerDist[l] * (0.90f + 0.20f * stbn[l]);
+
+        // Smooth depth occlusion against buildings, trees, and terrain
+        float depthVis = saturate((effDepth - d) / (d * 0.25f + 0.65f));
+        if (depthVis <= 0.005f)
+            continue;
+
+        float3 sampleWorld = camPos + worldRay * d;
+
+        // Cached top-down rain occlusion keeps roofs, barns, sheds, and bridges 100% clear of rain
+        float cover = SampleRainCover(g_RainOcc, g_SmpShadowCmp, sampleWorld, 0.25f);
+        if (cover <= 0.01f)
+            continue;
+
+        // Wind-sheared world sheet coordinates so rain streaks slant physically in world space
+        float3 tiltedWorld = sampleWorld;
+        tiltedWorld.xz -= windTilt * sampleWorld.y;
+        float horizShift = dot(tiltedWorld.xz, float2(-windDir.y, windDir.x));
+
+        // Sweeping storm squall modulation (waves of heavier rain rolling across the Zone)
+        float squall = 0.58f + 0.52f * Noise2D(sampleWorld.xz * 0.045f - windDir * (timeSec * (1.8f + windSpeed * 3.5f)) + float2(l * 3.7f, l * 1.9f));
+
+        float2 sheetUV = float2(
+            azim * (kLayerFreq[l] * 0.35f) + horizShift * (0.45f / (1.0f + l * 0.65f)),
+            sampleWorld.y * (0.55f / (1.0f + l * 0.35f))
+        );
+
+        float sheet = RainSheetPattern(sheetUV, timeSec, kLayerSpeed[l], saturate(rainDens * squall), float(l) * 11.3f + 1.7f);
+
+        // Subtle volumetric curtain body mist in heavy downpours (stronger on mid/far layers)
+        float mistBody = (l >= 1) ? (rainDens * rainDens * 0.065f * squall * float(l) * 0.45f) : 0.0f;
+
+        totalSheet += (sheet * kLayerWeight[l] * horizonFactor + mistBody) * depthVis * cover * squall;
+    }
+
+    // ------------------------------------------------------------------------
+    // Ground Splash Mist / Heavy Downpour Spray above wet exposed pavement & roofs
+    // ------------------------------------------------------------------------
+    float groundSpray = 0.0f;
+    if (!isSky && effDepth < 60.0f && rainDens > 0.25f)
+    {
+        float3 surfView = ReconstructViewPos(i.uv, sceneZ);
+        float3 surfWorld = mul(float4(surfView, 1.0f), mInvView).xyz;
+        float3 surfN = normalize(mul(float4(UnpackGBufNormal(gpos.xy), 0.0f), mInvView).xyz);
+
+        float upSurf = smoothstep(0.60f, 0.92f, surfN.y);
+        float surfCover = SampleRainCover(g_RainOcc, g_SmpShadowCmp, surfWorld, 0.35f);
+        float distBand = smoothstep(2.0f, 9.0f, effDepth) * (1.0f - smoothstep(32.0f, 58.0f, effDepth));
+        float sprayNoise = 0.6f + 0.4f * Noise2D(surfWorld.xz * 0.35f - windDir * (timeSec * 3.5f));
+        float heavy = smoothstep(0.25f, 0.95f, rainDens);
+        groundSpray = upSurf * surfCover * distBand * sprayNoise * heavy * 0.16f * rainInt;
+    }
+
+    // Physically lit rain color (sky/hemi ambient + gentle forward scatter toward sun)
+    float3 rainRgb = vRainColor.rgb;
+    if (vSunDirView.w > 0.5f)
+    {
+        // Forward scatter silver glint when looking roughly toward sun/sky break
+        float cosTheta = saturate(dot(viewRay, vSunDirView.xyz));
+        rainRgb *= (1.0f + pow(cosTheta, 4.0f) * 0.45f);
+    }
+
+    float alpha = saturate(totalSheet * stormStrength * 0.62f + groundSpray);
+    return float4(rainRgb, alpha);
+}

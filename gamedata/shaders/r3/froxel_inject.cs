@@ -17,19 +17,21 @@ void main(uint3 id : SV_DispatchThreadID)
     float envFog = clamp(vFogParams.x, 0.0f, 2.0f);
     float fogFar = max(vFogParams.z, 50.0f);
     float weatherFogRate = clamp(envFog / fogFar, 0.0f, 0.015f);
-    float rainBoost = saturate(vFogParams.w) * 0.55f;
-    float baseExtinction = (0.00035f + weatherFogRate * 0.65f + rainBoost * 0.0018f) * vFogColor.w;
+    float rainRaw = saturate(vFogParams.w);
+    // Heavy storms create genuine atmospheric downpour haze and rolling visibility squalls
+    float rainExtinction = rainRaw * 0.0014f + rainRaw * rainRaw * 0.0085f;
+    float baseExtinction = (0.00035f + weatherFogRate * 0.65f + rainExtinction) * vFogColor.w;
 
     // Gentle height-fog stratification relative to camera ground elevation
     float relHeight = worldPos.y - (vCameraPos.y - 1.6f);
     float heightFalloff = exp(-max(relHeight, -4.0f) * 0.045f);
     heightFalloff = clamp(heightFalloff, 0.15f, 1.35f);
 
-    // Animated 3D wind-driven atmospheric mist pockets
-    float windSpeed = clamp(vHemiColor.w * 0.08f, 0.15f, 1.5f);
-    float3 windDrift = float3(vWindAndJitter.x, 0.08f, vWindAndJitter.y) * (vAmbientColor.w * windSpeed);
+    // Animated 3D wind-driven atmospheric mist pockets + sweeping storm squall bands
+    float windSpeed = clamp(vHemiColor.w * 0.08f, 0.15f, 1.5f) * (1.0f + rainRaw * 1.4f);
+    float3 windDrift = float3(vWindAndJitter.x, 0.08f + rainRaw * 0.15f, vWindAndJitter.y) * (vAmbientColor.w * windSpeed);
     float n = Fbm3D(worldPos * 0.045f + windDrift);
-    float noiseMod = lerp(0.68f, 1.42f, n);
+    float noiseMod = lerp(0.68f - rainRaw * 0.12f, 1.42f + rainRaw * 0.35f, n);
 
     // Soft near-camera fade so fog never muddies weapon HUD / immediate foreground
     float camDist = length(worldPos - vCameraPos.xyz);

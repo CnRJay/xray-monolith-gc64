@@ -254,6 +254,9 @@ void CRender::ExtractFrame()
 	if (bSUN)
 		extract_sun_cascades();
 
+	// Cached top-down rain occlusion capture (only runs on Main Thread when player moves > 3m in rain/wetness)
+	extract_rain_occlusion();
+
 	HOM.MT_RENDER();
 
 	phase = PHASE_NORMAL;
@@ -432,6 +435,7 @@ void CRender::RenderSubmit()
 
 	if (Device.true_pip_on)
 		TargetMain->SetActive();
+	render_rain_occlusion();
 	svp_stats::section_begin(svp_stats::SEC_MAIN_GBUFFER);
 	renderGBuffer(!svp, true);
 	svp_stats::section_end(svp_stats::SEC_MAIN_GBUFFER);
@@ -549,6 +553,8 @@ void CRender::Render()
 
 	// HOM
 	ViewBase.CreateFromMatrix(Device.mFullTransform, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
+	extract_rain_occlusion();
+	render_rain_occlusion();
     HOM.MT_RENDER();
 
 	//******* Main calc - DEFERRER RENDERER
@@ -1010,8 +1016,9 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		Target->mark_msaa_edges();
 	}
 
-	//	TODO: DX10: Implement DX10 rain.
-	if (ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF))
+	// Legacy deferred rain pass (bypassed when Native PBR Wetness & Dynamic Puddles is active)
+	const bool use_native_wet = (ps_r4_native_graphics && ps_r4_native_wetness && Target->m_native_gfx && Target->rt_Position && Target->rt_Color);
+	if (!use_native_wet && ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF))
 	{
 		PIX_EVENT(DEFER_RAIN);
 		render_rain();
@@ -1042,7 +1049,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 			}
 		}
 
-		// Native DX11 Compute Tier 0 Hi-Z Depth Pyramid + Hi-Z Contact Shadows
+		// Native DX11 Compute Tier 0 Hi-Z Depth Pyramid + Native PBR Wetness/Puddles + Hi-Z Contact Shadows
 		const bool allow_contact_vp = (!Device.m_SecondViewport.IsSVPFrame() || (svp_pass && ps_r__svp_sss_sun));
 		bool native_contact_handled = false;
 		if (ps_r4_native_graphics && Target->m_native_gfx && Target->rt_Position)
@@ -1051,6 +1058,27 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 			ID3D11ShaderResourceView* mvSrv = Target->rt_ssfx_motion_vectors ? Target->rt_ssfx_motion_vectors->pTexture->get_SRView() : nullptr;
 			Target->m_native_gfx->BuildHiZPyramid(posSrv, Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
 				RImplementation.o.dx10_msaa != 0, svp_pass);
+
+			// Update G-Buffer normals (.xy) and albedo/gloss for wet porosity, dynamic puddles & procedural ripples
+			// before lighting, SSGI, and GGX SSR so every downstream pass reflects puddles and wet sheen natively.
+			if (use_native_wet && Target->m_native_gfx->HasHiZThisFrame())
+			{
+				ID3D11ShaderResourceView* rainOccSrv = (TargetMain && TargetMain->m_native_gfx)
+					? TargetMain->m_native_gfx->GetRainOccSrv() : nullptr;
+				const Fmatrix& rainOccVp = (TargetMain && TargetMain->m_native_gfx)
+					? TargetMain->m_native_gfx->GetRainOcclusionViewProj() : Fidentity;
+				const bool rainOccOk = (TargetMain && TargetMain->m_native_gfx)
+					? TargetMain->m_native_gfx->HasRainOcclusion() : false;
+				Target->m_native_gfx->DispatchAndApplyWetness(
+					posSrv,
+					Target->rt_Color->pTexture->get_SRView(),
+					mvSrv,
+					Target->rt_Position->pRT,
+					Target->rt_Color->pRT,
+					rainOccSrv, rainOccVp, rainOccOk,
+					Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
+					RImplementation.o.dx10_msaa != 0, svp_pass);
+			}
 
 			if (ps_r4_native_contact_shadows && allow_contact_vp && Target->m_native_gfx->HasHiZThisFrame())
 			{

@@ -4,6 +4,7 @@ class CNativeGraphics
 {
 public:
 	static constexpr u32 MAX_HIZ_MIPS = 12;
+	static constexpr u32 RAIN_OCC_RES = 512;
 
 	CNativeGraphics();
 	~CNativeGraphics();
@@ -17,6 +18,7 @@ public:
 	bool HasContactShadowsThisFrame() const { return m_contactBuiltThisFrame; }
 	bool HasSsgiThisFrame() const { return m_ssgiBuiltThisFrame; }
 	bool HasSsrThisFrame() const { return m_ssrBuiltThisFrame; }
+	bool HasWetnessThisFrame() const { return m_wetnessBuiltThisFrame; }
 
 	// Tier 0 shared resources for downstream native compute passes (SSGI, SSR, Water, Froxels)
 	ID3D11ShaderResourceView* GetHiZSrv() const { return m_hizSrv; }
@@ -25,6 +27,11 @@ public:
 	ID3D11ShaderResourceView* GetContactShadowSrv() const { return m_contactResolvedSrv; }
 	ID3D11ShaderResourceView* GetSsgiSrv() const { return m_ssgiResolvedSrv[m_ssgiCurrentIdx]; }
 	ID3D11ShaderResourceView* GetSsrSrv() const { return m_ssrResolvedSrv[m_ssrCurrentIdx]; }
+	ID3D11ShaderResourceView* GetRainOccSrv() const { return m_rainOccSrv; }
+	ID3D11DepthStencilView* EnsureRainOcclusionTarget();
+	void SetRainOcclusionState(const Fmatrix& viewProj, bool valid);
+	bool HasRainOcclusion() const { return m_rainOccValid && m_rainOccSrv != nullptr; }
+	const Fmatrix& GetRainOcclusionViewProj() const { return m_rainOccViewProj; }
 	u32 GetWidth() const { return m_width; }
 	u32 GetHeight() const { return m_height; }
 	u32 GetHiZMipCount() const { return m_hizMipCount; }
@@ -72,6 +79,17 @@ public:
 	// Hardware alpha-blended SSR composite onto lit scene color
 	void ApplySSRToScene(ID3D11RenderTargetView* sceneRtv, u32 width, u32 height);
 
+	// Tier 3: Native PBR Porosity Wetness, Dynamic Puddles & Procedural Raindrop Ripples (in-place G-Buffer update)
+	void DispatchAndApplyWetness(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* diffuseSrv,
+		ID3D11ShaderResourceView* motionVecSrv, ID3D11RenderTargetView* posRtv, ID3D11RenderTargetView* diffuseRtv,
+		ID3D11ShaderResourceView* rainOccSrv, const Fmatrix& rainOccVp, bool rainOccValid,
+		u32 width, u32 height, bool msaa, bool isSVP);
+
+	// Tier 3: Multi-Layer Volumetric Storm Rain Curtains + Ground Splash Mist (depth- & roof-occluded)
+	bool RenderStormRain(ID3D11RenderTargetView* sceneRtv, ID3D11ShaderResourceView* posSrv,
+		ID3D11ShaderResourceView* rainOccSrv, const Fmatrix& rainOccVp, bool rainOccValid,
+		u32 width, u32 height, bool msaa, bool isSVP);
+
 private:
 	struct SNativeFrameCB
 	{
@@ -79,6 +97,7 @@ private:
 		Fmatrix mInvView;
 		Fmatrix mProj;
 		Fmatrix mPrevViewProj;
+		Fmatrix mRainOccViewProj;
 
 		Fvector4 vScreenParams;
 		Fvector4 vProjParams;
@@ -95,6 +114,9 @@ private:
 		Fvector4 vSsrConfig;
 		Fvector4 vSsrEnv;
 		Fvector4 vSsrFog;
+		Fvector4 vWetParams;
+		Fvector4 vRainWind;
+		Fvector4 vRainColor;
 	};
 
 	bool EnsureShaders();
@@ -113,6 +135,8 @@ private:
 	bool m_contactBuiltThisFrame = false;
 	bool m_ssgiBuiltThisFrame = false;
 	bool m_ssrBuiltThisFrame = false;
+	bool m_wetnessBuiltThisFrame = false;
+	bool m_rainOccValid = false;
 	bool m_historyValid = false;
 	bool m_ssgiHistoryValid = false;
 	bool m_ssrHistoryValid = false;
@@ -128,6 +152,7 @@ private:
 	u32 m_frameCounter = 0;
 
 	Fmatrix m_prevViewProj = Fidentity;
+	Fmatrix m_rainOccViewProj = Fidentity;
 	Fvector m_prevCamPos{ 0.f, 0.f, 0.f };
 	SNativeFrameCB m_cbData{};
 
@@ -165,20 +190,33 @@ private:
 	ID3D11ComputeShader* m_csSsrResolveMsaa = nullptr;
 	ID3D11PixelShader* m_psSsrApply = nullptr;
 
+	ID3D11ComputeShader* m_csWetness = nullptr;
+	ID3D11ComputeShader* m_csWetnessMsaa = nullptr;
+	ID3D11PixelShader* m_psWetnessApply = nullptr;
+	ID3D11PixelShader* m_psRainStorm = nullptr;
+	ID3D11PixelShader* m_psRainStormMsaa = nullptr;
+
 	// Constant buffer & pipeline states
 	ID3D11Buffer* m_cbFrame = nullptr;
 	ID3D11SamplerState* m_smpPointClamp = nullptr;
 	ID3D11SamplerState* m_smpLinearClamp = nullptr;
+	ID3D11SamplerState* m_smpShadowCmp = nullptr;
 	ID3D11BlendState* m_blendReplace = nullptr;
 	ID3D11BlendState* m_blendMultiply = nullptr;
 	ID3D11BlendState* m_blendAddRgb = nullptr;
 	ID3D11BlendState* m_blendAlpha = nullptr;
+	ID3D11BlendState* m_blendWetApply = nullptr;
 	ID3D11DepthStencilState* m_dsDisabled = nullptr;
 	ID3D11RasterizerState* m_rsNoCull = nullptr;
 
 	// Tier 0: Spatiotemporal Blue Noise 3D texture (32x32x64 RGBA8)
 	ID3D11Texture3D* m_stbnTex = nullptr;
 	ID3D11ShaderResourceView* m_stbnSrv = nullptr;
+
+	// Tier 3: Cached Top-Down Orthographic Rain Occlusion Depth Map (512x512 D32_FLOAT / R32_FLOAT)
+	ID3D11Texture2D* m_rainOccTex = nullptr;
+	ID3D11DepthStencilView* m_rainOccDsv = nullptr;
+	ID3D11ShaderResourceView* m_rainOccSrv = nullptr;
 
 	// Tier 0: Hi-Z Depth Pyramid (R16G16_FLOAT, full mip chain)
 	ID3D11Texture2D* m_hizTex = nullptr;
@@ -229,4 +267,13 @@ private:
 	ID3D11Texture2D* m_ssrResolvedTex[2]{};
 	ID3D11ShaderResourceView* m_ssrResolvedSrv[2]{};
 	ID3D11UnorderedAccessView* m_ssrResolvedUav[2]{};
+
+	// Tier 3: Native PBR Wetness & Puddles scratch outputs
+	ID3D11Texture2D* m_wetNormTex = nullptr;
+	ID3D11ShaderResourceView* m_wetNormSrv = nullptr;
+	ID3D11UnorderedAccessView* m_wetNormUav = nullptr;
+
+	ID3D11Texture2D* m_wetColorTex = nullptr;
+	ID3D11ShaderResourceView* m_wetColorSrv = nullptr;
+	ID3D11UnorderedAccessView* m_wetColorUav = nullptr;
 };

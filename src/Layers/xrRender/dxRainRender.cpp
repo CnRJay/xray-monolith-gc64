@@ -90,6 +90,13 @@ void dxRainRender::Render(CEffect_Rain& owner)
 		rain_max_particles = ps_ssfx_rain_drops_setup.x;
 		rain_radius = ps_ssfx_rain_drops_setup.y;
 	}
+	if (ps_r4_native_graphics && ps_r4_native_rain)
+	{
+		// Sharper, faster physical raindrop streaks rather than chunky legacy ribbons
+		const float rawRain = use_snap ? Device.m_rt_env.rain_density : g_pGamePersistent->Environment().CurrentEnv->rain_density;
+		_drop_width = _min(_drop_width, 0.032f);
+		_drop_len = _max(_drop_len, 2.2f) * (0.95f + 0.55f * clampr(rawRain, 0.f, 1.f));
+	}
 #endif
 
 	u32 desired_items = iFloor(0.01f * (1.f + factor * r_rain_k) * float(rain_max_particles));
@@ -171,11 +178,11 @@ void dxRainRender::Render(CEffect_Rain& owner)
 		RCache.set_CullMode(CULL_NONE);
 		RCache.set_xform_world(Fidentity);
 		RCache.set_Shader(SH_Rain);
+		RCache.set_c(s_shader_setup, ps_ssfx_rain_2); // Alpha, Brightness, Refraction, Reflection
 		RCache.set_Geometry(hGeom_Rain);
 		RCache.Render(D3DPT_TRIANGLELIST, vOffset, 0, vCount, 0, vCount / 2);
 		//HW.pDevice->SetRenderState	(D3DRS_CULLMODE,D3DCULL_CCW);
 		RCache.set_CullMode(CULL_CCW);
-		RCache.set_c(s_shader_setup, ps_ssfx_rain_2); // Alpha, Brigthness, Refraction, Reflection
 	}
 
 	// Particles

@@ -244,6 +244,13 @@ public:
 	bool is_raining();
 	void shadowmap_rain();
 	void render_rain();
+	void extract_rain_occlusion();
+	void render_rain_occlusion();
+
+	Fmatrix m_rain_occ_vp = Fidentity;
+	Fvector m_rain_occ_cam_pos{ 0.f, 0.f, 0.f };
+	bool m_rain_occ_valid = false;
+	bool m_rain_occ_render_pending = false;
 
 	void render_sun_cascade(u32 cascade_ind);
 	void init_cacades();

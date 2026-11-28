@@ -607,6 +607,22 @@ void CRenderTarget::phase_combine()
 		g_pGamePersistent->Environment().RenderLast(); // rain/thunder-bolts
 		if (RCache.stat.calls != last_calls0)
 			gen0_dirty = true;
+
+		// Native multi-layer volumetric storm rain curtains + ground splash mist (roof- & depth-occluded)
+		if (ps_r4_native_graphics && ps_r4_native_rain && m_native_gfx && m_native_gfx->HasHiZThisFrame() && rt_Position)
+		{
+			ID3D11RenderTargetView* sceneRtv = RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT;
+			ID3D11ShaderResourceView* rainOccSrv = (RImplementation.TargetMain && RImplementation.TargetMain->m_native_gfx)
+				? RImplementation.TargetMain->m_native_gfx->GetRainOccSrv() : nullptr;
+			const Fmatrix& rainOccVp = (RImplementation.TargetMain && RImplementation.TargetMain->m_native_gfx)
+				? RImplementation.TargetMain->m_native_gfx->GetRainOcclusionViewProj() : Fidentity;
+			const bool rainOccOk = (RImplementation.TargetMain && RImplementation.TargetMain->m_native_gfx)
+				? RImplementation.TargetMain->m_native_gfx->HasRainOcclusion() : false;
+			if (m_native_gfx->RenderStormRain(sceneRtv, rt_Position->pTexture->get_SRView(),
+				rainOccSrv, rainOccVp, rainOccOk,
+				Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, RImplementation.o.dx10_msaa != 0, svp_pass))
+				gen0_dirty = true;
+		}
 	}
 	tm_end(svp_stats::SEC_C_RAIN);
 

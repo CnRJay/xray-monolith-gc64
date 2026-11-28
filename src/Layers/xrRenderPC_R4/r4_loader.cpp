@@ -446,6 +446,8 @@ void CRender::level_Unload()
 
 	GMBase.clear();
 	GMRainWet.clear();
+	m_rain_occ_valid = false;
+	m_rain_occ_render_pending = false;
 	for (sun::cascade& cascade : m_sun_cascades)
 		cascade.GMCascade.clear();
 
