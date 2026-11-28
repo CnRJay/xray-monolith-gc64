@@ -8,10 +8,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Fixed
-- **Decoupled Render Thread Use-After-Free Crash on Outfit Equip / HUD Swap / Quicksave**: Fixed a random `0xC0000005` crash in `CDSGraphManager::r_dsgraph_render_graph_sorted` (`apply_object` / `r_dsgraph_render_hud`) when destroying `IRenderable` objects (such as HUD `script_attachment` watch/wrist items or game objects), swapping actor/outfit visuals, or discarding models while `CRenderThread` is still submitting Frame N (`r__mt_decouple 1`). Added `Device.FlushRenderThread()` synchronization in `IRenderable::~IRenderable()`, `CObject::cNameVisual_set()`, `CRender::ros_destroy()`, `CRender::model_Delete(..., bDiscard=TRUE)`, `player_hud::load()`, `player_hud::~player_hud()`, `attachable_hud_item::~attachable_hud_item()`, and `player_hud::delete_script_anim_item_model()`.
-- **Save-Load Freeze in `xrMemory::mem_usage()` (`_heapwalk` Stall)**: Replaced `_heapwalk()` under `mem_lock` in `src/xrCore/memory_usage.cpp` with O(1) lock-free `K32GetProcessMemoryInfo` (`PrivateUsage`). On large multi-GB Windows 10/11 heaps, `_heapwalk()` inside `stat_memory_async` or save-load `Prefetch` could stall for minutes while holding `mem_lock`, freezing the Main Thread during save loads.
-
 ---
 
 ## [1.0.0-beta.2] - 2026-11-28
@@ -19,6 +15,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 > **Beta Pre-Release**: Bugfix update for the `1.0.0` public beta. Use `STALKER-Anomaly-DX11_v1.0.0-beta.2.zip` for normal play (profiling disabled), or `STALKER-Anomaly-ProfiledDX11_v1.0.0-beta.2.zip` if you want to capture Optick profiles (`prof_capture`) for bug reports. Always delete `appdata/shaders_cache` after extracting.
 
 ### Fixed
+- **Decoupled Render Thread Use-After-Free Crash on Outfit Equip / HUD Swap / Quicksave**: Fixed a random `0xC0000005` crash in `CDSGraphManager::r_dsgraph_render_graph_sorted` (`apply_object` / `r_dsgraph_render_hud`) when destroying `IRenderable` objects (such as HUD `script_attachment` watch/wrist items or game objects), swapping actor/outfit visuals, or discarding models while `CRenderThread` is still submitting Frame N (`r__mt_decouple 1`). Added `Device.FlushRenderThread()` synchronization in `IRenderable::~IRenderable()`, `CObject::cNameVisual_set()`, `CRender::ros_destroy()`, `CRender::model_Delete(..., bDiscard=TRUE)`, `player_hud::load()`, `player_hud::~player_hud()`, `attachable_hud_item::~attachable_hud_item()`, and `player_hud::delete_script_anim_item_model()`.
+- **Save-Load Freeze in `xrMemory::mem_usage()` (`_heapwalk` Stall)**: Replaced `_heapwalk()` under `mem_lock` in `src/xrCore/memory_usage.cpp` with O(1) lock-free `K32GetProcessMemoryInfo` (`PrivateUsage`). On large multi-GB Windows 10/11 heaps, `_heapwalk()` inside `stat_memory_async` or save-load `Prefetch` could stall for minutes while holding `mem_lock`, freezing the Main Thread during save loads.
 - **Screenshot Freeze / Deadlock with Decoupled Render Thread**: Fixed a hang when taking screenshots (F12 in-game or main menu, save-game thumbnails, console `screenshot`, demo record, or Lua `TakeScreenshot`) while `r__mt_decouple 1` is active. Screenshot entry points (`CRender::ScreenshotImpl`, `CRender::TakeScreenshot`, `CRender::ScreenshotAsyncEnd`) now flush the in-flight Render Thread frame (`Device.FlushRenderThread()`) before accessing the DX11 immediate context or swapchain backbuffer, and `CRenderThread::Wait()` guards against self-wait. Also fixed backbuffer COM reference leaks in `CRender::TakeScreenshot` and `CRenderTarget::DoAsyncScreenshot`.
 - **GitHub Release Pre-Release Flagging**: Fixed `grep` argument parsing in `.github/workflows/msbuild.yml` (`grep -qiE -- ...`) so `-alpha`, `-beta`, and `-rc` tags automatically publish as GitHub pre-releases.
 
