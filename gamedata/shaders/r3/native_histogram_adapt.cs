@@ -1,7 +1,7 @@
 #include "native_common.hlsli"
 
 // Single-Group 256-Bin Percentile-Trimmed Log-Luminance Auto-Exposure Adaptation
-// Trims bottom 15% dark floor & top 12% glare spikes so campfires/sky glances never pump exposure
+// Trims bottom 12% dark floor & top 12% glare spikes so campfires/sky glances never pump exposure
 
 Texture2D<float4>   g_PrevLumTex  : register(t0);
 RWByteAddressBuffer g_Histogram   : register(u0);
@@ -33,11 +33,11 @@ void main(uint gIdx : SV_GroupIndex)
         float adaptDt = saturate(vExposureParams.z);
         float tmAmount = saturate(vExposureParams.w);
 
-        float avgLum = lowLum;
+        float avgLum = 0.0f;
         if (totalWeight > 1.0f)
         {
-            // Trim darkest 15% and brightest 12% outliers
-            float loCut = totalWeight * 0.15f;
+            // Trim darkest 12% and brightest 12% outliers
+            float loCut = totalWeight * 0.12f;
             float hiCut = totalWeight * 0.88f;
             float accumW = 0.0f;
             float keptW = 0.0f;
@@ -66,20 +66,24 @@ void main(uint gIdx : SV_GroupIndex)
                 avgLum = exp2(keptLogSum / keptW);
         }
 
-        // Compute X-Ray compatible exposure scale (middleGray / adapted_lum)
-        float targetScale = middleGray / max(avgLum, lowLum);
-        targetScale = lerp(1.0f, targetScale, tmAmount);
-        targetScale = clamp(targetScale, 0.18f, 4.5f);
+        // Exact X-Ray MiddleGray blend formula from bloom_luminance_3.ps:
+        // _result = lerp((1, 0, 1), (middleGray, 1, lowLum), tmAmount)
+        // scale   = _result.x / (avgLum * _result.y + _result.z)
+        float mgX = lerp(1.0f, middleGray, tmAmount);
+        float mgY = tmAmount;
+        float mgZ = lerp(1.0f, lowLum, tmAmount);
+        float targetScale = mgX / max(avgLum * mgY + mgZ, 0.01f);
+        targetScale = clamp(targetScale, 0.15f, 8.0f);
 
         float prevScale = g_PrevLumTex.Load(int3(0, 0, 0)).x;
-        if (!isfinite(prevScale) || prevScale < 0.05f || prevScale > 10.0f)
+        if (!isfinite(prevScale) || prevScale < 0.02f || prevScale > 20.0f)
             prevScale = targetScale;
 
         // Asymmetric human-eye adaptation: bright-to-dark dilates smoothly, dark-to-bright contracts faster
         float speedMult = (targetScale < prevScale) ? 1.55f : 0.78f;
-        float alpha = saturate(1.0f - exp(-adaptDt * speedMult * 3.5f));
+        float alpha = saturate(1.0f - exp(-adaptDt * speedMult * 3.0f));
         float adapted = lerp(prevScale, targetScale, alpha);
 
-        g_ExposureOut[uint2(0, 0)] = clamp(adapted, 0.18f, 4.5f);
+        g_ExposureOut[uint2(0, 0)] = clamp(adapted, 0.15f, 8.0f);
     }
 }

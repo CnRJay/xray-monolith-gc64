@@ -1,7 +1,7 @@
 #include "native_common.hlsli"
 
 // 256-Bin Center-Weighted Log-Luminance Histogram Builder
-// Reads rt_Bloom_1 (256x256, .a = exact X-Ray pre-exposure linear scene luminance)
+// Reads rt_Bloom_1 (256x256) RGB using X-Ray's exact luminance scale (LUMINANCE_VECTOR * def_hdr)
 
 Texture2D<float4>   g_BloomLum  : register(t0);
 RWByteAddressBuffer g_Histogram : register(u0);
@@ -20,7 +20,9 @@ void main(uint3 id : SV_DispatchThreadID, uint gIdx : SV_GroupIndex)
 
     if (all(id.xy < 256u))
     {
-        float lum = g_BloomLum.Load(int3(id.xy, 0)).a;
+        float3 rgb = max(g_BloomLum.Load(int3(id.xy, 0)).rgb, 0.0f);
+        // Matches stock bloom_luminance_1.ps: dot(source, LUMINANCE_VECTOR * def_hdr) where def_hdr = 3.0
+        float lum = dot(rgb, float3(0.3f, 0.38f, 0.22f) * 3.0f);
         if (isfinite(lum) && lum > 1e-5f)
         {
             float2 uv = (float2(id.xy) + 0.5f) * (1.0f / 256.0f);

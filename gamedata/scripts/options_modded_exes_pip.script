@@ -17,8 +17,8 @@ local _full = filter_false(page {
 	list {
 		id = "r__svpscope",
 		content = {
-			{"0", "OFF"},
-			{"2", "ON"}
+			{"0", "native_off"},
+			{"2", "native_on"}
 		},
 	},
 	get_item_if_exists(track {
@@ -29,17 +29,17 @@ local _full = filter_false(page {
 	get_item_if_exists(list {
 		id = "r__svp_quality",
 		content = {
-			{"0", "Fast (Recommended)"},
-			{"1", "Full Quality"}
+			{"0", "svp_quality_fast"},
+			{"1", "svp_quality_full"}
 		},
 	}),
 	get_item_if_exists(list_bool { id = "r__svp_skip_grass", def = "1" }),
 	get_item_if_exists(list {
 		id = "r__svp_skip_ssr",
 		content = {
-			{"0", "Full Reflections"},
-			{"1", "Skip Water SSR"},
-			{"2", "Skip All SSR"}
+			{"0", "svp_ssr_full"},
+			{"1", "svp_ssr_skip_water"},
+			{"2", "svp_ssr_skip_all"}
 		},
 	}),
 	get_item_if_exists(list_bool { id = "r__svp_stats", def = "0" }),

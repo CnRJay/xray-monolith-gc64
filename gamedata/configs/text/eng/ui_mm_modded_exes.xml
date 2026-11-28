@@ -1991,4 +1991,96 @@
 	<string id="ui_mm_modded_exes_optimizations_r4_sun_cascade_cache_desc">
 		<text>Caches the distant sun shadow cascade across frames to reduce shadow draw calls (0 = every frame, 1 = every 4 frames recommended). Default: 1.</text>
 	</string>
+
+	<!-- Dropdown List Option Labels (ui_mm_lst_*) -->
+	<string id="ui_mm_lst_native_off">
+		<text>Off</text>
+	</string>
+	<string id="ui_mm_lst_native_on">
+		<text>On</text>
+	</string>
+	<string id="ui_mm_lst_native_reflex_boost">
+		<text>On + Boost</text>
+	</string>
+	<string id="ui_mm_lst_native_preset_custom">
+		<text>Custom</text>
+	</string>
+	<string id="ui_mm_lst_native_preset_performance">
+		<text>Performance</text>
+	</string>
+	<string id="ui_mm_lst_native_preset_balanced">
+		<text>Balanced (Recommended)</text>
+	</string>
+	<string id="ui_mm_lst_native_preset_ultra">
+		<text>Ultra</text>
+	</string>
+	<string id="ui_mm_lst_native_upscaler_off">
+		<text>Off (Legacy AA)</text>
+	</string>
+	<string id="ui_mm_lst_native_upscaler_taa">
+		<text>Native Compute TAA + RCAS</text>
+	</string>
+	<string id="ui_mm_lst_native_upscaler_dlss">
+		<text>NVIDIA DLSS / DLAA (DX11 Runtime)</text>
+	</string>
+	<string id="ui_mm_lst_native_upscaler_fsr2">
+		<text>AMD FSR 2.2 (DX11 Runtime)</text>
+	</string>
+	<string id="ui_mm_lst_native_upscaler_q_native">
+		<text>Native AA / DLAA (100%)</text>
+	</string>
+	<string id="ui_mm_lst_native_upscaler_q_ultra">
+		<text>Ultra Quality (77%)</text>
+	</string>
+	<string id="ui_mm_lst_native_upscaler_q_quality">
+		<text>Quality (67%)</text>
+	</string>
+	<string id="ui_mm_lst_native_upscaler_q_balanced">
+		<text>Balanced (58%)</text>
+	</string>
+	<string id="ui_mm_lst_native_upscaler_q_perf">
+		<text>Performance (50%)</text>
+	</string>
+	<string id="ui_mm_lst_native_tonemap_legacy">
+		<text>Legacy (Uncharted 2)</text>
+	</string>
+	<string id="ui_mm_lst_native_tonemap_agx">
+		<text>AgX Filmic</text>
+	</string>
+	<string id="ui_mm_lst_native_tonemap_agx_punchy">
+		<text>AgX Punchy</text>
+	</string>
+	<string id="ui_mm_lst_native_q_low">
+		<text>Low</text>
+	</string>
+	<string id="ui_mm_lst_native_q_med">
+		<text>Medium</text>
+	</string>
+	<string id="ui_mm_lst_native_q_high">
+		<text>High</text>
+	</string>
+	<string id="ui_mm_lst_native_froxel_low">
+		<text>Low (128x72x48)</text>
+	</string>
+	<string id="ui_mm_lst_native_froxel_med">
+		<text>Medium (160x90x64)</text>
+	</string>
+	<string id="ui_mm_lst_native_froxel_high">
+		<text>High (240x135x96)</text>
+	</string>
+	<string id="ui_mm_lst_svp_quality_fast">
+		<text>Fast (Recommended)</text>
+	</string>
+	<string id="ui_mm_lst_svp_quality_full">
+		<text>Full Quality</text>
+	</string>
+	<string id="ui_mm_lst_svp_ssr_full">
+		<text>Full Reflections</text>
+	</string>
+	<string id="ui_mm_lst_svp_ssr_skip_water">
+		<text>Skip Water SSR</text>
+	</string>
+	<string id="ui_mm_lst_svp_ssr_skip_all">
+		<text>Skip All SSR</text>
+	</string>
 </string_table>
