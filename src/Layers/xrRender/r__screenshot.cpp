@@ -52,6 +52,16 @@ void CRender::ScreenshotImpl(ScreenshotMode mode, LPCSTR name, CMemoryWriter* me
 	if (ps_r4_hdr10_on) {
 		return;
 	}
+	if (!Device.b_is_Ready) {
+		return;
+	}
+
+	// Ensure any in-flight decoupled render thread frame has finished before touching HW.pContext or the swapchain backbuffer
+	Device.FlushRenderThread();
+
+	if (!HW.pBaseRT) {
+		return;
+	}
 #ifdef USE_DX11
 	PIX_EVENT(screenshot);
 #endif
@@ -439,6 +449,7 @@ void CRender::ScreenshotAsyncBegin()
 
 void CRender::ScreenshotAsyncEnd(CMemoryWriter& memory_writer)
 {
+	Device.FlushRenderThread();
 	VERIFY(!m_bMakeAsyncSS);
 
 	//	Don't own. No need to release.
@@ -578,6 +589,11 @@ void CRender::TakeScreenshot(LPCSTR path, Fvector2 dimensions, DxEncoding encodi
 	}
 	if (!Device.b_is_Ready) return;
 
+	// Ensure any in-flight decoupled render thread frame has finished before touching HW.pContext or the swapchain backbuffer
+	Device.FlushRenderThread();
+
+	if (!HW.pBaseRT) return;
+
 	string_path fname;
 	if (0 == strext(path)) strconcat(sizeof(fname), fname, path, ".dds");
 	else xr_strcpy(fname, sizeof(fname), path);
@@ -673,6 +689,7 @@ void CRender::TakeScreenshot(LPCSTR path, Fvector2 dimensions, DxEncoding encodi
 
 	// cleanup
 	_RELEASE(pSrcSmallTexture);
+	_RELEASE(pSrcTexture);
 }
 #else //DX
 // Antglobes: Export Screenshot Func + variable resolution & encoding

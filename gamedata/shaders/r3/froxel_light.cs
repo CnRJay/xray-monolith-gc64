@@ -34,12 +34,12 @@ void main(uint3 id : SV_DispatchThreadID)
         // vSunDir.xyz points from sun toward scene (same direction as photon travel),
         // so forward scatter peaks when viewDir aligns with -vSunDir (looking toward sun)
         float cosTheta = dot(viewDir, -vSunDir.xyz);
-        float phase = PhaseDualHG(cosTheta, g);
-        totalLight += vSunColor.rgb * (sunVis * phase * 2.8f);
+        float phase = min(PhaseDualHG(cosTheta, g), 1.35f);
+        totalLight += vSunColor.rgb * (sunVis * phase * 1.15f);
     }
 
     // 2. Shadowed spotlights accumulated from the live DX11 shadow atlas
-    totalLight += g_SpotAccum[id].rgb;
+    totalLight += g_SpotAccum[id].rgb * 1.6f;
 
     // 3. Dynamic point lights and unshadowed spotlights (campfires, anomalies, lamps, flashes)
     uint numLights = uint(vCascadeAndLights.z);
@@ -72,11 +72,11 @@ void main(uint3 id : SV_DispatchThreadID)
             ? PhaseDualHG(dot(viewDir, lightToFroxel), g * 0.8f)
             : (1.0f / (4.0f * FROXEL_PI));
 
-        totalLight += L.colorVol.rgb * (spotAtten * distAtten * phase * L.spotParams.y);
+        totalLight += L.colorVol.rgb * (spotAtten * distAtten * phase * L.spotParams.y * 1.6f);
     }
 
     // 4. Hemisphere / sky ambient scattering (keeps shadowed mist atmospheric without crushing blacks)
-    float3 ambientScatter = (vHemiColor.rgb * 0.14f + vAmbientColor.rgb * 0.10f + vFogColor.rgb * 0.08f) * (1.0f / (4.0f * FROXEL_PI));
+    float3 ambientScatter = (vHemiColor.rgb * 0.09f + vAmbientColor.rgb * 0.07f + vFogColor.rgb * 0.06f) * (1.0f / (4.0f * FROXEL_PI));
     totalLight += ambientScatter;
 
     float3 inScatter = totalLight * albedo * extinction;

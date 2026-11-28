@@ -10,6 +10,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [1.0.0-beta.2] - 2026-11-28
+
+> **Beta Pre-Release**: Bugfix update for the `1.0.0` public beta. Use `STALKER-Anomaly-DX11_v1.0.0-beta.2.zip` for normal play (profiling disabled), or `STALKER-Anomaly-ProfiledDX11_v1.0.0-beta.2.zip` if you want to capture Optick profiles (`prof_capture`) for bug reports. Always delete `appdata/shaders_cache` after extracting.
+
+### Fixed
+- **Screenshot Freeze / Deadlock with Decoupled Render Thread**: Fixed a hang when taking screenshots (F12 in-game or main menu, save-game thumbnails, console `screenshot`, demo record, or Lua `TakeScreenshot`) while `r__mt_decouple 1` is active. Screenshot entry points (`CRender::ScreenshotImpl`, `CRender::TakeScreenshot`, `CRender::ScreenshotAsyncEnd`) now flush the in-flight Render Thread frame (`Device.FlushRenderThread()`) before accessing the DX11 immediate context or swapchain backbuffer, and `CRenderThread::Wait()` guards against self-wait. Also fixed backbuffer COM reference leaks in `CRender::TakeScreenshot` and `CRenderTarget::DoAsyncScreenshot`.
+- **GitHub Release Pre-Release Flagging**: Fixed `grep` argument parsing in `.github/workflows/msbuild.yml` (`grep -qiE -- ...`) so `-alpha`, `-beta`, and `-rc` tags automatically publish as GitHub pre-releases.
+
+### Changed
+- **Rebalanced 3D Froxel Volumetric Fog Defaults (`r4_volumetric_froxels`)**:
+  - Scaled base extinction by weather `fog_density / fog_far` instead of a flat density offset so clear and partly-cloudy days stay crisp with visible distant trees, while foggy and rainy weather remains richly atmospheric.
+  - Reduced peak sun forward-scatter multiplier (`2.8` -> `1.15` with a phase cap), lowered sky blend factor (`0.55` -> `0.28`), softened height-fog boost (`1.85` -> `1.35`), and capped eye-adaptation exposure scaling in `froxel_apply.ps` (`3.0` -> `1.6`) so looking toward the sun from shade no longer washes out the horizon.
+  - Compensated dynamic point lights and shadowed spotlights (`1.6x`) so flashlights, campfires, and anomalies stay clearly visible in clear night weather.
+
+---
+
 ## [1.0.0-beta] - 2026-11-27
 
 > **Beta Pre-Release**: Public beta testing build ahead of the final `1.0.0` release. Use `STALKER-Anomaly-DX11_v1.0.0-beta.zip` for normal play (profiling disabled), or `STALKER-Anomaly-ProfiledDX11_v1.0.0-beta.zip` if you want to capture Optick profiles (`prof_capture`) for bug reports. One executable works on all 64-bit CPUs (AVX2 and AVX-512 are detected automatically at runtime). Always delete `appdata/shaders_cache` after extracting.

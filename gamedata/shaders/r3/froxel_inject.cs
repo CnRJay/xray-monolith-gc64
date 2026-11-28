@@ -13,14 +13,17 @@ void main(uint3 id : SV_DispatchThreadID)
     float3 worldPos = FroxelToWorldPos(id, jitter);
 
     // Base weather fog density scaled into physically balanced extinction units (1/m)
+    // Scale by fog_density / fog_far so clear weather (large fog_far) stays crisp while dense fog/rain stays rich
     float envFog = clamp(vFogParams.x, 0.0f, 2.0f);
+    float fogFar = max(vFogParams.z, 50.0f);
+    float weatherFogRate = clamp(envFog / fogFar, 0.0f, 0.015f);
     float rainBoost = saturate(vFogParams.w) * 0.55f;
-    float baseExtinction = (0.0022f + envFog * 0.0065f + rainBoost * 0.0045f) * vFogColor.w;
+    float baseExtinction = (0.00035f + weatherFogRate * 0.65f + rainBoost * 0.0018f) * vFogColor.w;
 
     // Gentle height-fog stratification relative to camera ground elevation
     float relHeight = worldPos.y - (vCameraPos.y - 1.6f);
-    float heightFalloff = exp(-max(relHeight, -6.0f) * 0.035f);
-    heightFalloff = clamp(heightFalloff, 0.18f, 1.85f);
+    float heightFalloff = exp(-max(relHeight, -4.0f) * 0.045f);
+    heightFalloff = clamp(heightFalloff, 0.15f, 1.35f);
 
     // Animated 3D wind-driven atmospheric mist pockets
     float windSpeed = clamp(vHemiColor.w * 0.08f, 0.15f, 1.5f);

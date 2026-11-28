@@ -71,7 +71,7 @@ void CRenderThread::Submit(std::function<void()>&& work)
 
 void CRenderThread::Wait()
 {
-	if (!m_running.load(std::memory_order_acquire))
+	if (!m_running.load(std::memory_order_acquire) || s_is_render_thread)
 		return;
 
 	const u64 target = m_submitted_gen.load(std::memory_order_acquire);
