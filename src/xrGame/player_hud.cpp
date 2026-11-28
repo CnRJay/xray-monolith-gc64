@@ -610,6 +610,9 @@ void hud_item_measures::load(const shared_str& sect_name, IKinematics* K)
 
 attachable_hud_item::~attachable_hud_item()
 {
+	if (Device.IsDecoupledRenderBusy())
+		Device.FlushRenderThread();
+
 	if (m_parent_hud_item->m_instance_holder_hud) m_parent_hud_item->m_instance_holder_hud->ClearModelInstance();
 
 	IRenderVisual* v = m_model->dcast_RenderVisual();
@@ -821,6 +824,9 @@ player_hud::player_hud()
 
 player_hud::~player_hud()
 {
+	if (Device.IsDecoupledRenderBusy())
+		Device.FlushRenderThread();
+
 	IRenderVisual* v = m_model->dcast_RenderVisual();
 	::Render->model_Delete(v);
 	m_model = nullptr;
@@ -891,6 +897,9 @@ void player_hud::load(const shared_str& player_hud_sect, bool force)
 	m_sect_name = player_hud_sect;
 
 	if (script_override_arms) return;
+
+	if (Device.IsDecoupledRenderBusy())
+		Device.FlushRenderThread();
 
 	if (m_model)
 	{
@@ -2051,6 +2060,9 @@ void player_hud::delete_script_anim_item_model()
 {
 	if (!script_anim_item_model)
 		return;
+
+	if (Device.IsDecoupledRenderBusy())
+		Device.FlushRenderThread();
 
 	IRenderVisual* v = script_anim_item_model->dcast_RenderVisual();
 	::Render->model_Delete(v);

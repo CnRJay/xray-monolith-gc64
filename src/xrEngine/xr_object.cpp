@@ -73,6 +73,9 @@ void CObject::cNameVisual_set(shared_str N)
 	if (*N && *NameVisual)
 		if (N == NameVisual) return;
 
+	if (Device.IsDecoupledRenderBusy())
+		Device.FlushRenderThread();
+
 	// replace model
 	if (*N && N[0])
 	{
