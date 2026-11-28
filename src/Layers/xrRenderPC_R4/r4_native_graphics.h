@@ -112,6 +112,13 @@ public:
 	void ApplySkyAndCloudsToScene(ID3D11RenderTargetView* sceneRtv, ID3D11ShaderResourceView* posSrv,
 		ID3D11ShaderResourceView* tonemapSrv, u32 width, u32 height, bool msaa, bool isSVP);
 
+	// Tier 5: 256-Bin Compute Log-Luminance Histogram Auto-Exposure & AgX Filmic Tonemapping
+	bool DispatchAndExportHistogramExposure(ID3D11ShaderResourceView* bloomLumSrv,
+		ID3D11ShaderResourceView* prevLumSrv, ID3D11RenderTargetView* dstLumRtv,
+		float middleGray, float lowLum, float adaptDt, float tonemapAmount);
+	void ApplyAgXTonemap(ID3D11RenderTargetView* dstRtv, ID3D11ShaderResourceView* srcSrv,
+		u32 width, u32 height, int mode, float exposureMult);
+
 private:
 	struct SNativeFrameCB
 	{
@@ -150,11 +157,14 @@ private:
 		Fvector4 vCloudShadowParams;
 		Fvector4 vSunDirWorld;
 		Fvector4 vFogColorWorld;
+		Fvector4 vExposureParams;
+		Fvector4 vTonemapParams;
 	};
 
 	bool EnsureShaders();
 	bool EnsureSTBN();
 	bool EnsureCloudResources();
+	bool EnsureExposureResources();
 	bool EnsureSizeResources(u32 width, u32 height);
 	void ReleaseSizeResources();
 	void PopulateSkyCloudCB(bool sunEnabled, bool isSVP);
@@ -260,6 +270,11 @@ private:
 	ID3D11PixelShader* m_psCloudShadowApply = nullptr;
 	ID3D11PixelShader* m_psCloudShadowApplyMsaa = nullptr;
 
+	ID3D11ComputeShader* m_csHistBuild = nullptr;
+	ID3D11ComputeShader* m_csHistAdapt = nullptr;
+	ID3D11PixelShader* m_psExposureExport = nullptr;
+	ID3D11PixelShader* m_psAgxApply = nullptr;
+
 	// Constant buffer & pipeline states
 	ID3D11Buffer* m_cbFrame = nullptr;
 	ID3D11SamplerState* m_smpPointClamp = nullptr;
@@ -287,6 +302,13 @@ private:
 	ID3D11Texture2D* m_cloudShadowTex = nullptr;
 	ID3D11ShaderResourceView* m_cloudShadowSrv = nullptr;
 	ID3D11UnorderedAccessView* m_cloudShadowUav = nullptr;
+
+	// Tier 5: 256-Bin Log-Luminance Histogram buffer & 1x1 adapted exposure output
+	ID3D11Buffer* m_histBuf = nullptr;
+	ID3D11UnorderedAccessView* m_histUav = nullptr;
+	ID3D11Texture2D* m_exposureOutTex = nullptr;
+	ID3D11ShaderResourceView* m_exposureOutSrv = nullptr;
+	ID3D11UnorderedAccessView* m_exposureOutUav = nullptr;
 
 	// Tier 3: Cached Top-Down Orthographic Rain Occlusion Depth Map (512x512 D32_FLOAT / R32_FLOAT)
 	ID3D11Texture2D* m_rainOccTex = nullptr;

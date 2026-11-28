@@ -1,0 +1,15 @@
+// 1-pixel export of compute-adapted exposure into X-Ray's rt_LUM_pool[1]
+
+Texture2D<float> g_ExposureTex : register(t0);
+
+struct PSIn
+{
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+};
+
+float4 main(PSIn i) : SV_Target
+{
+    float e = g_ExposureTex.Load(int3(0, 0, 0));
+    return float4(e, e, e, e);
+}

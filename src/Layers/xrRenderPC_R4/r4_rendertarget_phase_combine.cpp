@@ -959,6 +959,19 @@ void CRenderTarget::phase_combine()
 		svp_copy_end(SVP_CP_HIST);
 	}
 
+	// Native AgX Filmic Tonemapping (SDR only; automatically defers to HDR10, NVG, and HeatVision)
+	const bool use_native_agx = (ps_r4_native_graphics && ps_r4_native_tonemap > 0 &&
+		!RImplementation.o.dx11_hdr10 && !_menu_pp &&
+		ps_r2_nightvision == 0 && ps_r2_heatvision == 0 &&
+		m_native_gfx && m_native_gfx->HasHiZThisFrame() && rt_Generic_0 && rt_Generic);
+	if (use_native_agx)
+	{
+		HW.pContext->CopyResource(rt_Generic->pTexture->surface_get(), rt_Generic_0->pTexture->surface_get());
+		m_native_gfx->ApplyAgXTonemap(rt_Generic_0->pRT, rt_Generic->pTexture->get_SRView(),
+			Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
+			ps_r4_native_tonemap, ps_r2_tnmp_exposure);
+	}
+
 	// PP enabled ?
 	//	Render to RT texture to be able to copy RT even in windowed mode.
 	BOOL PP_Complex = u_need_PP() | (BOOL)RImplementation.m_bMakeAsyncSS;
@@ -1082,7 +1095,7 @@ void CRenderTarget::phase_combine()
 
 		RCache.set_c("tnmp_exposure", ps_r2_tnmp_exposure);
 		RCache.set_c("tnmp_gamma", ps_r2_tnmp_gamma);
-		RCache.set_c("tnmp_onoff", ps_r2_tnmp_onoff);
+		RCache.set_c("tnmp_onoff", use_native_agx ? 0.0f : ps_r2_tnmp_onoff);
 
 		//////////
 

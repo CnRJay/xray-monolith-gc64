@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "r4_native_graphics.h"
 #include "../../xrEngine/svp_gameplay_cvars.h"
 
 #pragma pack(push,4)
@@ -20,6 +21,30 @@ struct v_filter
 
 void CRenderTarget::phase_luminance()
 {
+	// Native 256-Bin Compute Log-Luminance Histogram Auto-Exposure (center-weighted + outlier-trimmed)
+	if (ps_r4_native_graphics && ps_r4_native_exposure && m_native_gfx && m_native_gfx->HasHiZThisFrame() &&
+		rt_Bloom_1 && rt_LUM_pool[0] && rt_LUM_pool[1])
+	{
+		const bool svp_tm = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
+		const auto& optic_config = Device.m_SecondViewport.RenderOpticConfig();
+		const float optic_adapt = optic_config.typed_route ? optic_config.adapt_speed : ps_s3ds_adapt_speed;
+		const float optic_mgrey = optic_config.typed_route ? optic_config.middle_grey : ps_s3ds_middle_grey;
+		const float tm_adapt = (svp_tm && optic_adapt > 0.f) ? optic_adapt : ps_r2_tonemap_adaptation;
+		const float tm_mgrey = (svp_tm && optic_mgrey > 0.f) ? optic_mgrey : ps_r2_tonemap_middlegray;
+		const float adaptDt = Device.m_rt_view.fTimeDelta * tm_adapt;
+		const float amount = ps_r2_ls_flags.test(R2FLAG_TONEMAP) ? ps_r2_tonemap_amount : 0.0f;
+
+		if (m_native_gfx->DispatchAndExportHistogramExposure(
+			rt_Bloom_1->pTexture->get_SRView(),
+			rt_LUM_pool[0]->pTexture->get_SRView(),
+			rt_LUM_pool[1]->pRT,
+			tm_mgrey, ps_r2_tonemap_low_lum, adaptDt, amount))
+		{
+			RCache.set_Z(TRUE);
+			return;
+		}
+	}
+
 	u32 Offset = 0;
 	//	float	eps		= EPS_S;
 	float eps = 0;

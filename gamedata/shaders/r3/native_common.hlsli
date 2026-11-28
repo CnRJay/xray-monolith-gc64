@@ -38,6 +38,8 @@ cbuffer NativeFrameCB : register(b0)
     float4 vCloudShadowParams; // x = shadowOriginX, y = shadowOriginZ, z = shadowExtent (m), w = shadowStrength (0..1)
     float4 vSunDirWorld;       // xyz = world dir TOWARD sun (normalized), w = sunActive (0..1)
     float4 vFogColorWorld;     // xyz = live weather fog_color, w = fogFar
+    float4 vExposureParams;    // x = middleGray, y = lowLum, z = adaptDt, w = tonemapAmount (0..1)
+    float4 vTonemapParams;     // x = mode (1=AgX Filmic, 2=AgX Punchy), y = exposureMult, z = gamma, w = unused
 };
 
 static const float NATIVE_PI = 3.14159265359f;

@@ -1890,6 +1890,25 @@
 		<text>Projects real-time moving shadows from the 3D volumetric cloud deck onto sunlit terrain and structures. Default: On.</text>
 	</string>
 
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_tonemap">
+		<text>Filmic Tonemapper (r4_native_tonemap)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_tonemap_desc">
+		<text>Selects the SDR filmic tonemapping operator. AgX preserves natural highlight color roll-off on fire, anomalies, and sunsets without neon-yellow clipping. Automatically defers to HDR10 or NVG when active. Default: AgX Filmic.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_exposure">
+		<text>256-Bin Histogram Auto-Exposure (r4_native_exposure)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_exposure_desc">
+		<text>Replaces the legacy average luminance meter with a center-weighted, outlier-trimmed 256-bin log-luminance compute histogram and smooth asymmetric eye adaptation. Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_shadow_stab">
+		<text>Sun Shadow Texel Stabilization (r4_native_shadow_stab)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_shadow_stab_desc">
+		<text>Snaps all 3 sun shadow cascades to exact 1-texel world-space increments to eliminate crawling and shimmering shadow edges during camera movement. Default: On.</text>
+	</string>
+
 	<!-- Expanded True PIP Scope Options -->
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_scale">
 		<text>Scope Render Resolution Scale (r__svp_scale)</text>

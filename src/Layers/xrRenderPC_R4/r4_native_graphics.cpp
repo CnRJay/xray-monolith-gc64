@@ -403,6 +403,12 @@ void CNativeGraphics::Destroy()
 	_RELEASE(m_cloudNoiseSrv);
 	_RELEASE(m_cloudNoiseTex);
 
+	_RELEASE(m_histUav);
+	_RELEASE(m_histBuf);
+	_RELEASE(m_exposureOutUav);
+	_RELEASE(m_exposureOutSrv);
+	_RELEASE(m_exposureOutTex);
+
 	_RELEASE(m_rainOccSrv);
 	_RELEASE(m_rainOccDsv);
 	_RELEASE(m_rainOccTex);
@@ -463,6 +469,11 @@ void CNativeGraphics::Destroy()
 	_RELEASE(m_psSkyApplyMsaa);
 	_RELEASE(m_psCloudShadowApply);
 	_RELEASE(m_psCloudShadowApplyMsaa);
+
+	_RELEASE(m_csHistBuild);
+	_RELEASE(m_csHistAdapt);
+	_RELEASE(m_psExposureExport);
+	_RELEASE(m_psAgxApply);
 
 	_RELEASE(m_vsApply);
 	_RELEASE(m_psApply);
@@ -603,7 +614,9 @@ bool CNativeGraphics::EnsureShaders()
 		!loadCS("native_cloud_noise.cs", nullptr, &m_csCloudNoise) ||
 		!loadCS("native_clouds.cs", nullptr, &m_csClouds) ||
 		!loadCS("native_clouds_temporal.cs", nullptr, &m_csCloudsTemporal) ||
-		!loadCS("native_cloud_shadow.cs", nullptr, &m_csCloudShadow))
+		!loadCS("native_cloud_shadow.cs", nullptr, &m_csCloudShadow) ||
+		!loadCS("native_histogram_build.cs", nullptr, &m_csHistBuild) ||
+		!loadCS("native_histogram_adapt.cs", nullptr, &m_csHistAdapt))
 	{
 		Destroy();
 		m_initAttempted = true;
@@ -647,7 +660,9 @@ bool CNativeGraphics::EnsureShaders()
 		!loadPS("native_sky_apply.ps", nullptr, &m_psSkyApply) ||
 		!loadPS("native_sky_apply.ps", msaaMacros, &m_psSkyApplyMsaa) ||
 		!loadPS("native_cloud_shadow_apply.ps", nullptr, &m_psCloudShadowApply) ||
-		!loadPS("native_cloud_shadow_apply.ps", msaaMacros, &m_psCloudShadowApplyMsaa))
+		!loadPS("native_cloud_shadow_apply.ps", msaaMacros, &m_psCloudShadowApplyMsaa) ||
+		!loadPS("native_exposure_export.ps", nullptr, &m_psExposureExport) ||
+		!loadPS("native_agx_apply.ps", nullptr, &m_psAgxApply))
 	{
 		Destroy();
 		m_initAttempted = true;
@@ -771,7 +786,7 @@ bool CNativeGraphics::EnsureShaders()
 		HW.pDevice->CreateRasterizerState(&rsd, &m_rsNoCull);
 	}
 
-	if (!EnsureSTBN() || !EnsureCloudResources())
+	if (!EnsureSTBN() || !EnsureCloudResources() || !EnsureExposureResources())
 	{
 		Destroy();
 		m_initAttempted = true;
@@ -779,7 +794,7 @@ bool CNativeGraphics::EnsureShaders()
 	}
 
 	m_shadersReady = true;
-	Msg("* [NATIVE_GFX] Native DX11 Compute Graphics (Hi-Z + STBN + XeGTAO + Contact Shadows + Hi-Z SSGI + GGX SSR + Wetness/Puddles + Volumetric Rain + TAA/RCAS + Karis Bloom + Physical Sky & 3D Clouds) initialized.");
+	Msg("* [NATIVE_GFX] Native DX11 Compute Graphics (Hi-Z + STBN + XeGTAO + Contact Shadows + Hi-Z SSGI + GGX SSR + Wetness/Puddles + Volumetric Rain + TAA/RCAS + Karis Bloom + Physical Sky & 3D Clouds + 256-Bin Exposure + AgX) initialized.");
 	return true;
 }
 
@@ -2758,6 +2773,265 @@ void CNativeGraphics::ApplySkyAndCloudsToScene(ID3D11RenderTargetView* sceneRtv,
 
 	ID3D11ShaderResourceView* nullSrvs[3]{};
 	HW.pContext->PSSetShaderResources(0, 3, nullSrvs);
+
+	HW.pContext->VSSetShader(oldVs, nullptr, 0);
+	HW.pContext->PSSetShader(oldPs, nullptr, 0);
+	HW.pContext->GSSetShader(oldGs, nullptr, 0);
+	HW.pContext->IASetInputLayout(oldLayout);
+	HW.pContext->IASetPrimitiveTopology(oldTopo);
+	if (numVps > 0) HW.pContext->RSSetViewports(numVps, oldVps);
+	HW.pContext->RSSetState(oldRs);
+	HW.pContext->OMSetDepthStencilState(oldDs, oldStencilRef);
+	HW.pContext->OMSetBlendState(oldBlend, oldBlendFactor, oldSampleMask);
+	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
+
+	_RELEASE(oldVs);
+	_RELEASE(oldPs);
+	_RELEASE(oldGs);
+	_RELEASE(oldLayout);
+	_RELEASE(oldRs);
+	_RELEASE(oldDs);
+	_RELEASE(oldBlend);
+	for (auto* rtv : oldRtvs) _RELEASE(rtv);
+	_RELEASE(oldDsv);
+}
+
+bool CNativeGraphics::EnsureExposureResources()
+{
+	if (m_histUav && m_exposureOutSrv)
+		return true;
+	if (!HW.pDevice || !HW.pContext)
+		return false;
+
+	if (!m_histBuf)
+	{
+		u32 initZeros[256]{};
+		D3D11_BUFFER_DESC bd{};
+		bd.ByteWidth = 256u * sizeof(u32);
+		bd.Usage = D3D11_USAGE_DEFAULT;
+		bd.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+		bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+		D3D11_SUBRESOURCE_DATA init{};
+		init.pSysMem = initZeros;
+		if (FAILED(HW.pDevice->CreateBuffer(&bd, &init, &m_histBuf)))
+			return false;
+
+		D3D11_UNORDERED_ACCESS_VIEW_DESC ud{};
+		ud.Format = DXGI_FORMAT_R32_TYPELESS;
+		ud.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+		ud.Buffer.FirstElement = 0;
+		ud.Buffer.NumElements = 256u;
+		ud.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
+		if (FAILED(HW.pDevice->CreateUnorderedAccessView(m_histBuf, &ud, &m_histUav)))
+			return false;
+	}
+
+	if (!m_exposureOutTex)
+	{
+		if (!CreateTex2DUavSrv(1u, 1u, DXGI_FORMAT_R32_FLOAT, &m_exposureOutTex, &m_exposureOutSrv, &m_exposureOutUav))
+			return false;
+		const FLOAT one4[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+		HW.pContext->ClearUnorderedAccessViewFloat(m_exposureOutUav, one4);
+	}
+
+	return true;
+}
+
+bool CNativeGraphics::DispatchAndExportHistogramExposure(ID3D11ShaderResourceView* bloomLumSrv,
+	ID3D11ShaderResourceView* prevLumSrv, ID3D11RenderTargetView* dstLumRtv,
+	float middleGray, float lowLum, float adaptDt, float tonemapAmount)
+{
+	if (!m_csHistBuild || !m_csHistAdapt || !m_psExposureExport ||
+		!m_histUav || !m_exposureOutUav || !m_exposureOutSrv ||
+		!bloomLumSrv || !prevLumSrv || !dstLumRtv)
+		return false;
+
+	PIX_EVENT(NATIVE_HISTOGRAM_EXPOSURE);
+
+	m_cbData.vExposureParams.set(
+		clampr(middleGray, 0.05f, 2.0f),
+		clampr(lowLum, 0.01f, 1.0f),
+		clampr(adaptDt, 0.0f, 1.0f),
+		clampr(tonemapAmount, 0.0f, 1.0f));
+	UploadFrameCB();
+
+	ID3D11RenderTargetView* oldRtvs[8]{};
+	ID3D11DepthStencilView* oldDsv = nullptr;
+	HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
+	ID3D11RenderTargetView* nullRtvs[8]{};
+	HW.pContext->OMSetRenderTargets(8, nullRtvs, nullptr);
+
+	// Pass 1: Build 256-bin center-weighted log-luminance histogram from rt_Bloom_1 (256x256)
+	{
+		HW.pContext->CSSetShader(m_csHistBuild, nullptr, 0);
+		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
+		HW.pContext->CSSetShaderResources(0, 1, &bloomLumSrv);
+		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_histUav, nullptr);
+		HW.pContext->Dispatch(16u, 16u, 1u);
+		UnbindComputeSlots();
+	}
+
+	// Pass 2: Percentile-trimmed log average + asymmetric human-eye temporal adaptation (clears histogram in-place)
+	{
+		ID3D11UnorderedAccessView* uavs[2] = { m_histUav, m_exposureOutUav };
+		HW.pContext->CSSetShader(m_csHistAdapt, nullptr, 0);
+		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
+		HW.pContext->CSSetShaderResources(0, 1, &prevLumSrv);
+		HW.pContext->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
+		HW.pContext->Dispatch(1u, 1u, 1u);
+		UnbindComputeSlots();
+	}
+
+	// Pass 3: 1-pixel export directly into rt_LUM_pool[1]
+	{
+		ID3D11BlendState* oldBlend = nullptr;
+		FLOAT oldBlendFactor[4]{};
+		UINT oldSampleMask = 0xFFFFFFFF;
+		HW.pContext->OMGetBlendState(&oldBlend, oldBlendFactor, &oldSampleMask);
+
+		ID3D11DepthStencilState* oldDs = nullptr;
+		UINT oldStencilRef = 0;
+		HW.pContext->OMGetDepthStencilState(&oldDs, &oldStencilRef);
+
+		ID3D11RasterizerState* oldRs = nullptr;
+		HW.pContext->RSGetState(&oldRs);
+
+		UINT numVps = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+		D3D11_VIEWPORT oldVps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+		HW.pContext->RSGetViewports(&numVps, oldVps);
+
+		D3D11_PRIMITIVE_TOPOLOGY oldTopo = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+		HW.pContext->IAGetPrimitiveTopology(&oldTopo);
+
+		ID3D11InputLayout* oldLayout = nullptr;
+		HW.pContext->IAGetInputLayout(&oldLayout);
+
+		ID3D11VertexShader* oldVs = nullptr;
+		ID3D11PixelShader* oldPs = nullptr;
+		ID3D11GeometryShader* oldGs = nullptr;
+		HW.pContext->VSGetShader(&oldVs, nullptr, nullptr);
+		HW.pContext->PSGetShader(&oldPs, nullptr, nullptr);
+		HW.pContext->GSGetShader(&oldGs, nullptr, nullptr);
+
+		ID3D11RenderTargetView* outRtv[1] = { dstLumRtv };
+		HW.pContext->OMSetRenderTargets(1, outRtv, nullptr);
+
+		D3D11_VIEWPORT vp{};
+		vp.Width = 1.0f;
+		vp.Height = 1.0f;
+		vp.MaxDepth = 1.0f;
+		HW.pContext->RSSetViewports(1, &vp);
+
+		const FLOAT bf[4] = { 0.f, 0.f, 0.f, 0.f };
+		HW.pContext->OMSetBlendState(m_blendReplace, bf, 0xFFFFFFFF);
+		HW.pContext->OMSetDepthStencilState(m_dsDisabled, 0);
+		HW.pContext->RSSetState(m_rsNoCull);
+
+		HW.pContext->IASetInputLayout(nullptr);
+		HW.pContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		HW.pContext->VSSetShader(m_vsApply, nullptr, 0);
+		HW.pContext->GSSetShader(nullptr, nullptr, 0);
+		HW.pContext->PSSetShader(m_psExposureExport, nullptr, 0);
+		HW.pContext->PSSetShaderResources(0, 1, &m_exposureOutSrv);
+		HW.pContext->Draw(3, 0);
+
+		ID3D11ShaderResourceView* nullSrv[1]{};
+		HW.pContext->PSSetShaderResources(0, 1, nullSrv);
+
+		HW.pContext->VSSetShader(oldVs, nullptr, 0);
+		HW.pContext->PSSetShader(oldPs, nullptr, 0);
+		HW.pContext->GSSetShader(oldGs, nullptr, 0);
+		HW.pContext->IASetInputLayout(oldLayout);
+		HW.pContext->IASetPrimitiveTopology(oldTopo);
+		if (numVps > 0) HW.pContext->RSSetViewports(numVps, oldVps);
+		HW.pContext->RSSetState(oldRs);
+		HW.pContext->OMSetDepthStencilState(oldDs, oldStencilRef);
+		HW.pContext->OMSetBlendState(oldBlend, oldBlendFactor, oldSampleMask);
+
+		_RELEASE(oldVs);
+		_RELEASE(oldPs);
+		_RELEASE(oldGs);
+		_RELEASE(oldLayout);
+		_RELEASE(oldRs);
+		_RELEASE(oldDs);
+		_RELEASE(oldBlend);
+	}
+
+	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
+	for (auto* rtv : oldRtvs) _RELEASE(rtv);
+	_RELEASE(oldDsv);
+	return true;
+}
+
+void CNativeGraphics::ApplyAgXTonemap(ID3D11RenderTargetView* dstRtv, ID3D11ShaderResourceView* srcSrv,
+	u32 width, u32 height, int mode, float exposureMult)
+{
+	if (!m_psAgxApply || !dstRtv || !srcSrv || mode <= 0)
+		return;
+
+	PIX_EVENT(NATIVE_AGX_TONEMAP);
+
+	m_cbData.vTonemapParams.set(float(clampr(mode, 1, 2)), clampr(exposureMult, 0.25f, 3.0f), 1.0f, 0.0f);
+	UploadFrameCB();
+
+	ID3D11RenderTargetView* oldRtvs[8]{};
+	ID3D11DepthStencilView* oldDsv = nullptr;
+	HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
+
+	ID3D11BlendState* oldBlend = nullptr;
+	FLOAT oldBlendFactor[4]{};
+	UINT oldSampleMask = 0xFFFFFFFF;
+	HW.pContext->OMGetBlendState(&oldBlend, oldBlendFactor, &oldSampleMask);
+
+	ID3D11DepthStencilState* oldDs = nullptr;
+	UINT oldStencilRef = 0;
+	HW.pContext->OMGetDepthStencilState(&oldDs, &oldStencilRef);
+
+	ID3D11RasterizerState* oldRs = nullptr;
+	HW.pContext->RSGetState(&oldRs);
+
+	UINT numVps = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+	D3D11_VIEWPORT oldVps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+	HW.pContext->RSGetViewports(&numVps, oldVps);
+
+	D3D11_PRIMITIVE_TOPOLOGY oldTopo = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+	HW.pContext->IAGetPrimitiveTopology(&oldTopo);
+
+	ID3D11InputLayout* oldLayout = nullptr;
+	HW.pContext->IAGetInputLayout(&oldLayout);
+
+	ID3D11VertexShader* oldVs = nullptr;
+	ID3D11PixelShader* oldPs = nullptr;
+	ID3D11GeometryShader* oldGs = nullptr;
+	HW.pContext->VSGetShader(&oldVs, nullptr, nullptr);
+	HW.pContext->PSGetShader(&oldPs, nullptr, nullptr);
+	HW.pContext->GSGetShader(&oldGs, nullptr, nullptr);
+
+	ID3D11RenderTargetView* outRtv[1] = { dstRtv };
+	HW.pContext->OMSetRenderTargets(1, outRtv, nullptr);
+
+	D3D11_VIEWPORT vp{};
+	vp.Width = float(width);
+	vp.Height = float(height);
+	vp.MaxDepth = 1.0f;
+	HW.pContext->RSSetViewports(1, &vp);
+
+	const FLOAT bf[4] = { 0.f, 0.f, 0.f, 0.f };
+	HW.pContext->OMSetBlendState(m_blendReplace, bf, 0xFFFFFFFF);
+	HW.pContext->OMSetDepthStencilState(m_dsDisabled, 0);
+	HW.pContext->RSSetState(m_rsNoCull);
+
+	HW.pContext->IASetInputLayout(nullptr);
+	HW.pContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	HW.pContext->VSSetShader(m_vsApply, nullptr, 0);
+	HW.pContext->GSSetShader(nullptr, nullptr, 0);
+	HW.pContext->PSSetShader(m_psAgxApply, nullptr, 0);
+	HW.pContext->PSSetConstantBuffers(0, 1, &m_cbFrame);
+	HW.pContext->PSSetShaderResources(0, 1, &srcSrv);
+	HW.pContext->Draw(3, 0);
+
+	ID3D11ShaderResourceView* nullSrv[1]{};
+	HW.pContext->PSSetShaderResources(0, 1, nullSrv);
 
 	HW.pContext->VSSetShader(oldVs, nullptr, 0);
 	HW.pContext->PSSetShader(oldPs, nullptr, 0);

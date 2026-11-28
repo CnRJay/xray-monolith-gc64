@@ -365,6 +365,9 @@ float ps_r4_native_sky_blend = 0.65f;
 int ps_r4_native_clouds = 1;
 float ps_r4_native_clouds_coverage = 1.0f;
 int ps_r4_native_cloud_shadows = 1;
+int ps_r4_native_exposure = 1;
+int ps_r4_native_tonemap = 1;
+int ps_r4_native_shadow_stab = 1;
 
 // HDR10 parameters
 float ps_r4_hdr10_whitepoint_nits = 400.0f; // r4-only, default = 400 nits
@@ -1766,6 +1769,9 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_native_clouds", &ps_r4_native_clouds, 0, 1);
 	CMD4(CCC_Float, "r4_native_clouds_coverage", &ps_r4_native_clouds_coverage, 0.0f, 2.0f);
 	CMD4(CCC_Integer, "r4_native_cloud_shadows", &ps_r4_native_cloud_shadows, 0, 1);
+	CMD4(CCC_Integer, "r4_native_exposure", &ps_r4_native_exposure, 0, 1);
+	CMD4(CCC_Integer, "r4_native_tonemap", &ps_r4_native_tonemap, 0, 2);
+	CMD4(CCC_Integer, "r4_native_shadow_stab", &ps_r4_native_shadow_stab, 0, 1);
 	CMD4(CCC_Integer, "r4_reflex", &ps_r4_reflex, 0, 2);
 	{
 		class CCC_NativePreset : public CCC_Integer
@@ -1785,6 +1791,9 @@ void xrRender_initconsole()
 				ps_r4_native_wetness = 1;
 				ps_r4_native_rain = 1;
 				ps_r4_native_sky = 1;
+				ps_r4_native_exposure = 1;
+				ps_r4_native_tonemap = 1;
+				ps_r4_native_shadow_stab = 1;
 				ps_r4_volumetric_froxels = 1;
 				ps_r4_native_gtao = 1;
 				ps_r4_native_contact_shadows = 1;

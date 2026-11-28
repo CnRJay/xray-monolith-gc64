@@ -42,13 +42,23 @@ local _full = filter_false(page {
 
 	line {},
 
-	-- Anti-Aliasing, Sharpening & Bloom
+	-- Anti-Aliasing, Sharpening, Tonemapping, Exposure & Bloom
 	get_item_if_exists(list_bool { id = "r4_native_taa", def = "1" }),
 	get_item_if_exists(track {
 		id = "r4_native_rcas_sharpness",
 		def = 0.45,
 		step = 0.05,
 	}),
+	get_item_if_exists(list {
+		id = "r4_native_tonemap",
+		content = {
+			{ "0", "Legacy (Uncharted 2)" },
+			{ "1", "AgX Filmic" },
+			{ "2", "AgX Punchy" },
+		},
+	}),
+	get_item_if_exists(list_bool { id = "r4_native_exposure", def = "1" }),
+	get_item_if_exists(list_bool { id = "r4_native_shadow_stab", def = "1" }),
 	get_item_if_exists(list_bool { id = "r4_native_bloom", def = "1" }),
 	get_item_if_exists(track {
 		id = "r4_native_bloom_intensity",

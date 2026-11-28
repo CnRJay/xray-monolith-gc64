@@ -473,6 +473,25 @@ bool CRender::prepare_sun_cascade(u32 cascade_ind)
 			for (u32 p = 0; p < cull_planes.size(); p++)
 				cull_frustum._add(cull_planes[p]);
 
+			if (ps_r4_native_graphics && ps_r4_native_shadow_stab)
+			{
+				// True 1-texel world-space origin stabilization in light-clip space (eliminates 4-texel shadow crawl)
+				const float halfSmap = float(o.smapsize) * 0.5f;
+				Fvector shadowOrigin = { 0.0f, 0.0f, 0.0f };
+				cull_xform.transform(shadowOrigin);
+				shadowOrigin.x *= halfSmap;
+				shadowOrigin.y *= halfSmap;
+
+				const float roundX = floorf(shadowOrigin.x + 0.5f);
+				const float roundY = floorf(shadowOrigin.y + 0.5f);
+				const float offsetX = (roundX - shadowOrigin.x) / halfSmap;
+				const float offsetY = (roundY - shadowOrigin.y) / halfSmap;
+
+				Fmatrix texelSnap;
+				texelSnap.translate(offsetX, offsetY, 0.0f);
+				cull_xform.mulA_44(texelSnap);
+			}
+			else
 			{
 				Fvector cam_proj = Device.vCameraPosition;
 				const float align_aim_step_coef = 4.f;
