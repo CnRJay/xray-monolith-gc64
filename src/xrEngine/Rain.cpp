@@ -288,6 +288,14 @@ void CEffect_Rain::UpdateItems()
 		rain_radius = ps_ssfx_rain_drops_setup.y;
 	}
 #endif
+	// Boost close-up 3D drop density & fall speed smoothly during heavy downpours
+	const float rawRain = clampr(g_pGamePersistent->Environment().CurrentEnv->rain_density, 0.f, 1.f);
+	if (rawRain > 0.35f)
+	{
+		const float stormT = (rawRain - 0.35f) / 0.65f;
+		rain_max_particles = iFloor(float(rain_max_particles) * (1.0f + 0.85f * stormT));
+		_drop_speed *= (1.0f + 0.35f * stormT);
+	}
 
 	u32 desired_items = iFloor(0.01f * (1.f + factor * r_rain_k) * float(rain_max_particles));
 

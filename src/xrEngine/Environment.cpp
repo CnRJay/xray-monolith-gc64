@@ -549,6 +549,24 @@ void CEnvironment::lerp(float& current_weight)
 	if (!m_paused)
 		CurrentEnv->lerp(this, *Current[0], *Current[1], current_weight, EM, mpower);
 
+	// Always accumulate/dry wetness even when Weather Editor locks m_paused, as long as game isn't paused
+	if (CurrentEnv && !Device.Paused())
+	{
+		extern ENGINE_API Fvector3 ssfx_wetness_multiplier;
+		const float rain = clampr(CurrentEnv->rain_density, 0.f, 1.f);
+		if (rain > 0.01f)
+		{
+			// Heavy storms soak ground and form puddles within ~20-30s; light drizzle ramps gently
+			const float stormAccel = 1.0f + 5.0f * rain;
+			wetness_factor += rain * stormAccel * ssfx_wetness_multiplier.x * Device.fTimeDelta / 166.f;
+		}
+		else
+		{
+			wetness_factor -= ssfx_wetness_multiplier.y * Device.fTimeDelta / 166.f;
+		}
+		clamp(wetness_factor, 0.f, 1.f);
+	}
+
 	//Msg("Puddles amount: %f", wetness_factor);
 }
 

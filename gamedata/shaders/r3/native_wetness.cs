@@ -197,8 +197,8 @@ void main(uint3 id : SV_DispatchThreadID)
         // Darker crevices and tracks fill slightly earlier than bright ridges
         float cavityHeight = macroCavity * 0.78f + detailCavity * 0.12f + lum * 0.10f;
 
-        // Water level rises continuously as rain accumulates (0.14 -> 1.0) and recedes while drying
-        float waterLevel = smoothstep(0.14f, 0.98f, wetness) * (0.64f * puddleAmt);
+        // Water level rises continuously as rain accumulates (0.08 -> 1.0) and recedes while drying
+        float waterLevel = smoothstep(0.08f, 0.96f, wetness) * (0.68f * puddleAmt);
         float rawDepth = (waterLevel - cavityHeight) * flatSlope * cover;
 
         // Damp darkened ring forms just ahead of the expanding puddle edge (and lingers while drying)

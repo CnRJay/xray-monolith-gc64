@@ -371,6 +371,14 @@ void CRender::render_rain_occlusion()
 		GMRainWet.r_dsgraph_render_graph(0);
 	}
 
+	// Restore camera xforms, cull mode, depth target, and full viewport so G-Buffer never inherits the ortho matrix
+	RCache.set_ZB(nullptr);
+	RCache.set_CullMode(CULL_CCW);
+	RCache.set_xform_world(Fidentity);
+	RCache.set_xform_view(Device.m_rt_view.mView);
+	RCache.set_xform_project(Device.m_rt_view.mProject);
+	rmNormal();
+
 	phase = savedPhase;
 	TargetMain->m_native_gfx->SetRainOcclusionState(m_rain_occ_vp, true);
 }

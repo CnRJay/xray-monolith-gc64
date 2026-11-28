@@ -92,10 +92,15 @@ void dxRainRender::Render(CEffect_Rain& owner)
 	}
 	if (ps_r4_native_graphics && ps_r4_native_rain)
 	{
-		// Sharper, faster physical raindrop streaks rather than chunky legacy ribbons
-		const float rawRain = use_snap ? Device.m_rt_env.rain_density : g_pGamePersistent->Environment().CurrentEnv->rain_density;
-		_drop_width = _min(_drop_width, 0.032f);
-		_drop_len = _max(_drop_len, 2.2f) * (0.95f + 0.55f * clampr(rawRain, 0.f, 1.f));
+		// Sharper, faster, denser physical raindrop streaks rather than chunky legacy ribbons
+		const float rawRain = clampr(use_snap ? Device.m_rt_env.rain_density : g_pGamePersistent->Environment().CurrentEnv->rain_density, 0.f, 1.f);
+		_drop_width = _min(_drop_width, 0.024f);
+		_drop_len = _max(_drop_len, 2.4f) * (1.0f + 0.65f * rawRain);
+		if (rawRain > 0.35f)
+		{
+			const float stormT = (rawRain - 0.35f) / 0.65f;
+			rain_max_particles = iFloor(float(rain_max_particles) * (1.0f + 0.85f * stormT));
+		}
 	}
 #endif
 

@@ -1758,11 +1758,13 @@ bool CNativeGraphics::RenderStormRain(ID3D11RenderTargetView* sceneRtv, ID3D11Sh
 	const float windNorm = clampr(windVel * 0.001f, 0.0f, 1.0f);
 	const float timeSec = Device.m_rt_view.fTimeGlobal;
 
-	// Physically lit storm rain tint derived from live sky/hemi + fog + rain color (never neon at night)
+	// Physically lit storm rain tint derived strictly from live sky/hemi/fog luminance (never glowing blue-grey at night)
+	const float envLum = _max(hemiCol.x + hemiCol.y + hemiCol.z, fogCol.x + fogCol.y + fogCol.z) * 0.3333f;
+	const float nightFloor = 0.004f + 0.014f * clampr(envLum * 2.5f, 0.0f, 1.0f);
 	Fvector3 litRain;
-	litRain.x = clampr((hemiCol.x * 0.55f + fogCol.x * 0.45f) * (0.65f + 0.55f * rainCol.x) + 0.03f, 0.03f, 0.85f);
-	litRain.y = clampr((hemiCol.y * 0.55f + fogCol.y * 0.45f) * (0.65f + 0.55f * rainCol.y) + 0.035f, 0.035f, 0.88f);
-	litRain.z = clampr((hemiCol.z * 0.55f + fogCol.z * 0.45f) * (0.65f + 0.55f * rainCol.z) + 0.045f, 0.045f, 0.92f);
+	litRain.x = clampr((hemiCol.x * 0.65f + fogCol.x * 0.35f) * (0.45f + 0.65f * rainCol.x) + nightFloor, 0.004f, 0.78f);
+	litRain.y = clampr((hemiCol.y * 0.65f + fogCol.y * 0.35f) * (0.45f + 0.65f * rainCol.y) + nightFloor * 1.04f, 0.004f, 0.80f);
+	litRain.z = clampr((hemiCol.z * 0.65f + fogCol.z * 0.35f) * (0.45f + 0.65f * rainCol.z) + nightFloor * 1.10f, 0.005f, 0.84f);
 
 	Fvector sunDirV;
 	Device.m_rt_view.mView.transform_dir(sunDirV, sunDirW);

@@ -160,39 +160,20 @@ float4 main(PSIn i) : SV_Target
 
         float sheet = RainSheetPattern(sheetUV, timeSec, kLayerSpeed[l], saturate(rainDens * squall), float(l) * 11.3f + 1.7f);
 
-        // Subtle volumetric curtain body mist in heavy downpours (stronger on mid/far layers)
-        float mistBody = (l >= 1) ? (rainDens * rainDens * 0.065f * squall * float(l) * 0.45f) : 0.0f;
+        // Very subtle volumetric storm curtain body only on mid/far layers (scaled to scene luminance, never glowing blobs)
+        float mistBody = (l >= 2) ? (rainDens * rainDens * 0.028f * squall * float(l - 1) * 0.5f) : 0.0f;
 
         totalSheet += (sheet * kLayerWeight[l] * horizonFactor + mistBody) * depthVis * cover * squall;
     }
 
-    // ------------------------------------------------------------------------
-    // Ground Splash Mist / Heavy Downpour Spray above wet exposed pavement & roofs
-    // ------------------------------------------------------------------------
-    float groundSpray = 0.0f;
-    if (!isSky && effDepth < 60.0f && rainDens > 0.25f)
-    {
-        float3 surfView = ReconstructViewPos(i.uv, sceneZ);
-        float3 surfWorld = mul(float4(surfView, 1.0f), mInvView).xyz;
-        float3 surfN = normalize(mul(float4(UnpackGBufNormal(gpos.xy), 0.0f), mInvView).xyz);
-
-        float upSurf = smoothstep(0.60f, 0.92f, surfN.y);
-        float surfCover = SampleRainCover(g_RainOcc, g_SmpShadowCmp, surfWorld, 0.35f);
-        float distBand = smoothstep(2.0f, 9.0f, effDepth) * (1.0f - smoothstep(32.0f, 58.0f, effDepth));
-        float sprayNoise = 0.6f + 0.4f * Noise2D(surfWorld.xz * 0.35f - windDir * (timeSec * 3.5f));
-        float heavy = smoothstep(0.25f, 0.95f, rainDens);
-        groundSpray = upSurf * surfCover * distBand * sprayNoise * heavy * 0.16f * rainInt;
-    }
-
-    // Physically lit rain color (sky/hemi ambient + gentle forward scatter toward sun)
+    // Physically lit rain color (sky/hemi ambient + gentle forward scatter toward sun/sky break)
     float3 rainRgb = vRainColor.rgb;
     if (vSunDirView.w > 0.5f)
     {
-        // Forward scatter silver glint when looking roughly toward sun/sky break
         float cosTheta = saturate(dot(viewRay, vSunDirView.xyz));
-        rainRgb *= (1.0f + pow(cosTheta, 4.0f) * 0.45f);
+        rainRgb *= (1.0f + pow(cosTheta, 4.0f) * 0.35f);
     }
 
-    float alpha = saturate(totalSheet * stormStrength * 0.62f + groundSpray);
+    float alpha = saturate(totalSheet * stormStrength * 0.52f);
     return float4(rainRgb, alpha);
 }
