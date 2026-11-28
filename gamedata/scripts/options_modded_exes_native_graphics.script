@@ -1,0 +1,203 @@
+--- Native DX11 Compute Graphics options tree
+
+-- Import smart constructors
+options_builder.import_into(this)
+
+local function native_gfx_present()
+	local ok, b = pcall(function() return get_console():get_variable_bounds("r4_native_graphics") end)
+	return ok and b ~= nil and b.max ~= nil
+end
+
+local function on_optimize_legacy()
+	exec_console_cmd("r4_optimize_legacy")
+	exec_console_cmd("cfg_save")
+end
+
+local _full = filter_false(page {
+	{ id = "native_graphics" },
+
+	-- Quick Setup, Preset & Latency
+	list {
+		id = "r4_native_preset",
+		content = {
+			{ "0", "Custom" },
+			{ "1", "Performance" },
+			{ "2", "Balanced (Recommended)" },
+			{ "3", "Ultra" },
+		},
+	},
+	list_bool { id = "r4_native_graphics", def = "1" },
+	get_item_if_exists(list {
+		id = "r4_reflex",
+		content = {
+			{ "0", "Off" },
+			{ "1", "On" },
+			{ "2", "On + Boost" },
+		},
+	}),
+	button {
+		id = "r4_optimize_legacy_btn",
+		functor_ui = on_optimize_legacy,
+	},
+
+	line {},
+
+	-- Anti-Aliasing, Sharpening & Bloom
+	get_item_if_exists(list_bool { id = "r4_native_taa", def = "1" }),
+	get_item_if_exists(track {
+		id = "r4_native_rcas_sharpness",
+		def = 0.45,
+		step = 0.05,
+	}),
+	get_item_if_exists(list_bool { id = "r4_native_bloom", def = "1" }),
+	get_item_if_exists(track {
+		id = "r4_native_bloom_intensity",
+		def = 1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_bloom_threshold",
+		def = 1.05,
+		step = 0.05,
+	}),
+
+	line {},
+
+	-- Ambient Occlusion, Contact Shadows & Global Illumination
+	get_item_if_exists(list_bool { id = "r4_native_gtao", def = "1" }),
+	get_item_if_exists(list {
+		id = "r4_native_gtao_quality",
+		content = {
+			{ "0", "Low" },
+			{ "1", "Medium" },
+			{ "2", "High" },
+		},
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_gtao_radius",
+		def = 1.25,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_gtao_intensity",
+		def = 1.20,
+		step = 0.05,
+	}),
+
+	line {},
+
+	get_item_if_exists(list_bool { id = "r4_native_contact_shadows", def = "1" }),
+	get_item_if_exists(list {
+		id = "r4_native_contact_shadows_quality",
+		content = {
+			{ "0", "Low" },
+			{ "1", "Medium" },
+			{ "2", "High" },
+		},
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_contact_shadows_len",
+		def = 1.0,
+		step = 0.05,
+	}),
+
+	line {},
+
+	get_item_if_exists(list_bool { id = "r4_native_ssgi", def = "1" }),
+	get_item_if_exists(list {
+		id = "r4_native_ssgi_quality",
+		content = {
+			{ "0", "Low" },
+			{ "1", "Medium" },
+			{ "2", "High" },
+		},
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_ssgi_intensity",
+		def = 1.25,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_ssgi_radius",
+		def = 9.0,
+		step = 0.5,
+	}),
+
+	line {},
+
+	-- 3D Froxel Volumetrics
+	get_item_if_exists(list_bool { id = "r4_volumetric_froxels", def = "1" }),
+	get_item_if_exists(list {
+		id = "r4_volumetric_quality",
+		content = {
+			{ "0", "Low (128x72x48)" },
+			{ "1", "Medium (160x90x64)" },
+			{ "2", "High (240x135x96)" },
+		},
+	}),
+	get_item_if_exists(track {
+		id = "r4_volumetric_range",
+		def = 120.0,
+		step = 5.0,
+	}),
+	get_item_if_exists(track {
+		id = "r4_volumetric_density",
+		def = 1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "r4_volumetric_anisotropy",
+		def = 0.65,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "r4_volumetric_temporal",
+		def = 0.90,
+		step = 0.02,
+	}),
+
+	line {},
+
+	-- Reflections, PBR Wetness & Volumetric Storm Rain
+	get_item_if_exists(list_bool { id = "r4_native_ssr", def = "1" }),
+	get_item_if_exists(list {
+		id = "r4_native_ssr_quality",
+		content = {
+			{ "0", "Low" },
+			{ "1", "Medium" },
+			{ "2", "High" },
+		},
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_ssr_intensity",
+		def = 1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_ssr_max_roughness",
+		def = 0.72,
+		step = 0.02,
+	}),
+
+	line {},
+
+	get_item_if_exists(list_bool { id = "r4_native_wetness", def = "1" }),
+	get_item_if_exists(track {
+		id = "r4_native_puddle_amount",
+		def = 1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_wetness_override",
+		def = -1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(list_bool { id = "r4_native_rain", def = "1" }),
+	get_item_if_exists(track {
+		id = "r4_native_rain_intensity",
+		def = 1.0,
+		step = 0.05,
+	}),
+})
+
+PAGE = native_gfx_present() and _full or page { { id = "native_graphics" }, line {} }

@@ -11,7 +11,7 @@ local function pip_engine_present()
 	return ok and b ~= nil and b.max ~= nil
 end
 
-local _full = page {
+local _full = filter_false(page {
 	{ id = "pip" },
 
 	list {
@@ -21,6 +21,31 @@ local _full = page {
 			{"2", "ON"}
 		},
 	},
+	get_item_if_exists(track {
+		id = "r__svp_scale",
+		def = 0.5,
+		step = 0.05,
+	}),
+	get_item_if_exists(list {
+		id = "r__svp_quality",
+		content = {
+			{"0", "Fast (Recommended)"},
+			{"1", "Full Quality"}
+		},
+	}),
+	get_item_if_exists(list_bool { id = "r__svp_skip_grass", def = "1" }),
+	get_item_if_exists(list {
+		id = "r__svp_skip_ssr",
+		content = {
+			{"0", "Full Reflections"},
+			{"1", "Skip Water SSR"},
+			{"2", "Skip All SSR"}
+		},
+	}),
+	get_item_if_exists(list_bool { id = "r__svp_stats", def = "0" }),
+
+	line {},
+
 	track {
 		id = "g_zoom_smooth",
 		def = 12,
@@ -35,7 +60,7 @@ local _full = page {
 		max = 200,
 		step = 5,
 	},
-}
+})
 
 -- expose the controls only on a matched PiP engine; otherwise an empty page so the menu never reads the missing cvars
 PAGE = pip_engine_present() and _full or page { { id = "pip" }, line {} }

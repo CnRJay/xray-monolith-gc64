@@ -358,6 +358,8 @@ float ps_r4_native_rcas_sharpness = 0.45f;
 int ps_r4_native_bloom = 1;
 float ps_r4_native_bloom_intensity = 1.0f;
 float ps_r4_native_bloom_threshold = 1.05f;
+int ps_r4_reflex = 1;
+int ps_r4_native_preset = 0;
 
 // HDR10 parameters
 float ps_r4_hdr10_whitepoint_nits = 400.0f; // r4-only, default = 400 nits
@@ -1754,6 +1756,86 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_native_bloom", &ps_r4_native_bloom, 0, 1);
 	CMD4(CCC_Float, "r4_native_bloom_intensity", &ps_r4_native_bloom_intensity, 0.0f, 2.5f);
 	CMD4(CCC_Float, "r4_native_bloom_threshold", &ps_r4_native_bloom_threshold, 0.2f, 4.0f);
+	CMD4(CCC_Integer, "r4_reflex", &ps_r4_reflex, 0, 2);
+	{
+		class CCC_NativePreset : public CCC_Integer
+		{
+		public:
+			CCC_NativePreset(LPCSTR N, int* V) : CCC_Integer(N, V, 0, 3) {}
+			virtual void Execute(LPCSTR args) override
+			{
+				CCC_Integer::Execute(args);
+				const int p = *value;
+				if (p == 0)
+					return;
+
+				ps_r4_native_graphics = 1;
+				ps_r4_native_taa = 1;
+				ps_r4_native_bloom = 1;
+				ps_r4_native_wetness = 1;
+				ps_r4_native_rain = 1;
+				ps_r4_volumetric_froxels = 1;
+				ps_r4_native_gtao = 1;
+				ps_r4_native_contact_shadows = 1;
+				ps_r4_native_ssr = 1;
+
+				if (p == 1) // Performance
+				{
+					ps_r4_native_gtao_quality = 0;
+					ps_r4_native_contact_shadows_quality = 0;
+					ps_r4_native_ssgi = 0;
+					ps_r4_native_ssgi_quality = 0;
+					ps_r4_native_ssr_quality = 0;
+					ps_r4_volumetric_quality = 0;
+					Msg("* [NATIVE_GFX] Applied preset: Performance");
+				}
+				else if (p == 2) // Balanced (Recommended)
+				{
+					ps_r4_native_gtao_quality = 1;
+					ps_r4_native_contact_shadows_quality = 1;
+					ps_r4_native_ssgi = 1;
+					ps_r4_native_ssgi_quality = 1;
+					ps_r4_native_ssr_quality = 1;
+					ps_r4_volumetric_quality = 1;
+					Msg("* [NATIVE_GFX] Applied preset: Balanced (Recommended)");
+				}
+				else if (p == 3) // Ultra
+				{
+					ps_r4_native_gtao_quality = 2;
+					ps_r4_native_contact_shadows_quality = 2;
+					ps_r4_native_ssgi = 1;
+					ps_r4_native_ssgi_quality = 2;
+					ps_r4_native_ssr_quality = 2;
+					ps_r4_volumetric_quality = 2;
+					Msg("* [NATIVE_GFX] Applied preset: Ultra");
+				}
+			}
+		};
+
+		class CCC_OptimizeLegacy : public IConsole_Command
+		{
+		public:
+			CCC_OptimizeLegacy(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = true; }
+			virtual void Execute(LPCSTR) override
+			{
+				Console->Execute("r3_msaa st_opt_off");
+				Console->Execute("r2_ssao_mode disabled");
+				Console->Execute("r2_ssao st_opt_off");
+				Console->Execute("r2_sun_shafts st_opt_off");
+				Console->Execute("r4_cbuffer_skip_unchanged 1");
+				Console->Execute("r4_post_pingpong 1");
+				Console->Execute("r4_sun_cascade_cache 1");
+				Console->Execute("r__mt_details 1");
+				Console->Execute("r4_parallel_cull 1");
+				Console->Execute("r__mt_decouple 1");
+				Console->Execute("r4_native_graphics 1");
+				Msg("* [NATIVE_GFX] Optimized legacy X-Ray settings (disabled redundant MSAA/SSAO/sunshafts, enabled DX11/MT pipeline wins).");
+			}
+		};
+
+		CMD2(CCC_NativePreset, "r4_native_preset", &ps_r4_native_preset);
+		CMD1(CCC_OptimizeLegacy, "r4_optimize_legacy");
+	}
 	CMD4(CCC_Integer, "r__gpu_markers", &r__gpu_markers, 0, 1);
 	CMD4(CCC_Integer, "r__shader_debug", &r__shader_debug, 0, 1);
 

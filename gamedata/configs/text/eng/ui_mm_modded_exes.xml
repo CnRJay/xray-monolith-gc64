@@ -1633,4 +1633,299 @@
 	<string id="ui_mm_reflex_param_w_desc">
 		<text>Meaning depends on the installed reflex sight shader. Range: 0 to 1000. Default: 0.</text>
 	</string>
+
+	<!-- Next-Gen Native DX11 Compute Graphics Page -->
+	<string id="ui_mm_menu_native_graphics">
+		<text>Next-Gen Graphics</text>
+	</string>
+	<string id="ui_mm_native_graphics_modded_exes">
+		<text>NEXT-GEN DX11 COMPUTE GRAPHICS</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_preset">
+		<text>Quality Preset (r4_native_preset)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_preset_desc">
+		<text>Applies a curated quality preset across all native DX11 compute graphics systems (XeGTAO, Contact Shadows, SSGI, GGX SSR, Froxels, Wetness, Volumetric Rain, TAA+RCAS, Karis Bloom).\n \nBalanced is recommended for most GPUs.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_graphics">
+		<text>Native Compute Graphics Stack (r4_native_graphics)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_graphics_desc">
+		<text>Master toggle for the native DX11 compute graphics pipeline (Hi-Z, XeGTAO, Contact Shadows, SSGI, GGX SSR, PBR Wetness, Volumetric Rain, TAA+RCAS, Karis Bloom). Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_reflex">
+		<text>NVIDIA Reflex Low Latency (r4_reflex)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_reflex_desc">
+		<text>Reduces system input latency on NVIDIA GPUs by pacing CPU frame submission directly to GPU completion. On + Boost keeps GPU clocks elevated in CPU-bound areas. Automatically ignored on non-NVIDIA GPUs. Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_optimize_legacy_btn">
+		<text>Optimize Legacy FPS Traps</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_optimize_legacy_btn_desc">
+		<text>One-click cleanup for legacy Anomaly settings that heavily reduce FPS with zero visual gain when Native Graphics is enabled: disables redundant MSAA, legacy SSAO, and legacy sun shafts, and enables decoupled Render Thread, parallel culling, constant buffer skip, post ping-pong, and far sun cascade caching.</text>
+	</string>
+
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_taa">
+		<text>Native Compute TAA (r4_native_taa)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_taa_desc">
+		<text>Single-pass compute TAA using 16-phase Halton jitter, 5-tap Catmull-Rom bicubic history (eliminates panning smear), 3x3 closest-depth velocity dilation, Karis YCoCg variance clipping, and True PIP scope lens protection. Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rcas_sharpness">
+		<text>AMD FidelityFX RCAS Sharpness (r4_native_rcas_sharpness)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rcas_sharpness_desc">
+		<text>Post-TAA Robust Contrast-Adaptive Sharpening with anti-ringing clamping. Default: 0.45. Set to 0 to disable sharpening.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_bloom">
+		<text>Native Karis Dual-Kawase Bloom (r4_native_bloom)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_bloom_desc">
+		<text>6-mip compute bloom pyramid with 5-group Karis averaging on mip 0 to eliminate specular firefly flickering on wet surfaces and campfires. Replaces the 15-pass legacy bloom chain. Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_bloom_intensity">
+		<text>Bloom Intensity (r4_native_bloom_intensity)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_bloom_intensity_desc">
+		<text>Intensity multiplier for native Karis bloom. Default: 1.0.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_bloom_threshold">
+		<text>Bloom Threshold (r4_native_bloom_threshold)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_bloom_threshold_desc">
+		<text>Soft-knee brightness threshold for bloom extraction. Higher values restrict bloom to brighter lights/flames. Default: 1.05.</text>
+	</string>
+
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_gtao">
+		<text>Intel XeGTAO + Bent Normals (r4_native_gtao)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_gtao_desc">
+		<text>Hi-Z horizon-based Ground-Truth Ambient Occlusion with STBN blue noise, thin-occluder halo suppression, and edge-preserving spatiotemporal denoising. Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_gtao_quality">
+		<text>XeGTAO Quality (r4_native_gtao_quality)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_gtao_quality_desc">
+		<text>Horizon slice and step count for XeGTAO. Default: Medium.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_gtao_radius">
+		<text>XeGTAO Radius (r4_native_gtao_radius)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_gtao_radius_desc">
+		<text>World-space sampling radius for ambient occlusion. Default: 1.25.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_gtao_intensity">
+		<text>XeGTAO Intensity (r4_native_gtao_intensity)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_gtao_intensity_desc">
+		<text>Occlusion strength multiplier. Default: 1.20.</text>
+	</string>
+
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_contact_shadows">
+		<text>Hi-Z Contact Shadows (r4_native_contact_shadows)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_contact_shadows_desc">
+		<text>Fine screen-space sun and near-field HUD weapon contact shadows using the Hi-Z depth pyramid. Grounds grass, pebbles, boots, and weapon rails cleanly. Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_contact_shadows_quality">
+		<text>Contact Shadows Quality (r4_native_contact_shadows_quality)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_contact_shadows_quality_desc">
+		<text>Raymarch step count for Hi-Z contact shadows. Default: Medium.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_contact_shadows_len">
+		<text>Contact Shadows Length (r4_native_contact_shadows_len)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_contact_shadows_len_desc">
+		<text>Ray length multiplier for contact shadows. Default: 1.0.</text>
+	</string>
+
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssgi">
+		<text>Hi-Z Global Illumination (SSGI) (r4_native_ssgi)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssgi_desc">
+		<text>Half-resolution cosine-weighted Hi-Z Screen-Space Global Illumination with SVGF-lite spatiotemporal denoising. Produces real bounce light from flashlights, campfires, and sunlit surfaces. Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssgi_quality">
+		<text>SSGI Quality (r4_native_ssgi_quality)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssgi_quality_desc">
+		<text>Ray count and step depth for SSGI. Default: Medium.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssgi_intensity">
+		<text>SSGI Bounce Intensity (r4_native_ssgi_intensity)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssgi_intensity_desc">
+		<text>Indirect bounce light strength. Default: 1.25.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssgi_radius">
+		<text>SSGI Trace Radius (r4_native_ssgi_radius)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssgi_radius_desc">
+		<text>Maximum world-space bounce trace distance in meters. Default: 9.0.</text>
+	</string>
+
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_froxels">
+		<text>3D Froxel Volumetric Fog (r4_volumetric_froxels)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_froxels_desc">
+		<text>Native DX11 Compute 3D frustum-aligned volumetric fog and lighting for sun shafts, shadowed flashlights, campfires, and storm squalls. Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_quality">
+		<text>Froxel Grid Quality (r4_volumetric_quality)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_quality_desc">
+		<text>3D volumetric grid resolution. Default: Medium (160x90x64).</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_range">
+		<text>Froxel Max Range (m) (r4_volumetric_range)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_range_desc">
+		<text>Maximum distance in meters covered by the 3D volumetric grid. Default: 120.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_density">
+		<text>Froxel Fog Density (r4_volumetric_density)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_density_desc">
+		<text>Density multiplier for volumetric fog and light shafts. Default: 1.0.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_anisotropy">
+		<text>Froxel Forward Scatter (r4_volumetric_anisotropy)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_anisotropy_desc">
+		<text>Henyey-Greenstein forward scattering anisotropy. Higher values create tighter god rays when looking toward light sources. Default: 0.65.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_temporal">
+		<text>Froxel Temporal Stability (r4_volumetric_temporal)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_temporal_desc">
+		<text>Temporal reprojection blend weight for smooth flicker-free volumetric fog. Default: 0.90.</text>
+	</string>
+
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssr">
+		<text>Stochastic Hi-Z GGX Reflections (SSR) (r4_native_ssr)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssr_desc">
+		<text>Tile-early-out stochastic GGX VNDF screen-space reflections with Hi-Z binary refinement, spatial reuse, and reflection-parallax temporal resolve. Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssr_quality">
+		<text>SSR Quality (r4_native_ssr_quality)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssr_quality_desc">
+		<text>Hierarchical raymarch step budget for SSR. Default: Medium.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssr_intensity">
+		<text>SSR Intensity (r4_native_ssr_intensity)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssr_intensity_desc">
+		<text>Overall reflection intensity multiplier. Default: 1.0.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssr_max_roughness">
+		<text>SSR Max Roughness (r4_native_ssr_max_roughness)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssr_max_roughness_desc">
+		<text>Roughness cutoff above which dry matte surfaces early-out with zero raymarch cost. Default: 0.72.</text>
+	</string>
+
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_wetness">
+		<text>PBR Wetness &amp; Dynamic Puddles (r4_native_wetness)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_wetness_desc">
+		<text>Dynamic porosity darkening, puddles forming and drying across roads/concrete/terrain, procedural raindrop ring ripples, wall streaks, and cached top-down roof occlusion to keep interiors dry. Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_puddle_amount">
+		<text>Dynamic Puddle Coverage (r4_native_puddle_amount)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_puddle_amount_desc">
+		<text>Controls maximum puddle coverage and depth during storms. Default: 1.0.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_wetness_override">
+		<text>Wetness Preview Override (r4_native_wetness_override)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_wetness_override_desc">
+		<text>Set to -1 for live dynamic weather wetness. Values from 0.0 to 1.0 manually override wetness for testing puddles. Default: -1.0.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rain">
+		<text>Volumetric Storm Rain (r4_native_rain)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rain_desc">
+		<text>4-layer depth- and roof-occluded wind-tilted storm rain curtains paired with sharper, denser 3D close-up rain streaks. Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rain_intensity">
+		<text>Volumetric Rain Intensity (r4_native_rain_intensity)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rain_intensity_desc">
+		<text>Intensity multiplier for volumetric storm rain curtains. Default: 1.0.</text>
+	</string>
+
+	<!-- Expanded True PIP Scope Options -->
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_scale">
+		<text>Scope Render Resolution Scale (r__svp_scale)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_scale_desc">
+		<text>Internal resolution multiplier for the True PIP scope viewport (0.25 to 1.0). Lower values boost scoped FPS significantly. Default: 0.50.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_quality">
+		<text>Scope Post-Process Quality (r__svp_quality)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_quality_desc">
+		<text>Fast skips expensive secondary post-processing inside the scope lens for much higher ADS FPS. Full Quality runs every pass inside the scope. Default: Fast.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_skip_grass">
+		<text>Skip Near Grass in Scope (r__svp_skip_grass)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_skip_grass_desc">
+		<text>Skips rendering dense near-camera grass inside magnified scopes for a large FPS boost while aiming. Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_skip_ssr">
+		<text>Scope Reflections Mode (r__svp_skip_ssr)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_skip_ssr_desc">
+		<text>Controls whether SSR and water reflections run inside the scope viewport. Default: Skip Water SSR.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_stats">
+		<text>Live SVP Performance Overlay (r__svp_stats)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_stats_desc">
+		<text>Displays live per-viewport CPU, GPU, draw-call, and VRAM timing breakdown. Default: Off.</text>
+	</string>
+
+	<!-- Expanded Next-Gen Engine Optimizations -->
+	<string id="ui_mm_modded_exes_optimizations_r__mt_decouple">
+		<text>Decoupled Render Thread (r__mt_decouple)</text>
+	</string>
+	<string id="ui_mm_modded_exes_optimizations_r__mt_decouple_desc">
+		<text>Overlaps Game Thread Frame N+1 simulation with a dedicated Render Thread submitting Frame N to DirectX 11. Major CPU FPS boost in heavy firefights and hubs. Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_optimizations_r__mt_details">
+		<text>Parallel Grass Visibility (r__mt_details)</text>
+	</string>
+	<string id="ui_mm_modded_exes_optimizations_r__mt_details_desc">
+		<text>Distributes grass cell frustum/distance visibility across worker threads via TBB. Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_optimizations_r4_parallel_cull">
+		<text>Parallel Shadow &amp; Scene Culling (r4_parallel_cull)</text>
+	</string>
+	<string id="ui_mm_modded_exes_optimizations_r4_parallel_cull_desc">
+		<text>Runs sun cascade, dynamic light, and static/dynamic scene graph culling concurrently across CPU threads. Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_optimizations_r4_cbuffer_skip_unchanged">
+		<text>Skip Unchanged Constant Buffers (r4_cbuffer_skip_unchanged)</text>
+	</string>
+	<string id="ui_mm_modded_exes_optimizations_r4_cbuffer_skip_unchanged_desc">
+		<text>Skips redundant DX11 constant buffer Map/Unmap uploads when shader constants have not changed. Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_optimizations_r4_post_pingpong">
+		<text>Post-Process Ping-Pong (r4_post_pingpong)</text>
+	</string>
+	<string id="ui_mm_modded_exes_optimizations_r4_post_pingpong_desc">
+		<text>Alternates post-processing render targets in-place instead of issuing full-screen CopyResource blits. Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_optimizations_r4_sun_cascade_cache">
+		<text>Far Sun Cascade Cache Interval (r4_sun_cascade_cache)</text>
+	</string>
+	<string id="ui_mm_modded_exes_optimizations_r4_sun_cascade_cache_desc">
+		<text>Caches the distant sun shadow cascade across frames to reduce shadow draw calls (0 = every frame, 1 = every 4 frames recommended). Default: 1.</text>
+	</string>
 </string_table>

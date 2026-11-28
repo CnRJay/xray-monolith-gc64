@@ -325,6 +325,8 @@ extern ECORE_API float ps_r4_native_rcas_sharpness;
 extern ECORE_API int ps_r4_native_bloom;
 extern ECORE_API float ps_r4_native_bloom_intensity;
 extern ECORE_API float ps_r4_native_bloom_threshold;
+extern ECORE_API int ps_r4_reflex;
+extern ECORE_API int ps_r4_native_preset;
 extern ECORE_API Fvector4 ps_ssfx_ao_setup1;
 extern ECORE_API Fvector4 ps_ssfx_il_setup1;
 extern ECORE_API int ps_ssfx_is_underground;

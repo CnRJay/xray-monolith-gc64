@@ -35,8 +35,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Added post-TAA AMD FidelityFX Robust Contrast-Adaptive Sharpening (`native_rcas_apply.ps`) with anti-ringing halo clamping and PIP scope lens protection.
 - **Native Compute Karis Dual-Kawase Bloom (`r4_native_bloom`)**:
   - Implemented a 6-mip (`1/2` to `1/64`) DX11 compute bloom pyramid (`native_bloom_down.cs` 13-tap Jimenez + 5-group Karis inverse-luminance averaging on mip 0 to eliminate specular firefly strobing, `native_bloom_up.cs` 9-tap progressive tent upsample, `native_bloom_export.ps`), replacing the multi-RT legacy bloom chain.
+- **Native NVIDIA Reflex Low Latency (`r4_reflex`)**:
+  - Added self-contained DX11 NVIDIA Reflex integration (`r4_reflex.h`) via dynamic `nvapi64.dll` loading (`Off`, `On`, `On + Boost`), pacing CPU frame start and inserting full simulation/render-submit/present latency markers with automatic fallback on non-NVIDIA GPUs.
+- **Overhauled In-Game Modded EXEs Graphics Settings & Legacy Optimizer**:
+  - Added a dedicated **Next-Gen Graphics** page under `Options -> Modded EXEs -> Visual` (`options_modded_exes_native_graphics.script`) with Quality Presets (`r4_native_preset`: Performance / Balanced / Ultra), NVIDIA Reflex selector, 1-click **Optimize Legacy FPS Traps** (`r4_optimize_legacy`), and full sliders/toggles for every native graphics system.
+  - Expanded the **Picture in Picture** (`options_modded_exes_pip.script`) and **Optimizations** (`options_modded_exes_optimizations.script`) pages with True PIP scale/quality/skip controls and DX11/MT engine optimizations.
 - **Console Variables Added**:
   - `r4_native_graphics` (`0-1`, default `1`): Master toggle for the native DX11 compute graphics stack.
+  - `r4_native_preset` (`0-3`, default `0`): Quality preset selector (`0` Custom, `1` Performance, `2` Balanced, `3` Ultra), plus `r4_optimize_legacy` one-click legacy FPS-trap optimizer command.
+  - `r4_reflex` (`0-2`, default `1`): NVIDIA Reflex Low Latency (`0` Off, `1` On, `2` On + Boost).
   - `r4_native_gtao` (`0-1`, default `1`), `r4_native_gtao_quality` (`0-2`, default `1`), `r4_native_gtao_radius` (`0.2-4.0`, default `1.25`), `r4_native_gtao_intensity` (`0.0-3.0`, default `1.20`).
   - `r4_native_contact_shadows` (`0-1`, default `1`), `r4_native_contact_shadows_quality` (`0-2`, default `1`), `r4_native_contact_shadows_len` (`0.2-3.0`, default `1.0`).
   - `r4_native_ssgi` (`0-1`, default `1`), `r4_native_ssgi_quality` (`0-2`, default `1`), `r4_native_ssgi_intensity` (`0.0-3.0`, default `1.25`), `r4_native_ssgi_radius` (`2.0-20.0`, default `9.0`).

@@ -1,5 +1,6 @@
 --- Visual options tree
 
+local page_native_graphics = options_modded_exes_native_graphics.PAGE
 local page_ui_hud = options_modded_exes_ui_hud.PAGE
 local page_crosshair = options_modded_exes_crosshair.PAGE
 local page_hdr10 = options_modded_exes_hdr10.PAGE
@@ -14,6 +15,7 @@ options_builder.import_into(this)
 -- Options group
 GROUP = group {
 	{ id = "visual" },
+	page_native_graphics,
 	page_graphics,
 	page_ui_hud,
 	page_crosshair,
