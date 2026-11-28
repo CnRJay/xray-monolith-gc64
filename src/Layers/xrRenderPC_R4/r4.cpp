@@ -675,7 +675,12 @@ void CRender::ImportParticles()
 
 // Implementation
 IRender_ObjectSpecific* CRender::ros_create(IRenderable* parent) { return xr_new<CROS_impl>(); }
-void CRender::ros_destroy(IRender_ObjectSpecific* & p) { xr_delete(p); }
+void CRender::ros_destroy(IRender_ObjectSpecific* & p)
+{
+	if (p && Device.IsDecoupledRenderBusy())
+		Device.FlushRenderThread();
+	xr_delete(p);
+}
 IRenderVisual* CRender::model_Create(LPCSTR name, IReader* data) { return Models->Create(name, data); }
 IRenderVisual* CRender::model_CreateChild(LPCSTR name, IReader* data) { return Models->CreateChild(name, data); }
 IRenderVisual* CRender::model_Duplicate(IRenderVisual* V) { return Models->Instance_Duplicate((dxRender_Visual*)V); }
@@ -683,10 +688,18 @@ IRenderVisual* CRender::model_Duplicate(IRenderVisual* V) { return Models->Insta
 void CRender::model_Delete(IRenderVisual*& V, BOOL bDiscard)
 {
 	dxRender_Visual* pVisual = (dxRender_Visual*)V;
-    if (Models)
+    if (Models && pVisual)
     {
-        if (!bDiscard && Device.IsDecoupledRenderBusy())
-            Models->DeleteDeffered(pVisual);
+        if (Device.IsDecoupledRenderBusy())
+        {
+            if (bDiscard)
+            {
+                Device.FlushRenderThread();
+                Models->Delete(pVisual, bDiscard);
+            }
+            else
+                Models->DeleteDeffered(pVisual);
+        }
         else
             Models->Delete(pVisual, bDiscard);
     }
