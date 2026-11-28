@@ -107,11 +107,14 @@ void CRenderTarget::phase_smaa()
 
 #if defined(USE_DX11)
 #include "../xrRenderPC_R4/r4_native_graphics.h"
+#include "../xrRenderPC_R4/r4_upscaler.h"
 
 void CRenderTarget::phase_ssfx_taa()
 {
-	// Native Compute TAA (Halton-16 + 5-tap Catmull-Rom + 3x3 Closest-Depth Velocity Dilation + YCoCg Variance Clipping) + AMD RCAS
-	if (ps_r4_native_graphics && ps_r4_native_taa && m_native_gfx && m_native_gfx->HasHiZThisFrame() && rt_Generic_0 && rt_Position)
+	// Unified Native Upscaler / Temporal Reconstruction seam (Native Compute TAA+RCAS / Runtime DLSS / Runtime FSR 2.2)
+	const bool nativeUpscalerActive = (ps_r4_native_graphics && ps_r4_native_taa && ps_r4_upscaler > 0 &&
+		m_native_gfx && m_native_gfx->HasHiZThisFrame() && rt_Generic_0 && rt_Position);
+	if (nativeUpscalerActive)
 	{
 		// Preserve True PIP scope lens hard-skip mask in rt_ssfx_motion_vectors.a before TAA resolve
 		if (ps_r__svp_taa_mask && Device.true_pip_on && !Device.m_SecondViewport.m_render_pass_is_svp
@@ -132,20 +135,26 @@ void CRenderTarget::phase_ssfx_taa()
 				++svp_stats_taa_stamp;
 		}
 
-		ID3D11ShaderResourceView* mvSrv = rt_ssfx_motion_vectors ? rt_ssfx_motion_vectors->pTexture->get_SRView() : nullptr;
-		const bool isSvp = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
-		m_native_gfx->DispatchAndApplyTAA(
-			rt_Generic_0->pTexture->get_SRView(),
-			rt_Generic_0->pRT,
-			rt_Position->pTexture->get_SRView(),
-			mvSrv,
-			Device.m_rt_view.dwWidth,
-			Device.m_rt_view.dwHeight,
-			RImplementation.o.dx10_msaa != 0,
-			isSvp,
-			m_taa_seed_history);
-		m_taa_seed_history = false;
-		return;
+		SNativeUpscalerInputs uin{};
+		uin.colorSrv = rt_Generic_0->pTexture->get_SRView();
+		uin.colorRtv = rt_Generic_0->pRT;
+		uin.posSrv = rt_Position->pTexture->get_SRView();
+		uin.motionVecSrv = rt_ssfx_motion_vectors ? rt_ssfx_motion_vectors->pTexture->get_SRView() : nullptr;
+		uin.exposureSrv = rt_LUM_pool[0] ? rt_LUM_pool[0]->pTexture->get_SRView() : nullptr;
+		uin.renderWidth = Device.m_rt_view.dwWidth;
+		uin.renderHeight = Device.m_rt_view.dwHeight;
+		uin.displayWidth = Device.m_rt_view.dwWidth;
+		uin.displayHeight = Device.m_rt_view.dwHeight;
+		uin.msaa = (RImplementation.o.dx10_msaa != 0);
+		uin.isSVP = (Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp);
+		uin.isHDR = (RImplementation.o.dx11_hdr10 != 0);
+		uin.resetHistory = m_taa_seed_history;
+
+		if (CNativeUpscalerManager::Instance().Evaluate(m_native_gfx, ps_r4_upscaler, ps_r4_upscaler_quality, HW.Caps.id_vendor, uin))
+		{
+			m_taa_seed_history = false;
+			return;
+		}
 	}
 
 	// a scope edge swaps the content source under the resolve, seed the history with the current

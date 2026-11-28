@@ -35,6 +35,25 @@ local _full = filter_false(page {
 			{ "2", "On + Boost" },
 		},
 	}),
+	get_item_if_exists(list {
+		id = "r4_upscaler",
+		content = {
+			{ "0", "Off (Legacy AA)" },
+			{ "1", "Native Compute TAA + RCAS" },
+			{ "2", "NVIDIA DLSS / DLAA (DX11 Runtime)" },
+			{ "3", "AMD FSR 2.2 (DX11 Runtime)" },
+		},
+	}),
+	get_item_if_exists(list {
+		id = "r4_upscaler_quality",
+		content = {
+			{ "0", "Native AA / DLAA (100%)" },
+			{ "1", "Ultra Quality (77%)" },
+			{ "2", "Quality (67%)" },
+			{ "3", "Balanced (58%)" },
+			{ "4", "Performance (50%)" },
+		},
+	}),
 	button {
 		id = "r4_optimize_legacy_btn",
 		functor_ui = on_optimize_legacy,

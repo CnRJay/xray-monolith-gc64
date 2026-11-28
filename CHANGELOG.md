@@ -37,6 +37,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Implemented a 6-mip (`1/2` to `1/64`) DX11 compute bloom pyramid (`native_bloom_down.cs` 13-tap Jimenez + 5-group Karis inverse-luminance averaging on mip 0 to eliminate specular firefly strobing, `native_bloom_up.cs` 9-tap progressive tent upsample, `native_bloom_export.ps`), replacing the multi-RT legacy bloom chain.
 - **Native NVIDIA Reflex Low Latency (`r4_reflex`)**:
   - Added self-contained DX11 NVIDIA Reflex integration (`r4_reflex.h`) via dynamic `nvapi64.dll` loading (`Off`, `On`, `On + Boost`), pacing CPU frame start and inserting full simulation/render-submit/present latency markers with automatic fallback on non-NVIDIA GPUs.
+- **Unified Native Upscaler Architecture (`r4_upscaler`, `r4_upscaler_quality`)**:
+  - Added `CNativeUpscalerManager` (`r4_upscaler.h`) unifying built-in Native Compute TAA + RCAS with runtime DX11 DLL detection for optional NVIDIA DLSS/DLAA (`sl.interposer.dll` + `nvngx_dlss.dll`) and AMD FSR 2.2 (`ffx_fsr2_api_dx11_x64.dll`), automatic safe fallback, and quality-linked raymarch compute scaling for SSR and SSGI.
 - **Native Physically-Based Sky, 3D Volumetric Clouds & Moving Cloud Shadows (`r4_native_sky`, `r4_native_clouds`, `r4_native_cloud_shadows`)**:
   - Added a GPU-generated `64x64x64` tileable 3D Perlin-Worley cloud shape volume (`native_cloud_noise.cs`) and a half-resolution 2x2 Bayer checkerboard temporally reconstructed 3D volumetric cloud raymarcher (`native_clouds.cs`, `native_clouds_temporal.cs`) driven by live weather, wind, rain density, and storm lighting.
   - Added Rayleigh + Mie physical sky atmosphere and distant terrain aerial perspective (`native_sky_apply.ps`) composited before SSR/water so puddles and water reflect the live drifting 3D clouds.
@@ -52,6 +54,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - `r4_native_graphics` (`0-1`, default `1`): Master toggle for the native DX11 compute graphics stack.
   - `r4_native_preset` (`0-3`, default `0`): Quality preset selector (`0` Custom, `1` Performance, `2` Balanced, `3` Ultra), plus `r4_optimize_legacy` one-click legacy FPS-trap optimizer command.
   - `r4_reflex` (`0-2`, default `1`): NVIDIA Reflex Low Latency (`0` Off, `1` On, `2` On + Boost).
+  - `r4_upscaler` (`0-3`, default `1`: `0` Off, `1` Native TAA+RCAS, `2` NVIDIA DLSS/DLAA DX11 Runtime, `3` AMD FSR 2.2 DX11 Runtime), `r4_upscaler_quality` (`0-4`, default `0`).
   - `r4_native_gtao` (`0-1`, default `1`), `r4_native_gtao_quality` (`0-2`, default `1`), `r4_native_gtao_radius` (`0.2-4.0`, default `1.25`), `r4_native_gtao_intensity` (`0.0-3.0`, default `1.20`).
   - `r4_native_contact_shadows` (`0-1`, default `1`), `r4_native_contact_shadows_quality` (`0-2`, default `1`), `r4_native_contact_shadows_len` (`0.2-3.0`, default `1.0`).
   - `r4_native_ssgi` (`0-1`, default `1`), `r4_native_ssgi_quality` (`0-2`, default `1`), `r4_native_ssgi_intensity` (`0.0-3.0`, default `1.25`), `r4_native_ssgi_radius` (`2.0-20.0`, default `9.0`).

@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "r4_native_graphics.h"
+#include "r4_upscaler.h"
 #include "../../xrEngine/igame_persistent.h"
 #include "../../xrEngine/environment.h"
 #include "../xrRender/light.h"
@@ -1433,6 +1434,9 @@ void CNativeGraphics::DispatchSSGI(ID3D11ShaderResourceView* posSrv, ID3D11Shade
 	static const float kRays[3]  = { 1.0f, 2.0f, 3.0f };
 	static const float kSteps[3] = { 8.0f, 8.0f, 10.0f };
 	const int q = isSVP ? 0 : clampr(ps_r4_native_ssgi_quality, 0, 2);
+	const float computeScale = CNativeUpscalerManager::Instance().GetComputeScaleBudget(ps_r4_upscaler, ps_r4_upscaler_quality);
+	const float scaledRays = _max(1.0f, floorf(kRays[q] * computeScale + 0.5f));
+	const float scaledSteps = _max(5.0f, floorf(kSteps[q] * computeScale + 0.5f));
 
 	const float intensity = clampr(ps_r4_native_ssgi_intensity, 0.0f, 3.0f);
 	const float radius = clampr(ps_r4_native_ssgi_radius, 2.0f, 20.0f);
@@ -1443,7 +1447,7 @@ void CNativeGraphics::DispatchSSGI(ID3D11ShaderResourceView* posSrv, ID3D11Shade
 	m_cbData.vGtaoExtra.w = float(m_frameCounter & 63u);
 	m_cbData.vSsgiParams.set(float(m_halfWidth), float(m_halfHeight),
 		1.0f / float(m_halfWidth), 1.0f / float(m_halfHeight));
-	m_cbData.vSsgiConfig.set(intensity, radius, kRays[q], kSteps[q]);
+	m_cbData.vSsgiConfig.set(intensity, radius, scaledRays, scaledSteps);
 	m_cbData.vSsgiExtra.set(maxDist, hudInt > 0.01f ? hudInt : 0.85f, 1.0f, temporal);
 	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, 0.0f, 1.0f);
 	UploadFrameCB();
@@ -1572,6 +1576,8 @@ void CNativeGraphics::DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11Shader
 
 	static const float kSteps[3] = { 12.0f, 20.0f, 32.0f };
 	const int q = isSVP ? 0 : clampr(ps_r4_native_ssr_quality, 0, 2);
+	const float computeScale = CNativeUpscalerManager::Instance().GetComputeScaleBudget(ps_r4_upscaler, ps_r4_upscaler_quality);
+	const float scaledSteps = _max(8.0f, floorf(kSteps[q] * computeScale + 0.5f));
 
 	const float userInt = clampr(ps_r4_native_ssr_intensity, 0.0f, 2.0f);
 	const float worldInt = (ps_ssfx_ssr_2.x > 0.05f ? clampr(ps_ssfx_ssr_2.x, 0.2f, 2.5f) : 1.0f) * userInt;
@@ -1585,7 +1591,7 @@ void CNativeGraphics::DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11Shader
 
 	m_cbData.vGtaoExtra.w = float(m_frameCounter & 63u);
 	m_cbData.vSsrParams.set(worldInt, skyInt, wpnInt, maxWpn);
-	m_cbData.vSsrConfig.set(kSteps[q], maxRough, temporal, envWeight);
+	m_cbData.vSsrConfig.set(scaledSteps, maxRough, temporal, envWeight);
 	m_cbData.vSsrEnv.set(hemiCol.x * 1.05f, hemiCol.y * 1.05f, hemiCol.z * 1.05f, rainDens);
 	m_cbData.vSsrFog.set(fogNear, 1.0f / _max(fogFar - fogNear, 1.0f), 140.0f, underground ? 1.0f : 0.0f);
 	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, 0.0f, 1.0f);

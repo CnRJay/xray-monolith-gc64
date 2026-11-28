@@ -368,6 +368,8 @@ int ps_r4_native_cloud_shadows = 1;
 int ps_r4_native_exposure = 1;
 int ps_r4_native_tonemap = 1;
 int ps_r4_native_shadow_stab = 1;
+int ps_r4_upscaler = 1;
+int ps_r4_upscaler_quality = 0;
 
 // HDR10 parameters
 float ps_r4_hdr10_whitepoint_nits = 400.0f; // r4-only, default = 400 nits
@@ -1772,6 +1774,8 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_native_exposure", &ps_r4_native_exposure, 0, 1);
 	CMD4(CCC_Integer, "r4_native_tonemap", &ps_r4_native_tonemap, 0, 2);
 	CMD4(CCC_Integer, "r4_native_shadow_stab", &ps_r4_native_shadow_stab, 0, 1);
+	CMD4(CCC_Integer, "r4_upscaler", &ps_r4_upscaler, 0, 3);
+	CMD4(CCC_Integer, "r4_upscaler_quality", &ps_r4_upscaler_quality, 0, 4);
 	CMD4(CCC_Integer, "r4_reflex", &ps_r4_reflex, 0, 2);
 	{
 		class CCC_NativePreset : public CCC_Integer

@@ -1909,6 +1909,19 @@
 		<text>Snaps all 3 sun shadow cascades to exact 1-texel world-space increments to eliminate crawling and shimmering shadow edges during camera movement. Default: On.</text>
 	</string>
 
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_upscaler">
+		<text>Temporal Reconstruction &amp; Upscaler (r4_upscaler)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_upscaler_desc">
+		<text>Selects the temporal anti-aliasing and upscaling backend. Native Compute TAA + RCAS runs on all GPUs with zero external DLLs. NVIDIA DLSS/DLAA and AMD FSR 2.2 activate automatically if their DX11 runtime DLLs are placed in bin/, falling back seamlessly to Native TAA + RCAS otherwise. (FSR 4 and DLSS Frame Generation require DX12.) Default: Native Compute TAA + RCAS.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_upscaler_quality">
+		<text>Upscaler / Compute Scale Quality (r4_upscaler_quality)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_upscaler_quality_desc">
+		<text>Controls target quality scaling for upscalers and dynamically scales raymarching compute budgets for SSR and SSGI (Native AA / DLAA = 100%, Quality = 67%, Balanced = 58%, Performance = 50%). Default: Native AA / DLAA.</text>
+	</string>
+
 	<!-- Expanded True PIP Scope Options -->
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_scale">
 		<text>Scope Render Resolution Scale (r__svp_scale)</text>

@@ -335,6 +335,8 @@ extern ECORE_API int ps_r4_native_cloud_shadows;
 extern ECORE_API int ps_r4_native_exposure;
 extern ECORE_API int ps_r4_native_tonemap;
 extern ECORE_API int ps_r4_native_shadow_stab;
+extern ECORE_API int ps_r4_upscaler;
+extern ECORE_API int ps_r4_upscaler_quality;
 extern ECORE_API Fvector4 ps_ssfx_ao_setup1;
 extern ECORE_API Fvector4 ps_ssfx_il_setup1;
 extern ECORE_API int ps_ssfx_is_underground;
