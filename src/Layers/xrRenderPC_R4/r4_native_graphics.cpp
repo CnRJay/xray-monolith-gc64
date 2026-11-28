@@ -102,9 +102,9 @@ namespace
 	void UnbindComputeSlots()
 	{
 		ID3D11UnorderedAccessView* nullUavs[5] = { nullptr, nullptr, nullptr, nullptr, nullptr };
-		ID3D11ShaderResourceView* nullSrvs[5] = { nullptr, nullptr, nullptr, nullptr, nullptr };
+		ID3D11ShaderResourceView* nullSrvs[8] = { nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr };
 		HW.pContext->CSSetUnorderedAccessViews(0, 5, nullUavs, nullptr);
-		HW.pContext->CSSetShaderResources(0, 5, nullSrvs);
+		HW.pContext->CSSetShaderResources(0, 8, nullSrvs);
 		HW.pContext->CSSetShader(nullptr, nullptr, 0);
 	}
 
@@ -298,13 +298,32 @@ void CNativeGraphics::ReleaseSizeResources()
 	_RELEASE(m_contactResolvedSrv);
 	_RELEASE(m_contactResolvedTex);
 
+	_RELEASE(m_ssgiRawUav);
+	_RELEASE(m_ssgiRawSrv);
+	_RELEASE(m_ssgiRawTex);
+
+	_RELEASE(m_ssgiPingUav);
+	_RELEASE(m_ssgiPingSrv);
+	_RELEASE(m_ssgiPingTex);
+
+	for (int i = 0; i < 2; ++i)
+	{
+		_RELEASE(m_ssgiResolvedUav[i]);
+		_RELEASE(m_ssgiResolvedSrv[i]);
+		_RELEASE(m_ssgiResolvedTex[i]);
+	}
+
 	m_width = 0;
 	m_height = 0;
+	m_halfWidth = 0;
+	m_halfHeight = 0;
 	m_hizMipCount = 0;
 	m_historyValid = false;
+	m_ssgiHistoryValid = false;
 	m_hizBuiltThisFrame = false;
 	m_gtaoBuiltThisFrame = false;
 	m_contactBuiltThisFrame = false;
+	m_ssgiBuiltThisFrame = false;
 }
 
 void CNativeGraphics::Destroy()
@@ -328,6 +347,15 @@ void CNativeGraphics::Destroy()
 	_RELEASE(m_csContactDenoise);
 	_RELEASE(m_csContactDenoiseMsaa);
 
+	_RELEASE(m_csSsgi);
+	_RELEASE(m_csSsgiMsaa);
+	_RELEASE(m_csSsgiTemporal);
+	_RELEASE(m_csSsgiTemporalMsaa);
+	_RELEASE(m_csSsgiAtrous);
+	_RELEASE(m_csSsgiAtrousMsaa);
+	_RELEASE(m_psSsgiApply);
+	_RELEASE(m_psSsgiApplyMsaa);
+
 	_RELEASE(m_vsApply);
 	_RELEASE(m_psApply);
 	_RELEASE(m_psApplyMsaa);
@@ -337,6 +365,7 @@ void CNativeGraphics::Destroy()
 	_RELEASE(m_smpLinearClamp);
 	_RELEASE(m_blendReplace);
 	_RELEASE(m_blendMultiply);
+	_RELEASE(m_blendAddRgb);
 	_RELEASE(m_dsDisabled);
 	_RELEASE(m_rsNoCull);
 
@@ -441,7 +470,13 @@ bool CNativeGraphics::EnsureShaders()
 		!loadCS("native_contact_shadows.cs", nullptr, &m_csContact) ||
 		!loadCS("native_contact_shadows.cs", msaaMacros, &m_csContactMsaa) ||
 		!loadCS("native_contact_shadows_denoise.cs", nullptr, &m_csContactDenoise) ||
-		!loadCS("native_contact_shadows_denoise.cs", msaaMacros, &m_csContactDenoiseMsaa))
+		!loadCS("native_contact_shadows_denoise.cs", msaaMacros, &m_csContactDenoiseMsaa) ||
+		!loadCS("native_ssgi.cs", nullptr, &m_csSsgi) ||
+		!loadCS("native_ssgi.cs", msaaMacros, &m_csSsgiMsaa) ||
+		!loadCS("native_ssgi_temporal.cs", nullptr, &m_csSsgiTemporal) ||
+		!loadCS("native_ssgi_temporal.cs", msaaMacros, &m_csSsgiTemporalMsaa) ||
+		!loadCS("native_ssgi_atrous.cs", nullptr, &m_csSsgiAtrous) ||
+		!loadCS("native_ssgi_atrous.cs", msaaMacros, &m_csSsgiAtrousMsaa))
 	{
 		Destroy();
 		m_initAttempted = true;
@@ -461,28 +496,24 @@ bool CNativeGraphics::EnsureShaders()
 		_RELEASE(vsBlob);
 	}
 
+	auto loadPS = [](LPCSTR fn, const D3D_SHADER_MACRO* defs, ID3D11PixelShader** outPS) -> bool
 	{
-		ID3DBlob* psBlob = nullptr;
-		if (!CompileNativeShader("native_apply.ps", "ps_5_0", nullptr, &psBlob) ||
-			FAILED(HW.pDevice->CreatePixelShader(psBlob->GetBufferPointer(), psBlob->GetBufferSize(), nullptr, &m_psApply)))
-		{
-			_RELEASE(psBlob);
-			Destroy();
-			m_initAttempted = true;
+		ID3DBlob* blob = nullptr;
+		if (!CompileNativeShader(fn, "ps_5_0", defs, &blob))
 			return false;
-		}
-		_RELEASE(psBlob);
+		HRESULT hr = HW.pDevice->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, outPS);
+		_RELEASE(blob);
+		return SUCCEEDED(hr);
+	};
 
-		ID3DBlob* psMsaaBlob = nullptr;
-		if (!CompileNativeShader("native_apply.ps", "ps_5_0", msaaMacros, &psMsaaBlob) ||
-			FAILED(HW.pDevice->CreatePixelShader(psMsaaBlob->GetBufferPointer(), psMsaaBlob->GetBufferSize(), nullptr, &m_psApplyMsaa)))
-		{
-			_RELEASE(psMsaaBlob);
-			Destroy();
-			m_initAttempted = true;
-			return false;
-		}
-		_RELEASE(psMsaaBlob);
+	if (!loadPS("native_apply.ps", nullptr, &m_psApply) ||
+		!loadPS("native_apply.ps", msaaMacros, &m_psApplyMsaa) ||
+		!loadPS("native_ssgi_apply.ps", nullptr, &m_psSsgiApply) ||
+		!loadPS("native_ssgi_apply.ps", msaaMacros, &m_psSsgiApplyMsaa))
+	{
+		Destroy();
+		m_initAttempted = true;
+		return false;
 	}
 
 	// Constant buffer
@@ -533,6 +564,17 @@ bool CNativeGraphics::EnsureShaders()
 		bm.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
 		HW.pDevice->CreateBlendState(&bm, &m_blendMultiply);
 
+		D3D11_BLEND_DESC ba{};
+		ba.RenderTarget[0].BlendEnable = TRUE;
+		ba.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+		ba.RenderTarget[0].DestBlend = D3D11_BLEND_ONE;
+		ba.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+		ba.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
+		ba.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+		ba.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+		ba.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
+		HW.pDevice->CreateBlendState(&ba, &m_blendAddRgb);
+
 		D3D11_DEPTH_STENCIL_DESC dsd{};
 		dsd.DepthEnable = FALSE;
 		dsd.StencilEnable = FALSE;
@@ -553,7 +595,7 @@ bool CNativeGraphics::EnsureShaders()
 	}
 
 	m_shadersReady = true;
-	Msg("* [NATIVE_GFX] Native DX11 Compute Graphics (Hi-Z + STBN + XeGTAO + Contact Shadows) initialized.");
+	Msg("* [NATIVE_GFX] Native DX11 Compute Graphics (Hi-Z + STBN + XeGTAO + Contact Shadows + Hi-Z SSGI) initialized.");
 	return true;
 }
 
@@ -646,19 +688,40 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 		return false;
 	}
 
+	// Half-Res Hi-Z SSGI buffers
+	const u32 halfW = (width + 1u) / 2u;
+	const u32 halfH = (height + 1u) / 2u;
+	if (!CreateTex2DUavSrv(halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_ssgiRawTex, &m_ssgiRawSrv, &m_ssgiRawUav) ||
+		!CreateTex2DUavSrv(halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_ssgiPingTex, &m_ssgiPingSrv, &m_ssgiPingUav) ||
+		!CreateTex2DUavSrv(halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_ssgiResolvedTex[0], &m_ssgiResolvedSrv[0], &m_ssgiResolvedUav[0]) ||
+		!CreateTex2DUavSrv(halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_ssgiResolvedTex[1], &m_ssgiResolvedSrv[1], &m_ssgiResolvedUav[1]))
+	{
+		ReleaseSizeResources();
+		return false;
+	}
+
 	const FLOAT neutralGtao[4] = { 0.5f, 0.5f, 1.0f, 1.0f };
 	const FLOAT neutralShadow[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+	const FLOAT zero4[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 	HW.pContext->ClearUnorderedAccessViewFloat(m_gtaoRawUav, neutralGtao);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_gtaoResolvedUav[0], neutralGtao);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_gtaoResolvedUav[1], neutralGtao);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_contactRawUav, neutralShadow);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_contactResolvedUav, neutralShadow);
+	HW.pContext->ClearUnorderedAccessViewFloat(m_ssgiRawUav, zero4);
+	HW.pContext->ClearUnorderedAccessViewFloat(m_ssgiPingUav, zero4);
+	HW.pContext->ClearUnorderedAccessViewFloat(m_ssgiResolvedUav[0], zero4);
+	HW.pContext->ClearUnorderedAccessViewFloat(m_ssgiResolvedUav[1], zero4);
 
 	m_width = width;
 	m_height = height;
+	m_halfWidth = halfW;
+	m_halfHeight = halfH;
 	m_hizMipCount = mips;
 	m_historyValid = false;
-	Msg("* [NATIVE_GFX] Allocated Hi-Z (%ux%u, %u mips), XeGTAO, and Contact Shadow buffers.", width, height, mips);
+	m_ssgiHistoryValid = false;
+	Msg("* [NATIVE_GFX] Allocated Hi-Z (%ux%u, %u mips), XeGTAO, Contact Shadows, and Half-Res SSGI (%ux%u).",
+		width, height, mips, halfW, halfH);
 	return true;
 }
 
@@ -677,6 +740,7 @@ void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 widt
 	m_hizBuiltThisFrame = false;
 	m_gtaoBuiltThisFrame = false;
 	m_contactBuiltThisFrame = false;
+	m_ssgiBuiltThisFrame = false;
 
 	if (!ps_r4_native_graphics || !posSrv || !HW.pDevice || !HW.pContext)
 		return;
@@ -687,7 +751,10 @@ void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 widt
 
 	const auto& RV = Device.m_rt_view;
 	if (m_historyValid && m_prevCamPos.distance_to_sqr(RV.vCameraPosition) > 625.0f)
+	{
 		m_historyValid = false;
+		m_ssgiHistoryValid = false;
+	}
 	m_prevCamPos = RV.vCameraPosition;
 
 	Fmatrix viewProj;
@@ -911,7 +978,7 @@ void CNativeGraphics::DispatchGTAO(ID3D11ShaderResourceView* posSrv, ID3D11Shade
 
 void CNativeGraphics::DrawFullscreenApply(ID3D11RenderTargetView* targetRtv, ID3D11ShaderResourceView* srcSrv,
 	ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* diffuseSrv,
-	ID3D11ShaderResourceView* accumSrv, u32 width, u32 height, int mode, bool multiplicative, bool msaa)
+	ID3D11ShaderResourceView* accumSrv, u32 width, u32 height, int mode, int blendMode, bool msaa)
 {
 	if (!targetRtv || !srcSrv || !m_shadersReady)
 		return;
@@ -963,9 +1030,19 @@ void CNativeGraphics::DrawFullscreenApply(ID3D11RenderTargetView* targetRtv, ID3
 	vp.MaxDepth = 1.0f;
 	HW.pContext->RSSetViewports(1, &vp);
 
+	ID3D11BlendState* activeBlend = m_blendReplace;
+	if (blendMode == 1)
+		activeBlend = m_blendMultiply;
+	else if (blendMode == 2)
+		activeBlend = m_blendAddRgb;
+
+	ID3D11PixelShader* activePs = (mode == 4)
+		? (msaa ? m_psSsgiApplyMsaa : m_psSsgiApply)
+		: (msaa ? m_psApplyMsaa : m_psApply);
+
 	const FLOAT zeroFactor[4] = { 0.f, 0.f, 0.f, 0.f };
 	HW.pContext->OMSetRenderTargets(1, &targetRtv, nullptr);
-	HW.pContext->OMSetBlendState(multiplicative ? m_blendMultiply : m_blendReplace, zeroFactor, 0xFFFFFFFFu);
+	HW.pContext->OMSetBlendState(activeBlend, zeroFactor, 0xFFFFFFFFu);
 	HW.pContext->OMSetDepthStencilState(m_dsDisabled, 0);
 	HW.pContext->RSSetState(m_rsNoCull);
 
@@ -975,7 +1052,7 @@ void CNativeGraphics::DrawFullscreenApply(ID3D11RenderTargetView* targetRtv, ID3
 	HW.pContext->GSSetShader(nullptr, nullptr, 0);
 	HW.pContext->HSSetShader(nullptr, nullptr, 0);
 	HW.pContext->DSSetShader(nullptr, nullptr, 0);
-	HW.pContext->PSSetShader(msaa ? m_psApplyMsaa : m_psApply, nullptr, 0);
+	HW.pContext->PSSetShader(activePs, nullptr, 0);
 
 	ID3D11ShaderResourceView* srvs[4] = {
 		srcSrv,
@@ -1027,7 +1104,7 @@ void CNativeGraphics::ExportGTAO(ID3D11RenderTargetView* dstRtv, u32 width, u32 
 	if (!m_gtaoBuiltThisFrame || !dstRtv)
 		return;
 	PIX_EVENT(NATIVE_GTAO_EXPORT);
-	DrawFullscreenApply(dstRtv, m_gtaoResolvedSrv[m_gtaoCurrentIdx], nullptr, nullptr, nullptr, width, height, 0, false, false);
+	DrawFullscreenApply(dstRtv, m_gtaoResolvedSrv[m_gtaoCurrentIdx], nullptr, nullptr, nullptr, width, height, 0, 0, false);
 }
 
 void CNativeGraphics::ApplyGTAOStandalone(ID3D11RenderTargetView* sceneRtv, ID3D11ShaderResourceView* posSrv,
@@ -1037,7 +1114,7 @@ void CNativeGraphics::ApplyGTAOStandalone(ID3D11RenderTargetView* sceneRtv, ID3D
 	if (!m_gtaoBuiltThisFrame || !sceneRtv)
 		return;
 	PIX_EVENT(NATIVE_GTAO_APPLY);
-	DrawFullscreenApply(sceneRtv, m_gtaoResolvedSrv[m_gtaoCurrentIdx], posSrv, diffuseSrv, accumSrv, width, height, 1, true, msaa);
+	DrawFullscreenApply(sceneRtv, m_gtaoResolvedSrv[m_gtaoCurrentIdx], posSrv, diffuseSrv, accumSrv, width, height, 1, 1, msaa);
 }
 
 void CNativeGraphics::ExportContactShadows(ID3D11RenderTargetView* dstRtv, u32 width, u32 height)
@@ -1045,7 +1122,7 @@ void CNativeGraphics::ExportContactShadows(ID3D11RenderTargetView* dstRtv, u32 w
 	if (!m_contactBuiltThisFrame || !dstRtv)
 		return;
 	PIX_EVENT(NATIVE_CONTACT_EXPORT);
-	DrawFullscreenApply(dstRtv, m_contactResolvedSrv, nullptr, nullptr, nullptr, width, height, 2, false, false);
+	DrawFullscreenApply(dstRtv, m_contactResolvedSrv, nullptr, nullptr, nullptr, width, height, 2, 0, false);
 }
 
 void CNativeGraphics::ApplyContactShadowsToAccumulator(ID3D11RenderTargetView* accumRtv, u32 width, u32 height)
@@ -1053,5 +1130,123 @@ void CNativeGraphics::ApplyContactShadowsToAccumulator(ID3D11RenderTargetView* a
 	if (!m_contactBuiltThisFrame || !accumRtv)
 		return;
 	PIX_EVENT(NATIVE_CONTACT_APPLY);
-	DrawFullscreenApply(accumRtv, m_contactResolvedSrv, nullptr, nullptr, nullptr, width, height, 3, true, false);
+	DrawFullscreenApply(accumRtv, m_contactResolvedSrv, nullptr, nullptr, nullptr, width, height, 3, 1, false);
+}
+
+void CNativeGraphics::DispatchSSGI(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* accumSrv,
+	ID3D11ShaderResourceView* diffuseSrv, ID3D11ShaderResourceView* motionVecSrv,
+	bool msaa, bool isSVP)
+{
+	m_ssgiBuiltThisFrame = false;
+
+	if (!ps_r4_native_graphics || !ps_r4_native_ssgi || !m_hizBuiltThisFrame || !posSrv || !accumSrv || !diffuseSrv)
+		return;
+
+	PIX_EVENT(NATIVE_HIZ_SSGI);
+
+	static const float kRays[3]  = { 1.0f, 2.0f, 3.0f };
+	static const float kSteps[3] = { 8.0f, 8.0f, 10.0f };
+	const int q = isSVP ? 0 : clampr(ps_r4_native_ssgi_quality, 0, 2);
+
+	const float intensity = clampr(ps_r4_native_ssgi_intensity, 0.0f, 3.0f);
+	const float radius = clampr(ps_r4_native_ssgi_radius, 2.0f, 20.0f);
+	const float maxDist = (ps_ssfx_il_setup1.x > 10.0f) ? clampr(ps_ssfx_il_setup1.x, 40.0f, 250.0f) : 140.0f;
+	const float hudInt = clampr(ps_ssfx_il_setup1.y, 0.0f, 1.5f);
+	const float temporal = (m_ssgiHistoryValid && !isSVP) ? 0.88f : 0.0f;
+
+	m_cbData.vGtaoExtra.w = float(m_frameCounter & 63u);
+	m_cbData.vSsgiParams.set(float(m_halfWidth), float(m_halfHeight),
+		1.0f / float(m_halfWidth), 1.0f / float(m_halfHeight));
+	m_cbData.vSsgiConfig.set(intensity, radius, kRays[q], kSteps[q]);
+	m_cbData.vSsgiExtra.set(maxDist, hudInt > 0.01f ? hudInt : 0.85f, 1.0f, temporal);
+	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, 0.0f, 1.0f);
+	UploadFrameCB();
+
+	ID3D11RenderTargetView* oldRtvs[8]{};
+	ID3D11DepthStencilView* oldDsv = nullptr;
+	HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
+	ID3D11RenderTargetView* nullRtvs[8]{};
+	HW.pContext->OMSetRenderTargets(8, nullRtvs, nullptr);
+
+	const u32 gx = (m_halfWidth + 7u) / 8u;
+	const u32 gy = (m_halfHeight + 7u) / 8u;
+	const u32 prevIdx = m_ssgiCurrentIdx;
+	const u32 curIdx = 1u - prevIdx;
+
+	// Pass 1: Half-res cosine-weighted Hi-Z SSGI raymarch + 2nd-bounce feedback
+	{
+		ID3D11ShaderResourceView* srvs[7] = {
+			m_hizSrv,
+			posSrv,
+			accumSrv,
+			m_stbnSrv,
+			m_ssgiResolvedSrv[prevIdx],
+			diffuseSrv,
+			motionVecSrv
+		};
+		ID3D11SamplerState* smps[2] = { m_smpPointClamp, m_smpLinearClamp };
+		HW.pContext->CSSetShader(msaa ? m_csSsgiMsaa : m_csSsgi, nullptr, 0);
+		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
+		HW.pContext->CSSetShaderResources(0, 7, srvs);
+		HW.pContext->CSSetSamplers(0, 2, smps);
+		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_ssgiRawUav, nullptr);
+		HW.pContext->Dispatch(gx, gy, 1u);
+		UnbindComputeSlots();
+	}
+
+	// Pass 2: SVGF-lite variance-clamped temporal accumulation -> m_ssgiResolvedTex[curIdx]
+	{
+		ID3D11ShaderResourceView* srvs[3] = { m_ssgiRawSrv, posSrv, m_ssgiResolvedSrv[prevIdx] };
+		HW.pContext->CSSetShader(msaa ? m_csSsgiTemporalMsaa : m_csSsgiTemporal, nullptr, 0);
+		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
+		HW.pContext->CSSetShaderResources(0, 3, srvs);
+		HW.pContext->CSSetSamplers(0, 1, &m_smpLinearClamp);
+		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_ssgiResolvedUav[curIdx], nullptr);
+		HW.pContext->Dispatch(gx, gy, 1u);
+		UnbindComputeSlots();
+	}
+
+	// Pass 3: Edge-preserving A-Trous wavelet filter (step 1: resolved[cur] -> ping)
+	{
+		m_cbData.vSsgiExtra.z = 1.0f;
+		UploadFrameCB();
+		ID3D11ShaderResourceView* srvs[2] = { m_ssgiResolvedSrv[curIdx], posSrv };
+		HW.pContext->CSSetShader(msaa ? m_csSsgiAtrousMsaa : m_csSsgiAtrous, nullptr, 0);
+		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
+		HW.pContext->CSSetShaderResources(0, 2, srvs);
+		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_ssgiPingUav, nullptr);
+		HW.pContext->Dispatch(gx, gy, 1u);
+		UnbindComputeSlots();
+	}
+
+	// Pass 4: Edge-preserving A-Trous wavelet filter (step 2: ping -> resolved[cur])
+	{
+		m_cbData.vSsgiExtra.z = 2.0f;
+		UploadFrameCB();
+		ID3D11ShaderResourceView* srvs[2] = { m_ssgiPingSrv, posSrv };
+		HW.pContext->CSSetShader(msaa ? m_csSsgiAtrousMsaa : m_csSsgiAtrous, nullptr, 0);
+		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
+		HW.pContext->CSSetShaderResources(0, 2, srvs);
+		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_ssgiResolvedUav[curIdx], nullptr);
+		HW.pContext->Dispatch(gx, gy, 1u);
+		UnbindComputeSlots();
+	}
+
+	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
+	for (auto* rtv : oldRtvs) _RELEASE(rtv);
+	_RELEASE(oldDsv);
+
+	m_ssgiCurrentIdx = curIdx;
+	m_ssgiHistoryValid = true;
+	m_ssgiBuiltThisFrame = true;
+}
+
+void CNativeGraphics::ApplySSGIToAccumulator(ID3D11RenderTargetView* accumRtv, ID3D11ShaderResourceView* posSrv,
+	ID3D11ShaderResourceView* diffuseSrv, u32 width, u32 height, bool msaa)
+{
+	if (!m_ssgiBuiltThisFrame || !accumRtv || !posSrv || !diffuseSrv)
+		return;
+	PIX_EVENT(NATIVE_SSGI_APPLY);
+	DrawFullscreenApply(accumRtv, m_ssgiResolvedSrv[m_ssgiCurrentIdx], posSrv, diffuseSrv,
+		m_gtaoResolvedSrv[m_gtaoCurrentIdx], width, height, 4, 2, msaa);
 }

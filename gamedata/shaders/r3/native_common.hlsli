@@ -16,6 +16,9 @@ cbuffer NativeFrameCB : register(b0)
     float4 vContactParams;  // x = rayLength, y = numSteps, z = thickness, w = hudRayLength
     float4 vHiZParams;      // x = srcW, y = srcH, z = dstW, w = dstH
     float4 vMisc;           // x = hizMipCount, y = isSVP, z = applyMode, w = contactStrength
+    float4 vSsgiParams;     // x = halfW, y = halfH, z = 1/halfW, w = 1/halfH
+    float4 vSsgiConfig;     // x = intensity, y = maxRadius, z = rayCount, w = stepCount
+    float4 vSsgiExtra;      // x = maxDist, y = hudIntensity, z = atrousStep, w = temporalWeight
 };
 
 static const float NATIVE_PI = 3.14159265359f;

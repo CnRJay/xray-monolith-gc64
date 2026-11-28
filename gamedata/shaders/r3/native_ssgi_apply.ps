@@ -1,0 +1,90 @@
+#include "native_common.hlsli"
+
+Texture2D<float4>   g_SsgiHalf  : register(t0);
+#ifdef USE_MSAA
+Texture2DMS<float4> g_Position  : register(t1);
+Texture2DMS<float4> g_Diffuse   : register(t2);
+#else
+Texture2D<float4>   g_Position  : register(t1);
+Texture2D<float4>   g_Diffuse   : register(t2);
+#endif
+Texture2D<float4>   g_GtaoTex   : register(t3);
+
+SamplerState g_SmpLinear : register(s0);
+
+struct PSIn
+{
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+};
+
+float4 main(PSIn i) : SV_Target
+{
+    uint2 fullDims = uint2(vScreenParams.xy);
+    uint2 halfDims = uint2(vSsgiParams.xy);
+    int2 pix = min(int2(i.pos.xy), int2(fullDims) - 1);
+
+#ifdef USE_MSAA
+    float4 cPos = g_Position.Load(pix, 0);
+    float3 albedoSrgb = g_Diffuse.Load(pix, 0).rgb;
+#else
+    float4 cPos = g_Position.Load(int3(pix, 0));
+    float3 albedoSrgb = g_Diffuse.Load(int3(pix, 0)).rgb;
+#endif
+
+    float centerZ = cPos.z;
+    if (centerZ <= 0.001f || isnan(centerZ) || isinf(centerZ))
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+
+    float3 centerN = UnpackGBufNormal(cPos.xy);
+
+    // Joint-bilateral 2x2 upsample from half-res SSGI to full-res prevents edge bleeding across walls & weapons
+    float2 halfCoord = (float2(pix) + 0.5f) * 0.5f - 0.5f;
+    int2 baseHalf = int2(floor(halfCoord));
+    float2 fracHalf = frac(halfCoord);
+
+    float invDepthSigma = 1.0f / max(centerZ * 0.035f, 0.025f);
+    float3 sumRgb = float3(0.0f, 0.0f, 0.0f);
+    float sumW = 0.0f;
+
+    [unroll]
+    for (int dy = 0; dy <= 1; ++dy)
+    {
+        [unroll]
+        for (int dx = 0; dx <= 1; ++dx)
+        {
+            int2 hp = clamp(baseHalf + int2(dx, dy), int2(0, 0), int2(halfDims) - 1);
+            int2 fp = min(hp * 2, int2(fullDims) - 1);
+#ifdef USE_MSAA
+            float4 sPos = g_Position.Load(fp, 0);
+#else
+            float4 sPos = g_Position.Load(int3(fp, 0));
+#endif
+            float wBil = ((dx == 0) ? (1.0f - fracHalf.x) : fracHalf.x)
+                       * ((dy == 0) ? (1.0f - fracHalf.y) : fracHalf.y);
+
+            float wDepth = (sPos.z > 0.001f) ? exp(-abs(sPos.z - centerZ) * invDepthSigma) : 0.0f;
+            float3 sN = UnpackGBufNormal(sPos.xy);
+            float wNorm = pow(saturate(dot(centerN, sN)), 8.0f);
+
+            float w = max(wBil * wDepth * wNorm, 1e-5f);
+            sumRgb += g_SsgiHalf.Load(int3(hp, 0)).rgb * w;
+            sumW += w;
+        }
+    }
+
+    float3 irradiance = sumRgb / max(sumW, 1e-4f);
+
+    // Multiply by receiving surface diffuse response & subtle XeGTAO crevice grounding
+    float3 albedoLinear = pow(saturate(albedoSrgb), 2.2f);
+    float3 albedoBounce = lerp(albedoLinear, sqrt(max(albedoLinear, 0.0f)), 0.40f);
+    float ao = saturate(g_GtaoTex.SampleLevel(g_SmpLinear, i.uv, 0.0f).a);
+    float creviceWeight = lerp(0.50f, 1.0f, ao);
+
+    float3 indirectBounce = irradiance * albedoBounce * (vSsgiConfig.x * 1.85f * creviceWeight);
+    if (any(isnan(indirectBounce)) || any(isinf(indirectBounce)))
+        indirectBounce = float3(0.0f, 0.0f, 0.0f);
+
+    // Hardware additive blend (Src = ONE, Dest = ONE, RGB mask only) adds linear indirect radiance into rt_Accumulator
+    return float4(clamp(indirectBounce, 0.0f, 8.0f), 0.0f);
+}

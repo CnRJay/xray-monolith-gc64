@@ -206,7 +206,24 @@ void CRenderTarget::phase_combine()
 				tm_end(svp_stats::SEC_C_AO);
 			}
 
-			if (RImplementation.o.ssfx_il && ps_ssfx_il.y > 0)
+			const bool use_native_ssgi = (ps_r4_native_graphics && ps_r4_native_ssgi && m_native_gfx && m_native_gfx->HasHiZThisFrame());
+			if (use_native_ssgi)
+			{
+				tm_beg(svp_stats::SEC_C_IL);
+				ID3D11ShaderResourceView* posSrv = rt_Position ? rt_Position->pTexture->get_SRView() : nullptr;
+				ID3D11ShaderResourceView* accumSrv = rt_Accumulator ? rt_Accumulator->pTexture->get_SRView() : nullptr;
+				ID3D11ShaderResourceView* diffuseSrv = rt_Color ? rt_Color->pTexture->get_SRView() : nullptr;
+				ID3D11ShaderResourceView* mvSrv = rt_ssfx_motion_vectors ? rt_ssfx_motion_vectors->pTexture->get_SRView() : nullptr;
+				const bool isSvp = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
+				m_native_gfx->DispatchSSGI(posSrv, accumSrv, diffuseSrv, mvSrv, RImplementation.o.dx10_msaa != 0, isSvp);
+				if (m_native_gfx->HasSsgiThisFrame() && rt_Accumulator)
+				{
+					m_native_gfx->ApplySSGIToAccumulator(rt_Accumulator->pRT, posSrv, diffuseSrv,
+						Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, RImplementation.o.dx10_msaa != 0);
+				}
+				tm_end(svp_stats::SEC_C_IL);
+			}
+			else if (RImplementation.o.ssfx_il && ps_ssfx_il.y > 0)
 			{
 				ssfx_PrevPos_Requiered = true;
 				tm_beg(svp_stats::SEC_C_IL);

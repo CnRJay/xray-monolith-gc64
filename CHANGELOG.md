@@ -17,10 +17,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Integrates seamlessly into existing AO targets or applies standalone Jimenez multi-bounce colored AO weighted by ambient lighting ratio (`native_apply.ps`).
 - **Native Compute Hi-Z Sun & HUD Weapon Contact Shadows (`r4_native_contact_shadows`)**:
   - Implemented Hi-Z screen-space sun contact shadow raymarching (`native_contact_shadows.cs`) with STBN step jitter, distance-scaled thickness rejection, dedicated near-field HUD weapon/hand self-shadowing, and a 3x3 depth/normal bilateral denoiser (`native_contact_shadows_denoise.cs`).
+- **Native Compute Half-Res Hi-Z SSGI + SVGF-Lite Denoiser (`r4_native_ssgi`)**:
+  - Implemented half-resolution cosine-weighted Hi-Z Screen-Space Global Illumination (`native_ssgi.cs`) with STBN + R2 quasi-random hemisphere rays, backface wall-leak rejection, soft Reinhard firefly suppression, and 2nd-bounce multi-bounce feedback.
+  - Added SVGF-lite spatiotemporal denoising (`native_ssgi_temporal.cs` variance-clamped temporal accumulation + 2-iteration edge-preserving A-Trous wavelet filter `native_ssgi_atrous.cs`) and full-res joint-bilateral upsampling directly into the linear HDR lighting accumulator (`native_ssgi_apply.ps`), preserving full compatibility with fog, tonemapping, HDR10, NVG, and True PIP scopes.
 - **Console Variables Added**:
   - `r4_native_graphics` (`0-1`, default `1`): Master toggle for the native DX11 compute graphics stack.
   - `r4_native_gtao` (`0-1`, default `1`), `r4_native_gtao_quality` (`0-2`, default `1`), `r4_native_gtao_radius` (`0.2-4.0`, default `1.25`), `r4_native_gtao_intensity` (`0.0-3.0`, default `1.20`).
   - `r4_native_contact_shadows` (`0-1`, default `1`), `r4_native_contact_shadows_quality` (`0-2`, default `1`), `r4_native_contact_shadows_len` (`0.2-3.0`, default `1.0`).
+  - `r4_native_ssgi` (`0-1`, default `1`), `r4_native_ssgi_quality` (`0-2`, default `1`), `r4_native_ssgi_intensity` (`0.0-3.0`, default `1.25`), `r4_native_ssgi_radius` (`2.0-20.0`, default `9.0`).
 
 ### Fixed
 - **Save-Load Freeze in `xrMemory::mem_usage()` (`_heapwalk` Stall)**: Replaced `_heapwalk()` under `mem_lock` in `src/xrCore/memory_usage.cpp` with O(1) lock-free `K32GetProcessMemoryInfo` (`PrivateUsage`). On large multi-GB Windows 10/11 heaps, `_heapwalk()` inside `stat_memory_async` or save-load `Prefetch` could stall for minutes while holding `mem_lock`, freezing the Main Thread during save loads.

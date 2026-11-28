@@ -9,18 +9,20 @@ public:
 	~CNativeGraphics();
 
 	void Destroy();
-	void InvalidateHistory() { m_historyValid = false; }
+	void InvalidateHistory() { m_historyValid = false; m_ssgiHistoryValid = false; }
 
 	bool IsReady() const { return m_shadersReady && m_width > 0 && m_height > 0; }
 	bool HasHiZThisFrame() const { return m_hizBuiltThisFrame; }
 	bool HasGtaoThisFrame() const { return m_gtaoBuiltThisFrame; }
 	bool HasContactShadowsThisFrame() const { return m_contactBuiltThisFrame; }
+	bool HasSsgiThisFrame() const { return m_ssgiBuiltThisFrame; }
 
 	// Tier 0 shared resources for downstream native compute passes (SSGI, SSR, Water, Froxels)
 	ID3D11ShaderResourceView* GetHiZSrv() const { return m_hizSrv; }
 	ID3D11ShaderResourceView* GetSTBNBlueNoiseSrv() const { return m_stbnSrv; }
 	ID3D11ShaderResourceView* GetGtaoSrv() const { return m_gtaoResolvedSrv[m_gtaoCurrentIdx]; }
 	ID3D11ShaderResourceView* GetContactShadowSrv() const { return m_contactResolvedSrv; }
+	ID3D11ShaderResourceView* GetSsgiSrv() const { return m_ssgiResolvedSrv[m_ssgiCurrentIdx]; }
 	u32 GetWidth() const { return m_width; }
 	u32 GetHeight() const { return m_height; }
 	u32 GetHiZMipCount() const { return m_hizMipCount; }
@@ -50,6 +52,15 @@ public:
 		ID3D11ShaderResourceView* diffuseSrv, ID3D11ShaderResourceView* accumSrv,
 		u32 width, u32 height, bool msaa);
 
+	// Tier 2: Half-Res Hi-Z Screen-Space Global Illumination + SVGF-Lite Spatiotemporal Denoiser
+	void DispatchSSGI(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* accumSrv,
+		ID3D11ShaderResourceView* diffuseSrv, ID3D11ShaderResourceView* motionVecSrv,
+		bool msaa, bool isSVP);
+
+	// Full-res joint-bilateral upsample & linear HDR additive composite directly into rt_Accumulator
+	void ApplySSGIToAccumulator(ID3D11RenderTargetView* accumRtv, ID3D11ShaderResourceView* posSrv,
+		ID3D11ShaderResourceView* diffuseSrv, u32 width, u32 height, bool msaa);
+
 private:
 	struct SNativeFrameCB
 	{
@@ -66,6 +77,9 @@ private:
 		Fvector4 vContactParams;
 		Fvector4 vHiZParams;
 		Fvector4 vMisc;
+		Fvector4 vSsgiParams;
+		Fvector4 vSsgiConfig;
+		Fvector4 vSsgiExtra;
 	};
 
 	bool EnsureShaders();
@@ -75,19 +89,24 @@ private:
 	void UploadFrameCB();
 	void DrawFullscreenApply(ID3D11RenderTargetView* targetRtv, ID3D11ShaderResourceView* srcSrv,
 		ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* diffuseSrv,
-		ID3D11ShaderResourceView* accumSrv, u32 width, u32 height, int mode, bool multiplicative, bool msaa);
+		ID3D11ShaderResourceView* accumSrv, u32 width, u32 height, int mode, int blendMode, bool msaa);
 
 	bool m_initAttempted = false;
 	bool m_shadersReady = false;
 	bool m_hizBuiltThisFrame = false;
 	bool m_gtaoBuiltThisFrame = false;
 	bool m_contactBuiltThisFrame = false;
+	bool m_ssgiBuiltThisFrame = false;
 	bool m_historyValid = false;
+	bool m_ssgiHistoryValid = false;
 
 	u32 m_width = 0;
 	u32 m_height = 0;
+	u32 m_halfWidth = 0;
+	u32 m_halfHeight = 0;
 	u32 m_hizMipCount = 0;
 	u32 m_gtaoCurrentIdx = 0;
+	u32 m_ssgiCurrentIdx = 0;
 	u32 m_frameCounter = 0;
 
 	Fmatrix m_prevViewProj = Fidentity;
@@ -113,12 +132,22 @@ private:
 	ID3D11PixelShader* m_psApply = nullptr;
 	ID3D11PixelShader* m_psApplyMsaa = nullptr;
 
+	ID3D11ComputeShader* m_csSsgi = nullptr;
+	ID3D11ComputeShader* m_csSsgiMsaa = nullptr;
+	ID3D11ComputeShader* m_csSsgiTemporal = nullptr;
+	ID3D11ComputeShader* m_csSsgiTemporalMsaa = nullptr;
+	ID3D11ComputeShader* m_csSsgiAtrous = nullptr;
+	ID3D11ComputeShader* m_csSsgiAtrousMsaa = nullptr;
+	ID3D11PixelShader* m_psSsgiApply = nullptr;
+	ID3D11PixelShader* m_psSsgiApplyMsaa = nullptr;
+
 	// Constant buffer & pipeline states
 	ID3D11Buffer* m_cbFrame = nullptr;
 	ID3D11SamplerState* m_smpPointClamp = nullptr;
 	ID3D11SamplerState* m_smpLinearClamp = nullptr;
 	ID3D11BlendState* m_blendReplace = nullptr;
 	ID3D11BlendState* m_blendMultiply = nullptr;
+	ID3D11BlendState* m_blendAddRgb = nullptr;
 	ID3D11DepthStencilState* m_dsDisabled = nullptr;
 	ID3D11RasterizerState* m_rsNoCull = nullptr;
 
@@ -149,4 +178,17 @@ private:
 	ID3D11Texture2D* m_contactResolvedTex = nullptr;
 	ID3D11ShaderResourceView* m_contactResolvedSrv = nullptr;
 	ID3D11UnorderedAccessView* m_contactResolvedUav = nullptr;
+
+	// Tier 2: Half-Res Hi-Z SSGI buffers (R16G16B16A16_FLOAT)
+	ID3D11Texture2D* m_ssgiRawTex = nullptr;
+	ID3D11ShaderResourceView* m_ssgiRawSrv = nullptr;
+	ID3D11UnorderedAccessView* m_ssgiRawUav = nullptr;
+
+	ID3D11Texture2D* m_ssgiPingTex = nullptr;
+	ID3D11ShaderResourceView* m_ssgiPingSrv = nullptr;
+	ID3D11UnorderedAccessView* m_ssgiPingUav = nullptr;
+
+	ID3D11Texture2D* m_ssgiResolvedTex[2]{};
+	ID3D11ShaderResourceView* m_ssgiResolvedSrv[2]{};
+	ID3D11UnorderedAccessView* m_ssgiResolvedUav[2]{};
 };
