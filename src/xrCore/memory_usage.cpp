@@ -1,6 +1,8 @@
 #include "stdafx.h"
 #include <malloc.h>
 #include <errno.h>
+#define PSAPI_VERSION 2
+#include <psapi.h>
 
 XRCORE_API void vminfo(size_t* _free, size_t* reserved, size_t* committed)
 {
@@ -40,33 +42,14 @@ XRCORE_API void log_vminfo()
 	);
 }
 
-size_t xrMemory::mem_usage(bool assert)
+size_t xrMemory::mem_usage(bool /*assert*/)
 {
-    xrCriticalSectionGuard g(mem_lock);
 	PROF_EVENT("mem_usage", PROF_CAT(Debug));
-	_HEAPINFO hinfo = {};
-	int status;
-	size_t bytesUsed = 0;
-	while ((status = _heapwalk(&hinfo)) == _HEAPOK)
-	{
-		if (hinfo._useflag == _USEDENTRY)
-			bytesUsed += hinfo._size;
-	}
-	switch (status)
-	{
-	case _HEAPEMPTY:
-		break;
-	case _HEAPEND:
-		break;
-	case _HEAPBADPTR:
-		if (assert) FATAL("bad pointer to heap");
-		break;
-	case _HEAPBADBEGIN:
-        if (assert) FATAL("bad start of heap");
-		break;
-	case _HEAPBADNODE:
-        if (assert) FATAL("bad node in heap");
-		break;
-	}
-	return bytesUsed;
+	// Avoid _heapwalk() which acquires the global NT heap lock and takes seconds to minutes (or stalls
+	// concurrently with stat_memory_async) on multi-GB Windows 10/11 LFH/Segment heaps.
+	PROCESS_MEMORY_COUNTERS_EX pmc{};
+	pmc.cb = sizeof(pmc);
+	if (K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc)))
+		return static_cast<size_t>(pmc.PrivateUsage);
+	return 0;
 }
