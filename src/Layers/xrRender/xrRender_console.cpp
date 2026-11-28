@@ -344,6 +344,10 @@ int ps_r4_native_ssgi = 1;
 int ps_r4_native_ssgi_quality = 1;
 float ps_r4_native_ssgi_intensity = 1.25f;
 float ps_r4_native_ssgi_radius = 9.0f;
+int ps_r4_native_ssr = 1;
+int ps_r4_native_ssr_quality = 1;
+float ps_r4_native_ssr_intensity = 1.0f;
+float ps_r4_native_ssr_max_roughness = 0.72f;
 
 // HDR10 parameters
 float ps_r4_hdr10_whitepoint_nits = 400.0f; // r4-only, default = 400 nits
@@ -1726,6 +1730,10 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_native_ssgi_quality", &ps_r4_native_ssgi_quality, 0, 2);
 	CMD4(CCC_Float, "r4_native_ssgi_intensity", &ps_r4_native_ssgi_intensity, 0.0f, 3.0f);
 	CMD4(CCC_Float, "r4_native_ssgi_radius", &ps_r4_native_ssgi_radius, 2.0f, 20.0f);
+	CMD4(CCC_Integer, "r4_native_ssr", &ps_r4_native_ssr, 0, 1);
+	CMD4(CCC_Integer, "r4_native_ssr_quality", &ps_r4_native_ssr_quality, 0, 2);
+	CMD4(CCC_Float, "r4_native_ssr_intensity", &ps_r4_native_ssr_intensity, 0.0f, 2.0f);
+	CMD4(CCC_Float, "r4_native_ssr_max_roughness", &ps_r4_native_ssr_max_roughness, 0.1f, 0.95f);
 	CMD4(CCC_Integer, "r__gpu_markers", &r__gpu_markers, 0, 1);
 	CMD4(CCC_Integer, "r__shader_debug", &r__shader_debug, 0, 1);
 

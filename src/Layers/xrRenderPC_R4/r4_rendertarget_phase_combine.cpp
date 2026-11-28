@@ -486,8 +486,31 @@ void CRenderTarget::phase_combine()
 	const bool svp_pass = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
 	// pip the deferred SSR runs on the scope at levels 0/1 (reflective surfaces), skipped at 2 (matte)
 	// r__ssfx_ssr_enable is the only off switch, the o.ssfx_ssr flag is shader presence and never clears
-	if (RImplementation.o.ssfx_ssr && ps_r__ssfx_ssr_enable
-		&& ((svp_pass && ps_r__svp_skip_ssr < 2) || !Device.m_SecondViewport.IsSVPFrame()))
+	const bool ssr_allowed = ps_r__ssfx_ssr_enable
+		&& ((svp_pass && ps_r__svp_skip_ssr < 2) || !Device.m_SecondViewport.IsSVPFrame());
+	const bool use_native_ssr = (ps_r4_native_graphics && ps_r4_native_ssr && ssr_allowed
+		&& m_native_gfx && m_native_gfx->HasHiZThisFrame());
+	if (use_native_ssr)
+	{
+		tm_beg(svp_stats::SEC_C_SSR);
+		ID3D11ShaderResourceView* posSrv = rt_Position ? rt_Position->pTexture->get_SRView() : nullptr;
+		ID3D11ShaderResourceView* diffuseSrv = rt_Color ? rt_Color->pTexture->get_SRView() : nullptr;
+		ID3D11ShaderResourceView* sceneSrv = rt_Generic_temp ? rt_Generic_temp->pTexture->get_SRView() : nullptr;
+		ID3D11ShaderResourceView* mvSrv = rt_ssfx_motion_vectors ? rt_ssfx_motion_vectors->pTexture->get_SRView() : nullptr;
+		ID3D11ShaderResourceView* env0Srv = t_envmap_0 ? t_envmap_0->get_SRView() : nullptr;
+		ID3D11ShaderResourceView* env1Srv = t_envmap_1 ? t_envmap_1->get_SRView() : nullptr;
+		ID3D11ShaderResourceView* tmSrv = rt_LUM_pool[0] ? rt_LUM_pool[0]->pTexture->get_SRView() : nullptr;
+		m_native_gfx->DispatchSSR(posSrv, diffuseSrv, sceneSrv, mvSrv, env0Srv, env1Srv, tmSrv,
+			RImplementation.o.dx10_msaa != 0, svp_pass);
+		if (m_native_gfx->HasSsrThisFrame())
+		{
+			ID3D11RenderTargetView* targetRtv = RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT;
+			m_native_gfx->ApplySSRToScene(targetRtv, Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight);
+			gen0_dirty = true;
+		}
+		tm_end(svp_stats::SEC_C_SSR);
+	}
+	else if (RImplementation.o.ssfx_ssr && ssr_allowed)
 	{
 		ssfx_PrevPos_Requiered = true;
 		tm_beg(svp_stats::SEC_C_SSR);

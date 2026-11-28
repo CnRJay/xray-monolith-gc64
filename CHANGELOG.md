@@ -20,11 +20,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Native Compute Half-Res Hi-Z SSGI + SVGF-Lite Denoiser (`r4_native_ssgi`)**:
   - Implemented half-resolution cosine-weighted Hi-Z Screen-Space Global Illumination (`native_ssgi.cs`) with STBN + R2 quasi-random hemisphere rays, backface wall-leak rejection, soft Reinhard firefly suppression, and 2nd-bounce multi-bounce feedback.
   - Added SVGF-lite spatiotemporal denoising (`native_ssgi_temporal.cs` variance-clamped temporal accumulation + 2-iteration edge-preserving A-Trous wavelet filter `native_ssgi_atrous.cs`) and full-res joint-bilateral upsampling directly into the linear HDR lighting accumulator (`native_ssgi_apply.ps`), preserving full compatibility with fog, tonemapping, HDR10, NVG, and True PIP scopes.
+- **Native Compute Stochastic Hi-Z GGX SSR (`r4_native_ssr`)**:
+  - Implemented tile-early-out Stochastic Hi-Z Screen-Space Reflections (`native_ssr_trace.cs`) with Heitz 2018 GGX VNDF importance sampling, STBN blue noise, hierarchical Hi-Z marching with 4-step binary refinement, HUD weapon foreground rejection, and roughness-mipmapped live weather skybox cubemap fallback.
+  - Added roughness-adaptive 3x3 spatial reuse + reflection-parallax temporal reprojection with variance clipping (`native_ssr_resolve.cs`) and hardware alpha-blended scene composite (`native_ssr_apply.ps`), isolated per viewport (`TargetMain` and `TargetSVP`).
 - **Console Variables Added**:
   - `r4_native_graphics` (`0-1`, default `1`): Master toggle for the native DX11 compute graphics stack.
   - `r4_native_gtao` (`0-1`, default `1`), `r4_native_gtao_quality` (`0-2`, default `1`), `r4_native_gtao_radius` (`0.2-4.0`, default `1.25`), `r4_native_gtao_intensity` (`0.0-3.0`, default `1.20`).
   - `r4_native_contact_shadows` (`0-1`, default `1`), `r4_native_contact_shadows_quality` (`0-2`, default `1`), `r4_native_contact_shadows_len` (`0.2-3.0`, default `1.0`).
   - `r4_native_ssgi` (`0-1`, default `1`), `r4_native_ssgi_quality` (`0-2`, default `1`), `r4_native_ssgi_intensity` (`0.0-3.0`, default `1.25`), `r4_native_ssgi_radius` (`2.0-20.0`, default `9.0`).
+  - `r4_native_ssr` (`0-1`, default `1`), `r4_native_ssr_quality` (`0-2`, default `1`), `r4_native_ssr_intensity` (`0.0-2.0`, default `1.0`), `r4_native_ssr_max_roughness` (`0.1-0.95`, default `0.72`).
 
 ### Fixed
 - **Save-Load Freeze in `xrMemory::mem_usage()` (`_heapwalk` Stall)**: Replaced `_heapwalk()` under `mem_lock` in `src/xrCore/memory_usage.cpp` with O(1) lock-free `K32GetProcessMemoryInfo` (`PrivateUsage`). On large multi-GB Windows 10/11 heaps, `_heapwalk()` inside `stat_memory_async` or save-load `Prefetch` could stall for minutes while holding `mem_lock`, freezing the Main Thread during save loads.

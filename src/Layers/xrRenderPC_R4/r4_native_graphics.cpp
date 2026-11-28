@@ -1,5 +1,7 @@
 #include "stdafx.h"
 #include "r4_native_graphics.h"
+#include "../../xrEngine/igame_persistent.h"
+#include "../../xrEngine/environment.h"
 #include "../xrRender/light.h"
 #include "../xrRender/xrRender_console.h"
 #include <d3dcompiler.h>
@@ -102,9 +104,9 @@ namespace
 	void UnbindComputeSlots()
 	{
 		ID3D11UnorderedAccessView* nullUavs[5] = { nullptr, nullptr, nullptr, nullptr, nullptr };
-		ID3D11ShaderResourceView* nullSrvs[8] = { nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr };
+		ID3D11ShaderResourceView* nullSrvs[10] = { nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr };
 		HW.pContext->CSSetUnorderedAccessViews(0, 5, nullUavs, nullptr);
-		HW.pContext->CSSetShaderResources(0, 8, nullSrvs);
+		HW.pContext->CSSetShaderResources(0, 10, nullSrvs);
 		HW.pContext->CSSetShader(nullptr, nullptr, 0);
 	}
 
@@ -313,6 +315,21 @@ void CNativeGraphics::ReleaseSizeResources()
 		_RELEASE(m_ssgiResolvedTex[i]);
 	}
 
+	_RELEASE(m_ssrRawUav);
+	_RELEASE(m_ssrRawSrv);
+	_RELEASE(m_ssrRawTex);
+
+	_RELEASE(m_ssrMetaUav);
+	_RELEASE(m_ssrMetaSrv);
+	_RELEASE(m_ssrMetaTex);
+
+	for (int i = 0; i < 2; ++i)
+	{
+		_RELEASE(m_ssrResolvedUav[i]);
+		_RELEASE(m_ssrResolvedSrv[i]);
+		_RELEASE(m_ssrResolvedTex[i]);
+	}
+
 	m_width = 0;
 	m_height = 0;
 	m_halfWidth = 0;
@@ -320,10 +337,12 @@ void CNativeGraphics::ReleaseSizeResources()
 	m_hizMipCount = 0;
 	m_historyValid = false;
 	m_ssgiHistoryValid = false;
+	m_ssrHistoryValid = false;
 	m_hizBuiltThisFrame = false;
 	m_gtaoBuiltThisFrame = false;
 	m_contactBuiltThisFrame = false;
 	m_ssgiBuiltThisFrame = false;
+	m_ssrBuiltThisFrame = false;
 }
 
 void CNativeGraphics::Destroy()
@@ -356,6 +375,12 @@ void CNativeGraphics::Destroy()
 	_RELEASE(m_psSsgiApply);
 	_RELEASE(m_psSsgiApplyMsaa);
 
+	_RELEASE(m_csSsrTrace);
+	_RELEASE(m_csSsrTraceMsaa);
+	_RELEASE(m_csSsrResolve);
+	_RELEASE(m_csSsrResolveMsaa);
+	_RELEASE(m_psSsrApply);
+
 	_RELEASE(m_vsApply);
 	_RELEASE(m_psApply);
 	_RELEASE(m_psApplyMsaa);
@@ -366,6 +391,7 @@ void CNativeGraphics::Destroy()
 	_RELEASE(m_blendReplace);
 	_RELEASE(m_blendMultiply);
 	_RELEASE(m_blendAddRgb);
+	_RELEASE(m_blendAlpha);
 	_RELEASE(m_dsDisabled);
 	_RELEASE(m_rsNoCull);
 
@@ -476,7 +502,11 @@ bool CNativeGraphics::EnsureShaders()
 		!loadCS("native_ssgi_temporal.cs", nullptr, &m_csSsgiTemporal) ||
 		!loadCS("native_ssgi_temporal.cs", msaaMacros, &m_csSsgiTemporalMsaa) ||
 		!loadCS("native_ssgi_atrous.cs", nullptr, &m_csSsgiAtrous) ||
-		!loadCS("native_ssgi_atrous.cs", msaaMacros, &m_csSsgiAtrousMsaa))
+		!loadCS("native_ssgi_atrous.cs", msaaMacros, &m_csSsgiAtrousMsaa) ||
+		!loadCS("native_ssr_trace.cs", nullptr, &m_csSsrTrace) ||
+		!loadCS("native_ssr_trace.cs", msaaMacros, &m_csSsrTraceMsaa) ||
+		!loadCS("native_ssr_resolve.cs", nullptr, &m_csSsrResolve) ||
+		!loadCS("native_ssr_resolve.cs", msaaMacros, &m_csSsrResolveMsaa))
 	{
 		Destroy();
 		m_initAttempted = true;
@@ -509,7 +539,8 @@ bool CNativeGraphics::EnsureShaders()
 	if (!loadPS("native_apply.ps", nullptr, &m_psApply) ||
 		!loadPS("native_apply.ps", msaaMacros, &m_psApplyMsaa) ||
 		!loadPS("native_ssgi_apply.ps", nullptr, &m_psSsgiApply) ||
-		!loadPS("native_ssgi_apply.ps", msaaMacros, &m_psSsgiApplyMsaa))
+		!loadPS("native_ssgi_apply.ps", msaaMacros, &m_psSsgiApplyMsaa) ||
+		!loadPS("native_ssr_apply.ps", nullptr, &m_psSsrApply))
 	{
 		Destroy();
 		m_initAttempted = true;
@@ -575,6 +606,17 @@ bool CNativeGraphics::EnsureShaders()
 		ba.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
 		HW.pDevice->CreateBlendState(&ba, &m_blendAddRgb);
 
+		D3D11_BLEND_DESC bal{};
+		bal.RenderTarget[0].BlendEnable = TRUE;
+		bal.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+		bal.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+		bal.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+		bal.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
+		bal.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+		bal.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+		bal.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
+		HW.pDevice->CreateBlendState(&bal, &m_blendAlpha);
+
 		D3D11_DEPTH_STENCIL_DESC dsd{};
 		dsd.DepthEnable = FALSE;
 		dsd.StencilEnable = FALSE;
@@ -595,7 +637,7 @@ bool CNativeGraphics::EnsureShaders()
 	}
 
 	m_shadersReady = true;
-	Msg("* [NATIVE_GFX] Native DX11 Compute Graphics (Hi-Z + STBN + XeGTAO + Contact Shadows + Hi-Z SSGI) initialized.");
+	Msg("* [NATIVE_GFX] Native DX11 Compute Graphics (Hi-Z + STBN + XeGTAO + Contact Shadows + Hi-Z SSGI + GGX SSR) initialized.");
 	return true;
 }
 
@@ -700,6 +742,16 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 		return false;
 	}
 
+	// Stochastic Hi-Z GGX SSR buffers
+	if (!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_ssrRawTex, &m_ssrRawSrv, &m_ssrRawUav) ||
+		!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R8G8B8A8_UNORM, &m_ssrMetaTex, &m_ssrMetaSrv, &m_ssrMetaUav) ||
+		!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_ssrResolvedTex[0], &m_ssrResolvedSrv[0], &m_ssrResolvedUav[0]) ||
+		!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_ssrResolvedTex[1], &m_ssrResolvedSrv[1], &m_ssrResolvedUav[1]))
+	{
+		ReleaseSizeResources();
+		return false;
+	}
+
 	const FLOAT neutralGtao[4] = { 0.5f, 0.5f, 1.0f, 1.0f };
 	const FLOAT neutralShadow[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 	const FLOAT zero4[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
@@ -712,6 +764,10 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	HW.pContext->ClearUnorderedAccessViewFloat(m_ssgiPingUav, zero4);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_ssgiResolvedUav[0], zero4);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_ssgiResolvedUav[1], zero4);
+	HW.pContext->ClearUnorderedAccessViewFloat(m_ssrRawUav, zero4);
+	HW.pContext->ClearUnorderedAccessViewFloat(m_ssrMetaUav, zero4);
+	HW.pContext->ClearUnorderedAccessViewFloat(m_ssrResolvedUav[0], zero4);
+	HW.pContext->ClearUnorderedAccessViewFloat(m_ssrResolvedUav[1], zero4);
 
 	m_width = width;
 	m_height = height;
@@ -720,7 +776,8 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	m_hizMipCount = mips;
 	m_historyValid = false;
 	m_ssgiHistoryValid = false;
-	Msg("* [NATIVE_GFX] Allocated Hi-Z (%ux%u, %u mips), XeGTAO, Contact Shadows, and Half-Res SSGI (%ux%u).",
+	m_ssrHistoryValid = false;
+	Msg("* [NATIVE_GFX] Allocated Hi-Z (%ux%u, %u mips), XeGTAO, Contact Shadows, Half-Res SSGI (%ux%u), and GGX SSR.",
 		width, height, mips, halfW, halfH);
 	return true;
 }
@@ -741,6 +798,7 @@ void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 widt
 	m_gtaoBuiltThisFrame = false;
 	m_contactBuiltThisFrame = false;
 	m_ssgiBuiltThisFrame = false;
+	m_ssrBuiltThisFrame = false;
 
 	if (!ps_r4_native_graphics || !posSrv || !HW.pDevice || !HW.pContext)
 		return;
@@ -754,6 +812,7 @@ void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 widt
 	{
 		m_historyValid = false;
 		m_ssgiHistoryValid = false;
+		m_ssrHistoryValid = false;
 	}
 	m_prevCamPos = RV.vCameraPosition;
 
@@ -1035,10 +1094,14 @@ void CNativeGraphics::DrawFullscreenApply(ID3D11RenderTargetView* targetRtv, ID3
 		activeBlend = m_blendMultiply;
 	else if (blendMode == 2)
 		activeBlend = m_blendAddRgb;
+	else if (blendMode == 3)
+		activeBlend = m_blendAlpha;
 
-	ID3D11PixelShader* activePs = (mode == 4)
-		? (msaa ? m_psSsgiApplyMsaa : m_psSsgiApply)
-		: (msaa ? m_psApplyMsaa : m_psApply);
+	ID3D11PixelShader* activePs = (msaa ? m_psApplyMsaa : m_psApply);
+	if (mode == 4)
+		activePs = (msaa ? m_psSsgiApplyMsaa : m_psSsgiApply);
+	else if (mode == 5)
+		activePs = m_psSsrApply;
 
 	const FLOAT zeroFactor[4] = { 0.f, 0.f, 0.f, 0.f };
 	HW.pContext->OMSetRenderTargets(1, &targetRtv, nullptr);
@@ -1249,4 +1312,128 @@ void CNativeGraphics::ApplySSGIToAccumulator(ID3D11RenderTargetView* accumRtv, I
 	PIX_EVENT(NATIVE_SSGI_APPLY);
 	DrawFullscreenApply(accumRtv, m_ssgiResolvedSrv[m_ssgiCurrentIdx], posSrv, diffuseSrv,
 		m_gtaoResolvedSrv[m_gtaoCurrentIdx], width, height, 4, 2, msaa);
+}
+
+void CNativeGraphics::DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* diffuseSrv,
+	ID3D11ShaderResourceView* sceneSrv, ID3D11ShaderResourceView* motionVecSrv,
+	ID3D11ShaderResourceView* env0Srv, ID3D11ShaderResourceView* env1Srv,
+	ID3D11ShaderResourceView* tonemapSrv, bool msaa, bool isSVP)
+{
+	m_ssrBuiltThisFrame = false;
+
+	if (!ps_r4_native_graphics || !ps_r4_native_ssr || !m_hizBuiltThisFrame || !posSrv || !diffuseSrv || !sceneSrv)
+		return;
+
+	PIX_EVENT(NATIVE_GGX_SSR);
+
+	const auto& RE = Device.m_rt_env;
+	Fvector3 hemiCol = { 0.35f, 0.38f, 0.42f };
+	float fogNear = 10.f, fogFar = 250.f, rainDens = 0.f, envWeight = 0.f;
+	if (RE.valid)
+	{
+		hemiCol.set(RE.hemi_color.x, RE.hemi_color.y, RE.hemi_color.z);
+		fogNear = RE.fog_near;
+		fogFar = RE.fog_far;
+		rainDens = RE.rain_density;
+		envWeight = RE.weight;
+	}
+	else if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
+	{
+		const CEnvDescriptorMixer& desc = *g_pGamePersistent->Environment().CurrentEnv;
+		hemiCol.set(desc.hemi_color.x, desc.hemi_color.y, desc.hemi_color.z);
+		fogNear = desc.fog_near;
+		fogFar = desc.fog_far;
+		rainDens = desc.rain_density;
+		envWeight = desc.weight;
+	}
+
+	static const float kSteps[3] = { 12.0f, 20.0f, 32.0f };
+	const int q = isSVP ? 0 : clampr(ps_r4_native_ssr_quality, 0, 2);
+
+	const float userInt = clampr(ps_r4_native_ssr_intensity, 0.0f, 2.0f);
+	const float worldInt = (ps_ssfx_ssr_2.x > 0.05f ? clampr(ps_ssfx_ssr_2.x, 0.2f, 2.5f) : 1.0f) * userInt;
+	const float skyInt = (ps_ssfx_ssr_2.y > 0.05f ? clampr(ps_ssfx_ssr_2.y, 0.2f, 2.5f) : 1.0f) * userInt;
+	const float wpnInt = (ps_ssfx_ssr_2.z > 0.01f ? clampr(ps_ssfx_ssr_2.z, 0.0f, 2.0f) : 0.8f) * userInt;
+	const float maxWpn = (ps_ssfx_ssr_2.w > 0.001f ? clampr(ps_ssfx_ssr_2.w, 0.0f, 0.5f) : 0.04f);
+
+	const float maxRough = clampr(ps_r4_native_ssr_max_roughness, 0.1f, 0.95f);
+	const float temporal = (m_ssrHistoryValid && !isSVP) ? 0.82f : 0.0f;
+	const bool underground = (ps_ssfx_is_underground != 0);
+
+	m_cbData.vGtaoExtra.w = float(m_frameCounter & 63u);
+	m_cbData.vSsrParams.set(worldInt, skyInt, wpnInt, maxWpn);
+	m_cbData.vSsrConfig.set(kSteps[q], maxRough, temporal, envWeight);
+	m_cbData.vSsrEnv.set(hemiCol.x * 2.0f, hemiCol.y * 2.0f, hemiCol.z * 2.0f, rainDens);
+	m_cbData.vSsrFog.set(fogNear, 1.0f / _max(fogFar - fogNear, 1.0f), 140.0f, underground ? 1.0f : 0.0f);
+	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, 0.0f, 1.0f);
+	UploadFrameCB();
+
+	ID3D11RenderTargetView* oldRtvs[8]{};
+	ID3D11DepthStencilView* oldDsv = nullptr;
+	HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
+	ID3D11RenderTargetView* nullRtvs[8]{};
+	HW.pContext->OMSetRenderTargets(8, nullRtvs, nullptr);
+
+	const u32 gx = (m_width + 7u) / 8u;
+	const u32 gy = (m_height + 7u) / 8u;
+	const u32 prevIdx = m_ssrCurrentIdx;
+	const u32 curIdx = 1u - prevIdx;
+
+	// Pass 1: Tile-early-out Stochastic GGX VNDF + Hierarchical Hi-Z Raymarch + Binary Refinement
+	{
+		ID3D11ShaderResourceView* srvs[9] = {
+			m_hizSrv,
+			posSrv,
+			diffuseSrv,
+			sceneSrv,
+			m_stbnSrv,
+			motionVecSrv,
+			env0Srv,
+			env1Srv,
+			tonemapSrv
+		};
+		ID3D11SamplerState* smps[2] = { m_smpPointClamp, m_smpLinearClamp };
+		ID3D11UnorderedAccessView* uavs[2] = { m_ssrRawUav, m_ssrMetaUav };
+
+		HW.pContext->CSSetShader(msaa ? m_csSsrTraceMsaa : m_csSsrTrace, nullptr, 0);
+		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
+		HW.pContext->CSSetShaderResources(0, 9, srvs);
+		HW.pContext->CSSetSamplers(0, 2, smps);
+		HW.pContext->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
+		HW.pContext->Dispatch(gx, gy, 1u);
+		UnbindComputeSlots();
+	}
+
+	// Pass 2: Roughness-adaptive 3x3 spatial reuse + reflection-parallax temporal resolve
+	{
+		ID3D11ShaderResourceView* srvs[4] = {
+			m_ssrRawSrv,
+			m_ssrMetaSrv,
+			posSrv,
+			m_ssrResolvedSrv[prevIdx]
+		};
+		HW.pContext->CSSetShader(msaa ? m_csSsrResolveMsaa : m_csSsrResolve, nullptr, 0);
+		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
+		HW.pContext->CSSetShaderResources(0, 4, srvs);
+		HW.pContext->CSSetSamplers(0, 1, &m_smpLinearClamp);
+		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_ssrResolvedUav[curIdx], nullptr);
+		HW.pContext->Dispatch(gx, gy, 1u);
+		UnbindComputeSlots();
+	}
+
+	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
+	for (auto* rtv : oldRtvs) _RELEASE(rtv);
+	_RELEASE(oldDsv);
+
+	m_ssrCurrentIdx = curIdx;
+	m_ssrHistoryValid = true;
+	m_ssrBuiltThisFrame = true;
+}
+
+void CNativeGraphics::ApplySSRToScene(ID3D11RenderTargetView* sceneRtv, u32 width, u32 height)
+{
+	if (!m_ssrBuiltThisFrame || !sceneRtv)
+		return;
+	PIX_EVENT(NATIVE_SSR_APPLY);
+	DrawFullscreenApply(sceneRtv, m_ssrResolvedSrv[m_ssrCurrentIdx], nullptr, nullptr, nullptr, width, height, 5, 3, false);
 }

@@ -9,13 +9,14 @@ public:
 	~CNativeGraphics();
 
 	void Destroy();
-	void InvalidateHistory() { m_historyValid = false; m_ssgiHistoryValid = false; }
+	void InvalidateHistory() { m_historyValid = false; m_ssgiHistoryValid = false; m_ssrHistoryValid = false; }
 
 	bool IsReady() const { return m_shadersReady && m_width > 0 && m_height > 0; }
 	bool HasHiZThisFrame() const { return m_hizBuiltThisFrame; }
 	bool HasGtaoThisFrame() const { return m_gtaoBuiltThisFrame; }
 	bool HasContactShadowsThisFrame() const { return m_contactBuiltThisFrame; }
 	bool HasSsgiThisFrame() const { return m_ssgiBuiltThisFrame; }
+	bool HasSsrThisFrame() const { return m_ssrBuiltThisFrame; }
 
 	// Tier 0 shared resources for downstream native compute passes (SSGI, SSR, Water, Froxels)
 	ID3D11ShaderResourceView* GetHiZSrv() const { return m_hizSrv; }
@@ -23,6 +24,7 @@ public:
 	ID3D11ShaderResourceView* GetGtaoSrv() const { return m_gtaoResolvedSrv[m_gtaoCurrentIdx]; }
 	ID3D11ShaderResourceView* GetContactShadowSrv() const { return m_contactResolvedSrv; }
 	ID3D11ShaderResourceView* GetSsgiSrv() const { return m_ssgiResolvedSrv[m_ssgiCurrentIdx]; }
+	ID3D11ShaderResourceView* GetSsrSrv() const { return m_ssrResolvedSrv[m_ssrCurrentIdx]; }
 	u32 GetWidth() const { return m_width; }
 	u32 GetHeight() const { return m_height; }
 	u32 GetHiZMipCount() const { return m_hizMipCount; }
@@ -61,6 +63,15 @@ public:
 	void ApplySSGIToAccumulator(ID3D11RenderTargetView* accumRtv, ID3D11ShaderResourceView* posSrv,
 		ID3D11ShaderResourceView* diffuseSrv, u32 width, u32 height, bool msaa);
 
+	// Tier 3: Tile-Classified Stochastic Hi-Z GGX Screen-Space Reflections + Reflection-Parallax Temporal Resolve
+	void DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* diffuseSrv,
+		ID3D11ShaderResourceView* sceneSrv, ID3D11ShaderResourceView* motionVecSrv,
+		ID3D11ShaderResourceView* env0Srv, ID3D11ShaderResourceView* env1Srv,
+		ID3D11ShaderResourceView* tonemapSrv, bool msaa, bool isSVP);
+
+	// Hardware alpha-blended SSR composite onto lit scene color
+	void ApplySSRToScene(ID3D11RenderTargetView* sceneRtv, u32 width, u32 height);
+
 private:
 	struct SNativeFrameCB
 	{
@@ -80,6 +91,10 @@ private:
 		Fvector4 vSsgiParams;
 		Fvector4 vSsgiConfig;
 		Fvector4 vSsgiExtra;
+		Fvector4 vSsrParams;
+		Fvector4 vSsrConfig;
+		Fvector4 vSsrEnv;
+		Fvector4 vSsrFog;
 	};
 
 	bool EnsureShaders();
@@ -97,8 +112,10 @@ private:
 	bool m_gtaoBuiltThisFrame = false;
 	bool m_contactBuiltThisFrame = false;
 	bool m_ssgiBuiltThisFrame = false;
+	bool m_ssrBuiltThisFrame = false;
 	bool m_historyValid = false;
 	bool m_ssgiHistoryValid = false;
+	bool m_ssrHistoryValid = false;
 
 	u32 m_width = 0;
 	u32 m_height = 0;
@@ -107,6 +124,7 @@ private:
 	u32 m_hizMipCount = 0;
 	u32 m_gtaoCurrentIdx = 0;
 	u32 m_ssgiCurrentIdx = 0;
+	u32 m_ssrCurrentIdx = 0;
 	u32 m_frameCounter = 0;
 
 	Fmatrix m_prevViewProj = Fidentity;
@@ -141,6 +159,12 @@ private:
 	ID3D11PixelShader* m_psSsgiApply = nullptr;
 	ID3D11PixelShader* m_psSsgiApplyMsaa = nullptr;
 
+	ID3D11ComputeShader* m_csSsrTrace = nullptr;
+	ID3D11ComputeShader* m_csSsrTraceMsaa = nullptr;
+	ID3D11ComputeShader* m_csSsrResolve = nullptr;
+	ID3D11ComputeShader* m_csSsrResolveMsaa = nullptr;
+	ID3D11PixelShader* m_psSsrApply = nullptr;
+
 	// Constant buffer & pipeline states
 	ID3D11Buffer* m_cbFrame = nullptr;
 	ID3D11SamplerState* m_smpPointClamp = nullptr;
@@ -148,6 +172,7 @@ private:
 	ID3D11BlendState* m_blendReplace = nullptr;
 	ID3D11BlendState* m_blendMultiply = nullptr;
 	ID3D11BlendState* m_blendAddRgb = nullptr;
+	ID3D11BlendState* m_blendAlpha = nullptr;
 	ID3D11DepthStencilState* m_dsDisabled = nullptr;
 	ID3D11RasterizerState* m_rsNoCull = nullptr;
 
@@ -191,4 +216,17 @@ private:
 	ID3D11Texture2D* m_ssgiResolvedTex[2]{};
 	ID3D11ShaderResourceView* m_ssgiResolvedSrv[2]{};
 	ID3D11UnorderedAccessView* m_ssgiResolvedUav[2]{};
+
+	// Tier 3: Stochastic Hi-Z GGX SSR buffers
+	ID3D11Texture2D* m_ssrRawTex = nullptr;
+	ID3D11ShaderResourceView* m_ssrRawSrv = nullptr;
+	ID3D11UnorderedAccessView* m_ssrRawUav = nullptr;
+
+	ID3D11Texture2D* m_ssrMetaTex = nullptr;
+	ID3D11ShaderResourceView* m_ssrMetaSrv = nullptr;
+	ID3D11UnorderedAccessView* m_ssrMetaUav = nullptr;
+
+	ID3D11Texture2D* m_ssrResolvedTex[2]{};
+	ID3D11ShaderResourceView* m_ssrResolvedSrv[2]{};
+	ID3D11UnorderedAccessView* m_ssrResolvedUav[2]{};
 };

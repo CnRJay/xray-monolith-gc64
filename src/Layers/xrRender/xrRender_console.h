@@ -311,8 +311,13 @@ extern ECORE_API int ps_r4_native_ssgi;
 extern ECORE_API int ps_r4_native_ssgi_quality;
 extern ECORE_API float ps_r4_native_ssgi_intensity;
 extern ECORE_API float ps_r4_native_ssgi_radius;
+extern ECORE_API int ps_r4_native_ssr;
+extern ECORE_API int ps_r4_native_ssr_quality;
+extern ECORE_API float ps_r4_native_ssr_intensity;
+extern ECORE_API float ps_r4_native_ssr_max_roughness;
 extern ECORE_API Fvector4 ps_ssfx_ao_setup1;
 extern ECORE_API Fvector4 ps_ssfx_il_setup1;
+extern ECORE_API int ps_ssfx_is_underground;
 
 ////
 

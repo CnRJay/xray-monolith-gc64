@@ -19,6 +19,10 @@ cbuffer NativeFrameCB : register(b0)
     float4 vSsgiParams;     // x = halfW, y = halfH, z = 1/halfW, w = 1/halfH
     float4 vSsgiConfig;     // x = intensity, y = maxRadius, z = rayCount, w = stepCount
     float4 vSsgiExtra;      // x = maxDist, y = hudIntensity, z = atrousStep, w = temporalWeight
+    float4 vSsrParams;      // x = intensity, y = skyIntensity, z = wpnIntensity, w = maxWpnIntensity
+    float4 vSsrConfig;      // x = numSteps, y = maxRoughness, z = temporalWeight, w = envBlendWeight
+    float4 vSsrEnv;         // xyz = hemiSkyColor (0 if underground), w = rainDensity
+    float4 vSsrFog;         // x = fogNear, y = invFogRange, z = maxDist, w = isUnderground
 };
 
 static const float NATIVE_PI = 3.14159265359f;
