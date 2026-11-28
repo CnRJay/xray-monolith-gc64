@@ -1859,6 +1859,37 @@
 		<text>Intensity multiplier for volumetric storm rain curtains. Default: 1.0.</text>
 	</string>
 
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_sky">
+		<text>Physically-Based Sky &amp; Aerial Perspective (r4_native_sky)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_sky_desc">
+		<text>Rayleigh and Mie physical atmospheric scattering for skies, sunsets, and distant terrain aerial perspective harmonized with Zone weather presets. Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_sky_blend">
+		<text>Physical Sky Blend (r4_native_sky_blend)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_sky_blend_desc">
+		<text>Blends the physical Rayleigh/Mie sky with Anomaly's skybox textures (0.0 = stock skybox, 0.65 = harmonized blend, 1.0 = full physical atmosphere). Default: 0.65.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_clouds">
+		<text>3D Volumetric Clouds (r4_native_clouds)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_clouds_desc">
+		<text>Quarter-res temporally reconstructed 3D Perlin-Worley raymarched volumetric clouds driven by live weather, wind gusts, sun/moon lighting, and in-cloud storm lightning. Reflected live in wet puddles and water. Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_clouds_coverage">
+		<text>Volumetric Cloud Coverage (r4_native_clouds_coverage)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_clouds_coverage_desc">
+		<text>Multiplier for volumetric cloud density and sky coverage. Default: 1.0.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_cloud_shadows">
+		<text>Moving Cloud Shadows (r4_native_cloud_shadows)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_cloud_shadows_desc">
+		<text>Projects real-time moving shadows from the 3D volumetric cloud deck onto sunlit terrain and structures. Default: On.</text>
+	</string>
+
 	<!-- Expanded True PIP Scope Options -->
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_scale">
 		<text>Scope Render Resolution Scale (r__svp_scale)</text>

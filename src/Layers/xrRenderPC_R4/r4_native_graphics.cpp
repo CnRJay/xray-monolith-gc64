@@ -360,6 +360,17 @@ void CNativeGraphics::ReleaseSizeResources()
 		_RELEASE(m_bloomUpTex[m]);
 	}
 
+	_RELEASE(m_cloudRawUav);
+	_RELEASE(m_cloudRawSrv);
+	_RELEASE(m_cloudRawTex);
+
+	for (int i = 0; i < 2; ++i)
+	{
+		_RELEASE(m_cloudResolvedUav[i]);
+		_RELEASE(m_cloudResolvedSrv[i]);
+		_RELEASE(m_cloudResolvedTex[i]);
+	}
+
 	m_width = 0;
 	m_height = 0;
 	m_halfWidth = 0;
@@ -369,17 +380,28 @@ void CNativeGraphics::ReleaseSizeResources()
 	m_ssgiHistoryValid = false;
 	m_ssrHistoryValid = false;
 	m_taaHistoryValid = false;
+	m_cloudHistoryValid = false;
 	m_hizBuiltThisFrame = false;
 	m_gtaoBuiltThisFrame = false;
 	m_contactBuiltThisFrame = false;
 	m_ssgiBuiltThisFrame = false;
 	m_ssrBuiltThisFrame = false;
 	m_wetnessBuiltThisFrame = false;
+	m_cloudsBuiltThisFrame = false;
+	m_cloudShadowBuiltThisFrame = false;
 }
 
 void CNativeGraphics::Destroy()
 {
 	ReleaseSizeResources();
+
+	_RELEASE(m_cloudShadowUav);
+	_RELEASE(m_cloudShadowSrv);
+	_RELEASE(m_cloudShadowTex);
+
+	_RELEASE(m_cloudNoiseUav);
+	_RELEASE(m_cloudNoiseSrv);
+	_RELEASE(m_cloudNoiseTex);
 
 	_RELEASE(m_rainOccSrv);
 	_RELEASE(m_rainOccDsv);
@@ -433,6 +455,15 @@ void CNativeGraphics::Destroy()
 	_RELEASE(m_csBloomUp);
 	_RELEASE(m_psBloomExport);
 
+	_RELEASE(m_csCloudNoise);
+	_RELEASE(m_csClouds);
+	_RELEASE(m_csCloudsTemporal);
+	_RELEASE(m_csCloudShadow);
+	_RELEASE(m_psSkyApply);
+	_RELEASE(m_psSkyApplyMsaa);
+	_RELEASE(m_psCloudShadowApply);
+	_RELEASE(m_psCloudShadowApplyMsaa);
+
 	_RELEASE(m_vsApply);
 	_RELEASE(m_psApply);
 	_RELEASE(m_psApplyMsaa);
@@ -440,11 +471,13 @@ void CNativeGraphics::Destroy()
 	_RELEASE(m_cbFrame);
 	_RELEASE(m_smpPointClamp);
 	_RELEASE(m_smpLinearClamp);
+	_RELEASE(m_smpLinearWrap);
 	_RELEASE(m_smpShadowCmp);
 	_RELEASE(m_blendReplace);
 	_RELEASE(m_blendMultiply);
 	_RELEASE(m_blendAddRgb);
 	_RELEASE(m_blendAlpha);
+	_RELEASE(m_blendPremulTrans);
 	_RELEASE(m_blendWetApply);
 	_RELEASE(m_dsDisabled);
 	_RELEASE(m_rsNoCull);
@@ -566,7 +599,11 @@ bool CNativeGraphics::EnsureShaders()
 		!loadCS("native_taa.cs", nullptr, &m_csTaa) ||
 		!loadCS("native_taa.cs", msaaMacros, &m_csTaaMsaa) ||
 		!loadCS("native_bloom_down.cs", nullptr, &m_csBloomDown) ||
-		!loadCS("native_bloom_up.cs", nullptr, &m_csBloomUp))
+		!loadCS("native_bloom_up.cs", nullptr, &m_csBloomUp) ||
+		!loadCS("native_cloud_noise.cs", nullptr, &m_csCloudNoise) ||
+		!loadCS("native_clouds.cs", nullptr, &m_csClouds) ||
+		!loadCS("native_clouds_temporal.cs", nullptr, &m_csCloudsTemporal) ||
+		!loadCS("native_cloud_shadow.cs", nullptr, &m_csCloudShadow))
 	{
 		Destroy();
 		m_initAttempted = true;
@@ -606,7 +643,11 @@ bool CNativeGraphics::EnsureShaders()
 		!loadPS("native_rain_storm.ps", msaaMacros, &m_psRainStormMsaa) ||
 		!loadPS("native_rcas_apply.ps", nullptr, &m_psRcasApply) ||
 		!loadPS("native_rcas_apply.ps", msaaMacros, &m_psRcasApplyMsaa) ||
-		!loadPS("native_bloom_export.ps", nullptr, &m_psBloomExport))
+		!loadPS("native_bloom_export.ps", nullptr, &m_psBloomExport) ||
+		!loadPS("native_sky_apply.ps", nullptr, &m_psSkyApply) ||
+		!loadPS("native_sky_apply.ps", msaaMacros, &m_psSkyApplyMsaa) ||
+		!loadPS("native_cloud_shadow_apply.ps", nullptr, &m_psCloudShadowApply) ||
+		!loadPS("native_cloud_shadow_apply.ps", msaaMacros, &m_psCloudShadowApplyMsaa))
 	{
 		Destroy();
 		m_initAttempted = true;
@@ -641,6 +682,12 @@ bool CNativeGraphics::EnsureShaders()
 		ln.AddressU = ln.AddressV = ln.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
 		ln.MaxLOD = D3D11_FLOAT32_MAX;
 		HW.pDevice->CreateSamplerState(&ln, &m_smpLinearClamp);
+
+		D3D11_SAMPLER_DESC lw{};
+		lw.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+		lw.AddressU = lw.AddressV = lw.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+		lw.MaxLOD = D3D11_FLOAT32_MAX;
+		HW.pDevice->CreateSamplerState(&lw, &m_smpLinearWrap);
 
 		D3D11_SAMPLER_DESC cmp{};
 		cmp.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
@@ -691,6 +738,18 @@ bool CNativeGraphics::EnsureShaders()
 		bal.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
 		HW.pDevice->CreateBlendState(&bal, &m_blendAlpha);
 
+		// Premultiplied-transmittance blend: Out = SrcRGB + DstRGB * SrcAlpha
+		D3D11_BLEND_DESC bpt{};
+		bpt.RenderTarget[0].BlendEnable = TRUE;
+		bpt.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+		bpt.RenderTarget[0].DestBlend = D3D11_BLEND_SRC_ALPHA;
+		bpt.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+		bpt.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
+		bpt.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+		bpt.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+		bpt.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
+		HW.pDevice->CreateBlendState(&bpt, &m_blendPremulTrans);
+
 		// MRT G-Buffer wetness apply: RT0 (rt_Position) writes ONLY R|G normal, preserving Z depth & W hemi/mtl; RT1 (rt_Color) writes RGBA
 		D3D11_BLEND_DESC bwet{};
 		bwet.IndependentBlendEnable = TRUE;
@@ -712,7 +771,7 @@ bool CNativeGraphics::EnsureShaders()
 		HW.pDevice->CreateRasterizerState(&rsd, &m_rsNoCull);
 	}
 
-	if (!EnsureSTBN())
+	if (!EnsureSTBN() || !EnsureCloudResources())
 	{
 		Destroy();
 		m_initAttempted = true;
@@ -720,7 +779,7 @@ bool CNativeGraphics::EnsureShaders()
 	}
 
 	m_shadersReady = true;
-	Msg("* [NATIVE_GFX] Native DX11 Compute Graphics (Hi-Z + STBN + XeGTAO + Contact Shadows + Hi-Z SSGI + GGX SSR + Wetness/Puddles + Volumetric Rain) initialized.");
+	Msg("* [NATIVE_GFX] Native DX11 Compute Graphics (Hi-Z + STBN + XeGTAO + Contact Shadows + Hi-Z SSGI + GGX SSR + Wetness/Puddles + Volumetric Rain + TAA/RCAS + Karis Bloom + Physical Sky & 3D Clouds) initialized.");
 	return true;
 }
 
@@ -877,8 +936,18 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 		}
 	}
 
+	// Half-Res 3D Volumetric Clouds buffers (checkerboard raw + double-buffered temporal history)
+	if (!CreateTex2DUavSrv(halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_cloudRawTex, &m_cloudRawSrv, &m_cloudRawUav) ||
+		!CreateTex2DUavSrv(halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_cloudResolvedTex[0], &m_cloudResolvedSrv[0], &m_cloudResolvedUav[0]) ||
+		!CreateTex2DUavSrv(halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_cloudResolvedTex[1], &m_cloudResolvedSrv[1], &m_cloudResolvedUav[1]))
+	{
+		ReleaseSizeResources();
+		return false;
+	}
+
 	const FLOAT neutralGtao[4] = { 0.5f, 0.5f, 1.0f, 1.0f };
 	const FLOAT neutralShadow[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+	const FLOAT neutralCloud[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 	const FLOAT zero4[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 	HW.pContext->ClearUnorderedAccessViewFloat(m_gtaoRawUav, neutralGtao);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_gtaoResolvedUav[0], neutralGtao);
@@ -897,6 +966,9 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	HW.pContext->ClearUnorderedAccessViewFloat(m_wetColorUav, zero4);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_taaHistoryUav[0], zero4);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_taaHistoryUav[1], zero4);
+	HW.pContext->ClearUnorderedAccessViewFloat(m_cloudRawUav, neutralCloud);
+	HW.pContext->ClearUnorderedAccessViewFloat(m_cloudResolvedUav[0], neutralCloud);
+	HW.pContext->ClearUnorderedAccessViewFloat(m_cloudResolvedUav[1], neutralCloud);
 
 	m_width = width;
 	m_height = height;
@@ -907,7 +979,8 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	m_ssgiHistoryValid = false;
 	m_ssrHistoryValid = false;
 	m_taaHistoryValid = false;
-	Msg("* [NATIVE_GFX] Allocated Hi-Z (%ux%u, %u mips), XeGTAO, Contact Shadows, SSGI (%ux%u), GGX SSR, Wetness/Puddles, TAA+RCAS, and 6-Mip Karis Bloom.",
+	m_cloudHistoryValid = false;
+	Msg("* [NATIVE_GFX] Allocated Hi-Z (%ux%u, %u mips), XeGTAO, Contact Shadows, SSGI (%ux%u), GGX SSR, Wetness/Puddles, TAA+RCAS, 6-Mip Karis Bloom, and 3D Volumetric Clouds.",
 		width, height, mips, halfW, halfH);
 	return true;
 }
@@ -930,6 +1003,8 @@ void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 widt
 	m_ssgiBuiltThisFrame = false;
 	m_ssrBuiltThisFrame = false;
 	m_wetnessBuiltThisFrame = false;
+	m_cloudsBuiltThisFrame = false;
+	m_cloudShadowBuiltThisFrame = false;
 
 	if (!ps_r4_native_graphics || !posSrv || !HW.pDevice || !HW.pContext)
 		return;
@@ -945,6 +1020,7 @@ void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 widt
 		m_ssgiHistoryValid = false;
 		m_ssrHistoryValid = false;
 		m_taaHistoryValid = false;
+		m_cloudHistoryValid = false;
 	}
 	m_prevCamPos = RV.vCameraPosition;
 
@@ -2236,6 +2312,471 @@ void CNativeGraphics::DispatchAndExportBloom(ID3D11ShaderResourceView* sceneSrv,
 	}
 
 	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
+	for (auto* rtv : oldRtvs) _RELEASE(rtv);
+	_RELEASE(oldDsv);
+}
+
+bool CNativeGraphics::EnsureCloudResources()
+{
+	if (m_cloudNoiseSrv && m_cloudShadowSrv)
+		return true;
+	if (!HW.pDevice || !HW.pContext || !m_csCloudNoise)
+		return false;
+
+	// 1. Tileable 64x64x64 3D Perlin-Worley cloud shape & erosion volume (generated once on GPU)
+	if (!m_cloudNoiseTex)
+	{
+		D3D11_TEXTURE3D_DESC td{};
+		td.Width = CLOUD_NOISE_RES;
+		td.Height = CLOUD_NOISE_RES;
+		td.Depth = CLOUD_NOISE_RES;
+		td.MipLevels = 1;
+		td.Format = DXGI_FORMAT_R8G8_UNORM;
+		td.Usage = D3D11_USAGE_DEFAULT;
+		td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+		if (FAILED(HW.pDevice->CreateTexture3D(&td, nullptr, &m_cloudNoiseTex)))
+			return false;
+
+		D3D11_SHADER_RESOURCE_VIEW_DESC sd{};
+		sd.Format = td.Format;
+		sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE3D;
+		sd.Texture3D.MostDetailedMip = 0;
+		sd.Texture3D.MipLevels = 1;
+		if (FAILED(HW.pDevice->CreateShaderResourceView(m_cloudNoiseTex, &sd, &m_cloudNoiseSrv)))
+			return false;
+
+		D3D11_UNORDERED_ACCESS_VIEW_DESC ud{};
+		ud.Format = td.Format;
+		ud.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE3D;
+		ud.Texture3D.MipSlice = 0;
+		ud.Texture3D.FirstWSlice = 0;
+		ud.Texture3D.WSize = CLOUD_NOISE_RES;
+		if (FAILED(HW.pDevice->CreateUnorderedAccessView(m_cloudNoiseTex, &ud, &m_cloudNoiseUav)))
+			return false;
+
+		ID3D11RenderTargetView* oldRtvs[8]{};
+		ID3D11DepthStencilView* oldDsv = nullptr;
+		HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
+		ID3D11RenderTargetView* nullRtvs[8]{};
+		HW.pContext->OMSetRenderTargets(8, nullRtvs, nullptr);
+
+		HW.pContext->CSSetShader(m_csCloudNoise, nullptr, 0);
+		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_cloudNoiseUav, nullptr);
+		HW.pContext->Dispatch(CLOUD_NOISE_RES / 4u, CLOUD_NOISE_RES / 4u, CLOUD_NOISE_RES / 4u);
+		UnbindComputeSlots();
+
+		HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
+		for (auto* rtv : oldRtvs) _RELEASE(rtv);
+		_RELEASE(oldDsv);
+	}
+
+	// 2. 256x256 world-space moving cloud shadow map (R8_UNORM)
+	if (!m_cloudShadowTex)
+	{
+		if (!CreateTex2DUavSrv(CLOUD_SHADOW_RES, CLOUD_SHADOW_RES, DXGI_FORMAT_R8_UNORM,
+			&m_cloudShadowTex, &m_cloudShadowSrv, &m_cloudShadowUav))
+			return false;
+
+		const FLOAT one4[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+		HW.pContext->ClearUnorderedAccessViewFloat(m_cloudShadowUav, one4);
+	}
+
+	return true;
+}
+
+void CNativeGraphics::PopulateSkyCloudCB(bool sunEnabled, bool isSVP)
+{
+	const auto& RV = Device.m_rt_view;
+	const auto& RE = Device.m_rt_env;
+
+	Fvector3 skyCol = { 0.45f, 0.55f, 0.72f };
+	Fvector3 fogCol = { 0.48f, 0.52f, 0.58f };
+	Fvector3 hemiCol = { 0.35f, 0.38f, 0.42f };
+	Fvector3 envSunCol = { 0.85f, 0.80f, 0.72f };
+	Fvector3 envSunDir = { 0.25f, -0.75f, 0.60f };
+	float cloudsAlpha = 0.45f;
+	float rainDens = 0.0f;
+	float fogFar = 250.0f;
+	float windDir = 0.0f;
+	float windVel = 0.0f;
+
+	if (RE.valid)
+	{
+		skyCol = RE.sky_color;
+		fogCol = RE.fog_color;
+		hemiCol.set(RE.hemi_color.x, RE.hemi_color.y, RE.hemi_color.z);
+		envSunCol = RE.sun_color;
+		envSunDir = RE.sun_dir;
+		cloudsAlpha = RE.clouds_color.w;
+		rainDens = RE.rain_density;
+		fogFar = RE.fog_far;
+		windDir = RE.wind_direction;
+		windVel = RE.wind_velocity;
+	}
+	else if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
+	{
+		const CEnvDescriptorMixer& desc = *g_pGamePersistent->Environment().CurrentEnv;
+		skyCol = desc.sky_color;
+		fogCol = desc.fog_color;
+		hemiCol.set(desc.hemi_color.x, desc.hemi_color.y, desc.hemi_color.z);
+		envSunCol = desc.sun_color;
+		envSunDir = desc.sun_dir;
+		cloudsAlpha = desc.clouds_color.w;
+		rainDens = desc.rain_density;
+		fogFar = desc.fog_far;
+		windDir = desc.wind_direction;
+		windVel = desc.wind_velocity;
+	}
+
+	// Direction TOWARD the sun in world space (X-Ray sun_dir points from sun -> ground)
+	Fvector3 toSunW = { -envSunDir.x, -envSunDir.y, -envSunDir.z };
+	Fvector3 sunCol = envSunCol;
+	float sunActive = 0.0f;
+	if (RImplementation.Lights.sun_adapted)
+	{
+		light* sun = (light*)RImplementation.Lights.sun_adapted._get();
+		const float lum = sun->color.r * 0.3f + sun->color.g * 0.59f + sun->color.b * 0.11f;
+		if (lum > 0.002f)
+		{
+			toSunW.set(-sun->direction.x, -sun->direction.y, -sun->direction.z);
+			sunCol.set(sun->color.r, sun->color.g, sun->color.b);
+			sunActive = sunEnabled ? 1.0f : clampr(lum * 2.0f, 0.0f, 1.0f);
+		}
+	}
+	else
+	{
+		const float lum = sunCol.x * 0.3f + sunCol.y * 0.59f + sunCol.z * 0.11f;
+		if (lum > 0.004f)
+			sunActive = clampr(lum * 1.5f, 0.0f, 1.0f);
+	}
+	if (toSunW.square_magnitude() > 1e-6f)
+		toSunW.normalize();
+	else
+		toSunW.set(0.0f, 1.0f, 0.0f);
+
+	// Smoothly advance cloud wind drift once per simulation time step
+	const float nowSec = RV.fTimeGlobal;
+	const float windAngle = -windDir;
+	const float windX = _sin(windAngle);
+	const float windZ = _cos(windAngle);
+	const float windNorm = clampr(windVel * 0.001f, 0.0f, 1.0f);
+	if (m_cloudLastTime < 0.0f)
+	{
+		m_cloudLastTime = nowSec;
+	}
+	else if (nowSec > m_cloudLastTime)
+	{
+		const float dt = clampr(nowSec - m_cloudLastTime, 0.0f, 0.15f);
+		const float speedMps = 14.0f + windNorm * 48.0f + clampr(rainDens, 0.0f, 1.0f) * 24.0f;
+		m_cloudWindAccumX = fmodf(m_cloudWindAccumX + windX * speedMps * dt, 100000.0f);
+		m_cloudWindAccumZ = fmodf(m_cloudWindAccumZ + windZ * speedMps * dt, 100000.0f);
+		m_cloudLastTime = nowSec;
+	}
+
+	const bool underground = (ps_ssfx_is_underground != 0);
+	const float rainClamped = clampr(rainDens, 0.0f, 1.0f);
+	const float covMult = clampr(ps_r4_native_clouds_coverage, 0.0f, 2.0f);
+	const float rawCov = clampr(0.24f + _max(clampr(cloudsAlpha, 0.0f, 1.0f) * 0.58f, rainClamped * 0.72f), 0.14f, 0.95f);
+	const float coverage = clampr(rawCov * covMult, 0.02f, 0.98f);
+	const float densityScale = 0.85f + rainClamped * 0.65f;
+
+	const float skyBlend = ps_r4_native_sky ? clampr(ps_r4_native_sky_blend, 0.0f, 1.0f) : 0.0f;
+	const float cloudsOn = (ps_r4_native_clouds && m_cloudsBuiltThisFrame) ? 1.0f : 0.0f;
+	const float cloudTemporal = (m_cloudHistoryValid && !isSVP) ? 0.86f : 0.0f;
+
+	// Snap world-space cloud shadow box center to 8m grid around camera to eliminate shadow crawl
+	constexpr float shadowExtent = 1200.0f;
+	const float snapX = floorf(RV.vCameraPosition.x / 8.0f) * 8.0f;
+	const float snapZ = floorf(RV.vCameraPosition.z / 8.0f) * 8.0f;
+	const float sunElevFade = clampr((toSunW.y - 0.06f) / 0.22f, 0.0f, 1.0f);
+	const float shadowStrength = (ps_r4_native_clouds && ps_r4_native_cloud_shadows && !underground)
+		? (sunActive * sunElevFade * (1.0f - rainClamped * 0.35f) * 0.88f)
+		: 0.0f;
+
+	m_cbData.vSsrEnv.set(hemiCol.x, hemiCol.y, hemiCol.z, rainClamped);
+	m_cbData.vSsrFog.w = underground ? 1.0f : 0.0f;
+	m_cbData.vSkyParams.set(skyBlend, cloudsOn, coverage, densityScale);
+	m_cbData.vSkyColor.set(_max(skyCol.x, 0.0f), _max(skyCol.y, 0.0f), _max(skyCol.z, 0.0f), 1.0f);
+	m_cbData.vCloudParams.set(float(m_halfWidth), float(m_halfHeight), float(m_frameCounter), cloudTemporal);
+	m_cbData.vCloudColor.set(_max(sunCol.x, 0.0f), _max(sunCol.y, 0.0f), _max(sunCol.z, 0.0f), rainClamped);
+	m_cbData.vCloudWind.set(m_cloudWindAccumX, m_cloudWindAccumZ, 1200.0f, 3100.0f);
+	m_cbData.vCloudShadowParams.set(snapX, snapZ, shadowExtent, shadowStrength);
+	m_cbData.vSunDirWorld.set(toSunW.x, toSunW.y, toSunW.z, sunActive);
+	m_cbData.vFogColorWorld.set(_max(fogCol.x, 0.0f), _max(fogCol.y, 0.0f), _max(fogCol.z, 0.0f), _max(fogFar, 80.0f));
+}
+
+void CNativeGraphics::DispatchCloudsAndShadows(bool sunEnabled, bool isSVP)
+{
+	if (!ps_r4_native_graphics || !ps_r4_native_clouds || !m_hizBuiltThisFrame ||
+		!m_csClouds || !m_csCloudsTemporal || !m_cloudNoiseSrv || !m_cloudRawUav)
+		return;
+	if (ps_ssfx_is_underground != 0)
+		return;
+
+	PIX_EVENT(NATIVE_VOLUMETRIC_CLOUDS);
+
+	PopulateSkyCloudCB(sunEnabled, isSVP);
+	UploadFrameCB();
+
+	ID3D11RenderTargetView* oldRtvs[8]{};
+	ID3D11DepthStencilView* oldDsv = nullptr;
+	HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
+	ID3D11RenderTargetView* nullRtvs[8]{};
+	HW.pContext->OMSetRenderTargets(8, nullRtvs, nullptr);
+
+	const u32 gx = (m_halfWidth + 7u) / 8u;
+	const u32 gy = (m_halfHeight + 7u) / 8u;
+	const u32 prevIdx = m_cloudCurrentIdx;
+	const u32 curIdx = 1u - prevIdx;
+
+	// Pass 1: Half-res 2x2 Bayer checkerboard volumetric cloud raymarcher
+	{
+		ID3D11ShaderResourceView* srvs[3] = { m_cloudNoiseSrv, m_stbnSrv, m_hizSrv };
+		HW.pContext->CSSetShader(m_csClouds, nullptr, 0);
+		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
+		HW.pContext->CSSetShaderResources(0, 3, srvs);
+		HW.pContext->CSSetSamplers(0, 1, &m_smpLinearWrap);
+		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_cloudRawUav, nullptr);
+		HW.pContext->Dispatch(gx, gy, 1u);
+		UnbindComputeSlots();
+	}
+
+	// Pass 2: Half-res temporal reprojection & 3x3 neighborhood clamp
+	{
+		ID3D11ShaderResourceView* srvs[2] = { m_cloudRawSrv, m_cloudResolvedSrv[prevIdx] };
+		HW.pContext->CSSetShader(m_csCloudsTemporal, nullptr, 0);
+		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
+		HW.pContext->CSSetShaderResources(0, 2, srvs);
+		HW.pContext->CSSetSamplers(0, 1, &m_smpLinearClamp);
+		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_cloudResolvedUav[curIdx], nullptr);
+		HW.pContext->Dispatch(gx, gy, 1u);
+		UnbindComputeSlots();
+	}
+
+	// Pass 3: 256x256 world-space moving cloud shadow map (main pass only; SVP shares it)
+	bool builtShadow = false;
+	if (!isSVP && ps_r4_native_cloud_shadows && m_csCloudShadow && m_cloudShadowUav && m_cbData.vCloudShadowParams.w > 0.005f)
+	{
+		HW.pContext->CSSetShader(m_csCloudShadow, nullptr, 0);
+		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
+		HW.pContext->CSSetShaderResources(0, 1, &m_cloudNoiseSrv);
+		HW.pContext->CSSetSamplers(0, 1, &m_smpLinearWrap);
+		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_cloudShadowUav, nullptr);
+		HW.pContext->Dispatch(CLOUD_SHADOW_RES / 8u, CLOUD_SHADOW_RES / 8u, 1u);
+		UnbindComputeSlots();
+		builtShadow = true;
+	}
+
+	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
+	for (auto* rtv : oldRtvs) _RELEASE(rtv);
+	_RELEASE(oldDsv);
+
+	m_cloudCurrentIdx = curIdx;
+	m_cloudHistoryValid = true;
+	m_cloudsBuiltThisFrame = true;
+	m_cloudShadowBuiltThisFrame = builtShadow;
+}
+
+void CNativeGraphics::ApplyCloudShadowsToAccumulator(ID3D11RenderTargetView* accumRtv, ID3D11ShaderResourceView* posSrv,
+	ID3D11ShaderResourceView* cloudShadowSrv, u32 width, u32 height, bool msaa)
+{
+	if (!ps_r4_native_graphics || !ps_r4_native_clouds || !ps_r4_native_cloud_shadows ||
+		!accumRtv || !posSrv || !cloudShadowSrv || !m_psCloudShadowApply)
+		return;
+	if (ps_ssfx_is_underground != 0)
+		return;
+
+	PIX_EVENT(NATIVE_CLOUD_SHADOW_APPLY);
+
+	PopulateSkyCloudCB(true, false);
+	if (m_cbData.vCloudShadowParams.w <= 0.005f)
+		return;
+	UploadFrameCB();
+
+	ID3D11RenderTargetView* oldRtvs[8]{};
+	ID3D11DepthStencilView* oldDsv = nullptr;
+	HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
+
+	ID3D11BlendState* oldBlend = nullptr;
+	FLOAT oldBlendFactor[4]{};
+	UINT oldSampleMask = 0xFFFFFFFF;
+	HW.pContext->OMGetBlendState(&oldBlend, oldBlendFactor, &oldSampleMask);
+
+	ID3D11DepthStencilState* oldDs = nullptr;
+	UINT oldStencilRef = 0;
+	HW.pContext->OMGetDepthStencilState(&oldDs, &oldStencilRef);
+
+	ID3D11RasterizerState* oldRs = nullptr;
+	HW.pContext->RSGetState(&oldRs);
+
+	UINT numVps = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+	D3D11_VIEWPORT oldVps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+	HW.pContext->RSGetViewports(&numVps, oldVps);
+
+	D3D11_PRIMITIVE_TOPOLOGY oldTopo = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+	HW.pContext->IAGetPrimitiveTopology(&oldTopo);
+
+	ID3D11InputLayout* oldLayout = nullptr;
+	HW.pContext->IAGetInputLayout(&oldLayout);
+
+	ID3D11VertexShader* oldVs = nullptr;
+	ID3D11PixelShader* oldPs = nullptr;
+	ID3D11GeometryShader* oldGs = nullptr;
+	HW.pContext->VSGetShader(&oldVs, nullptr, nullptr);
+	HW.pContext->PSGetShader(&oldPs, nullptr, nullptr);
+	HW.pContext->GSGetShader(&oldGs, nullptr, nullptr);
+
+	ID3D11RenderTargetView* outRtv[1] = { accumRtv };
+	HW.pContext->OMSetRenderTargets(1, outRtv, nullptr);
+
+	D3D11_VIEWPORT vp{};
+	vp.TopLeftX = 0.0f;
+	vp.TopLeftY = 0.0f;
+	vp.Width = float(width);
+	vp.Height = float(height);
+	vp.MinDepth = 0.0f;
+	vp.MaxDepth = 1.0f;
+	HW.pContext->RSSetViewports(1, &vp);
+
+	const FLOAT bf[4] = { 0.f, 0.f, 0.f, 0.f };
+	HW.pContext->OMSetBlendState(m_blendMultiply, bf, 0xFFFFFFFF);
+	HW.pContext->OMSetDepthStencilState(m_dsDisabled, 0);
+	HW.pContext->RSSetState(m_rsNoCull);
+
+	HW.pContext->IASetInputLayout(nullptr);
+	HW.pContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	HW.pContext->VSSetShader(m_vsApply, nullptr, 0);
+	HW.pContext->GSSetShader(nullptr, nullptr, 0);
+	HW.pContext->PSSetShader(msaa ? m_psCloudShadowApplyMsaa : m_psCloudShadowApply, nullptr, 0);
+
+	ID3D11ShaderResourceView* srvs[2] = { posSrv, cloudShadowSrv };
+	HW.pContext->PSSetConstantBuffers(0, 1, &m_cbFrame);
+	HW.pContext->PSSetShaderResources(0, 2, srvs);
+	HW.pContext->PSSetSamplers(0, 1, &m_smpLinearClamp);
+	HW.pContext->Draw(3, 0);
+
+	ID3D11ShaderResourceView* nullSrvs[2]{};
+	HW.pContext->PSSetShaderResources(0, 2, nullSrvs);
+
+	HW.pContext->VSSetShader(oldVs, nullptr, 0);
+	HW.pContext->PSSetShader(oldPs, nullptr, 0);
+	HW.pContext->GSSetShader(oldGs, nullptr, 0);
+	HW.pContext->IASetInputLayout(oldLayout);
+	HW.pContext->IASetPrimitiveTopology(oldTopo);
+	if (numVps > 0) HW.pContext->RSSetViewports(numVps, oldVps);
+	HW.pContext->RSSetState(oldRs);
+	HW.pContext->OMSetDepthStencilState(oldDs, oldStencilRef);
+	HW.pContext->OMSetBlendState(oldBlend, oldBlendFactor, oldSampleMask);
+	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
+
+	_RELEASE(oldVs);
+	_RELEASE(oldPs);
+	_RELEASE(oldGs);
+	_RELEASE(oldLayout);
+	_RELEASE(oldRs);
+	_RELEASE(oldDs);
+	_RELEASE(oldBlend);
+	for (auto* rtv : oldRtvs) _RELEASE(rtv);
+	_RELEASE(oldDsv);
+}
+
+void CNativeGraphics::ApplySkyAndCloudsToScene(ID3D11RenderTargetView* sceneRtv, ID3D11ShaderResourceView* posSrv,
+	ID3D11ShaderResourceView* tonemapSrv, u32 width, u32 height, bool msaa, bool isSVP)
+{
+	if (!ps_r4_native_graphics || (!ps_r4_native_sky && !ps_r4_native_clouds) ||
+		!sceneRtv || !posSrv || !tonemapSrv || !m_psSkyApply)
+		return;
+	if (ps_ssfx_is_underground != 0)
+		return;
+
+	PIX_EVENT(NATIVE_SKY_CLOUDS_APPLY);
+
+	PopulateSkyCloudCB(true, isSVP);
+	UploadFrameCB();
+
+	ID3D11RenderTargetView* oldRtvs[8]{};
+	ID3D11DepthStencilView* oldDsv = nullptr;
+	HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
+
+	ID3D11BlendState* oldBlend = nullptr;
+	FLOAT oldBlendFactor[4]{};
+	UINT oldSampleMask = 0xFFFFFFFF;
+	HW.pContext->OMGetBlendState(&oldBlend, oldBlendFactor, &oldSampleMask);
+
+	ID3D11DepthStencilState* oldDs = nullptr;
+	UINT oldStencilRef = 0;
+	HW.pContext->OMGetDepthStencilState(&oldDs, &oldStencilRef);
+
+	ID3D11RasterizerState* oldRs = nullptr;
+	HW.pContext->RSGetState(&oldRs);
+
+	UINT numVps = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+	D3D11_VIEWPORT oldVps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+	HW.pContext->RSGetViewports(&numVps, oldVps);
+
+	D3D11_PRIMITIVE_TOPOLOGY oldTopo = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+	HW.pContext->IAGetPrimitiveTopology(&oldTopo);
+
+	ID3D11InputLayout* oldLayout = nullptr;
+	HW.pContext->IAGetInputLayout(&oldLayout);
+
+	ID3D11VertexShader* oldVs = nullptr;
+	ID3D11PixelShader* oldPs = nullptr;
+	ID3D11GeometryShader* oldGs = nullptr;
+	HW.pContext->VSGetShader(&oldVs, nullptr, nullptr);
+	HW.pContext->PSGetShader(&oldPs, nullptr, nullptr);
+	HW.pContext->GSGetShader(&oldGs, nullptr, nullptr);
+
+	ID3D11RenderTargetView* outRtv[1] = { sceneRtv };
+	HW.pContext->OMSetRenderTargets(1, outRtv, nullptr);
+
+	D3D11_VIEWPORT vp{};
+	vp.TopLeftX = 0.0f;
+	vp.TopLeftY = 0.0f;
+	vp.Width = float(width);
+	vp.Height = float(height);
+	vp.MinDepth = 0.0f;
+	vp.MaxDepth = 1.0f;
+	HW.pContext->RSSetViewports(1, &vp);
+
+	const FLOAT bf[4] = { 0.f, 0.f, 0.f, 0.f };
+	HW.pContext->OMSetBlendState(m_blendPremulTrans, bf, 0xFFFFFFFF);
+	HW.pContext->OMSetDepthStencilState(m_dsDisabled, 0);
+	HW.pContext->RSSetState(m_rsNoCull);
+
+	HW.pContext->IASetInputLayout(nullptr);
+	HW.pContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	HW.pContext->VSSetShader(m_vsApply, nullptr, 0);
+	HW.pContext->GSSetShader(nullptr, nullptr, 0);
+	HW.pContext->PSSetShader(msaa ? m_psSkyApplyMsaa : m_psSkyApply, nullptr, 0);
+
+	ID3D11ShaderResourceView* srvs[3] = { posSrv, m_cloudResolvedSrv[m_cloudCurrentIdx], tonemapSrv };
+	HW.pContext->PSSetConstantBuffers(0, 1, &m_cbFrame);
+	HW.pContext->PSSetShaderResources(0, 3, srvs);
+	HW.pContext->PSSetSamplers(0, 1, &m_smpLinearClamp);
+	HW.pContext->Draw(3, 0);
+
+	ID3D11ShaderResourceView* nullSrvs[3]{};
+	HW.pContext->PSSetShaderResources(0, 3, nullSrvs);
+
+	HW.pContext->VSSetShader(oldVs, nullptr, 0);
+	HW.pContext->PSSetShader(oldPs, nullptr, 0);
+	HW.pContext->GSSetShader(oldGs, nullptr, 0);
+	HW.pContext->IASetInputLayout(oldLayout);
+	HW.pContext->IASetPrimitiveTopology(oldTopo);
+	if (numVps > 0) HW.pContext->RSSetViewports(numVps, oldVps);
+	HW.pContext->RSSetState(oldRs);
+	HW.pContext->OMSetDepthStencilState(oldDs, oldStencilRef);
+	HW.pContext->OMSetBlendState(oldBlend, oldBlendFactor, oldSampleMask);
+	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
+
+	_RELEASE(oldVs);
+	_RELEASE(oldPs);
+	_RELEASE(oldGs);
+	_RELEASE(oldLayout);
+	_RELEASE(oldRs);
+	_RELEASE(oldDs);
+	_RELEASE(oldBlend);
 	for (auto* rtv : oldRtvs) _RELEASE(rtv);
 	_RELEASE(oldDsv);
 }

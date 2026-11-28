@@ -1185,6 +1185,31 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted)
 					TargetSVP->m_native_gfx->GetWidth(), TargetSVP->m_native_gfx->GetHeight());
 			}
 		}
+
+		// Native 3D Volumetric Clouds + Moving World-Space Cloud Shadows onto direct sun accumulator
+		if (ps_r4_native_graphics && ps_r4_native_clouds && ps_r4_native_cloud_shadows && TargetMain && TargetMain->m_native_gfx)
+		{
+			TargetMain->m_native_gfx->DispatchCloudsAndShadows(true, false);
+			if (TargetMain->m_native_gfx->HasCloudShadowThisFrame())
+			{
+				ID3D11ShaderResourceView* cloudShadowSrv = TargetMain->m_native_gfx->GetCloudShadowSrv();
+				if (TargetMain->rt_Accumulator && TargetMain->rt_Position)
+				{
+					TargetMain->m_native_gfx->ApplyCloudShadowsToAccumulator(TargetMain->rt_Accumulator->pRT,
+						TargetMain->rt_Position->pTexture->get_SRView(), cloudShadowSrv,
+						TargetMain->m_native_gfx->GetWidth(), TargetMain->m_native_gfx->GetHeight(),
+						RImplementation.o.dx10_msaa != 0);
+				}
+				if (svp && TargetSVP && TargetSVP->m_native_gfx && TargetSVP->m_native_gfx->HasHiZThisFrame() &&
+					TargetSVP->rt_Accumulator && TargetSVP->rt_Position)
+				{
+					TargetSVP->m_native_gfx->ApplyCloudShadowsToAccumulator(TargetSVP->rt_Accumulator->pRT,
+						TargetSVP->rt_Position->pTexture->get_SRView(), cloudShadowSrv,
+						TargetSVP->m_native_gfx->GetWidth(), TargetSVP->m_native_gfx->GetHeight(),
+						RImplementation.o.dx10_msaa != 0);
+				}
+			}
+		}
 		svp_stats::section_end(svp_stats::SEC_MAIN_LIGHTS);
 	}
 

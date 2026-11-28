@@ -360,6 +360,11 @@ float ps_r4_native_bloom_intensity = 1.0f;
 float ps_r4_native_bloom_threshold = 1.05f;
 int ps_r4_reflex = 1;
 int ps_r4_native_preset = 0;
+int ps_r4_native_sky = 1;
+float ps_r4_native_sky_blend = 0.65f;
+int ps_r4_native_clouds = 1;
+float ps_r4_native_clouds_coverage = 1.0f;
+int ps_r4_native_cloud_shadows = 1;
 
 // HDR10 parameters
 float ps_r4_hdr10_whitepoint_nits = 400.0f; // r4-only, default = 400 nits
@@ -1756,6 +1761,11 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_native_bloom", &ps_r4_native_bloom, 0, 1);
 	CMD4(CCC_Float, "r4_native_bloom_intensity", &ps_r4_native_bloom_intensity, 0.0f, 2.5f);
 	CMD4(CCC_Float, "r4_native_bloom_threshold", &ps_r4_native_bloom_threshold, 0.2f, 4.0f);
+	CMD4(CCC_Integer, "r4_native_sky", &ps_r4_native_sky, 0, 1);
+	CMD4(CCC_Float, "r4_native_sky_blend", &ps_r4_native_sky_blend, 0.0f, 1.0f);
+	CMD4(CCC_Integer, "r4_native_clouds", &ps_r4_native_clouds, 0, 1);
+	CMD4(CCC_Float, "r4_native_clouds_coverage", &ps_r4_native_clouds_coverage, 0.0f, 2.0f);
+	CMD4(CCC_Integer, "r4_native_cloud_shadows", &ps_r4_native_cloud_shadows, 0, 1);
 	CMD4(CCC_Integer, "r4_reflex", &ps_r4_reflex, 0, 2);
 	{
 		class CCC_NativePreset : public CCC_Integer
@@ -1774,6 +1784,7 @@ void xrRender_initconsole()
 				ps_r4_native_bloom = 1;
 				ps_r4_native_wetness = 1;
 				ps_r4_native_rain = 1;
+				ps_r4_native_sky = 1;
 				ps_r4_volumetric_froxels = 1;
 				ps_r4_native_gtao = 1;
 				ps_r4_native_contact_shadows = 1;
@@ -1787,6 +1798,8 @@ void xrRender_initconsole()
 					ps_r4_native_ssgi_quality = 0;
 					ps_r4_native_ssr_quality = 0;
 					ps_r4_volumetric_quality = 0;
+					ps_r4_native_clouds = 0;
+					ps_r4_native_cloud_shadows = 0;
 					Msg("* [NATIVE_GFX] Applied preset: Performance");
 				}
 				else if (p == 2) // Balanced (Recommended)
@@ -1797,6 +1810,8 @@ void xrRender_initconsole()
 					ps_r4_native_ssgi_quality = 1;
 					ps_r4_native_ssr_quality = 1;
 					ps_r4_volumetric_quality = 1;
+					ps_r4_native_clouds = 1;
+					ps_r4_native_cloud_shadows = 1;
 					Msg("* [NATIVE_GFX] Applied preset: Balanced (Recommended)");
 				}
 				else if (p == 3) // Ultra
@@ -1807,6 +1822,8 @@ void xrRender_initconsole()
 					ps_r4_native_ssgi_quality = 2;
 					ps_r4_native_ssr_quality = 2;
 					ps_r4_volumetric_quality = 2;
+					ps_r4_native_clouds = 1;
+					ps_r4_native_cloud_shadows = 1;
 					Msg("* [NATIVE_GFX] Applied preset: Ultra");
 				}
 			}

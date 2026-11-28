@@ -6,12 +6,14 @@ public:
 	static constexpr u32 MAX_HIZ_MIPS = 12;
 	static constexpr u32 RAIN_OCC_RES = 512;
 	static constexpr u32 BLOOM_MIPS = 6;
+	static constexpr u32 CLOUD_NOISE_RES = 64;
+	static constexpr u32 CLOUD_SHADOW_RES = 256;
 
 	CNativeGraphics();
 	~CNativeGraphics();
 
 	void Destroy();
-	void InvalidateHistory() { m_historyValid = false; m_ssgiHistoryValid = false; m_ssrHistoryValid = false; m_taaHistoryValid = false; }
+	void InvalidateHistory() { m_historyValid = false; m_ssgiHistoryValid = false; m_ssrHistoryValid = false; m_taaHistoryValid = false; m_cloudHistoryValid = false; }
 
 	bool IsReady() const { return m_shadersReady && m_width > 0 && m_height > 0; }
 	bool HasHiZThisFrame() const { return m_hizBuiltThisFrame; }
@@ -20,6 +22,8 @@ public:
 	bool HasSsgiThisFrame() const { return m_ssgiBuiltThisFrame; }
 	bool HasSsrThisFrame() const { return m_ssrBuiltThisFrame; }
 	bool HasWetnessThisFrame() const { return m_wetnessBuiltThisFrame; }
+	bool HasCloudsThisFrame() const { return m_cloudsBuiltThisFrame; }
+	bool HasCloudShadowThisFrame() const { return m_cloudShadowBuiltThisFrame; }
 
 	// Tier 0 shared resources for downstream native compute passes (SSGI, SSR, Water, Froxels)
 	ID3D11ShaderResourceView* GetHiZSrv() const { return m_hizSrv; }
@@ -29,6 +33,7 @@ public:
 	ID3D11ShaderResourceView* GetSsgiSrv() const { return m_ssgiResolvedSrv[m_ssgiCurrentIdx]; }
 	ID3D11ShaderResourceView* GetSsrSrv() const { return m_ssrResolvedSrv[m_ssrCurrentIdx]; }
 	ID3D11ShaderResourceView* GetRainOccSrv() const { return m_rainOccSrv; }
+	ID3D11ShaderResourceView* GetCloudShadowSrv() const { return m_cloudShadowSrv; }
 	ID3D11DepthStencilView* EnsureRainOcclusionTarget();
 	void SetRainOcclusionState(const Fmatrix& viewProj, bool valid);
 	bool HasRainOcclusion() const { return m_rainOccValid && m_rainOccSrv != nullptr; }
@@ -100,6 +105,13 @@ public:
 	void DispatchAndExportBloom(ID3D11ShaderResourceView* sceneSrv, ID3D11RenderTargetView* bloomDstRtv,
 		u32 dstWidth, u32 dstHeight, bool isSVP);
 
+	// Tier 5: Physically-Based Sky Atmosphere, 3D Volumetric Clouds & World-Space Moving Cloud Shadows
+	void DispatchCloudsAndShadows(bool sunEnabled, bool isSVP);
+	void ApplyCloudShadowsToAccumulator(ID3D11RenderTargetView* accumRtv, ID3D11ShaderResourceView* posSrv,
+		ID3D11ShaderResourceView* cloudShadowSrv, u32 width, u32 height, bool msaa);
+	void ApplySkyAndCloudsToScene(ID3D11RenderTargetView* sceneRtv, ID3D11ShaderResourceView* posSrv,
+		ID3D11ShaderResourceView* tonemapSrv, u32 width, u32 height, bool msaa, bool isSVP);
+
 private:
 	struct SNativeFrameCB
 	{
@@ -130,12 +142,22 @@ private:
 		Fvector4 vTaaParams;
 		Fvector4 vBloomParams;
 		Fvector4 vBloomPass;
+		Fvector4 vSkyParams;
+		Fvector4 vSkyColor;
+		Fvector4 vCloudParams;
+		Fvector4 vCloudColor;
+		Fvector4 vCloudWind;
+		Fvector4 vCloudShadowParams;
+		Fvector4 vSunDirWorld;
+		Fvector4 vFogColorWorld;
 	};
 
 	bool EnsureShaders();
 	bool EnsureSTBN();
+	bool EnsureCloudResources();
 	bool EnsureSizeResources(u32 width, u32 height);
 	void ReleaseSizeResources();
+	void PopulateSkyCloudCB(bool sunEnabled, bool isSVP);
 	void UploadFrameCB();
 	void DrawFullscreenApply(ID3D11RenderTargetView* targetRtv, ID3D11ShaderResourceView* srcSrv,
 		ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* diffuseSrv,
@@ -149,11 +171,14 @@ private:
 	bool m_ssgiBuiltThisFrame = false;
 	bool m_ssrBuiltThisFrame = false;
 	bool m_wetnessBuiltThisFrame = false;
+	bool m_cloudsBuiltThisFrame = false;
+	bool m_cloudShadowBuiltThisFrame = false;
 	bool m_rainOccValid = false;
 	bool m_historyValid = false;
 	bool m_ssgiHistoryValid = false;
 	bool m_ssrHistoryValid = false;
 	bool m_taaHistoryValid = false;
+	bool m_cloudHistoryValid = false;
 
 	u32 m_width = 0;
 	u32 m_height = 0;
@@ -164,9 +189,13 @@ private:
 	u32 m_ssgiCurrentIdx = 0;
 	u32 m_ssrCurrentIdx = 0;
 	u32 m_taaCurrentIdx = 0;
+	u32 m_cloudCurrentIdx = 0;
 	u32 m_frameCounter = 0;
 	u32 m_bloomW[BLOOM_MIPS]{};
 	u32 m_bloomH[BLOOM_MIPS]{};
+	float m_cloudWindAccumX = 0.0f;
+	float m_cloudWindAccumZ = 0.0f;
+	float m_cloudLastTime = -1.0f;
 
 	Fmatrix m_prevViewProj = Fidentity;
 	Fmatrix m_rainOccViewProj = Fidentity;
@@ -222,15 +251,26 @@ private:
 	ID3D11ComputeShader* m_csBloomUp = nullptr;
 	ID3D11PixelShader* m_psBloomExport = nullptr;
 
+	ID3D11ComputeShader* m_csCloudNoise = nullptr;
+	ID3D11ComputeShader* m_csClouds = nullptr;
+	ID3D11ComputeShader* m_csCloudsTemporal = nullptr;
+	ID3D11ComputeShader* m_csCloudShadow = nullptr;
+	ID3D11PixelShader* m_psSkyApply = nullptr;
+	ID3D11PixelShader* m_psSkyApplyMsaa = nullptr;
+	ID3D11PixelShader* m_psCloudShadowApply = nullptr;
+	ID3D11PixelShader* m_psCloudShadowApplyMsaa = nullptr;
+
 	// Constant buffer & pipeline states
 	ID3D11Buffer* m_cbFrame = nullptr;
 	ID3D11SamplerState* m_smpPointClamp = nullptr;
 	ID3D11SamplerState* m_smpLinearClamp = nullptr;
+	ID3D11SamplerState* m_smpLinearWrap = nullptr;
 	ID3D11SamplerState* m_smpShadowCmp = nullptr;
 	ID3D11BlendState* m_blendReplace = nullptr;
 	ID3D11BlendState* m_blendMultiply = nullptr;
 	ID3D11BlendState* m_blendAddRgb = nullptr;
 	ID3D11BlendState* m_blendAlpha = nullptr;
+	ID3D11BlendState* m_blendPremulTrans = nullptr;
 	ID3D11BlendState* m_blendWetApply = nullptr;
 	ID3D11DepthStencilState* m_dsDisabled = nullptr;
 	ID3D11RasterizerState* m_rsNoCull = nullptr;
@@ -238,6 +278,15 @@ private:
 	// Tier 0: Spatiotemporal Blue Noise 3D texture (32x32x64 RGBA8)
 	ID3D11Texture3D* m_stbnTex = nullptr;
 	ID3D11ShaderResourceView* m_stbnSrv = nullptr;
+
+	// Tier 5: GPU-generated tileable 64x64x64 3D Perlin-Worley cloud volume & 256x256 world cloud shadow map
+	ID3D11Texture3D* m_cloudNoiseTex = nullptr;
+	ID3D11ShaderResourceView* m_cloudNoiseSrv = nullptr;
+	ID3D11UnorderedAccessView* m_cloudNoiseUav = nullptr;
+
+	ID3D11Texture2D* m_cloudShadowTex = nullptr;
+	ID3D11ShaderResourceView* m_cloudShadowSrv = nullptr;
+	ID3D11UnorderedAccessView* m_cloudShadowUav = nullptr;
 
 	// Tier 3: Cached Top-Down Orthographic Rain Occlusion Depth Map (512x512 D32_FLOAT / R32_FLOAT)
 	ID3D11Texture2D* m_rainOccTex = nullptr;
@@ -316,4 +365,13 @@ private:
 	ID3D11Texture2D* m_bloomUpTex[BLOOM_MIPS - 1]{};
 	ID3D11ShaderResourceView* m_bloomUpSrv[BLOOM_MIPS - 1]{};
 	ID3D11UnorderedAccessView* m_bloomUpUav[BLOOM_MIPS - 1]{};
+
+	// Tier 5: Half-res 3D Volumetric Clouds raw checkerboard & double-buffered temporal history
+	ID3D11Texture2D* m_cloudRawTex = nullptr;
+	ID3D11ShaderResourceView* m_cloudRawSrv = nullptr;
+	ID3D11UnorderedAccessView* m_cloudRawUav = nullptr;
+
+	ID3D11Texture2D* m_cloudResolvedTex[2]{};
+	ID3D11ShaderResourceView* m_cloudResolvedSrv[2]{};
+	ID3D11UnorderedAccessView* m_cloudResolvedUav[2]{};
 };

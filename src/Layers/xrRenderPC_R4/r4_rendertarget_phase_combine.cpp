@@ -471,6 +471,24 @@ void CRenderTarget::phase_combine()
 			Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, RImplementation.o.dx10_msaa != 0);
 	}
 
+	// Native Physically-Based Sky Atmosphere + 3D Volumetric Clouds + Distant Aerial Perspective
+	// Composited BEFORE rt_Generic_temp copy + SSR + Water so wet puddles and water reflect live drifting 3D clouds
+	const bool svp_pass = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
+	if (ps_r4_native_graphics && (ps_r4_native_sky || ps_r4_native_clouds) && !_menu_pp &&
+		m_native_gfx && m_native_gfx->HasHiZThisFrame() && rt_Position)
+	{
+		if (ps_r4_native_clouds && !m_native_gfx->HasCloudsThisFrame())
+			m_native_gfx->DispatchCloudsAndShadows(false, svp_pass);
+
+		ID3D11RenderTargetView* sceneRtv = RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT;
+		ID3D11ShaderResourceView* tmSrv = rt_LUM_pool[0] ? rt_LUM_pool[0]->pTexture->get_SRView() : nullptr;
+		m_native_gfx->ApplySkyAndCloudsToScene(sceneRtv,
+			rt_Position->pTexture->get_SRView(),
+			tmSrv,
+			Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
+			RImplementation.o.dx10_msaa != 0, svp_pass);
+	}
+
 	//Copy previous rt
 	svp_copy_begin(SVP_CP_SCENE, rt_copy_bytes(rt_Generic_temp));
 	if (!RImplementation.o.dx10_msaa)
@@ -483,7 +501,6 @@ void CRenderTarget::phase_combine()
 	bool gen0_dirty = false;
 
 	// pip the SVP runs SSR + water like the main view, off and legacy fake SVP keep the stock skip
-	const bool svp_pass = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
 	// pip the deferred SSR runs on the scope at levels 0/1 (reflective surfaces), skipped at 2 (matte)
 	// r__ssfx_ssr_enable is the only off switch, the o.ssfx_ssr flag is shader presence and never clears
 	const bool ssr_allowed = ps_r__ssfx_ssr_enable

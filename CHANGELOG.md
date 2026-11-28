@@ -37,6 +37,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Implemented a 6-mip (`1/2` to `1/64`) DX11 compute bloom pyramid (`native_bloom_down.cs` 13-tap Jimenez + 5-group Karis inverse-luminance averaging on mip 0 to eliminate specular firefly strobing, `native_bloom_up.cs` 9-tap progressive tent upsample, `native_bloom_export.ps`), replacing the multi-RT legacy bloom chain.
 - **Native NVIDIA Reflex Low Latency (`r4_reflex`)**:
   - Added self-contained DX11 NVIDIA Reflex integration (`r4_reflex.h`) via dynamic `nvapi64.dll` loading (`Off`, `On`, `On + Boost`), pacing CPU frame start and inserting full simulation/render-submit/present latency markers with automatic fallback on non-NVIDIA GPUs.
+- **Native Physically-Based Sky, 3D Volumetric Clouds & Moving Cloud Shadows (`r4_native_sky`, `r4_native_clouds`, `r4_native_cloud_shadows`)**:
+  - Added a GPU-generated `64x64x64` tileable 3D Perlin-Worley cloud shape volume (`native_cloud_noise.cs`) and a half-resolution 2x2 Bayer checkerboard temporally reconstructed 3D volumetric cloud raymarcher (`native_clouds.cs`, `native_clouds_temporal.cs`) driven by live weather, wind, rain density, and storm lighting.
+  - Added Rayleigh + Mie physical sky atmosphere and distant terrain aerial perspective (`native_sky_apply.ps`) composited before SSR/water so puddles and water reflect the live drifting 3D clouds.
+  - Added a live `256x256` world-space moving cloud shadow map (`native_cloud_shadow.cs`, `native_cloud_shadow_apply.ps`) projecting drifting cloud shadows across sunlit terrain and structures in sync with the overhead cloud deck.
 - **Overhauled In-Game Modded EXEs Graphics Settings & Legacy Optimizer**:
   - Added a dedicated **Next-Gen Graphics** page under `Options -> Modded EXEs -> Visual` (`options_modded_exes_native_graphics.script`) with Quality Presets (`r4_native_preset`: Performance / Balanced / Ultra), NVIDIA Reflex selector, 1-click **Optimize Legacy FPS Traps** (`r4_optimize_legacy`), and full sliders/toggles for every native graphics system.
   - Expanded the **Picture in Picture** (`options_modded_exes_pip.script`) and **Optimizations** (`options_modded_exes_optimizations.script`) pages with True PIP scale/quality/skip controls and DX11/MT engine optimizations.
@@ -52,6 +56,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - `r4_native_rain` (`0-1`, default `1`), `r4_native_rain_intensity` (`0.0-2.0`, default `1.0`).
   - `r4_native_taa` (`0-1`, default `1`), `r4_native_rcas_sharpness` (`0.0-1.0`, default `0.45`).
   - `r4_native_bloom` (`0-1`, default `1`), `r4_native_bloom_intensity` (`0.0-2.5`, default `1.0`), `r4_native_bloom_threshold` (`0.2-4.0`, default `1.05`).
+  - `r4_native_sky` (`0-1`, default `1`), `r4_native_sky_blend` (`0.0-1.0`, default `0.65`), `r4_native_clouds` (`0-1`, default `1`), `r4_native_clouds_coverage` (`0.0-2.0`, default `1.0`), `r4_native_cloud_shadows` (`0-1`, default `1`).
 
 ### Fixed
 - **Decoupled Render Thread Use-After-Free Crash on Outfit Equip / HUD Swap / Quicksave**: Fixed a random `0xC0000005` crash in `CDSGraphManager::r_dsgraph_render_graph_sorted` (`apply_object` / `r_dsgraph_render_hud`) when destroying `IRenderable` objects (such as HUD `script_attachment` watch/wrist items or game objects), swapping actor/outfit visuals, or discarding models while `CRenderThread` is still submitting Frame N (`r__mt_decouple 1`). Added `Device.FlushRenderThread()` synchronization in `IRenderable::~IRenderable()`, `CObject::cNameVisual_set()`, `CRender::ros_destroy()`, `CRender::model_Delete(..., bDiscard=TRUE)`, `player_hud::load()`, `player_hud::~player_hud()`, `attachable_hud_item::~attachable_hud_item()`, and `player_hud::delete_script_anim_item_model()`.
