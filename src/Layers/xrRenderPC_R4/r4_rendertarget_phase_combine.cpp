@@ -4,6 +4,7 @@
 
 #include "../xrRender/dxEnvironmentRender.h"
 #include "r4_volumetric_froxels.h"
+#include "r4_native_graphics.h"
 #include "svp_stats.h" // pip combine sub timers for the breakdown panel
 
 #define STENCIL_CULL 0
@@ -118,23 +119,29 @@ void CRenderTarget::phase_combine()
 	if (t_LUM_dest != rt_LUM_pool[1]->pTexture)
 		t_LUM_dest->surface_set(rt_LUM_pool[1]->pSurface);
 
-	if (RImplementation.o.ssao_hdao && RImplementation.o.ssao_ultra)
+	const bool use_native_gtao = (ps_r4_native_graphics && ps_r4_native_gtao && m_native_gfx && m_native_gfx->HasHiZThisFrame());
+	bool native_gtao_consumed_in_combine1 = false;
+
+	if (!use_native_gtao)
 	{
-		if (ps_r_ssao > 0)
+		if (RImplementation.o.ssao_hdao && RImplementation.o.ssao_ultra)
 		{
-			PROF_EVENT("PHASE_AMBIENT_OCCLUSION");
-			phase_hdao();
+			if (ps_r_ssao > 0)
+			{
+				PROF_EVENT("PHASE_AMBIENT_OCCLUSION");
+				phase_hdao();
+			}
 		}
-	}
-	else
-	{
-		if (RImplementation.o.ssao_opt_data)
+		else
 		{
-			phase_downsamp();
-			//phase_ssao();
+			if (RImplementation.o.ssao_opt_data)
+			{
+				phase_downsamp();
+				//phase_ssao();
+			}
+			else if (RImplementation.o.ssao_blur_on)
+				phase_ssao();
 		}
-		else if (RImplementation.o.ssao_blur_on)
-			phase_ssao();
 	}
 
 	// Save previus and current matrices
@@ -166,7 +173,32 @@ void CRenderTarget::phase_combine()
 			HW.pContext->ClearRenderTargetView(rt_ssfx_temp->pRT, ColorRGBA);
 			HW.pContext->ClearRenderTargetView(rt_ssfx_temp2->pRT, ColorRGBA);
 
-			if (RImplementation.o.ssfx_ao && ps_ssfx_ao.y > 0)
+			if (use_native_gtao)
+			{
+				tm_beg(svp_stats::SEC_C_AO);
+				ID3D11ShaderResourceView* posSrv = rt_Position ? rt_Position->pTexture->get_SRView() : nullptr;
+				ID3D11ShaderResourceView* mvSrv = rt_ssfx_motion_vectors ? rt_ssfx_motion_vectors->pTexture->get_SRView() : nullptr;
+				m_native_gfx->DispatchGTAO(posSrv, mvSrv, RImplementation.o.dx10_msaa != 0,
+					Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp);
+				if (m_native_gfx->HasGtaoThisFrame())
+				{
+					const u32 gw = Device.m_rt_view.dwWidth;
+					const u32 gh = Device.m_rt_view.dwHeight;
+					if (RImplementation.o.ssfx_ao && ps_ssfx_ao.y > 0)
+					{
+						if (rt_ssfx_temp) m_native_gfx->ExportGTAO(rt_ssfx_temp->pRT, gw, gh);
+						if (rt_ssfx_ao)   m_native_gfx->ExportGTAO(rt_ssfx_ao->pRT, gw, gh);
+						native_gtao_consumed_in_combine1 = true;
+					}
+					else if (RImplementation.o.ssao_hdao && RImplementation.o.ssao_ultra && ps_r_ssao > 0 && rt_ssao_temp)
+					{
+						m_native_gfx->ExportGTAO(rt_ssao_temp->pRT, gw, gh);
+						native_gtao_consumed_in_combine1 = true;
+					}
+				}
+				tm_end(svp_stats::SEC_C_AO);
+			}
+			else if (RImplementation.o.ssfx_ao && ps_ssfx_ao.y > 0)
 			{
 				ssfx_PrevPos_Requiered = true;
 				tm_beg(svp_stats::SEC_C_AO);
@@ -410,6 +442,17 @@ void CRenderTarget::phase_combine()
 		}
 	}
 	tm_end(svp_stats::SEC_C_COMBINE1);
+
+	// Standalone Jimenez multi-bounce colored XeGTAO composite when combine_1 did not read an AO RT
+	if (use_native_gtao && !native_gtao_consumed_in_combine1 && !_menu_pp && m_native_gfx->HasGtaoThisFrame())
+	{
+		ID3D11RenderTargetView* sceneRtv = RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT;
+		m_native_gfx->ApplyGTAOStandalone(sceneRtv,
+			rt_Position->pTexture->get_SRView(),
+			rt_Color->pTexture->get_SRView(),
+			rt_Accumulator->pTexture->get_SRView(),
+			Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, RImplementation.o.dx10_msaa != 0);
+	}
 
 	//Copy previous rt
 	svp_copy_begin(SVP_CP_SCENE, rt_copy_bytes(rt_Generic_temp));

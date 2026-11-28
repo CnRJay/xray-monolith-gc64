@@ -332,6 +332,15 @@ float ps_r4_volumetric_density = 1.0f;
 float ps_r4_volumetric_anisotropy = 0.65f;
 float ps_r4_volumetric_temporal = 0.90f;
 
+int ps_r4_native_graphics = 1;
+int ps_r4_native_gtao = 1;
+int ps_r4_native_gtao_quality = 1;
+float ps_r4_native_gtao_radius = 1.25f;
+float ps_r4_native_gtao_intensity = 1.20f;
+int ps_r4_native_contact_shadows = 1;
+int ps_r4_native_contact_shadows_quality = 1;
+float ps_r4_native_contact_shadows_len = 1.0f;
+
 // HDR10 parameters
 float ps_r4_hdr10_whitepoint_nits = 400.0f; // r4-only, default = 400 nits
 float ps_r4_hdr10_ui_nits         = 400.0f; // r4-only, default = 400 nits
@@ -1701,6 +1710,14 @@ void xrRender_initconsole()
 	CMD4(CCC_Float, "r4_volumetric_density", &ps_r4_volumetric_density, 0.0f, 4.0f);
 	CMD4(CCC_Float, "r4_volumetric_anisotropy", &ps_r4_volumetric_anisotropy, -0.5f, 0.92f);
 	CMD4(CCC_Float, "r4_volumetric_temporal", &ps_r4_volumetric_temporal, 0.0f, 0.96f);
+	CMD4(CCC_Integer, "r4_native_graphics", &ps_r4_native_graphics, 0, 1);
+	CMD4(CCC_Integer, "r4_native_gtao", &ps_r4_native_gtao, 0, 1);
+	CMD4(CCC_Integer, "r4_native_gtao_quality", &ps_r4_native_gtao_quality, 0, 2);
+	CMD4(CCC_Float, "r4_native_gtao_radius", &ps_r4_native_gtao_radius, 0.2f, 4.0f);
+	CMD4(CCC_Float, "r4_native_gtao_intensity", &ps_r4_native_gtao_intensity, 0.0f, 3.0f);
+	CMD4(CCC_Integer, "r4_native_contact_shadows", &ps_r4_native_contact_shadows, 0, 1);
+	CMD4(CCC_Integer, "r4_native_contact_shadows_quality", &ps_r4_native_contact_shadows_quality, 0, 2);
+	CMD4(CCC_Float, "r4_native_contact_shadows_len", &ps_r4_native_contact_shadows_len, 0.2f, 3.0f);
 	CMD4(CCC_Integer, "r__gpu_markers", &r__gpu_markers, 0, 1);
 	CMD4(CCC_Integer, "r__shader_debug", &r__shader_debug, 0, 1);
 

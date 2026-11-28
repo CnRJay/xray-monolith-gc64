@@ -7,6 +7,7 @@
 #include "SvpDlss.h"
 class light;
 class CVolumetricFroxels;
+class CNativeGraphics;
 
 // pip SVP scene render extent for the color/depth/MV targets, full display-res (svp_height) at gate 0
 // so r__svp_render_scale is inert until the DLSS scaffolding is active (r__svp_dlss != 0)
@@ -418,6 +419,7 @@ public:
 	ref_geom g_menu;
 	ref_shader s_ui_icons[6];
 	ref_shader s_ui_3d_icons_postprocess;
+	CNativeGraphics* m_native_gfx = nullptr;
 
 	bool bDistort;
 	bool bCaptureScopeLens;

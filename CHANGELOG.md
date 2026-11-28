@@ -8,6 +8,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **Native DX11 Compute Graphics Foundation (Tier 0)**:
+  - Added single-pass LDS-accelerated **Hi-Z Min/Max Linear Depth Pyramid** (`R16G16_FLOAT`, full mip chain) in `r4_native_graphics.h/.cpp` (`native_hiz_build.cs`, `native_hiz_reduce.cs`) built per viewport (`TargetMain` and `TargetSVP`) right after G-Buffer fill.
+  - Added procedurally generated 32x32x64 toroidal Void-and-Cluster **Spatiotemporal Blue Noise (STBN)** 3D volume for fast, grain-free temporal convergence across all native compute passes.
+- **Native Compute Intel XeGTAO + Bent Normals (`r4_native_gtao`)**:
+  - Implemented full horizon-based Ground-Truth Ambient Occlusion (`native_gtao.cs`) reading the Hi-Z depth pyramid with STBN rotation, adaptive HUD near-field radius, thin-occluder halo suppression, Bent Normal accumulation, and a 3x3 depth/normal edge-preserving bilateral + neighborhood-clamped temporal denoiser (`native_gtao_denoise.cs`).
+  - Integrates seamlessly into existing AO targets or applies standalone Jimenez multi-bounce colored AO weighted by ambient lighting ratio (`native_apply.ps`).
+- **Native Compute Hi-Z Sun & HUD Weapon Contact Shadows (`r4_native_contact_shadows`)**:
+  - Implemented Hi-Z screen-space sun contact shadow raymarching (`native_contact_shadows.cs`) with STBN step jitter, distance-scaled thickness rejection, dedicated near-field HUD weapon/hand self-shadowing, and a 3x3 depth/normal bilateral denoiser (`native_contact_shadows_denoise.cs`).
+- **Console Variables Added**:
+  - `r4_native_graphics` (`0-1`, default `1`): Master toggle for the native DX11 compute graphics stack.
+  - `r4_native_gtao` (`0-1`, default `1`), `r4_native_gtao_quality` (`0-2`, default `1`), `r4_native_gtao_radius` (`0.2-4.0`, default `1.25`), `r4_native_gtao_intensity` (`0.0-3.0`, default `1.20`).
+  - `r4_native_contact_shadows` (`0-1`, default `1`), `r4_native_contact_shadows_quality` (`0-2`, default `1`), `r4_native_contact_shadows_len` (`0.2-3.0`, default `1.0`).
+
+### Fixed
+- **Save-Load Freeze in `xrMemory::mem_usage()` (`_heapwalk` Stall)**: Replaced `_heapwalk()` under `mem_lock` in `src/xrCore/memory_usage.cpp` with O(1) lock-free `K32GetProcessMemoryInfo` (`PrivateUsage`). On large multi-GB Windows 10/11 heaps, `_heapwalk()` inside `stat_memory_async` or save-load `Prefetch` could stall for minutes while holding `mem_lock`, freezing the Main Thread during save loads.
+
 ---
 
 ## [1.0.0-beta.2] - 2026-11-28

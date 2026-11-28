@@ -299,6 +299,16 @@ extern ECORE_API float ps_r4_volumetric_density;
 extern ECORE_API float ps_r4_volumetric_anisotropy;
 extern ECORE_API float ps_r4_volumetric_temporal;
 
+extern ECORE_API int ps_r4_native_graphics;
+extern ECORE_API int ps_r4_native_gtao;
+extern ECORE_API int ps_r4_native_gtao_quality;
+extern ECORE_API float ps_r4_native_gtao_radius;
+extern ECORE_API float ps_r4_native_gtao_intensity;
+extern ECORE_API int ps_r4_native_contact_shadows;
+extern ECORE_API int ps_r4_native_contact_shadows_quality;
+extern ECORE_API float ps_r4_native_contact_shadows_len;
+extern ECORE_API Fvector4 ps_ssfx_ao_setup1;
+
 ////
 
 //	x - min (0), y - focus (1.4), z - max (100)

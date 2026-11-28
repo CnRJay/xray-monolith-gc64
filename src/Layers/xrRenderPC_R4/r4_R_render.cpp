@@ -14,6 +14,7 @@
 #include "svp_camera.h"                         // pip svpCamera + the hud geometry snapshot
 #include "svp_stats.h"                          // pip per-viewport render-stats overlay
 #include "r4_volumetric_froxels.h"
+#include "r4_native_graphics.h"
 
 // set all per-viewport camera globals from an explicit view/proj/proj_hud
 // called by SetActive, the main path still uses on_idle
@@ -1041,20 +1042,45 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 			}
 		}
 
-		// pip the SVP skips its own SSS pass, r__svp_sss_sun computes it so the scope sun keeps the contact term
-		if (RImplementation.o.ssfx_sss && (!Device.m_SecondViewport.IsSVPFrame() || (svp_pass && ps_r__svp_sss_sun)))
+		// Native DX11 Compute Tier 0 Hi-Z Depth Pyramid + Hi-Z Contact Shadows
+		const bool allow_contact_vp = (!Device.m_SecondViewport.IsSVPFrame() || (svp_pass && ps_r__svp_sss_sun));
+		bool native_contact_handled = false;
+		if (ps_r4_native_graphics && Target->m_native_gfx && Target->rt_Position)
+		{
+			ID3D11ShaderResourceView* posSrv = Target->rt_Position->pTexture->get_SRView();
+			ID3D11ShaderResourceView* mvSrv = Target->rt_ssfx_motion_vectors ? Target->rt_ssfx_motion_vectors->pTexture->get_SRView() : nullptr;
+			Target->m_native_gfx->BuildHiZPyramid(posSrv, Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
+				RImplementation.o.dx10_msaa != 0, svp_pass);
+
+			if (ps_r4_native_contact_shadows && allow_contact_vp && Target->m_native_gfx->HasHiZThisFrame())
+			{
+				const bool sunActive = ps_r2_ls_flags.test(R2FLAG_SUN) && RImplementation.Lights.sun_adapted;
+				Target->m_native_gfx->DispatchContactShadows(posSrv, mvSrv, sunActive, RImplementation.o.dx10_msaa != 0, svp_pass);
+				if (Target->m_native_gfx->HasContactShadowsThisFrame())
+				{
+					native_contact_handled = true;
+					if (RImplementation.o.ssfx_sss && Target->rt_ssfx_sss)
+					{
+						Target->m_native_gfx->ExportContactShadows(Target->rt_ssfx_sss->pRT,
+							Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight);
+					}
+				}
+			}
+		}
+
+		// Legacy screen-space shadows fallback (or extra dynamic light pass)
+		if (RImplementation.o.ssfx_sss && allow_contact_vp)
 		{
 			static bool sss_rendered, sss_extended_rendered;
 
-			// SSS Shadows
-			if (ps_ssfx_sss_quality.z > 0)
+			if (!native_contact_handled)
 			{
-				Target->phase_ssfx_sss();
-				sss_rendered = true;
-			}
-			else
-			{
-				if (sss_rendered) // Clear buffer
+				if (ps_ssfx_sss_quality.z > 0)
+				{
+					Target->phase_ssfx_sss();
+					sss_rendered = true;
+				}
+				else if (sss_rendered)
 				{
 					sss_rendered = false;
 					FLOAT ColorRGBA[4] = { 1,1,1,1 };
@@ -1116,6 +1142,21 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted)
 		sun_blend();
 		if (Device.m_SecondViewport.dual_accum)
 			Device.m_SecondViewport.dual_accum(sun_blend);
+
+		// Standalone Hi-Z Contact Shadow apply onto direct sun accumulator when no shader pass reads rt_ssfx_sss
+		if (ps_r4_native_graphics && ps_r4_native_contact_shadows && !RImplementation.o.ssfx_sss)
+		{
+			if (TargetMain && TargetMain->m_native_gfx && TargetMain->m_native_gfx->HasContactShadowsThisFrame() && TargetMain->rt_Accumulator)
+			{
+				TargetMain->m_native_gfx->ApplyContactShadowsToAccumulator(TargetMain->rt_Accumulator->pRT,
+					TargetMain->m_native_gfx->GetWidth(), TargetMain->m_native_gfx->GetHeight());
+			}
+			if (svp && TargetSVP && TargetSVP->m_native_gfx && TargetSVP->m_native_gfx->HasContactShadowsThisFrame() && TargetSVP->rt_Accumulator)
+			{
+				TargetSVP->m_native_gfx->ApplyContactShadowsToAccumulator(TargetSVP->rt_Accumulator->pRT,
+					TargetSVP->m_native_gfx->GetWidth(), TargetSVP->m_native_gfx->GetHeight());
+			}
+		}
 		svp_stats::section_end(svp_stats::SEC_MAIN_LIGHTS);
 	}
 
