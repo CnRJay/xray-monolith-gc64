@@ -353,6 +353,11 @@ float ps_r4_native_puddle_amount = 1.0f;
 float ps_r4_native_wetness_override = -1.0f;
 int ps_r4_native_rain = 1;
 float ps_r4_native_rain_intensity = 1.0f;
+int ps_r4_native_taa = 1;
+float ps_r4_native_rcas_sharpness = 0.45f;
+int ps_r4_native_bloom = 1;
+float ps_r4_native_bloom_intensity = 1.0f;
+float ps_r4_native_bloom_threshold = 1.05f;
 
 // HDR10 parameters
 float ps_r4_hdr10_whitepoint_nits = 400.0f; // r4-only, default = 400 nits
@@ -1744,6 +1749,11 @@ void xrRender_initconsole()
 	CMD4(CCC_Float, "r4_native_wetness_override", &ps_r4_native_wetness_override, -1.0f, 1.0f);
 	CMD4(CCC_Integer, "r4_native_rain", &ps_r4_native_rain, 0, 1);
 	CMD4(CCC_Float, "r4_native_rain_intensity", &ps_r4_native_rain_intensity, 0.0f, 2.0f);
+	CMD4(CCC_Integer, "r4_native_taa", &ps_r4_native_taa, 0, 1);
+	CMD4(CCC_Float, "r4_native_rcas_sharpness", &ps_r4_native_rcas_sharpness, 0.0f, 1.0f);
+	CMD4(CCC_Integer, "r4_native_bloom", &ps_r4_native_bloom, 0, 1);
+	CMD4(CCC_Float, "r4_native_bloom_intensity", &ps_r4_native_bloom_intensity, 0.0f, 2.5f);
+	CMD4(CCC_Float, "r4_native_bloom_threshold", &ps_r4_native_bloom_threshold, 0.2f, 4.0f);
 	CMD4(CCC_Integer, "r__gpu_markers", &r__gpu_markers, 0, 1);
 	CMD4(CCC_Integer, "r__shader_debug", &r__shader_debug, 0, 1);
 

@@ -106,9 +106,48 @@ void CRenderTarget::phase_smaa()
 }
 
 #if defined(USE_DX11)
+#include "../xrRenderPC_R4/r4_native_graphics.h"
 
 void CRenderTarget::phase_ssfx_taa()
 {
+	// Native Compute TAA (Halton-16 + 5-tap Catmull-Rom + 3x3 Closest-Depth Velocity Dilation + YCoCg Variance Clipping) + AMD RCAS
+	if (ps_r4_native_graphics && ps_r4_native_taa && m_native_gfx && m_native_gfx->HasHiZThisFrame() && rt_Generic_0 && rt_Position)
+	{
+		// Preserve True PIP scope lens hard-skip mask in rt_ssfx_motion_vectors.a before TAA resolve
+		if (ps_r__svp_taa_mask && Device.true_pip_on && !Device.m_SecondViewport.m_render_pass_is_svp
+			&& this == RImplementation.TargetMain && Device.m_SecondViewport.IsSVPActive()
+			&& !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty() && rt_ssfx_motion_vectors)
+		{
+			PIX_EVENT(SVP_TAA_HARD_MASK);
+			EnsureScopeShaders();
+			u_setrt(rt_ssfx_motion_vectors, nullptr, nullptr, nullptr);
+			const u32 calls_before = RCache.stat.calls;
+			draw_scope(s_svp_taa_stamp, []()
+			{
+				RCache.set_c("scope_phase", 0);
+				RCache.set_ColorWriteEnable(D3DCOLORWRITEENABLE_ALPHA);
+			});
+			RCache.set_ColorWriteEnable();
+			if ((RCache.stat.calls - calls_before) && ps_r__svp_stats)
+				++svp_stats_taa_stamp;
+		}
+
+		ID3D11ShaderResourceView* mvSrv = rt_ssfx_motion_vectors ? rt_ssfx_motion_vectors->pTexture->get_SRView() : nullptr;
+		const bool isSvp = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
+		m_native_gfx->DispatchAndApplyTAA(
+			rt_Generic_0->pTexture->get_SRView(),
+			rt_Generic_0->pRT,
+			rt_Position->pTexture->get_SRView(),
+			mvSrv,
+			Device.m_rt_view.dwWidth,
+			Device.m_rt_view.dwHeight,
+			RImplementation.o.dx10_msaa != 0,
+			isSvp,
+			m_taa_seed_history);
+		m_taa_seed_history = false;
+		return;
+	}
+
 	// a scope edge swaps the content source under the resolve, seed the history with the current
 	// frame so a stale scene never ghosts through
 	if (m_taa_seed_history)

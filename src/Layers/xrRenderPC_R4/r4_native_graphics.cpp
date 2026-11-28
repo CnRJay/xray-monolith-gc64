@@ -338,6 +338,28 @@ void CNativeGraphics::ReleaseSizeResources()
 	_RELEASE(m_wetColorSrv);
 	_RELEASE(m_wetColorTex);
 
+	for (int i = 0; i < 2; ++i)
+	{
+		_RELEASE(m_taaHistoryUav[i]);
+		_RELEASE(m_taaHistorySrv[i]);
+		_RELEASE(m_taaHistoryTex[i]);
+	}
+
+	for (u32 m = 0; m < BLOOM_MIPS; ++m)
+	{
+		_RELEASE(m_bloomDownUav[m]);
+		_RELEASE(m_bloomDownSrv[m]);
+		_RELEASE(m_bloomDownTex[m]);
+		m_bloomW[m] = 0;
+		m_bloomH[m] = 0;
+	}
+	for (u32 m = 0; m < BLOOM_MIPS - 1; ++m)
+	{
+		_RELEASE(m_bloomUpUav[m]);
+		_RELEASE(m_bloomUpSrv[m]);
+		_RELEASE(m_bloomUpTex[m]);
+	}
+
 	m_width = 0;
 	m_height = 0;
 	m_halfWidth = 0;
@@ -346,6 +368,7 @@ void CNativeGraphics::ReleaseSizeResources()
 	m_historyValid = false;
 	m_ssgiHistoryValid = false;
 	m_ssrHistoryValid = false;
+	m_taaHistoryValid = false;
 	m_hizBuiltThisFrame = false;
 	m_gtaoBuiltThisFrame = false;
 	m_contactBuiltThisFrame = false;
@@ -400,6 +423,15 @@ void CNativeGraphics::Destroy()
 	_RELEASE(m_psWetnessApply);
 	_RELEASE(m_psRainStorm);
 	_RELEASE(m_psRainStormMsaa);
+
+	_RELEASE(m_csTaa);
+	_RELEASE(m_csTaaMsaa);
+	_RELEASE(m_psRcasApply);
+	_RELEASE(m_psRcasApplyMsaa);
+
+	_RELEASE(m_csBloomDown);
+	_RELEASE(m_csBloomUp);
+	_RELEASE(m_psBloomExport);
 
 	_RELEASE(m_vsApply);
 	_RELEASE(m_psApply);
@@ -530,7 +562,11 @@ bool CNativeGraphics::EnsureShaders()
 		!loadCS("native_ssr_resolve.cs", nullptr, &m_csSsrResolve) ||
 		!loadCS("native_ssr_resolve.cs", msaaMacros, &m_csSsrResolveMsaa) ||
 		!loadCS("native_wetness.cs", nullptr, &m_csWetness) ||
-		!loadCS("native_wetness.cs", msaaMacros, &m_csWetnessMsaa))
+		!loadCS("native_wetness.cs", msaaMacros, &m_csWetnessMsaa) ||
+		!loadCS("native_taa.cs", nullptr, &m_csTaa) ||
+		!loadCS("native_taa.cs", msaaMacros, &m_csTaaMsaa) ||
+		!loadCS("native_bloom_down.cs", nullptr, &m_csBloomDown) ||
+		!loadCS("native_bloom_up.cs", nullptr, &m_csBloomUp))
 	{
 		Destroy();
 		m_initAttempted = true;
@@ -567,7 +603,10 @@ bool CNativeGraphics::EnsureShaders()
 		!loadPS("native_ssr_apply.ps", nullptr, &m_psSsrApply) ||
 		!loadPS("native_wetness_apply.ps", nullptr, &m_psWetnessApply) ||
 		!loadPS("native_rain_storm.ps", nullptr, &m_psRainStorm) ||
-		!loadPS("native_rain_storm.ps", msaaMacros, &m_psRainStormMsaa))
+		!loadPS("native_rain_storm.ps", msaaMacros, &m_psRainStormMsaa) ||
+		!loadPS("native_rcas_apply.ps", nullptr, &m_psRcasApply) ||
+		!loadPS("native_rcas_apply.ps", msaaMacros, &m_psRcasApplyMsaa) ||
+		!loadPS("native_bloom_export.ps", nullptr, &m_psBloomExport))
 	{
 		Destroy();
 		m_initAttempted = true;
@@ -804,6 +843,40 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 		return false;
 	}
 
+	// Native Compute TAA FP16 double-buffered history
+	if (!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_taaHistoryTex[0], &m_taaHistorySrv[0], &m_taaHistoryUav[0]) ||
+		!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_taaHistoryTex[1], &m_taaHistorySrv[1], &m_taaHistoryUav[1]))
+	{
+		ReleaseSizeResources();
+		return false;
+	}
+
+	// Native Compute 6-Mip Karis Dual-Kawase Bloom pyramid (1/2 -> 1/64)
+	{
+		u32 bw = _max(1u, width / 2u);
+		u32 bh = _max(1u, height / 2u);
+		for (u32 m = 0; m < BLOOM_MIPS; ++m)
+		{
+			m_bloomW[m] = bw;
+			m_bloomH[m] = bh;
+			if (!CreateTex2DUavSrv(bw, bh, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_bloomDownTex[m], &m_bloomDownSrv[m], &m_bloomDownUav[m]))
+			{
+				ReleaseSizeResources();
+				return false;
+			}
+			if (m < BLOOM_MIPS - 1)
+			{
+				if (!CreateTex2DUavSrv(bw, bh, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_bloomUpTex[m], &m_bloomUpSrv[m], &m_bloomUpUav[m]))
+				{
+					ReleaseSizeResources();
+					return false;
+				}
+			}
+			bw = _max(1u, bw / 2u);
+			bh = _max(1u, bh / 2u);
+		}
+	}
+
 	const FLOAT neutralGtao[4] = { 0.5f, 0.5f, 1.0f, 1.0f };
 	const FLOAT neutralShadow[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 	const FLOAT zero4[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
@@ -822,6 +895,8 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	HW.pContext->ClearUnorderedAccessViewFloat(m_ssrResolvedUav[1], zero4);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_wetNormUav, zero4);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_wetColorUav, zero4);
+	HW.pContext->ClearUnorderedAccessViewFloat(m_taaHistoryUav[0], zero4);
+	HW.pContext->ClearUnorderedAccessViewFloat(m_taaHistoryUav[1], zero4);
 
 	m_width = width;
 	m_height = height;
@@ -831,7 +906,8 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	m_historyValid = false;
 	m_ssgiHistoryValid = false;
 	m_ssrHistoryValid = false;
-	Msg("* [NATIVE_GFX] Allocated Hi-Z (%ux%u, %u mips), XeGTAO, Contact Shadows, Half-Res SSGI (%ux%u), GGX SSR, and PBR Wetness/Puddles.",
+	m_taaHistoryValid = false;
+	Msg("* [NATIVE_GFX] Allocated Hi-Z (%ux%u, %u mips), XeGTAO, Contact Shadows, SSGI (%ux%u), GGX SSR, Wetness/Puddles, TAA+RCAS, and 6-Mip Karis Bloom.",
 		width, height, mips, halfW, halfH);
 	return true;
 }
@@ -868,6 +944,7 @@ void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 widt
 		m_historyValid = false;
 		m_ssgiHistoryValid = false;
 		m_ssrHistoryValid = false;
+		m_taaHistoryValid = false;
 	}
 	m_prevCamPos = RV.vCameraPosition;
 
@@ -1868,4 +1945,297 @@ bool CNativeGraphics::RenderStormRain(ID3D11RenderTargetView* sceneRtv, ID3D11Sh
 	_RELEASE(oldDsv);
 
 	return true;
+}
+
+void CNativeGraphics::DispatchAndApplyTAA(ID3D11ShaderResourceView* sceneSrv, ID3D11RenderTargetView* sceneRtv,
+	ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* motionVecSrv,
+	u32 width, u32 height, bool msaa, bool isSVP, bool seedHistory)
+{
+	if (!ps_r4_native_graphics || !ps_r4_native_taa || !m_hizBuiltThisFrame ||
+		!sceneSrv || !sceneRtv || !posSrv || !m_csTaa || !m_psRcasApply)
+		return;
+
+	PIX_EVENT(NATIVE_TAA_RCAS);
+
+	if (seedHistory)
+		m_taaHistoryValid = false;
+
+	const u32 prevIdx = m_taaCurrentIdx;
+	const u32 curIdx = 1u - prevIdx;
+	const float sharp = clampr(ps_r4_native_rcas_sharpness, 0.0f, 1.0f);
+
+	m_cbData.vScreenParams.set(float(width), float(height), 1.0f / float(width), 1.0f / float(height));
+	m_cbData.vTaaParams.set(m_taaHistoryValid ? 1.0f : 0.0f, sharp, 0.0f, 0.0f);
+	UploadFrameCB();
+
+	// Unbind RTVs before reading rt_Generic_0 as SRV in compute
+	ID3D11RenderTargetView* oldRtvs[8]{};
+	ID3D11DepthStencilView* oldDsv = nullptr;
+	HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
+	ID3D11RenderTargetView* nullRtvs[8]{};
+	HW.pContext->OMSetRenderTargets(8, nullRtvs, nullptr);
+
+	// Pass 1: Compute TAA (3x3 closest-depth velocity dilation + 5-tap Catmull-Rom + Karis YCoCg variance clipping)
+	{
+		const u32 gx = (m_width + 7u) / 8u;
+		const u32 gy = (m_height + 7u) / 8u;
+		ID3D11ShaderResourceView* srvs[4] = { sceneSrv, m_taaHistorySrv[prevIdx], posSrv, motionVecSrv };
+
+		HW.pContext->CSSetShader(msaa ? m_csTaaMsaa : m_csTaa, nullptr, 0);
+		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
+		HW.pContext->CSSetShaderResources(0, 4, srvs);
+		HW.pContext->CSSetSamplers(0, 1, &m_smpLinearClamp);
+		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_taaHistoryUav[curIdx], nullptr);
+		HW.pContext->Dispatch(gx, gy, 1u);
+		UnbindComputeSlots();
+	}
+
+	// Pass 2: AMD FidelityFX RCAS sharpening & write back directly into rt_Generic_0 (zero CopyResource!)
+	{
+		ID3D11BlendState* oldBlend = nullptr;
+		FLOAT oldBlendFactor[4]{};
+		UINT oldSampleMask = 0xFFFFFFFF;
+		HW.pContext->OMGetBlendState(&oldBlend, oldBlendFactor, &oldSampleMask);
+
+		ID3D11DepthStencilState* oldDs = nullptr;
+		UINT oldStencilRef = 0;
+		HW.pContext->OMGetDepthStencilState(&oldDs, &oldStencilRef);
+
+		ID3D11RasterizerState* oldRs = nullptr;
+		HW.pContext->RSGetState(&oldRs);
+
+		UINT numVps = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+		D3D11_VIEWPORT oldVps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+		HW.pContext->RSGetViewports(&numVps, oldVps);
+
+		D3D11_PRIMITIVE_TOPOLOGY oldTopo = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+		HW.pContext->IAGetPrimitiveTopology(&oldTopo);
+
+		ID3D11InputLayout* oldLayout = nullptr;
+		HW.pContext->IAGetInputLayout(&oldLayout);
+
+		ID3D11VertexShader* oldVs = nullptr;
+		ID3D11PixelShader* oldPs = nullptr;
+		ID3D11GeometryShader* oldGs = nullptr;
+		HW.pContext->VSGetShader(&oldVs, nullptr, nullptr);
+		HW.pContext->PSGetShader(&oldPs, nullptr, nullptr);
+		HW.pContext->GSGetShader(&oldGs, nullptr, nullptr);
+
+		ID3D11RenderTargetView* outRtv[1] = { sceneRtv };
+		HW.pContext->OMSetRenderTargets(1, outRtv, nullptr);
+
+		D3D11_VIEWPORT vp{};
+		vp.TopLeftX = 0.0f;
+		vp.TopLeftY = 0.0f;
+		vp.Width = float(width);
+		vp.Height = float(height);
+		vp.MinDepth = 0.0f;
+		vp.MaxDepth = 1.0f;
+		HW.pContext->RSSetViewports(1, &vp);
+
+		const FLOAT bf[4] = { 0.f, 0.f, 0.f, 0.f };
+		HW.pContext->OMSetBlendState(m_blendReplace, bf, 0xFFFFFFFF);
+		HW.pContext->OMSetDepthStencilState(m_dsDisabled, 0);
+		HW.pContext->RSSetState(m_rsNoCull);
+
+		HW.pContext->IASetInputLayout(nullptr);
+		HW.pContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		HW.pContext->VSSetShader(m_vsApply, nullptr, 0);
+		HW.pContext->GSSetShader(nullptr, nullptr, 0);
+		HW.pContext->PSSetShader(msaa ? m_psRcasApplyMsaa : m_psRcasApply, nullptr, 0);
+
+		ID3D11ShaderResourceView* psSrvs[2] = { m_taaHistorySrv[curIdx], motionVecSrv };
+		HW.pContext->PSSetConstantBuffers(0, 1, &m_cbFrame);
+		HW.pContext->PSSetShaderResources(0, 2, psSrvs);
+		HW.pContext->Draw(3, 0);
+
+		ID3D11ShaderResourceView* nullSrvs[2]{};
+		HW.pContext->PSSetShaderResources(0, 2, nullSrvs);
+
+		HW.pContext->VSSetShader(oldVs, nullptr, 0);
+		HW.pContext->PSSetShader(oldPs, nullptr, 0);
+		HW.pContext->GSSetShader(oldGs, nullptr, 0);
+		HW.pContext->IASetInputLayout(oldLayout);
+		HW.pContext->IASetPrimitiveTopology(oldTopo);
+		if (numVps > 0) HW.pContext->RSSetViewports(numVps, oldVps);
+		HW.pContext->RSSetState(oldRs);
+		HW.pContext->OMSetDepthStencilState(oldDs, oldStencilRef);
+		HW.pContext->OMSetBlendState(oldBlend, oldBlendFactor, oldSampleMask);
+
+		_RELEASE(oldVs);
+		_RELEASE(oldPs);
+		_RELEASE(oldGs);
+		_RELEASE(oldLayout);
+		_RELEASE(oldRs);
+		_RELEASE(oldDs);
+		_RELEASE(oldBlend);
+	}
+
+	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
+	for (auto* rtv : oldRtvs) _RELEASE(rtv);
+	_RELEASE(oldDsv);
+
+	m_taaCurrentIdx = curIdx;
+	m_taaHistoryValid = true;
+}
+
+void CNativeGraphics::DispatchAndExportBloom(ID3D11ShaderResourceView* sceneSrv, ID3D11RenderTargetView* bloomDstRtv,
+	u32 dstWidth, u32 dstHeight, bool isSVP)
+{
+	if (!ps_r4_native_graphics || !ps_r4_native_bloom || !m_hizBuiltThisFrame ||
+		!sceneSrv || !bloomDstRtv || !m_csBloomDown || !m_csBloomUp || !m_psBloomExport)
+		return;
+
+	PIX_EVENT(NATIVE_KARIS_BLOOM);
+
+	const auto& RE = Device.m_rt_env;
+	float envThreshold = 1.05f;
+	float envExposure = 1.0f;
+	if (ps_ssfx_bloom_use_presets && RE.valid)
+	{
+		envThreshold = clampr(RE.bloom_threshold * 0.28f, 0.55f, 2.2f);
+		envExposure = clampr(RE.bloom_exposure * 0.35f, 0.35f, 2.2f);
+	}
+
+	const float threshold = clampr(ps_r4_native_bloom_threshold * (ps_ssfx_bloom_use_presets ? (envThreshold / 1.05f) : 1.0f), 0.25f, 3.5f);
+	const float softKnee = threshold * 0.50f;
+	const float intensity = clampr(ps_r4_native_bloom_intensity * envExposure * (isSVP ? 0.75f : 1.0f), 0.0f, 3.5f);
+	const float filterRadius = clampr(ps_ssfx_bloom_2.x > 0.1f ? (ps_ssfx_bloom_2.x * 0.55f) : 1.15f, 0.65f, 2.0f);
+
+	ID3D11RenderTargetView* oldRtvs[8]{};
+	ID3D11DepthStencilView* oldDsv = nullptr;
+	HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
+	ID3D11RenderTargetView* nullRtvs[8]{};
+	HW.pContext->OMSetRenderTargets(8, nullRtvs, nullptr);
+
+	// 1. 6-Mip 13-tap Jimenez + Karis Downsample Pyramid (1/2 -> 1/64)
+	HW.pContext->CSSetShader(m_csBloomDown, nullptr, 0);
+	HW.pContext->CSSetSamplers(0, 1, &m_smpLinearClamp);
+	for (u32 m = 0; m < BLOOM_MIPS; ++m)
+	{
+		const u32 srcW = (m == 0) ? m_width : m_bloomW[m - 1];
+		const u32 srcH = (m == 0) ? m_height : m_bloomH[m - 1];
+		const u32 dstW = m_bloomW[m];
+		const u32 dstH = m_bloomH[m];
+
+		m_cbData.vMisc.z = (m == 0) ? 1.0f : 0.0f;
+		m_cbData.vBloomParams.set(threshold, softKnee, intensity, filterRadius);
+		m_cbData.vBloomPass.set(float(srcW), float(srcH), float(dstW), float(dstH));
+		UploadFrameCB();
+
+		ID3D11ShaderResourceView* src = (m == 0) ? sceneSrv : m_bloomDownSrv[m - 1];
+		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
+		HW.pContext->CSSetShaderResources(0, 1, &src);
+		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_bloomDownUav[m], nullptr);
+		HW.pContext->Dispatch((dstW + 7u) / 8u, (dstH + 7u) / 8u, 1u);
+		UnbindComputeSlots();
+	}
+
+	// 2. 5-Step 9-tap Progressive Tent Upsample (1/64 -> 1/2)
+	HW.pContext->CSSetShader(m_csBloomUp, nullptr, 0);
+	HW.pContext->CSSetSamplers(0, 1, &m_smpLinearClamp);
+	for (int m = int(BLOOM_MIPS) - 2; m >= 0; --m)
+	{
+		const u32 lowW = m_bloomW[m + 1];
+		const u32 lowH = m_bloomH[m + 1];
+		const u32 dstW = m_bloomW[m];
+		const u32 dstH = m_bloomH[m];
+
+		m_cbData.vBloomParams.set(threshold, softKnee, intensity, filterRadius);
+		m_cbData.vBloomPass.set(float(lowW), float(lowH), float(dstW), float(dstH));
+		UploadFrameCB();
+
+		ID3D11ShaderResourceView* lowSrv = (m == int(BLOOM_MIPS) - 2) ? m_bloomDownSrv[m + 1] : m_bloomUpSrv[m + 1];
+		ID3D11ShaderResourceView* srvs[2] = { lowSrv, m_bloomDownSrv[m] };
+		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
+		HW.pContext->CSSetShaderResources(0, 2, srvs);
+		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_bloomUpUav[m], nullptr);
+		HW.pContext->Dispatch((dstW + 7u) / 8u, (dstH + 7u) / 8u, 1u);
+		UnbindComputeSlots();
+	}
+
+	// 3. Export final half-res Karis bloom directly into rt_ssfx_bloom1
+	{
+		ID3D11BlendState* oldBlend = nullptr;
+		FLOAT oldBlendFactor[4]{};
+		UINT oldSampleMask = 0xFFFFFFFF;
+		HW.pContext->OMGetBlendState(&oldBlend, oldBlendFactor, &oldSampleMask);
+
+		ID3D11DepthStencilState* oldDs = nullptr;
+		UINT oldStencilRef = 0;
+		HW.pContext->OMGetDepthStencilState(&oldDs, &oldStencilRef);
+
+		ID3D11RasterizerState* oldRs = nullptr;
+		HW.pContext->RSGetState(&oldRs);
+
+		UINT numVps = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+		D3D11_VIEWPORT oldVps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+		HW.pContext->RSGetViewports(&numVps, oldVps);
+
+		D3D11_PRIMITIVE_TOPOLOGY oldTopo = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+		HW.pContext->IAGetPrimitiveTopology(&oldTopo);
+
+		ID3D11InputLayout* oldLayout = nullptr;
+		HW.pContext->IAGetInputLayout(&oldLayout);
+
+		ID3D11VertexShader* oldVs = nullptr;
+		ID3D11PixelShader* oldPs = nullptr;
+		ID3D11GeometryShader* oldGs = nullptr;
+		HW.pContext->VSGetShader(&oldVs, nullptr, nullptr);
+		HW.pContext->PSGetShader(&oldPs, nullptr, nullptr);
+		HW.pContext->GSGetShader(&oldGs, nullptr, nullptr);
+
+		ID3D11RenderTargetView* outRtv[1] = { bloomDstRtv };
+		HW.pContext->OMSetRenderTargets(1, outRtv, nullptr);
+
+		D3D11_VIEWPORT vp{};
+		vp.TopLeftX = 0.0f;
+		vp.TopLeftY = 0.0f;
+		vp.Width = float(dstWidth);
+		vp.Height = float(dstHeight);
+		vp.MinDepth = 0.0f;
+		vp.MaxDepth = 1.0f;
+		HW.pContext->RSSetViewports(1, &vp);
+
+		const FLOAT bf[4] = { 0.f, 0.f, 0.f, 0.f };
+		HW.pContext->OMSetBlendState(m_blendReplace, bf, 0xFFFFFFFF);
+		HW.pContext->OMSetDepthStencilState(m_dsDisabled, 0);
+		HW.pContext->RSSetState(m_rsNoCull);
+
+		HW.pContext->IASetInputLayout(nullptr);
+		HW.pContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		HW.pContext->VSSetShader(m_vsApply, nullptr, 0);
+		HW.pContext->GSSetShader(nullptr, nullptr, 0);
+		HW.pContext->PSSetShader(m_psBloomExport, nullptr, 0);
+
+		HW.pContext->PSSetConstantBuffers(0, 1, &m_cbFrame);
+		HW.pContext->PSSetShaderResources(0, 1, &m_bloomUpSrv[0]);
+		HW.pContext->PSSetSamplers(0, 1, &m_smpLinearClamp);
+		HW.pContext->Draw(3, 0);
+
+		ID3D11ShaderResourceView* nullSrv[1]{};
+		HW.pContext->PSSetShaderResources(0, 1, nullSrv);
+
+		HW.pContext->VSSetShader(oldVs, nullptr, 0);
+		HW.pContext->PSSetShader(oldPs, nullptr, 0);
+		HW.pContext->GSSetShader(oldGs, nullptr, 0);
+		HW.pContext->IASetInputLayout(oldLayout);
+		HW.pContext->IASetPrimitiveTopology(oldTopo);
+		if (numVps > 0) HW.pContext->RSSetViewports(numVps, oldVps);
+		HW.pContext->RSSetState(oldRs);
+		HW.pContext->OMSetDepthStencilState(oldDs, oldStencilRef);
+		HW.pContext->OMSetBlendState(oldBlend, oldBlendFactor, oldSampleMask);
+
+		_RELEASE(oldVs);
+		_RELEASE(oldPs);
+		_RELEASE(oldGs);
+		_RELEASE(oldLayout);
+		_RELEASE(oldRs);
+		_RELEASE(oldDs);
+		_RELEASE(oldBlend);
+	}
+
+	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
+	for (auto* rtv : oldRtvs) _RELEASE(rtv);
+	_RELEASE(oldDsv);
 }

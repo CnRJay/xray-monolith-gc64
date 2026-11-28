@@ -1,0 +1,72 @@
+#include "native_common.hlsli"
+
+Texture2D<float4> g_TaaColor : register(t0);
+#ifdef USE_MSAA
+Texture2DMS<float4> g_MotionVectors : register(t1);
+#else
+Texture2D<float4>   g_MotionVectors : register(t1);
+#endif
+
+struct PSIn
+{
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+};
+
+float Luma(float3 c)
+{
+    return dot(c, float3(0.299f, 0.587f, 0.114f));
+}
+
+// AMD FidelityFX Robust Contrast-Adaptive Sharpening (RCAS) with anti-ringing clamp
+float4 main(PSIn i) : SV_Target
+{
+    int2 dims = int2(vScreenParams.xy);
+    int2 p = clamp(int2(i.pos.xy), int2(0, 0), dims - 1);
+
+    float3 e = g_TaaColor.Load(int3(p, 0)).rgb;
+
+    float sharpness = saturate(vTaaParams.y);
+#ifdef USE_MSAA
+    float skipMask = g_MotionVectors.Load(p, 0).w;
+#else
+    float skipMask = g_MotionVectors.Load(int3(p, 0)).w;
+#endif
+
+    // Bypass sharpening when disabled or inside True PIP scope lens mask
+    if (sharpness < 0.01f || skipMask >= 0.25f)
+        return float4(e, 1.0f);
+
+    float3 b = g_TaaColor.Load(int3(clamp(p + int2( 0, -1), 0, dims - 1), 0)).rgb;
+    float3 d = g_TaaColor.Load(int3(clamp(p + int2(-1,  0), 0, dims - 1), 0)).rgb;
+    float3 f = g_TaaColor.Load(int3(clamp(p + int2( 1,  0), 0, dims - 1), 0)).rgb;
+    float3 h = g_TaaColor.Load(int3(clamp(p + int2( 0,  1), 0, dims - 1), 0)).rgb;
+
+    float bL = Luma(b);
+    float dL = Luma(d);
+    float eL = Luma(e);
+    float fL = Luma(f);
+    float hL = Luma(h);
+
+    // Local noise estimator prevents amplifying grain in flat/noisy areas
+    float nz = 0.25f * (bL + dL + fL + hL) - eL;
+    float maxL = max(max(bL, dL), max(eL, max(fL, hL)));
+    float minL = min(min(bL, dL), min(eL, min(fL, hL)));
+    nz = saturate(abs(nz) / max(maxL - minL, 1e-4f));
+    nz = -0.5f * nz + 1.0f;
+
+    float3 mn4 = min(min(b, d), min(f, h));
+    float3 mx4 = max(max(b, d), max(f, h));
+
+    // Solve per-channel anti-ringing RCAS lobe weight
+    float3 hitMin = mn4 / max(4.0f * mx4, 1e-4f);
+    float3 hitMax = (1.0f - mx4) / min(4.0f * mn4 - 4.0f, -1e-4f);
+    float3 lobeRGB = max(-hitMin, hitMax);
+    float lobe = max(-0.1875f, min(max(lobeRGB.r, max(lobeRGB.g, lobeRGB.b)), 0.0f));
+
+    // Scale lobe by user sharpness & noise damping
+    float w = lobe * sharpness * nz;
+    float3 sharpened = (w * (b + d + f + h) + e) / max(4.0f * w + 1.0f, 1e-4f);
+
+    return float4(saturate(sharpened), 1.0f);
+}

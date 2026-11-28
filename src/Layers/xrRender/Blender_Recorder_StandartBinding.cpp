@@ -1269,21 +1269,42 @@ static class ssfx_jitter : public R_constant_setup
 #if defined(USE_DX11)
 		// the svp is rendered unjittered (svp jitter only under r__svp_dlss), so skip the main jitter
 		// on the svp pass or its gbuffer decode over-corrects a jitter that was never applied
-		if (ps_ssfx_taa.x > 0 && RImplementation.o.ssfx_taa && !(Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp))
+		const bool nativeTaaOn = (ps_r4_native_graphics != 0 && ps_r4_native_taa != 0);
+		if ((ps_ssfx_taa.x > 0 && (RImplementation.o.ssfx_taa || nativeTaaOn)) && !(Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp))
 		{
-			static Fvector2 TAA_Offset[4] =
-			{
-				{  0.0f, -1.0f },
-				{ -1.0f,  0.0f },
-				{  1.0f,  0.0f },
-				{  0.0f,  1.0f }
-			};
-
 			const u32 f = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
 			const u32 w = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwWidth : Device.dwWidth;
 			const u32 h = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwHeight : Device.dwHeight;
-			JitterX = TAA_Offset[ f % 4 ].x / w;
-			JitterY = TAA_Offset[ f % 4 ].y / h;
+
+			if (nativeTaaOn)
+			{
+				// 16-phase Halton (2, 3) sub-pixel sequence centered in [-1, +1] (scaled by ps_ssfx_taa.y)
+				static const Fvector2 kHalton16[16] =
+				{
+					{  0.000000f, -0.333333f }, { -0.500000f,  0.333333f },
+					{  0.500000f, -0.777778f }, { -0.750000f, -0.111111f },
+					{  0.250000f,  0.555556f }, { -0.250000f, -0.555556f },
+					{  0.750000f,  0.111111f }, { -0.875000f,  0.777778f },
+					{  0.125000f, -0.925926f }, { -0.375000f, -0.259259f },
+					{  0.625000f,  0.407407f }, { -0.625000f, -0.703704f },
+					{  0.375000f, -0.037037f }, { -0.125000f,  0.629630f },
+					{  0.875000f, -0.481481f }, { -0.937500f,  0.185185f }
+				};
+				JitterX = kHalton16[f & 15u].x / float(_max(w, 1u));
+				JitterY = kHalton16[f & 15u].y / float(_max(h, 1u));
+			}
+			else
+			{
+				static Fvector2 TAA_Offset[4] =
+				{
+					{  0.0f, -1.0f },
+					{ -1.0f,  0.0f },
+					{  1.0f,  0.0f },
+					{  0.0f,  1.0f }
+				};
+				JitterX = TAA_Offset[f % 4].x / w;
+				JitterY = TAA_Offset[f % 4].y / h;
+			}
 		}
 #endif
 

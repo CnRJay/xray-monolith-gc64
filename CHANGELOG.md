@@ -28,7 +28,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Added native DX11 compute PBR wetness (`native_wetness.cs` + 1-draw MRT write-masked `native_wetness_apply.ps`) running directly after G-Buffer fill across all world geometry (asphalt roads, concrete, rooftops, mud, dirt, vehicles, and terrain): porosity darkening, staged dynamic puddle formation and drying with damp shoreline rims, mirror-flat water leveling, multi-layer procedural concentric raindrop ring ripples (gated by active rain and sky exposure), and downward-running vertical wall rain streaks feeding directly into direct lighting and GGX SSR.
   - Tuned weather wetness accumulation (`Environment_misc.cpp`) so heavy downpours form puddles naturally faster while light drizzle ramps gradually and drying remains slow and smooth.
 - **Native Volumetric Storm Rain & Squalls (`r4_native_rain`)**:
-  - Implemented 4-layer depth- and roof-occluded parallax volumetric storm rain curtains + wind-driven ground splash spray mist (`native_rain_storm.ps`), enhanced 3D froxel storm visibility squalls (`froxel_inject.cs`), and sharper high-speed 3D close-up raindrop streaks (`dxRainRender.cpp`).
+  - Implemented 4-layer depth- and roof-occluded parallax volumetric storm rain curtains (`native_rain_storm.ps`), enhanced 3D froxel storm visibility squalls (`froxel_inject.cs`), and sharper high-speed 3D close-up raindrop streaks (`dxRainRender.cpp`, `Rain.cpp`).
+- **Native Compute TAA + AMD FidelityFX RCAS (`r4_native_taa`)**:
+  - Upgraded temporal sub-pixel jitter from a 4-point cross to a 16-phase Halton (2, 3) sequence (`Blender_Recorder_StandartBinding.cpp`).
+  - Implemented single-pass DX11 Compute TAA (`native_taa.cs`) with 3x3 closest-depth velocity dilation, true 5-tap Catmull-Rom bicubic history sampling, Karis-weighted YCoCg variance clipping, zero `CopyResource` blits via per-viewport double-buffered FP16 history, and True PIP scope lens reactive bypass.
+  - Added post-TAA AMD FidelityFX Robust Contrast-Adaptive Sharpening (`native_rcas_apply.ps`) with anti-ringing halo clamping and PIP scope lens protection.
+- **Native Compute Karis Dual-Kawase Bloom (`r4_native_bloom`)**:
+  - Implemented a 6-mip (`1/2` to `1/64`) DX11 compute bloom pyramid (`native_bloom_down.cs` 13-tap Jimenez + 5-group Karis inverse-luminance averaging on mip 0 to eliminate specular firefly strobing, `native_bloom_up.cs` 9-tap progressive tent upsample, `native_bloom_export.ps`), replacing the multi-RT legacy bloom chain.
 - **Console Variables Added**:
   - `r4_native_graphics` (`0-1`, default `1`): Master toggle for the native DX11 compute graphics stack.
   - `r4_native_gtao` (`0-1`, default `1`), `r4_native_gtao_quality` (`0-2`, default `1`), `r4_native_gtao_radius` (`0.2-4.0`, default `1.25`), `r4_native_gtao_intensity` (`0.0-3.0`, default `1.20`).
@@ -37,6 +43,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - `r4_native_ssr` (`0-1`, default `1`), `r4_native_ssr_quality` (`0-2`, default `1`), `r4_native_ssr_intensity` (`0.0-2.0`, default `1.0`), `r4_native_ssr_max_roughness` (`0.1-0.95`, default `0.72`).
   - `r4_native_wetness` (`0-1`, default `1`), `r4_native_puddle_amount` (`0.0-2.0`, default `1.0`), `r4_native_wetness_override` (`-1.0-1.0`, default `-1.0`, `-1` = live weather).
   - `r4_native_rain` (`0-1`, default `1`), `r4_native_rain_intensity` (`0.0-2.0`, default `1.0`).
+  - `r4_native_taa` (`0-1`, default `1`), `r4_native_rcas_sharpness` (`0.0-1.0`, default `0.45`).
+  - `r4_native_bloom` (`0-1`, default `1`), `r4_native_bloom_intensity` (`0.0-2.5`, default `1.0`), `r4_native_bloom_threshold` (`0.2-4.0`, default `1.05`).
 
 ### Fixed
 - **Decoupled Render Thread Use-After-Free Crash on Outfit Equip / HUD Swap / Quicksave**: Fixed a random `0xC0000005` crash in `CDSGraphManager::r_dsgraph_render_graph_sorted` (`apply_object` / `r_dsgraph_render_hud`) when destroying `IRenderable` objects (such as HUD `script_attachment` watch/wrist items or game objects), swapping actor/outfit visuals, or discarding models while `CRenderThread` is still submitting Frame N (`r__mt_decouple 1`). Added `Device.FlushRenderThread()` synchronization in `IRenderable::~IRenderable()`, `CObject::cNameVisual_set()`, `CRender::ros_destroy()`, `CRender::model_Delete(..., bDiscard=TRUE)`, `player_hud::load()`, `player_hud::~player_hud()`, `attachable_hud_item::~attachable_hud_item()`, and `player_hud::delete_script_anim_item_model()`.

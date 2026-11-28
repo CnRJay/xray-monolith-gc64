@@ -788,10 +788,11 @@ void CRenderTarget::phase_combine()
 	// pip with DLSS on, skip the SVP engine AA/post so rt_Generic_0$svp stays aliased + jittered for the
 	// eval (DLSS does its own reconstruction), main + off + gate-0 keep the stock AA path unchanged
 	const bool svp_dlss_skip_aa = (ps_r__svp_dlss != 0 && Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp);
+	const bool taa_avail = RImplementation.o.ssfx_taa || (ps_r4_native_graphics && ps_r4_native_taa && m_native_gfx && m_native_gfx->HasHiZThisFrame());
 
 	// pip the SVP runs TAA before motion blur + the lens paint so it reprojects with the SVP's own
 	// motion vectors, the main view keeps its TAA at the end (below)
-	if (RImplementation.o.ssfx_taa && ps_ssfx_taa.x > 0 &&
+	if (taa_avail && ps_ssfx_taa.x > 0 &&
 		Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp && !svp_dlss_skip_aa)
 	{
 		phase_ssfx_taa();
@@ -835,7 +836,19 @@ void CRenderTarget::phase_combine()
 			|| !Device.m_SecondViewport.IsSVPFrame())
 		{
 			tm_beg(svp_stats::SEC_C_BLOOM);
-			phase_ssfx_bloom();
+			if (ps_r4_native_graphics && ps_r4_native_bloom && m_native_gfx && m_native_gfx->HasHiZThisFrame() && rt_Generic_0 && rt_ssfx_bloom1)
+			{
+				m_native_gfx->DispatchAndExportBloom(
+					rt_Generic_0->pTexture->get_SRView(),
+					rt_ssfx_bloom1->pRT,
+					_max(1u, Device.m_rt_view.dwWidth / 2u),
+					_max(1u, Device.m_rt_view.dwHeight / 2u),
+					svp_pass);
+			}
+			else
+			{
+				phase_ssfx_bloom();
+			}
 			tm_end(svp_stats::SEC_C_BLOOM);
 		}
 		else
@@ -905,7 +918,7 @@ void CRenderTarget::phase_combine()
     }
 	
 	// main + off path TAA at the stock position (the true-PiP SVP ran its TAA early, above)
-	if (RImplementation.o.ssfx_taa && ps_ssfx_taa.x > 0 &&
+	if (taa_avail && ps_ssfx_taa.x > 0 &&
 		!(Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp))
 	{
 		tm_beg(svp_stats::SEC_C_TAA);

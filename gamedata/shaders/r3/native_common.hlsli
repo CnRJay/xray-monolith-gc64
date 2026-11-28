@@ -27,6 +27,9 @@ cbuffer NativeFrameCB : register(b0)
     float4 vWetParams;      // x = wetness (0..1), y = rainDensity (0..1), z = puddleAmount, w = timeSec
     float4 vRainWind;       // x = windDirX, y = windDirZ, z = windSpeed (0..1), w = rainOccValid (0/1)
     float4 vRainColor;      // xyz = lit storm rain color, w = rainIntensityMult
+    float4 vTaaParams;      // x = historyValid (0/1), y = rcasSharpness (0..1), z = jitterX_uv, w = jitterY_uv
+    float4 vBloomParams;    // x = threshold, y = softKnee, z = intensity, w = filterRadius
+    float4 vBloomPass;      // x = srcW, y = srcH, z = dstW, w = dstH
 };
 
 static const float NATIVE_PI = 3.14159265359f;

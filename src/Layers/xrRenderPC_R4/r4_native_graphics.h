@@ -5,12 +5,13 @@ class CNativeGraphics
 public:
 	static constexpr u32 MAX_HIZ_MIPS = 12;
 	static constexpr u32 RAIN_OCC_RES = 512;
+	static constexpr u32 BLOOM_MIPS = 6;
 
 	CNativeGraphics();
 	~CNativeGraphics();
 
 	void Destroy();
-	void InvalidateHistory() { m_historyValid = false; m_ssgiHistoryValid = false; m_ssrHistoryValid = false; }
+	void InvalidateHistory() { m_historyValid = false; m_ssgiHistoryValid = false; m_ssrHistoryValid = false; m_taaHistoryValid = false; }
 
 	bool IsReady() const { return m_shadersReady && m_width > 0 && m_height > 0; }
 	bool HasHiZThisFrame() const { return m_hizBuiltThisFrame; }
@@ -90,6 +91,15 @@ public:
 		ID3D11ShaderResourceView* rainOccSrv, const Fmatrix& rainOccVp, bool rainOccValid,
 		u32 width, u32 height, bool msaa, bool isSVP);
 
+	// Tier 4: Native Compute TAA (5-tap Catmull-Rom + 3x3 Closest-Depth Dilation + YCoCg Variance Clipping) + AMD FidelityFX RCAS
+	void DispatchAndApplyTAA(ID3D11ShaderResourceView* sceneSrv, ID3D11RenderTargetView* sceneRtv,
+		ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* motionVecSrv,
+		u32 width, u32 height, bool msaa, bool isSVP, bool seedHistory);
+
+	// Tier 4: Native Compute 6-Mip Karis Dual-Kawase Bloom exported into rt_ssfx_bloom1
+	void DispatchAndExportBloom(ID3D11ShaderResourceView* sceneSrv, ID3D11RenderTargetView* bloomDstRtv,
+		u32 dstWidth, u32 dstHeight, bool isSVP);
+
 private:
 	struct SNativeFrameCB
 	{
@@ -117,6 +127,9 @@ private:
 		Fvector4 vWetParams;
 		Fvector4 vRainWind;
 		Fvector4 vRainColor;
+		Fvector4 vTaaParams;
+		Fvector4 vBloomParams;
+		Fvector4 vBloomPass;
 	};
 
 	bool EnsureShaders();
@@ -140,6 +153,7 @@ private:
 	bool m_historyValid = false;
 	bool m_ssgiHistoryValid = false;
 	bool m_ssrHistoryValid = false;
+	bool m_taaHistoryValid = false;
 
 	u32 m_width = 0;
 	u32 m_height = 0;
@@ -149,7 +163,10 @@ private:
 	u32 m_gtaoCurrentIdx = 0;
 	u32 m_ssgiCurrentIdx = 0;
 	u32 m_ssrCurrentIdx = 0;
+	u32 m_taaCurrentIdx = 0;
 	u32 m_frameCounter = 0;
+	u32 m_bloomW[BLOOM_MIPS]{};
+	u32 m_bloomH[BLOOM_MIPS]{};
 
 	Fmatrix m_prevViewProj = Fidentity;
 	Fmatrix m_rainOccViewProj = Fidentity;
@@ -195,6 +212,15 @@ private:
 	ID3D11PixelShader* m_psWetnessApply = nullptr;
 	ID3D11PixelShader* m_psRainStorm = nullptr;
 	ID3D11PixelShader* m_psRainStormMsaa = nullptr;
+
+	ID3D11ComputeShader* m_csTaa = nullptr;
+	ID3D11ComputeShader* m_csTaaMsaa = nullptr;
+	ID3D11PixelShader* m_psRcasApply = nullptr;
+	ID3D11PixelShader* m_psRcasApplyMsaa = nullptr;
+
+	ID3D11ComputeShader* m_csBloomDown = nullptr;
+	ID3D11ComputeShader* m_csBloomUp = nullptr;
+	ID3D11PixelShader* m_psBloomExport = nullptr;
 
 	// Constant buffer & pipeline states
 	ID3D11Buffer* m_cbFrame = nullptr;
@@ -276,4 +302,18 @@ private:
 	ID3D11Texture2D* m_wetColorTex = nullptr;
 	ID3D11ShaderResourceView* m_wetColorSrv = nullptr;
 	ID3D11UnorderedAccessView* m_wetColorUav = nullptr;
+
+	// Tier 4: Native Compute TAA double-buffered FP16 history (per viewport)
+	ID3D11Texture2D* m_taaHistoryTex[2]{};
+	ID3D11ShaderResourceView* m_taaHistorySrv[2]{};
+	ID3D11UnorderedAccessView* m_taaHistoryUav[2]{};
+
+	// Tier 4: Native Compute 6-Mip Karis Dual-Kawase Bloom pyramid
+	ID3D11Texture2D* m_bloomDownTex[BLOOM_MIPS]{};
+	ID3D11ShaderResourceView* m_bloomDownSrv[BLOOM_MIPS]{};
+	ID3D11UnorderedAccessView* m_bloomDownUav[BLOOM_MIPS]{};
+
+	ID3D11Texture2D* m_bloomUpTex[BLOOM_MIPS - 1]{};
+	ID3D11ShaderResourceView* m_bloomUpSrv[BLOOM_MIPS - 1]{};
+	ID3D11UnorderedAccessView* m_bloomUpUav[BLOOM_MIPS - 1]{};
 };
