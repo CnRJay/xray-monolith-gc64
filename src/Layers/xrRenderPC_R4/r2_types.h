@@ -125,6 +125,16 @@
 
 #define		r2_RT_ssfx_prevPos		"$user$ssfx_prev_p" // Prev Position
 
+// Upscaling & shader-pack compatibility render targets
+#define		r2_RT_scene_aa				"$user$scene_aa"
+#define		r2_RT_scene_final			"$user$scene_final"
+#define		r2_RT_upscaled_pos			"$user$upscaled_pos"
+#define		r2_RT_upscaled_heat			"$user$upscaled_heat"
+#define		r2_RT_3dssmask				"$user$3dssmask"
+#define		r2_RT_ssfx_rain_ripples		"$user$ssfx_rain_ripples"
+#define		r2_RT_ssfx_rain_ripples_prev "$user$ssfx_rain_ripples_prev"
+#define		r2_RT_ssfx_water_waves_tmp	"$user$ssfx_water_waves_tmp"
+
 #define		JITTER(a) r2_jitter #a
 
 const float SMAP_near_plane = .1f;

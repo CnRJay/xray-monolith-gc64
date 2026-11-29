@@ -525,6 +525,19 @@ int luabind::detail::class_rep::constructor_dispatcher(lua_State* L)
 	{
 
 #endif
+		const auto& ov = rep->overloads[match_index];
+		if (!crep->has_holder() && crep->get_class_type() == class_rep::cpp_class && ov.has_inplace_construct())
+		{
+			const size_t align = ov.get_inplace_align() > alignof(void*) ? ov.get_inplace_align() : alignof(void*);
+			const size_t offset = (sizeof(object_rep) + align - 1) & ~(align - 1);
+			char* mem = static_cast<char*>(lua_newuserdata_nofinalize(L, offset + ov.get_inplace_size()));
+			void* object_ptr = ov.construct_inplace(L, mem + offset);
+			new(mem) object_rep(object_ptr, crep, 0, nullptr);
+			detail::getref(L, crep->m_instance_metatable);
+			lua_setmetatable(L, -2);
+			return 1;
+		}
+
 		void* obj_rep;
 		void* held;
 
@@ -532,7 +545,7 @@ int luabind::detail::class_rep::constructor_dispatcher(lua_State* L)
 
 		weak_ref backref(L, -1);
 
-		void* object_ptr = rep->overloads[match_index].construct(L, backref);
+		void* object_ptr = ov.construct(L, backref);
 
 		if (crep->has_holder())
 		{

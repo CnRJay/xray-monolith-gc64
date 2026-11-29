@@ -44,9 +44,12 @@ void main(uint3 id : SV_DispatchThreadID)
     float4 centerRaw = g_SsrRaw.Load(int3(id.xy, 0));
     float roughness = meta.g;
 
-    // Roughness-adaptive 3x3 spatial reuse: mirror puddles stay razor-sharp, rough wet asphalt gathers softly
-    int stride = (roughness > 0.28f) ? 2 : 1;
+    // Roughness-adaptive 3x3 spatial reuse: mirror puddles stay razor-sharp, rough wet asphalt & HUD weapons gather smoothly
+    const bool isHud = (centerZ <= 1.35f);
+    int stride = (!isHud && roughness > 0.28f) ? 2 : 1;
     float spatialMix = smoothstep(0.06f, 0.26f, roughness);
+    if (isHud)
+        spatialMix = max(spatialMix, 0.80f);
     float invDepthSigma = 1.0f / max(centerZ * 0.035f, 0.025f);
 
     float3 sumRgb = centerRaw.rgb * 1.5f;

@@ -146,6 +146,7 @@ public:
 		u32 isWater : 1;
 
 		u32 iScopeLense : 4; //  Redotix99: for 3D Shader Based Scopes / pip widened to 4 bits (reflex sights use ==10)
+		u32 bAfterUpscaling : 1; // Post-upscale HUD/reticle/PDA flag for shader-pack compatibility
 	};
 
 public:

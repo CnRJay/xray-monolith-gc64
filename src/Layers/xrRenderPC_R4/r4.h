@@ -371,6 +371,8 @@ public:
 	virtual IRender_Target* getTarget();
 	void SetMatrices(Fmatrix view, Fmatrix projection, Fmatrix projection_hud);
 	void EnsureTargetSVP(); // pip: lazy-alloc TargetSVP on the first SVP pass (never when off)
+	void EnsureMainRenderScale(); // Dynamic render-resolution scaling & auto texture mip-bias for DLSS / FSR
+	float m_lastAppliedMipBias = -999.0f;
 
 	// Main
 	virtual void flush();

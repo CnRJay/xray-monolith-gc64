@@ -155,7 +155,7 @@ void main(uint3 id : SV_DispatchThreadID)
     float3 T, B;
     BuildBasis(viewN, T, B);
     float3 Ve = float3(dot(toCam, T), dot(toCam, B), max(dot(toCam, viewN), 0.02f));
-    float ggxAlpha = clamp(roughness * roughness * 0.65f, 0.001f, 0.45f);
+    float ggxAlpha = clamp(roughness * roughness * 0.65f, 0.001f, isHud ? 0.18f : 0.45f);
     float3 Hlocal = SampleGGXVNDF(Ve, ggxAlpha, noise.xy);
     float3 Hview = normalize(T * Hlocal.x + B * Hlocal.y + viewN * Hlocal.z);
     float3 reflDir = reflect(viewDir, Hview);
@@ -231,8 +231,8 @@ void main(uint3 id : SV_DispatchThreadID)
         if (coarseZ < cur.z)
         {
             float sampleZ = g_HiZ.SampleLevel(g_SmpPoint, cur.xy, 0.0f).x;
-            // Reject sky and reject HUD weapon foreground from world reflections
-            bool validOccluder = (sampleZ < HIZ_SKY_DEPTH - 1.0f) && (isHud || sampleZ > 1.35f);
+            // Reject sky and reject HUD weapon foreground from reflections (HUD depth space is compressed and causes rail/mount self-hit blotches)
+            bool validOccluder = (sampleZ < HIZ_SKY_DEPTH - 1.0f) && (sampleZ > 1.35f);
             float thickness = 0.14f + sampleZ * 0.055f + stepPx * 0.003f;
             float delta = cur.z - sampleZ;
 
@@ -247,7 +247,7 @@ void main(uint3 id : SV_DispatchThreadID)
                     float mid = 0.5f * (lo + hi);
                     float3 midScr = startScr + rayDelta * mid;
                     float midZ = g_HiZ.SampleLevel(g_SmpPoint, midScr.xy, 0.0f).x;
-                    if (midZ < midScr.z && (isHud || midZ > 1.35f))
+                    if (midZ < midScr.z && (midZ > 1.35f))
                         hi = mid;
                     else
                         lo = mid;
@@ -255,7 +255,7 @@ void main(uint3 id : SV_DispatchThreadID)
 
                 float3 refined = startScr + rayDelta * hi;
                 float refZ = g_HiZ.SampleLevel(g_SmpPoint, refined.xy, 0.0f).x;
-                if (refZ < HIZ_SKY_DEPTH - 1.0f && (isHud || refZ > 1.35f) && abs(refined.z - refZ) < thickness * 1.25f)
+                if (refZ < HIZ_SKY_DEPTH - 1.0f && (refZ > 1.35f) && abs(refined.z - refZ) < thickness * 1.25f)
                 {
                     hitFound = true;
                     hitUV = refined.xy;

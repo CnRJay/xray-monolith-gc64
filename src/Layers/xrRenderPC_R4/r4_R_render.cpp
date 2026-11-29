@@ -15,6 +15,9 @@
 #include "svp_stats.h"                          // pip per-viewport render-stats overlay
 #include "r4_volumetric_froxels.h"
 #include "r4_native_graphics.h"
+#include "r4_upscaler.h"
+#include "r4_streamline.h"
+#include "r4_fsr3.h"
 
 // set all per-viewport camera globals from an explicit view/proj/proj_hud
 // called by SetActive, the main path still uses on_idle
@@ -97,30 +100,50 @@ void CRender::render_menu()
 	RCache.set_Stencil(FALSE);
 	RCache.set_ColorWriteEnable();
 
+	const bool scaledMenu = (TargetMain && TargetMain->IsScaled() && TargetMain->rt_scene_aa);
+	static const shared_str s_rtNameGeneric0(r2_RT_generic0);
+
 	// Main Render
+	if (scaledMenu)
 	{
-		Target->u_setrt(Target->rt_Generic_0, 0, 0, HW.pBaseZB); // LDR RT
+		// Render pause/main menu at 100% native display resolution with matching display DSV
+		// (binding scaled 67% rt_Generic_0 with 100% HW.secret_pBaseZB fails D3D11 OM validation).
+		TargetMain->SwitchToDisplayResolution();
+		Target->u_setrt(TargetMain->rt_scene_aa, 0, 0, HW.secret_pBaseZB);
+		g_pGamePersistent->OnRenderPPUI_main(); // PP-UI
+	}
+	else
+	{
+		Target->u_setrt(Target->rt_Generic_0, 0, 0, Target->baseZB); // LDR RT
 		g_pGamePersistent->OnRenderPPUI_main(); // PP-UI
 	}
 
 	// Distort
 	{
 		FLOAT ColorRGBA[4] = {127.0f / 255.0f, 127.0f / 255.0f, 0.0f, 127.0f / 255.0f};
-		Target->u_setrt(Target->rt_Generic_1, 0, 0, HW.pBaseZB); // Now RT is a distortion mask
+		ID3DDepthStencilView* distortZb = scaledMenu ? TargetMain->m_scaledDepthDsv : Target->baseZB;
+		Target->u_setrt(Target->rt_Generic_1, 0, 0, distortZb); // Now RT is a distortion mask
 		HW.pContext->ClearRenderTargetView(Target->rt_Generic_1->pRT, ColorRGBA);
 		g_pGamePersistent->OnRenderPPUI_PP(); // PP-UI
 	}
 
 	// Actual Display
-	Target->u_setrt(Device.dwWidth, Device.dwHeight, HW.pBaseRT,NULL,NULL, HW.pBaseZB);
+	const u32 dispW = (TargetMain && TargetMain->DisplayWidth > 0) ? TargetMain->DisplayWidth : Device.dwWidth;
+	const u32 dispH = (TargetMain && TargetMain->DisplayHeight > 0) ? TargetMain->DisplayHeight : Device.dwHeight;
+	if (scaledMenu)
+	{
+		TargetMain->SwitchToDisplayResolution();
+		RCache.override_Texture(s_rtNameGeneric0, TargetMain->rt_scene_aa->pTexture);
+	}
+	Target->u_setrt(dispW, dispH, HW.secret_pBaseRT, NULL, NULL, HW.secret_pBaseZB);
 	RCache.set_Shader(Target->s_menu);
 	RCache.set_Geometry(Target->g_menu);
 
 	Fvector2 p0, p1;
 	u32 Offset;
 	auto C = color_rgba(255, 255, 255, 255);
-	float _w = float(Device.dwWidth);
-	float _h = float(Device.dwHeight);
+	float _w = float(dispW);
+	float _h = float(dispH);
 	float d_Z = EPS_S;
 	float d_W = 1.f;
 	p0.set(.5f / _w, .5f / _h);
@@ -137,6 +160,9 @@ void CRender::render_menu()
 	pv++;
 	RCache.Vertex.Unlock(4, Target->g_menu->vb_stride);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+
+	if (scaledMenu)
+		RCache.override_Texture(s_rtNameGeneric0, TargetMain->rt_Generic_0->pTexture);
 }
 
 extern u32 g_r;
@@ -188,9 +214,70 @@ void CRender::ResetSVPHistory()
 	}
 }
 
+void CRender::EnsureMainRenderScale()
+{
+	if (!TargetMain)
+		return;
+
+	const u32 dispW = (HW.m_ChainDesc.Width > 0) ? HW.m_ChainDesc.Width : Device.dwWidth;
+	const u32 dispH = (HW.m_ChainDesc.Height > 0) ? HW.m_ChainDesc.Height : Device.dwHeight;
+	if (dispW == 0 || dispH == 0)
+		return;
+
+	u32 renderW = dispW;
+	u32 renderH = dispH;
+	if (o.dx10_msaa == 0)
+	{
+		CNativeUpscalerManager::Instance().ComputeOptimalRenderExtent(
+			ps_r4_upscaler, ps_r4_upscaler_quality, dispW, dispH, renderW, renderH);
+	}
+
+	// Automatic negative texture mip-LOD bias while rendering below display resolution
+	// keeps world/weapon textures crisp at native detail when DLSS / FSR upscales.
+	float targetBias = ps_r__tf_Mipbias;
+	if (ps_r4_upscaler_automipmap && renderW < dispW)
+	{
+		const float ratio = float(renderW) / float(dispW);
+		const float scaleBias = log2f(ratio);
+		targetBias = clampr(_min(ps_r__tf_Mipbias + scaleBias, scaleBias - 0.5f), -3.0f, 0.0f);
+	}
+	if (_abs(targetBias - m_lastAppliedMipBias) > 1e-3f)
+	{
+		if (Device.IsDecoupledRenderBusy())
+			Device.FlushRenderThread();
+		SSManager.SetMipLODBias(targetBias);
+		m_lastAppliedMipBias = targetBias;
+	}
+
+	if (TargetMain->Width == renderW && TargetMain->Height == renderH &&
+		TargetMain->DisplayWidth == dispW && TargetMain->DisplayHeight == dispH)
+		return;
+
+	if (Device.IsDecoupledRenderBusy())
+		Device.FlushRenderThread();
+
+	CStreamlineManager::Instance().FreeViewportResources(0);
+	CFsr3Manager::Instance().ReleaseContext();
+
+	Msg("* [UPSCALER] Rebuilding main render target for dynamic scale: %ux%u -> display %ux%u (mode=%d quality=%d)",
+		renderW, renderH, dispW, dispH, ps_r4_upscaler, ps_r4_upscaler_quality);
+
+	// Release cached texture override refs before destroying the old TargetMain so all RTs recreate cleanly
+	RCache.clear_TextureOverrides();
+	RCache.Invalidate();
+
+	xr_delete(TargetMain);
+	TargetMain = xr_new<CRenderTarget>(nullptr, renderW, renderH);
+	Target = TargetMain;
+	TargetMain->SetActive(true);
+	TargetMain->SwitchToDisplayResolution();
+}
+
 void CRender::ExtractFrame()
 {
 	PROF_EVENT("CRender::ExtractFrame", PROF_CAT(Visibility));
+
+	EnsureMainRenderScale();
 
 	m_rt_extracted = false;
 	m_rt_skip_scene = false;
@@ -422,7 +509,10 @@ void CRender::RenderSubmit()
 
 	if (m_rt_skip_scene)
 	{
-		Target->u_setrt(Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, HW.pBaseRT, NULL, NULL, HW.pBaseZB);
+		if (TargetMain)
+			TargetMain->SwitchToDisplayResolution();
+		else
+			Target->u_setrt(Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, HW.secret_pBaseRT, NULL, NULL, HW.secret_pBaseZB);
 		g_rt_bone_arena.end_frame();
 		return;
 	}
@@ -433,8 +523,8 @@ void CRender::RenderSubmit()
 	const bool svp = m_rt_svp;
 	const BOOL bSUN = m_rt_bSUN;
 
-	if (Device.true_pip_on)
-		TargetMain->SetActive();
+	if (Device.true_pip_on || (TargetMain && TargetMain->IsScaled()))
+		TargetMain->SetActive(TargetMain->IsScaled());
 	render_rain_occlusion();
 	svp_stats::section_begin(svp_stats::SEC_MAIN_GBUFFER);
 	renderGBuffer(!svp, true);
@@ -503,6 +593,8 @@ void CRender::Render()
 	PIX_EVENT_C(CRender_Render, dx10_marker_frame);
 	dx10_annotate_frame();
 
+	EnsureMainRenderScale();
+
 	rmNormal();
 
 	bool _menu_pp = g_pGamePersistent ? g_pGamePersistent->OnRenderPPUI_query() : false;
@@ -518,7 +610,10 @@ void CRender::Render()
 	if (!(g_pGameLevel && g_hud)
 		|| bMenu)
 	{
-		Target->u_setrt(Device.dwWidth, Device.dwHeight, HW.pBaseRT,NULL,NULL, HW.pBaseZB);
+		if (TargetMain)
+			TargetMain->SwitchToDisplayResolution();
+		else
+			Target->u_setrt(Device.dwWidth, Device.dwHeight, HW.secret_pBaseRT, NULL, NULL, HW.secret_pBaseZB);
 		return;
 	}
 
@@ -684,8 +779,8 @@ void CRender::Render()
 				ps_dev_param_7.x, ps_dev_param_7.y, ps_dev_param_7.z, ps_dev_param_7.w);
 		}
 	}
-	if (Device.true_pip_on)
-		TargetMain->SetActive();
+	if (Device.true_pip_on || (TargetMain && TargetMain->IsScaled()))
+		TargetMain->SetActive(TargetMain->IsScaled());
 	svp_stats::section_begin(svp_stats::SEC_MAIN_GBUFFER);
 	const u32 gbuffer_frame = Device.dwFrame; // grass fills its instance buffer once per frame for both gbuffers
 	renderGBuffer(!svp); // keep the priority-0 graph when an SVP pass follows

@@ -358,22 +358,49 @@ void CRenderTarget::SetActive(bool force)
 	const bool isMain = this == RImplementation.TargetMain;
 	if (isMain)
 	{
-		// main restores from the persistent swapchain RTV/DSV, not HW.pBaseRT, which SetActive
-		// clobbers per target so re-reading it would capture the SVP RT and freeze the screen
+		// main restores from the persistent swapchain RTV/DSV (or scaled render DSV when dynamic resolution is active),
+		// not HW.pBaseRT, which SetActive clobbers per target
 		baseRT = HW.secret_pBaseRT;
-		baseZB = HW.secret_pBaseZB;
+		baseZB = m_scaledDepthDsv ? m_scaledDepthDsv : HW.secret_pBaseZB;
 	}
 	HW.pBaseRT = baseRT;
 	HW.pBaseZB = baseZB;
 
-	auto syncGenericOverrides = [this]()
+	auto syncGenericOverrides = [this, isMain]()
 	{
 		static const shared_str rtNameGeneric0(r2_RT_generic0);
 		static const shared_str rtNameGeneric(r2_RT_generic);
+		static const shared_str rtNameSceneAA(r2_RT_scene_aa);
+		static const shared_str rtNameSceneFinal(r2_RT_scene_final);
+		static const shared_str rtNameUpscaledPos(r2_RT_upscaled_pos);
+		static const shared_str rtNameUpscaledHeat(r2_RT_upscaled_heat);
 		if (rt_Generic_0 && rt_Generic_0->pTexture)
 			RCache.override_Texture(rtNameGeneric0, rt_Generic_0->pTexture);
 		if (rt_Generic && rt_Generic->pTexture)
 			RCache.override_Texture(rtNameGeneric, rt_Generic->pTexture);
+		if (isMain && !IsScaled())
+		{
+			if (rt_Generic_0 && rt_Generic_0->pTexture)
+				RCache.override_Texture(rtNameSceneAA, rt_Generic_0->pTexture);
+			if (rt_Position && rt_Position->pTexture)
+				RCache.override_Texture(rtNameUpscaledPos, rt_Position->pTexture);
+			if (rt_Heat && rt_Heat->pTexture)
+				RCache.override_Texture(rtNameUpscaledHeat, rt_Heat->pTexture);
+			ref_rt& finalSrc = RImplementation.o.dx10_msaa ? rt_Generic : rt_Color;
+			if (finalSrc && finalSrc->pTexture)
+				RCache.override_Texture(rtNameSceneFinal, finalSrc->pTexture);
+		}
+		else if (isMain)
+		{
+			if (rt_scene_aa && rt_scene_aa->pTexture)
+				RCache.override_Texture(rtNameSceneAA, rt_scene_aa->pTexture);
+			if (rt_upscaled_pos && rt_upscaled_pos->pTexture)
+				RCache.override_Texture(rtNameUpscaledPos, rt_upscaled_pos->pTexture);
+			if (rt_upscaled_heat && rt_upscaled_heat->pTexture)
+				RCache.override_Texture(rtNameUpscaledHeat, rt_upscaled_heat->pTexture);
+			if (rt_scene_final && rt_scene_final->pTexture)
+				RCache.override_Texture(rtNameSceneFinal, rt_scene_final->pTexture);
+		}
 	};
 
 	if (!force && RImplementation.Target == this)
@@ -423,6 +450,48 @@ void CRenderTarget::SetActive(bool force)
 	syncGenericOverrides();
 
 	set_viewport_size(HW.pContext, (float)Width, (float)Height);
+	RCache.set_RT(baseRT, 0);
+	RCache.set_RT(nullptr, 1);
+	RCache.set_RT(nullptr, 2);
+	RCache.set_RT(nullptr, 3);
+	RCache.set_ZB(baseZB);
+}
+
+ID3D11Texture2D* CRenderTarget::GetHardwareDepthTex() const
+{
+	if (m_scaledDepthTex)
+		return m_scaledDepthTex;
+	if (this == RImplementation.TargetMain)
+		return HW.secret_pBaseDepthTex;
+	return rt_baseZB && rt_baseZB->pSurface ? static_cast<ID3D11Texture2D*>(rt_baseZB->pSurface) : nullptr;
+}
+
+void CRenderTarget::SwitchToDisplayResolution()
+{
+	const u32 dw = DisplayWidth > 0 ? DisplayWidth : Device.dwWidth;
+	const u32 dh = DisplayHeight > 0 ? DisplayHeight : Device.dwHeight;
+
+	baseRT = HW.secret_pBaseRT;
+	baseZB = HW.secret_pBaseZB;
+	HW.pBaseRT = baseRT;
+	HW.pBaseZB = baseZB;
+
+	auto& RV = Device.m_rt_view;
+	RV.dwWidth = dw;
+	RV.dwHeight = dh;
+	RV.fASPECT = float(dh) / float(_max(dw, 1u));
+	RV.fWidth_2 = float(dw >> 1);
+	RV.fHeight_2 = float(dh >> 1);
+	if (!CRenderThread::IsOnRenderThread())
+	{
+		Device.dwWidth = dw;
+		Device.dwHeight = dh;
+		Device.fASPECT = RV.fASPECT;
+		Device.fWidth_2 = RV.fWidth_2;
+		Device.fHeight_2 = RV.fHeight_2;
+	}
+
+	set_viewport_size(HW.pContext, float(dw), float(dh));
 	RCache.set_RT(baseRT, 0);
 	RCache.set_RT(nullptr, 1);
 	RCache.set_RT(nullptr, 2);
@@ -607,11 +676,48 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 	{
 		u32 w = Width, h = Height;
 
-		// PiP base RT/ZB, main restores from the swapchain, SVP renders into its own
+		// PiP base RT/ZB, main restores from the swapchain (or scaled render DSV when dynamic resolution is active), SVP renders into its own
 		if (isMain)
 		{
+			DisplayWidth = (HW.m_ChainDesc.Width > 0) ? HW.m_ChainDesc.Width : Device.dwWidth;
+			DisplayHeight = (HW.m_ChainDesc.Height > 0) ? HW.m_ChainDesc.Height : Device.dwHeight;
 			baseRT = HW.secret_pBaseRT;
 			baseZB = HW.secret_pBaseZB;
+
+			if (IsScaled() && HW.pDevice)
+			{
+				D3D11_TEXTURE2D_DESC td{};
+				td.Width = w;
+				td.Height = h;
+				td.MipLevels = 1;
+				td.ArraySize = 1;
+				td.Format = DXGI_FORMAT_R24G8_TYPELESS;
+				td.SampleDesc.Count = 1;
+				td.SampleDesc.Quality = 0;
+				td.Usage = D3D11_USAGE_DEFAULT;
+				td.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+
+				if (SUCCEEDED(HW.pDevice->CreateTexture2D(&td, nullptr, &m_scaledDepthTex)))
+				{
+					D3D11_DEPTH_STENCIL_VIEW_DESC dsvd{};
+					dsvd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+					dsvd.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+					if (SUCCEEDED(HW.pDevice->CreateDepthStencilView(m_scaledDepthTex, &dsvd, &m_scaledDepthDsv)))
+					{
+						D3D11_SHADER_RESOURCE_VIEW_DESC srvd{};
+						srvd.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+						srvd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+						srvd.Texture2D.MipLevels = 1;
+						HW.pDevice->CreateShaderResourceView(m_scaledDepthTex, &srvd, &m_scaledDepthSrv);
+						baseZB = m_scaledDepthDsv;
+						Msg("* [UPSCALER] Allocated scaled main depth buffer (%ux%u -> display %ux%u).", w, h, DisplayWidth, DisplayHeight);
+					}
+					else
+					{
+						_RELEASE(m_scaledDepthTex);
+					}
+				}
+			}
 		}
 		else
 		{
@@ -802,6 +908,22 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 		rt_ssfx_water_waves = createUnique(r2_RT_ssfx_water_waves, 512, 512, D3DFMT_A8R8G8B8); // Water Waves
 
 		rt_ssfx_prevPos = createUnique(r2_RT_ssfx_prevPos, w, h, D3DFMT_A16B16G16R16F, SampleCount);
+
+		if (isMain)
+		{
+			const u32 dw = DisplayWidth > 0 ? DisplayWidth : w;
+			const u32 dh = DisplayHeight > 0 ? DisplayHeight : h;
+			const D3DFORMAT finalFmt = RImplementation.o.dx11_hdr10 ? D3DFMT_A16B16G16R16F : D3DFMT_A8R8G8B8;
+
+			rt_scene_aa = createUnique(r2_RT_scene_aa, dw, dh, D3DFMT_A16B16G16R16F);
+			rt_scene_final = createUnique(r2_RT_scene_final, dw, dh, finalFmt);
+			rt_upscaled_pos = createUnique(r2_RT_upscaled_pos, dw, dh, D3DFMT_A16B16G16R16F);
+			rt_upscaled_heat = createUnique(r2_RT_upscaled_heat, dw, dh, D3DFMT_A8R8G8B8);
+			rt_3dssmask = createUnique(r2_RT_3dssmask, w, h, D3DFMT_A8R8G8B8);
+			rt_ssfx_rain_ripples = createUnique(r2_RT_ssfx_rain_ripples, 512, 512, D3DFMT_A8R8G8B8);
+			rt_ssfx_rain_ripples_prev = createUnique(r2_RT_ssfx_rain_ripples_prev, 512, 512, D3DFMT_A8R8G8B8);
+			rt_ssfx_water_waves_tmp = createUnique(r2_RT_ssfx_water_waves_tmp, 512, 512, D3DFMT_A8R8G8B8);
+		}
 
 		//rt_ssfx_hud = createUnique(r2_RT_ssfx_hud, w, h, D3DFMT_A16B16G16R16F); // Deprecated
 
@@ -1087,8 +1209,8 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 
 	//SMAA
 	{
-		u32 w = Device.dwWidth;
-		u32 h = Device.dwHeight;
+		u32 w = Width;
+		u32 h = Height;
 
 		rt_smaa_edgetex = createUnique(r2_RT_smaa_edgetex, w, h, D3DFMT_A8R8G8B8);
 		rt_smaa_blendtex = createUnique(r2_RT_smaa_blendtex, w, h, D3DFMT_A8R8G8B8);
@@ -1125,13 +1247,13 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 		u32 h = 0;
 		if (RImplementation.o.ssao_half_data)
 		{
-			w = Device.dwWidth / 2;
-			h = Device.dwHeight / 2;
+			w = Width / 2;
+			h = Height / 2;
 		}
 		else
 		{
-			w = Device.dwWidth;
-			h = Device.dwHeight;
+			w = Width;
+			h = Height;
 		}
 
 		D3DFORMAT fmt = HW.Caps.id_vendor == 0x10DE ? D3DFMT_R32F : D3DFMT_R16F;
@@ -1160,7 +1282,7 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 	// HDAO
 	if (RImplementation.o.ssao_hdao && RImplementation.o.ssao_ultra)
 	{
-		u32 w = Device.dwWidth, h = Device.dwHeight;
+		u32 w = Width, h = Height;
 		rt_ssao_temp = createUnique(r2_RT_ssao_temp, w, h, D3DFMT_R16F, 1, true);
 		s_hdao_cs.create(b_hdao_cs, "r2\\ssao");
 		if (RImplementation.o.dx10_msaa)
@@ -1528,8 +1650,11 @@ void CRenderTarget::post_commit(ref_rt& dest_rt)
 
 	static const shared_str rtNameGeneric0(r2_RT_generic0);
 	static const shared_str rtNameGeneric(r2_RT_generic);
+	static const shared_str rtNameSceneAA(r2_RT_scene_aa);
 	RCache.override_Texture(rtNameGeneric0, rt_Generic_0->pTexture);
 	RCache.override_Texture(rtNameGeneric, rt_Generic->pTexture);
+	if (this == RImplementation.TargetMain && !IsScaled())
+		RCache.override_Texture(rtNameSceneAA, rt_Generic_0->pTexture);
 }
 
 void CRenderTarget::phase_ui_3d_icons_postprocess()
@@ -1556,6 +1681,9 @@ void CRenderTarget::phase_ui_3d_icons_postprocess()
 
 CRenderTarget::~CRenderTarget()
 {
+	_RELEASE(m_scaledDepthSrv);
+	_RELEASE(m_scaledDepthDsv);
+	_RELEASE(m_scaledDepthTex);
 	_RELEASE(t_ss_async);
 
 	// Textures

@@ -1177,6 +1177,13 @@ namespace luabind
 			detail::construct_rep::overload_t o;
 
 			o.set_constructor(&detail::construct_class<T, Policies...>::template apply<Ts...>);
+			if constexpr (std::is_trivially_destructible_v<T> && !std::is_polymorphic_v<T> && alignof(T) <= alignof(void*))
+			{
+				o.set_inplace_constructor(
+					&detail::construct_class<T, Policies...>::template apply_inplace<Ts...>,
+					sizeof(T),
+					alignof(T));
+			}
 			o.set_match_fun(&detail::constructor_match<2, Ts...>::template apply<Policies...>);
 
 #ifndef LUABIND_NO_ERROR_CHECKING

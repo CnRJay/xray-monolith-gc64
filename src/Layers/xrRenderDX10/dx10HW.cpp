@@ -19,6 +19,10 @@
 
 #include "StateManager\dx10SamplerStateCache.h"
 #include "StateManager\dx10StateCache.h"
+#if defined(USE_DX11)
+#include "../xrRenderPC_R4/r4_streamline.h"
+#include "../xrRenderPC_R4/r4_fsr3.h"
+#endif
 
 #ifndef _EDITOR
 void fill_vid_mode_list(CHW* _hw);
@@ -547,10 +551,8 @@ void CHW::CreateDevice(HWND hwnd, bool move_window)
 	//u32 GPU		= selectGPU();
 #ifdef USE_DX11
     D3D_FEATURE_LEVEL pFeatureLevels[] = {
-        // D3D_FEATURE_LEVEL_11_1,
+        D3D_FEATURE_LEVEL_11_1,
         D3D_FEATURE_LEVEL_11_0,
-        // D3D_FEATURE_LEVEL_10_1,
-        // D3D_FEATURE_LEVEL_10_0,
     };
 
     UINT create_device_flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
@@ -569,7 +571,7 @@ void CHW::CreateDevice(HWND hwnd, bool move_window)
         nullptr,
         create_device_flags,
         pFeatureLevels,
-        1,
+        ARRAYSIZE(pFeatureLevels),
         D3D11_SDK_VERSION,
         &device,
         &FeatureLevel,
@@ -620,6 +622,10 @@ void CHW::CreateDevice(HWND hwnd, bool move_window)
     R_CHK(pContext->QueryInterface(__uuidof(ID3DUserDefinedAnnotation), (void**)&pAnnotation));
 
     renderdoc_set_active_window(pDevice, m_hWnd);
+
+    // Initialize NVIDIA Streamline DX11 (DLSS 4.5 / Reflex / PCL) via manual hooking if sl.interposer.dll is present
+    CStreamlineManager::Instance().Init(pDevice, m_pAdapter, reinterpret_cast<void**>(&m_pSwapChain));
+    CFsr3Manager::Instance().Init(pDevice);
 
 #else
 	R = D3DX10CreateDeviceAndSwapChain(m_pAdapter,
@@ -730,6 +736,13 @@ void CHW::DestroyDevice()
 
     _SHOW_REF("refCount:SECRET_P_BASE_ZB", SECRET_P_BASE_ZB);
     _RELEASE(SECRET_P_BASE_ZB);
+#if defined(USE_DX11)
+    _RELEASE(secret_pBaseDepthSRV);
+    _RELEASE(secret_pBaseDepthTex);
+    CFsr3Manager::Instance().Shutdown();
+    CStreamlineManager::Instance().FreeViewportResources(0);
+    CStreamlineManager::Instance().FreeViewportResources(1);
+#endif
 
     _SHOW_REF("refCount:SECRET_P_BASE_RT", SECRET_P_BASE_RT);
     _RELEASE(SECRET_P_BASE_RT);
@@ -764,6 +777,9 @@ void CHW::DestroyDevice()
     }
     _SHOW_REF("refCount:m_pSwapChain", m_pSwapChain);
     _RELEASE(m_pSwapChain);
+#if defined(USE_DX11)
+    CStreamlineManager::Instance().Shutdown();
+#endif
 
 #ifdef USE_DX11
     _RELEASE(pContext);
@@ -864,6 +880,13 @@ void CHW::Reset(HWND hwnd)
 
     _RELEASE(SECRET_P_BASE_ZB);
     _RELEASE(SECRET_P_BASE_RT);
+#if defined(USE_DX11)
+    _RELEASE(secret_pBaseDepthSRV);
+    _RELEASE(secret_pBaseDepthTex);
+    CFsr3Manager::Instance().ReleaseContext();
+    CStreamlineManager::Instance().FreeViewportResources(0);
+    CStreamlineManager::Instance().FreeViewportResources(1);
+#endif
 
 #if defined(USE_DX11)
     UINT flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
@@ -1497,12 +1520,43 @@ void CHW::UpdateViews()
 
     D3D_TEXTURE2D_DESC descDepth;
 #if defined(USE_DX11)
+    _RELEASE(secret_pBaseDepthSRV);
+    _RELEASE(secret_pBaseDepthTex);
 	descDepth.Width  = sd.Width;
 	descDepth.Height = sd.Height;
+	descDepth.MipLevels          = 1;
+	descDepth.ArraySize          = 1;
+	descDepth.Format             = DXGI_FORMAT_R24G8_TYPELESS;
+	descDepth.SampleDesc.Count   = 1;
+    descDepth.SampleDesc.Quality = 0;
+	descDepth.Usage              = D3D_USAGE_DEFAULT;
+	descDepth.BindFlags          = D3D_BIND_DEPTH_STENCIL | D3D_BIND_SHADER_RESOURCE;
+	descDepth.CPUAccessFlags     = 0;
+    descDepth.MiscFlags          = 0;
+
+	R = pDevice->CreateTexture2D(&descDepth, NULL, &pDepthStencil);
+    R_CHK(R);
+
+    D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
+    dsvDesc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    dsvDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+    dsvDesc.Texture2D.MipSlice = 0;
+    R = pDevice->CreateDepthStencilView(pDepthStencil, &dsvDesc, &SECRET_P_BASE_ZB);
+    pBaseZB = SECRET_P_BASE_ZB;
+    R_CHK(R);
+
+    D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+    srvDesc.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+    srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    srvDesc.Texture2D.MostDetailedMip = 0;
+    srvDesc.Texture2D.MipLevels = 1;
+    R = pDevice->CreateShaderResourceView(pDepthStencil, &srvDesc, &secret_pBaseDepthSRV);
+    R_CHK(R);
+
+    secret_pBaseDepthTex = pDepthStencil; // takes ownership (released in Reset/UpdateViews/DestroyDevice)
 #elif defined(USE_DX10)
     descDepth.Width  = sd.BufferDesc.Width;
 	descDepth.Height = sd.BufferDesc.Height;
-#endif
 	descDepth.MipLevels          = 1;
 	descDepth.ArraySize          = 1;
 	descDepth.Format             = DXGI_FORMAT_D24_UNORM_S8_UINT;
@@ -1526,6 +1580,7 @@ void CHW::UpdateViews()
     R_CHK(R);
 
     pDepthStencil->Release();
+#endif
 
 #if defined(USE_DX11)
     // snapshot the true swapchain RTV/DSV, re-run on resize, SetActive (R4) restores the main

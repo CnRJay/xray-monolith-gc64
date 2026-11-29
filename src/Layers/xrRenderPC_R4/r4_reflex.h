@@ -3,9 +3,11 @@
 #if defined(USE_DX11)
 
 #include <d3d11.h>
+#include "r4_streamline.h"
 
-// Self-contained Native DX11 NVIDIA Reflex Low Latency integration via dynamic nvapi64.dll QueryInterface.
-// Gracefully disables itself on non-NVIDIA GPUs or missing drivers with zero DLL redistribution required.
+// Self-contained Native DX11 NVIDIA Reflex Low Latency integration.
+// Uses NVIDIA Streamline Reflex/PCL when sl.interposer.dll is active, otherwise falls back
+// to direct dynamic nvapi64.dll QueryInterface. Gracefully disables on non-NVIDIA GPUs.
 class CNvReflex
 {
 public:
@@ -25,6 +27,13 @@ public:
 		if (!device || vendorId != 0x10DEu)
 			return;
 
+		++m_frameId;
+		if (CStreamlineManager::Instance().IsInitialized())
+		{
+			CStreamlineManager::Instance().BeginFrame(u32(m_frameId), requestedMode);
+			return;
+		}
+
 		if (!EnsureLoaded())
 			return;
 
@@ -40,7 +49,6 @@ public:
 			m_fnSleep(device);
 		}
 
-		++m_frameId;
 		if (m_appliedMode > 0 && m_fnSetLatencyMarker)
 		{
 			SetMarker(device, MARKER_SIMULATION_START);
@@ -50,7 +58,16 @@ public:
 
 	void OnPrePresent(ID3D11Device* device)
 	{
-		if (!device || !m_available || m_appliedMode <= 0 || !m_fnSetLatencyMarker)
+		if (!device)
+			return;
+
+		if (CStreamlineManager::Instance().IsInitialized())
+		{
+			CStreamlineManager::Instance().OnPrePresent();
+			return;
+		}
+
+		if (!m_available || m_appliedMode <= 0 || !m_fnSetLatencyMarker)
 			return;
 
 		SetMarker(device, MARKER_RENDERSUBMIT_END);
@@ -59,7 +76,16 @@ public:
 
 	void OnPostPresent(ID3D11Device* device)
 	{
-		if (!device || !m_available || m_appliedMode <= 0 || !m_fnSetLatencyMarker)
+		if (!device)
+			return;
+
+		if (CStreamlineManager::Instance().IsInitialized())
+		{
+			CStreamlineManager::Instance().OnPostPresent();
+			return;
+		}
+
+		if (!m_available || m_appliedMode <= 0 || !m_fnSetLatencyMarker)
 			return;
 
 		SetMarker(device, MARKER_PRESENT_END);

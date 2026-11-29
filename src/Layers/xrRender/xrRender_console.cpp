@@ -370,6 +370,17 @@ int ps_r4_native_tonemap = 1;
 int ps_r4_native_shadow_stab = 1;
 int ps_r4_upscaler = 1;
 int ps_r4_upscaler_quality = 0;
+int ps_r4_dlss_preset = 0;
+int ps_r4_upscaler_automipmap = 1;
+Fvector4 ps_ssfx_cascades_resolution = { 1.0f, 1.0f, 1.0f, 0.0f };
+Fvector4 ps_ssfx_cascades_delay = { 0.0f, 0.0f, 0.0f, 0.0f };
+Fvector4 ps_ssfx_ice = { 0.1f, 0.5f, 0.4f, 2.5f };
+Fvector4 ps_ssfx_ice_color_close = { 0.6f, 0.9f, 1.0f, 0.5f };
+Fvector3 ps_ssfx_ice_color_far = { 1.0f, 1.0f, 1.0f };
+Fvector4 ps_ssfx_flowmap_setup = { 1.0f, 1.0f, 0.0f, 0.0f };
+Fvector4 ps_ssfx_dev_1 = { 0.0f, 0.0f, 0.0f, 0.0f };
+Fvector4 ps_ssfx_dev_2 = { 0.0f, 0.0f, 0.0f, 0.0f };
+Fvector4 ps_ssfx_dev_3 = { 0.0f, 0.0f, 0.0f, 0.0f };
 
 // HDR10 parameters
 float ps_r4_hdr10_whitepoint_nits = 400.0f; // r4-only, default = 400 nits
@@ -1776,7 +1787,220 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_native_shadow_stab", &ps_r4_native_shadow_stab, 0, 1);
 	CMD4(CCC_Integer, "r4_upscaler", &ps_r4_upscaler, 0, 3);
 	CMD4(CCC_Integer, "r4_upscaler_quality", &ps_r4_upscaler_quality, 0, 4);
+	CMD4(CCC_Integer, "r4_dlss_preset", &ps_r4_dlss_preset, 0, 13);
+	CMD4(CCC_Integer, "r4_upscaler_automipmap", &ps_r4_upscaler_automipmap, 0, 1);
 	CMD4(CCC_Integer, "r4_reflex", &ps_r4_reflex, 0, 2);
+	{
+		// Token/alias commands for shader-pack upscaler & Reflex configuration (persisted via canonical r4_* cvars)
+		// Track whether an external MCM script (e.g. ssfx_upscalers.script) has explicitly
+		// changed its own value vs. merely re-broadcasting its cached defaults on every
+		// on_option_change event (such as clicking Apply in Modded EXEs Options).
+		// Direct console commands (!fromScript) always apply immediately.
+		static bool s_ssfx_upscaler_mcm_owned = false;
+
+		class CCC_AliasTokenInt : public IConsole_Command
+		{
+			int* m_val;
+			const xr_token* m_tokens;
+			int m_min, m_max;
+			bool m_isMasterUpscaler;
+			bool m_hasScriptVal;
+			int m_lastScriptVal;
+
+			void ApplyValue(int newVal)
+			{
+				const bool fromScript = (Console && Console->ScriptCaller() && Console->ScriptCaller()[0] != 0);
+				if (fromScript)
+				{
+					if (!m_hasScriptVal)
+					{
+						m_hasScriptVal = true;
+						m_lastScriptVal = newVal;
+						if (m_isMasterUpscaler)
+						{
+							if (newVal != 0)
+							{
+								s_ssfx_upscaler_mcm_owned = true;
+								*m_val = newVal;
+							}
+							else
+							{
+								s_ssfx_upscaler_mcm_owned = false;
+							}
+						}
+						else if (s_ssfx_upscaler_mcm_owned)
+						{
+							*m_val = newVal;
+						}
+						return;
+					}
+					if (newVal == m_lastScriptVal)
+						return; // Ignore unchanged MCM re-broadcast on unrelated on_option_change
+					m_lastScriptVal = newVal;
+					if (m_isMasterUpscaler)
+						s_ssfx_upscaler_mcm_owned = (newVal != 0);
+				}
+				*m_val = newVal;
+			}
+		public:
+			CCC_AliasTokenInt(LPCSTR N, int* V, const xr_token* T, int mn, int mx, bool isMasterUpscaler = false)
+				: IConsole_Command(N), m_val(V), m_tokens(T), m_min(mn), m_max(mx),
+				  m_isMasterUpscaler(isMasterUpscaler), m_hasScriptVal(false), m_lastScriptVal(0)
+			{
+				bEmptyArgsHandled = FALSE;
+			}
+			virtual void Execute(LPCSTR args) override
+			{
+				if (!args || !*args) return;
+				for (const xr_token* tok = m_tokens; tok && tok->name; ++tok)
+				{
+					if (_stricmp(args, tok->name) == 0)
+					{
+						ApplyValue(tok->id);
+						return;
+					}
+				}
+				char* endp = nullptr;
+				long v = strtol(args, &endp, 10);
+				if (endp && endp != args)
+				{
+					ApplyValue(clampr(int(v), m_min, m_max));
+					return;
+				}
+				InvalidSyntax();
+			}
+			virtual void Status(TStatus& S) override
+			{
+				for (const xr_token* tok = m_tokens; tok && tok->name; ++tok)
+				{
+					if (tok->id == *m_val)
+					{
+						xr_strcpy(S, tok->name);
+						return;
+					}
+				}
+				xr_sprintf(S, "%d", *m_val);
+			}
+			virtual void Info(TInfo& I) override
+			{
+				I[0] = 0;
+				for (const xr_token* tok = m_tokens; tok && tok->name; ++tok)
+				{
+					if (I[0]) xr_strcat(I, "/");
+					xr_strcat(I, tok->name);
+				}
+			}
+			virtual void Save(IWriter*) override {}
+		};
+
+		class CCC_AliasSharpness : public IConsole_Command
+		{
+			float* m_val;
+			bool m_hasScriptVal;
+			float m_lastScriptVal;
+		public:
+			CCC_AliasSharpness(LPCSTR N, float* V)
+				: IConsole_Command(N), m_val(V), m_hasScriptVal(false), m_lastScriptVal(0.0f)
+			{
+				bEmptyArgsHandled = FALSE;
+			}
+			virtual void Execute(LPCSTR args) override
+			{
+				if (!args || !*args) return;
+				const float v = clampr(float(atof(args)), 0.0f, 1.0f);
+				const bool fromScript = (Console && Console->ScriptCaller() && Console->ScriptCaller()[0] != 0);
+				if (fromScript)
+				{
+					if (!m_hasScriptVal)
+					{
+						m_hasScriptVal = true;
+						m_lastScriptVal = v;
+						if (s_ssfx_upscaler_mcm_owned)
+							*m_val = v;
+						return;
+					}
+					if (fabsf(v - m_lastScriptVal) < 1e-4f)
+						return;
+					m_lastScriptVal = v;
+				}
+				*m_val = v;
+			}
+			virtual void Status(TStatus& S) override { xr_sprintf(S, "%3.3f", *m_val); }
+			virtual void Info(TInfo& I) override { xr_strcpy(I, "float value in range [0.000, 1.000]"); }
+			virtual void Save(IWriter*) override {}
+		};
+
+		class CCC_AliasIntNoSave : public CCC_Integer
+		{
+			bool m_hasScriptVal;
+			int m_lastScriptVal;
+		public:
+			CCC_AliasIntNoSave(LPCSTR N, int* V, int mn, int mx)
+				: CCC_Integer(N, V, mn, mx), m_hasScriptVal(false), m_lastScriptVal(0) {}
+			virtual void Execute(LPCSTR args) override
+			{
+				if (!args || !*args) return;
+				const int v = clampr(atoi(args), min, max);
+				const bool fromScript = (Console && Console->ScriptCaller() && Console->ScriptCaller()[0] != 0);
+				if (fromScript)
+				{
+					if (!m_hasScriptVal)
+					{
+						m_hasScriptVal = true;
+						m_lastScriptVal = v;
+						if (s_ssfx_upscaler_mcm_owned)
+							*value = v;
+						return;
+					}
+					if (v == m_lastScriptVal)
+						return;
+					m_lastScriptVal = v;
+				}
+				*value = v;
+			}
+			virtual void Save(IWriter*) override {}
+		};
+
+		static xr_token s_ssfx_upscaler_tok[] = {
+			{ "off",  0 },
+			{ "taa",  1 },
+			{ "dlss", 2 },
+			{ "fsr",  3 },
+			{ nullptr, 0 }
+		};
+		static xr_token s_ssfx_upscaler_res_tok[] = {
+			{ "dlaa/nativeaa",     0 },
+			{ "native",            0 },
+			{ "quality",           1 },
+			{ "balanced",          2 },
+			{ "performance",       3 },
+			{ "ultra performance", 4 },
+			{ nullptr, 0 }
+		};
+		static xr_token s_ssfx_dlss_preset_tok[] = {
+			{ "default",  0 },
+			{ "preset_f", 6 },
+			{ "preset_j", 10 },
+			{ "preset_k", 11 },
+			{ "preset_l", 12 },
+			{ "preset_m", 13 },
+			{ nullptr, 0 }
+		};
+		static xr_token s_ssfx_reflex_tok[] = {
+			{ "off",      0 },
+			{ "on",       1 },
+			{ "on+boost", 2 },
+			{ "boost",    2 },
+			{ nullptr, 0 }
+		};
+
+		Console->AddCommand(xr_new<CCC_AliasTokenInt>("ssfx_upscaler", &ps_r4_upscaler, s_ssfx_upscaler_tok, 0, 3, true));
+		Console->AddCommand(xr_new<CCC_AliasTokenInt>("ssfx_upscaler_resolution", &ps_r4_upscaler_quality, s_ssfx_upscaler_res_tok, 0, 4));
+		Console->AddCommand(xr_new<CCC_AliasSharpness>("ssfx_upscaler_sharp", &ps_r4_native_rcas_sharpness));
+		Console->AddCommand(xr_new<CCC_AliasIntNoSave>("ssfx_upscaler_automipmap", &ps_r4_upscaler_automipmap, 0, 1));
+		Console->AddCommand(xr_new<CCC_AliasTokenInt>("ssfx_dlss_preset", &ps_r4_dlss_preset, s_ssfx_dlss_preset_tok, 0, 13));
+		Console->AddCommand(xr_new<CCC_AliasTokenInt>("ssfx_reflex", &ps_r4_reflex, s_ssfx_reflex_tok, 0, 2));
+	}
 	{
 		class CCC_NativePreset : public CCC_Integer
 		{
@@ -1839,7 +2063,10 @@ void xrRender_initconsole()
 					ps_r4_native_cloud_shadows = 1;
 					Msg("* [NATIVE_GFX] Applied preset: Ultra");
 				}
+				// Reset to Custom after applying one-shot preset so individual tweaks persist across restarts.
+				*value = 0;
 			}
+			virtual void Save(IWriter*) override {}
 		};
 
 		class CCC_OptimizeLegacy : public IConsole_Command
@@ -1962,7 +2189,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Vector4, "ssfx_ao", &ps_ssfx_ao, Fvector4().set(0, 0, 0, 0), Fvector4().set(8, 10, 1, 10));
 	CMD4(CCC_Vector4, "ssfx_ao_setup1", &ps_ssfx_ao_setup1, Fvector4().set(0, 0, 0, 0), Fvector4().set(300, 1, 1, 1));
 
-	CMD4(CCC_Vector4, "ssfx_water", &ps_ssfx_water, Fvector4().set(1, 0, 0, 0), Fvector4().set(8, 1, 1, 0));
+	CMD4(CCC_Vector4, "ssfx_water", &ps_ssfx_water, Fvector4().set(0, 0, 0, 0), Fvector4().set(8, 1, 1, 10));
 	CMD4(CCC_Vector3, "ssfx_water_quality", &ps_ssfx_water_quality, Fvector3().set(0, 0, 0), Fvector3().set(4, 3, 0));
 	CMD4(CCC_Vector4, "ssfx_water_setup1", &ps_ssfx_water_setup1, Fvector4().set(0, 0, 0, 0), Fvector4().set(2, 10, 1, 0.1));
 	CMD4(CCC_Vector4, "ssfx_water_setup2", &ps_ssfx_water_setup2, Fvector4().set(0, 0, 0, 0), Fvector4().set(1, 10, 1, 1));
@@ -1975,7 +2202,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Vector4, "ssfx_terrain_offset", &ps_ssfx_terrain_offset, Fvector4().set(-1, -1, -1, -1), Fvector4().set(1, 1, 1, 1));
 
 	CMD4(CCC_Vector3, "ssfx_shadows", &ps_ssfx_shadows, Fvector3().set(128, 1536, 0), Fvector3().set(1536, 4096, 0));
-	CMD4(CCC_Vector4, "ssfx_volumetric", &ps_ssfx_volumetric, Fvector4().set(0, 0, 1.0, 1.0), Fvector4().set(1.0, 5.0, 5.0, 16.0));
+	CMD4(CCC_Vector4, "ssfx_volumetric", &ps_ssfx_volumetric, Fvector4().set(0, 0, 0.0, 0.0), Fvector4().set(1.0, 5.0, 5.0, 16.0));
 
 	CMD4(CCC_Vector3, "ssfx_shadow_bias", &ps_ssfx_shadow_bias, Fvector3().set(0, 0, 0), Fvector3().set(1.0, 1.0, 1.0));
 
@@ -2016,6 +2243,16 @@ void xrRender_initconsole()
 
 	CMD4(CCC_Vector4, "ssfx_wpn_dof_1", &ps_ssfx_wpn_dof_1, tw2_min, tw2_max);
 	CMD4(CCC_Float, "ssfx_wpn_dof_2", &ps_ssfx_wpn_dof_2, 0, 1);
+
+	CMD4(CCC_Vector4, "ssfx_cascades_resolution", &ps_ssfx_cascades_resolution, Fvector4().set(0.0f, 0.0f, 0.0f, 0.0f), Fvector4().set(8192.0f, 8192.0f, 8192.0f, 8192.0f));
+	CMD4(CCC_Vector4, "ssfx_cascades_delay", &ps_ssfx_cascades_delay, Fvector4().set(0.0f, 0.0f, 0.0f, 0.0f), Fvector4().set(60.0f, 60.0f, 60.0f, 60.0f));
+	CMD4(CCC_Vector4, "ssfx_ice", &ps_ssfx_ice, Fvector4().set(0.0f, 0.0f, 0.0f, 0.0f), Fvector4().set(1.0f, 1.0f, 2.0f, 20.0f));
+	CMD4(CCC_Vector4, "ssfx_ice_color_close", &ps_ssfx_ice_color_close, Fvector4().set(0.0f, 0.0f, 0.0f, 0.0f), Fvector4().set(1.0f, 1.0f, 1.0f, 2.0f));
+	CMD4(CCC_Vector3, "ssfx_ice_color_far", &ps_ssfx_ice_color_far, Fvector3().set(0.0f, 0.0f, 0.0f), Fvector3().set(1.0f, 1.0f, 1.0f));
+	CMD4(CCC_Vector4, "ssfx_flowmap_setup", &ps_ssfx_flowmap_setup, Fvector4().set(-100.0f, -100.0f, -100.0f, -100.0f), Fvector4().set(100.0f, 100.0f, 100.0f, 100.0f));
+	CMD4(CCC_Vector4, "ssfx_dev_1", &ps_ssfx_dev_1, tw2_min, tw2_max);
+	CMD4(CCC_Vector4, "ssfx_dev_2", &ps_ssfx_dev_2, tw2_min, tw2_max);
+	CMD4(CCC_Vector4, "ssfx_dev_3", &ps_ssfx_dev_3, tw2_min, tw2_max);
 
 	//--DSR-- SilencerOverheat_start
 	CMD4(CCC_Float, "sil_glow_max_temp", &sil_glow_max_temp, 0.f, 1.f);

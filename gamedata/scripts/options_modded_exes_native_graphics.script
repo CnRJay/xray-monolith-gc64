@@ -16,9 +16,10 @@ end
 local _full = filter_false(page {
 	{ id = "native_graphics" },
 
-	-- Quick Setup, Preset & Latency
+	-- Quick Setup & Quality Preset (Upscaling, DLSS, FSR & Reflex live under Visual -> Upscaling & Latency)
 	list {
 		id = "r4_native_preset",
+		def = "0",
 		content = {
 			{ "0", "native_preset_custom" },
 			{ "1", "native_preset_performance" },
@@ -27,33 +28,6 @@ local _full = filter_false(page {
 		},
 	},
 	list_bool { id = "r4_native_graphics", def = "1" },
-	get_item_if_exists(list {
-		id = "r4_reflex",
-		content = {
-			{ "0", "native_off" },
-			{ "1", "native_on" },
-			{ "2", "native_reflex_boost" },
-		},
-	}),
-	get_item_if_exists(list {
-		id = "r4_upscaler",
-		content = {
-			{ "0", "native_upscaler_off" },
-			{ "1", "native_upscaler_taa" },
-			{ "2", "native_upscaler_dlss" },
-			{ "3", "native_upscaler_fsr2" },
-		},
-	}),
-	get_item_if_exists(list {
-		id = "r4_upscaler_quality",
-		content = {
-			{ "0", "native_upscaler_q_native" },
-			{ "1", "native_upscaler_q_ultra" },
-			{ "2", "native_upscaler_q_quality" },
-			{ "3", "native_upscaler_q_balanced" },
-			{ "4", "native_upscaler_q_perf" },
-		},
-	}),
 	button {
 		id = "r4_optimize_legacy_btn",
 		functor_ui = on_optimize_legacy,
@@ -62,15 +36,10 @@ local _full = filter_false(page {
 
 	line {},
 
-	-- Anti-Aliasing, Sharpening, Tonemapping, Exposure & Bloom
-	get_item_if_exists(list_bool { id = "r4_native_taa", def = "1" }),
-	get_item_if_exists(track {
-		id = "r4_native_rcas_sharpness",
-		def = 0.45,
-		step = 0.05,
-	}),
+	-- Tonemapping, Exposure, Shadow Stabilization & Bloom
 	get_item_if_exists(list {
 		id = "r4_native_tonemap",
+		def = "1",
 		content = {
 			{ "0", "native_tonemap_legacy" },
 			{ "1", "native_tonemap_agx" },
@@ -97,6 +66,7 @@ local _full = filter_false(page {
 	get_item_if_exists(list_bool { id = "r4_native_gtao", def = "1" }),
 	get_item_if_exists(list {
 		id = "r4_native_gtao_quality",
+		def = "1",
 		content = {
 			{ "0", "native_q_low" },
 			{ "1", "native_q_med" },
@@ -119,6 +89,7 @@ local _full = filter_false(page {
 	get_item_if_exists(list_bool { id = "r4_native_contact_shadows", def = "1" }),
 	get_item_if_exists(list {
 		id = "r4_native_contact_shadows_quality",
+		def = "1",
 		content = {
 			{ "0", "native_q_low" },
 			{ "1", "native_q_med" },
@@ -136,6 +107,7 @@ local _full = filter_false(page {
 	get_item_if_exists(list_bool { id = "r4_native_ssgi", def = "1" }),
 	get_item_if_exists(list {
 		id = "r4_native_ssgi_quality",
+		def = "1",
 		content = {
 			{ "0", "native_q_low" },
 			{ "1", "native_q_med" },
@@ -159,6 +131,7 @@ local _full = filter_false(page {
 	get_item_if_exists(list_bool { id = "r4_volumetric_froxels", def = "1" }),
 	get_item_if_exists(list {
 		id = "r4_volumetric_quality",
+		def = "1",
 		content = {
 			{ "0", "native_froxel_low" },
 			{ "1", "native_froxel_med" },
@@ -192,6 +165,7 @@ local _full = filter_false(page {
 	get_item_if_exists(list_bool { id = "r4_native_ssr", def = "1" }),
 	get_item_if_exists(list {
 		id = "r4_native_ssr_quality",
+		def = "1",
 		content = {
 			{ "0", "native_q_low" },
 			{ "1", "native_q_med" },
@@ -234,6 +208,7 @@ local _full = filter_false(page {
 	-- Sky Atmosphere, 3D Volumetric Clouds & Moving Cloud Shadows
 	get_item_if_exists(list {
 		id = "r4_native_sky",
+		def = "1",
 		content = {
 			{ "0", "native_off" },
 			{ "1", "native_sky_mod_aerial" },

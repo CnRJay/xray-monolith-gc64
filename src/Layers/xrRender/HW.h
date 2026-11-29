@@ -89,6 +89,8 @@ public:
 	// target so the main target restores from these and the SVP RT never stays bound
 	ID3D11RenderTargetView*	secret_pBaseRT = nullptr;
 	ID3D11DepthStencilView*	secret_pBaseZB = nullptr;
+	ID3D11Texture2D*        secret_pBaseDepthTex = nullptr;
+	ID3D11ShaderResourceView* secret_pBaseDepthSRV = nullptr;
 	ID3DUserDefinedAnnotation* pAnnotation;
 
 	CHWCaps					Caps;

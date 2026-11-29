@@ -5,6 +5,7 @@
 #include "../xrRender/dxEnvironmentRender.h"
 #include "r4_volumetric_froxels.h"
 #include "r4_native_graphics.h"
+#include "r4_upscaler.h"
 #include "svp_stats.h" // pip combine sub timers for the breakdown panel
 
 #define STENCIL_CULL 0
@@ -926,16 +927,21 @@ void CRenderTarget::phase_combine()
 		phase_fakescope(); //crookr
 	}
 
-    //SMAA
-	if (ps_smaa_quality && !svp_dlss_skip_aa) // pip skip on the DLSS SVP pass (eval reconstructs)
+	// main + off path TAA / Hardware Upscaler at the stock position (the true-PiP SVP ran its TAA early, above)
+	const bool isMainTarget = (this == RImplementation.TargetMain);
+	const bool hwUpscalerReady = (isMainTarget && !svp_pass_now && ps_r4_upscaler >= 2 &&
+		CNativeUpscalerManager::Instance().IsHardwareUpscalerActive(ps_r4_upscaler) && !RImplementation.o.dx10_msaa);
+
+    //SMAA (skip when a hardware temporal upscaler is active so sub-pixel jittered edges stay intact for DLSS/FSR)
+	if (ps_smaa_quality && !svp_dlss_skip_aa && !hwUpscalerReady)
 	{
         //PIX_EVENT(SMAA);
         phase_smaa();
         RCache.set_Stencil(FALSE);
     }
 	
-	// main + off path TAA at the stock position (the true-PiP SVP ran its TAA early, above)
-	if (taa_avail && ps_ssfx_taa.x > 0 &&
+	const bool isScaledMain = (isMainTarget && !svp_pass_now && IsScaled() && rt_scene_aa && rt_scene_final);
+	if (((taa_avail && ps_ssfx_taa.x > 0) || hwUpscalerReady || isScaledMain) &&
 		!(Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp))
 	{
 		tm_beg(svp_stats::SEC_C_TAA);
@@ -945,7 +951,7 @@ void CRenderTarget::phase_combine()
 
 	// pip clear the scope capture maps at the main-pass tail after every consumer (lens composite,
 	// nvg split, taa mask stamp), unconditional of the taa path, frame-start clear covers staleness
-	if (this == RImplementation.TargetMain)
+	if (isMainTarget)
 	{
 		RImplementation.GMBase.RGraph.mapScopeHUDSorted.clear();
 		RImplementation.GMBase.RGraph.mapScopeHUDObjective.clear();
@@ -959,6 +965,20 @@ void CRenderTarget::phase_combine()
 		svp_copy_end(SVP_CP_HIST);
 	}
 
+	// When dynamic render resolution is active, switch to native display resolution after upscaling
+	// so AgX, combine_2, phase_pp, and all HUD/UI/ImGui render at 100% display resolution.
+	static const shared_str s_rtNameGeneric0(r2_RT_generic0);
+	static const shared_str s_rtNameAlbedo(r2_RT_albedo);
+	static const shared_str s_rtNameGeneric(r2_RT_generic);
+	static const shared_str s_rtNamePos(r2_RT_P);
+	if (isScaledMain)
+	{
+		SwitchToDisplayResolution();
+		RCache.override_Texture(s_rtNameGeneric0, rt_scene_aa->pTexture);
+		if (rt_upscaled_pos && rt_upscaled_pos->pTexture)
+			RCache.override_Texture(s_rtNamePos, rt_upscaled_pos->pTexture);
+	}
+
 	// Native AgX Filmic Tonemapping (SDR only; automatically defers to HDR10, NVG, and HeatVision)
 	const bool use_native_agx = (ps_r4_native_graphics && ps_r4_native_tonemap > 0 &&
 		!RImplementation.o.dx11_hdr10 && !_menu_pp &&
@@ -966,10 +986,25 @@ void CRenderTarget::phase_combine()
 		m_native_gfx && m_native_gfx->HasHiZThisFrame() && rt_Generic_0 && rt_Generic);
 	if (use_native_agx)
 	{
-		HW.pContext->CopyResource(rt_Generic->pTexture->surface_get(), rt_Generic_0->pTexture->surface_get());
-		m_native_gfx->ApplyAgXTonemap(rt_Generic_0->pRT, rt_Generic->pTexture->get_SRView(),
-			Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
-			ps_r4_native_tonemap, ps_r2_tnmp_exposure);
+		if (isScaledMain)
+		{
+			ID3D11Texture2D* agxTmpTex = nullptr;
+			ID3D11ShaderResourceView* agxTmpSrv = nullptr;
+			if (m_native_gfx->EnsureUpscaleOutput(DisplayWidth, DisplayHeight, &agxTmpTex, &agxTmpSrv))
+			{
+				HW.pContext->CopyResource(agxTmpTex, rt_scene_aa->pTexture->surface_get());
+				m_native_gfx->ApplyAgXTonemap(rt_scene_aa->pRT, agxTmpSrv,
+					DisplayWidth, DisplayHeight,
+					ps_r4_native_tonemap, ps_r2_tnmp_exposure);
+			}
+		}
+		else
+		{
+			HW.pContext->CopyResource(rt_Generic->pTexture->surface_get(), rt_Generic_0->pTexture->surface_get());
+			m_native_gfx->ApplyAgXTonemap(rt_Generic_0->pRT, rt_Generic->pTexture->get_SRView(),
+				Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
+				ps_r4_native_tonemap, ps_r2_tnmp_exposure);
+		}
 	}
 
 	// PP enabled ?
@@ -981,7 +1016,12 @@ void CRenderTarget::phase_combine()
 	PP_Complex = TRUE;
 
 	// Combine everything + perform AA
-	if (RImplementation.o.dx10_msaa)
+	if (isScaledMain)
+	{
+		if (PP_Complex) u_setrt(rt_scene_final, 0, 0, HW.secret_pBaseZB); // Display-res LDR/HDR RT
+		else u_setrt(Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, HW.secret_pBaseRT, NULL, NULL, HW.secret_pBaseZB);
+	}
+	else if (RImplementation.o.dx10_msaa)
 	{
 		if (PP_Complex) u_setrt(rt_Generic, 0, 0, HW.pBaseZB); // LDR RT
 		else u_setrt(Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, HW.pBaseRT,NULL,NULL, HW.pBaseZB);
@@ -1105,7 +1145,7 @@ void CRenderTarget::phase_combine()
 	tm_end(svp_stats::SEC_C_COMBINE2);
 	RCache.set_Stencil(FALSE);
 
-	if (RImplementation.o.dx11_hdr10) {
+	if (RImplementation.o.dx11_hdr10 && !isScaledMain) {
 		// TODO: we should be able to avoid a copy if both are enabled
 		if (ps_r4_hdr10_bloom_on) {
 			HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), rt_Color->pTexture->surface_get());
@@ -1126,10 +1166,37 @@ void CRenderTarget::phase_combine()
 	// pip the svp pass skips phase_pp, it writes the real backbuffer
 	if (PP_Complex && !(Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp))
 	{
+		static const shared_str s_rtNameSceneFinal(r2_RT_scene_final);
+		static const shared_str s_rtNameSceneAA(r2_RT_scene_aa);
+		if (isScaledMain)
+		{
+			RCache.override_Texture(s_rtNameAlbedo, rt_scene_final->pTexture);
+			RCache.override_Texture(s_rtNameGeneric, rt_scene_final->pTexture);
+			RCache.override_Texture(s_rtNameSceneFinal, rt_scene_final->pTexture);
+			RCache.override_Texture(s_rtNameSceneAA, rt_scene_aa->pTexture);
+		}
+		else if (isMainTarget)
+		{
+			// Ensure shader packs sampling $user$scene_final / $user$scene_aa see the unscaled targets cleanly
+			ref_rt& finalSrc = RImplementation.o.dx10_msaa ? rt_Generic : rt_Color;
+			if (finalSrc && finalSrc->pTexture)
+				RCache.override_Texture(s_rtNameSceneFinal, finalSrc->pTexture);
+			if (rt_Generic_0 && rt_Generic_0->pTexture)
+				RCache.override_Texture(s_rtNameSceneAA, rt_Generic_0->pTexture);
+		}
 		PIX_EVENT(phase_pp);
 		tm_beg(svp_stats::SEC_C_COMBINE2);
 		phase_pp();
 		tm_end(svp_stats::SEC_C_COMBINE2);
+	}
+
+	if (isScaledMain)
+	{
+		RCache.override_Texture(s_rtNameGeneric0, rt_Generic_0->pTexture);
+		RCache.override_Texture(s_rtNameAlbedo, rt_Color->pTexture);
+		RCache.override_Texture(s_rtNameGeneric, rt_Generic->pTexture);
+		if (rt_Position && rt_Position->pTexture)
+			RCache.override_Texture(s_rtNamePos, rt_Position->pTexture);
 	}
 
 	//	Re-adapt luminance

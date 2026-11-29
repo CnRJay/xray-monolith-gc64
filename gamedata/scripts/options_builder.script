@@ -279,15 +279,16 @@ end
 function list(args)
 	assert(is_table(args), "List argument is not a table")
 	args.type = "list"
+	args.val = args.val or 0
+	args.cmd = args.cmd or args.id
 	args.curr = (args.curr and {args.curr}) or
 		{function()
-			return get_console_cmd(0, args.id)
+			return get_console_cmd(0, args.cmd)
 		end}
 	local content = args.content
 	args.content = {function()
 		return content
 	end}
-	args.cmd = args.cmd or args.id
 	args.restart = args.restart or false
 	return args
 end
@@ -349,7 +350,8 @@ end
 
 -- Helpers
 function get_item_if_exists(item)
-	return get_console_cmd(0, item.id) and item or false
+	local cmd = item and (item.cmd or item.id)
+	return (cmd and get_console_cmd(0, cmd)) and item or false
 end
 
 function filter_false(page)

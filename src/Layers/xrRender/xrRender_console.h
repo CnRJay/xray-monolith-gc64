@@ -337,9 +337,43 @@ extern ECORE_API int ps_r4_native_tonemap;
 extern ECORE_API int ps_r4_native_shadow_stab;
 extern ECORE_API int ps_r4_upscaler;
 extern ECORE_API int ps_r4_upscaler_quality;
+extern ECORE_API int ps_r4_dlss_preset;
+extern ECORE_API int ps_r4_upscaler_automipmap;
+
+// Shared 16-phase Halton (2, 3) sub-pixel jitter sequence in [-0.5, +0.5] pixels.
+// Shared identically between ssfx_jitter vertex shader constant and DLSS / FSR / Native TAA.
+inline void GetUpscalerHalton16Px(u32 frameIndex, float& outJx, float& outJy)
+{
+	static constexpr float kJx[16] =
+	{
+		 0.000000f, -0.250000f,  0.250000f, -0.375000f,
+		 0.125000f, -0.125000f,  0.375000f, -0.437500f,
+		 0.062500f, -0.187500f,  0.312500f, -0.312500f,
+		 0.187500f, -0.062500f,  0.437500f, -0.468750f
+	};
+	static constexpr float kJy[16] =
+	{
+		-0.166667f,  0.166667f, -0.388889f, -0.055556f,
+		 0.277778f, -0.277778f,  0.055556f,  0.388889f,
+		-0.462963f, -0.129630f,  0.203704f, -0.351852f,
+		-0.018519f,  0.314815f, -0.240741f,  0.092593f
+	};
+	const u32 idx = frameIndex & 15u;
+	outJx = kJx[idx];
+	outJy = kJy[idx];
+}
 extern ECORE_API Fvector4 ps_ssfx_ao_setup1;
 extern ECORE_API Fvector4 ps_ssfx_il_setup1;
 extern ECORE_API int ps_ssfx_is_underground;
+extern ECORE_API Fvector4 ps_ssfx_cascades_resolution;
+extern ECORE_API Fvector4 ps_ssfx_cascades_delay;
+extern ECORE_API Fvector4 ps_ssfx_ice;
+extern ECORE_API Fvector4 ps_ssfx_ice_color_close;
+extern ECORE_API Fvector3 ps_ssfx_ice_color_far;
+extern ECORE_API Fvector4 ps_ssfx_flowmap_setup;
+extern ECORE_API Fvector4 ps_ssfx_dev_1;
+extern ECORE_API Fvector4 ps_ssfx_dev_2;
+extern ECORE_API Fvector4 ps_ssfx_dev_3;
 
 ////
 

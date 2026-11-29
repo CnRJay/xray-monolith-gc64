@@ -101,6 +101,19 @@ public:
 		ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* motionVecSrv,
 		u32 width, u32 height, bool msaa, bool isSVP, bool seedHistory);
 
+	// Tier 4: Hardware Upscaler Helpers (DLSS 4.5 / FSR 3.1 DX11 — works even when r4_native_graphics == 0)
+	bool PrepareUpscalerMotionVectors(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* rawMvSrv,
+		u32 renderW, u32 renderH, bool msaa,
+		ID3D11Texture2D** outMvTex, ID3D11Texture2D** outReactTex);
+	bool EnsureUpscaleOutput(u32 displayW, u32 displayH,
+		ID3D11Texture2D** outTex, ID3D11ShaderResourceView** outSrv);
+	void ApplyUpscaledColorWithRCAS(ID3D11ShaderResourceView* srcSrv, ID3D11ShaderResourceView* motionVecSrv,
+		ID3D11RenderTargetView* dstRtv, u32 displayW, u32 displayH, float sharpness, bool msaa);
+	void UpscalePosAndHeat(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* heatSrv,
+		ID3D11RenderTargetView* dstPosRtv, ID3D11RenderTargetView* dstHeatRtv,
+		u32 displayW, u32 displayH, bool msaa);
+	ID3D11Texture2D* GetExposureTex() const { return m_exposureOutTex; }
+
 	// Tier 4: Native Compute 6-Mip Karis Dual-Kawase Bloom exported into rt_ssfx_bloom1
 	void DispatchAndExportBloom(ID3D11ShaderResourceView* sceneSrv, ID3D11RenderTargetView* bloomDstRtv,
 		u32 dstWidth, u32 dstHeight, bool isSVP);
@@ -162,6 +175,7 @@ private:
 	};
 
 	bool EnsureShaders();
+	bool ShareImmutableFrom(const CNativeGraphics* master);
 	bool EnsureSTBN();
 	bool EnsureCloudResources();
 	bool EnsureExposureResources();
@@ -254,8 +268,12 @@ private:
 
 	ID3D11ComputeShader* m_csTaa = nullptr;
 	ID3D11ComputeShader* m_csTaaMsaa = nullptr;
+	ID3D11ComputeShader* m_csMvPrepare = nullptr;
+	ID3D11ComputeShader* m_csMvPrepareMsaa = nullptr;
 	ID3D11PixelShader* m_psRcasApply = nullptr;
 	ID3D11PixelShader* m_psRcasApplyMsaa = nullptr;
+	ID3D11PixelShader* m_psPosHeatUpscale = nullptr;
+	ID3D11PixelShader* m_psPosHeatUpscaleMsaa = nullptr;
 
 	ID3D11ComputeShader* m_csBloomDown = nullptr;
 	ID3D11ComputeShader* m_csBloomUp = nullptr;
@@ -396,4 +414,21 @@ private:
 	ID3D11Texture2D* m_cloudResolvedTex[2]{};
 	ID3D11ShaderResourceView* m_cloudResolvedSrv[2]{};
 	ID3D11UnorderedAccessView* m_cloudResolvedUav[2]{};
+
+	// Tier 4: Hardware Upscaler intermediate buffers (allocated on-demand, works even if r4_native_graphics == 0)
+	u32 m_upscaleInW = 0;
+	u32 m_upscaleInH = 0;
+	u32 m_upscaleOutW = 0;
+	u32 m_upscaleOutH = 0;
+	ID3D11Texture2D* m_upscaleMvTex = nullptr;
+	ID3D11ShaderResourceView* m_upscaleMvSrv = nullptr;
+	ID3D11UnorderedAccessView* m_upscaleMvUav = nullptr;
+
+	ID3D11Texture2D* m_upscaleReactTex = nullptr;
+	ID3D11ShaderResourceView* m_upscaleReactSrv = nullptr;
+	ID3D11UnorderedAccessView* m_upscaleReactUav = nullptr;
+
+	ID3D11Texture2D* m_upscaleOutTex = nullptr;
+	ID3D11ShaderResourceView* m_upscaleOutSrv = nullptr;
+	ID3D11UnorderedAccessView* m_upscaleOutUav = nullptr;
 };

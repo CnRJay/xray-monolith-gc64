@@ -113,10 +113,12 @@ void main(uint3 id : SV_DispatchThreadID)
     if (pxSlot != bayerSlot && vCloudParams.w > 0.01f)
         return;
 
-    // Early out if the 2x2 full-res block is completely occluded by opaque geometry (Hi-Z mip 1 max depth < sky)
+    // Early out if the 2x2 full-res block is completely occluded by opaque WORLD geometry (Hi-Z mip 1 max depth < sky).
+    // Never early-out behind foreground HUD weapons/scopes (depth <= 2.5m) so clouds remain seamlessly populated when
+    // scoping out or swinging the rifle across the sky (prevents circular scope cutouts in cloud temporal history).
     uint2 hizMip1Max = uint2(max(1u, uint(vScreenParams.x) >> 1u) - 1u, max(1u, uint(vScreenParams.y) >> 1u) - 1u);
     float2 hiz = g_HiZ.Load(int3(min(id.xy, hizMip1Max), 1));
-    if (hiz.y < HIZ_SKY_DEPTH * 0.5f)
+    if (hiz.y > 2.5f && hiz.y < HIZ_SKY_DEPTH * 0.5f)
     {
         g_CloudRaw[id.xy] = float4(0.0f, 0.0f, 0.0f, 1.0f);
         return;

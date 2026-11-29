@@ -59,15 +59,15 @@ u32 svp_render_extent()
 	return e;
 }
 
-// pip round a target side UP to a 32px step so a few-px disc wobble reuses the target instead of
+// pip round a target side UP to a 64px step so a few-px disc wobble reuses the target instead of
 // reallocating the whole SVP rt chain on every ADS, quality only rounds up never below the ask
-static inline u32 svp_quant32(u32 v) { return (v + 31u) & ~31u; }
+static inline u32 svp_quant64(u32 v) { return (v + 63u) & ~63u; }
 
 // pip the SVP target extent, one policy for the allocation and the camera projection. a flat panel
 // shapes the square down to the lens aspect (aspect is major/minor so always >= 1), else square
 void svp_target_wh(u32& svp_w, u32& svp_h)
 {
-	u32 svp_side = svp_quant32(svp_render_extent());
+	u32 svp_side = svp_quant64(svp_render_extent());
 	if (svp_side < 64)
 		svp_side = 64;
 	svp_w = svp_h = svp_side;
@@ -76,7 +76,7 @@ void svp_target_wh(u32& svp_w, u32& svp_h)
 	const float pa = Device.m_SecondViewport.svp_panel_aspect;
 	if (ps_r__svp_flat_window && (int)ps_s3ds_param_3.y == 8 && pa > 1.01f)
 	{
-		svp_h = svp_quant32(u32(svp_side / pa));
+		svp_h = svp_quant64(u32(svp_side / pa));
 		if (svp_h < 64)
 			svp_h = 64;
 	}
@@ -90,12 +90,50 @@ void CRender::EnsureTargetSVP()
 		TargetMain->EnsureScopeShaders(); // pip load the lens glue shaders on first aim (idempotent)
 	u32 svp_w, svp_h;
 	svp_target_wh(svp_w, svp_h);
+
+	// Track explicit user setting / viewport changes so live cvar changes still resize immediately,
+	// while transient quick-scope svp_disc_px wobble never destroys & recreates TargetSVP mid-ADS.
+	static u32 s_last_svp_h_base = 0;
+	static float s_last_supersample = -1.f;
+	static float s_last_render_scale = -1.f;
+	static float s_last_adaptive_res = -1.f;
+	static int s_last_adaptive_grow = -1;
+	static int s_last_flat_window = -1;
+	extern float ps_r__svp_adaptive_res;
+	extern int ps_r__svp_adaptive_grow;
+	extern int ps_r__svp_flat_window;
+	const u32 cur_svp_h_base = Device.svp_height();
+	const bool settings_changed =
+		(s_last_svp_h_base != cur_svp_h_base) ||
+		(s_last_supersample != ps_r__svp_supersample) ||
+		(s_last_render_scale != ps_r__svp_render_scale) ||
+		(s_last_adaptive_res != ps_r__svp_adaptive_res) ||
+		(s_last_adaptive_grow != ps_r__svp_adaptive_grow) ||
+		(s_last_flat_window != ps_r__svp_flat_window);
+
+	// On square round scopes when adaptive_grow is off, size at least to the configured svp_height
+	// cap on creation so an early quick-scope (small mid-animation disc) does not force repeated
+	// 15-21 ms TargetSVP reallocations on subsequent full-ADS aims.
+	if (ps_r__svp_dlss == 0 && !ps_r__svp_adaptive_grow && svp_w == svp_h)
+	{
+		float ss = ps_r__svp_supersample;
+		clamp(ss, 1.0f, 2.0f);
+		u32 full_side = svp_quant64(u32(cur_svp_h_base * ss) & ~1u);
+		if (full_side > svp_w)
+			svp_w = svp_h = full_side;
+	}
+
 	if (TargetSVP)
 	{
 		// pip recreate if the DLSS gate flipped (gbuffer + rt_secondVP UAV change at gate != 0) or the
 		// supersample / panel-aspect changed the size, so r__svp_supersample applies live (no vid_restart)
 		const bool gate_ok = ((ps_r__svp_dlss != 0) == TargetSVP->m_svp_dlss_built);
-		const bool size_ok = (TargetSVP->Width == svp_w && TargetSVP->Height == svp_h);
+		const bool target_is_square = (TargetSVP->Width == TargetSVP->Height);
+		const bool want_is_square = (svp_w == svp_h);
+		const bool aspect_ok = (target_is_square && want_is_square) ||
+			(!target_is_square && !want_is_square && TargetSVP->Width == svp_w && TargetSVP->Height == svp_h);
+		const bool size_ok = !settings_changed && aspect_ok &&
+			(svp_w <= TargetSVP->Width && svp_h <= TargetSVP->Height);
 		if (gate_ok && size_ok)
 		{
 			TargetSVP->EnsureScopeShaders();
@@ -103,6 +141,12 @@ void CRender::EnsureTargetSVP()
 		}
 		xr_delete(TargetSVP);
 	}
+	s_last_svp_h_base = cur_svp_h_base;
+	s_last_supersample = ps_r__svp_supersample;
+	s_last_render_scale = ps_r__svp_render_scale;
+	s_last_adaptive_res = ps_r__svp_adaptive_res;
+	s_last_adaptive_grow = ps_r__svp_adaptive_grow;
+	s_last_flat_window = ps_r__svp_flat_window;
 	TargetSVP = xr_new<CRenderTarget>("svp", svp_w, svp_h);
 	// CHK_DX is a no-op so a VRAM-exhausted creation fails silently, never keep a half-built target
 	const bool svp_rt_ok = TargetSVP->rt_secondVP && TargetSVP->rt_secondVP->pSurface

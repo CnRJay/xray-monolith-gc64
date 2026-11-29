@@ -71,22 +71,29 @@ void main(uint3 id : SV_DispatchThreadID)
 
         float4 pad = (cMax - cMin) * 0.15f + 0.015f;
         float4 clampedPrev = clamp(prev, max(cMin - pad, 0.0f), cMax + pad);
-        float4 resolved = lerp(cur, clampedPrev, vCloudParams.w);
+        // Fast disocclusion recovery when newly uncovered sky transitions from occluded clear (a~1) to real cloud
+        float disocc = saturate((prev.a - cur.a - 0.08f) * 6.0f);
+        float blendW = lerp(vCloudParams.w, 0.20f, disocc);
+        float4 resolved = lerp(cur, clampedPrev, blendW);
         g_CloudOut[id.xy] = float4(max(resolved.rgb, 0.0f), saturate(resolved.a));
     }
     else
     {
+        uint2 quadBase = id.xy & ~1u;
+        uint2 freshCoord = min(quadBase + uint2(phase & 1u, (phase >> 1u) & 1u), halfDims - 1u);
+        float4 fresh = g_CloudRaw.Load(int3(freshCoord, 0));
+        if (any(isnan(fresh)) || any(isinf(fresh)))
+            fresh = float4(0.0f, 0.0f, 0.0f, 1.0f);
+
         if (validPrev)
         {
-            // Gently relax non-updated pixel toward neighboring freshly updated pixels so disoccluded edges fill cleanly
-            g_CloudOut[id.xy] = float4(max(prev.rgb, 0.0f), saturate(prev.a));
+            // Gently relax non-updated pixel toward freshly marched quad neighbor when disoccluded
+            float disocc = saturate((prev.a - fresh.a - 0.12f) * 5.0f);
+            float4 outCol = lerp(prev, fresh, disocc * 0.75f);
+            g_CloudOut[id.xy] = float4(max(outCol.rgb, 0.0f), saturate(outCol.a));
         }
         else
         {
-            // Disoccluded border pixel: pull from nearest freshly marched neighbor in the 2x2 quad
-            uint2 quadBase = id.xy & ~1u;
-            uint2 freshCoord = min(quadBase + uint2(phase & 1u, (phase >> 1u) & 1u), halfDims - 1u);
-            float4 fresh = g_CloudRaw.Load(int3(freshCoord, 0));
             g_CloudOut[id.xy] = float4(max(fresh.rgb, 0.0f), saturate(fresh.a));
         }
     }

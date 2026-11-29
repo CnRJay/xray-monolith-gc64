@@ -1,0 +1,278 @@
+--- Upscaling, Anti-Aliasing & Low Latency options page (DLSS 4.5 / FSR 3.1 / Native TAA / Reflex)
+
+options_builder.import_into(this)
+
+local PAGE_PATH = "modded_exes/visual/upscaling"
+local _pending_upscaler = nil
+
+local function upscaler_present()
+	local ok, b = pcall(function() return get_console():get_variable_bounds("r4_upscaler") end)
+	return ok and b ~= nil and b.max ~= nil
+end
+
+local function current_upscaler_mode()
+	if _pending_upscaler ~= nil then
+		return _pending_upscaler
+	end
+	local ok, v = pcall(function() return get_console():get_integer("r4_upscaler") end)
+	return (ok and tonumber(v)) or 1
+end
+
+local function is_taa_mode()
+	return current_upscaler_mode() == 1
+end
+
+local function is_dlss_mode()
+	return current_upscaler_mode() == 2
+end
+
+local function is_fsr_mode()
+	return current_upscaler_mode() == 3
+end
+
+local function clear_cached_controls(ui, ids)
+	if not ui or not ui.CacheValue or not ui.GetOption then
+		return
+	end
+	for _, ctrl_id in ipairs(ids) do
+		local v = ui:GetOption(PAGE_PATH .. "/" .. ctrl_id)
+		if v then
+			ui:CacheValue(PAGE_PATH, ctrl_id, nil, v)
+		end
+	end
+end
+
+-- Refresh contextual DLSS / FSR / Native TAA sections immediately when Upscaling Method changes
+local _hooked_ui_options = false
+local function ensure_live_refresh_hook()
+	if _hooked_ui_options or not ui_options or not ui_options.UIOptions or not ui_options.UIOptions.Callback_List then
+		return
+	end
+	_hooked_ui_options = true
+
+	local UI = ui_options.UIOptions
+
+	local orig_cb_list = UI.Callback_List
+	UI.Callback_List = function(self, ctrl, path, opt, v)
+		orig_cb_list(self, ctrl, path, opt, v)
+		if path == PAGE_PATH and opt == "r4_upscaler" then
+			local i = ctrl and ctrl:CurrentID()
+			local content = i and self:GetContent(path, opt, v)
+			if content and content[i] then
+				_pending_upscaler = tonumber(content[i][1])
+			end
+			local mode = current_upscaler_mode()
+			if mode ~= 2 then
+				clear_cached_controls(self, { "r4_dlss_quality", "r4_dlss_preset", "r4_dlss_sharpness", "r4_dlss_automip" })
+			end
+			if mode ~= 3 then
+				clear_cached_controls(self, { "r4_fsr_quality", "r4_fsr_sharpness", "r4_fsr_automip" })
+			end
+			if mode ~= 1 then
+				clear_cached_controls(self, { "r4_native_taa", "r4_taa_sharpness" })
+			end
+			if self.last_curr_tree and self.last_path == PAGE_PATH then
+				self._upscaler_need_refresh = true
+			end
+		end
+	end
+
+	local orig_update = UI.Update
+	if orig_update then
+		UI.Update = function(self, ...)
+			if self._upscaler_need_refresh then
+				self._upscaler_need_refresh = nil
+				if self.last_curr_tree and self.last_path == PAGE_PATH then
+					self:Reset_opt(self.last_curr_tree, self.last_path)
+				end
+			end
+			return orig_update(self, ...)
+		end
+	end
+
+	local orig_accept = UI.On_Accept
+	if orig_accept then
+		UI.On_Accept = function(self, ...)
+			_pending_upscaler = nil
+			return orig_accept(self, ...)
+		end
+	end
+
+	local orig_cancel = UI.On_Cancel
+	if orig_cancel then
+		UI.On_Cancel = function(self, ...)
+			_pending_upscaler = nil
+			return orig_cancel(self, ...)
+		end
+	end
+
+	local orig_discard = UI.On_Discard
+	if orig_discard then
+		UI.On_Discard = function(self, ...)
+			_pending_upscaler = nil
+			return orig_discard(self, ...)
+		end
+	end
+
+	local orig_reset = UI.OnButton_Reset
+	if orig_reset then
+		UI.OnButton_Reset = function(self, ...)
+			if self.last_path == PAGE_PATH then
+				_pending_upscaler = nil
+			end
+			return orig_reset(self, ...)
+		end
+	end
+
+	local orig_default = UI.OnButton_Default
+	if orig_default then
+		UI.OnButton_Default = function(self, ...)
+			if self.last_path == PAGE_PATH then
+				_pending_upscaler = 1
+			end
+			return orig_default(self, ...)
+		end
+	end
+end
+
+local function section_title(id, text_id, precond)
+	return {
+		id = id,
+		type = "title",
+		text = text_id,
+		align = "l",
+		clr = { 255, 220, 200, 150 },
+		precondition = precond and { precond } or nil,
+	}
+end
+
+local function cond_line(id, precond)
+	return {
+		id = id,
+		type = "line",
+		precondition = precond and { precond } or nil,
+	}
+end
+
+local function with_precond(item, precond)
+	if not item then
+		return false
+	end
+	item.precondition = { function()
+		ensure_live_refresh_hook()
+		return precond()
+	end }
+	return item
+end
+
+local _full = filter_false(page {
+	{ id = "upscaling" },
+
+	-- Primary Upscaling Method & Low Latency
+	get_item_if_exists(list {
+		id = "r4_upscaler",
+		def = "1",
+		precondition = { function()
+			ensure_live_refresh_hook()
+			return true
+		end },
+		content = {
+			{ "0", "native_upscaler_off" },
+			{ "1", "native_upscaler_taa" },
+			{ "2", "native_upscaler_dlss" },
+			{ "3", "native_upscaler_fsr2" },
+		},
+	}),
+	get_item_if_exists(list {
+		id = "r4_reflex",
+		def = "1",
+		content = {
+			{ "0", "native_off" },
+			{ "1", "native_on" },
+			{ "2", "native_reflex_boost" },
+		},
+	}),
+
+	-- NVIDIA DLSS 4.5 Settings (only shown when NVIDIA DLSS is selected)
+	cond_line("div_dlss", is_dlss_mode),
+	section_title("title_dlss", "ui_mm_upscaling_header_dlss", is_dlss_mode),
+	with_precond(get_item_if_exists(list {
+		id = "r4_dlss_quality",
+		cmd = "r4_upscaler_quality",
+		def = "0",
+		content = {
+			{ "0", "native_dlss_q_dlaa" },
+			{ "1", "native_upscaler_q_quality" },
+			{ "2", "native_upscaler_q_balanced" },
+			{ "3", "native_upscaler_q_perf" },
+			{ "4", "native_upscaler_q_ultraperf" },
+		},
+	}), is_dlss_mode),
+	with_precond(get_item_if_exists(list {
+		id = "r4_dlss_preset",
+		def = "0",
+		content = {
+			{ "0", "native_dlss_preset_auto_fast" },
+			{ "1", "native_dlss_preset_auto_45" },
+			{ "11", "native_dlss_preset_k" },
+			{ "13", "native_dlss_preset_m" },
+			{ "12", "native_dlss_preset_l" },
+			{ "10", "native_dlss_preset_j" },
+			{ "6", "native_dlss_preset_f" },
+		},
+	}), is_dlss_mode),
+	with_precond(get_item_if_exists(track {
+		id = "r4_dlss_sharpness",
+		cmd = "r4_native_rcas_sharpness",
+		def = 0.45,
+		step = 0.05,
+	}), is_dlss_mode),
+	with_precond(get_item_if_exists(list_bool {
+		id = "r4_dlss_automip",
+		cmd = "r4_upscaler_automipmap",
+		def = "1",
+	}), is_dlss_mode),
+
+	-- AMD FidelityFX FSR 3.1 Settings (only shown when AMD FSR 3.1 is selected)
+	cond_line("div_fsr", is_fsr_mode),
+	section_title("title_fsr", "ui_mm_upscaling_header_fsr", is_fsr_mode),
+	with_precond(get_item_if_exists(list {
+		id = "r4_fsr_quality",
+		cmd = "r4_upscaler_quality",
+		def = "0",
+		content = {
+			{ "0", "native_fsr_q_native" },
+			{ "1", "native_upscaler_q_quality" },
+			{ "2", "native_upscaler_q_balanced" },
+			{ "3", "native_upscaler_q_perf" },
+			{ "4", "native_upscaler_q_ultraperf" },
+		},
+	}), is_fsr_mode),
+	with_precond(get_item_if_exists(track {
+		id = "r4_fsr_sharpness",
+		cmd = "r4_native_rcas_sharpness",
+		def = 0.45,
+		step = 0.05,
+	}), is_fsr_mode),
+	with_precond(get_item_if_exists(list_bool {
+		id = "r4_fsr_automip",
+		cmd = "r4_upscaler_automipmap",
+		def = "1",
+	}), is_fsr_mode),
+
+	-- Native Compute TAA Settings (only shown when Native Compute TAA is selected)
+	cond_line("div_taa", is_taa_mode),
+	section_title("title_taa", "ui_mm_upscaling_header_taa", is_taa_mode),
+	with_precond(get_item_if_exists(list_bool {
+		id = "r4_native_taa",
+		def = "1",
+	}), is_taa_mode),
+	with_precond(get_item_if_exists(track {
+		id = "r4_taa_sharpness",
+		cmd = "r4_native_rcas_sharpness",
+		def = 0.45,
+		step = 0.05,
+	}), is_taa_mode),
+})
+
+PAGE = upscaler_present() and _full or false

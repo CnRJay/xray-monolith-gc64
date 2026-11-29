@@ -1265,37 +1265,39 @@ static class ssfx_jitter : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
 	{
-		float JitterX = 0;
-		float JitterY = 0;
+		float JitterX = 0.0f;
+		float JitterY = 0.0f;
+		float activeFlag = ps_ssfx_taa.x;
 
 #if defined(USE_DX11)
-		// the svp is rendered unjittered (svp jitter only under r__svp_dlss), so skip the main jitter
-		// on the svp pass or its gbuffer decode over-corrects a jitter that was never applied
-		const bool nativeTaaOn = (ps_r4_native_graphics != 0 && ps_r4_native_taa != 0);
-		if ((ps_ssfx_taa.x > 0 && (RImplementation.o.ssfx_taa || nativeTaaOn)) && !(Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp))
+		// SVP renders unjittered; skip main jitter on SVP pass so its gbuffer decode stays exact.
+		const bool isSvpPass = (Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp);
+		const bool externalUpscaler = (ps_r4_upscaler >= 2);
+		const bool nativeTaaOn = (ps_r4_native_graphics != 0 && ps_r4_native_taa != 0 && ps_r4_upscaler == 1);
+		if (!isSvpPass)
 		{
 			const u32 f = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
 			const u32 w = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwWidth : Device.dwWidth;
 			const u32 h = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwHeight : Device.dwHeight;
 
-			if (nativeTaaOn)
+			if (externalUpscaler || nativeTaaOn)
 			{
-				// 16-phase Halton (2, 3) sub-pixel sequence centered in [-1, +1] (scaled by ps_ssfx_taa.y)
-				static const Fvector2 kHalton16[16] =
-				{
-					{  0.000000f, -0.333333f }, { -0.500000f,  0.333333f },
-					{  0.500000f, -0.777778f }, { -0.750000f, -0.111111f },
-					{  0.250000f,  0.555556f }, { -0.250000f, -0.555556f },
-					{  0.750000f,  0.111111f }, { -0.875000f,  0.777778f },
-					{  0.125000f, -0.925926f }, { -0.375000f, -0.259259f },
-					{  0.625000f,  0.407407f }, { -0.625000f, -0.703704f },
-					{  0.375000f, -0.037037f }, { -0.125000f,  0.629630f },
-					{  0.875000f, -0.481481f }, { -0.937500f,  0.185185f }
-				};
-				JitterX = kHalton16[f & 15u].x / float(_max(w, 1u));
-				JitterY = kHalton16[f & 15u].y / float(_max(h, 1u));
+				float jx = 0.0f, jy = 0.0f;
+				float pjx = 0.0f, pjy = 0.0f;
+				GetUpscalerHalton16Px(f, jx, jy);
+				GetUpscalerHalton16Px(f > 0u ? (f - 1u) : 0u, pjx, pjy);
+				// DirectX / SSS24 / Streamline / FSR projection jitter convention:
+				// O.hpos.xy += ssfx_jitter.xy * O.hpos.w  ==>  pixel_jittered = pixel_unjittered + (+jx, -jy)
+				// Matches gbuffer_stage.h (pos2d -= ssfx_jitter.xy * (screen_res.x, -screen_res.y) * 0.5)
+				// and scope_vertex.vs (ssp_jitter = ssfx_jitter.xy * (0.5, -0.5) * screen_res.xy).
+				const float invW = 2.0f / float(_max(w, 1u));
+				const float invH = 2.0f / float(_max(h, 1u));
+				JitterX = jx * invW;
+				JitterY = jy * invH;
+				RCache.set_c(C, JitterX, JitterY, pjx * invW, pjy * invH);
+				return;
 			}
-			else
+			else if (ps_ssfx_taa.x > 0 && RImplementation.o.ssfx_taa)
 			{
 				static Fvector2 TAA_Offset[4] =
 				{
@@ -1304,16 +1306,81 @@ static class ssfx_jitter : public R_constant_setup
 					{  1.0f,  0.0f },
 					{  0.0f,  1.0f }
 				};
-				JitterX = TAA_Offset[f % 4].x / w;
-				JitterY = TAA_Offset[f % 4].y / h;
+				JitterX = TAA_Offset[f % 4].x / float(_max(w, 1u));
+				JitterY = TAA_Offset[f % 4].y / float(_max(h, 1u));
 			}
 		}
 #endif
 
-		RCache.set_c(C, JitterX * ps_ssfx_taa.y, JitterY * ps_ssfx_taa.y, ps_ssfx_taa.x, ps_ssfx_taa.w);
+		RCache.set_c(C, JitterX * ps_ssfx_taa.y, JitterY * ps_ssfx_taa.y, activeFlag, ps_ssfx_taa.w);
 
 	}
 }    ssfx_jitter;
+
+static class cl_prev_to_curr : public R_constant_setup
+{
+	virtual void setup(R_constant* C)
+	{
+		const Fmatrix& prevV = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.mView_prev : Device.mView_prev;
+		Fmatrix invPrevV;
+		invPrevV.invert(prevV);
+		Fmatrix prevToCurr;
+		prevToCurr.mul_43(RCache.xforms.m_v, invPrevV);
+		RCache.set_c(C, prevToCurr);
+	}
+} binder_prev_to_curr;
+
+static class cl_ssfx_upscaling_setup : public R_constant_setup
+{
+	virtual void setup(R_constant* C)
+	{
+		// x: Upscaler [0 = Off/TAA, 1 = FSR, 2 = DLSS], y: Quality, z: TAA active, w: Sharpness
+		float upscalerCode = 0.0f;
+		float taaActive = 0.0f;
+#if defined(USE_DX11)
+		if (ps_r4_upscaler == 2) upscalerCode = 2.0f;
+		else if (ps_r4_upscaler == 3) upscalerCode = 1.0f;
+		if (ps_r4_upscaler >= 1 || (ps_ssfx_taa.x > 0 && RImplementation.o.ssfx_taa))
+			taaActive = 1.0f;
+#endif
+		RCache.set_c(C, upscalerCode, float(ps_r4_upscaler_quality), taaActive, ps_r4_native_rcas_sharpness);
+	}
+} binder_ssfx_upscaling_setup;
+
+static class cl_ssfx_ice : public R_constant_setup
+{
+	virtual void setup(R_constant* C) { RCache.set_c(C, ps_ssfx_ice); }
+} binder_ssfx_ice;
+
+static class cl_ssfx_ice_color_close : public R_constant_setup
+{
+	virtual void setup(R_constant* C) { RCache.set_c(C, ps_ssfx_ice_color_close); }
+} binder_ssfx_ice_color_close;
+
+static class cl_ssfx_ice_color_far : public R_constant_setup
+{
+	virtual void setup(R_constant* C) { RCache.set_c(C, ps_ssfx_ice_color_far.x, ps_ssfx_ice_color_far.y, ps_ssfx_ice_color_far.z, 1.0f); }
+} binder_ssfx_ice_color_far;
+
+static class cl_ssfx_flowmap_setup : public R_constant_setup
+{
+	virtual void setup(R_constant* C) { RCache.set_c(C, ps_ssfx_flowmap_setup); }
+} binder_ssfx_flowmap_setup;
+
+static class cl_ssfx_dev_1 : public R_constant_setup
+{
+	virtual void setup(R_constant* C) { RCache.set_c(C, ps_ssfx_dev_1); }
+} binder_ssfx_dev_1;
+
+static class cl_ssfx_dev_2 : public R_constant_setup
+{
+	virtual void setup(R_constant* C) { RCache.set_c(C, ps_ssfx_dev_2); }
+} binder_ssfx_dev_2;
+
+static class cl_ssfx_dev_3 : public R_constant_setup
+{
+	virtual void setup(R_constant* C) { RCache.set_c(C, ps_ssfx_dev_3); }
+} binder_ssfx_dev_3;
 
 static class ssfx_fTimeDelta : public R_constant_setup
 {
@@ -1507,6 +1574,7 @@ void CBlender_Compile::SetMapping()
 	r_Constant("m_wv_prev", &binder_wv_prev);
 	r_Constant("m_vp_prev", &binder_vp_prev);
 	r_Constant("m_wvp_prev", &binder_wvp_prev);
+	r_Constant("m_prev_to_curr", &binder_prev_to_curr);
 
 	r_Constant("m_xform_v", &tree_binder_m_xform_v);
 	r_Constant("m_xform", &tree_binder_m_xform);
@@ -1628,6 +1696,14 @@ void CBlender_Compile::SetMapping()
 	r_Constant("ssfx_wsetup_grass", &ssfx_wind_grass);
 	r_Constant("ssfx_wsetup_trees", &ssfx_wind_trees);
 	r_Constant("ssfx_lut", &ssfx_lut);
+	r_Constant("ssfx_upscaling_setup", &binder_ssfx_upscaling_setup);
+	r_Constant("ssfx_ice", &binder_ssfx_ice);
+	r_Constant("ssfx_ice_color_close", &binder_ssfx_ice_color_close);
+	r_Constant("ssfx_ice_color_far", &binder_ssfx_ice_color_far);
+	r_Constant("ssfx_flowmap_setup", &binder_ssfx_flowmap_setup);
+	r_Constant("ssfx_dev_1", &binder_ssfx_dev_1);
+	r_Constant("ssfx_dev_2", &binder_ssfx_dev_2);
+	r_Constant("ssfx_dev_3", &binder_ssfx_dev_3);
 
 	// Shader stuff
 	r_Constant("shader_param_1", &dev_param_1);

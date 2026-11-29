@@ -21,16 +21,34 @@ float Luma(float3 c)
 // AMD FidelityFX Robust Contrast-Adaptive Sharpening (RCAS) with anti-ringing clamp
 float4 main(PSIn i) : SV_Target
 {
-    int2 dims = int2(vScreenParams.xy);
-    int2 p = clamp(int2(i.pos.xy), int2(0, 0), dims - 1);
+    uint srcW = 0, srcH = 0;
+    g_TaaColor.GetDimensions(srcW, srcH);
+    int2 dims = int2(max(srcW, 1u), max(srcH, 1u));
+    int2 dstDims = int2(vScreenParams.xy);
+    int2 p = (dims.x == dstDims.x && dims.y == dstDims.y)
+        ? clamp(int2(i.pos.xy), int2(0, 0), dims - 1)
+        : clamp(int2(i.uv * float2(dims)), int2(0, 0), dims - 1);
 
     float3 e = g_TaaColor.Load(int3(p, 0)).rgb;
 
     float sharpness = saturate(vTaaParams.y);
+    float skipMask = 0.0f;
 #ifdef USE_MSAA
-    float skipMask = g_MotionVectors.Load(p, 0).w;
+    uint mvW = 0, mvH = 0, mvS = 0;
+    g_MotionVectors.GetDimensions(mvW, mvH, mvS);
+    if (mvW > 0 && mvH > 0)
+    {
+        int2 mvP = clamp(int2(i.uv * float2(mvW, mvH)), int2(0, 0), int2(mvW, mvH) - 1);
+        skipMask = g_MotionVectors.Load(mvP, 0).w;
+    }
 #else
-    float skipMask = g_MotionVectors.Load(int3(p, 0)).w;
+    uint mvW = 0, mvH = 0;
+    g_MotionVectors.GetDimensions(mvW, mvH);
+    if (mvW > 0 && mvH > 0)
+    {
+        int2 mvP = clamp(int2(i.uv * float2(mvW, mvH)), int2(0, 0), int2(mvW, mvH) - 1);
+        skipMask = g_MotionVectors.Load(int3(mvP, 0)).w;
+    }
 #endif
 
     // Bypass sharpening when disabled or inside True PIP scope lens mask

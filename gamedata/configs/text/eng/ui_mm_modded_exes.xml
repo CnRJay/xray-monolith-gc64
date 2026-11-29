@@ -1634,6 +1634,93 @@
 		<text>Meaning depends on the installed reflex sight shader. Range: 0 to 1000. Default: 0.</text>
 	</string>
 
+	<!-- Upscaling & Low Latency Page -->
+	<string id="ui_mm_menu_upscaling">
+		<text>Upscaling &amp; Latency</text>
+	</string>
+	<string id="ui_mm_upscaling_modded_exes">
+		<text>UPSCALING &amp; LOW LATENCY</text>
+	</string>
+	<string id="ui_mm_upscaling_header_dlss">
+		<text>NVIDIA DLSS 4.5 Settings</text>
+	</string>
+	<string id="ui_mm_upscaling_header_fsr">
+		<text>AMD FidelityFX FSR 3.1.2 Settings</text>
+	</string>
+	<string id="ui_mm_upscaling_header_taa">
+		<text>Native Compute TAA Settings</text>
+	</string>
+
+	<string id="ui_mm_modded_exes_visual_upscaling_r4_upscaler">
+		<text>Upscaling Method (r4_upscaler)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r4_upscaler_desc">
+		<text>Selects the temporal anti-aliasing and hardware upscaling backend. Changing this option dynamically displays only the settings supported by the chosen upscaler.\n \nNVIDIA DLSS 4.5 uses Tensor Cores via Streamline (requires an RTX GPU and Streamline DLLs in bin/). AMD FidelityFX FSR 3.1.2 is built directly into the executable and runs on all GPUs. Native Compute TAA + RCAS runs at full native resolution with zero external DLLs. Default: Native Compute TAA + RCAS.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r4_reflex">
+		<text>NVIDIA Reflex Low Latency (r4_reflex)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r4_reflex_desc">
+		<text>Reduces system input latency on NVIDIA GPUs via Streamline Reflex/PCL (with NVAPI fallback). On + Boost keeps GPU clocks elevated in CPU-bound areas. Automatically ignored on non-NVIDIA GPUs. Default: On.</text>
+	</string>
+
+	<string id="ui_mm_modded_exes_visual_upscaling_r4_dlss_quality">
+		<text>DLSS Super Resolution Mode (r4_upscaler_quality)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r4_dlss_quality_desc">
+		<text>Controls the internal 3D render scale reconstructed by NVIDIA DLSS. HUD, menus, PDA, and post-processing always render at full native resolution.\n \nDLAA (100% Native), Quality (67%), Balanced (58%), Performance (50%), Ultra Performance (33%). Default: DLAA (100% Native).</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r4_dlss_preset">
+		<text>DLSS Neural Model Preset (r4_dlss_preset)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r4_dlss_preset_desc">
+		<text>Automatically selects the best NVIDIA DLSS Transformer model for each quality mode, or lets you force a specific preset.\n \nAuto (Recommended) uses the fast Transformer Preset K across every quality mode so Performance and Ultra Performance deliver maximum FPS gains.\nAuto (DLSS 4.5 Quality) switches automatically to Preset K for DLAA/Quality/Balanced, Preset M for Performance, and Preset L for Ultra Performance (heavier GPU cost on Performance/Ultra Performance for maximum detail reconstruction). Default: Auto (Recommended).</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r4_dlss_sharpness">
+		<text>Post-DLSS RCAS Sharpening (r4_native_rcas_sharpness)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r4_dlss_sharpness_desc">
+		<text>Optional AMD FidelityFX Robust Contrast-Adaptive Sharpening applied after DLSS reconstruction. Set to 0 for raw DLSS output. Default: 0.45.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r4_dlss_automip">
+		<text>Automatic Texture Mip-Bias (r4_upscaler_automipmap)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r4_dlss_automip_desc">
+		<text>Automatically applies negative texture LOD mip-bias when rendering below native resolution so world and weapon textures remain crisp after DLSS upscaling. Default: On.</text>
+	</string>
+
+	<string id="ui_mm_modded_exes_visual_upscaling_r4_fsr_quality">
+		<text>FSR 3.1 Quality Mode (r4_upscaler_quality)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r4_fsr_quality_desc">
+		<text>Controls the internal 3D render scale reconstructed by AMD FidelityFX FSR 3.1.2. HUD, menus, PDA, and post-processing always render at full native resolution.\n \nNative AA (100%), Quality (67%), Balanced (58%), Performance (50%), Ultra Performance (33%). Default: Native AA (100%).</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r4_fsr_sharpness">
+		<text>FSR RCAS Sharpening (r4_native_rcas_sharpness)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r4_fsr_sharpness_desc">
+		<text>AMD FidelityFX Robust Contrast-Adaptive Sharpening applied after FSR 3.1.2 upscaling. Set to 0 to disable sharpening. Default: 0.45.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r4_fsr_automip">
+		<text>Automatic Texture Mip-Bias (r4_upscaler_automipmap)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r4_fsr_automip_desc">
+		<text>Automatically applies negative texture LOD mip-bias when rendering below native resolution so world and weapon textures remain crisp after FSR upscaling. Default: On.</text>
+	</string>
+
+	<string id="ui_mm_modded_exes_visual_upscaling_r4_native_taa">
+		<text>Native Compute TAA (r4_native_taa)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r4_native_taa_desc">
+		<text>Single-pass compute TAA using 16-phase Halton jitter, 5-tap Catmull-Rom bicubic history (eliminates panning smear), 3x3 closest-depth velocity dilation, Karis YCoCg variance clipping, and True PIP scope lens protection. Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r4_taa_sharpness">
+		<text>Post-TAA RCAS Sharpening (r4_native_rcas_sharpness)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r4_taa_sharpness_desc">
+		<text>AMD FidelityFX Robust Contrast-Adaptive Sharpening with anti-ringing clamping applied after Native Compute TAA. Set to 0 to disable sharpening. Default: 0.45.</text>
+	</string>
+
 	<!-- Next-Gen Native DX11 Compute Graphics Page -->
 	<string id="ui_mm_menu_native_graphics">
 		<text>Next-Gen Graphics</text>
@@ -1657,7 +1744,19 @@
 		<text>NVIDIA Reflex Low Latency (r4_reflex)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_reflex_desc">
-		<text>Reduces system input latency on NVIDIA GPUs by pacing CPU frame submission directly to GPU completion. On + Boost keeps GPU clocks elevated in CPU-bound areas. Automatically ignored on non-NVIDIA GPUs. Default: On.</text>
+		<text>Reduces system input latency on NVIDIA GPUs via Streamline Reflex/PCL (with NVAPI fallback). On + Boost keeps GPU clocks elevated in CPU-bound areas. Automatically ignored on non-NVIDIA GPUs. Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_dlss_preset">
+		<text>NVIDIA DLSS Model Preset (r4_dlss_preset)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_dlss_preset_desc">
+		<text>Selects the NVIDIA DLSS neural model preset (Default lets the runtime pick automatically; Presets J, K, L, and M use the latest Transformer models when nvngx_dlss.dll 310.x is installed in bin/). Default: Auto.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_upscaler_automipmap">
+		<text>Automatic Upscaler Texture Mip-Bias (r4_upscaler_automipmap)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_upscaler_automipmap_desc">
+		<text>Automatically applies negative texture LOD mip-bias when rendering below native resolution so world and weapon textures remain sharp after DLSS or FSR upscaling. Default: On.</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_optimize_legacy_btn">
 		<text>Optimize Legacy FPS Traps</text>
@@ -2021,16 +2120,19 @@
 		<text>Native Compute TAA + RCAS</text>
 	</string>
 	<string id="ui_mm_lst_native_upscaler_dlss">
-		<text>NVIDIA DLSS / DLAA (DX11 Runtime)</text>
+		<text>NVIDIA DLSS 4.5 / DLAA</text>
 	</string>
 	<string id="ui_mm_lst_native_upscaler_fsr2">
-		<text>AMD FSR 2.2 (DX11 Runtime)</text>
+		<text>AMD FidelityFX FSR 3.1.2</text>
 	</string>
 	<string id="ui_mm_lst_native_upscaler_q_native">
-		<text>Native AA / DLAA (100%)</text>
+		<text>DLAA / Native AA (100%)</text>
 	</string>
-	<string id="ui_mm_lst_native_upscaler_q_ultra">
-		<text>Ultra Quality (77%)</text>
+	<string id="ui_mm_lst_native_dlss_q_dlaa">
+		<text>DLAA (100% Native)</text>
+	</string>
+	<string id="ui_mm_lst_native_fsr_q_native">
+		<text>Native AA (100%)</text>
 	</string>
 	<string id="ui_mm_lst_native_upscaler_q_quality">
 		<text>Quality (67%)</text>
@@ -2040,6 +2142,33 @@
 	</string>
 	<string id="ui_mm_lst_native_upscaler_q_perf">
 		<text>Performance (50%)</text>
+	</string>
+	<string id="ui_mm_lst_native_upscaler_q_ultraperf">
+		<text>Ultra Performance (33%)</text>
+	</string>
+	<string id="ui_mm_lst_native_dlss_preset_default">
+		<text>Default (Auto)</text>
+	</string>
+	<string id="ui_mm_lst_native_dlss_preset_auto_fast">
+		<text>Auto (Recommended - Fast Transformer)</text>
+	</string>
+	<string id="ui_mm_lst_native_dlss_preset_auto_45">
+		<text>Auto (DLSS 4.5 Quality - K / M / L)</text>
+	</string>
+	<string id="ui_mm_lst_native_dlss_preset_f">
+		<text>Manual: Preset F (Legacy CNN)</text>
+	</string>
+	<string id="ui_mm_lst_native_dlss_preset_j">
+		<text>Manual: Preset J (Transformer Gen 1)</text>
+	</string>
+	<string id="ui_mm_lst_native_dlss_preset_k">
+		<text>Manual: Preset K (Fast Transformer)</text>
+	</string>
+	<string id="ui_mm_lst_native_dlss_preset_l">
+		<text>Manual: Preset L (DLSS 4.5 Ultra Perf)</text>
+	</string>
+	<string id="ui_mm_lst_native_dlss_preset_m">
+		<text>Manual: Preset M (DLSS 4.5 Performance)</text>
 	</string>
 	<string id="ui_mm_lst_native_tonemap_legacy">
 		<text>Legacy (Uncharted 2)</text>
