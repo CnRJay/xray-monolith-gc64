@@ -206,13 +206,13 @@ void main(uint3 id : SV_DispatchThreadID)
         t += stepSize;
     }
 
-    // Distance atmospheric horizon fade so distant clouds merge naturally into weather fog
-    float horizonFade = smoothstep(0.015f, 0.16f, rayDir.y);
-    float distFade = exp(-tStart * 0.000045f);
-    float finalOpacity = (1.0f - transmittance) * horizonFade * lerp(0.35f, 1.0f, distFade);
+    // Distance atmospheric horizon fade so distant clouds merge naturally into weather/mod skybox horizons
+    float horizonFade = smoothstep(0.03f, 0.20f, rayDir.y);
+    float distFade = exp(-tStart * 0.000048f);
+    float finalOpacity = (1.0f - transmittance) * horizonFade * lerp(0.32f, 1.0f, distFade);
 
     // Blend distant cloud radiance toward weather horizon fog color
-    float3 horizonColor = lerp(vFogColorWorld.rgb, vSkyColor.rgb, 0.35f);
+    float3 horizonColor = lerp(vFogColorWorld.rgb, vSkyColor.rgb, 0.32f);
     accumLight = lerp(horizonColor * finalOpacity, accumLight * horizonFade, lerp(0.38f, 1.0f, distFade));
 
     g_CloudRaw[id.xy] = float4(max(accumLight, 0.0f), saturate(1.0f - finalOpacity));

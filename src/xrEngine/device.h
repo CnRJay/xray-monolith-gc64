@@ -554,6 +554,7 @@ public:
 		float bloom_threshold = 3.5f;
 		float bloom_exposure = 3.0f;
 		float bloom_sky_intensity = 0.6f;
+		float weather_cloud_coverage = -1.f;
 
 		Fvector4 hud_params{ 0.f, 0.f, 0.f, 0.f };
 		Fvector4 hud_fov_params{ 0.f, 0.f, 0.f, 0.f };

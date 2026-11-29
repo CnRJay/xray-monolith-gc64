@@ -86,6 +86,8 @@ float4 main(PSIn i) : SV_Target
     float3 viewRay = normalize(ReconstructViewPos(i.uv, 1.0f));
     float3 worldRay = normalize(mul(viewRay, (float3x3)mInvView));
 
+    float aerialStrength = saturate(vSkyColor.w);
+
     // Sky pixel (viewZ <= 0.001 in X-Ray G-buffer)
     if (viewZ <= 0.001f)
     {
@@ -93,6 +95,18 @@ float4 main(PSIn i) : SV_Target
         float3 physSky = (skyBlend > 0.001f)
             ? EvalPhysicalSky(worldRay, vSunDirWorld.xyz, vSunDirWorld.w, vCloudColor.w) * tmScale
             : float3(0.0f, 0.0f, 0.0f);
+
+        // Mode 1 (Mod Skybox + Aerial Perspective): preserve 100% of the authored skybox cubemap
+        // and add only a subtle atmospheric Mie solar aureole occluded by 3D volumetric clouds.
+        float3 subtleHalo = float3(0.0f, 0.0f, 0.0f);
+        if (skyBlend <= 0.001f && aerialStrength > 0.01f && vSunDirWorld.w > 0.01f && vSunDirWorld.y > -0.04f)
+        {
+            float cosTheta = dot(worldRay, vSunDirWorld.xyz);
+            float mie = pow(saturate(cosTheta), 18.0f) * 0.14f + pow(saturate(cosTheta), 140.0f) * 0.28f;
+            float clearness = (1.0f - vCloudColor.w * 0.88f) * (1.0f - smoothstep(0.65f, 0.95f, vSkyParams.z) * 0.65f);
+            float elevMask = smoothstep(0.01f, 0.14f, worldRay.y);
+            subtleHalo = vCloudColor.rgb * (mie * vSunDirWorld.w * clearness * elevMask * aerialStrength) * tmScale;
+        }
 
         float3 cloudRgb = float3(0.0f, 0.0f, 0.0f);
         float cloudTrans = 1.0f;
@@ -106,25 +120,25 @@ float4 main(PSIn i) : SV_Target
             }
         }
 
-        // Exact composition: Out = cloudRgb + lerp(OldSky, physSky, skyBlend) * cloudTrans
+        // Exact composition: Out = cloudRgb + (lerp(OldSky, physSky, skyBlend) + subtleHalo) * cloudTrans
         // With Src = ONE, Dest = SRC_ALPHA:
-        //   return.rgb = cloudRgb + physSky * (skyBlend * cloudTrans)
+        //   return.rgb = cloudRgb + (physSky * skyBlend + subtleHalo) * cloudTrans
         //   return.a   = (1.0 - skyBlend) * cloudTrans
-        float3 outRgb = cloudRgb + physSky * (skyBlend * cloudTrans);
+        float3 outRgb = cloudRgb + (physSky * skyBlend + subtleHalo) * cloudTrans;
         float outTrans = (1.0f - skyBlend) * cloudTrans;
         return float4(clamp(outRgb, 0.0f, 32.0f), saturate(outTrans));
     }
 
     // Distant outdoor geometry: subtle Rayleigh + Mie aerial perspective haze
-    if (vSkyParams.x > 0.01f && viewZ > 45.0f)
+    if (aerialStrength > 0.01f && viewZ > 45.0f)
     {
         float fogFar = max(vFogColorWorld.w, 120.0f);
         float distNorm = saturate((viewZ - 45.0f) / max(fogFar * 1.45f, 180.0f));
-        float aerialAmt = distNorm * distNorm * 0.24f * saturate(vSkyParams.x);
+        float aerialAmt = distNorm * distNorm * 0.22f * aerialStrength;
 
         float cosTheta = dot(worldRay, vSunDirWorld.xyz);
         float mie = pow(saturate(cosTheta), 6.0f) * vSunDirWorld.w * (1.0f - vCloudColor.w * 0.75f);
-        float3 aerialCol = lerp(vFogColorWorld.rgb, vSkyColor.rgb, 0.28f) + vCloudColor.rgb * (mie * 0.22f);
+        float3 aerialCol = lerp(vFogColorWorld.rgb, vSkyColor.rgb, 0.28f) + vCloudColor.rgb * (mie * 0.20f);
         aerialCol *= tmScale;
 
         return float4(clamp(aerialCol * aerialAmt, 0.0f, 16.0f), saturate(1.0f - aerialAmt));

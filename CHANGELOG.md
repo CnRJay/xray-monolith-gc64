@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- **Weather-Mod & Atmospherics-Preserving 3D Volumetric Sky & Clouds (`r4_native_sky`, `r4_native_clouds`)**:
+  - Upgraded `r4_native_sky` to 3 modes (`0` = Off, `1` = Mod Skybox + Aerial Perspective [default], `2` = Procedural Sky Blend). Mode `1` preserves 100% of weather-mod skybox cubemaps and horizon color matching (such as Atmospherics) while adding distant terrain aerial perspective haze and subtle Mie solar aureole.
+  - Added weather-cycle cloud coverage sensing (`weather_cloud_coverage` in `SRenderEnvSnapshot`) so weather mods that leave `clouds_color` at `0` (and bake clouds into skyboxes) still drive accurate 3D volumetric cloud coverage across clear, partly cloudy, cloudy, foggy, rainy, and storm cycles, with a softer horizon fade for seamless skybox blending.
+
 ### Added
 - **Native DX11 Compute Graphics Foundation (Tier 0)**:
   - Added single-pass LDS-accelerated **Hi-Z Min/Max Linear Depth Pyramid** (`R16G16_FLOAT`, full mip chain) in `r4_native_graphics.h/.cpp` (`native_hiz_build.cs`, `native_hiz_reduce.cs`) built per viewport (`TargetMain` and `TargetSVP`) right after G-Buffer fill.

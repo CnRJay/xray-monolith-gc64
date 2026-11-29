@@ -1860,16 +1860,16 @@
 	</string>
 
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_sky">
-		<text>Physically-Based Sky &amp; Aerial Perspective (r4_native_sky)</text>
+		<text>Sky Atmosphere &amp; Aerial Perspective (r4_native_sky)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_sky_desc">
-		<text>Rayleigh and Mie physical atmospheric scattering for skies, sunsets, and distant terrain aerial perspective harmonized with Zone weather presets. Default: On.</text>
+		<text>Controls sky atmosphere integration. Mod Skybox + Aerial Perspective preserves 100% of weather-mod skyboxes (such as Atmospherics) and horizon fog while adding distant terrain aerial perspective and subtle sun halo. Procedural Sky Blend mixes a physical Rayleigh/Mie sky over the skybox using r4_native_sky_blend. Default: Mod Skybox + Aerial Perspective.</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_sky_blend">
-		<text>Physical Sky Blend (r4_native_sky_blend)</text>
+		<text>Procedural Sky Blend (r4_native_sky_blend)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_sky_blend_desc">
-		<text>Blends the physical Rayleigh/Mie sky with Anomaly's skybox textures (0.0 = stock skybox, 0.65 = harmonized blend, 1.0 = full physical atmosphere). Default: 0.65.</text>
+		<text>Used only when r4_native_sky is set to Procedural Sky Blend. Blends the physical Rayleigh/Mie sky with the skybox cubemap (0.0 = mod skybox, 1.0 = full procedural sky). Default: 0.65.</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_clouds">
 		<text>3D Volumetric Clouds (r4_native_clouds)</text>
@@ -2049,6 +2049,12 @@
 	</string>
 	<string id="ui_mm_lst_native_tonemap_agx_punchy">
 		<text>AgX Punchy</text>
+	</string>
+	<string id="ui_mm_lst_native_sky_mod_aerial">
+		<text>Mod Skybox + Aerial Perspective</text>
+	</string>
+	<string id="ui_mm_lst_native_sky_procedural">
+		<text>Procedural Sky Blend</text>
 	</string>
 	<string id="ui_mm_lst_native_q_low">
 		<text>Low</text>

@@ -232,7 +232,14 @@ local _full = filter_false(page {
 	line {},
 
 	-- Sky Atmosphere, 3D Volumetric Clouds & Moving Cloud Shadows
-	get_item_if_exists(list_bool { id = "r4_native_sky", def = "1" }),
+	get_item_if_exists(list {
+		id = "r4_native_sky",
+		content = {
+			{ "0", "native_off" },
+			{ "1", "native_sky_mod_aerial" },
+			{ "2", "native_sky_procedural" },
+		},
+	}),
 	get_item_if_exists(track {
 		id = "r4_native_sky_blend",
 		def = 0.65,

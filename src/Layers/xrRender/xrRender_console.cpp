@@ -1766,7 +1766,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_native_bloom", &ps_r4_native_bloom, 0, 1);
 	CMD4(CCC_Float, "r4_native_bloom_intensity", &ps_r4_native_bloom_intensity, 0.0f, 2.5f);
 	CMD4(CCC_Float, "r4_native_bloom_threshold", &ps_r4_native_bloom_threshold, 0.2f, 4.0f);
-	CMD4(CCC_Integer, "r4_native_sky", &ps_r4_native_sky, 0, 1);
+	CMD4(CCC_Integer, "r4_native_sky", &ps_r4_native_sky, 0, 2);
 	CMD4(CCC_Float, "r4_native_sky_blend", &ps_r4_native_sky_blend, 0.0f, 1.0f);
 	CMD4(CCC_Integer, "r4_native_clouds", &ps_r4_native_clouds, 0, 1);
 	CMD4(CCC_Float, "r4_native_clouds_coverage", &ps_r4_native_clouds_coverage, 0.0f, 2.0f);

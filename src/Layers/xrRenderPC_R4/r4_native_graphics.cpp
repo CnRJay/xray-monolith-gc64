@@ -2497,11 +2497,25 @@ void CNativeGraphics::PopulateSkyCloudCB(bool sunEnabled, bool isSVP)
 	const bool underground = (ps_ssfx_is_underground != 0);
 	const float rainClamped = clampr(rainDens, 0.0f, 1.0f);
 	const float covMult = clampr(ps_r4_native_clouds_coverage, 0.0f, 2.0f);
-	const float rawCov = clampr(0.24f + _max(clampr(cloudsAlpha, 0.0f, 1.0f) * 0.58f, rainClamped * 0.72f), 0.14f, 0.95f);
+	const float weatherCov = Device.m_rt_env.valid ? Device.m_rt_env.weather_cloud_coverage : -1.0f;
+	float baseCov = 0.24f;
+	if (cloudsAlpha > 0.02f)
+	{
+		const float alphaCov = 0.20f + clampr(cloudsAlpha, 0.0f, 1.0f) * 0.62f;
+		baseCov = (weatherCov >= 0.0f) ? (alphaCov * 0.55f + weatherCov * 0.45f) : alphaCov;
+	}
+	else if (weatherCov >= 0.0f)
+	{
+		// Weather mods like Atmospherics leave clouds_color at 0 and encode mood via weather cycles + skyboxes.
+		baseCov = weatherCov;
+	}
+	const float rawCov = clampr(_max(baseCov, 0.20f + rainClamped * 0.72f), 0.12f, 0.95f);
 	const float coverage = clampr(rawCov * covMult, 0.02f, 0.98f);
 	const float densityScale = 0.85f + rainClamped * 0.65f;
 
-	const float skyBlend = ps_r4_native_sky ? clampr(ps_r4_native_sky_blend, 0.0f, 1.0f) : 0.0f;
+	// r4_native_sky: 0 = Off, 1 = Mod Skybox + Aerial Perspective (preserves Atmospherics cubemaps), 2 = Procedural Sky Blend
+	const float skyBlend = (ps_r4_native_sky >= 2) ? clampr(ps_r4_native_sky_blend, 0.0f, 1.0f) : 0.0f;
+	const float aerialStrength = (ps_r4_native_sky == 1) ? 1.0f : skyBlend;
 	const float cloudsOn = (ps_r4_native_clouds && m_cloudsBuiltThisFrame) ? 1.0f : 0.0f;
 	const float cloudTemporal = (m_cloudHistoryValid && !isSVP) ? 0.86f : 0.0f;
 
@@ -2517,7 +2531,7 @@ void CNativeGraphics::PopulateSkyCloudCB(bool sunEnabled, bool isSVP)
 	m_cbData.vSsrEnv.set(hemiCol.x, hemiCol.y, hemiCol.z, rainClamped);
 	m_cbData.vSsrFog.w = underground ? 1.0f : 0.0f;
 	m_cbData.vSkyParams.set(skyBlend, cloudsOn, coverage, densityScale);
-	m_cbData.vSkyColor.set(_max(skyCol.x, 0.0f), _max(skyCol.y, 0.0f), _max(skyCol.z, 0.0f), 1.0f);
+	m_cbData.vSkyColor.set(_max(skyCol.x, 0.0f), _max(skyCol.y, 0.0f), _max(skyCol.z, 0.0f), aerialStrength);
 	m_cbData.vCloudParams.set(float(m_halfWidth), float(m_halfHeight), float(m_frameCounter), cloudTemporal);
 	m_cbData.vCloudColor.set(_max(sunCol.x, 0.0f), _max(sunCol.y, 0.0f), _max(sunCol.z, 0.0f), rainClamped);
 	m_cbData.vCloudWind.set(m_cloudWindAccumX, m_cloudWindAccumZ, 1200.0f, 3100.0f);
