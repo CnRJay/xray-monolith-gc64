@@ -453,8 +453,9 @@ void CRender::render_lights(light_Package& LP)
 			}
 
 			RCache.set_xform_world(Fidentity);
-			RCache.set_xform_view(Device.mView);
-			RCache.set_xform_project(Device.mProject);
+			const bool on_rt = CRenderThread::IsOnRenderThread();
+			RCache.set_xform_view(on_rt ? Device.m_rt_view.mView : Device.mView);
+			RCache.set_xform_project(on_rt ? Device.m_rt_view.mProject : Device.mProject);
 
 			if (!L_spot_s.empty())
 			{

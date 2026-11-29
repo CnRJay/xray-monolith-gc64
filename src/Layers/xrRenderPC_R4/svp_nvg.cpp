@@ -14,7 +14,7 @@ bool CRenderTarget::svp_nvg_pass()
 	extern Fvector4 ps_dev_param_8;
 	const bool active = ps_dev_param_8.x >= 1.f;
 	const bool split = ps_r__svp_nvg_objective && active && Device.true_pip_on
-		&& Device.m_SecondViewport.IsSVPActive()
+		&& Device.IsRenderSVPActive()
 		&& this == RImplementation.TargetMain
 		&& !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty();
 	if (!split)

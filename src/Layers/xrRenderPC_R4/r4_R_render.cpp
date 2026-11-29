@@ -838,7 +838,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 	//  Redotix99: for 3D Shader Based Scopes
 	// legacy fallback, main view only, skip under true PiP where the fakescope consumer is excluded
 	if (scope_3D_fake_enabled && Target == TargetMain
-		&& !(Device.true_pip_on && Device.m_SecondViewport.IsSVPActive()))
+		&& !(Device.true_pip_on && Device.IsRenderSVPActive()))
 	{
 		ID3D11Resource* zbuffer_res;
 		HW.pBaseZB->GetResource(&zbuffer_res);
@@ -952,8 +952,11 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 			// the weapon drains through the same scope camera as the world
 			// the near plane hides everything behind the front lens
 			svp_stats::cpu_begin(svp_stats::CPU_HUD);
-			if (scope_svp_enabled >= 2 && vp.eyepiece.radius > EPS
-				&& vp.svp_front_use_m > EPS)
+			const bool on_rt = CRenderThread::IsOnRenderThread();
+			const float eyep_r = on_rt ? Device.m_rt_view.svp_eyepiece.radius : vp.eyepiece.radius;
+			const float front_use = on_rt ? Device.m_rt_view.svp_front_use_m : vp.svp_front_use_m;
+			if (scope_svp_enabled >= 2 && eyep_r > EPS
+				&& front_use > EPS)
 			{
 				const auto& svp_mat = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.matrices[1] : Device.matrices[1];
 				RCache.set_xform_view(svp_mat.mView);
@@ -1332,10 +1335,10 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted)
 			Device.m_SecondViewport.svp_reflex_capture_ok = TargetSVP->draw_hybrid_reflex();
 			if (Device.m_SecondViewport.svp_reflex_capture_ok)
 			{
-				Device.m_SecondViewport.svp_reflex_capture_epoch =
-					Device.m_SecondViewport.svp_optic_epoch;
-				Device.m_SecondViewport.svp_reflex_capture_session =
-					Device.m_SecondViewport.GetSVPSession();
+				const bool on_rt = CRenderThread::IsOnRenderThread();
+				Device.m_SecondViewport.svp_reflex_capture_epoch = on_rt
+					? Device.m_rt_view.svp_optic_epoch : Device.m_SecondViewport.svp_optic_epoch;
+				Device.m_SecondViewport.svp_reflex_capture_session = Device.GetRenderSVPSession();
 			}
 		}
 		svp_stats::cpu_end(svp_stats::CPU_MISC);

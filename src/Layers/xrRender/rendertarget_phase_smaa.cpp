@@ -204,7 +204,7 @@ void CRenderTarget::phase_ssfx_taa()
 	// stamp the raw TAA skip mask over the lens after prepare
 	// the main resolve then keeps the SVP resolved image
 	if (ps_r__svp_taa_mask && Device.true_pip_on && !Device.m_SecondViewport.m_render_pass_is_svp
-		&& this == RImplementation.TargetMain && Device.m_SecondViewport.IsSVPActive()
+		&& this == RImplementation.TargetMain && Device.IsRenderSVPActive()
 		&& !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty())
 	{
 		PIX_EVENT(SVP_TAA_HARD_MASK);

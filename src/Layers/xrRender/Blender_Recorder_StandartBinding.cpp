@@ -291,7 +291,7 @@ class cl_eye_PL : public R_constant_setup
 	Fvector tV;
 	virtual void setup(R_constant* C)
 	{
-		Fvector& V = RDEVICE.vCameraPosition;
+		const Fvector& V = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.vCameraPosition : RDEVICE.vCameraPosition;
 		tV = tV.lerp(tV, V, scope_fog_interp);
 
 		RCache.set_c(C, tV.x, tV.y, tV.z, 1);
@@ -304,7 +304,7 @@ class cl_eye_D : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
 	{
-		Fvector& V = RDEVICE.vCameraDirection;
+		const Fvector& V = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.vCameraDirection : RDEVICE.vCameraDirection;
 		RCache.set_c(C, V.x, V.y, V.z, 0);
 	}
 };
@@ -316,7 +316,7 @@ class cl_eye_DL : public R_constant_setup
 	Fvector tV;
 	virtual void setup(R_constant* C)
 	{
-		Fvector& V = RDEVICE.vCameraDirection;
+		const Fvector& V = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.vCameraDirection : RDEVICE.vCameraDirection;
 		tV = tV.lerp(tV, V, scope_fog_interp);
 
 		RCache.set_c(C, tV.x, tV.y, tV.z, 0);
@@ -329,7 +329,7 @@ class cl_eye_N : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
 	{
-		Fvector& V = RDEVICE.vCameraTop;
+		const Fvector& V = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.vCameraTop : RDEVICE.vCameraTop;
 		RCache.set_c(C, V.x, V.y, V.z, 0);
 	}
 };
@@ -423,7 +423,7 @@ static class s3ds_param_1 : public R_constant_setup
 		// the crescent swing envelope runs only when g_svp_crescent is on, off (default) the 3DSS
 		// exit-pupil value passes through raw so a non-crescent pip scope stays stock 3DSS faithful
 		float z = ps_s3ds_param_1.z;
-		const bool scoped = Device.true_pip_on && Device.m_SecondViewport.IsSVPActive();
+		const bool scoped = Device.true_pip_on && Device.IsRenderSVPActive();
 		if (g_svp_crescent && scoped && z > 0.001f)
 		{
 			// aggressiveness tracks absolute magnification, loose at 1x and snug at high power
@@ -432,7 +432,9 @@ static class s3ds_param_1 : public R_constant_setup
 			const float snug = 1.3f + (0.55f - 1.3f) * t;
 			// geometry snaps snug early and holds through the drain, the alpha fade in the
 			// shader finishes before the pupil reopens so the crescent never pops out
-			float gp = Device.m_SecondViewport.svp_shadow_gain * 4.f;
+			const float shadow_gain = CRenderThread::IsOnRenderThread()
+				? Device.m_rt_view.svp_shadow_gain : Device.m_SecondViewport.svp_shadow_gain;
+			float gp = shadow_gain * 4.f;
 			clamp(gp, 0.f, 1.f);
 			z *= 3.0f + (snug - 3.0f) * gp;
 			if (z < 0.08f) z = 0.08f;
@@ -959,7 +961,7 @@ static class dev_param_8 : public R_constant_setup
 // pip sss weapon dof while scoped rides r__svp_wpn_dof, 0 zeroes the constants
 static bool svp_wpn_dof_off()
 {
-	return !ps_r__svp_wpn_dof && Device.true_pip_on && Device.m_SecondViewport.IsSVPActive();
+	return !ps_r__svp_wpn_dof && Device.true_pip_on && Device.IsRenderSVPActive();
 }
 
 static class ssfx_wpn_dof_1 : public R_constant_setup

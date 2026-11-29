@@ -449,8 +449,13 @@ IC void FillSprite(FVF::LIT*& pv, const Fvector& pos, const Fvector& dir, const 
 	_t = _mm_load_ss((float*)&T.x);
 	_t = _mm_loadh_pi(_t, (__m64*)&T.y);
 
-	_r = _mm_load_ss((float*)&RDEVICE.vCameraDirection.x);
-	_r = _mm_loadh_pi(_r, (__m64*)&RDEVICE.vCameraDirection.y);
+#ifndef _EDITOR
+	const Fvector& camDir = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.vCameraDirection : RDEVICE.vCameraDirection;
+#else
+	const Fvector& camDir = RDEVICE.vCameraDirection;
+#endif
+	_r = _mm_load_ss((float*)&camDir.x);
+	_r = _mm_loadh_pi(_r, (__m64*)&camDir.y);
 
 	_t1 = _mm_shuffle_ps(_t, _t, _MM_SHUFFLE(0, 3, 1, 2));
 	_t2 = _mm_shuffle_ps(_t, _t, _MM_SHUFFLE(2, 0, 1, 3));
@@ -516,6 +521,18 @@ bool ParticleRenderStream(FVF::LIT* pv, u32 count, PAPI::Particle * particles, C
 	// Xottab_DUTY: changed angle to be float instead of DWORD
 	// But it must be 0xFFFFFFFF or otherwise some particles won't play
 	float angle = 0xFFFFFFFF;
+#ifndef _EDITOR
+	const bool on_rt = CRenderThread::IsOnRenderThread();
+	const float cur_dt = on_rt ? Device.m_rt_view.fTimeDelta : Device.fTimeDelta;
+	const Fvector& camPos = on_rt ? Device.m_rt_view.vCameraPosition : Device.vCameraPosition;
+	const Fvector& camTop = on_rt ? Device.m_rt_view.vCameraTop : RDEVICE.vCameraTop;
+	const Fvector& camRight = on_rt ? Device.m_rt_view.vCameraRight : RDEVICE.vCameraRight;
+#else
+	const float cur_dt = Device.fTimeDelta;
+	const Fvector& camPos = Device.vCameraPosition;
+	const Fvector& camTop = RDEVICE.vCameraTop;
+	const Fvector& camRight = RDEVICE.vCameraRight;
+#endif
 
 
 	for (u32 i = 0; i != count; ++i)
@@ -531,7 +548,7 @@ bool ParticleRenderStream(FVF::LIT* pv, u32 count, PAPI::Particle * particles, C
 			}
 			else
 			{
-				float dt = 1.f-10.f*Device.fTimeDelta;
+				float dt = 1.f-10.f*cur_dt;
 				clamp(dt,0.f,0.99f);
 				m.posI.inertion(m.pos, dt);
 				m.rotI.inertion(m.rot, dt);
@@ -543,7 +560,7 @@ bool ParticleRenderStream(FVF::LIT* pv, u32 count, PAPI::Particle * particles, C
 		Fvector wp_eff;
 		pPE->m_XFORM.transform_tiny(wp_eff, m.posI);
 
-		if (Device.vCameraPosition.distance_to_sqr(wp_eff) > _sqr(g_pGamePersistent->Environment().CurrentEnv->fog_distance))
+		if (camPos.distance_to_sqr(wp_eff) > _sqr(g_pGamePersistent->Environment().CurrentEnv->fog_distance))
 		{
 			return true;
 		}
@@ -638,11 +655,11 @@ bool ParticleRenderStream(FVF::LIT* pv, u32 count, PAPI::Particle * particles, C
 		{
 			if (pPE->m_RT_Flags.is(CParticleEffect::flRT_XFORM))
 			{
-				FillSprite(pv, RDEVICE.vCameraTop, RDEVICE.vCameraRight, wp_eff, lt, rb, r_x, r_y, color_rgba_f(m.colorR, m.colorG, m.colorB, m.colorA), sina, cosa);
+				FillSprite(pv, camTop, camRight, wp_eff, lt, rb, r_x, r_y, color_rgba_f(m.colorR, m.colorG, m.colorB, m.colorA), sina, cosa);
 			}
 			else
 			{
-				FillSprite(pv, RDEVICE.vCameraTop, RDEVICE.vCameraRight, m.posI, lt, rb, r_x, r_y, color_rgba_f(m.colorR, m.colorG, m.colorB, m.colorA), sina, cosa);
+				FillSprite(pv, camTop, camRight, m.posI, lt, rb, r_x, r_y, color_rgba_f(m.colorR, m.colorG, m.colorB, m.colorA), sina, cosa);
 			}
 		}
 	}
@@ -678,6 +695,7 @@ void CParticleEffect::Render(float)
 			if (dwCount)
 			{
 #ifndef _EDITOR
+				const bool on_rt = CRenderThread::IsOnRenderThread();
 				CHudInitializer initalizer(false);
 				if (GetHudMode())
 				{
@@ -685,18 +703,31 @@ void CParticleEffect::Render(float)
 					{
 						// scope pass, the hud matrices would pair the main view with the svp projection,
 						// bind the pass camera instead so the flash sits on the drained muzzle with real depth
-						Device.mView.set(Device.matrices[1].mView);
-						Device.mProject.set(Device.matrices[1].mProject);
-						Device.mFullTransform.mul(Device.mProject, Device.mView);
-						Device.m_pRender->SetCacheXform(Device.mView, Device.mProject);
-						RImplementation.rmNormal();
-						ApplyTexgen(Device.mFullTransform);
+						if (on_rt)
+						{
+							auto& RV = Device.m_rt_view;
+							RV.mView.set(RV.matrices[1].mView);
+							RV.mProject.set(RV.matrices[1].mProject);
+							RV.mFullTransform.mul(RV.mProject, RV.mView);
+							Device.m_pRender->SetCacheXform(RV.mView, RV.mProject);
+							RImplementation.rmNormal();
+							ApplyTexgen(RV.mFullTransform);
+						}
+						else
+						{
+							Device.mView.set(Device.matrices[1].mView);
+							Device.mProject.set(Device.matrices[1].mProject);
+							Device.mFullTransform.mul(Device.mProject, Device.mView);
+							Device.m_pRender->SetCacheXform(Device.mView, Device.mProject);
+							RImplementation.rmNormal();
+							ApplyTexgen(Device.mFullTransform);
+						}
 					}
 					else
 					{
 						initalizer.SetHudMode();
 						RImplementation.rmNear();
-						ApplyTexgen(Device.mFullTransform);
+						ApplyTexgen(on_rt ? Device.m_rt_view.mFullTransform : Device.mFullTransform);
 					}
 				}
 #endif
@@ -714,7 +745,7 @@ void CParticleEffect::Render(float)
 				{
 					RImplementation.rmNormal();
 					initalizer.SetDefaultMode();
-					ApplyTexgen(Device.mFullTransform);
+					ApplyTexgen(on_rt ? Device.m_rt_view.mFullTransform : Device.mFullTransform);
 				}
 #endif
 			}

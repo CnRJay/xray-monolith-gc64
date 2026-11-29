@@ -259,7 +259,7 @@ Fmatrix* CDSGraphManager::svp_pose_of(Fmatrix* p)
 {
 	if (!p || p == &Fidentity) // world statics all push identity, none of them can be a latch source
 		return p;
-	if (m_svp_pose_frame == Device.dwFrame)
+	if (m_svp_pose_frame == Device.GetRenderFrame())
 		for (auto& pose : m_svp_pose)
 			if (pose.source == p)
 				return &pose.value;
@@ -272,7 +272,7 @@ bool CDSGraphManager::svp_lens_bone_of(dxRender_Visual* v, Fmatrix& out)
 	CSkeletonX* skeleton = fast_dynamic_cast<CSkeletonX*>(v);
 	if (skeleton && skeleton->SVP_BoneSnapshotXform(out))
 		return true;
-	if (m_svp_bone_frame == Device.dwFrame)
+	if (m_svp_bone_frame == Device.GetRenderFrame())
 		for (const auto& bone : m_svp_bone)
 			if (bone.visual == v)
 			{
@@ -449,11 +449,19 @@ static bool svp_objective_hud_filter_ready()
 	extern int scope_svp_enabled;
 	extern int ps_r__svp_optic_body_suppress;
 	auto& vp = Device.m_SecondViewport;
+	const bool on_rt = CRenderThread::IsOnRenderThread();
+	const u32 cur_frame = Device.GetRenderFrame();
+	const u32 cur_session = Device.GetRenderSVPSession();
+	const u32 cam_domain = on_rt ? Device.m_rt_view.svp_camera_domain : vp.svp_camera_domain;
+	const u32 cam_frame = on_rt ? Device.m_rt_view.svp_camera_frame : vp.svp_camera_frame;
+	const u32 cam_session = on_rt ? Device.m_rt_view.svp_camera_session : vp.svp_camera_session;
+	const float eye_r = on_rt ? Device.m_rt_view.svp_eyepiece.radius : vp.eyepiece.radius;
+	const float obj_r = on_rt ? Device.m_rt_view.svp_objective.radius : vp.objective.radius;
 	return ps_r__svp_optic_body_suppress && scope_svp_enabled >= 2
-		&& Device.true_pip_on && vp.IsSVPActive()
-		&& vp.svp_camera_domain == CSecondVPParams::camera_objective
-		&& vp.SnapshotExact(vp.svp_camera_frame, vp.svp_camera_session, Device.dwFrame)
-		&& vp.eyepiece.radius > EPS && vp.objective.radius > EPS;
+		&& Device.true_pip_on && Device.IsRenderSVPActive()
+		&& cam_domain == CSecondVPParams::camera_objective
+		&& cur_session != 0 && cam_session == cur_session && cam_frame == cur_frame
+		&& eye_r > EPS && obj_r > EPS;
 }
 
 void CDSGraphManager::svp_classify_objective_hud(dxRender_Visual* visual, Fmatrix* matrix,
@@ -464,9 +472,12 @@ void CDSGraphManager::svp_classify_objective_hud(dxRender_Visual* visual, Fmatri
 		return;
 
 	auto& vp = Device.m_SecondViewport;
-	const Fvector origin = vp.eyepiece.m_W.c;
+	const bool on_rt = CRenderThread::IsOnRenderThread();
+	const auto& eyep = on_rt ? Device.m_rt_view.svp_eyepiece : vp.eyepiece;
+	const auto& obj = on_rt ? Device.m_rt_view.svp_objective : vp.objective;
+	const Fvector origin = eyep.m_W.c;
 	Fvector axis;
-	axis.sub(vp.objective.m_W.c, origin);
+	axis.sub(obj.m_W.c, origin);
 	const float tube = axis.magnitude();
 	if (!_valid(tube) || tube <= EPS)
 	{
@@ -495,8 +506,9 @@ void CDSGraphManager::svp_classify_objective_hud(dxRender_Visual* visual, Fmatri
 	admission.radius = visual->vis.sphere.R;
 	// screen frame lateral offsets name each candidate clock direction in the dump
 	{
+		const Fvector& cam_top = on_rt ? Device.m_rt_view.vCameraTop : Device.vCameraTop;
 		Fvector sr;
-		sr.crossproduct(Device.vCameraTop, axis);
+		sr.crossproduct(cam_top, axis);
 		if (sr.square_magnitude() > EPS_S)
 		{
 			sr.normalize();
@@ -514,7 +526,7 @@ void CDSGraphManager::svp_classify_objective_hud(dxRender_Visual* visual, Fmatri
 		|| role == IDSGraphManager::hud_optic;
 	const bool size_ok = _valid(admission.radius) && admission.radius > EPS
 		&& admission.radius < tube * 1.75f;
-	const float body_radius = std::max(vp.eyepiece.radius, vp.objective.radius) * 1.75f + 0.01f;
+	const float body_radius = std::max(eyep.radius, obj.radius) * 1.75f + 0.01f;
 	const bool wrap = admission.radial < admission.radius * 0.6f
 		&& admission.radius < tube * 0.3f;
 	const bool axis_overlap = _valid(admission.radial)
@@ -564,12 +576,23 @@ void CDSGraphManager::r_dsgraph_render_hud_svp()
 	{
 		std::sort(graph.begin(), graph.end());
 		const auto& vp = Device.m_SecondViewport;
+		const bool on_rt = CRenderThread::IsOnRenderThread();
+		const u32 cur_frame = Device.GetRenderFrame();
+		const u32 cur_session = Device.GetRenderSVPSession();
+		const u32 cur_epoch = on_rt ? Device.m_rt_view.svp_optic_epoch : vp.svp_optic_epoch;
+		const u32 cam_frame = on_rt ? Device.m_rt_view.svp_camera_frame : vp.svp_camera_frame;
+		const u32 cam_session = on_rt ? Device.m_rt_view.svp_camera_session : vp.svp_camera_session;
+		const u32 lens_frame = on_rt ? Device.m_rt_view.svp_lens_frame : vp.svp_lens_frame;
+		const auto& eyep = on_rt ? Device.m_rt_view.svp_eyepiece : vp.eyepiece;
+		const auto& obj = on_rt ? Device.m_rt_view.svp_objective : vp.objective;
+		const float front_use = on_rt ? Device.m_rt_view.svp_front_use_m : vp.svp_front_use_m;
+		const auto& svp_mat = on_rt ? Device.m_rt_view.matrices[1] : Device.matrices[1];
 		Fvector ax;
-		ax.sub(vp.objective.m_W.c, vp.eyepiece.m_W.c);
+		ax.sub(obj.m_W.c, eyep.m_W.c);
 		const float len2 = ax.square_magnitude();
 		const float tube = _sqrt(len2);
 		// the near measure runs from the live camera plane, a clip-on front sits past the objective
-		const float measure_front = _max(tube, vp.svp_front_use_m);
+		const float measure_front = _max(tube, front_use);
 		const bool objective_filter = svp_objective_hud_filter_ready();
 		u32 admit_candidates = 0;
 		u32 admit_suppressed = 0;
@@ -577,15 +600,17 @@ void CDSGraphManager::r_dsgraph_render_hud_svp()
 		float clipon_axial = -1.f;
 		extern int ps_r__svp_cop_diag;
 		static u32 s_hud_diag_ms = 0;
-		const bool diag = ps_r__svp_cop_diag && (Device.dwTimeGlobal - s_hud_diag_ms > 3000);
+		const u32 cur_ms = on_rt ? Device.m_rt_view.dwTimeGlobal : Device.dwTimeGlobal;
+		const bool diag = ps_r__svp_cop_diag && (cur_ms - s_hud_diag_ms > 3000);
+		const bool cam_exact = cur_session != 0 && cam_session == cur_session && cam_frame == cur_frame;
 		const bool relative_diag = ps_r__svp_cop_diag >= 2
-			&& vp.svp_lens_frame == Device.dwFrame
-			&& vp.SnapshotExact(vp.svp_camera_frame, vp.svp_camera_session, Device.dwFrame)
+			&& lens_frame == cur_frame
+			&& cam_exact
 			&& vp.svp_lens_root && vp.svp_lens_visual;
 		SSvpRelativeProbe relative_probe;
 		if (diag)
 		{
-			s_hud_diag_ms = Device.dwTimeGlobal;
+			s_hud_diag_ms = cur_ms;
 			PipMsg("[SVP-HUD] tube=%.1fcm items=%u objectiveFilter=%d",
 				tube * 100.f, (u32)graph.size(), objective_filter ? 1 : 0);
 		}
@@ -597,18 +622,16 @@ void CDSGraphManager::r_dsgraph_render_hud_svp()
 		float min_axial = -1.f;
 		CFrustum cone;
 		bool cone_ok = false;
-		if (objective_filter
-			&& Device.m_SecondViewport.SnapshotExact(Device.m_SecondViewport.svp_camera_frame,
-				Device.m_SecondViewport.svp_camera_session, Device.dwFrame))
+		if (objective_filter && cam_exact)
 		{
 			Fmatrix full;
-			full.mul(Device.matrices[1].mProject, Device.matrices[1].mView);
+			full.mul(svp_mat.mProject, svp_mat.mView);
 			cone.CreateFromMatrix(full, FRUSTUM_P_LRTB);
 			cone_ok = true;
 		}
 		// any part ahead of the plane measures, and the depth used is where the cone actually
 		// reaches the geometry, so a barrel under the optical axis measures further out as zoom rises
-		const Fvector cone_origin = vp.eyepiece.m_W.c;
+		const Fvector cone_origin = eyep.m_W.c;
 		Fvector cone_axis = ax;
 		if (tube > EPS)
 			cone_axis.div(tube);
@@ -726,7 +749,7 @@ void CDSGraphManager::r_dsgraph_render_hud_svp()
 		{
 			if (t.entries.empty())
 				return -1.f;
-			const Fmatrix& P = Device.matrices[1].mProject;
+			const Fmatrix& P = svp_mat.mProject;
 			if (!(P._11 > EPS) || !(P._22 > EPS))
 				return -1.f;
 			const float tx = 1.f / P._11;
@@ -983,9 +1006,9 @@ void CDSGraphManager::r_dsgraph_render_hud_svp()
 			bus.svp_clipon_axial = clipon_axial;
 			bus.svp_hud_min_bones = measured_bones;
 			bus.svp_hud_axis_skip = axis_bones;
-			bus.svp_hud_min_frame = Device.dwFrame;
-			bus.svp_hud_min_session = bus.GetSVPSession();
-			bus.svp_hud_min_epoch = bus.svp_optic_epoch;
+			bus.svp_hud_min_frame = cur_frame;
+			bus.svp_hud_min_session = cur_session;
+			bus.svp_hud_min_epoch = cur_epoch;
 		}
 		if (relative_diag && relative_probe.valid)
 		{

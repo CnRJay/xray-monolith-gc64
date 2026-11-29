@@ -761,7 +761,7 @@ void CRenderTarget::phase_combine()
 			if (g_pGamePersistent) g_pGamePersistent->OnRenderPPUI_PP(); // PP-UI
 			// pip the composited lens must not warp, stamp the mask neutral over its footprint
 			if (ps_r__svp_distort_guard && Device.true_pip_on && this == RImplementation.TargetMain
-				&& Device.m_SecondViewport.IsSVPActive()
+				&& Device.IsRenderSVPActive()
 				&& !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty())
 			{
 				if (ps_r__svp_stats) ++svp_stats_distort_guard; // overlay proof the distort guard stamped
@@ -827,7 +827,7 @@ void CRenderTarget::phase_combine()
 	if (this == RImplementation.TargetMain
 		&& (scope_3D_fake_enabled
 			|| (Device.true_pip_on
-				&& (Device.m_SecondViewport.IsSVPActive()
+				&& (Device.IsRenderSVPActive()
 					|| !RImplementation.GMBase.RGraph.mapReflexHUDSorted.empty()
 					|| !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty()))))
 	{
@@ -921,7 +921,7 @@ void CRenderTarget::phase_combine()
 
 	// pip the physical scope renders the sight when the true-PiP SVP is live, the 2D shader-scope
 	// overlay (crookr fakescope) would paint its own floating reticle over the rigid image
-	if (scope_fake_enabled && !(Device.true_pip_on && Device.m_SecondViewport.IsSVPActive()))
+	if (scope_fake_enabled && !(Device.true_pip_on && Device.IsRenderSVPActive()))
 	{
 		phase_fakescope(); //crookr
 	}

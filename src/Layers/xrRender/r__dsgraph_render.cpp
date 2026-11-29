@@ -149,9 +149,13 @@ static bool svp_objective_hud_window()
 {
 #if RENDER == R_R4
 	auto& vp = Device.m_SecondViewport;
-	return svp_mode2_hud_window() && vp.svp_camera_frame == Device.dwFrame
-		&& vp.svp_camera_session == vp.GetSVPSession()
-		&& vp.svp_front_use_m > EPS;
+	const bool on_rt = CRenderThread::IsOnRenderThread();
+	const u32 cam_frame = on_rt ? Device.m_rt_view.svp_camera_frame : vp.svp_camera_frame;
+	const u32 cam_session = on_rt ? Device.m_rt_view.svp_camera_session : vp.svp_camera_session;
+	const float front_use = on_rt ? Device.m_rt_view.svp_front_use_m : vp.svp_front_use_m;
+	return svp_mode2_hud_window() && cam_frame == Device.GetRenderFrame()
+		&& cam_session == Device.GetRenderSVPSession()
+		&& front_use > EPS;
 #else
 	return false;
 #endif
