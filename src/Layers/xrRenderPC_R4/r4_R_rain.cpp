@@ -266,7 +266,7 @@ void CRender::extract_rain_occlusion()
 {
 	m_rain_occ_render_pending = false;
 
-	if (!ps_r4_native_graphics || (!ps_r4_native_wetness && !ps_r4_native_rain))
+	if (!ps_r4_native_graphics || (!ps_r4_native_wetness && !ps_r4_native_rain && !ps_r4_native_water))
 		return;
 	if (!pOutdoorSector || ps_ssfx_is_underground != 0 || !g_pGamePersistent || !g_pGamePersistent->Environment().CurrentEnv)
 		return;

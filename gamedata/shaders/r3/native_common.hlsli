@@ -8,6 +8,7 @@ cbuffer NativeFrameCB : register(b0)
     row_major float4x4 mProj;
     row_major float4x4 mPrevViewProj;
     row_major float4x4 mRainOccViewProj;
+    row_major float4x4 mWaterWorld;
 
     float4 vScreenParams;   // x = W, y = H, z = 1/W, w = 1/H
     float4 vProjParams;     // x = P00, y = P11, z = P20, w = P21
@@ -40,6 +41,9 @@ cbuffer NativeFrameCB : register(b0)
     float4 vFogColorWorld;     // xyz = live weather fog_color, w = fogFar
     float4 vExposureParams;    // x = middleGray, y = lowLum, z = adaptDt, w = tonemapAmount (0..1)
     float4 vTonemapParams;     // x = mode (1=AgX Filmic, 2=AgX Punchy), y = exposureMult, z = gamma, w = unused
+    float4 vWaterParams1;      // x = waveStrength, y = turbidity, z = reflStrength, w = causticsStrength
+    float4 vWaterParams2;      // x = ssrSteps, y = rainRippleScale, z = foamStrength, w = envBlendWeight
+    float4 vWaterAmbient;      // xyz = live weather ambient color, w = unused
 };
 
 static const float NATIVE_PI = 3.14159265359f;

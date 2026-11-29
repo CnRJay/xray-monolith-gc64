@@ -587,6 +587,10 @@ Shader* CResourceManager::_lua_Create(LPCSTR d_shader, LPCSTR s_textures)
 		C.bDetail = dxRenderDeviceRender::Instance().Resources->m_textures_description.GetDetailTexture(
 			C.L_textures[0], C.detail_texture, C.detail_scaler);
 		S.E[1] = C._lua_Compile(s_shader, "normal");
+#if RENDER == R_R4
+		if (S.E[1] && S.E[1]->flags.bDistort && strstr(s_shader, "effects_water"))
+			S.E[1]->flags.isWater = TRUE;
+#endif
 	}
 
 	// Compile element

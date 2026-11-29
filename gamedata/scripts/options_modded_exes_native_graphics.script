@@ -205,6 +205,35 @@ local _full = filter_false(page {
 
 	line {},
 
+	-- Native PBR Water
+	get_item_if_exists(list_bool { id = "r4_native_water", def = "1" }),
+	get_item_if_exists(list {
+		id = "r4_native_water_quality",
+		def = "1",
+		content = {
+			{ "0", "native_q_low" },
+			{ "1", "native_q_med" },
+			{ "2", "native_q_high" },
+		},
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_water_turbidity",
+		def = 1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_water_reflections",
+		def = 1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_water_caustics",
+		def = 1.0,
+		step = 0.05,
+	}),
+
+	line {},
+
 	-- Sky Atmosphere, 3D Volumetric Clouds & Moving Cloud Shadows
 	get_item_if_exists(list {
 		id = "r4_native_sky",

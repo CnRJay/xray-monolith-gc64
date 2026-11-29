@@ -537,76 +537,120 @@ void CRenderTarget::phase_combine()
 		gen0_dirty = true; // the ssr combine pass composites straight into rt_Generic_0
 	}
 
-	// pip water SSR only at level 0 (the reflective water below needs it, the SSS shader discards it
-	// otherwise), always on the main
-	const bool water_chain = RImplementation.o.ssfx_water
-		&& ((svp_pass && ps_r__svp_skip_ssr == 0) || !Device.m_SecondViewport.IsSVPFrame());
-	// lean drops the whole chain with no water in the graph, one clear on the way in kills the stale reflection
-	const bool lean_water = (ps_r__pp_lean != 0) && RImplementation.GMBase.RGraph.mapWater.empty();
-	if (water_chain && lean_water)
+	const bool use_native_water = (ps_r4_native_graphics && ps_r4_native_water
+		&& m_native_gfx && m_native_gfx->HasHiZThisFrame());
+
+	if (use_native_water)
 	{
-		if (!m_lean_water_cleared)
+		tm_beg(svp_stats::SEC_C_WATER);
+		if (!RImplementation.o.dx10_msaa)
+			u_setrt(rt_Generic_0, 0, 0, HW.pBaseZB);
+		else
+			u_setrt(rt_Generic_0_r, 0, 0, rt_MSAADepth->pZRT);
+
+		if (!RImplementation.GMBase.RGraph.mapWater.empty())
 		{
-			FLOAT ClearWater[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-			HW.pContext->ClearRenderTargetView(rt_ssfx_water->pRT, ClearWater);
-			m_lean_water_cleared = true;
+			CNativeGraphics* rainSrc = (RImplementation.TargetMain && RImplementation.TargetMain->m_native_gfx)
+				? RImplementation.TargetMain->m_native_gfx : m_native_gfx;
+			ID3D11Texture2D* sceneTex = static_cast<ID3D11Texture2D*>(RImplementation.o.dx10_msaa
+				? rt_Generic_0_r->pTexture->surface_get() : rt_Generic_0->pTexture->surface_get());
+			ID3D11RenderTargetView* sceneRtv = RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT;
+			ID3D11DepthStencilView* depthDsv = RImplementation.o.dx10_msaa ? rt_MSAADepth->pZRT : HW.pBaseZB;
+			ID3D11ShaderResourceView* posSrv = rt_Position ? rt_Position->pTexture->get_SRView() : nullptr;
+			ID3D11ShaderResourceView* env0Srv = t_envmap_0 ? t_envmap_0->get_SRView() : nullptr;
+			ID3D11ShaderResourceView* env1Srv = t_envmap_1 ? t_envmap_1->get_SRView() : nullptr;
+			ID3D11ShaderResourceView* tmSrv = rt_LUM_pool[0] ? rt_LUM_pool[0]->pTexture->get_SRView() : nullptr;
+			ID3D11ShaderResourceView* rainOccSrv = (rainSrc && rainSrc->HasRainOcclusion()) ? rainSrc->GetRainOccSrv() : nullptr;
+			const Fmatrix& rainOccVp = rainSrc ? rainSrc->GetRainOcclusionViewProj() : Fidentity;
+			const bool rainOccValid = (rainSrc && rainSrc->HasRainOcclusion());
+
+			if (m_native_gfx->RenderWater(sceneTex, sceneRtv, depthDsv, posSrv, env0Srv, env1Srv, tmSrv,
+				rainOccSrv, rainOccVp, rainOccValid,
+				Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
+				RImplementation.o.dx10_msaa != 0, svp_pass, !svp_pass))
+			{
+				gen0_dirty = true;
+			}
 		}
-		svp_stats_lean_flags |= svp_stats::LEAN_WATER;
+		else if (ps_r__pp_lean != 0)
+		{
+			svp_stats_lean_flags |= svp_stats::LEAN_WATER;
+		}
+		tm_end(svp_stats::SEC_C_WATER);
 	}
-	tm_beg(svp_stats::SEC_C_WATER);
-	if (water_chain && !lean_water)
+	else
 	{
-		m_lean_water_cleared = false;
-		FLOAT ColorRGBA[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-		HW.pContext->ClearRenderTargetView(rt_ssfx_temp->pRT, ColorRGBA);
-		HW.pContext->ClearRenderTargetView(rt_ssfx_temp2->pRT, ColorRGBA);
+		// pip water SSR only at level 0 (the reflective water below needs it, the SSS shader discards it
+		// otherwise), always on the main
+		const bool water_chain = RImplementation.o.ssfx_water
+			&& ((svp_pass && ps_r__svp_skip_ssr == 0) || !Device.m_SecondViewport.IsSVPFrame());
+		// lean drops the whole chain with no water in the graph, one clear on the way in kills the stale reflection
+		const bool lean_water = (ps_r__pp_lean != 0) && RImplementation.GMBase.RGraph.mapWater.empty();
+		if (water_chain && lean_water)
+		{
+			if (!m_lean_water_cleared)
+			{
+				FLOAT ClearWater[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+				HW.pContext->ClearRenderTargetView(rt_ssfx_water->pRT, ClearWater);
+				m_lean_water_cleared = true;
+			}
+			svp_stats_lean_flags |= svp_stats::LEAN_WATER;
+		}
+		tm_beg(svp_stats::SEC_C_WATER);
+		if (water_chain && !lean_water)
+		{
+			m_lean_water_cleared = false;
+			FLOAT ColorRGBA[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+			HW.pContext->ClearRenderTargetView(rt_ssfx_temp->pRT, ColorRGBA);
+			HW.pContext->ClearRenderTargetView(rt_ssfx_temp2->pRT, ColorRGBA);
+
+			if (!RImplementation.o.dx10_msaa)
+				u_setrt(rt_ssfx_temp, 0, 0, 0);
+			else
+				u_setrt(rt_ssfx_temp, 0, 0, 0);
+
+			float w = float(Device.m_rt_view.dwWidth);
+			float h = float(Device.m_rt_view.dwHeight);
+
+			// Render Scale
+			set_viewport_size(HW.pContext, w / ps_ssfx_water.x, h / ps_ssfx_water.x);
+
+			// Render Water SSR
+			RCache.set_xform_world(Fidentity);
+			RImplementation.GMBase.r_dsgraph_render_water_ssr();
+
+			// Restore Viewport
+			set_viewport_size(HW.pContext, w, h);
+
+			// Save Frame
+			svp_copy_begin(SVP_CP_SCENE, rt_copy_bytes(rt_ssfx_water));
+			HW.pContext->CopyResource(rt_ssfx_water->pTexture->surface_get(), rt_ssfx_temp->pTexture->surface_get());
+			svp_copy_end(SVP_CP_SCENE);
+
+			// Water SSR Blur
+			phase_ssfx_water_blur();
+
+			// Water waves
+			phase_ssfx_water_waves();
+		}
 
 		if (!RImplementation.o.dx10_msaa)
-			u_setrt(rt_ssfx_temp, 0, 0, 0);
+			u_setrt(rt_Generic_0, 0, 0, HW.pBaseZB);
 		else
-			u_setrt(rt_ssfx_temp, 0, 0, 0);
+			u_setrt(rt_Generic_0_r, 0, 0, rt_MSAADepth->pZRT);
 
-		float w = float(Device.m_rt_view.dwWidth);
-		float h = float(Device.m_rt_view.dwHeight);
-
-		// Render Scale
-		set_viewport_size(HW.pContext, w / ps_ssfx_water.x, h / ps_ssfx_water.x);
-
-		// Render Water SSR
+		// Final water rendering ( All the code above can be omitted if the Water module isn't installed )
+		// pip the SSS water shader flattens the scope water (ssfx_issvp), force_water_reflect turns the
+		// reflection back on for the SVP draw at level 0, do not clear the shared mapWater (main pass needs it)
+		Device.m_SecondViewport.force_water_reflect = svp_pass && (ps_r__svp_skip_ssr == 0);
 		RCache.set_xform_world(Fidentity);
-		RImplementation.GMBase.r_dsgraph_render_water_ssr();
-
-		// Restore Viewport
-		set_viewport_size(HW.pContext, w, h);
-
-		// Save Frame
-		svp_copy_begin(SVP_CP_SCENE, rt_copy_bytes(rt_ssfx_water));
-		HW.pContext->CopyResource(rt_ssfx_water->pTexture->surface_get(), rt_ssfx_temp->pTexture->surface_get());
-		svp_copy_end(SVP_CP_SCENE);
-
-		// Water SSR Blur
-		phase_ssfx_water_blur();
-
-		// Water waves
-		phase_ssfx_water_waves();
+		const u32 water_calls0 = RCache.stat.calls;
+		RImplementation.GMBase.r_dsgraph_render_water(!svp_pass);
+		if (RCache.stat.calls != water_calls0)
+			gen0_dirty = true;
+		Device.m_SecondViewport.force_water_reflect = false;
+		tm_end(svp_stats::SEC_C_WATER);
 	}
-
-	if (!RImplementation.o.dx10_msaa)
-		u_setrt(rt_Generic_0, 0, 0, HW.pBaseZB);
-	else
-		u_setrt(rt_Generic_0_r, 0, 0, rt_MSAADepth->pZRT);
-
-	// Final water rendering ( All the code above can be omitted if the Water module isn't installed )
-	// pip the SSS water shader flattens the scope water (ssfx_issvp), force_water_reflect turns the
-	// reflection back on for the SVP draw at level 0, do not clear the shared mapWater (main pass needs it)
-	Device.m_SecondViewport.force_water_reflect = svp_pass && (ps_r__svp_skip_ssr == 0);
-	RCache.set_xform_world(Fidentity);
-	const u32 water_calls0 = RCache.stat.calls;
-	RImplementation.GMBase.r_dsgraph_render_water(!svp_pass);
-	if (RCache.stat.calls != water_calls0)
-		gen0_dirty = true;
-	Device.m_SecondViewport.force_water_reflect = false;
-	tm_end(svp_stats::SEC_C_WATER);
 
 	tm_beg(svp_stats::SEC_C_RAIN);
 	{

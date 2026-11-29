@@ -22,6 +22,7 @@ public:
 	virtual void Load(const char* N, IReader* data, u32 dwFlags);
 	virtual void Copy(dxRender_Visual* pFrom);
 	virtual void Release();
+	const FSlideWindowItem& GetSWI() const { return nSWI; }
 private:
 	FProgressive(const FProgressive& other);
 	void operator=(const FProgressive& other);

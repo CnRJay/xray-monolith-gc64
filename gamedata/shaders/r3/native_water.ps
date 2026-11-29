@@ -1,0 +1,413 @@
+#include "native_common.hlsli"
+
+struct WaterVSOut
+{
+    float4 clipPos  : SV_Position;
+    float3 posWorld : TEXCOORD0;
+    float3 posView  : TEXCOORD1;
+    float4 vertData : TEXCOORD2; // rgb = baked vertex tint, a = sun occlusion
+    float  hemiOcc  : TEXCOORD3;
+};
+
+Texture2D<float4>   g_SceneColor : register(t0);
+#ifdef USE_MSAA
+Texture2DMS<float4> g_Position   : register(t1);
+#else
+Texture2D<float4>   g_Position   : register(t1);
+#endif
+Texture2D<float4>   g_WaterWaves : register(t2);
+Texture2D<float2>   g_HiZ        : register(t3);
+Texture3D<float4>   g_STBN       : register(t4);
+Texture2D<float>    g_RainOcc    : register(t5);
+TextureCube<float4> g_Env0       : register(t6);
+TextureCube<float4> g_Env1       : register(t7);
+Texture2D<float4>   g_Tonemap    : register(t8);
+
+SamplerState           g_SmpPoint  : register(s0);
+SamplerState           g_SmpLinear : register(s1);
+SamplerState           g_SmpWrap   : register(s2);
+SamplerComparisonState g_SmpShadow : register(s3);
+
+float LoadSceneViewZ(int2 pix)
+{
+    int2 maxPix = int2(vScreenParams.xy) - int2(1, 1);
+    pix = clamp(pix, int2(0, 0), maxPix);
+#ifdef USE_MSAA
+    float z = g_Position.Load(pix, 0).z;
+#else
+    float z = g_Position.Load(int3(pix, 0)).z;
+#endif
+    return (z <= 0.001f || isnan(z) || isinf(z)) ? HIZ_SKY_DEPTH : z;
+}
+
+float2 RainRippleHash(float2 p)
+{
+    float3 p3 = frac(float3(p.xyx) * float3(0.1031f, 0.1030f, 0.0973f));
+    p3 += dot(p3, p3.yzx + 33.33f);
+    return frac((p3.xx + p3.yz) * p3.zy);
+}
+
+// Multi-ring expanding concentric raindrop ripples in world XZ
+float2 ComputeWaterRainRipples(float2 worldXZ, float timeSec, float rainAmount)
+{
+    if (rainAmount <= 0.02f)
+        return float2(0.0f, 0.0f);
+
+    float2 slope = float2(0.0f, 0.0f);
+    [unroll]
+    for (int layer = 0; layer < 2; ++layer)
+    {
+        float scale = (layer == 0) ? 1.85f : 3.25f;
+        float speed = (layer == 0) ? 1.45f : 1.95f;
+        float2 p = worldXZ * scale + float2(float(layer) * 19.3f, float(layer) * 7.1f);
+        float2 cell = floor(p);
+        float2 f = frac(p);
+
+        [unroll]
+        for (int dy = -1; dy <= 1; ++dy)
+        {
+            [unroll]
+            for (int dx = -1; dx <= 1; ++dx)
+            {
+                float2 nb = float2(float(dx), float(dy));
+                float2 h = RainRippleHash(cell + nb);
+                float t = frac(timeSec * speed * (0.75f + 0.45f * h.x) + h.y);
+                float2 delta = f - (nb + 0.18f + 0.64f * h);
+                float dist = length(delta);
+
+                float maxR = 0.62f;
+                float ringR = t * maxR;
+                float ringDelta = dist - ringR;
+                float env = exp(-ringDelta * ringDelta * 130.0f) * (1.0f - t) * smoothstep(0.0f, 0.07f, t);
+                float wave = cos(ringDelta * 36.0f) * env;
+                float2 dir = (dist > 1e-4f) ? (delta / dist) : float2(0.0f, 0.0f);
+                slope += dir * wave * (layer == 0 ? 0.34f : 0.22f);
+            }
+        }
+    }
+    return slope * saturate(rainAmount * 1.4f);
+}
+
+float3 SampleSkyCubemap(float3 worldDir, float mip, float tmScale, float skyVis)
+{
+    if (vSsrFog.w > 0.5f)
+        return float3(0.0f, 0.0f, 0.0f);
+
+    float3 d = normalize(float3(worldDir.x, max(worldDir.y, 0.02f), worldDir.z));
+    float3 e0 = g_Env0.SampleLevel(g_SmpLinear, d, mip).rgb;
+    float3 e1 = g_Env1.SampleLevel(g_SmpLinear, d, mip).rgb;
+    float3 env = lerp(e0, e1, saturate(vWaterParams2.w));
+    return max(env * vSkyColor.rgb * (tmScale * skyVis), 0.0f);
+}
+
+// Shared Hi-Z screen-space reflection raymarch for water surfaces
+float4 TraceWaterHiZSSR(float3 viewOrigin, float3 viewReflDir, uint2 pix, float maxDist)
+{
+    int maxSteps = int(vWaterParams2.x);
+    if (maxSteps <= 0 || viewReflDir.z < -0.85f)
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+
+    float4 stbn = SampleSTBN(g_STBN, pix, uint(vGtaoExtra.w));
+    float jitter = stbn.x;
+
+    // March in view space with adaptive exponential step growth + Hi-Z acceleration
+    float rayLen = min(maxDist, max(25.0f, viewOrigin.z * 3.5f));
+    float startT = max(0.06f, viewOrigin.z * 0.008f);
+    float3 prevPos = viewOrigin + viewReflDir * startT;
+    float prevZDiff = 0.0f;
+    float prevT = startT;
+
+    float hizMaxMip = max(vMisc.x - 1.0f, 0.0f);
+    float2 hitUV = float2(0.0f, 0.0f);
+    bool hit = false;
+
+    [loop]
+    for (int i = 0; i < maxSteps; ++i)
+    {
+        float frac0 = (float(i) + jitter) / float(maxSteps);
+        float t = lerp(startT, rayLen, frac0 * frac0);
+        float3 samplePos = viewOrigin + viewReflDir * t;
+        if (samplePos.z <= 0.15f)
+            break;
+
+        float3 proj = ProjectViewPosToUV(samplePos);
+        if (any(proj.xy < 0.002f) || any(proj.xy > 0.998f))
+            break;
+
+        // Coarse Hi-Z mip on distant steps, mip 0 near surface for sharp reflections
+        float mip = clamp(frac0 * 2.5f, 0.0f, min(3.0f, hizMaxMip));
+        float2 hiz = g_HiZ.SampleLevel(g_SmpPoint, proj.xy, mip);
+        float sceneMinZ = hiz.x;
+        float sceneMaxZ = hiz.y;
+
+        // Never reflect foreground HUD weapon geometry
+        if (sceneMinZ < 1.25f)
+        {
+            prevPos = samplePos;
+            prevT = t;
+            continue;
+        }
+
+        float zDiff = samplePos.z - sceneMinZ;
+        float thickness = max(0.35f, t * 0.14f + (sceneMaxZ - sceneMinZ) * 0.5f);
+
+        if (zDiff > 0.0f && zDiff < thickness && sceneMinZ < HIZ_SKY_DEPTH * 0.5f)
+        {
+            // 4-step binary refinement on mip 0 for crisp, band-free water reflections
+            float lo = prevT;
+            float hi = t;
+            float2 bestUV = proj.xy;
+            [unroll]
+            for (int b = 0; b < 4; ++b)
+            {
+                float mid = 0.5f * (lo + hi);
+                float3 mp = viewOrigin + viewReflDir * mid;
+                float3 mproj = ProjectViewPosToUV(mp);
+                float mz = g_HiZ.SampleLevel(g_SmpPoint, mproj.xy, 0.0f).x;
+                if (mp.z >= mz && mz >= 1.25f)
+                {
+                    hi = mid;
+                    bestUV = mproj.xy;
+                }
+                else
+                {
+                    lo = mid;
+                }
+            }
+
+            float finalSceneZ = g_HiZ.SampleLevel(g_SmpPoint, bestUV, 0.0f).x;
+            float3 finalPos = viewOrigin + viewReflDir * hi;
+            if (finalSceneZ >= 1.25f && finalSceneZ < HIZ_SKY_DEPTH * 0.5f &&
+                abs(finalPos.z - finalSceneZ) < max(0.55f, hi * 0.18f))
+            {
+                hitUV = bestUV;
+                hit = true;
+                break;
+            }
+        }
+
+        prevPos = samplePos;
+        prevT = t;
+        prevZDiff = zDiff;
+    }
+
+    if (!hit)
+    {
+        // Live sky + 3D volumetric cloud reflection when reflection ray looks into unoccluded on-screen sky
+        if (viewReflDir.z > 0.15f)
+        {
+            float3 skyProj = ProjectViewPosToUV(viewOrigin + viewReflDir * 4000.0f);
+            if (all(skyProj.xy > 0.01f) && all(skyProj.xy < 0.99f))
+            {
+                float skyZ = g_HiZ.SampleLevel(g_SmpPoint, skyProj.xy, 0.0f).x;
+                if (skyZ >= HIZ_SKY_DEPTH * 0.5f)
+                {
+                    float2 skyEdge = min(skyProj.xy, 1.0f - skyProj.xy);
+                    float skyFade = smoothstep(0.01f, 0.12f, skyEdge.x) * smoothstep(0.01f, 0.14f, skyEdge.y);
+                    float3 skyCol = g_SceneColor.SampleLevel(g_SmpLinear, skyProj.xy, 0.0f).rgb;
+                    if (!any(isnan(skyCol)) && !any(isinf(skyCol)))
+                        return float4(skyCol, saturate(skyFade * 0.85f));
+                }
+            }
+        }
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+    }
+
+    // Smooth screen-edge fadeout so reflections never pop at viewport borders
+    float2 edge = min(hitUV, 1.0f - hitUV);
+    float edgeFade = smoothstep(0.005f, 0.09f, edge.x) * smoothstep(0.005f, 0.12f, edge.y);
+    // Reject near-camera grazing self-hits
+    float3 reflCol = g_SceneColor.SampleLevel(g_SmpLinear, hitUV, 0.0f).rgb;
+    if (any(isnan(reflCol)) || any(isinf(reflCol)))
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+
+    return float4(reflCol, saturate(edgeFade));
+}
+
+float4 main(WaterVSOut I) : SV_Target
+{
+    uint2 pix = uint2(I.clipPos.xy);
+    float2 uv = I.clipPos.xy * vScreenParams.zw;
+
+    float waterZ = max(I.posView.z, 0.05f);
+    float sceneZ = LoadSceneViewZ(int2(pix));
+    float depthDiff = max(sceneZ - waterZ, 0.0f);
+
+    // Soft geometric shoreline feather so water blends smoothly into terrain banks
+    float shoreAlpha = smoothstep(0.0f, 0.075f, depthDiff);
+    if (shoreAlpha <= 0.002f)
+        discard;
+
+    float3 camWorld = mInvView[3].xyz;
+    float3 toCamWorld = camWorld - I.posWorld;
+    float distToCam = max(length(toCamWorld), 0.05f);
+    float3 Vw = toCamWorld / distToCam;
+    float3 Vv = normalize(-I.posView);
+
+    float t = vWetParams.w;
+    float windSpeed = saturate(vRainWind.z);
+    float2 windDir = (dot(vRainWind.xy, vRainWind.xy) > 1e-4f) ? normalize(vRainWind.xy) : float2(0.707f, 0.707f);
+    float rain = saturate(vWetParams.y);
+
+    // Multi-scale world-space wave sampling (eliminates tiling across huge lakes/swamps)
+    float2 flowA = windDir * (t * (0.032f + 0.055f * windSpeed));
+    float2 flowB = float2(-windDir.y, windDir.x) * (t * (0.018f + 0.030f * windSpeed)) + windDir * (t * 0.022f);
+
+    float2 uvWaveA = I.posWorld.xz * 0.095f + flowA;
+    float2 uvWaveB = I.posWorld.xz * 0.275f - flowB + float2(0.41f, 0.23f);
+    float2 uvWaveC = I.posWorld.xz * 0.680f + flowA * 1.4f + float2(0.17f, 0.73f);
+
+    float4 wA = g_WaterWaves.SampleLevel(g_SmpWrap, uvWaveA, 0.0f);
+    float4 wB = g_WaterWaves.SampleLevel(g_SmpWrap, uvWaveB, 0.0f);
+    float4 wC = g_WaterWaves.SampleLevel(g_SmpWrap, uvWaveC, 0.0f);
+
+    float distFade = 1.0f - smoothstep(25.0f, 160.0f, distToCam);
+    float detailFade = 1.0f - smoothstep(10.0f, 55.0f, distToCam);
+    float shoreCalm = smoothstep(0.0f, 0.22f, depthDiff);
+
+    float2 slope = (wA.xy * 0.65f + wB.xy * 0.48f * distFade + wC.xy * 0.26f * detailFade) * vWaterParams1.x;
+    float waveHeight = (wA.z * 0.65f + wB.z * 0.35f);
+
+    // Roof-occluded procedural concentric raindrop rings (water under bridges/roofs stays calm!)
+    float rainCover = 1.0f;
+    if (rain > 0.02f && detailFade > 0.01f && vWaterParams2.y > 0.01f)
+    {
+        rainCover = SampleRainCover(g_RainOcc, g_SmpShadow, I.posWorld, 0.25f);
+        float2 rainSlope = ComputeWaterRainRipples(I.posWorld.xz, t, rain * rainCover);
+        slope += rainSlope * (detailFade * vWaterParams2.y);
+    }
+
+    slope *= (0.45f + 0.55f * shoreCalm) * lerp(0.35f, 1.0f, distFade);
+    float3 Nw = normalize(float3(-slope.x, 1.0f, -slope.y));
+    float3 Nv = normalize(mul(Nw, (float3x3)mView));
+
+    // Handle underwater camera (looking up from beneath water surface)
+    float facingSign = (Vw.y >= 0.0f) ? 1.0f : -1.0f;
+    Nw *= facingSign;
+    Nv *= facingSign;
+    float NdotV = saturate(dot(Nw, Vw));
+
+    // ------------------------------------------------------------------------
+    // 1. Depth-Clamped Screen-Space Underwater Refraction
+    // ------------------------------------------------------------------------
+    float refractStrength = 0.042f * saturate(depthDiff * 1.35f) / max(waterZ * 0.22f + 0.65f, 0.65f);
+    float2 refractOffset = Nv.xy * refractStrength;
+    float2 refractUV = clamp(uv + refractOffset, float2(0.002f, 0.002f), float2(0.998f, 0.998f));
+
+    // Strict foreground depth clamp: never refract HUD weapons, rocks, or pillars in front of water!
+    float refractSceneZ = LoadSceneViewZ(int2(refractUV * vScreenParams.xy));
+    float validRefract = step(waterZ + 0.015f, refractSceneZ);
+    float2 safeUV = lerp(uv, refractUV, validRefract);
+    float safeSceneZ = lerp(sceneZ, refractSceneZ, validRefract);
+    float refrDepth = max(safeSceneZ - waterZ, 0.0f);
+
+    float3 bedColor = g_SceneColor.SampleLevel(g_SmpLinear, safeUV, 0.0f).rgb;
+    if (any(isnan(bedColor)) || any(isinf(bedColor)))
+        bedColor = float3(0.0f, 0.0f, 0.0f);
+
+    // ------------------------------------------------------------------------
+    // 2. Animated World-Space Underwater Sun Caustics
+    // ------------------------------------------------------------------------
+    float sunActive = vSunDirWorld.w;
+    float3 sunDirW = normalize(vSunDirWorld.xyz);
+    float sunElev = saturate(sunDirW.y);
+    float sunOcc = saturate(I.vertData.a * 1.15f);
+
+    float rawTm = g_Tonemap.Load(int3(0, 0, 0)).x;
+    float tmScale = (isnan(rawTm) || isinf(rawTm)) ? 1.0f : clamp(rawTm, 0.25f, 1.25f);
+
+    if (vWaterParams1.w > 0.01f && sunActive > 0.5f && sunElev > 0.03f && refrDepth < 6.0f && detailFade > 0.01f)
+    {
+        float3 bedView = ReconstructViewPos(safeUV, safeSceneZ);
+        float3 bedWorld = mul(float4(bedView, 1.0f), mInvView).xyz;
+        float2 caustUV = bedWorld.xz * 0.28f - sunDirW.xz * (bedWorld.y * 0.12f) + flowA * 0.5f;
+        float cPattern = g_WaterWaves.SampleLevel(g_SmpWrap, caustUV, 0.0f).w;
+        float depthFade = smoothstep(0.02f, 0.28f, refrDepth) * (1.0f - smoothstep(1.6f, 5.5f, refrDepth));
+        float caustMask = cPattern * depthFade * sunElev * sunOcc * detailFade * vWaterParams1.w;
+        float3 sunLight = vCloudColor.rgb * tmScale;
+        bedColor += bedColor * sunLight * (caustMask * 1.35f);
+    }
+
+    // ------------------------------------------------------------------------
+    // 3. Physical Beer-Lambert RGB Depth Absorption & Zone Water Scattering
+    // ------------------------------------------------------------------------
+    float turbidity = max(vWaterParams1.y, 0.1f);
+    // Physical water thickness along view ray (Zone organic murky olive-teal extinction)
+    float thickness = refrDepth * (0.55f + 0.45f * saturate(abs(Vw.y) + 0.25f));
+    float3 sigma = float3(0.68f, 0.40f, 0.36f) * turbidity;
+    float3 transmittance = exp(-sigma * thickness);
+
+    // Mood-accurate deep water scatter driven by live weather hemi/ambient/sun (dark at night, moody olive-slate in Zone)
+    float hemiVis = saturate(I.hemiOcc * 1.15f);
+    float3 waterBaseTint = lerp(float3(0.028f, 0.044f, 0.038f), float3(0.035f, 0.052f, 0.048f), saturate(I.vertData.g));
+    float3 envLit = (vSsrEnv.rgb * (0.45f * hemiVis) + vWaterAmbient.rgb * 0.55f + vCloudColor.rgb * (0.28f * sunElev * sunOcc)) * tmScale;
+    float3 deepScatter = waterBaseTint * envLit;
+
+    // Subtle wave-crest subsurface sun transmission when looking toward low sun
+    float sssBack = pow(saturate(dot(-Vw, sunDirW)), 4.0f) * saturate(waveHeight * 0.7f + 0.35f) * sunElev * sunOcc;
+    deepScatter += float3(0.04f, 0.09f, 0.06f) * vCloudColor.rgb * (sssBack * tmScale * 0.6f);
+
+    float3 refracted = bedColor * transmittance + deepScatter * (1.0f - transmittance);
+
+    // ------------------------------------------------------------------------
+    // 4. Shared Hi-Z Screen-Space Reflections + Live Skybox Cubemap Fallback
+    // ------------------------------------------------------------------------
+    float3 Rw = reflect(-Vw, Nw);
+    float3 Rv = normalize(mul(Rw, (float3x3)mView));
+
+    float reflStrength = vWaterParams1.z;
+    float3 envRefl = SampleSkyCubemap(Rw, lerp(0.15f, 1.2f, rain), tmScale, max(hemiVis, 0.12f));
+    float3 reflection = envRefl;
+
+    if (reflStrength > 0.01f && (vMisc.y < 0.5f || vWaterParams2.x >= 12.0f))
+    {
+        float4 ssr = TraceWaterHiZSSR(I.posView, Rv, pix, 140.0f);
+        reflection = lerp(envRefl, ssr.rgb, ssr.a);
+    }
+    reflection *= reflStrength;
+
+    // ------------------------------------------------------------------------
+    // 5. True Schlick Fresnel (F0 = 0.02) + Energy-Conserving GGX Sun Glint
+    // ------------------------------------------------------------------------
+    const float F0 = 0.02f;
+    float fresnel = F0 + (1.0f - F0) * pow(1.0f - NdotV, 5.0f);
+    fresnel = saturate(fresnel * lerp(0.85f, 1.0f, shoreCalm));
+
+    float3 waterColor = lerp(refracted, reflection, fresnel);
+
+    // GGX specular sun highlight (crisp shimmering sun path across waves)
+    if (sunActive > 0.5f && sunElev > 0.01f && sunOcc > 0.02f)
+    {
+        float3 H = normalize(sunDirW + Vw);
+        float NdotH = saturate(dot(Nw, H));
+        float NdotL = saturate(dot(Nw, sunDirW));
+        float rough = clamp(0.032f + rain * 0.045f + (1.0f - distFade) * 0.07f, 0.025f, 0.22f);
+        float a = rough * rough;
+        float a2 = a * a;
+        float denom = (NdotH * NdotH) * (a2 - 1.0f) + 1.0f;
+        float D = a2 / max(NATIVE_PI * denom * denom, 1e-5f);
+        float spec = min(D * NdotL * 0.22f, 6.0f) * sunOcc;
+        waterColor += vCloudColor.rgb * (spec * tmScale * (0.4f + 0.6f * fresnel));
+    }
+
+    // ------------------------------------------------------------------------
+    // 6. Soft Organic Shoreline Contact Foam
+    // ------------------------------------------------------------------------
+    if (vWaterParams2.z > 0.01f && depthDiff < 0.32f)
+    {
+        float foamEdge = (1.0f - smoothstep(0.02f, 0.26f, depthDiff)) * smoothstep(0.0f, 0.045f, depthDiff);
+        float foamNoise = saturate(wB.w * 0.65f + wC.z * 0.35f + 0.25f);
+        float foamMask = smoothstep(0.38f, 0.78f, foamEdge * foamNoise * (0.85f + 0.45f * windSpeed)) * vWaterParams2.z;
+        float3 foamCol = (vSsrEnv.rgb * 0.45f + vWaterAmbient.rgb * 0.45f + vCloudColor.rgb * (0.45f * sunElev * sunOcc)) * (tmScale * 0.55f);
+        waterColor = lerp(waterColor, foamCol, saturate(foamMask * 0.65f));
+    }
+
+    // ------------------------------------------------------------------------
+    // 7. Atmospheric Distance Fog (Exact X-Ray Match)
+    // ------------------------------------------------------------------------
+    float fogFactor = saturate((distToCam - vSsrFog.x) * vSsrFog.y);
+    fogFactor = fogFactor * fogFactor;
+    waterColor = lerp(waterColor, vFogColorWorld.rgb * tmScale, fogFactor);
+
+    return float4(max(waterColor, 0.0f), shoreAlpha);
+}

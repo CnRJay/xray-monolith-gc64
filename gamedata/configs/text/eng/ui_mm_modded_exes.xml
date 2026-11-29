@@ -1958,6 +1958,37 @@
 		<text>Intensity multiplier for volumetric storm rain curtains. Default: 1.0.</text>
 	</string>
 
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_water">
+		<text>Native PBR Water (r4_native_water)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_water_desc">
+		<text>Native DX11 physically-based water with a 512x512 compute trochoidal wave and caustic simulation, depth-clamped underwater refraction, Beer-Lambert depth absorption, shared Hi-Z reflections (including live 3D clouds), Schlick Fresnel, GGX sun glint, shoreline foam, and roof-occluded raindrop ripples. Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_water_quality">
+		<text>PBR Water Quality (r4_native_water_quality)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_water_quality_desc">
+		<text>Controls Hi-Z reflection step count, rain ripple detail, and shoreline foam quality on water surfaces. Default: Medium.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_water_turbidity">
+		<text>Water Turbidity (r4_native_water_turbidity)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_water_turbidity_desc">
+		<text>Controls underwater Beer-Lambert absorption and murkiness. Lower values produce clearer brooks and shallows; higher values produce murkier swamps. Default: 1.0.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_water_reflections">
+		<text>Water Reflection Strength (r4_native_water_reflections)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_water_reflections_desc">
+		<text>Intensity multiplier for screen-space and skybox reflections on water surfaces. Default: 1.0.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_water_caustics">
+		<text>Underwater Sun Caustics (r4_native_water_caustics)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_water_caustics_desc">
+		<text>Intensity multiplier for animated sunlight caustic patterns projected onto shallow water beds. Default: 1.0.</text>
+	</string>
+
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_sky">
 		<text>Sky Atmosphere &amp; Aerial Perspective (r4_native_sky)</text>
 	</string>

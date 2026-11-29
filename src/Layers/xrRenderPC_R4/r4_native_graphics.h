@@ -1,5 +1,7 @@
 #pragma once
 
+struct SDeclaration;
+
 class CNativeGraphics
 {
 public:
@@ -8,6 +10,7 @@ public:
 	static constexpr u32 BLOOM_MIPS = 6;
 	static constexpr u32 CLOUD_NOISE_RES = 64;
 	static constexpr u32 CLOUD_SHADOW_RES = 256;
+	static constexpr u32 WATER_WAVE_RES = 512;
 
 	CNativeGraphics();
 	~CNativeGraphics();
@@ -96,6 +99,14 @@ public:
 		ID3D11ShaderResourceView* rainOccSrv, const Fmatrix& rainOccVp, bool rainOccValid,
 		u32 width, u32 height, bool msaa, bool isSVP);
 
+	// Tier 3: Native DX11 PBR Water (512x512 Compute Waves & Caustics + Depth-Clamped Refraction + Beer-Lambert + Hi-Z SSR + Roof-Occluded Rain Ripples)
+	bool RenderWater(ID3D11Texture2D* sceneTex, ID3D11RenderTargetView* sceneRtv,
+		ID3D11DepthStencilView* depthDsv, ID3D11ShaderResourceView* posSrv,
+		ID3D11ShaderResourceView* env0Srv, ID3D11ShaderResourceView* env1Srv,
+		ID3D11ShaderResourceView* tonemapSrv, ID3D11ShaderResourceView* rainOccSrv,
+		const Fmatrix& rainOccVp, bool rainOccValid,
+		u32 width, u32 height, bool msaa, bool isSVP, bool clearGraph);
+
 	// Tier 4: Native Compute TAA (5-tap Catmull-Rom + 3x3 Closest-Depth Dilation + YCoCg Variance Clipping) + AMD FidelityFX RCAS
 	void DispatchAndApplyTAA(ID3D11ShaderResourceView* sceneSrv, ID3D11RenderTargetView* sceneRtv,
 		ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* motionVecSrv,
@@ -140,6 +151,7 @@ private:
 		Fmatrix mProj;
 		Fmatrix mPrevViewProj;
 		Fmatrix mRainOccViewProj;
+		Fmatrix mWaterWorld;
 
 		Fvector4 vScreenParams;
 		Fvector4 vProjParams;
@@ -172,6 +184,15 @@ private:
 		Fvector4 vFogColorWorld;
 		Fvector4 vExposureParams;
 		Fvector4 vTonemapParams;
+		Fvector4 vWaterParams1;
+		Fvector4 vWaterParams2;
+		Fvector4 vWaterAmbient;
+	};
+
+	struct SWaterLayoutEntry
+	{
+		ID3D11InputLayout* layout = nullptr;
+		bool posOnly = false;
 	};
 
 	bool EnsureShaders();
@@ -179,6 +200,9 @@ private:
 	bool EnsureSTBN();
 	bool EnsureCloudResources();
 	bool EnsureExposureResources();
+	bool EnsureWaterResources();
+	bool EnsureWaterSceneCopy(ID3D11Texture2D* sceneTex);
+	ID3D11InputLayout* GetWaterInputLayout(SDeclaration* dcl, bool& outPosOnly);
 	bool EnsureSizeResources(u32 width, u32 height);
 	void ReleaseSizeResources();
 	void PopulateSkyCloudCB(bool sunEnabled, bool isSVP);
@@ -293,6 +317,15 @@ private:
 	ID3D11PixelShader* m_psExposureExport = nullptr;
 	ID3D11PixelShader* m_psAgxApply = nullptr;
 
+	// Tier 3: Native PBR Water shaders & blobs (for dynamic InputLayout creation)
+	ID3D11ComputeShader* m_csWaterWaves = nullptr;
+	ID3D11VertexShader* m_vsWater = nullptr;
+	ID3D11VertexShader* m_vsWaterPosOnly = nullptr;
+	ID3DBlob* m_vsWaterBlob = nullptr;
+	ID3DBlob* m_vsWaterPosOnlyBlob = nullptr;
+	ID3D11PixelShader* m_psWater = nullptr;
+	ID3D11PixelShader* m_psWaterMsaa = nullptr;
+
 	// Constant buffer & pipeline states
 	ID3D11Buffer* m_cbFrame = nullptr;
 	ID3D11SamplerState* m_smpPointClamp = nullptr;
@@ -306,7 +339,9 @@ private:
 	ID3D11BlendState* m_blendPremulTrans = nullptr;
 	ID3D11BlendState* m_blendWetApply = nullptr;
 	ID3D11DepthStencilState* m_dsDisabled = nullptr;
+	ID3D11DepthStencilState* m_dsDepthReadOnly = nullptr;
 	ID3D11RasterizerState* m_rsNoCull = nullptr;
+	ID3D11RasterizerState* m_rsWater = nullptr;
 
 	// Tier 0: Spatiotemporal Blue Noise 3D texture (32x32x64 RGBA8)
 	ID3D11Texture3D* m_stbnTex = nullptr;
@@ -431,4 +466,17 @@ private:
 	ID3D11Texture2D* m_upscaleOutTex = nullptr;
 	ID3D11ShaderResourceView* m_upscaleOutSrv = nullptr;
 	ID3D11UnorderedAccessView* m_upscaleOutUav = nullptr;
+
+	// Tier 3: Native PBR Water shared 512x512 wave/caustic field + lazy per-viewport scene copy + InputLayout cache
+	ID3D11Texture2D* m_waterWavesTex = nullptr;
+	ID3D11ShaderResourceView* m_waterWavesSrv = nullptr;
+	ID3D11UnorderedAccessView* m_waterWavesUav = nullptr;
+
+	u32 m_waterSceneW = 0;
+	u32 m_waterSceneH = 0;
+	DXGI_FORMAT m_waterSceneFmt = DXGI_FORMAT_UNKNOWN;
+	ID3D11Texture2D* m_waterSceneTex = nullptr;
+	ID3D11ShaderResourceView* m_waterSceneSrv = nullptr;
+
+	xr_vector<std::pair<ref_declaration, SWaterLayoutEntry>> m_waterLayouts;
 };

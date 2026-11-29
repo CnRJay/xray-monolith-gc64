@@ -353,6 +353,11 @@ float ps_r4_native_puddle_amount = 1.0f;
 float ps_r4_native_wetness_override = -1.0f;
 int ps_r4_native_rain = 1;
 float ps_r4_native_rain_intensity = 1.0f;
+int ps_r4_native_water = 1;
+int ps_r4_native_water_quality = 1;
+float ps_r4_native_water_turbidity = 1.0f;
+float ps_r4_native_water_reflections = 1.0f;
+float ps_r4_native_water_caustics = 1.0f;
 int ps_r4_native_taa = 1;
 float ps_r4_native_rcas_sharpness = 0.45f;
 int ps_r4_native_bloom = 1;
@@ -1772,6 +1777,11 @@ void xrRender_initconsole()
 	CMD4(CCC_Float, "r4_native_wetness_override", &ps_r4_native_wetness_override, -1.0f, 1.0f);
 	CMD4(CCC_Integer, "r4_native_rain", &ps_r4_native_rain, 0, 1);
 	CMD4(CCC_Float, "r4_native_rain_intensity", &ps_r4_native_rain_intensity, 0.0f, 2.0f);
+	CMD4(CCC_Integer, "r4_native_water", &ps_r4_native_water, 0, 1);
+	CMD4(CCC_Integer, "r4_native_water_quality", &ps_r4_native_water_quality, 0, 2);
+	CMD4(CCC_Float, "r4_native_water_turbidity", &ps_r4_native_water_turbidity, 0.1f, 4.0f);
+	CMD4(CCC_Float, "r4_native_water_reflections", &ps_r4_native_water_reflections, 0.0f, 2.0f);
+	CMD4(CCC_Float, "r4_native_water_caustics", &ps_r4_native_water_caustics, 0.0f, 2.0f);
 	CMD4(CCC_Integer, "r4_native_taa", &ps_r4_native_taa, 0, 1);
 	CMD4(CCC_Float, "r4_native_rcas_sharpness", &ps_r4_native_rcas_sharpness, 0.0f, 1.0f);
 	CMD4(CCC_Integer, "r4_native_bloom", &ps_r4_native_bloom, 0, 1);
@@ -2018,6 +2028,7 @@ void xrRender_initconsole()
 				ps_r4_native_bloom = 1;
 				ps_r4_native_wetness = 1;
 				ps_r4_native_rain = 1;
+				ps_r4_native_water = 1;
 				ps_r4_native_sky = 1;
 				ps_r4_native_exposure = 1;
 				ps_r4_native_tonemap = 1;
@@ -2034,6 +2045,7 @@ void xrRender_initconsole()
 					ps_r4_native_ssgi = 0;
 					ps_r4_native_ssgi_quality = 0;
 					ps_r4_native_ssr_quality = 0;
+					ps_r4_native_water_quality = 0;
 					ps_r4_volumetric_quality = 0;
 					ps_r4_native_clouds = 0;
 					ps_r4_native_cloud_shadows = 0;
@@ -2046,6 +2058,7 @@ void xrRender_initconsole()
 					ps_r4_native_ssgi = 1;
 					ps_r4_native_ssgi_quality = 1;
 					ps_r4_native_ssr_quality = 1;
+					ps_r4_native_water_quality = 1;
 					ps_r4_volumetric_quality = 1;
 					ps_r4_native_clouds = 1;
 					ps_r4_native_cloud_shadows = 1;
@@ -2058,6 +2071,7 @@ void xrRender_initconsole()
 					ps_r4_native_ssgi = 1;
 					ps_r4_native_ssgi_quality = 2;
 					ps_r4_native_ssr_quality = 2;
+					ps_r4_native_water_quality = 2;
 					ps_r4_volumetric_quality = 2;
 					ps_r4_native_clouds = 1;
 					ps_r4_native_cloud_shadows = 1;
