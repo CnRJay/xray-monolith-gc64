@@ -355,7 +355,12 @@ void CRenderDevice::SnapshotRenderFrame()
 	m_rt_view.fFOV = fFOV;
 	m_rt_view.fASPECT = fASPECT;
 	m_rt_view.dwFrame = dwFrame;
-	m_rt_view.dwViewport = dwViewport;
+	// Preserve monotonic viewport counter across decoupled Render Thread frames
+	// (renderGBuffer increments m_rt_view.dwViewport on RT; never reset it back to 0).
+	if (m_rt_view.dwViewport > dwViewport)
+		dwViewport = m_rt_view.dwViewport;
+	else
+		m_rt_view.dwViewport = dwViewport;
 	m_rt_view.fTimeGlobal = fTimeGlobal;
 	m_rt_view.fTimeDelta = fTimeDelta;
 	m_rt_view.dwTimeGlobal = dwTimeGlobal;

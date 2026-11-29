@@ -3,6 +3,22 @@
 #include "NET_utils.h"
 
 XRCORE_API bool g_alife_legacy_u16_ids = false;
+XRCORE_API bool g_alife_in_engine_spawn_packet = false;
+
+void NET_Packet::w_object_id(u32 id)
+{
+	if (g_alife_legacy_u16_ids)
+	{
+		const u16 id16 = (id == u32(-1) || id > 0xFFFFu) ? u16(0xFFFFu) : u16(id);
+		w_u16(id16);
+	}
+	else
+	{
+		if (id == u32(-1))
+			id = 0xFFFFu;
+		w(&id, sizeof(u32));
+	}
+}
 
 void NET_Packet::r_object_id(u32& id)
 {

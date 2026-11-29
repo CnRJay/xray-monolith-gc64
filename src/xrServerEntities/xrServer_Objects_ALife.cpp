@@ -637,6 +637,7 @@ CSE_ALifeGroupAbstract::~CSE_ALifeGroupAbstract()
 
 void CSE_ALifeGroupAbstract::STATE_Read(NET_Packet& tNetPacket, u16 size)
 {
+	SLuaStatePacketIDScope stateIdScope;
 	u16 m_wVersion = base()->m_wVersion;
 	u32 dwDummy;
 	tNetPacket.r_u32(dwDummy);
@@ -648,6 +649,7 @@ void CSE_ALifeGroupAbstract::STATE_Read(NET_Packet& tNetPacket, u16 size)
 
 void CSE_ALifeGroupAbstract::STATE_Write(NET_Packet& tNetPacket)
 {
+	SLuaStatePacketIDScope stateIdScope;
 	tNetPacket.w_u32(m_bCreateSpawnPositions);
 	tNetPacket.w_u16(m_wCount);
 	ALife::save_object_id_vector(m_tpMembers, tNetPacket);

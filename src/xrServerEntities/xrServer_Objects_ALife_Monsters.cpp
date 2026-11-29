@@ -1073,6 +1073,7 @@ void CSE_ALifeCreatureAbstract::on_death(CSE_Abstract* killer)
 
 void CSE_ALifeCreatureAbstract::STATE_Write(NET_Packet& tNetPacket)
 {
+	SLuaStatePacketIDScope stateIdScope;
 	inherited::STATE_Write(tNetPacket);
 	tNetPacket.w_u8(s_team);
 	tNetPacket.w_u8(s_squad);
@@ -1087,6 +1088,7 @@ void CSE_ALifeCreatureAbstract::STATE_Write(NET_Packet& tNetPacket)
 
 void CSE_ALifeCreatureAbstract::STATE_Read(NET_Packet& tNetPacket, u16 size)
 {
+	SLuaStatePacketIDScope stateIdScope;
 	inherited::STATE_Read(tNetPacket, size);
 	tNetPacket.r_u8(s_team);
 	tNetPacket.r_u8(s_squad);
@@ -1325,6 +1327,7 @@ const CSE_Abstract* CSE_ALifeMonsterAbstract::base() const
 
 void CSE_ALifeMonsterAbstract::STATE_Write(NET_Packet& tNetPacket)
 {
+	SLuaStatePacketIDScope stateIdScope;
 	inherited1::STATE_Write(tNetPacket);
 	tNetPacket.w_stringZ(m_out_space_restrictors);
 	tNetPacket.w_stringZ(m_in_space_restrictors);
@@ -1334,6 +1337,7 @@ void CSE_ALifeMonsterAbstract::STATE_Write(NET_Packet& tNetPacket)
 
 void CSE_ALifeMonsterAbstract::STATE_Read(NET_Packet& tNetPacket, u16 size)
 {
+	SLuaStatePacketIDScope stateIdScope;
 	inherited1::STATE_Read(tNetPacket, size);
 	if (m_wVersion > 72)
 	{
@@ -1486,12 +1490,14 @@ void CSE_ALifeCreatureActor::STATE_Read(NET_Packet& tNetPacket, u16 size)
 	}
 	if (m_wVersion > 88)
 	{
+		SLuaStatePacketIDScope stateIdScope;
 		m_holderID = tNetPacket.r_object_id();
 	}
 };
 
 void CSE_ALifeCreatureActor::STATE_Write(NET_Packet& tNetPacket)
 {
+	SLuaStatePacketIDScope stateIdScope;
 	inherited1::STATE_Write(tNetPacket);
 	inherited2::STATE_Write(tNetPacket);
 	inherited3::STATE_Write(tNetPacket);
@@ -1984,6 +1990,7 @@ CSE_ALifeMonsterBase::~CSE_ALifeMonsterBase()
 
 void CSE_ALifeMonsterBase::STATE_Read(NET_Packet& tNetPacket, u16 size)
 {
+	SLuaStatePacketIDScope stateIdScope;
 	inherited1::STATE_Read(tNetPacket, size);
 	if (m_wVersion >= 68)
 		inherited2::STATE_Read(tNetPacket, size);
@@ -1994,6 +2001,7 @@ void CSE_ALifeMonsterBase::STATE_Read(NET_Packet& tNetPacket, u16 size)
 
 void CSE_ALifeMonsterBase::STATE_Write(NET_Packet& tNetPacket)
 {
+	SLuaStatePacketIDScope stateIdScope;
 	inherited1::STATE_Write(tNetPacket);
 	inherited2::STATE_Write(tNetPacket);
 
@@ -2257,6 +2265,7 @@ CALifeSmartTerrainTask* CSE_ALifeOnlineOfflineGroup::get_current_task()
 
 void CSE_ALifeOnlineOfflineGroup::STATE_Write(NET_Packet& tNetPacket)
 {
+	SLuaStatePacketIDScope stateIdScope;
 	inherited1::STATE_Write(tNetPacket);
 
 #if 1
@@ -2271,6 +2280,7 @@ void CSE_ALifeOnlineOfflineGroup::STATE_Write(NET_Packet& tNetPacket)
 
 void CSE_ALifeOnlineOfflineGroup::STATE_Read(NET_Packet& tNetPacket, u16 size)
 {
+	SLuaStatePacketIDScope stateIdScope;
 	inherited1::STATE_Read(tNetPacket, size);
 
 #if 1

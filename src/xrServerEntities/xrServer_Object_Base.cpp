@@ -247,7 +247,10 @@ void CSE_Abstract::Spawn_Write(NET_Packet& tNetPacket, BOOL bLocal)
 	// write specific data
 	u32 position = tNetPacket.w_tell();
 	tNetPacket.w_u16(0);
-	STATE_Write(tNetPacket);
+	{
+		SEngineSpawnPacketScope engineScope;
+		STATE_Write(tNetPacket);
+	}
 	u16 size = u16(tNetPacket.w_tell() - position);
 	//#ifdef XRSE_FACTORY_EXPORTS
 	R_ASSERT3((m_tClassID == CLSID_SPECTATOR) || (size > sizeof(size)),
@@ -376,7 +379,10 @@ BOOL CSE_Abstract::Spawn_Read(NET_Packet& tNetPacket)
 	bool b1 = (m_tClassID == CLSID_SPECTATOR);
 	bool b2 = size > sizeof(size);
 	R_ASSERT3((b1 || b2), "cannot read object, which is not successfully saved :(", name_replace());
-	STATE_Read(tNetPacket, size);
+	{
+		SEngineSpawnPacketScope engineScope;
+		STATE_Read(tNetPacket, size);
+	}
 	return TRUE;
 }
 

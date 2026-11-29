@@ -18,6 +18,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - `lua_65534_loop_replacement` (`0-1`, default `1`): Automatically rewrites legacy Lua `for ... = 0|1, 65534|65535` loops to iterate `server_objects_registry`.
   - `alife_id_stats`: Prints live object ID pool statistics (save format version, allocated IDs / `1,048,575` capacity, usage percentage, high-water ID, active IDs `> 65535`, server/ALife/client object counts, and loop-rewriter state).
 
+### Fixed
+- **PIP Scope HUD Weapon Texture Flicker & Frozen Motion Vectors on Decoupled Render Thread (`r__mt_decouple 1`)**:
+  - Fixed `CRenderDevice::SnapshotRenderFrame()` (`device.cpp`) overwriting `m_rt_view.dwViewport` back to `0` every frame when `r__mt_decouple 1` was active, which caused `CSkeletonX::_Render()` to lock `Parent->CurrentFrame` on the first scoped frame and freeze `Matrix_Prev` / `mRenderTransform_prev` at the old hipfire pose, generating huge fake HUD weapon motion vectors and causing violent gun texture ghosting/flicker under TAA and motion blur while scoped in with True PIP. Also updated `rendertarget_phase_blur.cpp` to read the Render Thread viewport counter.
+- **New-Game / Lua `utils_stpk.script` Crash with 32-Bit Object IDs**:
+  - Added `SEngineSpawnPacketScope` and `SLuaStatePacketIDScope` (`net_utils.h`, `NET_utils.cpp`, `xrServer_Object_Base.cpp`, `xrServer_Objects*.cpp`, `spawn_overlays.cpp`) so direct Lua `se_obj:STATE_Write` / `STATE_Read` calls from legacy packet parsers preserve vanilla 16-bit object ID layout while engine `Spawn_Write` / `Spawn_Read`, `.scop` saves, and network events keep full 32-bit object IDs.
+
 ---
 
 ## [1.0.0-beta.3] - 2026-11-29
