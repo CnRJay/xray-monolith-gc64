@@ -9,7 +9,7 @@
 void xrServer::Perform_connect_spawn(CSE_Abstract* E, xrClientData* CL, NET_Packet& P)
 {
 	P.B.count = 0;
-	xr_vector<u16>::iterator it = std::find(conn_spawned_ids.begin(), conn_spawned_ids.end(), E->ID);
+	xr_vector<ALife::_OBJECT_ID>::iterator it = std::find(conn_spawned_ids.begin(), conn_spawned_ids.end(), E->ID);
 	if (it != conn_spawned_ids.end())
 	{
 		//.		Msg("Rejecting redundant SPAWN data [%d]", E->ID);
@@ -49,7 +49,10 @@ void xrServer::Perform_connect_spawn(CSE_Abstract* E, xrClientData* CL, NET_Pack
 		CSE_ALifeObject* object = smart_cast<CSE_ALifeObject*>(E);
 		VERIFY(object);
 		if (!object->keep_saved_data_anyway())
+		{
 			object->client_data.clear();
+			save.set(M_SPAWN_LEGACY_U16_CLIENT_DATA, FALSE);
+		}
 	}
 	else
 	{
@@ -79,10 +82,10 @@ void xrServer::SendConnectionData(IClient* _CL)
 	NET_Packet P;
 	// Replicate current entities on to this client
 	const auto ids = get_entity_ids_in_spawn_order();
-	for (u16 id : ids)
+	for (ALife::_OBJECT_ID id : ids)
 		if (CSE_Abstract* entity = ID_to_entity(id))
 			entity->net_Processed = FALSE;
-	for (u16 id : ids)
+	for (ALife::_OBJECT_ID id : ids)
 		if (CSE_Abstract* entity = ID_to_entity(id))
 			Perform_connect_spawn(entity, CL, P);
 

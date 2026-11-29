@@ -776,7 +776,7 @@ u16 CWeaponStatMgun::AddCartridge(u16 cnt)
 
 void CWeaponStatMgun::SpawnAmmo(u32 boxCurr, LPCSTR ammoSect, u32 ParentID)
 {
-	if (ParentID >= 0xffff)
+	if (ParentID == ALife::INVALID_OBJECT_ID || ParentID > ALife::MAX_OBJECT_ID)
 		return;
 	if (OnClient())
 		return;

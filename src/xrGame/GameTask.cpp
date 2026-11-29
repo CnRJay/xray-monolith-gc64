@@ -121,7 +121,7 @@ void CGameTask::RemoveMapLocations(bool notify)
 	m_map_object_id = u16(-1);
 }
 
-void CGameTask::ChangeMapLocation(LPCSTR new_map_location, u16 new_map_object_id)
+void CGameTask::ChangeMapLocation(LPCSTR new_map_location, ALife::_OBJECT_ID new_map_object_id)
 {
 	RemoveMapLocations(false);
 
@@ -225,7 +225,7 @@ void CGameTask::save_task(IWriter& stream)
 	save_data(m_icon_texture_name, stream);
 	save_data(m_map_hint, stream);
 	save_data(m_map_location, stream);
-	save_data(m_map_object_id, stream);
+	stream.w_object_id(m_map_object_id);
 	save_data(m_priority, stream);
 }
 
@@ -244,7 +244,7 @@ void CGameTask::load_task(IReader& stream)
 	load_data(m_icon_texture_name, stream);
 	load_data(m_map_hint, stream);
 	load_data(m_map_location, stream);
-	load_data(m_map_object_id, stream);
+	m_map_object_id = stream.r_object_id();
 	load_data(m_priority, stream);
 	CommitScriptHelperContents();
 	CreateMapLocation(true);

@@ -130,8 +130,8 @@ CScriptGameObject *get_object_by_name(LPCSTR caObjectName)
 }
 #endif
 
-// demonized: add u16 id version of function to improve performance
-CScriptGameObject* get_object_by_id(u16 id)
+// demonized: add u32 id version of function to improve performance
+CScriptGameObject* get_object_by_id(u32 id)
 {
 	CGameObject* pGameObject = smart_cast<CGameObject*>(Level().Objects.net_Find(id));
 	if (!pGameObject)
@@ -156,7 +156,7 @@ CScriptGameObject* get_object_by_id(const ::luabind::object& ob)
 		return nullptr;
 	}
 
-	u16 id = ::luabind::object_cast<u16>(ob);
+	u32 id = ::luabind::object_cast<u32>(ob);
 	return get_object_by_id(id);
 }
 
@@ -440,7 +440,7 @@ Fvector vertex_position(u32 level_vertex_id)
 	return (ai().level_graph().vertex_position(level_vertex_id));
 }
 
-void map_add_object_spot(u16 id, LPCSTR spot_type, LPCSTR text)
+void map_add_object_spot(u32 id, LPCSTR spot_type, LPCSTR text)
 {
 	CMapLocation* ml = Level().MapManager().AddMapLocation(spot_type, id);
 	if (xr_strlen(text))
@@ -449,7 +449,7 @@ void map_add_object_spot(u16 id, LPCSTR spot_type, LPCSTR text)
 	}
 }
 
-void map_add_object_spot_ser(u16 id, LPCSTR spot_type, LPCSTR text)
+void map_add_object_spot_ser(u32 id, LPCSTR spot_type, LPCSTR text)
 {
 	CMapLocation* ml = Level().MapManager().AddMapLocation(spot_type, id);
 	if (xr_strlen(text))
@@ -458,32 +458,32 @@ void map_add_object_spot_ser(u16 id, LPCSTR spot_type, LPCSTR text)
 	ml->SetSerializable(true);
 }
 
-void map_change_spot_hint(u16 id, LPCSTR spot_type, LPCSTR text)
+void map_change_spot_hint(u32 id, LPCSTR spot_type, LPCSTR text)
 {
 	CMapLocation* ml = Level().MapManager().GetMapLocation(spot_type, id);
 	if (!ml) return;
 	ml->SetHint(text);
 }
 
-void map_remove_object_spot(u16 id, LPCSTR spot_type)
+void map_remove_object_spot(u32 id, LPCSTR spot_type)
 {
 	Level().MapManager().RemoveMapLocation(spot_type, id);
 }
 
 // demonized: remove all map object spots by id
-void map_remove_all_object_spots(u16 id)
+void map_remove_all_object_spots(u32 id)
 {
 	Level().MapManager().RemoveAllMapLocationsById(id);
 }
 
-CUIStatic* map_get_spot_static(u16 id, LPCSTR spot_type)
+CUIStatic* map_get_spot_static(u32 id, LPCSTR spot_type)
 {
 	CMapLocation* ml = Level().MapManager().GetMapLocation(spot_type, id);
 	if (!ml) return nullptr;
 	CUIStatic* map_spot_static = ml->LevelMapSpotNC();
 	return map_spot_static;
 }
-CUIStatic* map_get_minimap_spot_static(u16 id, LPCSTR spot_type)
+CUIStatic* map_get_minimap_spot_static(u32 id, LPCSTR spot_type)
 {
 	CMapLocation* ml = Level().MapManager().GetMapLocation(spot_type, id);
 	if (!ml) return nullptr;
@@ -491,7 +491,7 @@ CUIStatic* map_get_minimap_spot_static(u16 id, LPCSTR spot_type)
 	return map_spot_static;
 }
 
-::luabind::object map_get_object_spots_by_id(u16 id)
+::luabind::object map_get_object_spots_by_id(u32 id)
 {
 	::luabind::object table = ::luabind::newtable(ai().script_engine().lua());
 
@@ -574,7 +574,7 @@ CUIStatic* map_get_minimap_spot_static(u16 id, LPCSTR spot_type)
 	return declaration;
 }
 
-u16 map_has_object_spot(u16 id, LPCSTR spot_type)
+u16 map_has_object_spot(u32 id, LPCSTR spot_type)
 {
 	return Level().MapManager().HasMapLocation(spot_type, id);
 }
@@ -1349,7 +1349,7 @@ void g_set_community_relation(LPCSTR comm_from, LPCSTR comm_to, int value)
 	RELATION_REGISTRY().SetCommunityRelation(community_from.index(), community_to.index(), value);
 }
 
-int g_get_general_goodwill_between(u16 from, u16 to)
+int g_get_general_goodwill_between(u32 from, u32 to)
 {
 	CHARACTER_GOODWILL presonal_goodwill = RELATION_REGISTRY().GetGoodwill(from, to);
 	VERIFY(presonal_goodwill != NO_GOODWILL);
@@ -2001,7 +2001,7 @@ const u32 ActorMovingState()
 	return g_actor->MovingState();
 }
 
-void AddBullet(Fvector pos, Fvector dir, float speed, float power, float impulse, u16 sender, ALife::EHitType hit_type, float max_dist, LPCSTR ammo_sect, float air_resistance)
+void AddBullet(Fvector pos, Fvector dir, float speed, float power, float impulse, u32 sender, ALife::EHitType hit_type, float max_dist, LPCSTR ammo_sect, float air_resistance)
 {
 	CCartridge* _temp = xr_new<CCartridge>();
 	_temp->Load(ammo_sect, 0);
@@ -2019,16 +2019,16 @@ void AddBullet(::luabind::object t)
 		float speed = ::luabind::object_cast<float>(t["speed"]);
 		float power = ::luabind::object_cast<float>(t["power"]);
 		float impulse = ::luabind::object_cast<float>(t["impulse"]);
-		u16 sender = ::luabind::object_cast<u16>(t["sender"]);
+		u32 sender = ::luabind::object_cast<u32>(t["sender"]);
 		ALife::EHitType hit_type = ::luabind::object_cast<ALife::EHitType>(t["hit_type"]);
 		float max_dist = ::luabind::object_cast<float>(t["max_dist"]);
 		LPCSTR ammo_sect = ::luabind::object_cast<LPCSTR>(t["ammo_sect"]);
 		float air_resistance = ::luabind::object_cast<float>(t["air_resistance"]);
 
 		// momopate: add senderweapon id to the table as to not break most damage mods, defaults to sender
-		u16 senderweapon = sender;
-		if (::luabind::object_cast<u16>(t["senderweapon"]))
-			senderweapon = ::luabind::object_cast<u16>(t["senderweapon"]);
+		u32 senderweapon = sender;
+		if (::luabind::object_cast<u32>(t["senderweapon"]))
+			senderweapon = ::luabind::object_cast<u32>(t["senderweapon"]);
 
 		CCartridge* _temp = xr_new<CCartridge>();
 		_temp->Load(ammo_sect, 0);
@@ -2255,7 +2255,7 @@ void g_send(NET_Packet& P, bool bReliable = 0, bool bSequential = 1, bool bHighP
 }
 
 //can spawn entities like bolts, phantoms, ammo, etc. which normally crash when using alife():create()
-void spawn_section(LPCSTR sSection, Fvector3 vPosition, u32 LevelVertexID, u16 ParentID, bool bReturnItem = false)
+void spawn_section(LPCSTR sSection, Fvector3 vPosition, u32 LevelVertexID, u32 ParentID, bool bReturnItem = false)
 {
 	Level().spawn_item(sSection, vPosition, LevelVertexID, ParentID, bReturnItem);
 }
@@ -3149,8 +3149,8 @@ void CLevel::script_register(lua_State* L)
 #endif
 			//Alundaio: END
 			// obsolete\deprecated
-			// demonized: add u16 override for better performance
-			def("object_by_id", ((CScriptGameObject * (*)(u16)) & get_object_by_id)),
+			// demonized: add u32 override for better performance
+			def("object_by_id", ((CScriptGameObject * (*)(u32)) & get_object_by_id)),
 			def("object_by_id", ((CScriptGameObject* (*)()) & get_object_by_id)),
 			def("object_by_id", ((CScriptGameObject* (*)(const ::luabind::object&)) & get_object_by_id)),
 #ifdef DEBUG
@@ -3312,7 +3312,7 @@ void CLevel::script_register(lua_State* L)
 			def("nearest_object", &nearest_object, pure_out_value<3>()),
 			def("nearest_object", &nearest_object_of_class, pure_out_value<4>()),
 			def("pick_material", &PickMaterial),
-			def("add_bullet", ((void (*)(Fvector, Fvector, float, float, float, u16, ALife::EHitType, float, LPCSTR, float))& AddBullet)),
+			def("add_bullet", ((void (*)(Fvector, Fvector, float, float, float, u32, ALife::EHitType, float, LPCSTR, float))& AddBullet)),
 			def("add_bullet", ((void (*)(::luabind::object))& AddBullet)),
 
 			// Lucy: Script Attachments

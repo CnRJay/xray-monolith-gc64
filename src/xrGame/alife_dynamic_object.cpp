@@ -29,7 +29,7 @@ void CSE_ALifeDynamicObject::on_spawn()
 void CSE_ALifeDynamicObject::on_register()
 {
 	CSE_ALifeObject* object = this;
-	while (object->ID_Parent != ALife::_OBJECT_ID(-1))
+	while (object->ID_Parent != ALife::INVALID_OBJECT_ID)
 	{
 		object = ai().alife().objects().object(object->ID_Parent);
 		VERIFY(object);
@@ -298,7 +298,10 @@ void CSE_ALifeDynamicObject::clear_client_data()
 		Msg						("CSE_ALifeDynamicObject::switch_offline: client_data is cleared for [%d][%s]",ID,name_replace());
 #endif // DEBUG
 	if (!keep_saved_data_anyway())
+	{
 		client_data.clear();
+		s_flags.set(M_SPAWN_LEGACY_U16_CLIENT_DATA, FALSE);
+	}
 }
 
 void CSE_ALifeDynamicObject::on_failed_switch_online()

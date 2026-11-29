@@ -2,6 +2,31 @@
 #pragma hdrstop
 #include "NET_utils.h"
 
+XRCORE_API bool g_alife_legacy_u16_ids = false;
+
+void NET_Packet::r_object_id(u32& id)
+{
+	if (g_alife_legacy_u16_ids)
+	{
+		u16 id16 = 0xFFFFu;
+		r_u16(id16);
+		id = static_cast<u32>(id16);
+	}
+	else
+	{
+		r_u32(id);
+		if (id == u32(-1))
+			id = 0xFFFFu;
+	}
+}
+
+u32 NET_Packet::r_object_id()
+{
+	u32 id = 0xFFFFu;
+	r_object_id(id);
+	return id;
+}
+
 
 // ---NET_Packet
 // reading

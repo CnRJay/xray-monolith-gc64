@@ -88,32 +88,32 @@ xrServer::~xrServer()
 
 //--------------------------------------------------------------------
 
-CSE_Abstract* xrServer::ID_to_entity(u16 ID)
+CSE_Abstract* xrServer::ID_to_entity(ALife::_OBJECT_ID ID)
 {
 	// #pragma todo("??? to all : ID_to_entity - must be replaced to 'game->entity_from_eid()'")	
-	if (0xffff == ID) return 0;
+	if (ALife::INVALID_OBJECT_ID == ID) return 0;
 	xrS_entities::iterator I = entities.find(ID);
 	if (entities.end() != I) return I->second;
 	else return 0;
 }
 
-xr_vector<u16> xrServer::get_entity_ids_in_spawn_order()
+xr_vector<ALife::_OBJECT_ID> xrServer::get_entity_ids_in_spawn_order()
 {
-	xr_vector<u16> ids;
+	xr_vector<ALife::_OBJECT_ID> ids;
 	ids.reserve(entities.size());
 	for (const auto& entry : entities)
 		ids.push_back(entry.first);
 	std::sort(ids.begin(), ids.end());
 
-	xr_vector<u16> ordered_ids;
+	xr_vector<ALife::_OBJECT_ID> ordered_ids;
 	ordered_ids.reserve(ids.size());
-	xr_unordered_set<u16> visited;
+	xr_unordered_set<ALife::_OBJECT_ID> visited;
 	visited.reserve(ids.size());
-	xr_vector<u16> chain;
+	xr_vector<ALife::_OBJECT_ID> chain;
 
 	// Actor ID 0 comes first; parents precede children even when their IDs are higher.
 	// Mark IDs before following parents so malformed cycles cannot loop indefinitely.
-	for (u16 id : ids)
+	for (ALife::_OBJECT_ID id : ids)
 	{
 		chain.clear();
 		for (CSE_Abstract* entity = ID_to_entity(id); entity && visited.insert(entity->ID).second;
@@ -184,7 +184,7 @@ void xrServer::client_Destroy(IClient* C)
 			P.w_begin(M_EVENT);
 			P.w_u32(Level().timeServer()); //Device.TimerAsync());
 			P.w_u16(GE_DESTROY);
-			P.w_u16(pS->ID);
+			P.w_object_id(pS->ID);
 			SendBroadcast(C->ID, P, net_flags(TRUE,TRUE));
 		};
 
@@ -337,7 +337,7 @@ void xrServer::MakeUpdatePackets()
 		tmpPacket.B.count = 0;
 		// write specific data
 		{
-			tmpPacket.w_u16(Test.ID);
+			tmpPacket.w_object_id(Test.ID);
 			tmpPacket.w_chunk_open8(position);
 			Test.UPDATE_Write(tmpPacket);
 			u32 ObjectSize = u32(tmpPacket.w_tell() - position) - sizeof(u8);

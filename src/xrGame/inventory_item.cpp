@@ -261,8 +261,8 @@ void CInventoryItem::OnEvent(NET_Packet& P, u16 type)
 	{
 	case GE_ADDON_ATTACH:
 		{
-			u16 ItemID;
-			P.r_u16(ItemID);
+			ALife::_OBJECT_ID ItemID;
+			P.r_object_id(ItemID);
 			CInventoryItem* ItemToAttach = smart_cast<CInventoryItem*>(Level().Objects.net_Find(ItemID));
 			if (!ItemToAttach) break;
 			Attach(ItemToAttach, true);
@@ -1521,14 +1521,14 @@ BOOL CInventoryItem::IsInvalid() const
 	return object().getDestroy() || GetDropManual();
 }
 
-u16 CInventoryItem::object_id() const
+ALife::_OBJECT_ID CInventoryItem::object_id() const
 {
 	return object().ID();
 }
 
-u16 CInventoryItem::parent_id() const
+ALife::_OBJECT_ID CInventoryItem::parent_id() const
 {
-	return (object().H_Parent()) ? object().H_Parent()->ID() : u16(-1);
+	return (object().H_Parent()) ? object().H_Parent()->ID() : ALife::INVALID_OBJECT_ID;
 }
 
 void CInventoryItem::SetDropManual(BOOL val)

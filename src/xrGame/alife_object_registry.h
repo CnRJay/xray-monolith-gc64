@@ -20,7 +20,7 @@ class CALifeObjectRegistry
 {
 public:
 	typedef xr_map<ALife::_OBJECT_ID, CSE_ALifeDynamicObject*> OBJECT_REGISTRY;
-	ALife::_OBJECT_ID max_id = ALife::_OBJECT_ID(-1);
+	ALife::_OBJECT_ID max_id = ALife::MAX_OBJECT_ID;
 
 protected:
 	OBJECT_REGISTRY m_objects;

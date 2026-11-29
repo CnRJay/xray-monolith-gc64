@@ -25,13 +25,39 @@ CSALifeAbstractRegistry::~CALifeAbstractRegistry()
 TEMPLATE_SPECIALIZATION
 void CSALifeAbstractRegistry::save(IWriter& memory_stream)
 {
-	save_data(m_objects, memory_stream);
+	if constexpr (std::is_same_v<_index_type, ALife::_OBJECT_ID>)
+	{
+		memory_stream.w_u32(static_cast<u32>(m_objects.size()));
+		for (const auto& entry : m_objects)
+		{
+			memory_stream.w_object_id(entry.first);
+			save_data(entry.second, memory_stream);
+		}
+	}
+	else
+	{
+		save_data(m_objects, memory_stream);
+	}
 }
 
 TEMPLATE_SPECIALIZATION
 void CSALifeAbstractRegistry::load(IReader& file_stream)
 {
-	load_data(m_objects, file_stream);
+	if constexpr (std::is_same_v<_index_type, ALife::_OBJECT_ID>)
+	{
+		m_objects.clear();
+		const u32 count = file_stream.r_u32();
+		for (u32 i = 0; i < count; ++i)
+		{
+			const ALife::_OBJECT_ID key = file_stream.r_object_id();
+			auto& slot = m_objects[key];
+			load_data(slot, file_stream);
+		}
+	}
+	else
+	{
+		load_data(m_objects, file_stream);
+	}
 }
 
 TEMPLATE_SPECIALIZATION

@@ -49,7 +49,7 @@ CSE_Abstract*		game_sv_Single::get_entity_from_eid		(u16 id)
 }
 /**/
 
-void game_sv_Single::OnCreate(u16 id_who)
+void game_sv_Single::OnCreate(ALife::_OBJECT_ID id_who)
 {
 	if (!ai().get_alife())
 		return;
@@ -65,7 +65,7 @@ void game_sv_Single::OnCreate(u16 id_who)
 
 	alife_object->m_bOnline = true;
 
-	if (alife_object->ID_Parent != 0xffff)
+	if (alife_object->ID_Parent != ALife::INVALID_OBJECT_ID)
 	{
 		CSE_ALifeDynamicObject* parent = ai().alife().objects().object(alife_object->ID_Parent, true);
 		if (parent)
@@ -89,7 +89,7 @@ void game_sv_Single::OnCreate(u16 id_who)
 		alife().create(alife_object);
 }
 
-BOOL game_sv_Single::OnTouch(u16 eid_who, u16 eid_what, BOOL bForced)
+BOOL game_sv_Single::OnTouch(ALife::_OBJECT_ID eid_who, ALife::_OBJECT_ID eid_what, BOOL bForced)
 {
 	CSE_Abstract* e_who = get_entity_from_eid(eid_who);
 	VERIFY(e_who);
@@ -119,7 +119,7 @@ BOOL game_sv_Single::OnTouch(u16 eid_who, u16 eid_what, BOOL bForced)
 	return TRUE;
 }
 
-void game_sv_Single::OnDetach(u16 eid_who, u16 eid_what)
+void game_sv_Single::OnDetach(ALife::_OBJECT_ID eid_who, ALife::_OBJECT_ID eid_what)
 {
 	if (ai().get_alife())
 	{
@@ -268,7 +268,7 @@ void game_sv_Single::switch_distance(NET_Packet& net_packet, ClientID sender)
 	alife().set_switch_distance(net_packet.r_float());
 }
 
-void game_sv_Single::teleport_object(NET_Packet& net_packet, u16 id)
+void game_sv_Single::teleport_object(NET_Packet& net_packet, ALife::_OBJECT_ID id)
 {
 	if (!ai().get_alife())
 		return;
@@ -284,7 +284,7 @@ void game_sv_Single::teleport_object(NET_Packet& net_packet, u16 id)
 	alife().teleport_object(id, game_vertex_id, level_vertex_id, position);
 }
 
-void game_sv_Single::add_restriction(NET_Packet& packet, u16 id)
+void game_sv_Single::add_restriction(NET_Packet& packet, ALife::_OBJECT_ID id)
 {
 	if (!ai().get_alife())
 		return;
@@ -298,7 +298,7 @@ void game_sv_Single::add_restriction(NET_Packet& packet, u16 id)
 	alife().add_restriction(id, restriction_id, restriction_type);
 }
 
-void game_sv_Single::remove_restriction(NET_Packet& packet, u16 id)
+void game_sv_Single::remove_restriction(NET_Packet& packet, ALife::_OBJECT_ID id)
 {
 	if (!ai().get_alife())
 		return;
@@ -312,7 +312,7 @@ void game_sv_Single::remove_restriction(NET_Packet& packet, u16 id)
 	alife().remove_restriction(id, restriction_id, restriction_type);
 }
 
-void game_sv_Single::remove_all_restrictions(NET_Packet& packet, u16 id)
+void game_sv_Single::remove_all_restrictions(NET_Packet& packet, ALife::_OBJECT_ID id)
 {
 	if (!ai().get_alife())
 		return;

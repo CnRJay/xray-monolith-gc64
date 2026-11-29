@@ -45,7 +45,7 @@ public:
 	// map
 	shared_str m_map_hint;
 	shared_str m_map_location;
-	u16 m_map_object_id;
+	ALife::_OBJECT_ID m_map_object_id;
 
 private:
 	//infos
@@ -91,7 +91,7 @@ public:
 
 	void OnArrived();
 	void RemoveMapLocations(bool notify);
-	void ChangeMapLocation(LPCSTR new_map_location, u16 new_map_object_id);
+	void ChangeMapLocation(LPCSTR new_map_location, ALife::_OBJECT_ID new_map_object_id);
 
 	void ChangeStateCallback();
 	void SetTaskState(ETaskState state);
@@ -117,9 +117,9 @@ public:
 	void SetMapHint_script(LPCSTR _hint) { m_map_hint = _hint; }
 
 	void SetMapLocation_script(LPCSTR _mls) { m_map_location = _mls; }
-	void SetMapObjectID_script(int _id) { m_map_object_id = (u16)_id; }
+	void SetMapObjectID_script(int _id) { m_map_object_id = (_id < 0) ? ALife::INVALID_OBJECT_ID : static_cast<ALife::_OBJECT_ID>(_id); }
 	LPCSTR GetMapLocation_script() { return m_map_location.c_str(); }
-	u16 GetMapObjectID_script() { return m_map_object_id; }
+	ALife::_OBJECT_ID GetMapObjectID_script() { return m_map_object_id; }
 	void AddCompleteInfo_script(LPCSTR _str);
 	void AddFailInfo_script(LPCSTR _str);
 	void AddOnCompleteInfo_script(LPCSTR _str);

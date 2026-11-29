@@ -142,6 +142,14 @@ public:
 
 	IC void w_clientID(ClientID& C) { u32 val = C.value(); w(&val, sizeof(u32)); }
 
+	// Extended object ID serialization (u32 runtime & ALIFE_VERSION 0x0007; legacy u16 read for game.spawn & 0x0006 saves)
+	IC void w_object_id(u32 id)
+	{
+		if (id == u32(-1))
+			id = 0xFFFFu;
+		w(&id, sizeof(u32));
+	}
+
 	IC void w_chunk_open8(u32& position)
 	{
 		position = w_tell();
@@ -241,6 +249,18 @@ public:
 
 	void r_matrix(Fmatrix& M);
 	void r_clientID(ClientID& C);
+
+	void r_object_id(u32& id);
+	u32 r_object_id();
+};
+
+extern XRCORE_API bool g_alife_legacy_u16_ids;
+
+struct SLegacyObjectIDReadScope
+{
+	bool prev;
+	explicit SLegacyObjectIDReadScope(bool enable = true) : prev(g_alife_legacy_u16_ids) { g_alife_legacy_u16_ids = enable; }
+	~SLegacyObjectIDReadScope() { g_alife_legacy_u16_ids = prev; }
 };
 
 #pragma pack(pop)

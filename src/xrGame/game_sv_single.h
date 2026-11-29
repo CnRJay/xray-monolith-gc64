@@ -22,9 +22,9 @@ public:
 	//	virtual		CSE_Abstract*		get_entity_from_eid		(u16 id);
 
 
-	virtual void OnCreate(u16 id_who);
-	virtual BOOL OnTouch(u16 eid_who, u16 eid_what, BOOL bForced = FALSE);
-	virtual void OnDetach(u16 eid_who, u16 eid_what);
+	virtual void OnCreate(ALife::_OBJECT_ID id_who);
+	virtual BOOL OnTouch(ALife::_OBJECT_ID eid_who, ALife::_OBJECT_ID eid_what, BOOL bForced = FALSE);
+	virtual void OnDetach(ALife::_OBJECT_ID eid_who, ALife::_OBJECT_ID eid_what);
 
 	// Main
 	virtual void Update();
@@ -43,10 +43,10 @@ public:
 	virtual void reload_game(NET_Packet& net_packet, ClientID sender);
 	virtual void switch_distance(NET_Packet& net_packet, ClientID sender);
 	virtual BOOL CanHaveFriendlyFire() { return FALSE; }
-	virtual void teleport_object(NET_Packet& packet, u16 id);
-	virtual void add_restriction(NET_Packet& packet, u16 id);
-	virtual void remove_restriction(NET_Packet& packet, u16 id);
-	virtual void remove_all_restrictions(NET_Packet& packet, u16 id);
+	virtual void teleport_object(NET_Packet& packet, ALife::_OBJECT_ID id);
+	virtual void add_restriction(NET_Packet& packet, ALife::_OBJECT_ID id);
+	virtual void remove_restriction(NET_Packet& packet, ALife::_OBJECT_ID id);
+	virtual void remove_all_restrictions(NET_Packet& packet, ALife::_OBJECT_ID id);
 	virtual bool custom_sls_default() { return !!m_alife_simulator; };
 	virtual void sls_default();
 	virtual shared_str level_name(const shared_str& server_options) const;

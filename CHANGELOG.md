@@ -14,6 +14,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Added weather-cycle cloud coverage sensing (`weather_cloud_coverage` in `SRenderEnvSnapshot`) so weather mods that leave `clouds_color` at `0` (and bake clouds into skyboxes) still drive accurate 3D volumetric cloud coverage across clear, partly cloudy, cloudy, foggy, rainy, and storm cycles, with a softer horizon fade for seamless skybox blending.
 
 ### Added
+- **Expanded Object / Item ID Limit (1,048,575 simultaneous IDs, 16x vanilla 65,535)**:
+  - Widened `ALife::_OBJECT_ID`, `CObject::m_net_ID`, `CObjectList::map_NETID` (dynamic vector growing on demand), `CSE_Abstract::ID` / `ID_Parent` / `ID_Phantom` / `children`, `CID_Generator`, `xrServer`, `CLevel` events (`M_EVENT`, `GE_*`), `SHit`, `SBullet`, `CInventory`, `CInventoryBox`, `CGameTask`, `CMapLocation`, `RELATION_REGISTRY`, `xrPhysics` (`IDamageSource`, `IPhysicsShellHolder`, `ICollisionDamageReceiver`), and Lua script bindings (`obj:id()`, `level.object_by_id()`, `alife():object()`, `alife():max_id()`, `net_packet:w_object_id/r_object_id`, `reader:r_object_id`) from 16-bit (`u16`) to 32-bit (`u32`), raising maximum simultaneous object capacity from `65,534` to `1,048,575`.
+  - Permanently reserved `ALife::INVALID_OBJECT_ID = 65535` (`0xFFFF`) inside `CID_Generator` and preserved low-first allocation (`0..65534` before `65536..1048575`) so existing Lua scripts checking `id == 65535` or `id ~= 65535` continue to work without modification.
+  - Added dual-version ALife save compatibility (`ALIFE_VERSION = 0x0007`, legacy `0x0006` read support): existing `0x0006` saves, `all.spawn` / `level.spawn`, and spawn overlays load transparently via scoped 16-bit ID reading (`SLegacyObjectIDReadScope`), and legacy offline `client_data` blocks are tagged with `M_SPAWN_LEGACY_U16_CLIENT_DATA` so offline entities survive re-saving to `0x0007` and later going online cleanly.
+  - Added automatic Lua `for i = 0|1, 65534|65535` loop rewriter (`lua_65534_loop_replacement`, default `1`) in `script_storage.cpp`, rewriting hardcoded 65534/65535 ID scan loops at load time to iterate `pairs(server_objects_registry or {})` so mod scripts automatically see objects above ID `65535`.
 - **Native DX11 Compute Graphics Foundation (Tier 0)**:
   - Added single-pass LDS-accelerated **Hi-Z Min/Max Linear Depth Pyramid** (`R16G16_FLOAT`, full mip chain) in `r4_native_graphics.h/.cpp` (`native_hiz_build.cs`, `native_hiz_reduce.cs`) built per viewport (`TargetMain` and `TargetSVP`) right after G-Buffer fill.
   - Added procedurally generated 32x32x64 toroidal Void-and-Cluster **Spatiotemporal Blue Noise (STBN)** 3D volume for fast, grain-free temporal convergence across all native compute passes.
@@ -56,6 +61,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Added a dedicated **Next-Gen Graphics** page under `Options -> Modded EXEs -> Visual` (`options_modded_exes_native_graphics.script`) with Quality Presets (`r4_native_preset`: Performance / Balanced / Ultra), NVIDIA Reflex selector, 1-click **Optimize Legacy FPS Traps** (`r4_optimize_legacy`), and full sliders/toggles for every native graphics system.
   - Expanded the **Picture in Picture** (`options_modded_exes_pip.script`) and **Optimizations** (`options_modded_exes_optimizations.script`) pages with True PIP scale/quality/skip controls and DX11/MT engine optimizations.
 - **Console Variables Added**:
+  - `lua_65534_loop_replacement` (`0-1`, default `1`): Automatically rewrites legacy Lua `for ... = 0|1, 65534|65535` loops to iterate `server_objects_registry`.
+  - `alife_id_stats`: Prints live object ID pool statistics (save format version, allocated IDs / `1,048,575` capacity, usage percentage, high-water ID, active IDs `> 65535`, server/ALife/client object counts, and loop-rewriter state).
   - `r4_native_graphics` (`0-1`, default `1`): Master toggle for the native DX11 compute graphics stack.
   - `r4_native_preset` (`0-3`, default `0`): Quality preset selector (`0` Custom, `1` Performance, `2` Balanced, `3` Ultra), plus `r4_optimize_legacy` one-click legacy FPS-trap optimizer command.
   - `r4_reflex` (`0-2`, default `1`): NVIDIA Reflex Low Latency (`0` Off, `1` On, `2` On + Boost).
@@ -68,12 +75,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - `r4_native_rain` (`0-1`, default `1`), `r4_native_rain_intensity` (`0.0-2.0`, default `1.0`).
   - `r4_native_taa` (`0-1`, default `1`), `r4_native_rcas_sharpness` (`0.0-1.0`, default `0.45`).
   - `r4_native_bloom` (`0-1`, default `1`), `r4_native_bloom_intensity` (`0.0-2.5`, default `1.0`), `r4_native_bloom_threshold` (`0.2-4.0`, default `1.05`).
-  - `r4_native_sky` (`0-1`, default `1`), `r4_native_sky_blend` (`0.0-1.0`, default `0.65`), `r4_native_clouds` (`0-1`, default `1`), `r4_native_clouds_coverage` (`0.0-2.0`, default `1.0`), `r4_native_cloud_shadows` (`0-1`, default `1`).
+  - `r4_native_sky` (`0-2`, default `1`), `r4_native_sky_blend` (`0.0-1.0`, default `0.65`), `r4_native_clouds` (`0-1`, default `1`), `r4_native_clouds_coverage` (`0.0-2.0`, default `1.0`), `r4_native_cloud_shadows` (`0-1`, default `1`).
   - `r4_native_exposure` (`0-1`, default `1`), `r4_native_tonemap` (`0-2`, default `1`: `0` Legacy, `1` AgX Filmic, `2` AgX Punchy), `r4_native_shadow_stab` (`0-1`, default `1`).
-
-### Fixed
-- **Decoupled Render Thread Use-After-Free Crash on Outfit Equip / HUD Swap / Quicksave**: Fixed a random `0xC0000005` crash in `CDSGraphManager::r_dsgraph_render_graph_sorted` (`apply_object` / `r_dsgraph_render_hud`) when destroying `IRenderable` objects (such as HUD `script_attachment` watch/wrist items or game objects), swapping actor/outfit visuals, or discarding models while `CRenderThread` is still submitting Frame N (`r__mt_decouple 1`). Added `Device.FlushRenderThread()` synchronization in `IRenderable::~IRenderable()`, `CObject::cNameVisual_set()`, `CRender::ros_destroy()`, `CRender::model_Delete(..., bDiscard=TRUE)`, `player_hud::load()`, `player_hud::~player_hud()`, `attachable_hud_item::~attachable_hud_item()`, and `player_hud::delete_script_anim_item_model()`.
-- **Save-Load Freeze in `xrMemory::mem_usage()` (`_heapwalk` Stall)**: Replaced `_heapwalk()` under `mem_lock` in `src/xrCore/memory_usage.cpp` with O(1) lock-free `K32GetProcessMemoryInfo` (`PrivateUsage`). On large multi-GB Windows 10/11 heaps, `_heapwalk()` inside `stat_memory_async` or save-load `Prefetch` could stall for minutes while holding `mem_lock`, freezing the Main Thread during save loads.
 
 ---
 

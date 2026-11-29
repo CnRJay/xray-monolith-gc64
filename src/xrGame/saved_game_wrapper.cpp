@@ -41,7 +41,8 @@ bool CSavedGameWrapper::valid_saved_game(IReader& stream)
 	if (stream.r_u32() != u32(-1))
 		return (false);
 
-	if (stream.r_u32() < ALIFE_VERSION)
+	const u32 version = stream.r_u32();
+	if (version < ALIFE_VERSION_LEGACY_U16 || version > ALIFE_VERSION)
 		return (false);
 
 	return (true);
@@ -121,6 +122,10 @@ CSavedGameWrapper::CSavedGameWrapper(LPCSTR saved_game_name)
 	}
 
 	{
+		CALifeSimulatorHeader header(alife_section);
+		header.load(reader);
+		SLegacyObjectIDReadScope legacy_scope(header.version() <= ALIFE_VERSION_LEGACY_U16);
+
 		R_ASSERT2(reader.find_chunk(OBJECT_CHUNK_DATA), "Can't find chunk OBJECT_CHUNK_DATA!");
 		u32 count = reader.r_u32();
 		VERIFY(count > 0);

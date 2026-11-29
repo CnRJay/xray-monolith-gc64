@@ -1287,7 +1287,7 @@ u32 svp_begin_optic_context(LPCSTR context, LPCSTR weapon, double weapon_id,
 {
 	if (!svp_transport_active() || svp_scope_mode() <= 0 ||
 		!std::isfinite(weapon_id) || std::floor(weapon_id) != weapon_id ||
-		weapon_id < 0 || weapon_id > u16(-1) ||
+		weapon_id < 0 || weapon_id > ALife::MAX_OBJECT_ID ||
 		!std::isfinite(zoom_type) || std::floor(zoom_type) != zoom_type ||
 		zoom_type < 0 || zoom_type > u8(-1) ||
 		!svp_bounded_text(context, sizeof(string256), true) ||

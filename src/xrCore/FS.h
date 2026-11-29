@@ -49,6 +49,12 @@ public:
 	IC void w_u64(u64 d) { w(&d, sizeof(u64)); }
 	IC void w_u32(u32 d) { w(&d, sizeof(u32)); }
 	IC void w_u16(u16 d) { w(&d, sizeof(u16)); }
+	IC void w_object_id(u32 d)
+	{
+		if (d == u32(-1))
+			d = 0xFFFFu;
+		w_u32(d);
+	}
 	IC void w_u8(u8 d) { w(&d, sizeof(u8)); }
 	IC void w_s64(s64 d) { w(&d, sizeof(s64)); }
 	IC void w_s32(s32 d) { w(&d, sizeof(s32)); }
@@ -239,6 +245,16 @@ public:
 	{
 		u16 tmp;
 		r(&tmp, sizeof(tmp));
+		return tmp;
+	};
+	IC u32 r_object_id()
+	{
+		extern XRCORE_API bool g_alife_legacy_u16_ids;
+		if (g_alife_legacy_u16_ids)
+			return r_u16();
+		u32 tmp = r_u32();
+		if (tmp == u32(-1))
+			tmp = 0xFFFFu;
 		return tmp;
 	};
 	IC u8 r_u8()
