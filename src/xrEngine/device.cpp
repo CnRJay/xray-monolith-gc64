@@ -404,6 +404,28 @@ void CRenderDevice::SnapshotRenderFrame()
 	m_rt_view.wind_anim_prev = wind_anim_prev;
 	m_rt_view.wind_anim_saved = wind_anim_saved;
 
+	m_rt_view.svp_active = m_SecondViewport.IsSVPActive();
+	m_rt_view.legacy_svp_frame = !true_pip_on && (m_SecondViewport.IsSVPFrame() || m_SecondViewport.isCamReady);
+	m_rt_view.svp_session = m_SecondViewport.GetSVPSession();
+	m_rt_view.svp_optic_epoch = m_SecondViewport.svp_optic_epoch;
+	m_rt_view.svp_camera_frame = m_SecondViewport.svp_camera_frame;
+	m_rt_view.svp_camera_session = m_SecondViewport.svp_camera_session;
+	m_rt_view.svp_camera_domain = m_SecondViewport.svp_camera_domain;
+	m_rt_view.svp_lens_frame = m_SecondViewport.svp_lens_frame;
+	m_rt_view.svp_eyepiece = m_SecondViewport.eyepiece;
+	m_rt_view.svp_objective = m_SecondViewport.objective;
+	m_rt_view.svp_w_ffp = m_SecondViewport.w_ffp;
+	m_rt_view.svp_w_sfp = m_SecondViewport.w_sfp;
+	m_rt_view.svp_front_use_m = m_SecondViewport.svp_front_use_m;
+	m_rt_view.svp_fov = m_SecondViewport.svp_fov;
+	m_rt_view.svp_near = m_SecondViewport.svp_near;
+	m_rt_view.svp_shadow_gain = m_SecondViewport.svp_shadow_gain;
+	m_rt_view.svp_swing_x = m_SecondViewport.svp_swing_x;
+	m_rt_view.svp_swing_y = m_SecondViewport.svp_swing_y;
+	m_rt_view.svp_opt_obj_mm = m_SecondViewport.svp_opt_obj_mm;
+	m_rt_view.svp_panel_aspect = m_SecondViewport.svp_panel_aspect;
+	m_rt_view.svp_mag = m_SecondViewport.svp_mag;
+
 	if (g_pGamePersistent)
 	{
 		CEnvironment& env = g_pGamePersistent->Environment();
@@ -738,9 +760,10 @@ void CRenderDevice::on_idle()
 
 		const bool pda_pending = m_decoupled_pda_pending;
 		const bool reshade_active = use_reshade;
+		const bool legacy_svp_frame = m_rt_view.legacy_svp_frame;
 
 		// Stage 2: Hand Frame N submission + Present to the Dedicated Render Thread and immediately return for Frame N+1!
-		m_render_thread.Submit([this, pda_pending, reshade_active]()
+		m_render_thread.Submit([this, pda_pending, reshade_active, legacy_svp_frame]()
 		{
 #ifndef DEDICATED_SERVER
 			Statistic->RenderTOTAL_Real.FrameStart();
@@ -765,7 +788,7 @@ void CRenderDevice::on_idle()
 			FPU::m24r();
 			g_bRendering = true;
 
-			if (pda_pending)
+			if (pda_pending && !legacy_svp_frame)
 			{
 				ps_r4_hdr10_pda = 1;
 				UIRender->Replay(0);
@@ -775,14 +798,21 @@ void CRenderDevice::on_idle()
 
 			::Render->RenderSubmit();
 
-			if (reshade_active)
+			if (legacy_svp_frame)
 			{
-				RENDER_SCOPE(reshade);
-				render_reshade_effects();
+				::Render->RenderToTarget(::Render->rtSVP);
 			}
+			else
+			{
+				if (reshade_active)
+				{
+					RENDER_SCOPE(reshade);
+					render_reshade_effects();
+				}
 
-			UIRender->Replay(1);
-			m_imgui.RenderCaptured();
+				UIRender->Replay(1);
+				m_imgui.RenderCaptured();
+			}
 
 			g_bRendering = false;
 			if (g_SASH.IsBenchmarkRunning())
@@ -1455,6 +1485,12 @@ void CSecondVPParams::SetSVPActive(bool bState) //--#SM+#-- +SecondVP+
 bool CSecondVPParams::IsSVPFrame()
 {
 	if (Device.true_pip_on)
-		return m_render_pass_is_svp;
+	{
+		if (CRenderThread::IsOnRenderThread())
+			return m_render_pass_is_svp;
+		return Device.IsDecoupledRenderBusy() ? false : m_render_pass_is_svp;
+	}
+	if (CRenderThread::IsOnRenderThread())
+		return Device.m_rt_view.legacy_svp_frame;
 	return IsSVPActive() && Device.dwFrame % frameDelay == 0;
 }

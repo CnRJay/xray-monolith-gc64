@@ -635,6 +635,29 @@ public:
 		MatrixData matrices_previous[2]{};
 		Fvector4 wind_anim_prev{};
 		Fvector4 wind_anim_saved{};
+
+		// Frozen True-PIP & Legacy-SVP state owned by the Render Thread during Frame N.
+		bool svp_active = false;
+		bool legacy_svp_frame = false;
+		u32 svp_session = 0;
+		u32 svp_optic_epoch = 0;
+		u32 svp_camera_frame = u32(-1);
+		u32 svp_camera_session = 0;
+		u32 svp_camera_domain = 0;
+		u32 svp_lens_frame = u32(-1);
+		CSecondVPParams::Lens svp_eyepiece{};
+		CSecondVPParams::Lens svp_objective{};
+		Fvector svp_w_ffp{};
+		Fvector svp_w_sfp{};
+		float svp_front_use_m = 0.f;
+		float svp_fov = 0.f;
+		float svp_near = 0.02f;
+		float svp_shadow_gain = 0.f;
+		float svp_swing_x = 0.f;
+		float svp_swing_y = 0.f;
+		float svp_opt_obj_mm = 0.f;
+		float svp_panel_aspect = 0.f;
+		float svp_mag = 0.f;
 	};
 	SRenderViewSnapshot m_rt_view;
 
@@ -642,6 +665,9 @@ public:
 	void FlushRenderThread() { m_render_thread.Wait(); }
 	bool IsDecoupledRenderActive() const noexcept { return ps_r__mt_decouple != 0 && m_render_thread.IsRunning(); }
 	bool IsDecoupledRenderBusy() const noexcept { return m_render_thread.IsBusy(); }
+	IC bool IsRenderSVPActive() const noexcept { return CRenderThread::IsOnRenderThread() ? m_rt_view.svp_active : m_SecondViewport.IsSVPActive(); }
+	IC u32 GetRenderSVPSession() const noexcept { return CRenderThread::IsOnRenderThread() ? m_rt_view.svp_session : m_SecondViewport.GetSVPSession(); }
+	IC u32 GetRenderFrame() const noexcept { return CRenderThread::IsOnRenderThread() ? m_rt_view.dwFrame : dwFrame; }
 	bool m_decoupled_ui_recording = false;
 	bool m_decoupled_pda_pending = false;
 	std::atomic<bool> m_rt_needs_reset{ false };
@@ -725,7 +751,7 @@ extern ENGINE_API CRenderDevice* DevicePtr;
 // svp_first = SVP pass drains before main (combine order), false = main first (gbuffer/wmark order)
 inline bool svp_clear_shared_list(bool svp_first)
 {
-	if (!(Device.true_pip_on && Device.m_SecondViewport.IsSVPActive())) return true;
+	if (!(Device.true_pip_on && Device.IsRenderSVPActive())) return true;
 	return svp_first ? !Device.m_SecondViewport.m_render_pass_is_svp : Device.m_SecondViewport.m_render_pass_is_svp;
 }
 

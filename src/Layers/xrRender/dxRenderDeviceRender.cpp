@@ -515,7 +515,11 @@ void dxRenderDeviceRender::End()
 		record->present[0] = CPU::QPC();
 		record->presented = false;
 	}
-	if (Device.true_pip_on || (!Device.m_SecondViewport.IsSVPFrame() && !Device.m_SecondViewport.isCamReady))
+	const bool skip_legacy_svp_present = !Device.true_pip_on &&
+		(CRenderThread::IsOnRenderThread()
+			? Device.m_rt_view.legacy_svp_frame
+			: (Device.m_SecondViewport.IsSVPFrame() || Device.m_SecondViewport.isCamReady));
+	if (!skip_legacy_svp_present)
 	{
 		extern float svp_stats_present_ms;
 		CTimer present_timer;

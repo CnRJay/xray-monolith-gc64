@@ -10,6 +10,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [1.0.0-beta.3] - 2026-11-29
+
+> **Beta Pre-Release**: Hotfix update for the `1.0.0` public beta fixing PIP scope shooting glitches, aiming flicker, and legacy SVP display corruption with the decoupled Render Thread. Use `STALKER-Anomaly-DX11_v1.0.0-beta.3.zip` for normal play (profiling disabled), or `STALKER-Anomaly-ProfiledDX11_v1.0.0-beta.3.zip` if you want to capture Optick profiles (`prof_capture`) for bug reports. Always delete `appdata/shaders_cache` after extracting.
+
+### Fixed
+- **PIP Scope Shooting Glitch, Aiming Flicker & Lens Blackout with Decoupled Render Thread (`r__mt_decouple 1`)**:
+  - Fixed `CParticleEffect::Render()` overwriting Main Thread `Device.mView`, `Device.mProject`, and `Device.mFullTransform` with `Device.matrices[1]` (the zoomed SVP objective camera inside the scope tube) whenever a HUD particle (muzzle flash, barrel/suppressor smoke) rendered during the SVP pass on the Render Thread, which caused the entire main monitor to render from inside the scope tube for the duration of weapon smoke/muzzle-flash particles.
+  - Fixed `svp_objective_hud_window()` in `r__dsgraph_render.cpp` and `ParticleRenderStream()` / `FillSprite()` in `ParticleEffect.cpp` reading live Main Thread `Device.dwFrame` and camera basis vectors on the Render Thread.
+  - Fixed `CSkeletonX::SVP_BoneSnapshotReady()`, `SVP_BoneSnapshotXform()`, `SVP_BoneSnapshotVisible()`, `CDSGraphManager::svp_pose_of()`, `svp_lens_bone_of()`, and `svp_objective_hud_filter_ready()` comparing against live Main Thread `Device.dwFrame` (Frame N+1) while submitting Frame N on the Render Thread. Previously every decoupled frame failed those checks, which disabled objective-body suppression and near-plane measurement (allowing the 3D scope tube/front sight to render at 2cm in front of the SVP camera and triggering extreme mip-blur quadrant flicker) and fell back to concurrently-mutating Frame N+1 recoil poses and bone matrices when firing.
+  - Snapshotted all per-frame PIP/SVP state (`svp_active`, `svp_session`, `svp_optic_epoch`, `svp_camera_*`, `svp_lens_frame`, `eyepiece`, `objective`, `w_ffp`, `w_sfp`, `svp_front_use_m`, `svp_fov`, `svp_near`, `svp_shadow_gain`, `svp_swing_x/y`, `svp_opt_obj_mm`, `svp_panel_aspect`, `svp_mag`, `legacy_svp_frame`) into `Device.m_rt_view` (`SRenderViewSnapshot`) and switched Render Thread PIP passes (`svp_optics.cpp`, `svp_hud_latch.cpp`, `svp_nearblur.cpp`, `svp_nvg.cpp`, `r4_rendertarget_phase_combine.cpp`, `rendertarget_phase_smaa.cpp`, `Blender_Recorder_StandartBinding.cpp`) to read frozen Frame N snapshots instead of live Main Thread `Device` / `CSecondVPParams` / `CurrentEnv` state.
+  - Fixed `svp_update_eye_sample()` and `svp_bind_aperture()` mixing Frame N+1 recoil camera matrices (`Device.matrices[0].mView`, `vCameraRight`, `vCameraTop`) with Frame N eyepiece world positions, which caused violent eyebox deflection and scope blackout frames on recoil.
+  - Fixed `CSecondVPParams::IsSVPFrame()` cross-thread race where Main Thread Frame N+1 could observe `m_render_pass_is_svp == true` while the Render Thread was inside `TargetSVP`.
+  - Fixed Legacy SVP (`r__svpscope 0`) under `r__mt_decouple 1`: Render Thread now copies the zoomed SVP frame into `rt_secondVP` via `RenderToTarget(rtSVP)` without UI/ReShade baked in and skips `Present()` using the snapshotted `m_rt_view.legacy_svp_frame` flag instead of racing against Frame N+1 parity (which previously flashed full-screen zoomed scope frames directly onto the monitor).
+  - Fixed `CRender::render_sun_cascades_submit()` and `CRender::render_sun_cascades()` missing `share_main_smaps()` after `TargetSVP->SetActive()` (causing unlit/broken sun shadows inside PIP scopes when `r__svp_smap_alloc 1`) and removed duplicate `accum_direct_blend()` calls that double-accumulated sun lighting on both viewports.
+
+---
+
 ## [1.0.0-beta.2] - 2026-11-28
 
 > **Beta Pre-Release**: Bugfix update for the `1.0.0` public beta. Use `STALKER-Anomaly-DX11_v1.0.0-beta.2.zip` for normal play (profiling disabled), or `STALKER-Anomaly-ProfiledDX11_v1.0.0-beta.2.zip` if you want to capture Optick profiles (`prof_capture`) for bug reports. Always delete `appdata/shaders_cache` after extracting.

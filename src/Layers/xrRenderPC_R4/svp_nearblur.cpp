@@ -57,22 +57,24 @@ bool CRenderTarget::svp_nearblur_pass()
 			// y = k in px*m (CoC px = k * (1/z - 1/focus))
 			{
 				extern float ps_r__svp_focus_m;
-				const float omm = svp_objective_mm();
+				const bool on_rt = CRenderThread::IsOnRenderThread();
+				const float omm = on_rt ? Device.m_rt_view.svp_opt_obj_mm : svp_objective_mm();
 				const float A = (omm > 0.01f) ? omm * 0.001f : 0.024f; // typical 24mm when no per-scope data
-				const float vfov = (Device.m_SecondViewport.svp_fov > 0.01f) ? Device.m_SecondViewport.svp_fov : 0.35f;
+				const float raw_fov = on_rt ? Device.m_rt_view.svp_fov : Device.m_SecondViewport.svp_fov;
+				const float vfov = (raw_fov > 0.01f) ? raw_fov : 0.35f;
 				const float k = A * h / vfov * _min(ps_r__svp_near_blur, 3.f);
 				const float focus = _max(ps_r__svp_focus_m, 1.f);
 				// the near field ends at the real muzzle, per weapon, clamped to the old design bound
 				float md = 1.5f;
 				CSecondVPParams::WeaponPoseSnapshot pose;
-				const u32 cur_frame = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
-				const Fvector& cam_pos = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.vCameraPosition : Device.vCameraPosition;
+				const u32 cur_frame = Device.GetRenderFrame();
+				const Fvector& cam_pos = on_rt ? Device.m_rt_view.vCameraPosition : Device.vCameraPosition;
 				if (Device.m_SecondViewport.ReadWeaponPose(pose)
-					&& Device.m_SecondViewport.SnapshotExact(pose.frame, pose.session, cur_frame)
+					&& pose.frame == cur_frame && pose.session == Device.GetRenderSVPSession()
 					&& pose.muzzle_pos.square_magnitude() > EPS)
 					md = clampr(pose.muzzle_pos.distance_to(cam_pos), 0.5f, 3.f);
 				// max radius is the physical coc at the svp near plane capped at the inscribed disc
-				const float z_near = Device.m_SecondViewport.svp_near;
+				const float z_near = on_rt ? Device.m_rt_view.svp_near : Device.m_SecondViewport.svp_near;
 				const float coc_near = k * _max(1.f / _max(z_near, 0.05f) - 1.f / focus, 0.f);
 				const float maxR = _min(coc_near, 0.5f * _min(w, h));
 				RCache.set_c("svp_nearblur_params", focus, k, maxR, md);

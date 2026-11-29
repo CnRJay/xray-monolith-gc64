@@ -85,7 +85,7 @@ bool CSkeletonX::SVP_BoneSnapshotReady() const
 {
 #if RENDER == R_R4
 	SSvpHudBoneSnapshot* snapshot = svp_hud_bones_of(Parent);
-	return Parent && s_svp_hud_bone_frame == Device.dwFrame && snapshot
+	return Parent && s_svp_hud_bone_frame == Device.GetRenderFrame() && snapshot
 		&& snapshot->bones.size() == Parent->LL_BoneCount();
 #else
 	return false;
@@ -123,7 +123,7 @@ bool CSkeletonX::SVP_BoneSnapshotXform(u16 bone, Fmatrix& out)
 {
 #if RENDER == R_R4
 	SSvpHudBoneSnapshot* snapshot = svp_hud_bones_of(Parent);
-	if (!Parent || s_svp_hud_bone_frame != Device.dwFrame || !snapshot
+	if (!Parent || s_svp_hud_bone_frame != Device.GetRenderFrame() || !snapshot
 		|| bone >= snapshot->bones.size())
 		return false;
 	out = snapshot->bones[bone].mRenderTransform;
@@ -148,7 +148,7 @@ bool CSkeletonX::SVP_BoneSnapshotVisible(BOOL& visible)
 {
 #if RENDER == R_R4
 	SSvpHudBoneSnapshot* snapshot = svp_hud_bones_of(Parent);
-	if (!Parent || s_svp_hud_bone_frame != Device.dwFrame || !snapshot)
+	if (!Parent || s_svp_hud_bone_frame != Device.GetRenderFrame() || !snapshot)
 		return false;
 	u16 bone;
 	if (RenderMode == RM_SINGLE)

@@ -12,9 +12,18 @@ void dxDebugRender::Render()
 	if (!m_line_vertices_hud.empty())
 	{
 		// Change projection
-		Fmatrix FTold = Device.mFullTransform;
-		Device.mFullTransform = Device.mFullTransformHud;
-		RCache.set_xform_project(Device.mProjectHud);
+		const bool on_rt = CRenderThread::IsOnRenderThread();
+		Fmatrix FTold = on_rt ? Device.m_rt_view.mFullTransform : Device.mFullTransform;
+		if (on_rt)
+		{
+			Device.m_rt_view.mFullTransform = Device.m_rt_view.mFullTransformHud;
+			RCache.set_xform_project(Device.m_rt_view.mProjectHud);
+		}
+		else
+		{
+			Device.mFullTransform = Device.mFullTransformHud;
+			RCache.set_xform_project(Device.mProjectHud);
+		}
 
 		// Rendering
 		::Render->rmNear();
@@ -38,8 +47,16 @@ void dxDebugRender::Render()
 		::Render->rmNormal();
 
 		// Restore projection
-		Device.mFullTransform = FTold;
-		RCache.set_xform_project(Device.mProject);
+		if (on_rt)
+		{
+			Device.m_rt_view.mFullTransform = FTold;
+			RCache.set_xform_project(Device.m_rt_view.mProject);
+		}
+		else
+		{
+			Device.mFullTransform = FTold;
+			RCache.set_xform_project(Device.mProject);
+		}
 	}
 
 	if (m_line_vertices.empty())

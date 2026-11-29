@@ -36,12 +36,16 @@ static bool svp_objective_hud_role(u8 role)
 bool svp_objective_hud_current()
 {
 	auto& vp = Device.m_SecondViewport;
-	const u32 cur_frame = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
+	const bool on_rt = CRenderThread::IsOnRenderThread();
+	const u32 cur_frame = Device.GetRenderFrame();
+	const u32 cur_session = Device.GetRenderSVPSession();
+	const u32 cam_frame = on_rt ? Device.m_rt_view.svp_camera_frame : vp.svp_camera_frame;
+	const u32 cam_session = on_rt ? Device.m_rt_view.svp_camera_session : vp.svp_camera_session;
 	return s_svp_objective_hud.active
 		&& s_svp_objective_hud.frame == cur_frame
-		&& s_svp_objective_hud.session == vp.GetSVPSession()
-		&& vp.svp_camera_frame == cur_frame
-		&& vp.svp_camera_session == s_svp_objective_hud.session;
+		&& s_svp_objective_hud.session == cur_session
+		&& cam_frame == cur_frame
+		&& cam_session == s_svp_objective_hud.session;
 }
 
 void svp_objective_hud_note_draw(u8 role)
@@ -95,12 +99,16 @@ bool svp_clipon_resolved()
 {
 	extern int ps_r__svp_clipon;
 	auto& vp = Device.m_SecondViewport;
+	const bool on_rt = CRenderThread::IsOnRenderThread();
+	const u32 cur_frame = Device.GetRenderFrame();
+	const u32 cur_session = Device.GetRenderSVPSession();
+	const u32 cur_epoch = on_rt ? Device.m_rt_view.svp_optic_epoch : vp.svp_optic_epoch;
 	return ps_r__svp_clipon && _valid(vp.svp_clipon_axial) && vp.svp_clipon_axial > 0.f
 		&& vp.svp_hud_min_frame != u32(-1)
-		&& Device.dwFrame >= vp.svp_hud_min_frame
-		&& Device.dwFrame - vp.svp_hud_min_frame <= 8
-		&& vp.svp_hud_min_session == vp.GetSVPSession()
-		&& vp.svp_hud_min_epoch == vp.svp_optic_epoch;
+		&& cur_frame >= vp.svp_hud_min_frame
+		&& cur_frame - vp.svp_hud_min_frame <= 8
+		&& vp.svp_hud_min_session == cur_session
+		&& vp.svp_hud_min_epoch == cur_epoch;
 }
 
 // pip eye coupling from the typed profile, the legacy thermal read covers an untyped route
@@ -277,10 +285,13 @@ SSvpEyeSample svp_update_eye_sample(const Fmatrix& eye_view)
 	static u32 cached_frame = u32(-1);
 	static u32 cached_session = 0;
 
-	if (scope_svp_enabled < 2 || !viewport.IsSVPActive())
+	if (scope_svp_enabled < 2 || !Device.IsRenderSVPActive())
 		return {};
 
-	const u32 session = viewport.GetSVPSession();
+	const bool on_rt = CRenderThread::IsOnRenderThread();
+	const u32 cur_frame = Device.GetRenderFrame();
+	const float cur_dt = on_rt ? Device.m_rt_view.fTimeDelta : Device.fTimeDelta;
+	const u32 session = Device.GetRenderSVPSession();
 	if (cached_session != session)
 	{
 		tracking = {};
@@ -288,14 +299,13 @@ SSvpEyeSample svp_update_eye_sample(const Fmatrix& eye_view)
 		cached_frame = u32(-1);
 		cached_session = session;
 	}
-	if (cached_frame == Device.dwFrame)
+	if (cached_frame == cur_frame)
 		return cached;
 
 	cached = {};
-	cached_frame = Device.dwFrame;
+	cached_frame = cur_frame;
 	SSvpEyeSample& sample = cached;
-	const auto& eyepiece = viewport.eyepiece;
-	const auto& objective = viewport.objective;
+	const auto& eyepiece = on_rt ? Device.m_rt_view.svp_eyepiece : viewport.eyepiece;
 	if (eyepiece.radius <= EPS)
 		return sample;
 
@@ -327,11 +337,11 @@ SSvpEyeSample svp_update_eye_sample(const Fmatrix& eye_view)
 		SvpPhysicalOptics::LimitEyeOffset(raw, tracking_limit);
 	SvpPhysicalOptics::UpdateEyeTracking(tracking, target,
 		viewport.svp_eye_tracking_suspended.load(std::memory_order_acquire),
-		viewport.svp_camera_epoch, Device.dwFrame, Device.fTimeDelta,
+		viewport.svp_camera_epoch, cur_frame, cur_dt,
 		tracking_speed, tracking_accel);
 	sample.residual_mm.set(sample.raw_mm.x - tracking.offset.x, sample.raw_mm.y - tracking.offset.y);
 
-	const float objective_mm = svp_objective_mm();
+	const float objective_mm = on_rt ? Device.m_rt_view.svp_opt_obj_mm : svp_objective_mm();
 	const float exit_pupil_mm = svp_calc_exit_pupil_mm(objective_mm);
 	if (objective_mm > 0.01f && exit_pupil_mm > 0.01f)
 		sample.entrance_scale = objective_mm / exit_pupil_mm;
@@ -347,20 +357,22 @@ SSvpEyeSample svp_update_eye_sample(const Fmatrix& eye_view)
 // physical aperture bind, always binds the aperture constants, x = 0 when the cvar is off
 static void svp_bind_aperture(float pupil_mm)
 {
+	const bool on_rt = CRenderThread::IsOnRenderThread();
 	const float minimum_mag = g_pip_scope_min_mag > 0.01f ? g_pip_scope_min_mag : g_pip_scope_magnification;
 	const float maximum_mag = g_pip_scope_max_mag > minimum_mag ? g_pip_scope_max_mag : minimum_mag;
-	const float exit_pupil_mm = svp_calc_exit_pupil_mm(svp_objective_mm());
+	const float exit_pupil_mm = svp_calc_exit_pupil_mm(on_rt ? Device.m_rt_view.svp_opt_obj_mm : svp_objective_mm());
 	auto& viewport = Device.m_SecondViewport;
-	const auto& eyepiece = viewport.eyepiece;
+	const auto& eyepiece = on_rt ? Device.m_rt_view.svp_eyepiece : viewport.eyepiece;
 	// published lens axes are the view basis, the screen consumes lens space and neither a
 	// rolled lens bone nor a folded prism chord may skew it
 	Fvector lens_right, lens_up;
-	lens_right.set(Device.vCameraRight);
-	lens_up.set(Device.vCameraTop);
+	lens_right.set(on_rt ? Device.m_rt_view.vCameraRight : Device.vCameraRight);
+	lens_up.set(on_rt ? Device.m_rt_view.vCameraTop : Device.vCameraTop);
 	lens_right.normalize_safe();
 	lens_up.normalize_safe();
 
-	const SSvpEyeSample eye = svp_update_eye_sample(Device.matrices[0].mView);
+	const Fmatrix& eye_view = on_rt ? Device.m_rt_view.matrices[0].mView : Device.matrices[0].mView;
+	const SSvpEyeSample eye = svp_update_eye_sample(eye_view);
 	const Fvector2 raw_eye_offset_mm = eye.raw_mm;
 	// the objective camera consumes the raw offset, the aperture loss rides the tracked eye residual
 	const Fvector2 eye_offset_mm = eye.residual_mm;
@@ -771,24 +783,25 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 		RImplementation.apply_object(N.pObject);
 		RImplementation.apply_lmaterial();
 
-		RCache.set_c("scope_svp", (int)Device.m_SecondViewport.IsSVPActive());
+		const auto& rt_eyepiece = on_rt ? Device.m_rt_view.svp_eyepiece : Device.m_SecondViewport.eyepiece;
+		const Fvector& rt_w_ffp = on_rt ? Device.m_rt_view.svp_w_ffp : Device.m_SecondViewport.w_ffp;
+		const Fvector& rt_w_sfp = on_rt ? Device.m_rt_view.svp_w_sfp : Device.m_SecondViewport.w_sfp;
+		RCache.set_c("scope_svp", (int)Device.IsRenderSVPActive());
 		RCache.set_c("scope_debug", (int)scope_debug);
 		Fvector pt = {0, 0, 0};
-		Device.m_SecondViewport.eyepiece.m_W.transform(pt);
+		rt_eyepiece.m_W.transform(pt);
 		RCache.set_c("scope_w_eyepiece", pt.x, pt.y, pt.z, 1.0f);
-		const Fvector& w_ffp = Device.m_SecondViewport.w_ffp;
-		const Fvector& w_sfp = Device.m_SecondViewport.w_sfp;
-		RCache.set_c("scope_w_ffp", w_ffp.x, w_ffp.y, w_ffp.z, 1.0f);
-		RCache.set_c("scope_w_sfp", w_sfp.x, w_sfp.y, w_sfp.z, 1.0f);
+		RCache.set_c("scope_w_ffp", rt_w_ffp.x, rt_w_ffp.y, rt_w_ffp.z, 1.0f);
+		RCache.set_c("scope_w_sfp", rt_w_sfp.x, rt_w_sfp.y, rt_w_sfp.z, 1.0f);
 		// pip reticle collimator geometry 2*ocular_radius/eye_distance, the shader rebuilds the
 		// authored reticle magnification as a centered field under true PiP
 		{
 			const Fvector& cam_pos = on_rt ? Device.m_rt_view.vCameraPosition : Device.vCameraPosition;
 			const Fvector& cam_dir = on_rt ? Device.m_rt_view.vCameraDirection : Device.vCameraDirection;
 			const float cam_fov = on_rt ? Device.m_rt_view.fFOV : Device.fFOV;
-			Fvector ed; ed.sub(Device.m_SecondViewport.eyepiece.m_W.c, cam_pos);
+			Fvector ed; ed.sub(rt_eyepiece.m_W.c, cam_pos);
 			const float dist = _max(ed.magnitude(), 0.02f);
-			float kg = 2.f * Device.m_SecondViewport.eyepiece.radius / dist;
+			float kg = 2.f * rt_eyepiece.radius / dist;
 			clamp(kg, 0.02f, 3.f);
 			// y = true-scale parallax, the real reticle shift is ~0.15 mrad at full eye deflection
 			extern float ps_r__svp_parallax;
@@ -807,7 +820,7 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 			float zslope = 0.f;
 			if (ps_r__svp_reticle_fit)
 			{
-				const float R = Device.m_SecondViewport.eyepiece.radius;
+				const float R = rt_eyepiece.radius;
 				const float L = _max(ed.dotproduct(cam_dir), 0.02f);
 				zslope = 2.f * R / sqrtf(R * R + L * L);
 				clamp(zslope, 0.02f, 3.f);
@@ -821,7 +834,7 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 				{
 					s_retz_ms = cur_ms;
 					PipMsg("[SVP-RETZ] z=%.4f kg=%.4f R=%.4fcm L=%.4fcm fit=%d",
-						zslope, kg, Device.m_SecondViewport.eyepiece.radius * 100.f,
+						zslope, kg, rt_eyepiece.radius * 100.f,
 						_max(ed.dotproduct(cam_dir), 0.02f) * 100.f,
 						ps_r__svp_reticle_fit);
 				}
@@ -845,7 +858,21 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 			// env-adapted eye pupil (mm), shared by the twilight dimming and the eyebox
 			float envb = 0.f, pupil_mm = 0.f;
 			extern int ps_r__svp_photo_model;
-			if (g_pGamePersistent)
+			if (on_rt && Device.m_rt_env.valid)
+			{
+				const auto& RE = Device.m_rt_env;
+				envb = 0.299f * RE.sun_color.x + 0.587f * RE.sun_color.y + 0.114f * RE.sun_color.z
+					+ 0.5f * (0.299f * RE.hemi_color.x + 0.587f * RE.hemi_color.y + 0.114f * RE.hemi_color.z);
+				if (ps_r__svp_photo_model)
+				{
+					const float L = 2500.f * envb * envb;
+					pupil_mm = 4.9f - 3.f * tanhf(0.4f * log10f(_max(L, 1e-4f)));
+					clamp(pupil_mm, 2.f, 8.f);
+				}
+				else
+					pupil_mm = 6.f - 3.5f * _min(envb / 0.25f, 1.f);
+			}
+			else if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
 			{
 				CEnvDescriptor& E = *g_pGamePersistent->Environment().CurrentEnv;
 				envb = 0.299f * E.sun_color.x + 0.587f * E.sun_color.y + 0.114f * E.sun_color.z
@@ -945,7 +972,9 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 			// scaled by pupil over eye relief so the bite depth reads the same on every scope
 			float st = 0.f;
 			float sw_k = 0.f;
-			const float shadow_g = Device.m_SecondViewport.svp_shadow_gain;
+			const float shadow_g = on_rt ? Device.m_rt_view.svp_shadow_gain : Device.m_SecondViewport.svp_shadow_gain;
+			const float swing_x = on_rt ? Device.m_rt_view.svp_swing_x : Device.m_SecondViewport.svp_swing_x;
+			const float swing_y = on_rt ? Device.m_rt_view.svp_swing_y : Device.m_SecondViewport.svp_swing_y;
 			{
 				extern float g_pip_scope_magnification;
 				extern Fvector4 ps_s3ds_param_1;
@@ -961,8 +990,8 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 			}
 			RCache.set_c("svp_exposure", (ps_r__svp_local_exposure && !nvg_on) ? powf(2.f, ps_r__svp_exposure_bias) : 0.f,
 				nvg_on ? 0.f : dim,
-				Device.m_SecondViewport.svp_swing_x * shadow_g * sw_k,
-				Device.m_SecondViewport.svp_swing_y * shadow_g * sw_k);
+				swing_x * shadow_g * sw_k,
+				swing_y * shadow_g * sw_k);
 			// pip physical aperture, exit-pupil transmission + virtual-eye eyebox, x = 0 when disabled
 			svp_bind_aperture(pupil_mm);
 			// pip glass2: x = lens coating strength, y = heat mirage (sun elevation + magnification)
@@ -971,20 +1000,22 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 				extern float ps_r__svp_mirage;
 				extern float g_pip_scope_magnification;
 				float mirage = 0.f;
-				if (ps_r__svp_mirage > 0.f && g_pip_scope_magnification > 0.01f && g_pGamePersistent)
+				if (ps_r__svp_mirage > 0.f && g_pip_scope_magnification > 0.01f && ((on_rt && Device.m_rt_env.valid) || (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)))
 				{
-					CEnvDescriptor& Em = *g_pGamePersistent->Environment().CurrentEnv;
-					const float heat = _max(-Em.sun_dir.y, 0.f);       // high overhead sun heats the ground
-					const float clear = 1.f - _min(Em.rain_density, 1.f);
+					const float sun_y = (on_rt && Device.m_rt_env.valid) ? Device.m_rt_env.sun_dir.y : g_pGamePersistent->Environment().CurrentEnv->sun_dir.y;
+					const float rain_d = (on_rt && Device.m_rt_env.valid) ? Device.m_rt_env.rain_density : g_pGamePersistent->Environment().CurrentEnv->rain_density;
+					const float heat = _max(-sun_y, 0.f);       // high overhead sun heats the ground
+					const float clear = 1.f - _min(rain_d, 1.f);
 					const float magf = _min(_max((g_pip_scope_magnification - 2.f) / 6.f, 0.f), 1.f);
 					mirage = ps_r__svp_mirage * heat * clear * magf;
 					extern int ps_r__svp_diag;
 					if (ps_r__svp_diag)
 					{
 						static u32 s_mir_ms = 0;
-						if (Device.dwTimeGlobal - s_mir_ms > 1000)
+						const u32 cur_ms = on_rt ? Device.m_rt_view.dwTimeGlobal : Device.dwTimeGlobal;
+						if (cur_ms - s_mir_ms > 1000)
 						{
-							s_mir_ms = Device.dwTimeGlobal;
+							s_mir_ms = cur_ms;
 							PipMsg("[SVP-MIRAGE] heat %.2f clear %.2f magf %.2f -> %.3f", heat, clear, magf, mirage);
 						}
 					}
@@ -992,10 +1023,11 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 				// w = flat-panel V-crop: (svp W/H) / panel aspect. 1 when the SVP already matches the
 				// panel (non-square path, no crop needed); 1/aspect when the SVP is square (fallback)
 				float vcrop = 1.f;
+				const float panel_aspect = on_rt ? Device.m_rt_view.svp_panel_aspect : Device.m_SecondViewport.svp_panel_aspect;
 				if (RImplementation.TargetSVP && RImplementation.TargetSVP->Height > 0
-					&& Device.m_SecondViewport.svp_panel_aspect > 0.01f)
+					&& panel_aspect > 0.01f)
 					vcrop = ((float)RImplementation.TargetSVP->Width / (float)RImplementation.TargetSVP->Height)
-						/ Device.m_SecondViewport.svp_panel_aspect;
+						/ panel_aspect;
 				RCache.set_c("svp_glass2", ps_r__svp_coating, mirage, 0.f, vcrop);
 				Device.m_SecondViewport.svp_panel_vcrop = vcrop; // pip binocular bracket mapping reads it
 				// pip glass3: x = sharpen amount, y = field-stop onset, z = sharpen radial falloff, w = sharpen inner crisp radius
@@ -1007,8 +1039,8 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 					extern int ps_r__svp_field_stop;
 					extern float g_pip_scope_magnification;
 					extern Fvector4 ps_s3ds_param_1;
-					const float fs_omm = svp_objective_mm();
-					const float fs_fov = Device.m_SecondViewport.svp_fov;
+					const float fs_omm = on_rt ? Device.m_rt_view.svp_opt_obj_mm : svp_objective_mm();
+					const float fs_fov = on_rt ? Device.m_rt_view.svp_fov : Device.m_SecondViewport.svp_fov;
 					if (ps_r__svp_field_stop && fs_omm > 0.01f && g_pip_scope_magnification > 0.01f && fs_fov > 0.01f && pupil_mm > EPS)
 					{
 						const float ep_r = fs_omm * 0.0005f / g_pip_scope_magnification;
@@ -1114,12 +1146,14 @@ u32 CRenderTarget::draw_reflex(bool svp)
 	if (svp)
 	{
 		auto& vp = Device.m_SecondViewport;
-		Fvector objective_axis = vp.objective.m_W.k;
+		const auto& rt_obj = on_rt ? Device.m_rt_view.svp_objective : vp.objective;
+		const auto& m1 = on_rt ? Device.m_rt_view.matrices[1] : Device.matrices[1];
+		Fvector objective_axis = rt_obj.m_W.k;
 		if (_valid(objective_axis) && objective_axis.square_magnitude() > EPS)
 			objective_axis.normalize();
 		else
-			objective_axis.set(Device.matrices[1].mView._13,
-				Device.matrices[1].mView._23, Device.matrices[1].mView._33);
+			objective_axis.set(m1.mView._13,
+				m1.mView._23, m1.mView._33);
 
 		for (u32 index = 0; index < nodes.size(); ++index)
 		{
@@ -1342,24 +1376,33 @@ bool CRenderTarget::draw_hybrid_reflex()
 	extern int ps_markswitch_current;
 	auto& G = RImplementation.GMBase.RGraph;
 	auto& vp = Device.m_SecondViewport;
-	const u32 cur_frame = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
+	const bool on_rt = CRenderThread::IsOnRenderThread();
+	const u32 cur_frame = Device.GetRenderFrame();
+	const u32 cur_session = Device.GetRenderSVPSession();
+	const u32 cam_frame = on_rt ? Device.m_rt_view.svp_camera_frame : vp.svp_camera_frame;
+	const u32 cam_session = on_rt ? Device.m_rt_view.svp_camera_session : vp.svp_camera_session;
+	const u32 cam_domain = on_rt ? Device.m_rt_view.svp_camera_domain : vp.svp_camera_domain;
+	const u32 lens_frame = on_rt ? Device.m_rt_view.svp_lens_frame : vp.svp_lens_frame;
+	const float eyep_r = on_rt ? Device.m_rt_view.svp_eyepiece.radius : vp.eyepiece.radius;
+	const float obj_r = on_rt ? Device.m_rt_view.svp_objective.radius : vp.objective.radius;
+	const float front_use = on_rt ? Device.m_rt_view.svp_front_use_m : vp.svp_front_use_m;
 	constexpr int mark_magnifier_type = 12;
 	const float reticle_value = ps_s3ds_param_3.y;
 	const bool reticle_valid = _valid(reticle_value)
 		&& reticle_value >= 0.f && reticle_value <= float(u8(-1))
 		&& floorf(reticle_value) == reticle_value;
 	const int reticle_type = reticle_valid ? static_cast<int>(reticle_value) : -1;
-	const bool camera_current = vp.svp_camera_frame == cur_frame
-		&& vp.svp_camera_session == vp.GetSVPSession();
-	const bool lens_current = vp.svp_lens_frame == cur_frame
+	const bool camera_current = cam_frame == cur_frame
+		&& cam_session == cur_session;
+	const bool lens_current = lens_frame == cur_frame
 		&& vp.svp_lens_root != nullptr && vp.svp_lens_visual != nullptr
-		&& vp.eyepiece.radius > EPS;
+		&& eyep_r > EPS;
 	const bool target_current = RImplementation.TargetSVP == this
 		&& RImplementation.Target == this;
 	const auto& optic = vp.RenderOpticConfig();
 	const bool identity_current = optic.typed_route && optic.valid
 		&& optic.frame == cur_frame
-			&& optic.session == vp.GetSVPSession()
+			&& optic.session == cur_session
 			&& (optic.scope[0] || optic.diagnostic_scope[0]);
 	const bool type_current = identity_current
 		&& optic.reticle_type == reticle_type;
@@ -1385,10 +1428,10 @@ bool CRenderTarget::draw_hybrid_reflex()
 
 	HybridState state = HybridState::Inactive;
 	u32 drawn = 0;
-	if (!Device.true_pip_on || !vp.IsSVPActive())
+	if (!Device.true_pip_on || !Device.IsRenderSVPActive())
 		state = HybridState::Inactive;
-	else if (vp.svp_camera_domain != CSecondVPParams::camera_objective
-		|| vp.svp_front_use_m <= EPS || vp.objective.radius <= EPS)
+	else if (cam_domain != CSecondVPParams::camera_objective
+		|| front_use <= EPS || obj_r <= EPS)
 		state = HybridState::WrongDomain;
 	else if (!reticle_valid)
 		state = HybridState::StaleType;
@@ -1475,8 +1518,13 @@ void CRenderTarget::phase_3DSSReticle()
 
 	// pip take the PiP path only when the active optic can drive the SVP, an optic that
 	// captures nothing falls through to the stock render_Reticle
-	const bool svp = Device.m_SecondViewport.IsSVPActive() && RImplementation.TargetSVP;
-	const bool has_lens = !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty() && Device.m_SecondViewport.eyepiece.radius > EPS;
+	const bool on_rt = CRenderThread::IsOnRenderThread();
+	const u32 cur_session = Device.GetRenderSVPSession();
+	const u32 cur_epoch = on_rt ? Device.m_rt_view.svp_optic_epoch : Device.m_SecondViewport.svp_optic_epoch;
+	const auto& rt_eyepiece = on_rt ? Device.m_rt_view.svp_eyepiece : Device.m_SecondViewport.eyepiece;
+	const auto& rt_objective = on_rt ? Device.m_rt_view.svp_objective : Device.m_SecondViewport.objective;
+	const bool svp = Device.IsRenderSVPActive() && RImplementation.TargetSVP;
+	const bool has_lens = !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty() && rt_eyepiece.radius > EPS;
 
 	// pip [SVP-RET] reticle pipeline diag, dumps the capture maps before the draws consume them
 	{
@@ -1536,10 +1584,8 @@ void CRenderTarget::phase_3DSSReticle()
 		// Suppress the fallback only for the captured optic identity
 		const bool reflex_in_svp = ps_r__svp_reflex_capture && svp
 			&& Device.m_SecondViewport.svp_reflex_capture_ok
-			&& Device.m_SecondViewport.svp_reflex_capture_epoch
-				== Device.m_SecondViewport.svp_optic_epoch
-			&& Device.m_SecondViewport.svp_reflex_capture_session
-				== Device.m_SecondViewport.GetSVPSession();
+			&& Device.m_SecondViewport.svp_reflex_capture_epoch == cur_epoch
+			&& Device.m_SecondViewport.svp_reflex_capture_session == cur_session;
 
 		// the scope shader reads generic2 as the gbuffer position for the holepunch/depth
 		// the scope path repoints that name at the svp position surface below so the copy feeds nothing
@@ -1559,7 +1605,7 @@ void CRenderTarget::phase_3DSSReticle()
 			draw_reflex(); // reflex / red dot, both 1x and magnifier
 
 		// composite the captured eyepiece, inactive true PiP keeps clear glass over the main scene
-		if (svp || (!RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty() && Device.m_SecondViewport.eyepiece.radius > EPS))
+		if (svp || (!RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty() && rt_eyepiece.radius > EPS))
 		{
 			// JITTERFIX, cancel the TAA jitter in the VS so the lens edge has no ring, cvar 0 skips for the a/b
 			extern int ps_r__svp_jitterfix;
@@ -1589,7 +1635,7 @@ void CRenderTarget::phase_3DSSReticle()
 				RCache.set_ColorWriteEnable();
 
 				{ PIX_EVENT(SCOPE_PHASE_IMAGE);
-				draw_scope(s_scope_color_write, []() {
+				draw_scope(s_scope_color_write, [&rt_objective, on_rt]() {
 					RCache.set_c("scope_phase", SCOPE_PHASE_IMAGE);
 					auto ts = RImplementation.TargetSVP;
 					Fvector4 sr; sr.set((float)ts->Width, (float)ts->Height, 1.0f / (float)ts->Width, 1.0f / (float)ts->Height);
@@ -1598,8 +1644,8 @@ void CRenderTarget::phase_3DSSReticle()
 					Fvector4 outr; outr.set((float)tm->Width, (float)tm->Height, 1.0f / (float)tm->Width, 1.0f / (float)tm->Height);
 					RCache.set_c("output_res", outr);
 					Fvector up = {0, 1, 0};
-					Device.m_SecondViewport.objective.m_W.transform_dir(up);
-					(CRenderThread::IsOnRenderThread() ? Device.m_rt_view.mView : Device.mView).transform_dir(up);
+					rt_objective.m_W.transform_dir(up);
+					(on_rt ? Device.m_rt_view.mView : Device.mView).transform_dir(up);
 					up.z = 0.0f;
 					up.normalize();
 					float angle = acosf(up.dotproduct({0, 1, 0})) * (up.x > 0 ? 1.0f : -1.0f);
@@ -1609,10 +1655,10 @@ void CRenderTarget::phase_3DSSReticle()
 
 				// latch the on-screen eyepiece disc px for adaptive SVP resolution, learn only the
 				// settled aimed disc so a raise transient or quick peek never freezes a partial value
-				if (RImplementation.TargetSVP && Device.m_SecondViewport.eyepiece.radius > EPS)
+				if (RImplementation.TargetSVP && rt_eyepiece.radius > EPS)
 				{
 					auto& vpd = Device.m_SecondViewport;
-					const Fmatrix& MH = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.mFullTransformHud : Device.mFullTransformHud;
+					const Fmatrix& MH = on_rt ? Device.m_rt_view.mFullTransformHud : Device.mFullTransformHud;
 					auto toPx = [&](const Fvector& wp, float& sx, float& sy) {
 						const float x  = wp.x*MH._11 + wp.y*MH._21 + wp.z*MH._31 + MH._41;
 						const float y  = wp.x*MH._12 + wp.y*MH._22 + wp.z*MH._32 + MH._42;
@@ -1621,17 +1667,19 @@ void CRenderTarget::phase_3DSSReticle()
 						sx = (x*iw*0.5f + 0.5f) * (float)M->Width;
 						sy = (1.0f - (y*iw*0.5f + 0.5f)) * (float)M->Height;
 					};
-					Fvector ei, li; li.set(vpd.eyepiece.radius, 0.f, 0.f);
-					vpd.eyepiece.m_W.transform_tiny(ei, li);
-					float cx, cy, ix, iy; toPx(vpd.eyepiece.m_W.c, cx, cy); toPx(ei, ix, iy);
+					Fvector ei, li; li.set(rt_eyepiece.radius, 0.f, 0.f);
+					rt_eyepiece.m_W.transform_tiny(ei, li);
+					float cx, cy, ix, iy; toPx(rt_eyepiece.m_W.c, cx, cy); toPx(ei, ix, iy);
 					const float disc = 2.0f * sqrtf((ix-cx)*(ix-cx) + (iy-cy)*(iy-cy)); // on-screen disc diameter px
 					// weapon raise factor, 1 only when fully aimed, gates learning to the settled pose
-					const float rot = (g_pGamePersistent && g_pGamePersistent->m_pGShaderConstants)
-						? g_pGamePersistent->m_pGShaderConstants->hud_params.x : 0.f;
+					const float rot = (on_rt && Device.m_rt_env.valid)
+						? Device.m_rt_env.hud_params.x
+						: ((g_pGamePersistent && g_pGamePersistent->m_pGShaderConstants)
+							? g_pGamePersistent->m_pGShaderConstants->hud_params.x : 0.f);
 					// subscribe to the optic epoch, a swap under the jump threshold still re-learns the
 					// new optic's disc, the epoch is consumed only after a settled re-learn
 					static u32 s_disc_px_epoch = 0;
-					const bool disc_epoch_swap = (vpd.svp_optic_epoch != s_disc_px_epoch);
+					const bool disc_epoch_swap = (cur_epoch != s_disc_px_epoch);
 					if (disc > 1.f && disc == disc && rot > 0.999f) // settled, ignore NaN / degenerate
 					{
 						float& latched = vpd.svp_disc_px;
@@ -1641,7 +1689,7 @@ void CRenderTarget::phase_3DSSReticle()
 						else if (disc < latched * 0.85f)               // big drop, swapped to a smaller optic
 							latched = disc;
 						if (latched != prev_latched) { if (ps_r__svp_stats) ++svp_stats_disc_latch; svp_ledger_disc_latch = 1; } // overlay + ledger proof the latch moved
-						s_disc_px_epoch = vpd.svp_optic_epoch;
+						s_disc_px_epoch = cur_epoch;
 					}
 					extern int ps_r__svp_diag;
 					static u32 s_svpres_t = 0;

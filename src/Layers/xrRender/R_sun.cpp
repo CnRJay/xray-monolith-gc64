@@ -189,9 +189,10 @@ void CRender::render_sun_cascades_submit()
 				m_sun_cascades[i].xform, zMin, zMax, float(o.smapsize), m_sun_cascades[i].bias);
 		}
 
-		if (Device.m_SecondViewport.IsSVPActive() && TargetSVP)
+		if (Device.true_pip_on && m_rt_svp && TargetSVP)
 		{
 			TargetSVP->SetActive();
+			share_main_smaps();
 			if (useFarCache)
 				RCache.override_Texture(rtNameSmapDepth, TargetMain->rt_smap_depth_far->pTexture);
 			render_sun_cascade(i);
@@ -207,14 +208,6 @@ void CRender::render_sun_cascades_submit()
 
 	if (m_rt_sun_need_shafts)
 		m_sun_cascades[m_sun_cascades.size() - 1].reset_chain = m_rt_sun_last_chain;
-
-	if (Device.m_SecondViewport.IsSVPActive() && TargetSVP)
-	{
-		TargetSVP->SetActive();
-		TargetSVP->increment_light_marker();
-		TargetSVP->accum_direct_blend();
-		TargetMain->SetActive();
-	}
 }
 
 void CRender::render_sun_cascades()
@@ -302,9 +295,10 @@ void CRender::render_sun_cascades()
 				m_sun_cascades[i].xform, zMin, zMax, float(o.smapsize), m_sun_cascades[i].bias);
 		}
 
-		if (Device.m_SecondViewport.IsSVPActive() && TargetSVP)
+		if (Device.true_pip_on && Device.IsRenderSVPActive() && TargetSVP)
 		{
 			TargetSVP->SetActive();
+			share_main_smaps();
 			if (useFarCache)
 				RCache.override_Texture(rtNameSmapDepth, TargetMain->rt_smap_depth_far->pTexture);
 			render_sun_cascade(i);
@@ -321,15 +315,7 @@ void CRender::render_sun_cascades()
 	if (b_need_to_render_sunshafts)
 		m_sun_cascades[m_sun_cascades.size() - 1].reset_chain = last_cascade_chain_mode;
 
-	if (Device.m_SecondViewport.IsSVPActive() && TargetSVP)
-	{
-		TargetSVP->SetActive();
-		TargetSVP->increment_light_marker();
-		TargetSVP->accum_direct_blend();
-	}
 	TargetMain->SetActive();
-	TargetMain->increment_light_marker();
-	TargetMain->accum_direct_blend();
 }
 
 bool CRender::prepare_sun_cascade(u32 cascade_ind)
