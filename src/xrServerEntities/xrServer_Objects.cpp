@@ -220,6 +220,7 @@ CSE_PHSkeleton::~CSE_PHSkeleton()
 
 void CSE_PHSkeleton::STATE_Read(NET_Packet& tNetPacket, u16 size)
 {
+	SLuaStatePacketIDScope stateIdScope;
 	CSE_Visual* visual = smart_cast<CSE_Visual*>(this);
 	R_ASSERT(visual);
 	tNetPacket.r_stringZ(visual->startup_animation);
@@ -233,6 +234,7 @@ void CSE_PHSkeleton::STATE_Read(NET_Packet& tNetPacket, u16 size)
 
 void CSE_PHSkeleton::STATE_Write(NET_Packet& tNetPacket)
 {
+	SLuaStatePacketIDScope stateIdScope;
 	CSE_Visual* visual = smart_cast<CSE_Visual*>(this);
 	R_ASSERT(visual);
 	tNetPacket.w_stringZ(visual->startup_animation);

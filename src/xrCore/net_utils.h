@@ -142,13 +142,8 @@ public:
 
 	IC void w_clientID(ClientID& C) { u32 val = C.value(); w(&val, sizeof(u32)); }
 
-	// Extended object ID serialization (u32 runtime & ALIFE_VERSION 0x0007; legacy u16 read for game.spawn & 0x0006 saves)
-	IC void w_object_id(u32 id)
-	{
-		if (id == u32(-1))
-			id = 0xFFFFu;
-		w(&id, sizeof(u32));
-	}
+	// Extended object ID serialization (u32 runtime & ALIFE_VERSION 0x0007; legacy u16 when g_alife_legacy_u16_ids is active)
+	void w_object_id(u32 id);
 
 	IC void w_chunk_open8(u32& position)
 	{
@@ -255,12 +250,33 @@ public:
 };
 
 extern XRCORE_API bool g_alife_legacy_u16_ids;
+extern XRCORE_API bool g_alife_in_engine_spawn_packet;
 
 struct SLegacyObjectIDReadScope
 {
 	bool prev;
 	explicit SLegacyObjectIDReadScope(bool enable = true) : prev(g_alife_legacy_u16_ids) { g_alife_legacy_u16_ids = enable; }
 	~SLegacyObjectIDReadScope() { g_alife_legacy_u16_ids = prev; }
+};
+
+struct SEngineSpawnPacketScope
+{
+	bool prev;
+	explicit SEngineSpawnPacketScope(bool enable = true) : prev(g_alife_in_engine_spawn_packet) { g_alife_in_engine_spawn_packet = enable; }
+	~SEngineSpawnPacketScope() { g_alife_in_engine_spawn_packet = prev; }
+};
+
+// When Lua scripts (e.g. utils_stpk.script) invoke se_obj:STATE_Write / STATE_Read directly
+// outside engine Spawn_Write / Spawn_Read, preserve vanilla 16-bit object ID binary layout.
+struct SLuaStatePacketIDScope
+{
+	bool prev;
+	SLuaStatePacketIDScope() : prev(g_alife_legacy_u16_ids)
+	{
+		if (!g_alife_in_engine_spawn_packet)
+			g_alife_legacy_u16_ids = true;
+	}
+	~SLuaStatePacketIDScope() { g_alife_legacy_u16_ids = prev; }
 };
 
 #pragma pack(pop)

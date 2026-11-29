@@ -710,9 +710,10 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 		bool CheckPackage = true;
 
 		// Shadows must render for each viewport
-		if (Device.dwViewport > sss_currentframe)
+		const u32 cur_vp = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwViewport : Device.dwViewport;
+		if (cur_vp > sss_currentframe)
 		{
-			sss_currentframe = Device.dwViewport + 2;
+			sss_currentframe = cur_vp + 2;
 
 			xr_vector<light*>& source = LP.v_shadowed;
 

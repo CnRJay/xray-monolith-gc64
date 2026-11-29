@@ -1068,6 +1068,7 @@ namespace
 
 	void set_changer_hint(CSE_ALifeLevelChanger& changer, const LPCSTR hint)
 	{
+		SEngineSpawnPacketScope engineScope;
 		NET_Packet packet;
 		packet.write_start();
 		changer.CSE_ALifeLevelChanger::STATE_Write(packet);
