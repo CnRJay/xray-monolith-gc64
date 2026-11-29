@@ -10,6 +10,7 @@
 #include "script_debugger.h"
 #include "ai_debug.h"
 #include "alife_simulator.h"
+#include "alife_object_registry.h"
 #include "alife_spawn_registry.h"
 #include "game_cl_base.h"
 #include "game_cl_single.h"
@@ -212,6 +213,7 @@ extern BOOL r_optimize_torch;
 extern BOOL hud_frequent_updates;
 
 extern BOOL lua_use_functor_cache;
+extern BOOL lua_65534_loop_replacement;
 
 extern BOOL g_legs_enabled;
 extern float legs_fwd_offset;
@@ -2492,6 +2494,38 @@ public:
 	}
 };
 
+class CCC_ALifeIdStats : public IConsole_Command
+{
+public:
+	CCC_ALifeIdStats(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = true; };
+
+	virtual void Execute(LPCSTR)
+	{
+		if (!g_pGameLevel || !Level().Server)
+		{
+			Msg("! alife_id_stats: no active level/server loaded");
+			return;
+		}
+		const auto& gen = Level().Server->id_generator();
+		const u32 allocated = gen.allocated_count();
+		const u32 capacity = gen.max_capacity();
+		const u32 high_water = gen.high_water_id();
+		const u32 above_64k = gen.high_allocated_count();
+		const float pct = capacity ? (100.0f * float(allocated) / float(capacity)) : 0.0f;
+		const u32 alife_objs = ai().get_alife() ? u32(ai().alife().objects().objects().size()) : 0u;
+		const u32 server_ents = Level().Server->GetEntitiesNum();
+		const u32 client_objs = Level().Objects.o_count();
+
+		Msg("~ [ALife ID Stats] Format: 0x%04X (legacy read supported: 0x%04X)", ALIFE_VERSION, ALIFE_VERSION_LEGACY_U16);
+		Msg("~ [ALife ID Stats] Allocated IDs: %u / %u (%.3f%%), reserved sentinel: %u",
+		    allocated, capacity, pct, u32(ALife::INVALID_OBJECT_ID));
+		Msg("~ [ALife ID Stats] High-water ID: %u, active IDs > 65535: %u",
+		    high_water, above_64k);
+		Msg("~ [ALife ID Stats] Server entities: %u, ALife objects: %u, Client objects: %u, 65534-loop rewrite: %s",
+		    server_ents, alife_objs, client_objs, lua_65534_loop_replacement ? "ON" : "OFF");
+	}
+};
+
 class CCC_GSCheckForUpdates : public IConsole_Command
 {
 public:
@@ -2791,7 +2825,9 @@ void CCC_RegisterCommands()
 
 	CMD4(CCC_Integer, "lua_debug", &lua_debug, 0, 1);
 	CMD4(CCC_Integer, "lua_use_functor_cache", &lua_use_functor_cache, 0, 1);
+	CMD4(CCC_Integer, "lua_65534_loop_replacement", &lua_65534_loop_replacement, 0, 1);
 	CMD4(CCC_Integer, "lua_busy_hands_debug", &lua_busy_hands_debug, 0, 1);
+	CMD1(CCC_ALifeIdStats, "alife_id_stats");
 
 #ifdef DEBUG
 	CMD3(CCC_Mask, "ai_debug", &psAI_Flags, aiDebug);

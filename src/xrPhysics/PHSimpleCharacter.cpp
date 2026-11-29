@@ -1839,9 +1839,9 @@ bool CPHSimpleCharacter::IsInitiated() const
 	return m_collision_damage_info.is_initiated;
 }
 
-u16 CPHSimpleCharacter::DamageInitiatorID() const
+u32 CPHSimpleCharacter::DamageInitiatorID() const
 {
-	u16 ret = u16(-1); //m_collision_damage_info.DamageInitiatorID();
+	u32 ret = u16(-1); //m_collision_damage_info.DamageInitiatorID();
 
 	IPhysicsShellHolder* object = 0;
 	if (m_collision_damage_info.m_obj_id != u16(-1))
@@ -1866,7 +1866,7 @@ CObject* CPHSimpleCharacter::DamageInitiator() const
 	VERIFY(m_phys_ref_object);
 	if (m_collision_damage_info.m_dmc_type == SCollisionDamageInfo::ctStatic)
 		return smart_cast<CObject*>(m_phys_ref_object);
-	u16 initiator_id = DamageInitiatorID();
+	u32 initiator_id = DamageInitiatorID();
 	VERIFY(initiator_id!=u16(-1));
 	if (initiator_id == m_phys_ref_object->ObjectID())
 		return smart_cast<CObject*>(m_phys_ref_object);

@@ -59,18 +59,18 @@ struct SHit
 	void Write_Packet(NET_Packet& P);
 	void Write_Packet_Cont(NET_Packet& P);
 
-	void GenHeader(u16 PacketType, u16 ID);
+	void GenHeader(u16 PacketType, ALife::_OBJECT_ID ID);
 	//private:
 	//GE_HIT
 	u32 Time;
 	u16 PACKET_TYPE;
-	u16 DestID;
+	ALife::_OBJECT_ID DestID;
 
 	float power;
 	Fvector dir;
 	CObject* who;
-	u16 whoID;
-	u16 weaponID;
+	ALife::_OBJECT_ID whoID;
+	ALife::_OBJECT_ID weaponID;
 	u16 boneID;
 	Fvector p_in_bone_space;
 	float impulse;

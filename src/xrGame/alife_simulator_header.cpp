@@ -24,7 +24,8 @@ void CALifeSimulatorHeader::load(IReader& file_stream)
 {
 	R_ASSERT2(file_stream.find_chunk(ALIFE_CHUNK_DATA), "Can't find chunk ALIFE_CHUNK_DATA");
 	m_version = file_stream.r_u32();
-	R_ASSERT2(m_version >= ALIFE_VERSION, "ALife version mismatch! (Delete saved game and try again)");
+	R_ASSERT2(m_version >= ALIFE_VERSION_LEGACY_U16 && m_version <= ALIFE_VERSION,
+	          "ALife version mismatch! (Delete saved game and try again)");
 };
 
 bool CALifeSimulatorHeader::valid(IReader& file_stream) const
@@ -34,5 +35,5 @@ bool CALifeSimulatorHeader::valid(IReader& file_stream) const
 
 	u32 version;
 	file_stream.r(&version, sizeof(version));
-	return (version >= ALIFE_VERSION);
+	return (version >= ALIFE_VERSION_LEGACY_U16 && version <= ALIFE_VERSION);
 }

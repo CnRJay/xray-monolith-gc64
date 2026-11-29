@@ -11,7 +11,8 @@
 //#include "../xrcore/_std_extensions.h"
 
 // ALife objects, events and tasks
-#define ALIFE_VERSION				0x0006
+#define ALIFE_VERSION_LEGACY_U16	0x0006
+#define ALIFE_VERSION				0x0007
 #define ALIFE_CHUNK_DATA			0x0000
 #define SPAWN_CHUNK_DATA			0x0001
 #define OBJECT_CHUNK_DATA			0x0002
@@ -36,7 +37,9 @@ class CGameGraph;
 namespace ALife
 {
 	typedef u64 _CLASS_ID; // Class ID
-	typedef u16 _OBJECT_ID; // Object ID
+	typedef u32 _OBJECT_ID; // Object ID (expanded u32; 0xFFFF permanently reserved as INVALID_OBJECT_ID)
+	constexpr _OBJECT_ID INVALID_OBJECT_ID = 0xFFFFu;
+	constexpr _OBJECT_ID MAX_OBJECT_ID = 1048575u; // 1,048,576 simultaneous IDs (16x vanilla)
 	typedef u64 _TIME_ID; // Time  ID
 	typedef u32 _EVENT_ID; // Event ID
 	typedef u32 _TASK_ID; // Event ID
@@ -209,6 +212,24 @@ namespace ALife
 
 	DEFINE_MAP(_OBJECT_ID, CSE_ALifeDynamicObject*, D_OBJECT_P_MAP, D_OBJECT_P_PAIR_IT);
 	DEFINE_MAP(_STORY_ID, CSE_ALifeDynamicObject*, STORY_P_MAP, STORY_P_PAIR_IT);
+
+	template <typename TStream>
+	IC void save_object_id_vector(const OBJECT_VECTOR& vec, TStream& stream)
+	{
+		stream.w_u32(static_cast<u32>(vec.size()));
+		for (const _OBJECT_ID id : vec)
+			stream.w_object_id(id);
+	}
+
+	template <typename TStream>
+	IC void load_object_id_vector(OBJECT_VECTOR& vec, TStream& stream)
+	{
+		vec.clear();
+		const u32 count = stream.r_u32();
+		vec.reserve(count);
+		for (u32 i = 0; i < count; ++i)
+			vec.push_back(stream.r_object_id());
+	}
 };
 
 #endif //XRAY_ALIFE_SPACE

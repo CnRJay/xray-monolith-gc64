@@ -275,7 +275,7 @@ void CDangerManager::add(const CVisibleObject& object)
 		return;
 
 	const CEntityAlive* obj = smart_cast<const CEntityAlive*>(object.m_object);
-	if (obj && !obj->g_Alive() && (obj->killer_id() != ALife::_OBJECT_ID(-1)))
+	if (obj && !obj->g_Alive() && (obj->killer_id() != ALife::INVALID_OBJECT_ID))
 	{
 		add(CDangerObject(obj, obj->Position(), object.m_level_time, CDangerObject::eDangerTypeFreshEntityCorpse,
 		                  CDangerObject::eDangerPerceiveTypeVisual));
@@ -375,10 +375,10 @@ void CDangerManager::ignore(const CGameObject* object)
 
 void CDangerManager::save(NET_Packet& packet) const
 {
-	save_data(m_ignored, packet);
+	ALife::save_object_id_vector(m_ignored, packet);
 }
 
 void CDangerManager::load(IReader& packet)
 {
-	load_data(m_ignored, packet);
+	ALife::load_object_id_vector(m_ignored, packet);
 }

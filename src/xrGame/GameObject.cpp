@@ -415,6 +415,7 @@ BOOL CGameObject::net_Spawn(CSE_Abstract* DC)
 	if (!E->client_data.empty())
 	{
 		//		Msg				("client data is present for object [%d][%s], load is processed",ID(),*cName());
+		SLegacyObjectIDReadScope legacy_client_data(!!E->s_flags.is(M_SPAWN_LEGACY_U16_CLIENT_DATA));
 		IReader ireader = IReader(&*E->client_data.begin(), E->client_data.size());
 		net_Load(ireader);
 	}
@@ -994,7 +995,7 @@ void CGameObject::u_EventGen(NET_Packet& P, u32 type, u32 dest)
 	P.w_begin(M_EVENT);
 	P.w_u32(Level().timeServer());
 	P.w_u16(u16(type & 0xffff));
-	P.w_u16(u16(dest & 0xffff));
+	P.w_object_id(dest);
 }
 
 void CGameObject::u_EventSend(NET_Packet& P, u32 dwFlags)
