@@ -878,6 +878,43 @@ static bool unlocalRegex(xr_set<xr_string>& unlocals, xr_string& s, const std::r
 	return false;
 };
 
+// Replaces legacy `for <var> = [0|1], 6553[4|5] do` scans with `for $1, ... in pairs(server_objects_registry or {}) do`
+// so Lua scripts automatically iterate expanded u32 object IDs (>= 65536) and skip empty slots in O(N_alive).
+static bool LuaReplace65534Loop(xr_string& script)
+{
+	if (script.find("6553") == xr_string::npos)
+		return false;
+
+	static const std::regex loopWithObjectInitPattern(
+		R"((^|[\r\n])([ \t]*)for\s+([_a-zA-Z][_a-zA-Z0-9]*)\s*=\s*[01]\s*,\s*6553[45]\b\s*do\s*[\r\n]+[ \t]*local\s+([_a-zA-Z][_a-zA-Z0-9]*)\s*=\s*[^\r\n]*:object\s*\(\s*\3\s*\)\s*(--[^\r\n]*)?)"
+	);
+
+	static const std::regex legacyLoopPattern(
+		R"(\bfor\s+([_a-zA-Z][_a-zA-Z0-9]*)\s*=\s*[01]\s*,\s*6553[45]\b\s*do\b)"
+	);
+
+	bool replaced = false;
+
+	if (std::regex_search(script, loopWithObjectInitPattern))
+	{
+		script = std::regex_replace(
+			script,
+			loopWithObjectInitPattern,
+			"$1$2for $3, $4 in pairs(server_objects_registry or {}) do$5\n"
+		);
+		replaced = true;
+	}
+
+	if (!std::regex_search(script, legacyLoopPattern))
+		return replaced;
+
+	script = std::regex_replace(script, legacyLoopPattern, "for $1, obj in pairs(server_objects_registry or {}) do");
+	replaced = true;
+	return replaced;
+}
+
+BOOL lua_65534_loop_replacement = TRUE;
+
 bool CScriptStorage::do_file(LPCSTR caScriptName, LPCSTR caNameSpaceName)
 {
 	if (!unlocalizerPassed) {
@@ -968,7 +1005,8 @@ bool CScriptStorage::do_file(LPCSTR caScriptName, LPCSTR caNameSpaceName)
 	auto scriptContents = static_cast<LPCSTR>(l_tpFileReader->pointer());
 	auto scriptLength = (size_t)l_tpFileReader->length();
 	bool unlocalPerformed = false;
-	xr_string unlocalizerResult;
+	bool Lua65534LoopReplaced = false;
+	xr_string rewriteResult(scriptContents, scriptLength);
 	xr_string loweredNameSpaceName = caNameSpaceName;
 	loweredNameSpaceName = loweredNameSpaceName.ToLowerCase();
 	if (unlocalizers.find(loweredNameSpaceName) != unlocalizers.end()) {
@@ -976,14 +1014,7 @@ bool CScriptStorage::do_file(LPCSTR caScriptName, LPCSTR caNameSpaceName)
 
 		// Get contents of the script file and split by lines
 		xr_vector<xr_string> tokens;
-		xr_string temp;
-		while (!l_tpFileReader->eof())
-		{
-			char c = l_tpFileReader->r_u8();
-			temp += c;
-		}
-
-		std::stringstream stringStream(std::string(temp.c_str()));
+		std::stringstream stringStream(std::string(rewriteResult.c_str()));
 		xr_string line;
 		tokens.clear();
 		while (std::getline(stringStream, line)) {
@@ -1068,16 +1099,22 @@ bool CScriptStorage::do_file(LPCSTR caScriptName, LPCSTR caNameSpaceName)
 			Msg("%s", s.c_str());
 		}*/
 
-		unlocalizerResult = join_list(tokens);
-		scriptContents = unlocalizerResult.c_str();
-		scriptLength = strlen(scriptContents);
+		rewriteResult = join_list(tokens);
+	}
+
+	// Replace legacy 65534/65535 loops with server_objects_registry iteration
+	if (lua_65534_loop_replacement)
+	{
+		Lua65534LoopReplaced = LuaReplace65534Loop(rewriteResult);
+		if (Lua65534LoopReplaced)
+			Msg("[LuaReplace65534Loop] Replaced in script %s", caNameSpaceName);
 	}
 
 	strconcat(sizeof(l_caLuaFileName), l_caLuaFileName, "@", caScriptName);
 
 	bool bufferLoaded = false;
-	if (unlocalPerformed) {
-		bufferLoaded = load_buffer(lua(), scriptContents, scriptLength, l_caLuaFileName, caNameSpaceName);
+	if (unlocalPerformed || Lua65534LoopReplaced) {
+		bufferLoaded = load_buffer(lua(), rewriteResult.c_str(), rewriteResult.length(), l_caLuaFileName, caNameSpaceName);
 	} else {
 		l_tpFileReader->rewind();
 		bufferLoaded = load_buffer(lua(), static_cast<LPCSTR>(l_tpFileReader->pointer()), (size_t)l_tpFileReader->length(), l_caLuaFileName, caNameSpaceName);

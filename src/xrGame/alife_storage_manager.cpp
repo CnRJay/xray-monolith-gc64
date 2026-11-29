@@ -135,10 +135,17 @@ void CALifeStorageManager::load(void* buffer, const u32& buffer_size, LPCSTR fil
 
 	IReader source(buffer, buffer_size);
 	header().load(source);
+	const bool legacy_u16_save = (header().version() <= ALIFE_VERSION_LEGACY_U16);
+	if (legacy_u16_save)
+		Msg("* Loading legacy 16-bit ID save (version 0x%04x); next save will upgrade to 32-bit IDs (0x%04x)",
+		    header().version(), ALIFE_VERSION);
 	time_manager().load(source);
 	spawns().load(source, file_name);
 	graph().on_load();
-	objects().load(source);
+	{
+		SLegacyObjectIDReadScope legacy_scope(legacy_u16_save);
+		objects().load(source);
+	}
 	spawns().remap_legacy(objects().objects());
 
 	VERIFY(can_register_objects());
@@ -154,7 +161,10 @@ void CALifeStorageManager::load(void* buffer, const u32& buffer_size, LPCSTR fil
 		register_object((*I).second, false);
 	}
 
-	registry().load(source);
+	{
+		SLegacyObjectIDReadScope legacy_scope(legacy_u16_save);
+		registry().load(source);
+	}
 
 	can_register_objects(true);
 

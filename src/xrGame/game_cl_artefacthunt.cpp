@@ -782,7 +782,7 @@ void game_cl_ArtefactHunt::OnSellItemsFromRuck()
 	pCurActor->u_EventSend(P);
 };
 
-void game_cl_ArtefactHunt::SendPickUpEvent(u16 ID_who, u16 ID_what)
+void game_cl_ArtefactHunt::SendPickUpEvent(ALife::_OBJECT_ID ID_who, ALife::_OBJECT_ID ID_what)
 {
 	game_cl_GameState::SendPickUpEvent(ID_who, ID_what);
 };

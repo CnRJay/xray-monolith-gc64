@@ -206,9 +206,9 @@ void CSE_Abstract::Spawn_Write(NET_Packet& tNetPacket, BOOL bLocal)
 	tNetPacket.w_vec3(o_Position);
 	tNetPacket.w_vec3(o_Angle);
 	tNetPacket.w_u16(RespawnTime);
-	tNetPacket.w_u16(ID);
-	tNetPacket.w_u16(ID_Parent);
-	tNetPacket.w_u16(ID_Phantom);
+	tNetPacket.w_object_id(ID);
+	tNetPacket.w_object_id(ID_Parent);
+	tNetPacket.w_object_id(ID_Phantom);
 
 	s_flags.set(M_SPAWN_VERSION,TRUE);
 	if (bLocal)
@@ -289,9 +289,9 @@ BOOL CSE_Abstract::Spawn_Read(NET_Packet& tNetPacket)
 	tNetPacket.r_vec3(o_Position);
 	tNetPacket.r_vec3(o_Angle);
 	tNetPacket.r_u16(RespawnTime);
-	tNetPacket.r_u16(ID);
-	tNetPacket.r_u16(ID_Parent);
-	tNetPacket.r_u16(ID_Phantom);
+	tNetPacket.r_object_id(ID);
+	tNetPacket.r_object_id(ID_Parent);
+	tNetPacket.r_object_id(ID_Phantom);
 
 	tNetPacket.r_u16(s_flags.flags);
 
@@ -330,12 +330,20 @@ BOOL CSE_Abstract::Spawn_Read(NET_Packet& tNetPacket)
 			//			Msg					("SERVER:loading:load:%d bytes:%d:%s",client_data_size,ID,s_name_replace ? s_name_replace : "");
 			client_data.resize(client_data_size);
 			tNetPacket.r(&*client_data.begin(), client_data_size);
+			if (g_alife_legacy_u16_ids)
+				s_flags.set(M_SPAWN_LEGACY_U16_CLIENT_DATA, TRUE);
 		}
 		else
+		{
 			client_data.clear();
+			s_flags.set(M_SPAWN_LEGACY_U16_CLIENT_DATA, FALSE);
+		}
 	}
 	else
+	{
 		client_data.clear();
+		s_flags.set(M_SPAWN_LEGACY_U16_CLIENT_DATA, FALSE);
+	}
 
 	if (m_wVersion > 79)
 		tNetPacket.r_u16(m_tSpawnID);
@@ -375,6 +383,7 @@ BOOL CSE_Abstract::Spawn_Read(NET_Packet& tNetPacket)
 void CSE_Abstract::load(NET_Packet& tNetPacket)
 {
 	CPureServerObject::load(tNetPacket);
+	s_flags.set(M_SPAWN_LEGACY_U16_CLIENT_DATA, FALSE);
 	u16 client_data_size = (m_wVersion > 93) ? tNetPacket.r_u16() : tNetPacket.r_u8(); //не может быть больше 256 байт
 	if (client_data_size > 0)
 	{

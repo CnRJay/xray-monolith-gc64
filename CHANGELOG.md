@@ -8,6 +8,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **Expanded Object / Item ID Limit (1,048,575 simultaneous IDs, 16x vanilla 65,535)**:
+  - Widened `ALife::_OBJECT_ID`, `CObject::m_net_ID`, `CObjectList::map_NETID` (dynamic vector growing on demand), `CSE_Abstract::ID` / `ID_Parent` / `ID_Phantom` / `children`, `CID_Generator`, `xrServer`, `CLevel` events (`M_EVENT`, `GE_*`), `SHit`, `SBullet`, `CInventory`, `CInventoryBox`, `CGameTask`, `CMapLocation`, `RELATION_REGISTRY`, `xrPhysics` (`IDamageSource`, `IPhysicsShellHolder`, `ICollisionDamageReceiver`), and Lua script bindings (`obj:id()`, `level.object_by_id()`, `alife():object()`, `alife():max_id()`, `net_packet:w_object_id/r_object_id`, `reader:r_object_id`) from 16-bit (`u16`) to 32-bit (`u32`), raising maximum simultaneous object capacity from `65,534` to `1,048,575`.
+  - Permanently reserved `ALife::INVALID_OBJECT_ID = 65535` (`0xFFFF`) inside `CID_Generator` and preserved low-first allocation (`0..65534` before `65536..1048575`) so existing Lua scripts checking `id == 65535` or `id ~= 65535` continue to work without modification.
+  - Added dual-version ALife save compatibility (`ALIFE_VERSION = 0x0007`, legacy `0x0006` read support): existing `0x0006` saves, `all.spawn` / `level.spawn`, and spawn overlays load transparently via scoped 16-bit ID reading (`SLegacyObjectIDReadScope`), and legacy offline `client_data` blocks are tagged with `M_SPAWN_LEGACY_U16_CLIENT_DATA` so offline entities survive re-saving to `0x0007` and later going online cleanly.
+  - Added automatic Lua `for i = 0|1, 65534|65535` loop rewriter (`lua_65534_loop_replacement`, default `1`) in `script_storage.cpp`, rewriting hardcoded 65534/65535 ID scan loops at load time to iterate `pairs(server_objects_registry or {})` so mod scripts automatically see objects above ID `65535`.
+- **Console Variables Added**:
+  - `lua_65534_loop_replacement` (`0-1`, default `1`): Automatically rewrites legacy Lua `for ... = 0|1, 65534|65535` loops to iterate `server_objects_registry`.
+  - `alife_id_stats`: Prints live object ID pool statistics (save format version, allocated IDs / `1,048,575` capacity, usage percentage, high-water ID, active IDs `> 65535`, server/ALife/client object counts, and loop-rewriter state).
+
 ---
 
 ## [1.0.0-beta.3] - 2026-11-29

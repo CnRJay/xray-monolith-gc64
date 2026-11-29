@@ -150,7 +150,10 @@ void CALifeSpawnRegistry::load(IReader& file_stream, xrGUID* save_guid)
 	chunk->close();
 
 	chunk = file_stream.open_chunk(1);
-	m_spawns.load(*chunk);
+	{
+		SLegacyObjectIDReadScope legacy_spawn_ids(true);
+		m_spawns.load(*chunk);
+	}
 	chunk->close();
 
 #if 0
@@ -198,7 +201,10 @@ void CALifeSpawnRegistry::load(IReader& file_stream, xrGUID* save_guid)
 	R_ASSERT2((header().graph_guid() == ai().game_graph().header().guid()) || ignore_save_incompatibility(),
 	          "Spawn doesn't correspond to the graph : REBUILD SPAWN!");
 
-	overlays.apply_objects(m_spawns, *m_game_graph);
+	{
+		SLegacyObjectIDReadScope legacy_spawn_ids(true);
+		overlays.apply_objects(m_spawns, *m_game_graph);
+	}
 
 	// after the graph: patrol_paths.ltx 'level =' sections resolve their points on it
 	chunk = file_stream.open_chunk(3);

@@ -94,7 +94,7 @@ public:
 	{
 		struct
 		{
-			u32 net_ID : 16;
+			u32 net_ID_reserved : 16;
 			u32 bActiveCounter : 8;
 			u32 bEnabled : 1;
 			u32 bVisible : 1;
@@ -114,6 +114,7 @@ private:
 	BENCH_SEC_SCRAMBLEVTBL2
 	// Some property variables
 	ObjectProperties Props;
+	u32 m_net_ID;
 	shared_str NameObject;
 	shared_str NameSection;
 	shared_str NameVisual;
@@ -148,8 +149,8 @@ public:
 	// Network
 	ICF BOOL Local() const { return Props.net_Local; }
 	ICF BOOL Remote() const { return !Props.net_Local; }
-	ICF u16 ID() const { return Props.net_ID; }
-	ICF void setID(u16 _ID) { Props.net_ID = _ID; }
+	ICF u32 ID() const { return m_net_ID; }
+	ICF void setID(u32 _ID) { m_net_ID = (_ID == u32(-1)) ? 0xFFFFu : _ID; }
 	virtual BOOL Ready() { return Props.net_Ready; }
 	BOOL GetTmpPreDestroy() const { return Props.bPreDestroy; }
 	void SetTmpPreDestroy(BOOL b) { Props.bPreDestroy = b; }
