@@ -7,10 +7,10 @@
 	All credit to original authors.
 	=====================================================================
 */
+// PIP_COMPAT_PATCH scope_3dss_common 20261130
 
 #ifndef SCOPE_3DSS_COMMON_H
 #define SCOPE_3DSS_COMMON_H
-
 
 #include "scope_common.h"
 
@@ -32,6 +32,9 @@
 #define RT_SCREEN 6
 #define RT_ADDITIVE 7
 #define RT_FLAT_SCREEN 8
+#define RT_DFP 9
+#define RT_DFP_ALT 10
+#define RT_MARK_MAGNIFIER 12
 
 #define IT_NONE 0
 #define IT_NV 1
@@ -58,87 +61,99 @@ Texture2D s_dirt;
 Texture2D s_heat_map;
 TextureCube s_reflection;
 
-float zoomPercent() {
-	return minMag() == maxMag()
-		? 0.0
-		: (curMag() - minMag()) / (maxMag() - minMag());
-}
-
 float4 sampleScopeTex(float2 tc) {
 	return s_image.Sample(smp_base, SCOPECOORD_TO_TEXCOORD(tc));
 }
 
-float3x3 cotangent_frame(float3 N, float3 P, float2 uv)
-{
-    float3 dp1 = ddx(P);
-    float3 dp2 = ddy(P);
-    float2 duv1 = ddx(uv);
-    float2 duv2 = ddy(uv);
-
-    float3 dp2perp = cross(dp2, N);
-    float3 dp1perp = cross(N, dp1);
-    float3 T = dp2perp * duv1.x + dp1perp * duv2.x;
-    float3 B = dp2perp * duv1.y + dp1perp * duv2.y;
-
-    float invmax = rsqrt(max(dot(T, T), dot(B, B)));
-    return float3x3(T * invmax, B * invmax, N);
-}
-
 float4 sample_shadow(float2 tc, float shadow_width)
 {
-	float a = smoothstep(0.60 - shadow_width, 0.60, distance(tc, float2(0.5, 0.5))); 
+	float a = smoothstep(0.5 - shadow_width, 0.5, distance(tc, float2(0.5, 0.5)));
 	return float4(0, 0, 0, a);
 }
 
 float4 sample_zoom_switch_shadow(float2 tc)
 {
 	float shift = zoomPercent();
-	float a = smoothstep(1 - 0.1, 1, distance(tc, float2(0.5 + shift * 3, 0.5)));
-	float b = smoothstep(1 - 0.4, 1, distance(tc, float2(-2.5 + shift * 3, 0.5)));
+	float a = smoothstep(1.0 - 0.1, 1.0, distance(tc, float2(0.5 + shift * 3.0, 0.5)));
+	float b = smoothstep(1.0 - 0.4, 1.0, distance(tc, float2(-2.5 + shift * 3.0, 0.5)));
 	return float4(0, 0, 0, a * b);
 }
 
 float2 project(float2 tc, float2 tangent, float distance, float size)
 {
-    float2 parallax_tc = tc - tangent * distance;
-	parallax_tc.x = (parallax_tc.x + (size - 1) / 2) / size;
-	parallax_tc.y = (parallax_tc.y + (size - 1) / 2) / size;
-    return parallax_tc;
+	float2 parallax_tc = tc - tangent * distance;
+	parallax_tc.x = (parallax_tc.x + (size - 1.0) * 0.5) / max(size, 0.001);
+	parallax_tc.y = (parallax_tc.y + (size - 1.0) * 0.5) / max(size, 0.001);
+	return parallax_tc;
+}
+
+float4 blur_sample(float2 uv)
+{
+	float4 color = float4(0, 0, 0, 0);
+	float blur_amount = 0.006;
+	float dither_amount = 0.006;
+
+	float2 offsets[9] = {
+		float2(-1, -1), float2(0, -1), float2(1, -1),
+		float2(-1,  0), float2(0,  0), float2(1,  0),
+		float2(-1,  1), float2(0,  1), float2(1,  1)
+	};
+	float weights[9] = {
+		1.0 / 16.0, 2.0 / 16.0, 1.0 / 16.0,
+		2.0 / 16.0, 4.0 / 16.0, 2.0 / 16.0,
+		1.0 / 16.0, 2.0 / 16.0, 1.0 / 16.0
+	};
+
+	float2 dither = float2(
+		(frac(sin(dot(uv, float2(12.9898, 78.233))) * 43758.5453) - 0.5) * dither_amount,
+		(frac(sin(dot(uv, float2(93.9898, 67.345))) * 43758.5453) - 0.5) * dither_amount
+	);
+
+	for (int i = 0; i < 9; i++)
+	{
+		color += s_image.Sample(smp_base, uv + offsets[i] * blur_amount + dither) * weights[i];
+	}
+
+	return color;
 }
 
 float3 chroma_sample(float2 lens_tc, float2 back_tc, float current_fov, float power)
 {
-    float3 color_sum = float3(0, 0, 0);
-    float3 weight_sum = float3(0, 0, 0);
-    
-    for(int i = 0; i <= 16; ++i)
-    {
-        float step = i / 16.0;
+	float3 color_sum = float3(0, 0, 0);
+	float3 weight_sum = float3(0, 0, 0);
 
-        float2 delta = lens_tc - 0.5;
-		float zoom_multiplier = min(1, 0.004 * (180 / current_fov));
-        delta = sign(delta) * pow(abs(delta), 3.5) * (2 * power + zoom_multiplier);
-        float2 coord = back_tc + (step - 0.5) * delta;
-        
-        float3 weight = float3(step, 1.0 - abs(step + step - 1.0), 1.0 - step);
-        weight = lerp(float3(0.5, 0.5, 0.5), weight, 2.0);
-        
-        float3 color = sampleScopeTex(coord).rgb;
-        color_sum += color * color * weight;
-        
-        weight_sum += weight;
-    }
+	for (int i = 0; i <= 16; ++i)
+	{
+		float step = i / 16.0;
 
-    return max(0.0001, sqrt(color_sum / weight_sum));
+		float2 delta = lens_tc - 0.5;
+		float zoom_multiplier = min(1.0, 0.004 * (180.0 / max(current_fov, 1.0)));
+		delta = sign(delta) * pow(abs(delta), 3.5) * (2.0 * power + zoom_multiplier);
+		float2 coord = back_tc + (step - 0.5) * delta;
+
+		float3 weight = float3(step, 1.0 - abs(step + step - 1.0), 1.0 - step);
+		weight = lerp(float3(0.5, 0.5, 0.5), weight, 2.0);
+
+		float3 color = s_image.Sample(smp_base, coord).rgb;
+		color_sum += color * color * weight;
+
+		weight_sum += weight;
+	}
+
+	return max(0.0001, sqrt(color_sum / weight_sum));
 }
 
-float3 back_image_sample(float2 lens_tc, float2 back_tc, float current_fov, float power, bool chroma)
+float3 back_image_sample(float2 lens_tc, float2 back_tc, float current_fov, float power, bool blur, bool chroma)
 {
-	if (chroma) {
+	if (blur) {
+		return blur_sample(back_tc).rgb;
+	}
+
+	if (chroma && power > 0.0001) {
 		return chroma_sample(lens_tc, back_tc, current_fov, power);
 	}
-	
-	return sampleScopeTex(back_tc).rgb;
+
+	return s_image.Sample(smp_base, back_tc).rgb;
 }
 
 float3 apply_nvg(float2 tc, float3 img)
@@ -155,27 +170,27 @@ float3 apply_nvg(float2 tc, float3 img)
 float3 lcd_effect(int2 hpos)
 {
 	float pb = 0.4;
-    float3 lcdColor = float3(pb, pb, pb);
-	
-    int px = fmod(hpos.x, 3);
+	float3 lcdColor = float3(pb, pb, pb);
+
+	int px = fmod(hpos.x, 3);
 	if (px == 1)
 		lcdColor.r = 1;
-    else if (px == 2)
+	else if (px == 2)
 		lcdColor.g = 1;
-    else
+	else
 		lcdColor.b = 1;
-    
-    float sclV = 0.25;
-    if (int(fmod(hpos.y, 3)) == 0)
+
+	float sclV = 0.25;
+	if (int(fmod(hpos.y, 3)) == 0)
 		lcdColor.rgb = float3(sclV, sclV, sclV);
-	
+
 	return lcdColor;
 }
 
 float2 fisheye_shift(float2 uv, float progress, float2 center)
 {
 	uv -= center;
-    
+
 	float ratio = 1;
 	float pUvX = pow(uv.x * ratio, 2);
 	float pUvY = pow(uv.y, 2);
@@ -183,7 +198,7 @@ float2 fisheye_shift(float2 uv, float progress, float2 center)
 	float multiplier = 10 * (1 - progress);
 	float strength = 1 - multiplier * pSum;
 	uv *= strength;
-    
+
 	uv += center;
 	return uv;
 }
@@ -201,23 +216,23 @@ float2 fisheye(float2 tc, float2 tangent)
 float current_lum()
 {
 	float lum_min = 0.85;
-	float lum_max = 3;
+	float lum_max = 2.0;
 	float lum = s_tonemap.Load(int3(0, 0, 0)).x;
-	return clamp(1 - (lum - lum_min) / (lum_max - lum_min), 0, 1);
+	return clamp(1.0 - (lum - lum_min) / (lum_max - lum_min), 0.0, 1.0);
 }
 
 float4 rgba_blend(float4 b, float4 a)
 {
-	float na = a.a + b.a * (1 - a.a);
-	float3 nc = na > 0 ? (a.rgb * a.a + b.rgb * b.a * (1 - a.a)) / na : float3(0, 0, 0);
+	float na = a.a + b.a * (1.0 - a.a);
+	float3 nc = na > 0.0 ? (a.rgb * a.a + b.rgb * b.a * (1.0 - a.a)) / na : float3(0, 0, 0);
 	return float4(nc, na);
 }
 
 float sample_vignette(float2 tc)
 {
-    float dist = length(tc - 0.5);
-    float vig = 1.0 - dist * 2;
-    return pow(vig, dist * 1.0);
+	float dist = length(tc - 0.5);
+	float vig = saturate(1.0 - dist * 2.0);
+	return pow(max(vig, 0.0001), dist * 1.0);
 }
 
 float4 sample_specular(float3 pnt, float3 normal, float3 light_direction)
@@ -228,8 +243,8 @@ float4 sample_specular(float3 pnt, float3 normal, float3 light_direction)
 
 float3 sample_lens_normalmap(float2 tc, float radius)
 {
-	float2 xy = (tc - 0.5) * 2;
-	return float3(xy, sign(radius) * sqrt(pow(radius, 2) - dot(xy, xy)));
+	float2 xy = (tc - 0.5) * 2.0;
+	return float3(xy, sign(radius) * sqrt(max(pow(radius, 2.0) - dot(xy, xy), 0.0001)));
 }
 
 float3 sample_reflections(float2 tc, float parallax_factor, float radius, float dirt_factor, float3x3 TBNw_inv, float3 w_pos, float3 w_nrm, float lum, bool is_flat)
@@ -237,47 +252,44 @@ float3 sample_reflections(float2 tc, float parallax_factor, float radius, float 
 	float3 normalmap = sample_lens_normalmap(tc, radius);
 	if (is_flat)
 		normalmap = float3(0, 0, 1);
-    float3 lensnormal = normalize(float3(dot(normalmap, TBNw_inv[0]), dot(normalmap, TBNw_inv[1]), dot(normalmap, TBNw_inv[2])));
+	float3 lensnormal = normalize(float3(dot(normalmap, TBNw_inv[0]), dot(normalmap, TBNw_inv[1]), dot(normalmap, TBNw_inv[2])));
 
 	float3 reflections = s_reflection.SampleLevel(smp_base, reflect(normalize(normalize(w_pos - eye_position) - normalize(w_nrm) * parallax_factor), lensnormal), 0).rgb;
 	if (!is_flat)
 		reflections *= sample_vignette(tc);
-	
+
 	return reflections * normalize(0.3 + L_ambient.rgb + L_hemi_color.rgb);
 }
 
 float sample_reflections_weight(float dirt_factor, float3 w_pos, float3 w_nrm, float lum, bool see_through)
 {
-	float angle_factor = smoothstep(0, 0.03, (dot(normalize(w_pos - eye_position), normalize(w_nrm)) + 1) / 2);
+	float angle_factor = smoothstep(0.0, 0.03, (dot(normalize(w_pos - eye_position), normalize(w_nrm)) + 1.0) * 0.5);
 	if (!see_through) {
-		angle_factor = lerp(1, angle_factor, m_hud_params.x);
+		angle_factor = lerp(1.0, angle_factor, m_hud_params.x);
 	}
 	return
 		angle_factor
-		* smoothstep(0, 1, lum)
-		* pow(1 - dirt_factor, 10)
+		* smoothstep(0.0, 1.0, lum)
+		* pow(saturate(1.0 - dirt_factor), 10.0)
 		* REFLECTIONS_FACTOR;
 }
 
 float3 sample_specular(float2 tc, float parallax_factor, float radius, float specular_factor, float dirt_factor, float3x3 TBNw_inv, float3 w_pos, float3 w_nrm, bool see_through)
 {
 	float3 normalmap = sample_lens_normalmap(tc, radius);
-	
-	float angle_factor = smoothstep(0, 0.03, (dot(normalize(w_pos - eye_position), normalize(w_nrm)) + 1) / 2);
-	if (!see_through) {
-		angle_factor = lerp(1, angle_factor, m_hud_params.x);
-	}
+
+	float angle_factor = smoothstep(0.0, 0.03, (dot(normalize(w_pos - eye_position), normalize(w_nrm)) + 1.0) * 0.5);
 
 	float4 specular = sample_specular(
 		normalize(normalize(w_pos - eye_position) - normalize(w_nrm) * parallax_factor),
 		normalize(float3(dot(normalmap, TBNw_inv[0]), dot(normalmap, TBNw_inv[1]), dot(normalmap, TBNw_inv[2]))),
 		normalize(L_sun_dir_w)
-	) * 4;
+	) * 4.0;
 	specular.w *= L_material.g * angle_factor;
-	specular.w = min(1, specular.w);
-	specular.w *= pow(1 - dirt_factor, 10);
+	specular.w = min(1.0, specular.w);
+	specular.w *= pow(saturate(1.0 - dirt_factor), 10.0);
 	specular.w *= specular_factor;
-	
+
 	return specular.rgb * specular.a * normalize(0.3 + L_ambient.rgb + L_hemi_color.rgb);
 }
 
@@ -309,14 +321,14 @@ float3 HSVtoRGB(float3 hsv)
 
 float3 tonemap(float3 color, float3 v_pos)
 {
-    float fog = saturate(length(v_pos) * fog_params.w + fog_params.x);
-    color = lerp(color, fog_color, fog);
+	float fog = saturate(length(v_pos) * fog_params.w + fog_params.x);
+	color = lerp(color, fog_color, fog);
 	color = lerp(color, fog_color, saturate(fog * fog));
 
 	color *= s_tonemap.Load(int3(0, 0, 0)).x;
 	const float fWhiteIntensity = 1.7;
 	const float fWhiteIntensitySQR = fWhiteIntensity * fWhiteIntensity;
-    return (color * (1 + color / fWhiteIntensitySQR)) / (color + 1);
+	return (color * (1.0 + color / fWhiteIntensitySQR)) / (color + 1.0);
 }
 
 #endif

@@ -1,3 +1,4 @@
+// PIP_COMPAT_PATCH scope_color_write 20261130
 // DO NOT EDIT, OR INCLUDE IN MODS
 
 #include "scope_common.h"
@@ -9,52 +10,52 @@ float3 scope_custom_image(Scope s);
 float4 scope_custom_reticle(Scope s);
 #include "scope_custom_reticle.h"
 
-float scope_custom_shadow(Scope s);
+float scope_custom_shadow(v_out I, Scope s);
 #include "scope_custom_shadow.h"
 
-float4 scope_custom_lens(Scope s);
+float4 scope_custom_lens(v_out I, Scope s);
 #include "scope_custom_lens.h"
 
-float4 main(v_out I) : SV_Target 
+float4 main(v_out I) : SV_Target
 {
-    if (scope_phase == 0) {
-        discard;
-    }
+	if (scope_phase == 0) {
+		discard;
+	}
 
-    if (scope_phase & SCOPE_PHASE_JITTERFIX) {
-        return float4(0,0,0,1);
-    }
+	if (scope_phase & SCOPE_PHASE_JITTERFIX) {
+		return float4(0, 0, 0, 1);
+	}
 
-    scope_active_phase = scope_phase;
-    scope = new_Scope(I);
+	scope_active_phase = scope_phase;
+	scope = new_Scope(I);
 
-    float4 o = float4(0, 0, 0, 0);
-    bool has_color = false;
+	float4 o = float4(0, 0, 0, 0);
+	bool has_color = false;
 
-    if (scope_phase & SCOPE_PHASE_IMAGE) {
-        scope_active_phase = SCOPE_PHASE_IMAGE;
-        o = float4(scope_custom_image(scope), 1);
-        has_color = true;
-    }
-    if (scope_phase & SCOPE_PHASE_RETICLE) {
-        scope_active_phase = SCOPE_PHASE_RETICLE;
-        float4 r = scope_custom_reticle(scope);
-        if (scope_debug >= 3 && scope.dbg.a > 0.5)
-            r = scope.dbg;
-        o = has_color ? float4(lerp(o.rgb, r.rgb, r.a), o.a) : r;
-        has_color = true;
-    }
-    if (scope_phase & SCOPE_PHASE_SHADOW) {
-        scope_active_phase = SCOPE_PHASE_SHADOW;
-        float c = scope_custom_shadow(scope);
-        o = has_color ? float4(o.rgb * (1.0 - c), o.a) : float4(0, 0, 0, c);
-        has_color = true;
-    }
-    if (scope_phase & SCOPE_PHASE_LENS) {
-        scope_active_phase = SCOPE_PHASE_LENS;
-        float4 l = scope_custom_lens(scope);
-        o = has_color ? float4(lerp(o.rgb, l.rgb, l.a), o.a) : l;
-    }
+	if (scope_phase & SCOPE_PHASE_IMAGE) {
+		scope_active_phase = SCOPE_PHASE_IMAGE;
+		o = float4(scope_custom_image(scope), 1);
+		has_color = true;
+	}
+	if (scope_phase & SCOPE_PHASE_RETICLE) {
+		scope_active_phase = SCOPE_PHASE_RETICLE;
+		float4 r = scope_custom_reticle(scope);
+		if (scope_debug >= 3 && scope.dbg.a > 0.5)
+			r = scope.dbg;
+		o = has_color ? float4(lerp(o.rgb, r.rgb, r.a), o.a) : r;
+		has_color = true;
+	}
+	if (scope_phase & SCOPE_PHASE_SHADOW) {
+		scope_active_phase = SCOPE_PHASE_SHADOW;
+		float c = scope_custom_shadow(I, scope);
+		o = has_color ? float4(o.rgb * (1.0 - c), o.a) : float4(0, 0, 0, c);
+		has_color = true;
+	}
+	if (scope_phase & SCOPE_PHASE_LENS) {
+		scope_active_phase = SCOPE_PHASE_LENS;
+		float4 l = scope_custom_lens(I, scope);
+		o = has_color ? float4(lerp(o.rgb, l.rgb, l.a), o.a) : l;
+	}
 
-    return o;
+	return o;
 }
