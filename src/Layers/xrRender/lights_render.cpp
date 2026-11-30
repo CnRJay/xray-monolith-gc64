@@ -1,6 +1,8 @@
 #include "stdafx.h"
 #if RENDER == R_R4
 #include "../xrRenderPC_R4/r4_volumetric_froxels.h"
+#include "../xrRenderPC_R4/r4_native_graphics.h"
+#include "../xrRenderPC_R4/r4_native_lighting.h"
 #endif
 #include "../../xrEngine/xr_object.h"
 #include "FBasicVisual.h"
@@ -36,6 +38,260 @@ bool check_grass_shadow(light* L, CFrustum VB)
 }
 
 #if RENDER == R_R4
+// ============================================================================
+// Cached Static Light Shadow Atlas Tile Cache (r4_static_shadow_cache)
+// ============================================================================
+namespace
+{
+	struct SStaticShadowTileEntry
+	{
+		light* key = nullptr;
+		ID3D11Texture2D* tex = nullptr;
+		u32 size = 0;
+		DXGI_FORMAT fmt = DXGI_FORMAT_UNKNOWN;
+		Fvector pos = { 0, 0, 0 };
+		Fvector dir = { 0, 0, 1 };
+		Fmatrix combine = Fidentity;
+		float range = 0.0f;
+		u32 createdFrame = 0;
+		u32 lastUsedFrame = 0;
+		bool valid = false;
+	};
+
+	static constexpr u32 MAX_CACHED_SHADOW_TILES = 16;
+	static SStaticShadowTileEntry g_staticShadowCache[MAX_CACHED_SHADOW_TILES];
+	static ID3D11Device* g_staticShadowCacheDevice = nullptr;
+
+	void ReleaseStaticShadowCacheInternal()
+	{
+		for (auto& e : g_staticShadowCache)
+		{
+			if (e.tex)
+			{
+				e.tex->Release();
+				e.tex = nullptr;
+			}
+			e.key = nullptr;
+			e.size = 0;
+			e.fmt = DXGI_FORMAT_UNKNOWN;
+			e.valid = false;
+		}
+		g_staticShadowCacheDevice = nullptr;
+	}
+
+	bool CanUseStaticShadowCache(light* L, bool decorativeLight, bool hasForwardShadows, bool hasGrassShadow)
+	{
+		if (!ps_r4_static_shadow_cache || !L || decorativeLight || hasForwardShadows || hasGrassShadow)
+			return false;
+		// Never cache omnipart faces or lights close to the player (prevents frozen player/basement shadows & doorway pops)
+		if (L->m_parent != nullptr)
+			return false;
+		const float distSqToCam = L->position.distance_to_sqr(Device.m_rt_view.vCameraPosition);
+		if (distSqToCam < 16.0f * 16.0f)
+			return false;
+		if (L->m_moving_frames < 32u)
+			return false;
+		if (L->X.S.size < 32 || L->X.S.size > 1024)
+			return false;
+		// Only cache when zero dynamic objects exist in this light's frustum
+		if (!L->GMLight.RGraph.mapDynamicPasses[0][0].empty() ||
+			!L->GMLight.RGraph.mapDynamicPasses[1][0].empty() ||
+			!L->GMLight.RGraph.mapDynamicSorted.Sorted.empty())
+			return false;
+		return true;
+	}
+
+	bool TryBlitCachedStaticShadow(light* L, ID3D11Resource* atlasRes)
+	{
+		if (!atlasRes || !HW.pDevice || !HW.pContext)
+			return false;
+		if (g_staticShadowCacheDevice != HW.pDevice)
+		{
+			ReleaseStaticShadowCacheInternal();
+			g_staticShadowCacheDevice = HW.pDevice;
+		}
+		D3D11_TEXTURE2D_DESC atlasDesc = {};
+		static_cast<ID3D11Texture2D*>(atlasRes)->GetDesc(&atlasDesc);
+		if (atlasDesc.SampleDesc.Count > 1)
+			return false;
+
+		for (auto& e : g_staticShadowCache)
+		{
+			if (e.valid && e.key == L && e.tex && e.size == L->X.S.size && e.fmt == atlasDesc.Format &&
+				(Device.m_rt_view.dwFrame - e.createdFrame) < 120u &&
+				e.pos.similar(L->position, 0.01f) && e.dir.similar(L->direction, 0.002f) &&
+				_abs(e.range - L->range) < 0.05f &&
+				memcmp(&e.combine, &L->X.S.combine, sizeof(Fmatrix)) == 0)
+			{
+				e.lastUsedFrame = Device.m_rt_view.dwFrame;
+				// Unbind DSV temporarily so CopySubresourceRegion never writes a bound DSV
+				ID3D11RenderTargetView* oldRtvs[8] = {};
+				ID3D11DepthStencilView* oldDsv = nullptr;
+				HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
+				ID3D11RenderTargetView* nullRtvs[8] = {};
+				HW.pContext->OMSetRenderTargets(8, nullRtvs, nullptr);
+
+				D3D11_BOX srcBox = { 0, 0, 0, e.size, e.size, 1 };
+				HW.pContext->CopySubresourceRegion(atlasRes, 0, L->X.S.posX, L->X.S.posY, 0, e.tex, 0, &srcBox);
+
+				HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
+				for (auto*& rtv : oldRtvs) if (rtv) rtv->Release();
+				if (oldDsv) oldDsv->Release();
+				return true;
+			}
+		}
+		return false;
+	}
+
+	void StoreCachedStaticShadow(light* L, ID3D11Resource* atlasRes)
+	{
+		if (!atlasRes || !HW.pDevice || !HW.pContext)
+			return;
+		if (g_staticShadowCacheDevice != HW.pDevice)
+		{
+			ReleaseStaticShadowCacheInternal();
+			g_staticShadowCacheDevice = HW.pDevice;
+		}
+		D3D11_TEXTURE2D_DESC atlasDesc = {};
+		static_cast<ID3D11Texture2D*>(atlasRes)->GetDesc(&atlasDesc);
+		if (atlasDesc.SampleDesc.Count > 1)
+			return;
+
+		const u32 sz = L->X.S.size;
+		if (L->X.S.posX + sz > atlasDesc.Width || L->X.S.posY + sz > atlasDesc.Height)
+			return;
+
+		// Reuse matching slot or evict least-recently-used slot
+		SStaticShadowTileEntry* slot = nullptr;
+		u32 oldestFrame = u32(-1);
+		for (auto& e : g_staticShadowCache)
+		{
+			if (e.key == L)
+			{
+				slot = &e;
+				break;
+			}
+			if (!e.valid)
+			{
+				slot = &e;
+				break;
+			}
+			if (e.lastUsedFrame < oldestFrame)
+			{
+				oldestFrame = e.lastUsedFrame;
+				slot = &e;
+			}
+		}
+		if (!slot)
+			return;
+
+		if (!slot->tex || slot->size != sz || slot->fmt != atlasDesc.Format)
+		{
+			if (slot->tex)
+			{
+				slot->tex->Release();
+				slot->tex = nullptr;
+			}
+			D3D11_TEXTURE2D_DESC td = {};
+			td.Width = sz;
+			td.Height = sz;
+			td.MipLevels = 1;
+			td.ArraySize = 1;
+			td.Format = atlasDesc.Format;
+			td.SampleDesc.Count = 1;
+			td.Usage = D3D11_USAGE_DEFAULT;
+			td.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+			if (FAILED(HW.pDevice->CreateTexture2D(&td, nullptr, &slot->tex)))
+			{
+				slot->valid = false;
+				return;
+			}
+		}
+
+		// Unbind DSV temporarily so CopySubresourceRegion never reads a bound DSV
+		ID3D11RenderTargetView* oldRtvs[8] = {};
+		ID3D11DepthStencilView* oldDsv = nullptr;
+		HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
+		ID3D11RenderTargetView* nullRtvs[8] = {};
+		HW.pContext->OMSetRenderTargets(8, nullRtvs, nullptr);
+
+		D3D11_BOX srcBox = { L->X.S.posX, L->X.S.posY, 0, L->X.S.posX + sz, L->X.S.posY + sz, 1 };
+		HW.pContext->CopySubresourceRegion(slot->tex, 0, 0, 0, 0, atlasRes, 0, &srcBox);
+
+		HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
+		for (auto*& rtv : oldRtvs) if (rtv) rtv->Release();
+		if (oldDsv) oldDsv->Release();
+
+		slot->key = L;
+		slot->size = sz;
+		slot->fmt = atlasDesc.Format;
+		slot->pos = L->position;
+		slot->dir = L->direction;
+		slot->combine = L->X.S.combine;
+		slot->range = L->range;
+		slot->createdFrame = Device.m_rt_view.dwFrame;
+		slot->lastUsedFrame = Device.m_rt_view.dwFrame;
+		slot->valid = true;
+	}
+
+	void DispatchNativeLightClusters(const xr_vector<light*>& pts, const xr_vector<light*>& spots)
+	{
+		if (!ps_r4_native_graphics || !ps_r4_clustered_lights)
+			return;
+		auto* targetMain = RImplementation.TargetMain;
+		if (!targetMain || !targetMain->m_native_gfx || !targetMain->m_native_gfx->HasHiZThisFrame() || !targetMain->m_native_lighting)
+			return;
+
+		static xr_vector<SNativeClusterLightGPU> gpuLights;
+		gpuLights.clear();
+		const Fmatrix& mView = Device.m_rt_view.mView;
+
+		auto pushLight = [&](light* L, bool isSpot)
+		{
+			if (!L || !L->vis.visible || L->range <= 0.1f)
+				return;
+			if (gpuLights.size() >= CNativeLighting::MAX_CLUSTER_LIGHTS)
+				return;
+			const float maxC = _max(L->color.r, _max(L->color.g, L->color.b));
+			if (maxC <= 0.005f)
+				return;
+
+			Fvector vPos, vDir;
+			mView.transform_tiny(vPos, L->position);
+			mView.transform_dir(vDir, L->direction);
+			if (vDir.square_magnitude() > 1e-6f)
+				vDir.normalize();
+			else
+				vDir.set(0.0f, 0.0f, 1.0f);
+
+			SNativeClusterLightGPU g = {};
+			g.posRange.set(vPos.x, vPos.y, vPos.z, L->range);
+			g.colorType.set(L->color.r, L->color.g, L->color.b, isSpot ? 1.0f : 0.0f);
+			const float outerCos = isSpot ? _cos(L->cone * 0.5f) : -2.0f;
+			const float innerCos = isSpot ? _cos(L->cone * 0.35f) : -1.0f;
+			g.dirCone.set(vDir.x, vDir.y, vDir.z, outerCos);
+			g.spotExtra.set(1.0f / _max(innerCos - outerCos, 0.01f), L->m_volumetric_intensity, 1.0f, 0.0f);
+			gpuLights.push_back(g);
+		};
+
+		for (light* L : pts) pushLight(L, false);
+		for (light* L : spots) pushLight(L, true);
+
+		if (!gpuLights.empty())
+		{
+			targetMain->m_native_lighting->BuildLightClusters(
+				targetMain->m_native_gfx->GetRenderGraph(),
+				gpuLights.data(), (u32)gpuLights.size(),
+				targetMain->m_native_gfx->GetWidth(), targetMain->m_native_gfx->GetHeight());
+		}
+	}
+}
+
+void ClearStaticShadowCache()
+{
+	ReleaseStaticShadowCacheInternal();
+}
+
 void CRender::render_lights_shadowmaps(light_Package& LP)
 {
 	PIX_EVENT(SHADOWED_LIGHTS);
@@ -420,27 +676,39 @@ void CRender::render_lights(light_Package& LP)
 					{
 						stats.s_merged++;
 						L_spot_s.push_back(L);
-						Target->phase_smap_spot(L);
-						RCache.set_xform_world(Fidentity);
-						RCache.set_xform_view(L->X.S.view);
-						RCache.set_xform_project(L->X.S.project);
-						L->GMLight.r_dsgraph_render_static(0, false);
-						L->GMLight.r_dsgraph_render_dynamic(0, true);
-						if (Details && Details->dtFS && check_grass_shadow(L, ViewBase) && L->flags.bShadow && !decorative_light)
+						const bool wantGrassShadow = (Details && Details->dtFS && check_grass_shadow(L, ViewBase) && L->flags.bShadow && !decorative_light);
+						const bool canCache = CanUseStaticShadowCache(L, decorative_light, bForward_Shadows, wantGrassShadow);
+						ID3D11Resource* atlasRes = Target->rt_smap_depth ? Target->rt_smap_depth->pSurface : nullptr;
+						if (canCache && TryBlitCachedStaticShadow(L, atlasRes))
 						{
-							Details->fade_distance = -1;
-							Details->light_position.set(L->position);
-							Details->hw_Render(L);
+							L->X.S.transluent = FALSE;
 						}
-
-						L->X.S.transluent = FALSE;
-						if (bForward_Shadows)
+						else
 						{
-							L->X.S.transluent = TRUE;
-							Target->phase_smap_spot_tsh(L);
-							L->GMLight.r_dsgraph_render_static(1, false);
-							L->GMLight.r_dsgraph_render_dynamic(1, true);
-							L->GMLight.r_dsgraph_render_sorted();
+							Target->phase_smap_spot(L);
+							RCache.set_xform_world(Fidentity);
+							RCache.set_xform_view(L->X.S.view);
+							RCache.set_xform_project(L->X.S.project);
+							L->GMLight.r_dsgraph_render_static(0, false);
+							L->GMLight.r_dsgraph_render_dynamic(0, true);
+							if (wantGrassShadow)
+							{
+								Details->fade_distance = -1;
+								Details->light_position.set(L->position);
+								Details->hw_Render(L);
+							}
+							if (canCache)
+								StoreCachedStaticShadow(L, atlasRes);
+
+							L->X.S.transluent = FALSE;
+							if (bForward_Shadows)
+							{
+								L->X.S.transluent = TRUE;
+								Target->phase_smap_spot_tsh(L);
+								L->GMLight.r_dsgraph_render_static(1, false);
+								L->GMLight.r_dsgraph_render_dynamic(1, true);
+								L->GMLight.r_dsgraph_render_sorted();
+							}
 						}
 					}
 					else
@@ -474,6 +742,7 @@ void CRender::render_lights(light_Package& LP)
 
 	if (ps_r4_volumetric_froxels && TargetMain && TargetMain->m_froxels)
 		TargetMain->m_froxels->CollectDynamicLights(LP.v_point, LP.v_spot);
+	DispatchNativeLightClusters(LP.v_point, LP.v_spot);
 
 	Target->phase_accumulator();
 
@@ -725,27 +994,39 @@ void CRender::render_lights_submit(light_Package& LP)
 					{
 						stats.s_merged++;
 						L_spot_s.push_back(L);
-						Target->phase_smap_spot(L);
-						RCache.set_xform_world(Fidentity);
-						RCache.set_xform_view(L->X.S.view);
-						RCache.set_xform_project(L->X.S.project);
-						L->GMLight.r_dsgraph_render_static(0, false);
-						L->GMLight.r_dsgraph_render_dynamic(0, true);
-						if (Details && Details->dtFS && check_grass_shadow(L, ViewBase) && L->flags.bShadow && !decorative_light)
+						const bool wantGrassShadow = (Details && Details->dtFS && check_grass_shadow(L, ViewBase) && L->flags.bShadow && !decorative_light);
+						const bool canCache = CanUseStaticShadowCache(L, decorative_light, bForward_Shadows, wantGrassShadow);
+						ID3D11Resource* atlasRes = Target->rt_smap_depth ? Target->rt_smap_depth->pSurface : nullptr;
+						if (canCache && TryBlitCachedStaticShadow(L, atlasRes))
 						{
-							Details->fade_distance = -1;
-							Details->light_position.set(L->position);
-							Details->hw_Render(L);
+							L->X.S.transluent = FALSE;
 						}
-
-						L->X.S.transluent = FALSE;
-						if (bForward_Shadows)
+						else
 						{
-							L->X.S.transluent = TRUE;
-							Target->phase_smap_spot_tsh(L);
-							L->GMLight.r_dsgraph_render_static(1, false);
-							L->GMLight.r_dsgraph_render_dynamic(1, true);
-							L->GMLight.r_dsgraph_render_sorted();
+							Target->phase_smap_spot(L);
+							RCache.set_xform_world(Fidentity);
+							RCache.set_xform_view(L->X.S.view);
+							RCache.set_xform_project(L->X.S.project);
+							L->GMLight.r_dsgraph_render_static(0, false);
+							L->GMLight.r_dsgraph_render_dynamic(0, true);
+							if (wantGrassShadow)
+							{
+								Details->fade_distance = -1;
+								Details->light_position.set(L->position);
+								Details->hw_Render(L);
+							}
+							if (canCache)
+								StoreCachedStaticShadow(L, atlasRes);
+
+							L->X.S.transluent = FALSE;
+							if (bForward_Shadows)
+							{
+								L->X.S.transluent = TRUE;
+								Target->phase_smap_spot_tsh(L);
+								L->GMLight.r_dsgraph_render_static(1, false);
+								L->GMLight.r_dsgraph_render_dynamic(1, true);
+								L->GMLight.r_dsgraph_render_sorted();
+							}
 						}
 					}
 					else
@@ -784,6 +1065,7 @@ void CRender::render_lights_submit(light_Package& LP)
 
 	if (ps_r4_volumetric_froxels && TargetMain && TargetMain->m_froxels)
 		TargetMain->m_froxels->CollectDynamicLights(LP.v_point, LP.v_spot);
+	DispatchNativeLightClusters(LP.v_point, LP.v_spot);
 
 	Target->phase_accumulator();
 

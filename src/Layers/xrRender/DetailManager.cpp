@@ -5,6 +5,7 @@
 #include "stdafx.h"
 #pragma hdrstop
 
+#include "../../xrCore/xrSIMD.h"
 #include "DetailManager.h"
 #include <tbb/parallel_for.h>
 #include <tbb/blocked_range.h>
@@ -367,6 +368,16 @@ void CDetailManager::UpdateVisibleM()
 	const bool noScale = !!psDeviceFlags2.test(rsNoScale);
 	const u32 dwCC = dm_cache1_count * dm_cache1_count;
 
+	// Extract frustum planes once for 8-wide AVX2 batch culling across CacheSlot1 sub-slots
+	_plane_simd viewPlanes[FRUSTUM_MAXPLANES];
+	const u32 viewPlaneCount = u32(View.p_count);
+	for (u32 p = 0; p < viewPlaneCount; ++p)
+		viewPlanes[p] = { View.planes[p].n.x, View.planes[p].n.y, View.planes[p].n.z, View.planes[p].d };
+	_plane_simd svpPlanes[FRUSTUM_MAXPLANES];
+	const u32 svpPlaneCount = bSVP ? u32(ViewSVP.p_count) : 0u;
+	for (u32 p = 0; p < svpPlaneCount; ++p)
+		svpPlanes[p] = { ViewSVP.planes[p].n.x, ViewSVP.planes[p].n.y, ViewSVP.planes[p].n.z, ViewSVP.planes[p].d };
+
 	if (m_row_visibles.size() != dm_cache1_line)
 		m_row_visibles.resize(dm_cache1_line);
 	for (u32 i = 0; i < dm_cache1_line; ++i)
@@ -390,25 +401,42 @@ void CDetailManager::UpdateVisibleM()
 			if (fcvNone == res && fcvNone == res_svp)
 				continue;
 
-			for (u32 _i = 0; _i < dwCC; _i++)
+			// Pack non-empty sub-slots into SoA arrays for 8-wide AVX2 frustum + squared-distance evaluation
+			constexpr u32 MAX_BATCH = 64;
+			alignas(32) float sx[MAX_BATCH], sy[MAX_BATCH], sz[MAX_BATCH], sr[MAX_BATCH], distSqArr[MAX_BATCH];
+			u8 visMain[MAX_BATCH], visSvp[MAX_BATCH];
+			Slot* activeSlots[MAX_BATCH];
+			u32 nActive = 0;
+			const u32 batchLim = _min(dwCC, MAX_BATCH);
+			for (u32 _i = 0; _i < batchLim; ++_i)
 			{
 				Slot* PS = *MS.slots[_i];
-				Slot& S = *PS;
-				if (S.empty)
-					continue;
+				if (!PS->empty)
+				{
+					activeSlots[nActive] = PS;
+					sx[nActive] = PS->vis.sphere.P.x;
+					sy[nActive] = PS->vis.sphere.P.y;
+					sz[nActive] = PS->vis.sphere.P.z;
+					sr[nActive] = PS->vis.sphere.R;
+					++nActive;
+				}
+			}
+			if (nActive == 0)
+				continue;
 
-				u32 slot_res = res;
-				if (fcvPartial == res)
-				{
-					u32 _mask = mask;
-					slot_res = View.testSphere(S.vis.sphere.P, S.vis.sphere.R, _mask);
-				}
-				u32 slot_res_svp = res_svp;
-				if (bSVP && fcvPartial == res_svp)
-				{
-					u32 _mask_svp = mask_svp;
-					slot_res_svp = ViewSVP.testSphere(S.vis.sphere.P, S.vis.sphere.R, _mask_svp);
-				}
+			xrSIMD::Dispatch.ComputeDistSq(sx, sy, sz, nActive, EYE.x, EYE.y, EYE.z, distSqArr);
+			if (fcvPartial == res)
+				xrSIMD::Dispatch.FrustumCullSpheres(sx, sy, sz, sr, nActive, viewPlanes, viewPlaneCount, visMain);
+			if (bSVP && fcvPartial == res_svp)
+				xrSIMD::Dispatch.FrustumCullSpheres(sx, sy, sz, sr, nActive, svpPlanes, svpPlaneCount, visSvp);
+
+			for (u32 _i = 0; _i < nActive; _i++)
+			{
+				Slot* PS = activeSlots[_i];
+				Slot& S = *PS;
+
+				const u32 slot_res = (fcvPartial == res) ? u32(visMain[_i]) : res;
+				const u32 slot_res_svp = (bSVP && fcvPartial == res_svp) ? u32(visSvp[_i]) : res_svp;
 				if (fcvNone == slot_res && fcvNone == slot_res_svp)
 					continue;
 #ifndef _EDITOR
@@ -426,7 +454,7 @@ void CDetailManager::UpdateVisibleM()
 #endif
 				if (curFrame > S.frame)
 				{
-					float dist_sq = EYE.distance_to_sqr(S.vis.sphere.P);
+					float dist_sq = distSqArr[_i];
 					if (dist_sq > fade_limit)
 					{
 						S.hidden = true;

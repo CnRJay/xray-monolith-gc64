@@ -6,6 +6,8 @@
 #include "R_sun_support.h"
 #if RENDER == R_R4
 #include "../xrRenderPC_R4/r4_volumetric_froxels.h"
+#include "../xrRenderPC_R4/r4_native_graphics.h"
+#include "../xrRenderPC_R4/r4_native_lighting.h"
 #include <tbb/parallel_for.h>
 #include <tbb/blocked_range.h>
 #endif
@@ -188,6 +190,31 @@ void CRender::render_sun_cascades_submit()
 			TargetMain->m_froxels->EvaluateSunCascade(i, smap->pTexture->get_SRView(),
 				m_sun_cascades[i].xform, zMin, zMax, float(o.smapsize), m_sun_cascades[i].bias);
 		}
+		if (ps_r4_native_graphics && ps_r4_native_pcss && TargetMain->m_native_gfx && TargetMain->m_native_gfx->HasHiZThisFrame() && TargetMain->m_native_lighting && TargetMain->rt_Position)
+		{
+			auto smap = useFarCache ? TargetMain->rt_smap_depth_far : TargetMain->rt_smap_depth;
+			const Fmatrix mTexelAdjust = {
+				0.5f, 0.0f, 0.0f, 0.0f,
+				0.0f, -0.5f, 0.0f, 0.0f,
+				0.0f, 0.0f, 1.0f, 0.0f,
+				0.5f, 0.5f, 0.0f, 1.0f
+			};
+			Fmatrix mShadowCur, mShadowPrev;
+			mShadowCur.mul(mTexelAdjust, m_sun_cascades[i].xform);
+			if (i > 0)
+				mShadowPrev.mul(mTexelAdjust, m_sun_cascades[i - 1].xform);
+			else
+				mShadowPrev = mShadowCur;
+
+			TargetMain->m_native_lighting->AccumulateSunCascadePCSS(
+				TargetMain->m_native_gfx->GetRenderGraph(),
+				i, smap->pTexture->get_SRView(), o.smapsize,
+				mShadowCur, mShadowPrev, m_sun_cascades[i].bias, m_sun_cascades[i].size,
+				TargetMain->rt_Position->pTexture->get_SRView(),
+				TargetMain->m_native_gfx->GetSTBNBlueNoiseSrv(),
+				TargetMain->m_native_gfx->GetWidth(), TargetMain->m_native_gfx->GetHeight(),
+				o.dx10_msaa != 0);
+		}
 
 		if (Device.true_pip_on && m_rt_svp && TargetSVP)
 		{
@@ -293,6 +320,31 @@ void CRender::render_sun_cascades()
 			const float zMax = (i == cascadeCount - 1) ? ps_r4_volumetric_range : m_sun_cascades[i].size * 0.45f;
 			TargetMain->m_froxels->EvaluateSunCascade(i, smap->pTexture->get_SRView(),
 				m_sun_cascades[i].xform, zMin, zMax, float(o.smapsize), m_sun_cascades[i].bias);
+		}
+		if (ps_r4_native_graphics && ps_r4_native_pcss && TargetMain->m_native_gfx && TargetMain->m_native_gfx->HasHiZThisFrame() && TargetMain->m_native_lighting && TargetMain->rt_Position)
+		{
+			auto smap = useFarCache ? TargetMain->rt_smap_depth_far : TargetMain->rt_smap_depth;
+			const Fmatrix mTexelAdjust = {
+				0.5f, 0.0f, 0.0f, 0.0f,
+				0.0f, -0.5f, 0.0f, 0.0f,
+				0.0f, 0.0f, 1.0f, 0.0f,
+				0.5f, 0.5f, 0.0f, 1.0f
+			};
+			Fmatrix mShadowCur, mShadowPrev;
+			mShadowCur.mul(mTexelAdjust, m_sun_cascades[i].xform);
+			if (i > 0)
+				mShadowPrev.mul(mTexelAdjust, m_sun_cascades[i - 1].xform);
+			else
+				mShadowPrev = mShadowCur;
+
+			TargetMain->m_native_lighting->AccumulateSunCascadePCSS(
+				TargetMain->m_native_gfx->GetRenderGraph(),
+				i, smap->pTexture->get_SRView(), o.smapsize,
+				mShadowCur, mShadowPrev, m_sun_cascades[i].bias, m_sun_cascades[i].size,
+				TargetMain->rt_Position->pTexture->get_SRView(),
+				TargetMain->m_native_gfx->GetSTBNBlueNoiseSrv(),
+				TargetMain->m_native_gfx->GetWidth(), TargetMain->m_native_gfx->GetHeight(),
+				o.dx10_msaa != 0);
 		}
 
 		if (Device.true_pip_on && Device.IsRenderSVPActive() && TargetSVP)

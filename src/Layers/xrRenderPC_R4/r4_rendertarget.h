@@ -8,6 +8,9 @@
 class light;
 class CVolumetricFroxels;
 class CNativeGraphics;
+class CNativeLighting;
+class CNativePost;
+class CNativeWindField;
 
 // pip SVP scene render extent for the color/depth/MV targets, full display-res (svp_height) at gate 0
 // so r__svp_render_scale is inert until the DLSS scaffolding is active (r__svp_dlss != 0)
@@ -441,6 +444,9 @@ public:
 	ref_shader s_ui_icons[6];
 	ref_shader s_ui_3d_icons_postprocess;
 	CNativeGraphics* m_native_gfx = nullptr;
+	CNativeLighting* m_native_lighting = nullptr;
+	CNativePost* m_native_post = nullptr;
+	CNativeWindField* m_native_wind = nullptr;
 
 	bool bDistort;
 	bool bCaptureScopeLens;

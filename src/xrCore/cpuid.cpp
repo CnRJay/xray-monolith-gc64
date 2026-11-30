@@ -55,9 +55,7 @@ int _cpuid(_processor_info* pinfo)
 
 	std::bitset<32> f_1_ECX;
 	std::bitset<32> f_1_EDX;
-	/*std::bitset<32> f_7_EBX;
-	std::bitset<32> f_7_ECX;
-	std::bitset<32> f_81_ECX;*/
+	std::bitset<32> f_7_EBX;
 	std::bitset<32> f_81_EDX;
 
 	xr_vector<std::array<int, 4>> data;
@@ -88,11 +86,10 @@ int _cpuid(_processor_info* pinfo)
 	}
 
 	// load bitset with flags for function 0x00000007
-	/*if (nIds >= 7)
+	if (nIds >= 7)
 	{
-	f_7_EBX = data[7][1];
-	f_7_ECX = data[7][2];
-	}*/
+		f_7_EBX = data[7][1];
+	}
 
 	__cpuid(cpui.data(), 0x80000000);
 	const int nExIds_ = cpui[0];
@@ -130,6 +127,26 @@ int _cpuid(_processor_info* pinfo)
 	if (f_1_ECX[9]) pinfo->feature |= static_cast<u32>(_CPU_FEATURE_SSSE3);
 	if (f_1_ECX[19]) pinfo->feature |= static_cast<u32>(_CPU_FEATURE_SSE4_1);
 	if (f_1_ECX[20]) pinfo->feature |= static_cast<u32>(_CPU_FEATURE_SSE4_2);
+
+	// Verify OS XSAVE/YMM state support via XGETBV(0) before advertising AVX/AVX2/FMA/AVX-512
+	const bool hasOsXsave = f_1_ECX[27];
+	const bool hasAvxHw = f_1_ECX[28];
+	if (hasOsXsave && hasAvxHw)
+	{
+		const unsigned long long xcr0 = _xgetbv(0);
+		const bool osYmmEnabled = ((xcr0 & 0x6ull) == 0x6ull);
+		if (osYmmEnabled)
+		{
+			pinfo->feature |= static_cast<u32>(_CPU_FEATURE_AVX);
+			if (f_1_ECX[12]) pinfo->feature |= static_cast<u32>(_CPU_FEATURE_FMA);
+			if (f_1_ECX[29]) pinfo->feature |= static_cast<u32>(_CPU_FEATURE_F16C);
+			if (f_7_EBX[5])  pinfo->feature |= static_cast<u32>(_CPU_FEATURE_AVX2);
+
+			const bool osZmmEnabled = ((xcr0 & 0xE6ull) == 0xE6ull);
+			if (osZmmEnabled && f_7_EBX[16])
+				pinfo->feature |= static_cast<u32>(_CPU_FEATURE_AVX512F);
+		}
+	}
 
 	__cpuid(cpui.data(), 1);
 

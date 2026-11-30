@@ -496,6 +496,14 @@ void CVolumetricFroxels::BeginFrame(bool sunEnabled)
 	m_cbData.vScreenParams.set(float(RV.dwWidth), float(RV.dwHeight),
 		RV.dwWidth ? 1.0f / float(RV.dwWidth) : 0.f, RV.dwHeight ? 1.0f / float(RV.dwHeight) : 0.f);
 	m_cbData.vSunCascadeUVClip.set(1.0f / float(_max(RImplementation.o.smapsize, 512)), 0.0008f, 0.f, 0.28f);
+	// Froxels v2: dual-octave multi-scattering, valley/swamp mist, and Atmospherics ssfx_* CVar hookup
+	const float ssfxVolMult = (ps_ssfx_volumetric.x > 0.01f) ? clampr(ps_ssfx_volumetric.x, 0.35f, 2.5f) : 1.0f;
+	const float ssfxFogMult = (ps_ssfx_fog_scattering > 0.01f) ? clampr(ps_ssfx_fog_scattering, 0.35f, 2.5f) : 1.0f;
+	m_cbData.vFroxelV2.set(
+		clampr(ps_r4_volumetric_multiscatter, 0.0f, 2.0f),
+		clampr(ps_r4_volumetric_height_fog, 0.0f, 2.0f),
+		ssfxVolMult,
+		ssfxFogMult);
 
 	// Clear sun visibility to 1.0 (unoccluded default outside cascade bounds) and spot accumulation to 0.0
 	const FLOAT clearOne[4] = { 1.0f, 1.0f, 1.0f, 1.0f };

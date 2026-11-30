@@ -2246,6 +2246,75 @@
 	<string id="ui_mm_lst_svp_ssr_skip_water">
 		<text>Skip Water SSR</text>
 	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_pcss">
+		<text>PCSS Soft Shadows (r4_native_pcss)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_pcss_desc">
+		<text>Variable-penumbra Percentage-Closer Soft Shadows with STBN-rotated blocker search and smooth cascade overlap blending.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_pcss_softness">
+		<text>PCSS Penumbra Softness (r4_native_pcss_softness)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_pbr_lighting">
+		<text>Deferred GGX PBR Specular (r4_native_pbr_lighting)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_pbr_lighting_desc">
+		<text>Energy-conserving GGX Trowbridge-Reitz + Smith-GGX + Schlick Fresnel sun specular lighting refinement.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_foliage_sss">
+		<text>Foliage Subsurface Translucency (r4_native_foliage_sss)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_clustered_lights">
+		<text>Clustered Dynamic Lighting (r4_clustered_lights)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_pom">
+		<text>POM Micro-Relief Self-Shadowing (r4_native_pom)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_pom_strength">
+		<text>POM Relief Strength (r4_native_pom_strength)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_multiscatter">
+		<text>Froxel Multi-Scattering (r4_volumetric_multiscatter)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_height_fog">
+		<text>Valley &amp; Swamp Height Mist (r4_volumetric_height_fog)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_dof">
+		<text>Native Bokeh ADS DoF (r4_native_dof)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_dof_strength">
+		<text>Bokeh DoF Strength (r4_native_dof_strength)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_mblur">
+		<text>Tile-Max Motion Blur (r4_native_mblur)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_mblur_strength">
+		<text>Motion Blur Strength (r4_native_mblur_strength)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_visor_rain">
+		<text>Visor Raindrops (r4_native_visor_rain)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_visor_rain_strength">
+		<text>Visor Raindrops Strength (r4_native_visor_rain_strength)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_wind">
+		<text>GPU Wind-Field &amp; Interactive Grass (r4_native_wind)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_wind_strength">
+		<text>GPU Wind Strength (r4_native_wind_strength)</text>
+	</string>
+	<string id="ui_mm_modded_exes_optimizations_r__simd_avx2">
+		<text>AVX2 + FMA3 SIMD Acceleration (r__simd_avx2)</text>
+	</string>
+	<string id="ui_mm_modded_exes_optimizations_r__simd_avx2_desc">
+		<text>Runtime CPUID-dispatched 8-wide AVX2+FMA3 kernels for frustum culling, grass visibility, particles, and skeletal bone transforms.</text>
+	</string>
+	<string id="ui_mm_modded_exes_optimizations_r4_static_shadow_cache">
+		<text>Static Light Shadow Tile Cache (r4_static_shadow_cache)</text>
+	</string>
+	<string id="ui_mm_modded_exes_optimizations_r4_static_shadow_cache_desc">
+		<text>Caches GPU shadow map tiles for stationary campfires and base lamps when no dynamic objects move inside their frustum.</text>
+	</string>
 	<string id="ui_mm_lst_svp_ssr_skip_all">
 		<text>Skip All SSR</text>
 	</string>

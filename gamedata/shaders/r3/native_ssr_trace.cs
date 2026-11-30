@@ -123,7 +123,7 @@ void main(uint3 id : SV_DispatchThreadID)
     float3 toCam = -viewDir;
 
     float nDotV = saturate(dot(viewN, toCam));
-    float fresnel = lerp(0.05f, 1.0f, pow(1.0f - nDotV, 3.5f));
+    float fresnel = lerp(0.025f, 1.0f, pow(1.0f - nDotV, 5.0f));
 
     bool isHud = (hudMask > 0.5f) || (viewZ < 1.35f);
     float mtl = UnpackMtl(gpos.w);

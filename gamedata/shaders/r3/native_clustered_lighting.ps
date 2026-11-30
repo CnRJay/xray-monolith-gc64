@@ -1,0 +1,119 @@
+#include "native_lighting_common.hlsli"
+
+#ifdef MSAA_SAMPLES
+Texture2DMS<float4> tPosition : register(t0);
+Texture2DMS<float4> tColor    : register(t1);
+#else
+Texture2D<float4> tPosition   : register(t0);
+Texture2D<float4> tColor      : register(t1);
+#endif
+StructuredBuffer<SNativeClusterLight> tLights  : register(t2);
+StructuredBuffer<uint2>               tGrid    : register(t3);
+StructuredBuffer<uint>                tIndices : register(t4);
+
+struct PSIn
+{
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+};
+
+float CL_D_GGX(float NdotH, float alpha2)
+{
+    float d = (NdotH * NdotH) * (alpha2 - 1.0f) + 1.0f;
+    return alpha2 / max(NL_PI * d * d, 1e-6f);
+}
+
+float CL_V_SmithGGX(float NdotV, float NdotL, float alpha2)
+{
+    float lV = NdotL * sqrt(max(NdotV * NdotV * (1.0f - alpha2) + alpha2, 1e-6f));
+    float lL = NdotV * sqrt(max(NdotL * NdotL * (1.0f - alpha2) + alpha2, 1e-6f));
+    return 0.5f / max(lV + lL, 1e-5f);
+}
+
+// Single-pass clustered dynamic point/spot GGX specular refinement onto lit scene
+float4 main(PSIn i) : SV_Target0
+{
+    uint2 pix = uint2(i.pos.xy);
+#ifdef MSAA_SAMPLES
+    float4 gpos = tPosition.Load(int2(pix), 0);
+    float4 gcol = tColor.Load(int2(pix), 0);
+#else
+    float4 gpos = tPosition.Load(int3(pix, 0));
+    float4 gcol = tColor.Load(int3(pix, 0));
+#endif
+    float viewZ = gpos.z;
+    if (viewZ <= 0.05f || viewZ >= vClusterDepth.y)
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+
+    float gloss = saturate(gcol.a);
+    if (gloss <= 0.10f)
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+
+    uint gx = (uint)vClusterParams.x;
+    uint gy = (uint)vClusterParams.y;
+    uint gz = (uint)vClusterParams.z;
+    uint cx = min((uint)(i.uv.x * float(gx)), gx - 1u);
+    uint cy = min((uint)(i.uv.y * float(gy)), gy - 1u);
+    uint cz = min((uint)max(floor(log(max(viewZ, vClusterDepth.x)) * vClusterDepth.z + vClusterDepth.w), 0.0f), gz - 1u);
+
+    uint clusterIdx = cx + cy * gx + cz * (gx * gy);
+    uint2 grid = tGrid[clusterIdx];
+    if (grid.y == 0u)
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+
+    float3 viewPos = NL_ReconstructViewPos(i.uv, viewZ);
+    float3 N = NL_UnpackNormal(gpos.xy);
+    float3 V = normalize(-viewPos);
+    float NdotV = max(dot(N, V), 1e-4f);
+
+    float3 albedoLin = pow(saturate(gcol.rgb), 2.2f);
+    float rough = clamp(1.0f - gloss * 0.88f, 0.08f, 0.90f);
+    float alpha = rough * rough;
+    float alpha2 = alpha * alpha;
+    float metallic = saturate((gloss - 0.55f) * 1.5f);
+    float3 F0 = lerp(float3(0.04f, 0.04f, 0.04f), albedoLin, metallic * 0.6f);
+
+    float3 specSum = float3(0.0f, 0.0f, 0.0f);
+    uint maxCount = min(grid.y, 64u);
+    [loop]
+    for (uint k = 0u; k < maxCount; ++k)
+    {
+        uint lightIdx = tIndices[grid.x + k];
+        SNativeClusterLight L = tLights[lightIdx];
+        float3 toLight = L.posRange.xyz - viewPos;
+        float distSq = dot(toLight, toLight);
+        float range = L.posRange.w;
+        float rangeSq = range * range;
+        if (distSq >= rangeSq)
+            continue;
+
+        float invDist = rsqrt(max(distSq, 1e-4f));
+        float3 lDir = toLight * invDist;
+        float NdotL = dot(N, lDir);
+        if (NdotL <= 0.001f)
+            continue;
+
+        float atten = saturate(1.0f - distSq / max(rangeSq, 1e-4f));
+        atten = (atten * atten) / (1.0f + distSq * 0.35f);
+
+        if (L.colorType.w > 0.5f)
+        {
+            float cosAng = dot(-lDir, L.dirCone.xyz);
+            if (cosAng <= L.dirCone.w)
+                continue;
+            float cone = saturate((cosAng - L.dirCone.w) * L.spotExtra.x);
+            atten *= cone * cone;
+        }
+
+        float3 H = normalize(V + lDir);
+        float NdotH = saturate(dot(N, H));
+        float VdotH = saturate(dot(V, H));
+        float D = CL_D_GGX(NdotH, alpha2);
+        float Vis = CL_V_SmithGGX(NdotV, NdotL, alpha2);
+        float3 F = F0 + (1.0f - F0) * pow(saturate(1.0f - VdotH), 5.0f);
+
+        specSum += min((D * Vis) * F * NdotL * atten * L.colorType.rgb, float3(1.5f, 1.5f, 1.5f));
+    }
+
+    return float4(min(specSum * 0.24f, float3(2.0f, 2.0f, 2.0f)), 0.0f);
+}

@@ -48,6 +48,25 @@ local _full = filter_false(page {
 	}),
 	get_item_if_exists(list_bool { id = "r4_native_exposure", def = "1" }),
 	get_item_if_exists(list_bool { id = "r4_native_shadow_stab", def = "1" }),
+	get_item_if_exists(list_bool { id = "r4_native_pcss", def = "1" }),
+	get_item_if_exists(track {
+		id = "r4_native_pcss_softness",
+		def = 1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(list_bool { id = "r4_native_pbr_lighting", def = "1" }),
+	get_item_if_exists(track {
+		id = "r4_native_foliage_sss",
+		def = 1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(list_bool { id = "r4_clustered_lights", def = "1" }),
+	get_item_if_exists(list_bool { id = "r4_native_pom", def = "1" }),
+	get_item_if_exists(track {
+		id = "r4_native_pom_strength",
+		def = 0.85,
+		step = 0.05,
+	}),
 	get_item_if_exists(list_bool { id = "r4_native_bloom", def = "1" }),
 	get_item_if_exists(track {
 		id = "r4_native_bloom_intensity",
@@ -158,6 +177,16 @@ local _full = filter_false(page {
 		def = 0.90,
 		step = 0.02,
 	}),
+	get_item_if_exists(track {
+		id = "r4_volumetric_multiscatter",
+		def = 1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "r4_volumetric_height_fog",
+		def = 0.75,
+		step = 0.05,
+	}),
 
 	line {},
 
@@ -256,6 +285,34 @@ local _full = filter_false(page {
 		step = 0.05,
 	}),
 	get_item_if_exists(list_bool { id = "r4_native_cloud_shadows", def = "1" }),
+
+	line {},
+
+	-- Post-Processing & GPU Wind-Field
+	get_item_if_exists(list_bool { id = "r4_native_dof", def = "1" }),
+	get_item_if_exists(track {
+		id = "r4_native_dof_strength",
+		def = 1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(list_bool { id = "r4_native_mblur", def = "0" }),
+	get_item_if_exists(track {
+		id = "r4_native_mblur_strength",
+		def = 0.5,
+		step = 0.05,
+	}),
+	get_item_if_exists(list_bool { id = "r4_native_visor_rain", def = "1" }),
+	get_item_if_exists(track {
+		id = "r4_native_visor_rain_strength",
+		def = 1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(list_bool { id = "r4_native_wind", def = "1" }),
+	get_item_if_exists(track {
+		id = "r4_native_wind_strength",
+		def = 1.0,
+		step = 0.05,
+	}),
 })
 
 PAGE = native_gfx_present() and _full or page { { id = "native_graphics" }, line {} }

@@ -1253,6 +1253,12 @@ void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 widt
 	PIX_EVENT(NATIVE_HIZ_PYRAMID);
 
 	const auto& RV = Device.m_rt_view;
+	m_viewCtx = SRenderViewContext::CaptureCurrent(
+		width, height,
+		RImplementation.Target ? RImplementation.Target->get_width() : width,
+		RImplementation.Target ? RImplementation.Target->get_height() : height,
+		isSVP, msaa, m_prevViewProj, m_frameCounter);
+	m_renderGraph.BeginFrame(m_viewCtx);
 	if (m_historyValid && m_prevCamPos.distance_to_sqr(RV.vCameraPosition) > 625.0f)
 	{
 		m_historyValid = false;

@@ -280,10 +280,18 @@ void _initialize_cpu(void)
 	if (CPU::ID.feature & _CPU_FEATURE_SSSE3) xr_strcat(features, ", SSSE3");
 	if (CPU::ID.feature & _CPU_FEATURE_SSE4_1)xr_strcat(features, ", SSE4.1");
 	if (CPU::ID.feature & _CPU_FEATURE_SSE4_2)xr_strcat(features, ", SSE4.2");
+	if (CPU::ID.feature & _CPU_FEATURE_AVX) xr_strcat(features, ", AVX");
+	if (CPU::ID.feature & _CPU_FEATURE_FMA) xr_strcat(features, ", FMA");
+	if (CPU::ID.feature & _CPU_FEATURE_AVX2) xr_strcat(features, ", AVX2");
+	if (CPU::ID.feature & _CPU_FEATURE_F16C) xr_strcat(features, ", F16C");
+	if (CPU::ID.feature & _CPU_FEATURE_AVX512F) xr_strcat(features, ", AVX-512F");
 	if (CPU::ID.feature & _CPU_FEATURE_HTT) xr_strcat(features, ", HTT");
 
 	Msg("* CPU features: %s", features);
 	Msg("* CPU cores/threads: %d/%d\n", CPU::ID.n_cores, CPU::ID.n_threads);
+
+	extern void InitializeXRSIMD();
+	InitializeXRSIMD();
 
 	Fidentity.identity(); // Identity matrix
 	Didentity.identity(); // Identity matrix

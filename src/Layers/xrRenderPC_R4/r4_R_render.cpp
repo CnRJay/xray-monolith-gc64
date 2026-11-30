@@ -15,6 +15,8 @@
 #include "svp_stats.h"                          // pip per-viewport render-stats overlay
 #include "r4_volumetric_froxels.h"
 #include "r4_native_graphics.h"
+#include "r4_native_lighting.h"
+#include "r4_native_wind.h"
 #include "r4_upscaler.h"
 #include "r4_streamline.h"
 #include "r4_fsr3.h"
@@ -1163,6 +1165,9 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 			Target->m_native_gfx->BuildHiZPyramid(posSrv, Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
 				RImplementation.o.dx10_msaa != 0, svp_pass);
 
+			if (!svp_pass && Target->m_native_wind && Target->m_native_gfx->HasHiZThisFrame())
+				Target->m_native_wind->Update(Target->m_native_gfx->GetRenderGraph());
+
 			// Update G-Buffer normals (.xy) and albedo/gloss for wet porosity, dynamic puddles & procedural ripples
 			// before lighting, SSGI, and GGX SSR so every downstream pass reflects puddles and wet sheen natively.
 			if (use_native_wet && Target->m_native_gfx->HasHiZThisFrame())
@@ -1257,6 +1262,10 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted)
 {
 	if (TargetMain && TargetMain->m_froxels)
 		TargetMain->m_froxels->BeginFrame(bSUN != 0);
+	if (TargetMain && TargetMain->m_native_lighting)
+		TargetMain->m_native_lighting->BeginFrame();
+	if (TargetSVP && TargetSVP->m_native_lighting)
+		TargetSVP->m_native_lighting->BeginFrame();
 
 	// Directional light - fucking sun, cascades build their shadow map once on the main atlas and the
 	// accumulate is replayed into the SVP by the dual_accum hook (inside render_sun_cascade + below)
@@ -1274,6 +1283,24 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted)
 		sun_blend();
 		if (Device.m_SecondViewport.dual_accum)
 			Device.m_SecondViewport.dual_accum(sun_blend);
+
+		// Native Compute PCSS Variable-Penumbra Soft Shadows (3-cascade STBN bilateral denoise + penumbra apply)
+		if (ps_r4_native_graphics && ps_r4_native_pcss && TargetMain && TargetMain->m_native_gfx &&
+			TargetMain->m_native_lighting && TargetMain->rt_Position && TargetMain->rt_Accumulator)
+		{
+			TargetMain->m_native_lighting->FinalizePCSS(
+				TargetMain->m_native_gfx->GetRenderGraph(),
+				TargetMain->rt_Position->pTexture->get_SRView(),
+				TargetMain->m_native_gfx->GetWidth(), TargetMain->m_native_gfx->GetHeight(),
+				RImplementation.o.dx10_msaa != 0);
+			if (TargetMain->m_native_lighting->HasPCSSThisFrame())
+			{
+				TargetMain->m_native_lighting->ApplyPCSSToAccumulator(
+					TargetMain->m_native_gfx->GetRenderGraph(),
+					TargetMain->rt_Accumulator->pRT,
+					TargetMain->m_native_gfx->GetWidth(), TargetMain->m_native_gfx->GetHeight());
+			}
+		}
 
 		// Standalone Hi-Z Contact Shadow apply onto direct sun accumulator when no shader pass reads rt_ssfx_sss
 		if (ps_r4_native_graphics && ps_r4_native_contact_shadows && !RImplementation.o.ssfx_sss)

@@ -172,9 +172,15 @@ void main(uint3 id : SV_DispatchThreadID)
     float wetSurf = saturate(wetness * 1.55f) * cover * upExposure;
     float porosity = saturate(1.0f - gloss * 1.45f);
 
-    // Porous stone/asphalt/dirt/brick darkens richly via internal scattering when saturated
-    float3 darkAlbedo = pow(max(albedo, 0.0005f), 1.48f) * 0.84f;
-    albedo = lerp(albedo, darkAlbedo, porosity * wetSurf * 0.72f);
+    // gcol.rgb is sRGB-encoded: avoid pow() in sRGB space which crushes dark shaded dirt toward black
+    // after combine_1 converts sRGB->linear. Darken midtone stone/brick/concrete ~20-24% in sRGB
+    // (~40% linear) while keeping dark soil/mud readable in overcast shade.
+    float baseLuma = dot(albedo, float3(0.299f, 0.587f, 0.114f));
+    float darkScale = lerp(0.90f, 0.78f, smoothstep(0.06f, 0.35f, baseLuma));
+    float3 darkAlbedo = albedo * darkScale;
+    float3 chromaDeep = lerp(float3(baseLuma, baseLuma, baseLuma) * darkScale, darkAlbedo, 1.08f);
+    darkAlbedo = lerp(darkAlbedo, max(chromaDeep, 0.0f), smoothstep(0.08f, 0.25f, baseLuma));
+    albedo = lerp(albedo, darkAlbedo, porosity * wetSurf * 0.85f);
 
     // Wet surface gloss ramps up smoothly with wetness
     float wetGlossTarget = lerp(0.36f, 0.58f, saturate(wetness * 0.85f + rainDens * 0.35f));
@@ -207,13 +213,13 @@ void main(uint3 id : SV_DispatchThreadID)
         puddleDepth = saturate(rawDepth * 4.2f);
         dampRing = saturate(dampBand - puddleMask);
 
-        // Damp ring darkens porous ground further around puddle shoreline
-        albedo *= lerp(1.0f, 0.78f, dampRing * porosity);
+        // Damp ring darkens porous ground gently around puddle shoreline (sRGB-calibrated)
+        albedo *= lerp(1.0f, 0.90f, dampRing * porosity);
         gloss = lerp(gloss, max(gloss, 0.56f), dampRing * 0.7f);
 
-        // Standing water absorbs light slightly and reads as dark glassy water rather than chrome
-        float3 puddleTint = lerp(float3(0.86f, 0.87f, 0.89f), float3(0.68f, 0.71f, 0.75f), puddleDepth);
-        albedo = lerp(albedo, albedo * puddleTint, puddleMask * 0.75f);
+        // Standing water absorbs light subtly without crushing shaded mud below readability
+        float3 puddleTint = lerp(float3(0.93f, 0.94f, 0.96f), float3(0.83f, 0.85f, 0.89f), puddleDepth);
+        albedo = lerp(albedo, albedo * puddleTint, puddleMask * 0.65f);
 
         // High puddle gloss feeds directly into Milestone 3 Stochastic Hi-Z GGX SSR + specular lights
         float puddleGloss = lerp(0.82f, 0.95f, puddleDepth);

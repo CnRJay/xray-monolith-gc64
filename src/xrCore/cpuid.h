@@ -13,6 +13,11 @@
 
 #define _CPU_FEATURE_MWAIT 0x0100
 #define _CPU_FEATURE_HTT 0x0200
+#define _CPU_FEATURE_AVX 0x0400
+#define _CPU_FEATURE_FMA 0x0800
+#define _CPU_FEATURE_AVX2 0x1000
+#define _CPU_FEATURE_F16C 0x2000
+#define _CPU_FEATURE_AVX512F 0x4000
 
 struct _processor_info
 {

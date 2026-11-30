@@ -1,5 +1,7 @@
 #pragma once
 
+#include "r4_render_graph.h"
+
 struct SDeclaration;
 
 class CNativeGraphics
@@ -44,6 +46,8 @@ public:
 	u32 GetWidth() const { return m_width; }
 	u32 GetHeight() const { return m_height; }
 	u32 GetHiZMipCount() const { return m_hizMipCount; }
+	CRenderGraph& GetRenderGraph() { return m_renderGraph; }
+	const SRenderViewContext& GetViewContext() const { return m_viewCtx; }
 
 	// Tier 0: Build full min/max linear view-Z Hi-Z depth pyramid immediately after G-buffer fill
 	void BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 width, u32 height, bool msaa, bool isSVP);
@@ -479,4 +483,8 @@ private:
 	ID3D11ShaderResourceView* m_waterSceneSrv = nullptr;
 
 	xr_vector<std::pair<ref_declaration, SWaterLayoutEntry>> m_waterLayouts;
+
+	// DX12-ready per-viewport view snapshot & declarative render graph
+	SRenderViewContext m_viewCtx;
+	CRenderGraph m_renderGraph;
 };

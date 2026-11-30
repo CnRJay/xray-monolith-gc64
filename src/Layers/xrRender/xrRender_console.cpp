@@ -3,6 +3,7 @@
 
 #include	"xrRender_console.h"
 #include	"dxRenderDeviceRender.h"
+#include	"../../xrCore/xrSIMD.h"
 
 #include "../../build_config_defines.h"
 #include "Debug/renderdoc_app.h" // r__rdc_capture
@@ -373,6 +374,25 @@ int ps_r4_native_cloud_shadows = 1;
 int ps_r4_native_exposure = 1;
 int ps_r4_native_tonemap = 1;
 int ps_r4_native_shadow_stab = 1;
+int ps_r4_native_pcss = 1;
+float ps_r4_native_pcss_softness = 1.0f;
+int ps_r4_native_pbr_lighting = 1;
+float ps_r4_native_foliage_sss = 1.0f;
+float ps_r4_volumetric_multiscatter = 1.0f;
+float ps_r4_volumetric_height_fog = 0.75f;
+int ps_r4_native_dof = 1;
+float ps_r4_native_dof_strength = 1.0f;
+int ps_r4_native_mblur = 0;
+float ps_r4_native_mblur_strength = 0.5f;
+int ps_r4_native_visor_rain = 1;
+float ps_r4_native_visor_rain_strength = 1.0f;
+int ps_r4_clustered_lights = 1;
+int ps_r4_static_shadow_cache = 1;
+int ps_r4_native_pom = 1;
+float ps_r4_native_pom_strength = 0.85f;
+int ps_r4_native_wind = 1;
+float ps_r4_native_wind_strength = 1.0f;
+int ps_r__simd_avx2 = 1;
 int ps_r4_upscaler = 1;
 int ps_r4_upscaler_quality = 0;
 int ps_r4_dlss_preset = 0;
@@ -1795,6 +1815,39 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_native_exposure", &ps_r4_native_exposure, 0, 1);
 	CMD4(CCC_Integer, "r4_native_tonemap", &ps_r4_native_tonemap, 0, 2);
 	CMD4(CCC_Integer, "r4_native_shadow_stab", &ps_r4_native_shadow_stab, 0, 1);
+	CMD4(CCC_Integer, "r4_native_pcss", &ps_r4_native_pcss, 0, 1);
+	CMD4(CCC_Float, "r4_native_pcss_softness", &ps_r4_native_pcss_softness, 0.1f, 2.0f);
+	CMD4(CCC_Integer, "r4_native_pbr_lighting", &ps_r4_native_pbr_lighting, 0, 1);
+	CMD4(CCC_Float, "r4_native_foliage_sss", &ps_r4_native_foliage_sss, 0.0f, 2.0f);
+	CMD4(CCC_Float, "r4_volumetric_multiscatter", &ps_r4_volumetric_multiscatter, 0.0f, 2.0f);
+	CMD4(CCC_Float, "r4_volumetric_height_fog", &ps_r4_volumetric_height_fog, 0.0f, 2.0f);
+	CMD4(CCC_Integer, "r4_native_dof", &ps_r4_native_dof, 0, 1);
+	CMD4(CCC_Float, "r4_native_dof_strength", &ps_r4_native_dof_strength, 0.0f, 2.0f);
+	CMD4(CCC_Integer, "r4_native_mblur", &ps_r4_native_mblur, 0, 1);
+	CMD4(CCC_Float, "r4_native_mblur_strength", &ps_r4_native_mblur_strength, 0.0f, 2.0f);
+	CMD4(CCC_Integer, "r4_native_visor_rain", &ps_r4_native_visor_rain, 0, 1);
+	CMD4(CCC_Float, "r4_native_visor_rain_strength", &ps_r4_native_visor_rain_strength, 0.0f, 2.0f);
+	CMD4(CCC_Integer, "r4_clustered_lights", &ps_r4_clustered_lights, 0, 1);
+	CMD4(CCC_Integer, "r4_static_shadow_cache", &ps_r4_static_shadow_cache, 0, 1);
+	CMD4(CCC_Integer, "r4_native_pom", &ps_r4_native_pom, 0, 1);
+	CMD4(CCC_Float, "r4_native_pom_strength", &ps_r4_native_pom_strength, 0.0f, 2.0f);
+	CMD4(CCC_Integer, "r4_native_wind", &ps_r4_native_wind, 0, 1);
+	CMD4(CCC_Float, "r4_native_wind_strength", &ps_r4_native_wind_strength, 0.0f, 2.0f);
+	{
+		class CCC_SimdAVX2 : public CCC_Integer
+		{
+		public:
+			CCC_SimdAVX2(LPCSTR N, int* V) : CCC_Integer(N, V, 0, 1) {}
+			virtual void Execute(LPCSTR args) override
+			{
+				CCC_Integer::Execute(args);
+				xrSIMD::SetAVX2Enabled(*value != 0);
+				Msg("* [xrSIMD] AVX2+FMA3 dispatch: %s (hardware available=%d)",
+					xrSIMD::IsAVX2Active() ? "ON" : "OFF", xrSIMD::IsAVX2Available() ? 1 : 0);
+			}
+		};
+		CMD2(CCC_SimdAVX2, "r__simd_avx2", &ps_r__simd_avx2);
+	}
 	CMD4(CCC_Integer, "r4_upscaler", &ps_r4_upscaler, 0, 3);
 	CMD4(CCC_Integer, "r4_upscaler_quality", &ps_r4_upscaler_quality, 0, 4);
 	CMD4(CCC_Integer, "r4_dlss_preset", &ps_r4_dlss_preset, 0, 13);
@@ -2049,6 +2102,13 @@ void xrRender_initconsole()
 					ps_r4_volumetric_quality = 0;
 					ps_r4_native_clouds = 0;
 					ps_r4_native_cloud_shadows = 0;
+					ps_r4_native_pcss = 0;
+					ps_r4_native_pbr_lighting = 1;
+					ps_r4_native_pom = 0;
+					ps_r4_clustered_lights = 1;
+					ps_r4_native_dof = 0;
+					ps_r4_native_visor_rain = 1;
+					ps_r4_native_wind = 1;
 					Msg("* [NATIVE_GFX] Applied preset: Performance");
 				}
 				else if (p == 2) // Balanced (Recommended)
@@ -2062,6 +2122,13 @@ void xrRender_initconsole()
 					ps_r4_volumetric_quality = 1;
 					ps_r4_native_clouds = 1;
 					ps_r4_native_cloud_shadows = 1;
+					ps_r4_native_pcss = 1;
+					ps_r4_native_pbr_lighting = 1;
+					ps_r4_native_pom = 1;
+					ps_r4_clustered_lights = 1;
+					ps_r4_native_dof = 1;
+					ps_r4_native_visor_rain = 1;
+					ps_r4_native_wind = 1;
 					Msg("* [NATIVE_GFX] Applied preset: Balanced (Recommended)");
 				}
 				else if (p == 3) // Ultra
@@ -2075,6 +2142,13 @@ void xrRender_initconsole()
 					ps_r4_volumetric_quality = 2;
 					ps_r4_native_clouds = 1;
 					ps_r4_native_cloud_shadows = 1;
+					ps_r4_native_pcss = 1;
+					ps_r4_native_pbr_lighting = 1;
+					ps_r4_native_pom = 1;
+					ps_r4_clustered_lights = 1;
+					ps_r4_native_dof = 1;
+					ps_r4_native_visor_rain = 1;
+					ps_r4_native_wind = 1;
 					Msg("* [NATIVE_GFX] Applied preset: Ultra");
 				}
 				// Reset to Custom after applying one-shot preset so individual tweaks persist across restarts.

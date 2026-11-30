@@ -59,6 +59,7 @@ private:
 		Fvector4 vCascadeAndLights;
 		Fvector4 vScreenParams;
 		Fvector4 vSunCascadeUVClip;
+		Fvector4 vFroxelV2; // x = multiScatter, y = heightFog, z = ssfxVolMult, w = ssfxFogMult
 	};
 
 	struct SFroxelLightGPU

@@ -5,6 +5,8 @@
 #include "../xrRender/dxEnvironmentRender.h"
 #include "r4_volumetric_froxels.h"
 #include "r4_native_graphics.h"
+#include "r4_native_lighting.h"
+#include "r4_native_post.h"
 #include "r4_upscaler.h"
 #include "svp_stats.h" // pip combine sub timers for the breakdown panel
 
@@ -537,6 +539,56 @@ void CRenderTarget::phase_combine()
 		gen0_dirty = true; // the ssr combine pass composites straight into rt_Generic_0
 	}
 
+	// Native Deferred GGX Specular Refinement + Foliage Subsurface Backlight Translucency
+	if (ps_r4_native_graphics && (ps_r4_native_pbr_lighting || ps_r4_native_foliage_sss > 0.001f)
+		&& m_native_gfx && m_native_gfx->HasHiZThisFrame() && m_native_lighting && rt_Position && rt_Color)
+	{
+		ID3D11RenderTargetView* targetRtv = RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT;
+		ID3D11ShaderResourceView* contactSrv = m_native_gfx->HasContactShadowsThisFrame()
+			? m_native_gfx->GetContactShadowSrv() : nullptr;
+		m_native_lighting->ApplyPBRLightingToScene(
+			m_native_gfx->GetRenderGraph(),
+			targetRtv,
+			rt_Position->pTexture->get_SRView(),
+			rt_Color->pTexture->get_SRView(),
+			contactSrv,
+			Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
+			RImplementation.o.dx10_msaa != 0);
+		gen0_dirty = true;
+	}
+
+	// Native Clustered Deferred + Forward+ Dynamic Point/Spot GGX Specular Lighting
+	if (ps_r4_native_graphics && ps_r4_clustered_lights && !svp_pass
+		&& m_native_gfx && m_native_gfx->HasHiZThisFrame() && m_native_lighting
+		&& m_native_lighting->HasClustersThisFrame() && rt_Position && rt_Color)
+	{
+		ID3D11RenderTargetView* targetRtv = RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT;
+		m_native_lighting->ApplyClusteredLightingToScene(
+			m_native_gfx->GetRenderGraph(),
+			targetRtv,
+			rt_Position->pTexture->get_SRView(),
+			rt_Color->pTexture->get_SRView(),
+			Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
+			RImplementation.o.dx10_msaa != 0);
+		gen0_dirty = true;
+	}
+
+	// Native Silhouette-Safe Micro-Relief POM + Directional Self-Shadowing
+	if (ps_r4_native_graphics && ps_r4_native_pom && ps_r4_native_pom_strength > 0.001f && !svp_pass
+		&& m_native_gfx && m_native_gfx->HasHiZThisFrame() && m_native_lighting && rt_Position && rt_Color)
+	{
+		ID3D11RenderTargetView* targetRtv = RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT;
+		m_native_lighting->ApplyPOMReliefToScene(
+			m_native_gfx->GetRenderGraph(),
+			targetRtv,
+			rt_Position->pTexture->get_SRView(),
+			rt_Color->pTexture->get_SRView(),
+			m_native_gfx->GetHiZSrv(),
+			Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
+			RImplementation.o.dx10_msaa != 0);
+		gen0_dirty = true;
+	}
+
 	const bool use_native_water = (ps_r4_native_graphics && ps_r4_native_water
 		&& m_native_gfx && m_native_gfx->HasHiZThisFrame());
 
@@ -1041,10 +1093,12 @@ void CRenderTarget::phase_combine()
 	}
 
 	// Native AgX Filmic Tonemapping (SDR only; automatically defers to HDR10, NVG, and HeatVision)
-	const bool use_native_agx = (ps_r4_native_graphics && ps_r4_native_tonemap > 0 &&
+	// Skip on SVP pass so True PIP scope pixels are tonemapped exactly once on the main pass after lens composite.
+	const bool native_agx_enabled = (ps_r4_native_graphics && ps_r4_native_tonemap > 0 &&
 		!RImplementation.o.dx11_hdr10 && !_menu_pp &&
 		ps_r2_nightvision == 0 && ps_r2_heatvision == 0 &&
 		m_native_gfx && m_native_gfx->HasHiZThisFrame() && rt_Generic_0 && rt_Generic);
+	const bool use_native_agx = native_agx_enabled && !svp_pass_now;
 	if (use_native_agx)
 	{
 		if (isScaledMain)
@@ -1066,6 +1120,34 @@ void CRenderTarget::phase_combine()
 				Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
 				ps_r4_native_tonemap, ps_r2_tnmp_exposure);
 		}
+	}
+
+	// Native Compute Post-Processing: Separable Bokeh ADS DoF, McGuire Tile-Max Motion Blur & Visor Raindrops
+	if (ps_r4_native_graphics && !_menu_pp && !svp_pass && m_native_gfx && m_native_gfx->HasHiZThisFrame() && m_native_post)
+	{
+		ID3D11Texture2D* postSceneTex = static_cast<ID3D11Texture2D*>(isScaledMain
+			? rt_scene_aa->pTexture->surface_get()
+			: rt_Generic_0->pTexture->surface_get());
+		ID3D11ShaderResourceView* postSceneSrv = isScaledMain
+			? rt_scene_aa->pTexture->get_SRView()
+			: rt_Generic_0->pTexture->get_SRView();
+		ID3D11ShaderResourceView* postPosSrv = (isScaledMain && rt_upscaled_pos)
+			? rt_upscaled_pos->pTexture->get_SRView()
+			: (rt_Position ? rt_Position->pTexture->get_SRView() : nullptr);
+		ID3D11ShaderResourceView* postMvSrv = rt_ssfx_motion_vectors
+			? rt_ssfx_motion_vectors->pTexture->get_SRView() : nullptr;
+		const u32 postW = isScaledMain ? DisplayWidth : Device.m_rt_view.dwWidth;
+		const u32 postH = isScaledMain ? DisplayHeight : Device.m_rt_view.dwHeight;
+		const bool isPipOn = Device.true_pip_on && Device.IsRenderSVPActive();
+		const bool isIndoors = (Device.m_rt_env.hemi_color.magnitude() < 0.04f);
+
+		m_native_post->ExecutePostPasses(
+			m_native_gfx->GetRenderGraph(),
+			postSceneTex, postSceneSrv, postPosSrv, postMvSrv,
+			m_native_gfx->GetSTBNBlueNoiseSrv(),
+			postW, postH,
+			isScaledMain ? false : (RImplementation.o.dx10_msaa != 0),
+			svp_pass, isPipOn, isIndoors);
 	}
 
 	// PP enabled ?
@@ -1196,7 +1278,7 @@ void CRenderTarget::phase_combine()
 
 		RCache.set_c("tnmp_exposure", ps_r2_tnmp_exposure);
 		RCache.set_c("tnmp_gamma", ps_r2_tnmp_gamma);
-		RCache.set_c("tnmp_onoff", use_native_agx ? 0.0f : ps_r2_tnmp_onoff);
+		RCache.set_c("tnmp_onoff", native_agx_enabled ? 0.0f : ps_r2_tnmp_onoff);
 
 		//////////
 
