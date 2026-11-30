@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+---
+
+## [1.0.0-beta.4] - 2026-11-30
+
+> **Beta Pre-Release (WIP)**: Major feature update for the `1.0.0` public beta adding the built-in Next-Gen Graphics overhaul, NVIDIA DLSS 4.5 / AMD FSR 3.1.2 / NVIDIA Reflex, 1M+ object ID limit, Freecam overhaul, runtime AVX2 acceleration, and Beta 3 grass/PIP scope fixes. This build is still a work in progress and some features may have rough edges -- please report bugs with screenshots, videos, and your `appdata/logs/xray_*.log`. Use `STALKER-Anomaly-DX11_v1.0.0-beta.4.zip` for normal play (profiling disabled), or `STALKER-Anomaly-ProfiledDX11_v1.0.0-beta.4.zip` if you want to capture Optick profiles (`prof_capture`) for bug reports. Always delete `appdata/shaders_cache` after extracting.
+
 ### Added
 - **Built-In Next-Gen Visual Overhaul (`r4_native_graphics`, on by default)**:
   - **Realistic Water (`r4_native_water`)**: Animated rolling waves, crystal-clear shoreline depth, sunlight caustics shimmering on riverbeds, reflections of the live sky and clouds, shoreline foam, and raindrop ripples that stay dry under bridges and roofs.
