@@ -792,7 +792,7 @@ local function try_push(expected_key, expected_token, expected_route)
         return true
     end
 
-    local optics = pip_optic_profile.resolve(scope_sec, weap_sec, scope_hint)
+    local optics = pip_optic_profile.resolve(scope_sec, weap_sec, scope_hint, item)
     if expected_route == "typed" and optics.field_error then
         printf("![SVP-CONFIG] profile rejected context=%s error=%s",
             key, tostring(optics.field_error))

@@ -582,10 +582,41 @@ local function magnification_sections(scope_section, weapon_section, scope_hint)
     return sections
 end
 
-local function magnification_info(scope_section, weapon_section, scope_hint)
+local function dynamic_zoom_info(sections, item)
+    if item then
+        local upgraded = false
+        pcall(function()
+            item:iterate_installed_upgrades(function(upgr_sec)
+                if ini_sys:r_bool_ex(upgr_sec, "scope_dynamic_zoom", false) then
+                    upgraded = true
+                end
+            end)
+        end)
+        if upgraded then
+            return true, "upgrade:scope_dynamic_zoom"
+        end
+    end
+    for _, sec in ipairs(sections) do
+        if ini_sys:r_bool_ex(sec, "scope_dynamic_zoom", false) then
+            return true, authored_line_source(sec, "scope_dynamic_zoom")
+        end
+    end
+    return false
+end
+
+local function min_magnification_info(sections)
+    for _, sec in ipairs(sections) do
+        local raw = ini_sys:r_string_ex(sec, "min_magnification")
+        if raw ~= nil then
+            return decimal_number(raw), authored_line_source(sec, "min_magnification")
+        end
+    end
+end
+
+local function magnification_info(scope_section, weapon_section, scope_hint, item, physical_min)
     local keys = { "svp_magnifications", "magnifications", "magnification" }
-    for _, section in ipairs(
-        magnification_sections(scope_section, weapon_section, scope_hint)) do
+    local sections = magnification_sections(scope_section, weapon_section, scope_hint)
+    for _, section in ipairs(sections) do
         for _, key in ipairs(keys) do
             local raw = ini_sys:r_string_ex(section, key)
             if raw ~= nil then
@@ -594,18 +625,27 @@ local function magnification_info(scope_section, weapon_section, scope_hint)
                     return nil, nil, nil, key .. ":" .. values_or_error
                 end
                 local source = authored_line_source(section, key)
-                if key == "magnification" and mode == "fixed"
-                    and ini_sys:r_bool_ex(section, "scope_dynamic_zoom", false) then
-                    local minimum_raw = ini_sys:r_string_ex(section, "min_magnification")
-                    local minimum = decimal_number(minimum_raw)
-                    if not finite_positive(minimum) or minimum >= values_or_error[1] then
-                        return nil, nil, nil, "min_magnification:continuous_order"
+                if key == "magnification" and mode == "fixed" then
+                    local is_dynamic, dyn_source = dynamic_zoom_info(sections, item)
+                    if is_dynamic then
+                        local max_mag = values_or_error[1]
+                        local minimum, min_source = min_magnification_info(sections)
+                        if not (finite_positive(minimum) and minimum < max_mag) then
+                            if finite_positive(physical_min) and physical_min < max_mag then
+                                minimum = physical_min
+                                min_source = "physical_spec:magnification_min"
+                            elseif max_mag > 1.0 then
+                                minimum = 1.0
+                                min_source = "fallback:1x"
+                            end
+                        end
+                        if finite_positive(minimum) and minimum < max_mag then
+                            mode = "continuous"
+                            values_or_error = { minimum, max_mag }
+                            source = source .. "+" .. (dyn_source or "scope_dynamic_zoom")
+                                .. "+" .. (min_source or "min_magnification")
+                        end
                     end
-                    mode = "continuous"
-                    values_or_error = { minimum, values_or_error[1] }
-                    source = source .. "+"
-                        .. authored_line_source(section, "scope_dynamic_zoom") .. "+"
-                        .. authored_line_source(section, "min_magnification")
                 end
                 return mode, values_or_error, source
             end
@@ -648,7 +688,7 @@ local function eye_coupling_info(scope_section, weapon_section, scope_hint)
     return true, "lua_default"
 end
 
-function resolve(scope_section, weapon_section, scope_hint)
+function resolve(scope_section, weapon_section, scope_hint, item)
     local profile_section = find_profile(scope_section, weapon_section, scope_hint) or "default"
     local spec, model, binding, binding_section =
         physical_spec(scope_section, weapon_section, scope_hint)
@@ -680,7 +720,7 @@ function resolve(scope_section, weapon_section, scope_hint)
     local reticle_illum, reticle_illum_source =
         profile_value_info(scope_section, weapon_section, scope_hint, "reticle_illum")
     local magnification_mode, magnifications, magnification_source, magnification_error =
-        magnification_info(scope_section, weapon_section, scope_hint)
+        magnification_info(scope_section, weapon_section, scope_hint, item, physical_min)
     local field_error = eye_coupling_error or magnification_error
     if reticle_illum == nil or reticle_illum ~= reticle_illum
         or reticle_illum < 0 or reticle_illum > 1 then

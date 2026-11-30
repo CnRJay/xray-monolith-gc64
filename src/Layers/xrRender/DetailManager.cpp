@@ -122,6 +122,7 @@ CDetailManager::CDetailManager()
     m_frame_calc = 0;
     m_frame_rendered.store(0, std::memory_order_relaxed);
     m_mt_calc_registration_tid = 0;
+    m_mt_calc_registered = false;
 
 #ifdef DETAIL_RADIUS
 	// KD: variable detail radius
@@ -291,6 +292,11 @@ void CDetailManager::Load()
 		// MT-details (@front)
 		Device.seqParallelRender.push_back(xr_make_delegate(this, &CDetailManager::MT_CALC));
 		m_mt_calc_registration_tid = GetCurrentThreadId(); // the thread that queues the worker call
+		m_mt_calc_registered = true;
+	}
+	else
+	{
+		m_mt_calc_registered = false;
 	}
 }
 #endif
@@ -300,6 +306,7 @@ void CDetailManager::Unload()
 
 	if (I != Device.seqParallelRender.end())
 		Device.seqParallelRender.erase(I);
+	m_mt_calc_registered = false;
 
 	if (UseVS()) hw_Unload();
 	else soft_Unload();
@@ -546,6 +553,13 @@ void CDetailManager::UpdateVisibleM()
 			process_row(_mz);
 	}
 
+	for (u32 vid = 0; vid < 3; ++vid)
+	{
+		vis_list& list = m_visibles[vid];
+		for (u32 O = 0; O < list.size(); O++)
+			list[O].clear_not_free();
+	}
+
 	for (u32 _mz = 0; _mz < dm_cache1_line; ++_mz)
 	{
 		for (const DetailVisEntry& e : m_row_visibles[_mz])
@@ -625,10 +639,9 @@ void __stdcall CDetailManager::MT_CALC()
 
 	xrCriticalSectionGuard guard(m_mt_calc_guard);
 	const u32 current_frame = RDEVICE.dwFrame;
-    const u32 frame_calc = m_frame_calc;
-	const u32 frame_rendered = m_frame_rendered.load(std::memory_order_acquire);
+	const u32 frame_calc = m_frame_calc;
 
-	if (frame_calc != current_frame && (frame_rendered + 1) == current_frame)
+	if (frame_calc != current_frame)
 	{
 		PROF_EVENT("details_cache_update", PROF_CAT(Visibility));
 		extern int ps_r__svp_stats;

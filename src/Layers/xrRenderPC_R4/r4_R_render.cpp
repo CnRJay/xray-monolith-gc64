@@ -346,6 +346,12 @@ void CRender::ExtractFrame()
 
 	HOM.MT_RENDER();
 
+	// Under decoupled rendering (r__mt_decouple 1), CDetailManager::Render() runs on the Render Thread
+	// and skips MT_CALC(). Ensure detail grass visibility always updates during this safe sync window
+	// even when r2_mt (R2FLAG_EXP_MT_CALC) was disabled at level load.
+	if (Details && psDeviceFlags.is(rsDetails) && !Details->IsMTCalcRegistered())
+		Details->MT_CALC();
+
 	phase = PHASE_NORMAL;
 
 	{
