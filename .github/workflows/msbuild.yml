@@ -202,6 +202,30 @@ jobs:
       - name: Download artifacts
         uses: actions/download-artifact@v4.1.8
 
+      - name: Fetch NVIDIA Streamline 2.14.16 & DLSS 310.9.16 Runtime DLLs
+        run: |
+          set -euo pipefail
+          mkdir -p dlss_runtime
+          curl -fsSL -o streamline.zip "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip"
+          unzip -j -o streamline.zip \
+            "bin/x64/sl.interposer.dll" \
+            "bin/x64/sl.common.dll" \
+            "bin/x64/sl.dlss.dll" \
+            "bin/x64/sl.reflex.dll" \
+            "bin/x64/sl.pcl.dll" \
+            "bin/x64/nvngx_dlss.license.txt" \
+            "bin/x64/reflex.license.txt" \
+            -d dlss_runtime
+          unzip -p streamline.zip "license.txt" > dlss_runtime/streamline.license.txt
+          rm -f streamline.zip
+
+          curl -fsSL -o dlss_runtime/nvngx_dlss.dll "https://raw.githubusercontent.com/NVIDIA/DLSS/v310.9.16/lib/Windows_x86_64/rel/nvngx_dlss.dll"
+
+          for f in sl.interposer.dll sl.common.dll sl.dlss.dll sl.reflex.dll sl.pcl.dll nvngx_dlss.dll; do
+            test -s "dlss_runtime/${f}" || { echo "Missing or empty DLL: ${f}"; exit 1; }
+          done
+          ls -lh dlss_runtime/
+
       - name: Package Drag-and-Drop Anomaly Release
         run: |
           TAG="${{ steps.ver.outputs.tag }}"
@@ -210,6 +234,8 @@ jobs:
           cp -r gamedata/. release_profiled/gamedata/
           mv DX11_exe/*.exe release/bin/
           mv ProfiledDX11_exe/*.exe release_profiled/bin/
+          cp dlss_runtime/* release/bin/
+          cp dlss_runtime/* release_profiled/bin/
           mv DX11_pdb/*.zip "pdb/STALKER-Anomaly-DX11_${TAG}_pdb.zip"
           mv ProfiledDX11_pdb/*.zip "pdb/STALKER-Anomaly-ProfiledDX11_${TAG}_pdb.zip"
 
