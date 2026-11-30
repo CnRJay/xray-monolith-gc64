@@ -659,6 +659,7 @@ public:
 		float svp_opt_obj_mm = 0.f;
 		float svp_panel_aspect = 0.f;
 		float svp_mag = 0.f;
+		bool pda_3d_active = false;
 	};
 	SRenderViewSnapshot m_rt_view;
 
@@ -671,6 +672,7 @@ public:
 	IC u32 GetRenderFrame() const noexcept { return CRenderThread::IsOnRenderThread() ? m_rt_view.dwFrame : dwFrame; }
 	bool m_decoupled_ui_recording = false;
 	bool m_decoupled_pda_pending = false;
+	bool m_pda_3d_active = false;
 	std::atomic<bool> m_rt_needs_reset{ false };
 
 	ICF void remove_from_seq_parallel(const xr_delegate<void()>& delegate)

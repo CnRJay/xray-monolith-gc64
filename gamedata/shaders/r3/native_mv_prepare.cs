@@ -53,6 +53,12 @@ void main(uint3 tid : SV_DispatchThreadID)
     bool hasObjMv = ((abs(rawMv.x) + abs(rawMv.y)) > 1e-6f) || isHud;
     float2 mv = rawMv.xy;
 
+    // When the 3D PDA is held up (vMisc.w > 0.5), its screen displays dynamic crisp UI text,
+    // map scrolling, and cursor on a swaying HUD plane; mark HUD pixels reactive so DLSS / FSR
+    // bias toward crisp current-frame pixels without temporal smearing.
+    if (isHud && vMisc.w > 0.5f)
+        reactive = 1.0f;
+
     if (!hasObjMv)
     {
         float4 prevClip;

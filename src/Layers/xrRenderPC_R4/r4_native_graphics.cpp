@@ -2286,7 +2286,7 @@ void CNativeGraphics::DispatchAndApplyTAA(ID3D11ShaderResourceView* sceneSrv, ID
 	const float sharp = clampr(ps_r4_native_rcas_sharpness, 0.0f, 1.0f);
 
 	m_cbData.vScreenParams.set(float(width), float(height), 1.0f / float(width), 1.0f / float(height));
-	m_cbData.vTaaParams.set(m_taaHistoryValid ? 1.0f : 0.0f, sharp, 0.0f, 0.0f);
+	m_cbData.vTaaParams.set(m_taaHistoryValid ? 1.0f : 0.0f, sharp, (!isSVP && Device.m_rt_view.pda_3d_active) ? 1.0f : 0.0f, 0.0f);
 	UploadFrameCB();
 
 	// Unbind RTVs before reading rt_Generic_0 as SRV in compute
@@ -3351,6 +3351,7 @@ bool CNativeGraphics::PrepareUpscalerMotionVectors(ID3D11ShaderResourceView* pos
 	m_cbData.mPrevViewProj = prevVp;
 	m_cbData.vScreenParams.set(float(renderW), float(renderH), 1.0f / float(renderW), 1.0f / float(renderH));
 	m_cbData.vProjParams.set(RV.mProject._11, RV.mProject._22, RV.mProject._31, RV.mProject._32);
+	m_cbData.vMisc.w = RV.pda_3d_active ? 1.0f : 0.0f;
 	UploadFrameCB();
 
 	ID3D11RenderTargetView* oldRtvs[8]{};
@@ -3782,6 +3783,8 @@ bool CNativeGraphics::RenderWater(ID3D11Texture2D* sceneTex, ID3D11RenderTargetV
 	float windDir = 0.0f;
 	float windVel = 0.0f;
 	float envWeight = 0.0f;
+	float skyRot = 0.0f;
+	float cloudsAlpha = 0.0f;
 
 	if (RE.valid)
 	{
@@ -3798,6 +3801,8 @@ bool CNativeGraphics::RenderWater(ID3D11Texture2D* sceneTex, ID3D11RenderTargetV
 		windDir = RE.wind_direction;
 		windVel = RE.wind_velocity;
 		envWeight = RE.weight;
+		skyRot = RE.sky_rotation;
+		cloudsAlpha = RE.clouds_color.w;
 	}
 	else if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
 	{
@@ -3815,6 +3820,8 @@ bool CNativeGraphics::RenderWater(ID3D11Texture2D* sceneTex, ID3D11RenderTargetV
 		windDir = desc.wind_direction;
 		windVel = desc.wind_velocity;
 		envWeight = desc.weight;
+		skyRot = desc.sky_rotation;
+		cloudsAlpha = desc.clouds_color.w;
 	}
 
 	// Direction TOWARD sun in world space
@@ -3873,12 +3880,27 @@ bool CNativeGraphics::RenderWater(ID3D11Texture2D* sceneTex, ID3D11RenderTargetV
 	m_cbData.mRainOccViewProj = rainOccVp;
 	m_cbData.mWaterWorld = lastWorld;
 
+	const float skyBlend = (ps_r4_native_sky >= 2) ? clampr(ps_r4_native_sky_blend, 0.0f, 1.0f) : 0.0f;
+	const float weatherCov = RE.valid ? RE.weather_cloud_coverage : -1.0f;
+	float baseCov = 0.24f;
+	if (cloudsAlpha > 0.02f)
+	{
+		const float alphaCov = 0.20f + clampr(cloudsAlpha, 0.0f, 1.0f) * 0.62f;
+		baseCov = (weatherCov >= 0.0f) ? (alphaCov * 0.55f + weatherCov * 0.45f) : alphaCov;
+	}
+	else if (weatherCov >= 0.0f)
+	{
+		baseCov = weatherCov;
+	}
+	const float cloudCov = clampr(_max(baseCov, 0.20f + rainClamped * 0.72f) * clampr(ps_r4_native_clouds_coverage, 0.0f, 2.0f), 0.02f, 0.98f);
+
 	m_cbData.vScreenParams.set(float(width), float(height), 1.0f / float(width), 1.0f / float(height));
 	m_cbData.vProjParams.set(RV.mProject._11, RV.mProject._22, RV.mProject._31, RV.mProject._32);
 	m_cbData.vGtaoExtra.w = float(m_frameCounter & 63u);
 	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, 0.0f, 1.0f);
 	m_cbData.vWetParams.set(clampr(wetness, 0.0f, 1.0f), rainClamped, clampr(ps_r4_native_puddle_amount, 0.0f, 2.0f), RV.fTimeGlobal);
 	m_cbData.vRainWind.set(windX, windZ, windNorm, (rainOccValid && rainOccSrv) ? 1.0f : 0.0f);
+	m_cbData.vSkyParams.set(skyBlend, (ps_r4_native_clouds && m_cloudsBuiltThisFrame) ? 1.0f : 0.0f, cloudCov, skyRot);
 	m_cbData.vSkyColor.set(skyCol.x, skyCol.y, skyCol.z, 1.0f);
 	m_cbData.vCloudColor.set(sunCol.x, sunCol.y, sunCol.z, rainClamped);
 	m_cbData.vSunDirWorld.set(toSunW.x, toSunW.y, toSunW.z, sunActive);

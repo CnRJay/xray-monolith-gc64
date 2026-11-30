@@ -430,6 +430,7 @@ void CRenderDevice::SnapshotRenderFrame()
 	m_rt_view.svp_opt_obj_mm = m_SecondViewport.svp_opt_obj_mm;
 	m_rt_view.svp_panel_aspect = m_SecondViewport.svp_panel_aspect;
 	m_rt_view.svp_mag = m_SecondViewport.svp_mag;
+	m_rt_view.pda_3d_active = m_pda_3d_active;
 
 	if (g_pGamePersistent)
 	{
@@ -794,6 +795,7 @@ void CRenderDevice::on_idle()
 		m_decoupled_ui_recording = false;
 
 		const bool pda_pending = m_decoupled_pda_pending;
+		m_rt_view.pda_3d_active = m_pda_3d_active || pda_pending;
 		const bool reshade_active = use_reshade;
 		const bool legacy_svp_frame = m_rt_view.legacy_svp_frame;
 

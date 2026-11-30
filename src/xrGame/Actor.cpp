@@ -2336,15 +2336,17 @@ void CActor::renderable_Render(IDSGraphManager* DM)
 
                 if (canRenderLegs(this, m_holder))
                 {
+                    // Update shadow placement first so active weapon & attachment offsets match this frame's XFORMShadow
+                    if (needAdjust)
+                        m_legs_controller.update(this, true);
+
                     Fvector diff(XFORMShadow.c);
                     diff.sub(XFORM().c);
                     float m = diff.magnitude();
                     diff.normalize_safe();
 
-                    // Render full body from legs controller without hiding bones for shadow correctness
+                    // Render full body without hiding bones for shadow correctness
                     // Solves potential issues with manipulating actor's XFORM
-                    if (needAdjust)
-                        m_legs_controller.update(this, true);
                     m_legs_controller.render(DM, true);
 
                         // Ideally the active item also should be duplicated but leave this for now

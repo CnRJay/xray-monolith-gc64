@@ -447,6 +447,45 @@ BOOL lua_debug = FALSE;
 BOOL lua_use_functor_cache = FALSE;
 #endif
 
+static int lua_alife_empty_next(lua_State* L)
+{
+	lua_pushnil(L);
+	return 1;
+}
+
+static int lua_alife_next_skip0(lua_State* L)
+{
+	luaL_checktype(L, 1, LUA_TTABLE);
+	lua_settop(L, 2);
+	while (lua_next(L, 1))
+	{
+		// Skip ID 0 (the actor) when the original legacy loop started at 1
+		if (lua_type(L, -2) == LUA_TNUMBER && lua_tonumber(L, -2) == 0.0)
+		{
+			lua_pop(L, 1);
+			continue;
+		}
+		return 2;
+	}
+	lua_pushnil(L);
+	return 1;
+}
+
+static int lua_alife_pairs_skip0(lua_State* L)
+{
+	if (!lua_istable(L, 1))
+	{
+		lua_pushcfunction(L, lua_alife_empty_next);
+		lua_pushnil(L);
+		lua_pushnil(L);
+		return 3;
+	}
+	lua_pushcfunction(L, lua_alife_next_skip0);
+	lua_pushvalue(L, 1);
+	lua_pushnil(L);
+	return 3;
+}
+
 void CScriptStorage::reinit()
 {
 	if (m_virtual_machine)
@@ -507,6 +546,7 @@ void CScriptStorage::reinit()
 	bool isDebugEnabled = lua_debug;
 	luaopen_lua_extensions(lua(), isDebugEnabled);
 	disable_os_funcs(lua());
+	lua_register(lua(), "__alife_pairs_skip0", lua_alife_pairs_skip0);
 
 	if (isDebugEnabled)
 	{
@@ -878,38 +918,71 @@ static bool unlocalRegex(xr_set<xr_string>& unlocals, xr_string& s, const std::r
 	return false;
 };
 
-// Replaces legacy `for <var> = [0|1], 6553[4|5] do` scans with `for $1, ... in pairs(server_objects_registry or {}) do`
-// so Lua scripts automatically iterate expanded u32 object IDs (>= 65536) and skip empty slots in O(N_alive).
+// Replaces legacy `for <var> = [0|1], 6553[4|5] do` scans with server_objects_registry iteration
+// so Lua scripts automatically visit expanded u32 object IDs (>= 65536) in O(N_alive).
+// Loops starting at 1 use __alife_pairs_skip0 so Actor ID 0 is skipped just like the original loop,
+// and generic loops use __alife_se_obj to avoid shadowing outer `obj` variables.
 static bool LuaReplace65534Loop(xr_string& script)
 {
 	if (script.find("6553") == xr_string::npos)
 		return false;
 
-	static const std::regex loopWithObjectInitPattern(
-		R"((^|[\r\n])([ \t]*)for\s+([_a-zA-Z][_a-zA-Z0-9]*)\s*=\s*[01]\s*,\s*6553[45]\b\s*do\s*[\r\n]+[ \t]*local\s+([_a-zA-Z][_a-zA-Z0-9]*)\s*=\s*[^\r\n]*:object\s*\(\s*\3\s*\)\s*(--[^\r\n]*)?)"
+	static const std::regex loopWithObjectInit0(
+		R"((^|[\r\n])([ \t]*)for\s+([_a-zA-Z][_a-zA-Z0-9]*)\s*=\s*0\s*,\s*6553[45]\b\s*do\s*[\r\n]+[ \t]*local\s+([_a-zA-Z][_a-zA-Z0-9]*)\s*=\s*[^\r\n]*:object\s*\(\s*\3\s*\)\s*(--[^\r\n]*)?)"
+	);
+	static const std::regex loopWithObjectInit1(
+		R"((^|[\r\n])([ \t]*)for\s+([_a-zA-Z][_a-zA-Z0-9]*)\s*=\s*1\s*,\s*6553[45]\b\s*do\s*[\r\n]+[ \t]*local\s+([_a-zA-Z][_a-zA-Z0-9]*)\s*=\s*[^\r\n]*:object\s*\(\s*\3\s*\)\s*(--[^\r\n]*)?)"
 	);
 
-	static const std::regex legacyLoopPattern(
-		R"(\bfor\s+([_a-zA-Z][_a-zA-Z0-9]*)\s*=\s*[01]\s*,\s*6553[45]\b\s*do\b)"
+	static const std::regex legacyLoop0(
+		R"(\bfor\s+([_a-zA-Z][_a-zA-Z0-9]*)\s*=\s*0\s*,\s*6553[45]\b\s*do\b)"
+	);
+	static const std::regex legacyLoop1(
+		R"(\bfor\s+([_a-zA-Z][_a-zA-Z0-9]*)\s*=\s*1\s*,\s*6553[45]\b\s*do\b)"
 	);
 
 	bool replaced = false;
 
-	if (std::regex_search(script, loopWithObjectInitPattern))
+	if (std::regex_search(script, loopWithObjectInit0))
 	{
 		script = std::regex_replace(
 			script,
-			loopWithObjectInitPattern,
+			loopWithObjectInit0,
 			"$1$2for $3, $4 in pairs(server_objects_registry or {}) do$5\n"
 		);
 		replaced = true;
 	}
 
-	if (!std::regex_search(script, legacyLoopPattern))
-		return replaced;
+	if (std::regex_search(script, loopWithObjectInit1))
+	{
+		script = std::regex_replace(
+			script,
+			loopWithObjectInit1,
+			"$1$2for $3, $4 in __alife_pairs_skip0(server_objects_registry) do$5\n"
+		);
+		replaced = true;
+	}
 
-	script = std::regex_replace(script, legacyLoopPattern, "for $1, obj in pairs(server_objects_registry or {}) do");
-	replaced = true;
+	if (std::regex_search(script, legacyLoop0))
+	{
+		script = std::regex_replace(
+			script,
+			legacyLoop0,
+			"for $1, __alife_se_obj in pairs(server_objects_registry or {}) do"
+		);
+		replaced = true;
+	}
+
+	if (std::regex_search(script, legacyLoop1))
+	{
+		script = std::regex_replace(
+			script,
+			legacyLoop1,
+			"for $1, __alife_se_obj in __alife_pairs_skip0(server_objects_registry) do"
+		);
+		replaced = true;
+	}
+
 	return replaced;
 }
 

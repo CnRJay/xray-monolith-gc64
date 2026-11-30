@@ -1437,12 +1437,16 @@ extern int ps_r4_hdr10_pda; // NOTE: this is a hack to avoid double HDR tonemapp
 void CLevel::OnRender()
 {
 	Device.dwViewport++;
+	Device.m_pda_3d_active = false;
 	// PDA
 	if (game && CurrentGameUI() && &CurrentGameUI()->GetPdaMenu() != nullptr)
 	{
 		CUIPdaWnd* pda = &CurrentGameUI()->GetPdaMenu();
 		if (psActorFlags.test(AF_3D_PDA) && pda->IsShown())
 		{
+			Device.m_pda_3d_active = true;
+			if (!Device.m_decoupled_ui_recording)
+				Device.m_rt_view.pda_3d_active = true;
 			const bool decoupled_rec = Device.m_decoupled_ui_recording;
 			if (decoupled_rec)
 			{

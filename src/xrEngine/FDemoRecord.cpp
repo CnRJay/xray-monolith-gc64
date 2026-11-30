@@ -11,7 +11,10 @@
 #include "CustomHUD.h"
 #include "CameraManager.h"
 #include "../xrGame/UICursor.h"
+#include <cstdarg>
+
 extern BOOL g_bDisableRedText;
+extern ENGINE_API BOOL bShowPauseString;
 static Flags32 s_hud_flag = {0};
 static Flags32 s_dev_flags = {0};
 
@@ -64,22 +67,80 @@ Fbox get_level_screenshot_bound()
 
 void _InitializeFont(CGameFont*& F, LPCSTR section, u32 flags);
 
+void CDemoRecord::SetToast(const char* fmt, ...)
+{
+	va_list args;
+	va_start(args, fmt);
+	vsnprintf_s(m_szToast, sizeof(m_szToast), _TRUNCATE, fmt, args);
+	va_end(args);
+	m_fToastTimer = 2.2f;
+}
+
+void CDemoRecord::ToggleWorldPause()
+{
+	if (!Device.Paused())
+	{
+		m_bSavedPauseString = bShowPauseString;
+		Device.Pause(TRUE, TRUE, TRUE, "demo_record");
+		bShowPauseString = FALSE;
+		m_bPausedByCam = true;
+		SetToast("World: PAUSED (free-fly active)");
+	}
+	else
+	{
+		Device.Pause(FALSE, TRUE, TRUE, "demo_record");
+		bShowPauseString = m_bSavedPauseString;
+		m_bPausedByCam = false;
+		SetToast("World: LIVE");
+	}
+}
+
+void CDemoRecord::ToggleHudHidden()
+{
+	if (!m_bHudHidden)
+	{
+		m_SavedHudFlags.assign(psHUD_Flags);
+		psHUD_Flags.assign(0);
+		m_bHudHidden = true;
+		SetToast("HUD: Hidden");
+	}
+	else
+	{
+		psHUD_Flags.assign(m_SavedHudFlags);
+		m_bHudHidden = false;
+		SetToast("HUD: Visible");
+	}
+}
+
 CDemoRecord::CDemoRecord(const char* name, float life_time, BOOL return_ctrl_inputs) : CEffectorCam(cefDemo, life_time/*,FALSE*/)
 {
 	stored_red_text = g_bDisableRedText;
 	g_bDisableRedText = TRUE;
 	m_iLMScreenshotFragment = -1;
-	/*
-	 stored_weapon = psHUD_Flags.test(HUD_WEAPON);
-	 stored_cross = psHUD_Flags.test(HUD_CROSSHAIR);
-	 psHUD_Flags.set(HUD_WEAPON, FALSE);
-	 psHUD_Flags.set(HUD_CROSSHAIR, FALSE);
-	 */
 	m_b_redirect_input_to_level = false;
-	_unlink(name);
-	file = FS.w_open(name);
 	isInputBlocked = FALSE;
 	pDemoRecords = nullptr;
+
+	// UE5-style Debug Camera defaults
+	m_RealTimer.Start();
+	m_fLastRealTime = 0.f;
+	m_fFlySpeed = 10.f;
+	m_fDefaultFov = clampr(Device.fFOV > 10.f ? Device.fFOV : 75.f, 40.f, 120.f);
+	m_fFov = m_fDefaultFov;
+	m_fTargetFov = m_fDefaultFov;
+	m_fMouseDeltaX = 0.f;
+	m_fMouseDeltaY = 0.f;
+	m_bShowHelp = false;
+	m_bSmoothMode = false;
+	m_bHudHidden = false;
+	m_bPausedByCam = false;
+	m_bSavedPauseString = bShowPauseString;
+	m_SavedHudFlags.assign(psHUD_Flags);
+	m_fToastTimer = 0.f;
+	m_szToast[0] = 0;
+
+	_unlink(name);
+	file = FS.w_open(name);
 	if (file)
 	{
 		g_position.set_position = false;
@@ -92,29 +153,25 @@ CDemoRecord::CDemoRecord(const char* name, float life_time, BOOL return_ctrl_inp
 		Fvector DYaw;
 		DYaw.set(dir.x, 0.f, dir.z);
 		DYaw.normalize_safe();
-		if (DYaw.x < 0) m_HPB.x = acosf(DYaw.z);
-		else m_HPB.x = 2 * PI - acosf(DYaw.z);
+		if (DYaw.x < 0) m_HPB.x = acosf(clampr(DYaw.z, -1.f, 1.f));
+		else m_HPB.x = 2 * PI - acosf(clampr(DYaw.z, -1.f, 1.f));
 
 		// parse pitch
 		dir.normalize_safe();
-		m_HPB.y = asinf(dir.y);
+		m_HPB.y = asinf(clampr(dir.y, -1.f, 1.f));
 		m_HPB.z = 0;
 
-		if (return_ctrl_inputs) {
-			// Set the camera position behind the actor's position
+		if (return_ctrl_inputs)
+		{
 			m_Actor_Position.set(m_Camera.c.x, m_Camera.c.y, m_Camera.c.z);
-
-			// Move the camera a bit in front of the actor
-			float distanceInFrontOfActor = 3.0f; // Set this to the desired distance
+			float distanceInFrontOfActor = 3.0f;
 			Fvector cameraOffset = m_Camera.k;
-			cameraOffset.mul(-distanceInFrontOfActor); // Note the negative sign
+			cameraOffset.mul(-distanceInFrontOfActor);
 			m_Camera.c.add(m_Actor_Position, cameraOffset);
-
-			// Turn the camera towards the actor
-			// m_Camera.k.invert();
 			m_Position.set(m_Camera.c);
-		} else {
-			// Set the camera position to the actor's position
+		}
+		else
+		{
 			m_Position.set(m_Camera.c);
 			m_Actor_Position.set(m_Camera.c.x, m_Camera.c.y, m_Camera.c.z);
 		}
@@ -128,7 +185,7 @@ CDemoRecord::CDemoRecord(const char* name, float life_time, BOOL return_ctrl_inp
 		m_bMakeCubeMap = FALSE;
 		m_bMakeScreenshot = FALSE;
 		m_bMakeLevelMap = FALSE;
-		return_ctrl_inputs = FALSE;
+		this->return_ctrl_inputs = return_ctrl_inputs;
 		m_CameraBoundaryEnabled = FALSE;
 		m_fSpeed0 = pSettings->r_float("demo_record", "speed0");
 		m_fSpeed1 = pSettings->r_float("demo_record", "speed1");
@@ -138,7 +195,11 @@ CDemoRecord::CDemoRecord(const char* name, float life_time, BOOL return_ctrl_inp
 		m_fAngSpeed1 = pSettings->r_float("demo_record", "ang_speed1");
 		m_fAngSpeed2 = pSettings->r_float("demo_record", "ang_speed2");
 		m_fAngSpeed3 = pSettings->r_float("demo_record", "ang_speed3");
-	} else
+
+		Device.seqRender.Add(this, REG_PRIORITY_LOW);
+		SetToast("Debug Cam | WASD+EQ/Space/Ctrl | Wheel: Speed (%.1f m/s) | F1: Help | Enter: Teleport", m_fFlySpeed);
+	}
+	else
 	{
 		fLifeTime = -1;
 	}
@@ -150,35 +211,55 @@ CDemoRecord::CDemoRecord(const char* name, xr_unordered_set<CDemoRecord*>* pDemo
 	this->pDemoRecords = pDemoRecords;
 	this->isInputBlocked = isInputBlocked;
 	this->return_ctrl_inputs = return_ctrl_inputs;
-	if (!file) {
+	if (!file)
+	{
 		StopDemo();
 	}
 	// when demo_record is launched, mouse controls are redirected to camera movements, so we hide the cursor
 	GetUICursor().Hide();
 }
 
-void CDemoRecord::StopDemo() {
+void CDemoRecord::StopDemo()
+{
 	fLifeTime = -1;
-	if (pDemoRecords) {
+	if (pDemoRecords)
+	{
 		pDemoRecords->erase(this);
 	}
 }
 
-void CDemoRecord::EnableReturnCtrlInputs() {
+void CDemoRecord::EnableReturnCtrlInputs()
+{
 	return_ctrl_inputs = TRUE;
 }
-void CDemoRecord::SetCameraBoundary(float boundary) {
+
+void CDemoRecord::SetCameraBoundary(float boundary)
+{
 	m_CameraBoundaryEnabled = TRUE;
 	m_fCameraBoundary = boundary;
 }
+
 CDemoRecord::~CDemoRecord()
 {
+	if (m_bHudHidden)
+	{
+		psHUD_Flags.assign(m_SavedHudFlags);
+		m_bHudHidden = false;
+	}
+	if (m_bPausedByCam)
+	{
+		if (Device.Paused())
+			Device.Pause(FALSE, TRUE, TRUE, "demo_record");
+		bShowPauseString = m_bSavedPauseString;
+		m_bPausedByCam = false;
+	}
 	if (file)
 	{
 		IR_Release(); // release input
 		FS.w_close(file);
 	}
-	if (pDemoRecords) {
+	if (pDemoRecords)
+	{
 		pDemoRecords->erase(this);
 	}
 	g_bDisableRedText = stored_red_text;
@@ -220,35 +301,25 @@ void GetLM_BBox(Fbox& bb, INT Step)
 	switch (Step)
 	{
 	case 0:
-		{
-			bb.max.x = half_x;
-			bb.min.z = half_z;
-		}
+		bb.max.x = half_x;
+		bb.min.z = half_z;
 		break;
 	case 1:
-		{
-			bb.min.x = half_x;
-			bb.min.z = half_z;
-		}
+		bb.min.x = half_x;
+		bb.min.z = half_z;
 		break;
 	case 2:
-		{
-			bb.max.x = half_x;
-			bb.max.z = half_z;
-		}
+		bb.max.x = half_x;
+		bb.max.z = half_z;
 		break;
 	case 3:
-		{
-			bb.min.x = half_x;
-			bb.max.z = half_z;
-		}
+		bb.min.x = half_x;
+		bb.max.z = half_z;
 		break;
 	default:
-		{
-		}
 		break;
 	}
-};
+}
 
 void CDemoRecord::MakeLevelMapProcess()
 {
@@ -290,8 +361,6 @@ void CDemoRecord::MakeLevelMapProcess()
 			if (m_iLMScreenshotFragment == -1 || m_iLMScreenshotFragment == 4)
 			{
 				psHUD_Flags.assign(s_hud_flag);
-
-				BOOL bDevReset = !psDeviceFlags.equal(s_dev_flags, rsFullscreen);
 				psDeviceFlags = s_dev_flags;
 				m_bMakeLevelMap = FALSE;
 				m_iLMScreenshotFragment = -1;
@@ -343,15 +412,23 @@ BOOL CDemoRecord::ProcessCam(SCamEffectorInfo& info)
 	info.dont_apply = false;
 	if (0 == file) return TRUE;
 
+	// Real wall-clock dt so the debug camera flies smoothly at full FPS even while the world is paused!
+	const float nowReal = m_RealTimer.GetElapsed_sec();
+	const float dt = clampr(nowReal - m_fLastRealTime, 0.0001f, 0.05f);
+	m_fLastRealTime = nowReal;
+
+	if (m_fToastTimer > 0.f)
+		m_fToastTimer = _max(0.f, m_fToastTimer - dt);
+
 	m_Starting_Position.set(m_Position.x, m_Position.y, m_Position.z);
 
 	if (m_bMakeScreenshot)
 	{
 		MakeScreenshotFace();
-		// update camera
 		info.n.set(m_Camera.j);
 		info.d.set(m_Camera.k);
 		info.p.set(m_Camera.c);
+		info.fFov = m_fFov;
 	}
 	else if (m_bMakeLevelMap)
 	{
@@ -366,124 +443,170 @@ BOOL CDemoRecord::ProcessCam(SCamEffectorInfo& info)
 	}
 	else
 	{
-		if (IR_GetKeyState(DIK_F1))
+		const bool acceptControls = !isInputBlocked && !m_b_redirect_input_to_level &&
+			(!Console || !Console->bVisible) && !Device.imgui_shown();
+
+		// --------------------------------------------------------------------
+		// 1. Crisp 1:1 UE5-style Mouse Look + Optional Roll & Live FOV
+		// --------------------------------------------------------------------
+		float yawDelta = 0.f;
+		float pitchDelta = 0.f;
+		float rollDelta = 0.f;
+
+		if (acceptControls)
 		{
-			pApp->pFontSystem->SetColor(color_rgba(255, 0, 0, 255));
-			pApp->pFontSystem->SetAligment(CGameFont::alCenter);
-			pApp->pFontSystem->OutSetI(0, -.05f);
-			pApp->pFontSystem->OutNext("%s", "RECORDING");
-			pApp->pFontSystem->OutNext("Key frames count: %d", iCount);
-			pApp->pFontSystem->SetAligment(CGameFont::alLeft);
-			pApp->pFontSystem->OutSetI(-0.2f, +.05f);
-			pApp->pFontSystem->OutNext("SPACE");
-			pApp->pFontSystem->OutNext("BACK");
-			pApp->pFontSystem->OutNext("ESC");
-			pApp->pFontSystem->OutNext("F11");
-			pApp->pFontSystem->OutNext("LCONTROL+F11");
-			pApp->pFontSystem->OutNext("F12");
-			pApp->pFontSystem->SetAligment(CGameFont::alLeft);
-			pApp->pFontSystem->OutSetI(0, +.05f);
-			pApp->pFontSystem->OutNext("= Append Key");
-			pApp->pFontSystem->OutNext("= Cube Map");
-			pApp->pFontSystem->OutNext("= Quit");
-			pApp->pFontSystem->OutNext("= Level Map ScreenShot");
-			pApp->pFontSystem->OutNext("= Level Map ScreenShot(High Quality)");
-			pApp->pFontSystem->OutNext("= ScreenShot");
+			// Scale mouse sensitivity subtly with FOV when zoomed in (just like FPS optics)
+			const float fovSensScale = clampr(m_fFov / _max(m_fDefaultFov, 1.f), 0.25f, 1.25f);
+			yawDelta = m_fMouseDeltaX * fovSensScale;
+			pitchDelta = m_fMouseDeltaY * fovSensScale;
+
+			const float rollSpeed = 1.35f; // rad/sec
+			if (IR_GetKeyState(DIK_LBRACKET) || IR_GetKeyState(DIK_NUMPAD7))
+				rollDelta += rollSpeed * dt;
+			if (IR_GetKeyState(DIK_RBRACKET) || IR_GetKeyState(DIK_NUMPAD9))
+				rollDelta -= rollSpeed * dt;
+
+			// Live FOV zoom: Z / = / Numpad+ zooms in, X / - / Numpad- zooms out
+			const float fovRate = 45.f * dt;
+			if (IR_GetKeyState(DIK_Z) || IR_GetKeyState(DIK_EQUALS) || IR_GetKeyState(DIK_ADD))
+				m_fTargetFov = clampr(m_fTargetFov - fovRate, 15.f, 120.f);
+			if (IR_GetKeyState(DIK_X) || IR_GetKeyState(DIK_MINUS) || IR_GetKeyState(DIK_SUBTRACT))
+				m_fTargetFov = clampr(m_fTargetFov + fovRate, 15.f, 120.f);
+		}
+		m_fMouseDeltaX = 0.f;
+		m_fMouseDeltaY = 0.f;
+
+		if (m_bSmoothMode)
+		{
+			// Buttery cinematic look smoothing (exponential decay, framerate-independent)
+			const float rotRate = 1.f - expf(-dt * 12.f);
+			Fvector targetAng = { pitchDelta / dt, yawDelta / dt, rollDelta / dt };
+			m_vAngularVelocity.lerp(m_vAngularVelocity, targetAng, rotRate);
+			m_HPB.x -= m_vAngularVelocity.y * dt;
+			m_HPB.y -= m_vAngularVelocity.x * dt;
+			m_HPB.z += m_vAngularVelocity.z * dt;
+		}
+		else
+		{
+			// Instant zero-lag 1:1 viewport look
+			m_vAngularVelocity.set(0.f, 0.f, 0.f);
+			m_HPB.x -= yawDelta;
+			m_HPB.y -= pitchDelta;
+			m_HPB.z += rollDelta;
 		}
 
-		m_vVelocity.lerp(m_vVelocity, m_vT, 0.3f);
-		m_vAngularVelocity.lerp(m_vAngularVelocity, m_vR, 0.3f);
+		// Clamp pitch to [-89 deg, +89 deg] to prevent gimbal flip; wrap yaw cleanly
+		const float maxPitch = PI_DIV_2 - 0.017f;
+		clamp(m_HPB.y, -maxPitch, maxPitch);
+		while (m_HPB.x < 0.f) m_HPB.x += PI_MUL_2;
+		while (m_HPB.x >= PI_MUL_2) m_HPB.x -= PI_MUL_2;
 
-		float speed = m_fSpeed1, ang_speed = m_fAngSpeed1;
+		const float fovAlpha = 1.f - expf(-dt * 14.f);
+		m_fFov = m_fFov + (m_fTargetFov - m_fFov) * fovAlpha;
 
-		if (IR_GetKeyState(DIK_LSHIFT))
-		{
-			speed = m_fSpeed0;
-			ang_speed = m_fAngSpeed0;
-		}
-		else if (IR_GetKeyState(DIK_LALT))
-		{
-			speed = m_fSpeed2;
-			ang_speed = m_fAngSpeed2;
-		}
-		else if (IR_GetKeyState(DIK_LCONTROL))
-		{
-			speed = m_fSpeed3;
-			ang_speed = m_fAngSpeed3;
-		}
-
-		m_vT.mul(m_vVelocity, Device.fTimeDelta * speed);
-		m_vR.mul(m_vAngularVelocity, Device.fTimeDelta * ang_speed);
-
-		m_HPB.x -= m_vR.y;
-		m_HPB.y -= m_vR.x;
-		m_HPB.z += m_vR.z;
 		if (g_position.set_position)
 		{
 			m_Position.set(g_position.p);
 			g_position.set_position = false;
 		}
 		else
+		{
 			g_position.p.set(m_Position);
+		}
 
 		if (g_direction.set_direction)
 		{
 			m_HPB.set(g_direction.d);
 			g_direction.set_direction = false;
-		} else
-			g_direction.d.set(m_Position);
-		// move
-		Fvector vmove;
+		}
+		else
+		{
+			g_direction.d.set(m_HPB);
+		}
 
-		vmove.set(m_Camera.k);
-		vmove.normalize_safe();
-		vmove.mul(m_vT.z);
-		m_Position.add(vmove);
+		// Build orientation before translating so WASD uses the exact current frame's aim direction
+		m_Camera.setHPB(m_HPB.x, m_HPB.y, m_HPB.z);
 
-		vmove.set(m_Camera.i);
-		vmove.normalize_safe();
-		vmove.mul(m_vT.x);
-		m_Position.add(vmove);
+		// --------------------------------------------------------------------
+		// 2. UE5 Viewport Flight Controls:
+		//    WASD (or Arrows) = Fly Forward/Back + Strafe Left/Right
+		//    E / Space        = World Up (+Y)
+		//    Q / C / LCtrl    = World Down (-Y)
+		//    LShift           = 3.5x Sprint Boost
+		//    LAlt             = 0.20x Precision Slow
+		//    Mouse Wheel      = Live Fly Speed (0.25 .. 300 m/s)
+		// --------------------------------------------------------------------
+		Fvector wishWorld = { 0.f, 0.f, 0.f };
+		float speedMult = 1.f;
 
-		vmove.set(m_Camera.j);
-		vmove.normalize_safe();
-		vmove.mul(m_vT.y);
-		m_Position.add(vmove);
+		if (acceptControls)
+		{
+			float moveFwd = 0.f;
+			float moveRight = 0.f;
+			float moveUp = 0.f;
+
+			if (IR_GetKeyState(DIK_W) || IR_GetKeyState(DIK_UP)) moveFwd += 1.f;
+			if (IR_GetKeyState(DIK_S) || IR_GetKeyState(DIK_DOWN)) moveFwd -= 1.f;
+			if (IR_GetKeyState(DIK_D) || IR_GetKeyState(DIK_RIGHT)) moveRight += 1.f;
+			if (IR_GetKeyState(DIK_A) || IR_GetKeyState(DIK_LEFT)) moveRight -= 1.f;
+			if (IR_GetKeyState(DIK_E) || IR_GetKeyState(DIK_SPACE)) moveUp += 1.f;
+			if (IR_GetKeyState(DIK_Q) || IR_GetKeyState(DIK_C) || IR_GetKeyState(DIK_LCONTROL)) moveUp -= 1.f;
+
+			if (IR_GetKeyState(DIK_LSHIFT))
+				speedMult = 3.5f;
+			else if (IR_GetKeyState(DIK_LMENU))
+				speedMult = 0.20f;
+
+			Fvector fwdDir = m_Camera.k;
+			fwdDir.normalize_safe();
+			Fvector rightDir = m_Camera.i;
+			rightDir.normalize_safe();
+
+			wishWorld.mad(fwdDir, moveFwd);
+			wishWorld.mad(rightDir, moveRight);
+			wishWorld.y += moveUp;
+
+			const float wishLen = wishWorld.magnitude();
+			if (wishLen > 1.f)
+				wishWorld.div(wishLen);
+		}
+
+		const float activeSpeed = m_fFlySpeed * speedMult;
+		Fvector targetVel;
+		targetVel.mul(wishWorld, activeSpeed);
+
+		// Framerate-independent exponential damping (snappy UE5 viewport vs buttery cinematic mode)
+		const float velResponsiveness = m_bSmoothMode ? 4.5f : 24.f;
+		const float velAlpha = 1.f - expf(-dt * velResponsiveness);
+		m_vVelocity.lerp(m_vVelocity, targetVel, velAlpha);
+		if (m_vVelocity.square_magnitude() < 1e-6f && targetVel.square_magnitude() == 0.f)
+			m_vVelocity.set(0.f, 0.f, 0.f);
+
+		m_Position.mad(m_vVelocity, dt);
 
 		if (m_CameraBoundaryEnabled)
 		{
 			float x = m_Position.x;
 			float y = m_Position.y;
 			float z = m_Position.z;
-			// let's check if we're out of bound
-			if (_abs(m_Position.x - m_Actor_Position.x) > m_fCameraBoundary)
-			{
-				x = m_Starting_Position.x;
-			}
-			if (_abs(m_Position.y - m_Actor_Position.y) > m_fCameraBoundary)
-			{
-				y = m_Starting_Position.y;
-			}
-			if (_abs(m_Position.z - m_Actor_Position.z) > m_fCameraBoundary)
-			{
-				z = m_Starting_Position.z;
-			}
-			// fake ground collision check
-			if (m_Position.y < m_fGroundPosition) {
-				y = m_Starting_Position.y;
-			}
+			if (_abs(m_Position.x - m_Actor_Position.x) > m_fCameraBoundary) x = m_Starting_Position.x;
+			if (_abs(m_Position.y - m_Actor_Position.y) > m_fCameraBoundary) y = m_Starting_Position.y;
+			if (_abs(m_Position.z - m_Actor_Position.z) > m_fCameraBoundary) z = m_Starting_Position.z;
+			if (m_Position.y < m_fGroundPosition) y = m_Starting_Position.y;
 			m_Position.set(x, y, z);
 		}
 
-		m_Camera.setHPB(m_HPB.x, m_HPB.y, m_HPB.z);
 		m_Camera.translate_over(m_Position);
-		// update camera
+
+		// Apply camera transform & live FOV
 		info.n.set(m_Camera.j);
 		info.d.set(m_Camera.k);
 		info.p.set(m_Camera.c);
+		info.fFov = m_fFov;
 
-		fLifeTime -= Device.fTimeDelta;
-		if (fLifeTime < 0) {
+		fLifeTime -= dt;
+		if (fLifeTime < 0)
+		{
 			StopDemo();
 		}
 
@@ -497,118 +620,180 @@ extern int mouse_button_2_key[];
 
 void CDemoRecord::IR_OnMousePress(int btn)
 {
+	if (m_b_redirect_input_to_level)
+	{
+		g_pGameLevel->IR_OnMousePress(btn);
+		return;
+	}
+	// Middle mouse button resets FOV & camera roll cleanly
+	if (!isInputBlocked && (!Console || !Console->bVisible) && !Device.imgui_shown() && btn == 2)
+	{
+		m_fTargetFov = m_fDefaultFov;
+		m_HPB.z = 0.f;
+		SetToast("Reset FOV (%.0f) & Roll", m_fDefaultFov);
+		return;
+	}
 	IR_OnKeyboardPress(mouse_button_2_key[btn]);
 }
 
 void CDemoRecord::IR_OnMouseRelease(int btn)
 {
+	if (m_b_redirect_input_to_level)
+	{
+		g_pGameLevel->IR_OnMouseRelease(btn);
+		return;
+	}
 	IR_OnKeyboardRelease(mouse_button_2_key[btn]);
 }
 
 void CDemoRecord::IR_OnMouseWheel(int direction)
 {
-	if (m_b_redirect_input_to_level) g_pGameLevel->IR_OnMouseWheel(direction);
+	if (isInputBlocked) return;
+	if (m_b_redirect_input_to_level)
+	{
+		g_pGameLevel->IR_OnMouseWheel(direction);
+		return;
+	}
+	if ((Console && Console->bVisible) || Device.imgui_shown())
+		return;
+
+	// UE5-style mouse wheel live camera speed scaling (0.25 .. 300 m/s)
+	if (direction > 0)
+		m_fFlySpeed = clampr(m_fFlySpeed * 1.25f, 0.25f, 300.f);
+	else if (direction < 0)
+		m_fFlySpeed = clampr(m_fFlySpeed / 1.25f, 0.25f, 300.f);
+
+	SetToast("Fly Speed: %.2f m/s", m_fFlySpeed);
 }
 
 void CDemoRecord::IR_OnKeyboardPress(int dik)
 {
-	if (isInputBlocked) {
-		if (dik == DIK_PAUSE)
-			Device.Pause(!Device.Paused(), TRUE, TRUE, "demo_record");
+	if (isInputBlocked)
+	{
+		if (dik == DIK_PAUSE || dik == DIK_P)
+			ToggleWorldPause();
 		if (dik == DIK_GRAVE)
 			Console->Show();
 		if (dik == DIK_ESCAPE)
 			Console->Execute("main_menu on");
-	} else {
-		// Added dik == DIK_RCONTROL as extra keybind to support keyboards with no numpad
-		// Added dik == DIK_TAB as extra keybind that can also be used if return_ctrl_inputs is enabled. This key press event can be captured by the Demo Record invoker 
-		if (dik == DIK_MULTIPLY || dik == DIK_RCONTROL || (dik == DIK_TAB && return_ctrl_inputs)) m_b_redirect_input_to_level = !m_b_redirect_input_to_level;
+		return;
+	}
 
-		if (m_b_redirect_input_to_level)
+	if (dik == DIK_MULTIPLY || dik == DIK_RCONTROL || (dik == DIK_TAB && return_ctrl_inputs))
+		m_b_redirect_input_to_level = !m_b_redirect_input_to_level;
+
+	if (m_b_redirect_input_to_level)
+	{
+		if (return_ctrl_inputs)
+			GetUICursor().Show();
+		g_pGameLevel->IR_OnKeyboardPress(dik);
+		return;
+	}
+	else
+	{
+		if (GetUICursor().IsVisible())
+			GetUICursor().Hide();
+
+		if (dik == DIK_TAB && return_ctrl_inputs)
 		{
-			// control inputs are redirected to the invoker
-			if (return_ctrl_inputs) {
-				// if the invoker is a script that launched demo_record with return_ctrl_inputs enabled we show the cursor
-				GetUICursor().Show();
-			}
 			g_pGameLevel->IR_OnKeyboardPress(dik);
 			return;
-		} else {
-			if (GetUICursor().IsVisible()) {
-				// mouse controls are back to the camera movements, so we hide the cursor
-				GetUICursor().Hide();
-			}
-			// we end up here if controls have not been redirected to the invoker
-			// if we launched demo_record_return_ctrl_inputs we return the event DIK_TAB key press also to the invoker 
-			if (dik == DIK_TAB && return_ctrl_inputs) {
-				// Sends upstream the DIK_TAB keyboard press event. This key toggles controls between demo_record and its launcher (game console or script)
-				// upon relinquishing the controls (to gameconsole/scripts), if the DIK_TAB key is pressed (captured by DemoRecord regardless) we end up here 
-				// but we like to let know the invoker that the DIK_TAB key was pressed and controls are back into DemoRecord hands
-				g_pGameLevel->IR_OnKeyboardPress(dik);
-				return;
-			}
 		}
-
-		if (dik == DIK_GRAVE)
-			Console->Show();
-		if (dik == DIK_ESCAPE) {
-			StopDemo();
-			// if we launched demo_record_return_ctrl_inputs we return the event ESCAPE key press also to the launcher entity
-			if (return_ctrl_inputs) {
-				// we also show the cursor
-				GetUICursor().Show();
-				// sends upstream the DIK_ESCAPE keyboard press event. This key quit demo_record and returns controls to its launcher (game console or script)
-				// This can help scripts that execute command demo_record_photomode to know when the demo_record has exited
-				g_pGameLevel->IR_OnKeyboardPress(dik);
-			}
-		}
-		//Alundaio: Teleport to demo cam
-		//#ifndef MASTER_GOLD
-		if (dik == DIK_RETURN)
-		{
-			if (Core.isDebug())
-			{
-				if (g_pGameLevel->CurrentEntity())
-				{
-					g_pGameLevel->CurrentEntity()->ForceTransform(m_Camera);
-					StopDemo();
-				}
-			}
-		}
-		//#endif // #ifndef MASTER_GOLD
-		//-Alundaio
-
-		if (dik == DIK_PAUSE)
-			Device.Pause(!Device.Paused(), TRUE, TRUE, "demo_record");
-
-		if (Device.imgui_shown()) return;
-		if (dik == DIK_SPACE) RecordKey();
-		if (dik == DIK_BACK) MakeCubemap();
-		if (dik == DIK_F11) MakeLevelMapScreenshot(IR_GetKeyState(DIK_LCONTROL));
-		if (dik == DIK_F12) MakeScreenshot();
 	}
+
+	if (dik == DIK_GRAVE)
+	{
+		Console->Show();
+		return;
+	}
+	if (dik == DIK_ESCAPE)
+	{
+		StopDemo();
+		if (return_ctrl_inputs)
+		{
+			GetUICursor().Show();
+			g_pGameLevel->IR_OnKeyboardPress(dik);
+		}
+		return;
+	}
+
+	if (Device.imgui_shown())
+		return;
+
+	// Enter: Teleport player cleanly upright to current debug camera position and exit
+	if (dik == DIK_RETURN || dik == DIK_NUMPADENTER)
+	{
+		if (!m_CameraBoundaryEnabled || Core.isDebug())
+		{
+			if (g_pGameLevel && g_pGameLevel->CurrentEntity())
+			{
+				Fmatrix upright;
+				upright.setHPB(m_HPB.x, 0.f, 0.f);
+				upright.translate_over(m_Position);
+				g_pGameLevel->CurrentEntity()->ForceTransform(upright);
+				StopDemo();
+			}
+		}
+		return;
+	}
+
+	if (dik == DIK_PAUSE || dik == DIK_P)
+	{
+		ToggleWorldPause();
+		return;
+	}
+
+	if (dik == DIK_F1)
+	{
+		m_bShowHelp = !m_bShowHelp;
+		return;
+	}
+
+	if (dik == DIK_H)
+	{
+		ToggleHudHidden();
+		return;
+	}
+
+	if (dik == DIK_M)
+	{
+		m_bSmoothMode = !m_bSmoothMode;
+		SetToast("Camera Mode: %s", m_bSmoothMode ? "Cinematic Smooth" : "Snappy UE5");
+		return;
+	}
+
+	if (dik == DIK_R)
+	{
+		m_fTargetFov = m_fDefaultFov;
+		m_HPB.z = 0.f;
+		SetToast("Reset FOV (%.0f) & Roll", m_fDefaultFov);
+		return;
+	}
+
+	// Quick speed presets (1=Walk, 2=Cruise, 3=Fast, 4=Turbo)
+	if (dik == DIK_1) { m_fFlySpeed = 2.f;   SetToast("Fly Speed: 2.0 m/s (Walk)"); return; }
+	if (dik == DIK_2) { m_fFlySpeed = 10.f;  SetToast("Fly Speed: 10.0 m/s (Cruise)"); return; }
+	if (dik == DIK_3) { m_fFlySpeed = 35.f;  SetToast("Fly Speed: 35.0 m/s (Fast)"); return; }
+	if (dik == DIK_4) { m_fFlySpeed = 120.f; SetToast("Fly Speed: 120.0 m/s (Turbo)"); return; }
+
+	if (dik == DIK_K) { RecordKey(); SetToast("Recorded Keyframe #%d", iCount); return; }
+	if (dik == DIK_BACK) { MakeCubemap(); return; }
+	if (dik == DIK_F11) { MakeLevelMapScreenshot(IR_GetKeyState(DIK_LCONTROL)); return; }
+	if (dik == DIK_F12) { MakeScreenshot(); return; }
 }
 
 void CDemoRecord::IR_OnKeyboardRelease(int dik)
 {
 	if (isInputBlocked) return;
-	if (m_b_redirect_input_to_level) {
+	if (m_b_redirect_input_to_level)
+	{
 		g_pGameLevel->IR_OnKeyboardRelease(dik);
-	} else {
-		if (dik == DIK_F12 && return_ctrl_inputs) {
-			// if demo_record_return_ctrl_inputs is enabled we return the event F12 key release also to the launcher entity
-			g_pGameLevel->IR_OnKeyboardRelease(dik);
-		}
+	}
+	else if (dik == DIK_F12 && return_ctrl_inputs)
+	{
+		g_pGameLevel->IR_OnKeyboardRelease(dik);
 	}
 }
-
-static void update_whith_timescale(Fvector& v, const Fvector& v_delta)
-{
-	VERIFY(!fis_zero(Device.time_factor()));
-	float scale = 1.f / Device.time_factor();
-	v.mad(v, v_delta, scale);
-}
-
 
 void CDemoRecord::IR_OnKeyboardHold(int dik)
 {
@@ -618,54 +803,8 @@ void CDemoRecord::IR_OnKeyboardHold(int dik)
 		g_pGameLevel->IR_OnKeyboardHold(dik);
 		return;
 	}
-	Fvector vT_delta = Fvector().set(0, 0, 0);
-	Fvector vR_delta = Fvector().set(0, 0, 0);
-
-	switch (dik)
-	{
-	case DIK_A:
-	case DIK_NUMPAD1:
-	case DIK_LEFT:
-		vT_delta.x -= 1.0f;
-		break; // Slide Left
-	case DIK_D:
-	case DIK_NUMPAD3:
-	case DIK_RIGHT:
-		vT_delta.x += 1.0f;
-		break; // Slide Right
-	case DIK_S:
-		vT_delta.y -= 1.0f;
-		break; // Slide Down
-	case DIK_W:
-		vT_delta.y += 1.0f;
-		break; // Slide Up
-		// rotate
-	case DIK_NUMPAD2:
-		vR_delta.x -= 1.0f;
-		break; // Pitch Down
-	case DIK_NUMPAD8:
-		vR_delta.x += 1.0f;
-		break; // Pitch Up
-	case DIK_E:
-	case DIK_NUMPAD6:
-		vR_delta.y += 1.0f;
-		break; // Turn Left
-	case DIK_Q:
-	case DIK_NUMPAD4:
-		vR_delta.y -= 1.0f;
-		break; // Turn Right
-	case DIK_C: // Added DIK_C as extra keybind to support keyboards with no numpad
-	case DIK_NUMPAD9:
-		vR_delta.z -= 2.0f;
-		break; // tilt Right
-	case DIK_Z: // Added DIK_Z as extra keybind to support keyboards with no numpad
-	case DIK_NUMPAD7:
-		vR_delta.z += 2.0f;
-		break; // tilt left
-	}
-
-	update_whith_timescale(m_vT, vT_delta);
-	update_whith_timescale(m_vR, vR_delta);
+	// Movement, roll, and FOV zoom are sampled continuously via IR_GetKeyState in ProcessCam
+	// so flight remains 100% responsive and framerate-independent even while the world is paused.
 }
 
 void CDemoRecord::IR_OnMouseMove(int dx, int dy)
@@ -676,16 +815,16 @@ void CDemoRecord::IR_OnMouseMove(int dx, int dy)
 		g_pGameLevel->IR_OnMouseMove(dx, dy);
 		return;
 	}
+	if ((Console && Console->bVisible) || Device.imgui_shown())
+		return;
 
-	Fvector vR_delta = Fvector().set(0, 0, 0);
-
-	float scale = .5f; //psMouseSens;
 	if (dx || dy)
 	{
-		vR_delta.y += float(dx) * scale; // heading
-		vR_delta.x += ((psMouseInvert.test(1)) ? -1 : 1) * float(dy) * scale * (3.f / 4.f); // pitch
+		// Exact 1:1 sensitivity parity with CActor::IR_OnMouseMove
+		const float sens = _max(psMouseSens * psMouseSensScale, 0.005f) / 50.f;
+		m_fMouseDeltaX += float(dx) * sens;
+		m_fMouseDeltaY += (psMouseInvert.test(1) ? -1.f : 1.f) * float(dy) * sens * psMouseSensVerticalK * 0.75f;
 	}
-	update_whith_timescale(m_vR, vR_delta);
 }
 
 void CDemoRecord::IR_OnMouseHold(int btn)
@@ -696,17 +835,6 @@ void CDemoRecord::IR_OnMouseHold(int btn)
 		g_pGameLevel->IR_OnMouseHold(btn);
 		return;
 	}
-	Fvector vT_delta = Fvector().set(0, 0, 0);
-	switch (btn)
-	{
-	case 0:
-		vT_delta.z += 1.0f;
-		break; // Move Backward
-	case 1:
-		vT_delta.z -= 1.0f;
-		break; // Move Forward
-	}
-	update_whith_timescale(m_vT, vT_delta);
 }
 
 void CDemoRecord::RecordKey()
@@ -732,8 +860,6 @@ void CDemoRecord::MakeScreenshot()
 
 void CDemoRecord::MakeLevelMapScreenshot(BOOL bHQ)
 {
-	//Console->Execute("run_string level.set_weather(\"map\",true)");
-
 	if (!bHQ)
 		m_iLMScreenshotFragment = -1;
 	else
@@ -748,5 +874,50 @@ void CDemoRecord::MakeLevelMapScreenshot(BOOL bHQ)
 
 void CDemoRecord::OnRender()
 {
-	pApp->pFontSystem->OnRender();
+	if (!pApp || !pApp->pFontSystem)
+		return;
+	if (m_bMakeScreenshot || m_bMakeCubeMap || m_bMakeLevelMap)
+		return;
+	if (!m_bShowHelp && m_fToastTimer <= 0.f)
+		return;
+
+	CGameFont* F = pApp->pFontSystem;
+	F->Clear();
+	F->SetAligment(CGameFont::alLeft);
+	F->OutSet(18.f, 18.f);
+
+	if (m_bShowHelp)
+	{
+		F->SetColor(color_rgba(120, 220, 255, 245));
+		F->OutNext("DEBUG CAMERA (UE5 Mode)   [F1 Hide]   [ESC Exit]");
+
+		F->SetColor(color_rgba(235, 235, 235, 235));
+		F->OutNext("Pos: (%.2f, %.2f, %.2f)   Yaw: %.1f  Pitch: %.1f  Roll: %.1f",
+			m_Position.x, m_Position.y, m_Position.z,
+			rad2deg(m_HPB.x), rad2deg(m_HPB.y), rad2deg(m_HPB.z));
+		F->OutNext("Speed: %.2f m/s   FOV: %.1f   World: %s   Mode: %s   HUD: %s",
+			m_fFlySpeed, m_fFov,
+			Device.Paused() ? "PAUSED" : "LIVE",
+			m_bSmoothMode ? "Smooth" : "Snappy",
+			m_bHudHidden ? "OFF" : "ON");
+
+		F->SetColor(color_rgba(195, 205, 215, 220));
+		F->OutNext("  WASD / Arrows      : Fly Forward / Back / Strafe");
+		F->OutNext("  E / Space          : Fly Up   |   Q / C / LCtrl : Fly Down");
+		F->OutNext("  Mouse Wheel        : Adjust Fly Speed  (1/2/3/4 Presets)");
+		F->OutNext("  LShift / LAlt      : 3.5x Sprint  /  0.2x Precision Crawl");
+		F->OutNext("  Z / X  or  + / -   : Zoom FOV In / Out   |  [ / ] : Roll   |  R / MMB : Reset");
+		F->OutNext("  Enter              : Teleport Player Here & Exit");
+		F->OutNext("  P / Pause          : Freeze / Unfreeze World (free-fly while paused)");
+		F->OutNext("  H                  : Hide / Show HUD   |   M : Toggle Smooth Inertia");
+		F->OutNext("  F12 : Screenshot   |   K : Record Key (%d)   |   F11 : Level Map", iCount);
+	}
+	else if (m_fToastTimer > 0.f && m_szToast[0])
+	{
+		const u8 alpha = u8(clampr(m_fToastTimer * 2.f, 0.f, 1.f) * 235.f);
+		F->SetColor(color_rgba(170, 230, 255, alpha));
+		F->OutNext("%s", m_szToast);
+	}
+
+	F->OnRender();
 }

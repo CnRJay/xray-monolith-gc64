@@ -128,16 +128,19 @@ void main(uint3 id : SV_DispatchThreadID)
     float2 uv = (float2(pix) + 0.5f) * vScreenParams.zw;
     float3 curRGB = g_Current.Load(int3(pix, 0)).rgb;
 
-    // Respect True PIP scope lens hard skip mask (rt_ssfx_motion_vectors.w >= 0.25) and history reset
+    // Respect True PIP scope lens hard skip mask (rt_ssfx_motion_vectors.w >= 0.25),
+    // 3D PDA active HUD screen (vTaaParams.z > 0.5), and history reset
     float4 mvCenter = LoadMV(pix);
-    if (vTaaParams.x < 0.5f || mvCenter.w >= 0.25f)
+    float centerDepth = LoadDepth(pix);
+    bool pdaHudBypass = (vTaaParams.z > 0.5f) && ((abs(mvCenter.z) > 0.85f) || (centerDepth > 0.01f && centerDepth < 1.35f));
+    if (vTaaParams.x < 0.5f || mvCenter.w >= 0.25f || pdaHudBypass)
     {
         g_TaaOut[id.xy] = float4(curRGB, 1.0f);
         return;
     }
 
     // 3x3 Closest-Depth Velocity Dilation for razor-sharp foreground silhouettes & zero weapon/NPC ghosting
-    float bestDepth = LoadDepth(pix);
+    float bestDepth = centerDepth;
     int2 bestPix = pix;
     int skyCount = (bestDepth >= HIZ_SKY_DEPTH - 1.0f) ? 1 : 0;
 

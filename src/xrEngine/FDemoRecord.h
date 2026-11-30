@@ -56,6 +56,24 @@ private:
 	float m_fCameraBoundary;
 	float m_fGroundPosition;
 
+	// UE5-style Debug Camera state
+	CTimer m_RealTimer;
+	float m_fLastRealTime;
+	float m_fFlySpeed;
+	float m_fFov;
+	float m_fTargetFov;
+	float m_fDefaultFov;
+	float m_fMouseDeltaX;
+	float m_fMouseDeltaY;
+	bool m_bShowHelp;
+	bool m_bSmoothMode;
+	bool m_bHudHidden;
+	bool m_bPausedByCam;
+	BOOL m_bSavedPauseString;
+	Flags32 m_SavedHudFlags;
+	float m_fToastTimer;
+	string128 m_szToast;
+
 	BOOL isInputBlocked;
 	xr_unordered_set<CDemoRecord*>* pDemoRecords;
 
@@ -66,6 +84,9 @@ private:
 	void MakeCubemap();
 	void MakeScreenshot();
 	void MakeLevelMapScreenshot(BOOL bHQ);
+	void SetToast(const char* fmt, ...);
+	void ToggleWorldPause();
+	void ToggleHudHidden();
 public:
 	CDemoRecord(const char* name, float life_time = 60 * 60 * 1000, BOOL return_ctrl_inputs = 0);
 	CDemoRecord(const char* name, xr_unordered_set<CDemoRecord*>* pDemoRecords, BOOL isInputBlocked = 0, float life_time = 60 * 60 * 1000, BOOL return_ctrl_inputs = 0);

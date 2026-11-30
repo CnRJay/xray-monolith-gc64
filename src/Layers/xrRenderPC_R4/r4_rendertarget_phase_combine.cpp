@@ -557,8 +557,24 @@ void CRenderTarget::phase_combine()
 			ID3D11RenderTargetView* sceneRtv = RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT;
 			ID3D11DepthStencilView* depthDsv = RImplementation.o.dx10_msaa ? rt_MSAADepth->pZRT : HW.pBaseZB;
 			ID3D11ShaderResourceView* posSrv = rt_Position ? rt_Position->pTexture->get_SRView() : nullptr;
+
+			// Bind the live skybox cubemaps (sky_r_textures) rather than the diffuse hemi irradiance maps
+			// (t_envmap_0/1) so off-screen water reflection fallbacks match the actual skybox & clouds.
 			ID3D11ShaderResourceView* env0Srv = t_envmap_0 ? t_envmap_0->get_SRView() : nullptr;
 			ID3D11ShaderResourceView* env1Srv = t_envmap_1 ? t_envmap_1->get_SRView() : nullptr;
+			if (!_menu_pp && g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
+			{
+				CEnvDescriptorMixer& envdesc = *g_pGamePersistent->Environment().CurrentEnv;
+				dxEnvDescriptorMixerRender& envdescren = *(dxEnvDescriptorMixerRender*)(&*envdesc.m_pDescriptorMixer);
+				const STextureList& sky_textures = (CRenderThread::IsOnRenderThread() && envdescren.rt_snapshot_valid)
+					? envdescren.rt_sky_r_textures
+					: envdescren.sky_r_textures;
+				if (sky_textures.size() >= 1 && sky_textures[0].second && sky_textures[0].second->get_SRView())
+					env0Srv = sky_textures[0].second->get_SRView();
+				if (sky_textures.size() >= 2 && sky_textures[1].second && sky_textures[1].second->get_SRView())
+					env1Srv = sky_textures[1].second->get_SRView();
+			}
+
 			ID3D11ShaderResourceView* tmSrv = rt_LUM_pool[0] ? rt_LUM_pool[0]->pTexture->get_SRView() : nullptr;
 			ID3D11ShaderResourceView* rainOccSrv = (rainSrc && rainSrc->HasRainOcclusion()) ? rainSrc->GetRainOccSrv() : nullptr;
 			const Fmatrix& rainOccVp = rainSrc ? rainSrc->GetRainOcclusionViewProj() : Fidentity;
@@ -571,6 +587,7 @@ void CRenderTarget::phase_combine()
 			{
 				gen0_dirty = true;
 			}
+			_RELEASE(sceneTex);
 		}
 		else if (ps_r__pp_lean != 0)
 		{

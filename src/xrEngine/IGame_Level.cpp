@@ -222,6 +222,8 @@ void IGame_Level::OnFrame()
 	// Update all objects
 	VERIFY(bReady);
 	Objects.Update(false);
+	if (Device.Paused())
+		Cameras().UpdateDemoWhilePaused();
 	g_hud->OnFrame();
 
 	// Ambience

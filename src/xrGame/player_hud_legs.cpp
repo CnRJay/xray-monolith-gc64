@@ -31,6 +31,9 @@ void player_legs_controller::destroy()
     }
 
     m_visual_name = "";
+    m_last_outfit_sect = "";
+    m_last_actor_visual = "";
+    m_last_model = "";
 }
 
 bool player_legs_controller::resolve_config(CActor* actor, shared_str& sect, shared_str& model)
@@ -39,15 +42,17 @@ bool player_legs_controller::resolve_config(CActor* actor, shared_str& sect, sha
     shared_str current_outfit = outfit
         ? outfit->object().cNameSect()
         : shared_str("actor");
+    shared_str current_actor_visual = actor->cNameVisual();
 
-    if (m_last_outfit_sect == current_outfit)
+    if (m_last_outfit_sect == current_outfit && m_last_actor_visual == current_actor_visual)
     {
         sect = m_last_outfit_sect;
         model = m_last_model;
-        return true;
+        return m_last_model.size() != 0;
     }
 
     m_last_outfit_sect = current_outfit;
+    m_last_actor_visual = current_actor_visual;
 
     if (outfit)
     {
@@ -58,7 +63,19 @@ bool player_legs_controller::resolve_config(CActor* actor, shared_str& sect, sha
             model = m_last_model;
             return true;
         }
+    }
 
+    // Prefer the actor's live visual so dynamically swapped visuals (scripts/outfits/disguises) always match.
+    if (current_actor_visual.size() > 0)
+    {
+        sect = m_last_outfit_sect;
+        m_last_model = current_actor_visual;
+        model = m_last_model;
+        return true;
+    }
+
+    if (outfit)
+    {
         if (pSettings->line_exist(m_last_outfit_sect, "actor_visual"))
         {
             sect = m_last_outfit_sect;
@@ -74,7 +91,7 @@ bool player_legs_controller::resolve_config(CActor* actor, shared_str& sect, sha
     if (pSettings->line_exist("actor", "legs_visual"))
     {
         sect = m_last_outfit_sect;
-        m_last_model = pSettings->r_string(m_last_outfit_sect, "legs_visual");
+        m_last_model = pSettings->r_string("actor", "legs_visual");
         model = m_last_model;
         return true;
     }
@@ -116,31 +133,36 @@ bool player_legs_controller::ensure_model(const shared_str& sect, const shared_s
 
     destroy();
 
-    // Separate instance for the shadow pass: the full body shadow must not touch the hidden bones
-    // of the main model, which is drawn again after shadows (emissive, forward passes)
-    for (IKinematics** target : { &m_model, &m_shadow_model })
+    // Main pass uses a dedicated legs-only visual with upper-body bones hidden.
+    // The shadow pass renders actor->Visual() directly at m_legs_transform so full-body shadows
+    // always use the actor's live animated + IK-solved skeleton with zero hidden-bone interference.
+    IRenderVisual* raw = ::Render->model_Create(model.c_str());
+    if (!raw)
     {
-        IRenderVisual* raw = ::Render->model_Create(model.c_str());
-        if (!raw)
-        {
-            destroy();
-            warn_once("failed to create model [%s]", model.c_str());
-            return false;
-        }
-
-        IKinematics* K = smart_cast<IKinematics*>(raw);
-        if (!K)
-        {
-            ::Render->model_Delete(raw);
-            destroy();
-            warn_once("model [%s] is not a skeleton", model.c_str());
-            return false;
-        }
-
-        *target = K;
+        destroy();
+        warn_once("failed to create model [%s]", model.c_str());
+        return false;
     }
 
+    IKinematics* K = smart_cast<IKinematics*>(raw);
+    if (!K)
+    {
+        ::Render->model_Delete(raw);
+        destroy();
+        warn_once("model [%s] is not a skeleton", model.c_str());
+        return false;
+    }
+
+    m_model = K;
     m_visual_name = model;
+
+    static LPCSTR bonesToHide[] = { "bip01_neck", "bip01_l_upperarm", "bip01_r_upperarm" };
+    for (const auto& bone : bonesToHide)
+    {
+        u16 bone_id = m_model->LL_BoneID(bone);
+        if (bone_id != BI_NONE)
+            m_model->LL_SetBoneVisible(bone_id, false, true);
+    }
 
     if (pSettings->line_exist(sect, "legs_fwd_offset"))
         m_fwd_offset = pSettings->r_float(sect, "legs_fwd_offset");
@@ -158,7 +180,7 @@ bool player_legs_controller::ensure_model(const shared_str& sect, const shared_s
 float legs_spine_offset_y = 0.1f;
 void player_legs_controller::copy_bones_from_actor(CActor* actor)
 {
-    if (!actor || !m_model || !m_shadow_model)
+    if (!actor || !m_model || !actor->Visual())
         return;
 
     IKinematics* actor_K = actor->Visual()->dcast_PKinematics();
@@ -167,28 +189,35 @@ void player_legs_controller::copy_bones_from_actor(CActor* actor)
 
     actor_K->CalculateBones(TRUE);
 
-    // Full body for shadows
-    m_shadow_model->CopyBonesFrom(actor_K);
-
     // Legs only for the main pass
     m_model->CopyBonesFrom(actor_K);
 
-    if (auto BoneID = m_model->LL_BoneID("bip01_spine"); BoneID != BI_NONE)
+    // Offset spine & descendants vertically WITHOUT calling Bone_Calculate (m_model has no playing
+    // animations, so Bone_Calculate would overwrite the copied animation with raw bind pose!).
+    if (!fis_zero(legs_spine_offset_y))
     {
-        auto& BoneInstance = m_model->LL_GetData(BoneID);
-        auto& transform = m_model->LL_GetTransform(BoneInstance.GetParentID());
-        transform.c.y += legs_spine_offset_y;
-        m_model->Bone_Calculate(&BoneInstance, &transform);
+        if (u16 spine_id = m_model->LL_BoneID("bip01_spine"); spine_id != BI_NONE)
+        {
+            std::function<void(u16)> shift_spine = [&](u16 bid)
+            {
+                CBoneData& bd = m_model->LL_GetData(bid);
+                CBoneInstance& bi = m_model->LL_GetBoneInstance(bid);
+                bi.mTransformHidden.c.y += legs_spine_offset_y;
+                bi.mTransform.c.y += legs_spine_offset_y;
+                bi.mRenderTransform.mul_43(bi.mTransform, bd.m2b_transform);
+                for (CBoneData* child : bd.children)
+                    shift_spine(child->GetSelfID());
+            };
+            shift_spine(spine_id);
+        }
     }
 
     static LPCSTR bonesToHide[] = { "bip01_neck", "bip01_l_upperarm", "bip01_r_upperarm" };
     for (const auto& bone : bonesToHide)
     {
         u16 bone_id = m_model->LL_BoneID(bone);
-        if (bone_id != BI_NONE)
-        {
+        if (bone_id != BI_NONE && m_model->LL_GetBoneVisible(bone_id))
             m_model->LL_SetBoneVisible(bone_id, false, true);
-        }
     }
 }
 
@@ -219,7 +248,7 @@ void player_legs_controller::update(CActor* actor, bool isShadowPass)
     if (!ensure_model(sect, model))
         return;
 
-    // Bones of both models are set up once per frame, outside of the shadow pass
+    // Bones are set up once per frame, outside of the shadow pass
     if (!isShadowPass)
         copy_bones_from_actor(actor);
 
@@ -240,10 +269,6 @@ void player_legs_controller::update(CActor* actor, bool isShadowPass)
 
 void player_legs_controller::render(IDSGraphManager* DM, bool isShadowPass)
 {
-    IKinematics* model = isShadowPass ? m_shadow_model : m_model;
-    if (!model)
-        return;
-
     CActor* actor = Actor();
     if (!actor)
         return;
@@ -252,7 +277,9 @@ void player_legs_controller::render(IDSGraphManager* DM, bool isShadowPass)
     if (move_state & mcClimb)
         return;
 
-    IRenderVisual* visual = model->dcast_RenderVisual();
+    IRenderVisual* visual = isShadowPass
+        ? actor->Visual()
+        : (m_model ? m_model->dcast_RenderVisual() : nullptr);
     if (!visual)
         return;
 

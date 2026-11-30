@@ -65,14 +65,14 @@ void main(uint3 id : SV_DispatchThreadID)
     // 8 tileable directional trochoidal wave harmonics (integer k vectors => 100% seamless wrap!)
     static const float4 kWaves[8] =
     {
-        float4( 1.0f,  2.0f, 0.24f,  0.85f),
-        float4(-2.0f,  1.0f, 0.20f,  1.05f),
-        float4( 2.0f,  3.0f, 0.14f,  1.30f),
-        float4(-3.0f,  2.0f, 0.12f, -1.45f),
-        float4( 4.0f, -1.0f, 0.085f, 1.85f),
-        float4( 1.0f, -5.0f, 0.075f, 2.05f),
-        float4(-5.0f, -4.0f, 0.055f, 2.45f),
-        float4( 7.0f,  5.0f, 0.042f, -2.90f)
+        float4( 1.0f,  2.0f, 0.22f,  0.80f),
+        float4(-2.0f,  1.0f, 0.19f,  0.98f),
+        float4( 2.0f,  3.0f, 0.13f,  1.25f),
+        float4(-3.0f,  2.0f, 0.11f, -1.40f),
+        float4( 4.0f, -1.0f, 0.080f, 1.75f),
+        float4( 1.0f, -5.0f, 0.068f, 2.00f),
+        float4(-5.0f, -4.0f, 0.052f, 2.35f),
+        float4( 7.0f,  5.0f, 0.040f, -2.80f)
     };
 
     float height = 0.0f;
@@ -83,7 +83,7 @@ void main(uint3 id : SV_DispatchThreadID)
     for (int i = 0; i < 8; ++i)
     {
         float2 k = kWaves[i].xy;
-        float amp = kWaves[i].z * (0.75f + 0.55f * windSpeed + 0.20f * rain);
+        float amp = kWaves[i].z * (0.72f + 0.58f * windSpeed + 0.18f * rain);
         float omega = kWaves[i].w * speedScale;
         float phase = WATER_TWO_PI * dot(k, uv) + t * omega + float(i) * 1.37f;
 
@@ -91,16 +91,16 @@ void main(uint3 id : SV_DispatchThreadID)
         sincos(phase, s, c);
 
         // Trochoidal sharpening: slightly sharper crests and smoother troughs
-        float h = s + 0.18f * (s * s - 0.5f);
-        float dhdphi = c + 0.36f * s * c;
+        float h = s + 0.15f * (s * s - 0.5f);
+        float dhdphi = c + 0.30f * s * c;
 
         height += amp * h;
         grad += (amp * dhdphi) * k;
         curvature += amp * (-s);
     }
 
-    // Scale gradient into physical tangent-space slope
-    float2 normalSlope = grad * 0.16f;
+    // Scale gradient into physically balanced tangent-space slope (avoids oily over-steep crests)
+    float2 normalSlope = grad * 0.115f;
 
     // Dual-layer seamlessly-tileable animated Voronoi caustics
     float2 windFlow = float2(vRainWind.x, vRainWind.y) * (t * (0.04f + 0.06f * windSpeed));
