@@ -1,0 +1,105 @@
+#include "native_common.hlsli"
+
+// Shadow-Preserving Troy Sobotka AgX Filmic Grading & Highlight Roll-Off (Filmic & Punchy)
+// Preserves dark/night shadow visibility identically on both vanilla Anomaly and pre-tonemapped
+// modpacks (no double-gamma shadow crush) while applying AgX Inset/Outset highlight desaturation
+// to bright fires, muzzle flashes, anomalies, and sunlit skies.
+
+Texture2D<float4> g_SceneTex : register(t0);
+
+struct PSIn
+{
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+};
+
+// Row-major AgX Inset & Outset matrices (exact unit row sums preserve neutral greys)
+static const float3x3 AGX_INSET = float3x3(
+    0.84247906f, 0.07843360f, 0.07922375f,
+    0.04232824f, 0.87846864f, 0.07916613f,
+    0.04237565f, 0.07843360f, 0.87914297f
+);
+
+static const float3x3 AGX_OUTSET = float3x3(
+    1.19687900f, -0.09802088f, -0.09902975f,
+   -0.05289685f,  1.15190313f, -0.09896118f,
+   -0.05297163f, -0.09804345f,  1.15107368f
+);
+
+float3 AgXDefaultContrastApprox(float3 x)
+{
+    float3 x2 = x * x;
+    float3 x4 = x2 * x2;
+    return + 15.50f    * x4 * x2
+           - 40.14f    * x4 * x
+           + 31.96f    * x4
+           -  6.868f   * x2 * x
+           +  0.4298f  * x2
+           +  0.1191f  * x
+           -  0.00232f;
+}
+
+float3 EvalAgXCurve(float3 linearCol)
+{
+    const float minEv = -12.47393f;
+    const float maxEv =   4.026069f;
+    const float invRange = 1.0f / (maxEv - minEv);
+
+    float3 val = mul(AGX_INSET, max(linearCol, 0.0f));
+    val = clamp(log2(max(val, 1e-10f)), minEv, maxEv);
+    val = (val - minEv) * invRange;
+    val = AgXDefaultContrastApprox(val);
+    val = mul(AGX_OUTSET, max(val, 0.0f));
+    return saturate(val);
+}
+
+float4 main(PSIn i) : SV_Target
+{
+    int2 pix = int2(i.pos.xy);
+    float4 src = g_SceneTex.Load(int3(pix, 0));
+    float3 c = saturate(src.rgb);
+
+    float peak = max(c.r, max(c.g, c.b));
+    float luma = dot(c, float3(0.2126f, 0.7152f, 0.0722f));
+    bool punchy = (vTonemapParams.x > 1.5f);
+
+    // Evaluate AgX only on bright midtones & highlights so dark shadows/nights NEVER crush
+    float agxWeight = smoothstep(0.18f, 0.78f, peak);
+
+    float3 result = c;
+    if (agxWeight > 0.001f)
+    {
+        // Expand bright highlight headroom gently so saturated flames/anomalies roll off toward creamy white
+        float headroom = 1.0f + 2.2f * peak * peak;
+        float3 lin = pow(max(c, 1e-5f), 2.2f) * headroom;
+        float3 agxCol = EvalAgXCurve(lin);
+
+        // Normalize white point so 1.0 stays crisp white
+        float whiteNorm = EvalAgXCurve(float3(3.2f, 3.2f, 3.2f)).x;
+        agxCol = saturate(agxCol / max(whiteNorm, 0.5f));
+
+        // Preserve original luminance closely while adopting AgX's smooth highlight chroma & shoulder
+        float agxLuma = dot(agxCol, float3(0.2126f, 0.7152f, 0.0722f));
+        float lumRatio = clamp(luma / max(agxLuma, 0.02f), 0.88f, 1.12f);
+        agxCol = saturate(agxCol * lerp(lumRatio, 1.0f, smoothstep(0.55f, 0.98f, peak)));
+
+        result = lerp(c, agxCol, agxWeight * (punchy ? 0.92f : 0.78f));
+    }
+
+    // Subtle filmic saturation & midtone clarity without crushing dark shadows
+    float outLuma = dot(result, float3(0.2126f, 0.7152f, 0.0722f));
+    float satBoost = punchy ? 1.14f : 1.05f;
+    // Keep very dark shadows neutral so night noise never turns tinted
+    float satMask = smoothstep(0.04f, 0.25f, outLuma);
+    result = saturate(lerp(outLuma.xxx, result, lerp(1.0f, satBoost, satMask)));
+
+    if (punchy)
+    {
+        // Gentle midtone contrast lift (strictly protects shadows < 0.12)
+        float midMask = smoothstep(0.08f, 0.35f, outLuma) * (1.0f - smoothstep(0.75f, 0.98f, outLuma));
+        float3 sCurve = result * result * (3.0f - 2.0f * result);
+        result = saturate(lerp(result, sCurve, midMask * 0.22f));
+    }
+
+    return float4(result, src.a);
+}

@@ -4,6 +4,10 @@
 
 #include "../xrRender/dxEnvironmentRender.h"
 #include "r4_volumetric_froxels.h"
+#include "r4_native_graphics.h"
+#include "r4_native_lighting.h"
+#include "r4_native_post.h"
+#include "r4_upscaler.h"
 #include "svp_stats.h" // pip combine sub timers for the breakdown panel
 
 #define STENCIL_CULL 0
@@ -118,23 +122,29 @@ void CRenderTarget::phase_combine()
 	if (t_LUM_dest != rt_LUM_pool[1]->pTexture)
 		t_LUM_dest->surface_set(rt_LUM_pool[1]->pSurface);
 
-	if (RImplementation.o.ssao_hdao && RImplementation.o.ssao_ultra)
+	const bool use_native_gtao = (ps_r4_native_graphics && ps_r4_native_gtao && m_native_gfx && m_native_gfx->HasHiZThisFrame());
+	bool native_gtao_consumed_in_combine1 = false;
+
+	if (!use_native_gtao)
 	{
-		if (ps_r_ssao > 0)
+		if (RImplementation.o.ssao_hdao && RImplementation.o.ssao_ultra)
 		{
-			PROF_EVENT("PHASE_AMBIENT_OCCLUSION");
-			phase_hdao();
+			if (ps_r_ssao > 0)
+			{
+				PROF_EVENT("PHASE_AMBIENT_OCCLUSION");
+				phase_hdao();
+			}
 		}
-	}
-	else
-	{
-		if (RImplementation.o.ssao_opt_data)
+		else
 		{
-			phase_downsamp();
-			//phase_ssao();
+			if (RImplementation.o.ssao_opt_data)
+			{
+				phase_downsamp();
+				//phase_ssao();
+			}
+			else if (RImplementation.o.ssao_blur_on)
+				phase_ssao();
 		}
-		else if (RImplementation.o.ssao_blur_on)
-			phase_ssao();
 	}
 
 	// Save previus and current matrices
@@ -166,7 +176,32 @@ void CRenderTarget::phase_combine()
 			HW.pContext->ClearRenderTargetView(rt_ssfx_temp->pRT, ColorRGBA);
 			HW.pContext->ClearRenderTargetView(rt_ssfx_temp2->pRT, ColorRGBA);
 
-			if (RImplementation.o.ssfx_ao && ps_ssfx_ao.y > 0)
+			if (use_native_gtao)
+			{
+				tm_beg(svp_stats::SEC_C_AO);
+				ID3D11ShaderResourceView* posSrv = rt_Position ? rt_Position->pTexture->get_SRView() : nullptr;
+				ID3D11ShaderResourceView* mvSrv = rt_ssfx_motion_vectors ? rt_ssfx_motion_vectors->pTexture->get_SRView() : nullptr;
+				m_native_gfx->DispatchGTAO(posSrv, mvSrv, RImplementation.o.dx10_msaa != 0,
+					Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp);
+				if (m_native_gfx->HasGtaoThisFrame())
+				{
+					const u32 gw = Device.m_rt_view.dwWidth;
+					const u32 gh = Device.m_rt_view.dwHeight;
+					if (RImplementation.o.ssfx_ao && ps_ssfx_ao.y > 0)
+					{
+						if (rt_ssfx_temp) m_native_gfx->ExportGTAO(rt_ssfx_temp->pRT, gw, gh);
+						if (rt_ssfx_ao)   m_native_gfx->ExportGTAO(rt_ssfx_ao->pRT, gw, gh);
+						native_gtao_consumed_in_combine1 = true;
+					}
+					else if (RImplementation.o.ssao_hdao && RImplementation.o.ssao_ultra && ps_r_ssao > 0 && rt_ssao_temp)
+					{
+						m_native_gfx->ExportGTAO(rt_ssao_temp->pRT, gw, gh);
+						native_gtao_consumed_in_combine1 = true;
+					}
+				}
+				tm_end(svp_stats::SEC_C_AO);
+			}
+			else if (RImplementation.o.ssfx_ao && ps_ssfx_ao.y > 0)
 			{
 				ssfx_PrevPos_Requiered = true;
 				tm_beg(svp_stats::SEC_C_AO);
@@ -174,7 +209,24 @@ void CRenderTarget::phase_combine()
 				tm_end(svp_stats::SEC_C_AO);
 			}
 
-			if (RImplementation.o.ssfx_il && ps_ssfx_il.y > 0)
+			const bool use_native_ssgi = (ps_r4_native_graphics && ps_r4_native_ssgi && m_native_gfx && m_native_gfx->HasHiZThisFrame());
+			if (use_native_ssgi)
+			{
+				tm_beg(svp_stats::SEC_C_IL);
+				ID3D11ShaderResourceView* posSrv = rt_Position ? rt_Position->pTexture->get_SRView() : nullptr;
+				ID3D11ShaderResourceView* accumSrv = rt_Accumulator ? rt_Accumulator->pTexture->get_SRView() : nullptr;
+				ID3D11ShaderResourceView* diffuseSrv = rt_Color ? rt_Color->pTexture->get_SRView() : nullptr;
+				ID3D11ShaderResourceView* mvSrv = rt_ssfx_motion_vectors ? rt_ssfx_motion_vectors->pTexture->get_SRView() : nullptr;
+				const bool isSvp = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
+				m_native_gfx->DispatchSSGI(posSrv, accumSrv, diffuseSrv, mvSrv, RImplementation.o.dx10_msaa != 0, isSvp);
+				if (m_native_gfx->HasSsgiThisFrame() && rt_Accumulator)
+				{
+					m_native_gfx->ApplySSGIToAccumulator(rt_Accumulator->pRT, posSrv, diffuseSrv,
+						Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, RImplementation.o.dx10_msaa != 0);
+				}
+				tm_end(svp_stats::SEC_C_IL);
+			}
+			else if (RImplementation.o.ssfx_il && ps_ssfx_il.y > 0)
 			{
 				ssfx_PrevPos_Requiered = true;
 				tm_beg(svp_stats::SEC_C_IL);
@@ -411,6 +463,35 @@ void CRenderTarget::phase_combine()
 	}
 	tm_end(svp_stats::SEC_C_COMBINE1);
 
+	// Standalone Jimenez multi-bounce colored XeGTAO composite when combine_1 did not read an AO RT
+	if (use_native_gtao && !native_gtao_consumed_in_combine1 && !_menu_pp && m_native_gfx->HasGtaoThisFrame())
+	{
+		ID3D11RenderTargetView* sceneRtv = RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT;
+		m_native_gfx->ApplyGTAOStandalone(sceneRtv,
+			rt_Position->pTexture->get_SRView(),
+			rt_Color->pTexture->get_SRView(),
+			rt_Accumulator->pTexture->get_SRView(),
+			Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, RImplementation.o.dx10_msaa != 0);
+	}
+
+	// Native Physically-Based Sky Atmosphere + 3D Volumetric Clouds + Distant Aerial Perspective
+	// Composited BEFORE rt_Generic_temp copy + SSR + Water so wet puddles and water reflect live drifting 3D clouds
+	const bool svp_pass = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
+	if (ps_r4_native_graphics && (ps_r4_native_sky || ps_r4_native_clouds) && !_menu_pp &&
+		m_native_gfx && m_native_gfx->HasHiZThisFrame() && rt_Position)
+	{
+		if (ps_r4_native_clouds && !m_native_gfx->HasCloudsThisFrame())
+			m_native_gfx->DispatchCloudsAndShadows(false, svp_pass);
+
+		ID3D11RenderTargetView* sceneRtv = RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT;
+		ID3D11ShaderResourceView* tmSrv = rt_LUM_pool[0] ? rt_LUM_pool[0]->pTexture->get_SRView() : nullptr;
+		m_native_gfx->ApplySkyAndCloudsToScene(sceneRtv,
+			rt_Position->pTexture->get_SRView(),
+			tmSrv,
+			Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
+			RImplementation.o.dx10_msaa != 0, svp_pass);
+	}
+
 	//Copy previous rt
 	svp_copy_begin(SVP_CP_SCENE, rt_copy_bytes(rt_Generic_temp));
 	if (!RImplementation.o.dx10_msaa)
@@ -423,11 +504,33 @@ void CRenderTarget::phase_combine()
 	bool gen0_dirty = false;
 
 	// pip the SVP runs SSR + water like the main view, off and legacy fake SVP keep the stock skip
-	const bool svp_pass = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
 	// pip the deferred SSR runs on the scope at levels 0/1 (reflective surfaces), skipped at 2 (matte)
 	// r__ssfx_ssr_enable is the only off switch, the o.ssfx_ssr flag is shader presence and never clears
-	if (RImplementation.o.ssfx_ssr && ps_r__ssfx_ssr_enable
-		&& ((svp_pass && ps_r__svp_skip_ssr < 2) || !Device.m_SecondViewport.IsSVPFrame()))
+	const bool ssr_allowed = ps_r__ssfx_ssr_enable
+		&& ((svp_pass && ps_r__svp_skip_ssr < 2) || !Device.m_SecondViewport.IsSVPFrame());
+	const bool use_native_ssr = (ps_r4_native_graphics && ps_r4_native_ssr && ssr_allowed
+		&& m_native_gfx && m_native_gfx->HasHiZThisFrame());
+	if (use_native_ssr)
+	{
+		tm_beg(svp_stats::SEC_C_SSR);
+		ID3D11ShaderResourceView* posSrv = rt_Position ? rt_Position->pTexture->get_SRView() : nullptr;
+		ID3D11ShaderResourceView* diffuseSrv = rt_Color ? rt_Color->pTexture->get_SRView() : nullptr;
+		ID3D11ShaderResourceView* sceneSrv = rt_Generic_temp ? rt_Generic_temp->pTexture->get_SRView() : nullptr;
+		ID3D11ShaderResourceView* mvSrv = rt_ssfx_motion_vectors ? rt_ssfx_motion_vectors->pTexture->get_SRView() : nullptr;
+		ID3D11ShaderResourceView* env0Srv = t_envmap_0 ? t_envmap_0->get_SRView() : nullptr;
+		ID3D11ShaderResourceView* env1Srv = t_envmap_1 ? t_envmap_1->get_SRView() : nullptr;
+		ID3D11ShaderResourceView* tmSrv = rt_LUM_pool[0] ? rt_LUM_pool[0]->pTexture->get_SRView() : nullptr;
+		m_native_gfx->DispatchSSR(posSrv, diffuseSrv, sceneSrv, mvSrv, env0Srv, env1Srv, tmSrv,
+			RImplementation.o.dx10_msaa != 0, svp_pass);
+		if (m_native_gfx->HasSsrThisFrame())
+		{
+			ID3D11RenderTargetView* targetRtv = RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT;
+			m_native_gfx->ApplySSRToScene(targetRtv, Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight);
+			gen0_dirty = true;
+		}
+		tm_end(svp_stats::SEC_C_SSR);
+	}
+	else if (RImplementation.o.ssfx_ssr && ssr_allowed)
 	{
 		ssfx_PrevPos_Requiered = true;
 		tm_beg(svp_stats::SEC_C_SSR);
@@ -436,76 +539,187 @@ void CRenderTarget::phase_combine()
 		gen0_dirty = true; // the ssr combine pass composites straight into rt_Generic_0
 	}
 
-	// pip water SSR only at level 0 (the reflective water below needs it, the SSS shader discards it
-	// otherwise), always on the main
-	const bool water_chain = RImplementation.o.ssfx_water
-		&& ((svp_pass && ps_r__svp_skip_ssr == 0) || !Device.m_SecondViewport.IsSVPFrame());
-	// lean drops the whole chain with no water in the graph, one clear on the way in kills the stale reflection
-	const bool lean_water = (ps_r__pp_lean != 0) && RImplementation.GMBase.RGraph.mapWater.empty();
-	if (water_chain && lean_water)
+	// Native Deferred GGX Specular Refinement + Foliage Subsurface Backlight Translucency
+	if (ps_r4_native_graphics && (ps_r4_native_pbr_lighting || ps_r4_native_foliage_sss > 0.001f)
+		&& m_native_gfx && m_native_gfx->HasHiZThisFrame() && m_native_lighting && rt_Position && rt_Color)
 	{
-		if (!m_lean_water_cleared)
-		{
-			FLOAT ClearWater[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-			HW.pContext->ClearRenderTargetView(rt_ssfx_water->pRT, ClearWater);
-			m_lean_water_cleared = true;
-		}
-		svp_stats_lean_flags |= svp_stats::LEAN_WATER;
+		ID3D11RenderTargetView* targetRtv = RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT;
+		ID3D11ShaderResourceView* contactSrv = m_native_gfx->HasContactShadowsThisFrame()
+			? m_native_gfx->GetContactShadowSrv() : nullptr;
+		m_native_lighting->ApplyPBRLightingToScene(
+			m_native_gfx->GetRenderGraph(),
+			targetRtv,
+			rt_Position->pTexture->get_SRView(),
+			rt_Color->pTexture->get_SRView(),
+			contactSrv,
+			Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
+			RImplementation.o.dx10_msaa != 0);
+		gen0_dirty = true;
 	}
-	tm_beg(svp_stats::SEC_C_WATER);
-	if (water_chain && !lean_water)
+
+	// Native Clustered Deferred + Forward+ Dynamic Point/Spot GGX Specular Lighting
+	if (ps_r4_native_graphics && ps_r4_clustered_lights && !svp_pass
+		&& m_native_gfx && m_native_gfx->HasHiZThisFrame() && m_native_lighting
+		&& m_native_lighting->HasClustersThisFrame() && rt_Position && rt_Color)
 	{
-		m_lean_water_cleared = false;
-		FLOAT ColorRGBA[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-		HW.pContext->ClearRenderTargetView(rt_ssfx_temp->pRT, ColorRGBA);
-		HW.pContext->ClearRenderTargetView(rt_ssfx_temp2->pRT, ColorRGBA);
+		ID3D11RenderTargetView* targetRtv = RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT;
+		m_native_lighting->ApplyClusteredLightingToScene(
+			m_native_gfx->GetRenderGraph(),
+			targetRtv,
+			rt_Position->pTexture->get_SRView(),
+			rt_Color->pTexture->get_SRView(),
+			Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
+			RImplementation.o.dx10_msaa != 0);
+		gen0_dirty = true;
+	}
+
+	// Native Silhouette-Safe Micro-Relief POM + Directional Self-Shadowing
+	if (ps_r4_native_graphics && ps_r4_native_pom && ps_r4_native_pom_strength > 0.001f && !svp_pass
+		&& m_native_gfx && m_native_gfx->HasHiZThisFrame() && m_native_lighting && rt_Position && rt_Color)
+	{
+		ID3D11RenderTargetView* targetRtv = RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT;
+		m_native_lighting->ApplyPOMReliefToScene(
+			m_native_gfx->GetRenderGraph(),
+			targetRtv,
+			rt_Position->pTexture->get_SRView(),
+			rt_Color->pTexture->get_SRView(),
+			m_native_gfx->GetHiZSrv(),
+			Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
+			RImplementation.o.dx10_msaa != 0);
+		gen0_dirty = true;
+	}
+
+	const bool use_native_water = (ps_r4_native_graphics && ps_r4_native_water
+		&& m_native_gfx && m_native_gfx->HasHiZThisFrame());
+
+	if (use_native_water)
+	{
+		tm_beg(svp_stats::SEC_C_WATER);
+		if (!RImplementation.o.dx10_msaa)
+			u_setrt(rt_Generic_0, 0, 0, HW.pBaseZB);
+		else
+			u_setrt(rt_Generic_0_r, 0, 0, rt_MSAADepth->pZRT);
+
+		if (!RImplementation.GMBase.RGraph.mapWater.empty())
+		{
+			CNativeGraphics* rainSrc = (RImplementation.TargetMain && RImplementation.TargetMain->m_native_gfx)
+				? RImplementation.TargetMain->m_native_gfx : m_native_gfx;
+			ID3D11Texture2D* sceneTex = static_cast<ID3D11Texture2D*>(RImplementation.o.dx10_msaa
+				? rt_Generic_0_r->pTexture->surface_get() : rt_Generic_0->pTexture->surface_get());
+			ID3D11RenderTargetView* sceneRtv = RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT;
+			ID3D11DepthStencilView* depthDsv = RImplementation.o.dx10_msaa ? rt_MSAADepth->pZRT : HW.pBaseZB;
+			ID3D11ShaderResourceView* posSrv = rt_Position ? rt_Position->pTexture->get_SRView() : nullptr;
+
+			// Bind the live skybox cubemaps (sky_r_textures) rather than the diffuse hemi irradiance maps
+			// (t_envmap_0/1) so off-screen water reflection fallbacks match the actual skybox & clouds.
+			ID3D11ShaderResourceView* env0Srv = t_envmap_0 ? t_envmap_0->get_SRView() : nullptr;
+			ID3D11ShaderResourceView* env1Srv = t_envmap_1 ? t_envmap_1->get_SRView() : nullptr;
+			if (!_menu_pp && g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
+			{
+				CEnvDescriptorMixer& envdesc = *g_pGamePersistent->Environment().CurrentEnv;
+				dxEnvDescriptorMixerRender& envdescren = *(dxEnvDescriptorMixerRender*)(&*envdesc.m_pDescriptorMixer);
+				const STextureList& sky_textures = (CRenderThread::IsOnRenderThread() && envdescren.rt_snapshot_valid)
+					? envdescren.rt_sky_r_textures
+					: envdescren.sky_r_textures;
+				if (sky_textures.size() >= 1 && sky_textures[0].second && sky_textures[0].second->get_SRView())
+					env0Srv = sky_textures[0].second->get_SRView();
+				if (sky_textures.size() >= 2 && sky_textures[1].second && sky_textures[1].second->get_SRView())
+					env1Srv = sky_textures[1].second->get_SRView();
+			}
+
+			ID3D11ShaderResourceView* tmSrv = rt_LUM_pool[0] ? rt_LUM_pool[0]->pTexture->get_SRView() : nullptr;
+			ID3D11ShaderResourceView* rainOccSrv = (rainSrc && rainSrc->HasRainOcclusion()) ? rainSrc->GetRainOccSrv() : nullptr;
+			const Fmatrix& rainOccVp = rainSrc ? rainSrc->GetRainOcclusionViewProj() : Fidentity;
+			const bool rainOccValid = (rainSrc && rainSrc->HasRainOcclusion());
+
+			if (m_native_gfx->RenderWater(sceneTex, sceneRtv, depthDsv, posSrv, env0Srv, env1Srv, tmSrv,
+				rainOccSrv, rainOccVp, rainOccValid,
+				Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
+				RImplementation.o.dx10_msaa != 0, svp_pass, !svp_pass))
+			{
+				gen0_dirty = true;
+			}
+			_RELEASE(sceneTex);
+		}
+		else if (ps_r__pp_lean != 0)
+		{
+			svp_stats_lean_flags |= svp_stats::LEAN_WATER;
+		}
+		tm_end(svp_stats::SEC_C_WATER);
+	}
+	else
+	{
+		// pip water SSR only at level 0 (the reflective water below needs it, the SSS shader discards it
+		// otherwise), always on the main
+		const bool water_chain = RImplementation.o.ssfx_water
+			&& ((svp_pass && ps_r__svp_skip_ssr == 0) || !Device.m_SecondViewport.IsSVPFrame());
+		// lean drops the whole chain with no water in the graph, one clear on the way in kills the stale reflection
+		const bool lean_water = (ps_r__pp_lean != 0) && RImplementation.GMBase.RGraph.mapWater.empty();
+		if (water_chain && lean_water)
+		{
+			if (!m_lean_water_cleared)
+			{
+				FLOAT ClearWater[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+				HW.pContext->ClearRenderTargetView(rt_ssfx_water->pRT, ClearWater);
+				m_lean_water_cleared = true;
+			}
+			svp_stats_lean_flags |= svp_stats::LEAN_WATER;
+		}
+		tm_beg(svp_stats::SEC_C_WATER);
+		if (water_chain && !lean_water)
+		{
+			m_lean_water_cleared = false;
+			FLOAT ColorRGBA[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+			HW.pContext->ClearRenderTargetView(rt_ssfx_temp->pRT, ColorRGBA);
+			HW.pContext->ClearRenderTargetView(rt_ssfx_temp2->pRT, ColorRGBA);
+
+			if (!RImplementation.o.dx10_msaa)
+				u_setrt(rt_ssfx_temp, 0, 0, 0);
+			else
+				u_setrt(rt_ssfx_temp, 0, 0, 0);
+
+			float w = float(Device.m_rt_view.dwWidth);
+			float h = float(Device.m_rt_view.dwHeight);
+
+			// Render Scale
+			set_viewport_size(HW.pContext, w / ps_ssfx_water.x, h / ps_ssfx_water.x);
+
+			// Render Water SSR
+			RCache.set_xform_world(Fidentity);
+			RImplementation.GMBase.r_dsgraph_render_water_ssr();
+
+			// Restore Viewport
+			set_viewport_size(HW.pContext, w, h);
+
+			// Save Frame
+			svp_copy_begin(SVP_CP_SCENE, rt_copy_bytes(rt_ssfx_water));
+			HW.pContext->CopyResource(rt_ssfx_water->pTexture->surface_get(), rt_ssfx_temp->pTexture->surface_get());
+			svp_copy_end(SVP_CP_SCENE);
+
+			// Water SSR Blur
+			phase_ssfx_water_blur();
+
+			// Water waves
+			phase_ssfx_water_waves();
+		}
 
 		if (!RImplementation.o.dx10_msaa)
-			u_setrt(rt_ssfx_temp, 0, 0, 0);
+			u_setrt(rt_Generic_0, 0, 0, HW.pBaseZB);
 		else
-			u_setrt(rt_ssfx_temp, 0, 0, 0);
+			u_setrt(rt_Generic_0_r, 0, 0, rt_MSAADepth->pZRT);
 
-		float w = float(Device.m_rt_view.dwWidth);
-		float h = float(Device.m_rt_view.dwHeight);
-
-		// Render Scale
-		set_viewport_size(HW.pContext, w / ps_ssfx_water.x, h / ps_ssfx_water.x);
-
-		// Render Water SSR
+		// Final water rendering ( All the code above can be omitted if the Water module isn't installed )
+		// pip the SSS water shader flattens the scope water (ssfx_issvp), force_water_reflect turns the
+		// reflection back on for the SVP draw at level 0, do not clear the shared mapWater (main pass needs it)
+		Device.m_SecondViewport.force_water_reflect = svp_pass && (ps_r__svp_skip_ssr == 0);
 		RCache.set_xform_world(Fidentity);
-		RImplementation.GMBase.r_dsgraph_render_water_ssr();
-
-		// Restore Viewport
-		set_viewport_size(HW.pContext, w, h);
-
-		// Save Frame
-		svp_copy_begin(SVP_CP_SCENE, rt_copy_bytes(rt_ssfx_water));
-		HW.pContext->CopyResource(rt_ssfx_water->pTexture->surface_get(), rt_ssfx_temp->pTexture->surface_get());
-		svp_copy_end(SVP_CP_SCENE);
-
-		// Water SSR Blur
-		phase_ssfx_water_blur();
-
-		// Water waves
-		phase_ssfx_water_waves();
+		const u32 water_calls0 = RCache.stat.calls;
+		RImplementation.GMBase.r_dsgraph_render_water(!svp_pass);
+		if (RCache.stat.calls != water_calls0)
+			gen0_dirty = true;
+		Device.m_SecondViewport.force_water_reflect = false;
+		tm_end(svp_stats::SEC_C_WATER);
 	}
-
-	if (!RImplementation.o.dx10_msaa)
-		u_setrt(rt_Generic_0, 0, 0, HW.pBaseZB);
-	else
-		u_setrt(rt_Generic_0_r, 0, 0, rt_MSAADepth->pZRT);
-
-	// Final water rendering ( All the code above can be omitted if the Water module isn't installed )
-	// pip the SSS water shader flattens the scope water (ssfx_issvp), force_water_reflect turns the
-	// reflection back on for the SVP draw at level 0, do not clear the shared mapWater (main pass needs it)
-	Device.m_SecondViewport.force_water_reflect = svp_pass && (ps_r__svp_skip_ssr == 0);
-	RCache.set_xform_world(Fidentity);
-	const u32 water_calls0 = RCache.stat.calls;
-	RImplementation.GMBase.r_dsgraph_render_water(!svp_pass);
-	if (RCache.stat.calls != water_calls0)
-		gen0_dirty = true;
-	Device.m_SecondViewport.force_water_reflect = false;
-	tm_end(svp_stats::SEC_C_WATER);
 
 	tm_beg(svp_stats::SEC_C_RAIN);
 	{
@@ -524,6 +738,22 @@ void CRenderTarget::phase_combine()
 		g_pGamePersistent->Environment().RenderLast(); // rain/thunder-bolts
 		if (RCache.stat.calls != last_calls0)
 			gen0_dirty = true;
+
+		// Native multi-layer volumetric storm rain curtains + ground splash mist (roof- & depth-occluded)
+		if (ps_r4_native_graphics && ps_r4_native_rain && m_native_gfx && m_native_gfx->HasHiZThisFrame() && rt_Position)
+		{
+			ID3D11RenderTargetView* sceneRtv = RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT;
+			ID3D11ShaderResourceView* rainOccSrv = (RImplementation.TargetMain && RImplementation.TargetMain->m_native_gfx)
+				? RImplementation.TargetMain->m_native_gfx->GetRainOccSrv() : nullptr;
+			const Fmatrix& rainOccVp = (RImplementation.TargetMain && RImplementation.TargetMain->m_native_gfx)
+				? RImplementation.TargetMain->m_native_gfx->GetRainOcclusionViewProj() : Fidentity;
+			const bool rainOccOk = (RImplementation.TargetMain && RImplementation.TargetMain->m_native_gfx)
+				? RImplementation.TargetMain->m_native_gfx->HasRainOcclusion() : false;
+			if (m_native_gfx->RenderStormRain(sceneRtv, rt_Position->pTexture->get_SRView(),
+				rainOccSrv, rainOccVp, rainOccOk,
+				Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, RImplementation.o.dx10_msaa != 0, svp_pass))
+				gen0_dirty = true;
+		}
 	}
 	tm_end(svp_stats::SEC_C_RAIN);
 
@@ -689,10 +919,11 @@ void CRenderTarget::phase_combine()
 	// pip with DLSS on, skip the SVP engine AA/post so rt_Generic_0$svp stays aliased + jittered for the
 	// eval (DLSS does its own reconstruction), main + off + gate-0 keep the stock AA path unchanged
 	const bool svp_dlss_skip_aa = (ps_r__svp_dlss != 0 && Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp);
+	const bool taa_avail = RImplementation.o.ssfx_taa || (ps_r4_native_graphics && ps_r4_native_taa && m_native_gfx && m_native_gfx->HasHiZThisFrame());
 
 	// pip the SVP runs TAA before motion blur + the lens paint so it reprojects with the SVP's own
 	// motion vectors, the main view keeps its TAA at the end (below)
-	if (RImplementation.o.ssfx_taa && ps_ssfx_taa.x > 0 &&
+	if (taa_avail && ps_ssfx_taa.x > 0 &&
 		Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp && !svp_dlss_skip_aa)
 	{
 		phase_ssfx_taa();
@@ -736,7 +967,19 @@ void CRenderTarget::phase_combine()
 			|| !Device.m_SecondViewport.IsSVPFrame())
 		{
 			tm_beg(svp_stats::SEC_C_BLOOM);
-			phase_ssfx_bloom();
+			if (ps_r4_native_graphics && ps_r4_native_bloom && m_native_gfx && m_native_gfx->HasHiZThisFrame() && rt_Generic_0 && rt_ssfx_bloom1)
+			{
+				m_native_gfx->DispatchAndExportBloom(
+					rt_Generic_0->pTexture->get_SRView(),
+					rt_ssfx_bloom1->pRT,
+					_max(1u, Device.m_rt_view.dwWidth / 2u),
+					_max(1u, Device.m_rt_view.dwHeight / 2u),
+					svp_pass);
+			}
+			else
+			{
+				phase_ssfx_bloom();
+			}
 			tm_end(svp_stats::SEC_C_BLOOM);
 		}
 		else
@@ -797,16 +1040,21 @@ void CRenderTarget::phase_combine()
 		phase_fakescope(); //crookr
 	}
 
-    //SMAA
-	if (ps_smaa_quality && !svp_dlss_skip_aa) // pip skip on the DLSS SVP pass (eval reconstructs)
+	// main + off path TAA / Hardware Upscaler at the stock position (the true-PiP SVP ran its TAA early, above)
+	const bool isMainTarget = (this == RImplementation.TargetMain);
+	const bool hwUpscalerReady = (isMainTarget && !svp_pass_now && ps_r4_upscaler >= 2 &&
+		CNativeUpscalerManager::Instance().IsHardwareUpscalerActive(ps_r4_upscaler) && !RImplementation.o.dx10_msaa);
+
+    //SMAA (skip when a hardware temporal upscaler is active so sub-pixel jittered edges stay intact for DLSS/FSR)
+	if (ps_smaa_quality && !svp_dlss_skip_aa && !hwUpscalerReady)
 	{
         //PIX_EVENT(SMAA);
         phase_smaa();
         RCache.set_Stencil(FALSE);
     }
 	
-	// main + off path TAA at the stock position (the true-PiP SVP ran its TAA early, above)
-	if (RImplementation.o.ssfx_taa && ps_ssfx_taa.x > 0 &&
+	const bool isScaledMain = (isMainTarget && !svp_pass_now && IsScaled() && rt_scene_aa && rt_scene_final);
+	if (((taa_avail && ps_ssfx_taa.x > 0) || hwUpscalerReady || isScaledMain) &&
 		!(Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp))
 	{
 		tm_beg(svp_stats::SEC_C_TAA);
@@ -816,7 +1064,7 @@ void CRenderTarget::phase_combine()
 
 	// pip clear the scope capture maps at the main-pass tail after every consumer (lens composite,
 	// nvg split, taa mask stamp), unconditional of the taa path, frame-start clear covers staleness
-	if (this == RImplementation.TargetMain)
+	if (isMainTarget)
 	{
 		RImplementation.GMBase.RGraph.mapScopeHUDSorted.clear();
 		RImplementation.GMBase.RGraph.mapScopeHUDObjective.clear();
@@ -830,6 +1078,78 @@ void CRenderTarget::phase_combine()
 		svp_copy_end(SVP_CP_HIST);
 	}
 
+	// When dynamic render resolution is active, switch to native display resolution after upscaling
+	// so AgX, combine_2, phase_pp, and all HUD/UI/ImGui render at 100% display resolution.
+	static const shared_str s_rtNameGeneric0(r2_RT_generic0);
+	static const shared_str s_rtNameAlbedo(r2_RT_albedo);
+	static const shared_str s_rtNameGeneric(r2_RT_generic);
+	static const shared_str s_rtNamePos(r2_RT_P);
+	if (isScaledMain)
+	{
+		SwitchToDisplayResolution();
+		RCache.override_Texture(s_rtNameGeneric0, rt_scene_aa->pTexture);
+		if (rt_upscaled_pos && rt_upscaled_pos->pTexture)
+			RCache.override_Texture(s_rtNamePos, rt_upscaled_pos->pTexture);
+	}
+
+	// Native AgX Filmic Tonemapping (SDR only; automatically defers to HDR10, NVG, and HeatVision)
+	// Skip on SVP pass so True PIP scope pixels are tonemapped exactly once on the main pass after lens composite.
+	const bool native_agx_enabled = (ps_r4_native_graphics && ps_r4_native_tonemap > 0 &&
+		!RImplementation.o.dx11_hdr10 && !_menu_pp &&
+		ps_r2_nightvision == 0 && ps_r2_heatvision == 0 &&
+		m_native_gfx && m_native_gfx->HasHiZThisFrame() && rt_Generic_0 && rt_Generic);
+	const bool use_native_agx = native_agx_enabled && !svp_pass_now;
+	if (use_native_agx)
+	{
+		if (isScaledMain)
+		{
+			ID3D11Texture2D* agxTmpTex = nullptr;
+			ID3D11ShaderResourceView* agxTmpSrv = nullptr;
+			if (m_native_gfx->EnsureUpscaleOutput(DisplayWidth, DisplayHeight, &agxTmpTex, &agxTmpSrv))
+			{
+				HW.pContext->CopyResource(agxTmpTex, rt_scene_aa->pTexture->surface_get());
+				m_native_gfx->ApplyAgXTonemap(rt_scene_aa->pRT, agxTmpSrv,
+					DisplayWidth, DisplayHeight,
+					ps_r4_native_tonemap, ps_r2_tnmp_exposure);
+			}
+		}
+		else
+		{
+			HW.pContext->CopyResource(rt_Generic->pTexture->surface_get(), rt_Generic_0->pTexture->surface_get());
+			m_native_gfx->ApplyAgXTonemap(rt_Generic_0->pRT, rt_Generic->pTexture->get_SRView(),
+				Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
+				ps_r4_native_tonemap, ps_r2_tnmp_exposure);
+		}
+	}
+
+	// Native Compute Post-Processing: Separable Bokeh ADS DoF, McGuire Tile-Max Motion Blur & Visor Raindrops
+	if (ps_r4_native_graphics && !_menu_pp && !svp_pass && m_native_gfx && m_native_gfx->HasHiZThisFrame() && m_native_post)
+	{
+		ID3D11Texture2D* postSceneTex = static_cast<ID3D11Texture2D*>(isScaledMain
+			? rt_scene_aa->pTexture->surface_get()
+			: rt_Generic_0->pTexture->surface_get());
+		ID3D11ShaderResourceView* postSceneSrv = isScaledMain
+			? rt_scene_aa->pTexture->get_SRView()
+			: rt_Generic_0->pTexture->get_SRView();
+		ID3D11ShaderResourceView* postPosSrv = (isScaledMain && rt_upscaled_pos)
+			? rt_upscaled_pos->pTexture->get_SRView()
+			: (rt_Position ? rt_Position->pTexture->get_SRView() : nullptr);
+		ID3D11ShaderResourceView* postMvSrv = rt_ssfx_motion_vectors
+			? rt_ssfx_motion_vectors->pTexture->get_SRView() : nullptr;
+		const u32 postW = isScaledMain ? DisplayWidth : Device.m_rt_view.dwWidth;
+		const u32 postH = isScaledMain ? DisplayHeight : Device.m_rt_view.dwHeight;
+		const bool isPipOn = Device.true_pip_on && Device.IsRenderSVPActive();
+		const bool isIndoors = (Device.m_rt_env.hemi_color.magnitude() < 0.04f);
+
+		m_native_post->ExecutePostPasses(
+			m_native_gfx->GetRenderGraph(),
+			postSceneTex, postSceneSrv, postPosSrv, postMvSrv,
+			m_native_gfx->GetSTBNBlueNoiseSrv(),
+			postW, postH,
+			isScaledMain ? false : (RImplementation.o.dx10_msaa != 0),
+			svp_pass, isPipOn, isIndoors);
+	}
+
 	// PP enabled ?
 	//	Render to RT texture to be able to copy RT even in windowed mode.
 	BOOL PP_Complex = u_need_PP() | (BOOL)RImplementation.m_bMakeAsyncSS;
@@ -839,7 +1159,12 @@ void CRenderTarget::phase_combine()
 	PP_Complex = TRUE;
 
 	// Combine everything + perform AA
-	if (RImplementation.o.dx10_msaa)
+	if (isScaledMain)
+	{
+		if (PP_Complex) u_setrt(rt_scene_final, 0, 0, HW.secret_pBaseZB); // Display-res LDR/HDR RT
+		else u_setrt(Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, HW.secret_pBaseRT, NULL, NULL, HW.secret_pBaseZB);
+	}
+	else if (RImplementation.o.dx10_msaa)
 	{
 		if (PP_Complex) u_setrt(rt_Generic, 0, 0, HW.pBaseZB); // LDR RT
 		else u_setrt(Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, HW.pBaseRT,NULL,NULL, HW.pBaseZB);
@@ -953,7 +1278,7 @@ void CRenderTarget::phase_combine()
 
 		RCache.set_c("tnmp_exposure", ps_r2_tnmp_exposure);
 		RCache.set_c("tnmp_gamma", ps_r2_tnmp_gamma);
-		RCache.set_c("tnmp_onoff", ps_r2_tnmp_onoff);
+		RCache.set_c("tnmp_onoff", native_agx_enabled ? 0.0f : ps_r2_tnmp_onoff);
 
 		//////////
 
@@ -963,7 +1288,7 @@ void CRenderTarget::phase_combine()
 	tm_end(svp_stats::SEC_C_COMBINE2);
 	RCache.set_Stencil(FALSE);
 
-	if (RImplementation.o.dx11_hdr10) {
+	if (RImplementation.o.dx11_hdr10 && !isScaledMain) {
 		// TODO: we should be able to avoid a copy if both are enabled
 		if (ps_r4_hdr10_bloom_on) {
 			HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), rt_Color->pTexture->surface_get());
@@ -984,10 +1309,37 @@ void CRenderTarget::phase_combine()
 	// pip the svp pass skips phase_pp, it writes the real backbuffer
 	if (PP_Complex && !(Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp))
 	{
+		static const shared_str s_rtNameSceneFinal(r2_RT_scene_final);
+		static const shared_str s_rtNameSceneAA(r2_RT_scene_aa);
+		if (isScaledMain)
+		{
+			RCache.override_Texture(s_rtNameAlbedo, rt_scene_final->pTexture);
+			RCache.override_Texture(s_rtNameGeneric, rt_scene_final->pTexture);
+			RCache.override_Texture(s_rtNameSceneFinal, rt_scene_final->pTexture);
+			RCache.override_Texture(s_rtNameSceneAA, rt_scene_aa->pTexture);
+		}
+		else if (isMainTarget)
+		{
+			// Ensure shader packs sampling $user$scene_final / $user$scene_aa see the unscaled targets cleanly
+			ref_rt& finalSrc = RImplementation.o.dx10_msaa ? rt_Generic : rt_Color;
+			if (finalSrc && finalSrc->pTexture)
+				RCache.override_Texture(s_rtNameSceneFinal, finalSrc->pTexture);
+			if (rt_Generic_0 && rt_Generic_0->pTexture)
+				RCache.override_Texture(s_rtNameSceneAA, rt_Generic_0->pTexture);
+		}
 		PIX_EVENT(phase_pp);
 		tm_beg(svp_stats::SEC_C_COMBINE2);
 		phase_pp();
 		tm_end(svp_stats::SEC_C_COMBINE2);
+	}
+
+	if (isScaledMain)
+	{
+		RCache.override_Texture(s_rtNameGeneric0, rt_Generic_0->pTexture);
+		RCache.override_Texture(s_rtNameAlbedo, rt_Color->pTexture);
+		RCache.override_Texture(s_rtNameGeneric, rt_Generic->pTexture);
+		if (rt_Position && rt_Position->pTexture)
+			RCache.override_Texture(s_rtNamePos, rt_Position->pTexture);
 	}
 
 	//	Re-adapt luminance

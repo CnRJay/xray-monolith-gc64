@@ -106,9 +106,83 @@ void CRenderTarget::phase_smaa()
 }
 
 #if defined(USE_DX11)
+#include "../xrRenderPC_R4/r4_native_graphics.h"
+#include "../xrRenderPC_R4/r4_upscaler.h"
 
 void CRenderTarget::phase_ssfx_taa()
 {
+	const bool isMainTarget = (this == RImplementation.TargetMain);
+	const bool isSvpPass = (Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp);
+	const bool isScaledMain = (isMainTarget && !isSvpPass && IsScaled() && rt_scene_aa);
+	const bool hwUpscalerActive = (isMainTarget && !isSvpPass && ps_r4_upscaler >= 2 &&
+		CNativeUpscalerManager::Instance().IsHardwareUpscalerActive(ps_r4_upscaler) &&
+		RImplementation.o.dx10_msaa == 0 && m_native_gfx && rt_Generic_0 && rt_Position);
+	const bool nativeTaaActive = (ps_r4_native_graphics && ps_r4_native_taa && ps_r4_upscaler > 0 &&
+		m_native_gfx && m_native_gfx->HasHiZThisFrame() && rt_Generic_0 && rt_Position);
+
+	// Unified Native Upscaler / Temporal Reconstruction seam (NVIDIA DLSS 4.5 / AMD FSR 3.1 / Native Compute TAA+RCAS)
+	if (hwUpscalerActive || nativeTaaActive)
+	{
+		// Preserve True PIP scope lens hard-skip mask in rt_ssfx_motion_vectors.a before upscaling / TAA resolve
+		if (ps_r__svp_taa_mask && Device.true_pip_on && !isSvpPass
+			&& isMainTarget && Device.IsRenderSVPActive()
+			&& !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty() && rt_ssfx_motion_vectors)
+		{
+			PIX_EVENT(SVP_TAA_HARD_MASK);
+			EnsureScopeShaders();
+			u_setrt(rt_ssfx_motion_vectors, nullptr, nullptr, nullptr);
+			const u32 calls_before = RCache.stat.calls;
+			draw_scope(s_svp_taa_stamp, []()
+			{
+				RCache.set_c("scope_phase", 0);
+				RCache.set_ColorWriteEnable(D3DCOLORWRITEENABLE_ALPHA);
+			});
+			RCache.set_ColorWriteEnable();
+			if ((RCache.stat.calls - calls_before) && ps_r__svp_stats)
+				++svp_stats_taa_stamp;
+		}
+
+		const u32 renderW = Width > 0 ? Width : Device.m_rt_view.dwWidth;
+		const u32 renderH = Height > 0 ? Height : Device.m_rt_view.dwHeight;
+		const u32 dispW = isScaledMain ? DisplayWidth : renderW;
+		const u32 dispH = isScaledMain ? DisplayHeight : renderH;
+
+		SNativeUpscalerInputs uin{};
+		uin.colorInputTex = static_cast<ID3D11Texture2D*>(rt_Generic_0->pTexture->surface_get());
+		uin.colorSrv = rt_Generic_0->pTexture->get_SRView();
+		uin.colorRtv = isScaledMain ? rt_scene_aa->pRT : rt_Generic_0->pRT;
+		uin.depthTex = GetHardwareDepthTex();
+		uin.posSrv = rt_Position->pTexture->get_SRView();
+		uin.motionVecSrv = rt_ssfx_motion_vectors ? rt_ssfx_motion_vectors->pTexture->get_SRView() : nullptr;
+		uin.exposureSrv = rt_LUM_pool[0] ? rt_LUM_pool[0]->pTexture->get_SRView() : nullptr;
+		uin.frameIndex = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
+		uin.renderWidth = renderW;
+		uin.renderHeight = renderH;
+		uin.displayWidth = dispW;
+		uin.displayHeight = dispH;
+		uin.dlssPreset = ps_r4_dlss_preset;
+		uin.sharpness = ps_r4_native_rcas_sharpness;
+		uin.msaa = (RImplementation.o.dx10_msaa != 0);
+		uin.isSVP = isSvpPass;
+		uin.isHDR = (RImplementation.o.dx11_hdr10 != 0);
+		uin.resetHistory = m_taa_seed_history;
+
+		if (CNativeUpscalerManager::Instance().Evaluate(m_native_gfx, ps_r4_upscaler, ps_r4_upscaler_quality, HW.Caps.id_vendor, uin))
+		{
+			m_taa_seed_history = false;
+			if (isScaledMain && rt_upscaled_pos)
+			{
+				m_native_gfx->UpscalePosAndHeat(
+					rt_Position->pTexture->get_SRView(),
+					rt_Heat ? rt_Heat->pTexture->get_SRView() : nullptr,
+					rt_upscaled_pos->pRT,
+					rt_upscaled_heat ? rt_upscaled_heat->pRT : nullptr,
+					dispW, dispH, RImplementation.o.dx10_msaa != 0);
+			}
+			return;
+		}
+	}
+
 	// a scope edge swaps the content source under the resolve, seed the history with the current
 	// frame so a stale scene never ghosts through
 	if (m_taa_seed_history)

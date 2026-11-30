@@ -39,16 +39,26 @@ namespace luabind { namespace detail
 		{
 			overload_t()
 		        : construct_fun(nullptr),
-		          wrapped_construct_fun(nullptr) 
+		          wrapped_construct_fun(nullptr),
+		          inplace_construct_fun(nullptr),
+		          inplace_size(0),
+		          inplace_align(1)
 			{
 			}
 
 			typedef void*(*construct_ptr)(lua_State*, weak_ref const&);
 			typedef void*(*wrapped_construct_ptr)(lua_State*, weak_ref const&);
+			typedef void*(*inplace_construct_ptr)(lua_State*, void*);
 			typedef void(*get_signature_ptr)(lua_State*, string_class&);
 
 			void set_constructor(construct_ptr f) { construct_fun = f; }
 			void set_wrapped_constructor(wrapped_construct_ptr f) { wrapped_construct_fun = f; }
+			void set_inplace_constructor(inplace_construct_ptr f, size_t sz, size_t align)
+			{
+				inplace_construct_fun = f;
+				inplace_size = sz;
+				inplace_align = align;
+			}
 
 			void* construct(lua_State* L, weak_ref const& backref) const
 			{ 
@@ -58,12 +68,20 @@ namespace luabind { namespace detail
 			void* construct_wrapped(lua_State* L, weak_ref const& ref) const { return wrapped_construct_fun(L, ref); } 
 			bool has_wrapped_construct() const { return wrapped_construct_fun != nullptr; }
 
+			void* construct_inplace(lua_State* L, void* storage) const { return inplace_construct_fun(L, storage); }
+			bool has_inplace_construct() const { return inplace_construct_fun != nullptr; }
+			size_t get_inplace_size() const { return inplace_size; }
+			size_t get_inplace_align() const { return inplace_align; }
+
 			void set_arity(const int arity) { m_arity = arity; }
 
 		private:
 
 			construct_ptr construct_fun;
 			wrapped_construct_ptr wrapped_construct_fun;
+			inplace_construct_ptr inplace_construct_fun;
+			size_t inplace_size;
+			size_t inplace_align;
 
 		};
 

@@ -1,0 +1,50 @@
+#include "native_common.hlsli"
+
+// Multiplicative pass onto rt_Accumulator right after direct sunlight:
+// Projects the 256x256 world-space moving cloud shadow map onto sunlit world geometry
+
+#ifdef USE_MSAA
+Texture2DMS<float4> g_Position    : register(t0);
+#else
+Texture2D<float4>   g_Position    : register(t0);
+#endif
+Texture2D<float>    g_CloudShadow : register(t1);
+
+SamplerState g_SmpLinear : register(s0);
+
+struct PSIn
+{
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+};
+
+float4 main(PSIn i) : SV_Target
+{
+    if (vSsrFog.w > 0.5f || vCloudShadowParams.w <= 0.005f)
+        return float4(1.0f, 1.0f, 1.0f, 1.0f);
+
+    int2 pix = int2(i.pos.xy);
+#ifdef USE_MSAA
+    float viewZ = g_Position.Load(pix, 0).z;
+#else
+    float viewZ = g_Position.Load(int3(pix, 0)).z;
+#endif
+
+    if (viewZ <= 0.001f || isnan(viewZ) || isinf(viewZ))
+        return float4(1.0f, 1.0f, 1.0f, 1.0f);
+
+    float3 viewPos = ReconstructViewPos(i.uv, viewZ);
+    float3 worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
+
+    float2 shadowUv = (worldPos.xz - vCloudShadowParams.xy) / max(vCloudShadowParams.z, 1.0f) + 0.5f;
+    float2 edgeDist = min(shadowUv, 1.0f - shadowUv);
+    float inBox = smoothstep(0.02f, 0.14f, min(edgeDist.x, edgeDist.y));
+    if (inBox <= 0.001f)
+        return float4(1.0f, 1.0f, 1.0f, 1.0f);
+
+    float cloudTrans = g_CloudShadow.SampleLevel(g_SmpLinear, shadowUv, 0.0f);
+    // Keep sunlit contrast punchy without crushing direct sun to zero (leaves soft diffuse bounce feel)
+    float sunMod = lerp(0.32f, 1.0f, saturate(cloudTrans));
+    float finalMul = lerp(1.0f, sunMod, inBox * saturate(vCloudShadowParams.w));
+    return float4(finalMul, finalMul, finalMul, 1.0f);
+}

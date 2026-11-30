@@ -410,6 +410,18 @@ void CCameraManager::Update(const Fvector& P, const Fvector& D, const Fvector& N
 	UpdateDeffered();
 }
 
+void CCameraManager::UpdateDemoWhilePaused()
+{
+	UpdateDeffered();
+	if (!GetCamEffector(cefDemo))
+		return;
+
+	m_cam_info.dont_apply = false;
+	UpdateCamEffectors();
+	if (false == m_cam_info.dont_apply && m_bAutoApply)
+		ApplyDevice(VIEWPORT_NEAR);
+}
+
 bool CCameraManager::ProcessCameraEffector(CEffectorCam* eff)
 {
 	if (eff->Valid() && eff->ProcessCam(m_cam_info))

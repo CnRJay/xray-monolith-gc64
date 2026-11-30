@@ -233,6 +233,9 @@ void dx10SamplerStateCache::SetMipLODBias(float uiMipLODBias)
         rec.m_pState->Release();
         CreateState(desc, &rec.m_pState);
     }
+
+    // Force D3D11 to rebind the recreated sampler states (otherwise cached handles keep stale pointers)
+    ResetDeviceState();
 }
 
 

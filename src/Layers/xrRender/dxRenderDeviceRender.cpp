@@ -5,6 +5,7 @@
 #include "../../xrEngine/shader_bus.h"
 #if defined(USE_DX11)
 #include "../xrRenderDX10/dx10GpuTimeline.h"
+#include "../xrRenderPC_R4/r4_reflex.h"
 #endif
 
 // a shader bus texture lane's $user$bus_ alias and the texture it shows
@@ -149,6 +150,7 @@ void dxRenderDeviceRender::Reset(HWND hWnd, u32& dwWidth, u32& dwHeight, float& 
 	HW.Reset(hWnd);
 
 #if defined(USE_DX11)
+	CNvReflex::Instance().OnDeviceReset();
 	dwWidth = HW.m_ChainDesc.Width;
 	dwHeight = HW.m_ChainDesc.Height;
 #elif defined(USE_DX10)
@@ -435,6 +437,10 @@ u32 dxRenderDeviceRender::GetCacheStatPolys()
 	return RCache.stat.polys;
 }
 
+#if defined(USE_DX11)
+#include "../xrRenderPC_R4/r4_reflex.h"
+#endif
+
 void dxRenderDeviceRender::Begin()
 {
 #if !defined(USE_DX10) && !defined(USE_DX11)
@@ -442,6 +448,7 @@ void dxRenderDeviceRender::Begin()
 #endif	//	USE_DX10
 
 #if defined(USE_DX11)
+	CNvReflex::Instance().OnFrameBegin(HW.pDevice, ps_r4_reflex, HW.Caps.id_vendor);
 	if (ps_r__gpu_timeline)
 		gpu_timeline::frame_start();
 #endif
@@ -524,7 +531,13 @@ void dxRenderDeviceRender::End()
 		extern float svp_stats_present_ms;
 		CTimer present_timer;
 		present_timer.Start();
+# if defined(USE_DX11)
+		CNvReflex::Instance().OnPrePresent(HW.pDevice);
+# endif
 		const HRESULT hr = HW.m_pSwapChain->Present(present_interval, present_flags);
+# if defined(USE_DX11)
+		CNvReflex::Instance().OnPostPresent(HW.pDevice);
+# endif
 		svp_stats_present_ms = present_timer.GetElapsed_ms_f();
 		if (record)
 			record->presented = hr == S_OK;

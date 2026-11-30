@@ -1,0 +1,71 @@
+#include "native_common.hlsli"
+
+Texture2D<float4>   g_SourceTex   : register(t0);
+#ifdef USE_MSAA
+Texture2DMS<float4> g_Position    : register(t1);
+Texture2DMS<float4> g_Diffuse     : register(t2);
+Texture2DMS<float4> g_Accumulator : register(t3);
+#else
+Texture2D<float4>   g_Position    : register(t1);
+Texture2D<float4>   g_Diffuse     : register(t2);
+Texture2D<float4>   g_Accumulator : register(t3);
+#endif
+
+SamplerState g_SmpLinear : register(s0);
+
+struct PSIn
+{
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+};
+
+float4 main(PSIn i) : SV_Target
+{
+    int mode = int(vMisc.z + 0.5f);
+
+    // Mode 0: Export scalar XeGTAO visibility into AO RT (all channels populated for compatibility)
+    if (mode == 0)
+    {
+        float ao = saturate(g_SourceTex.SampleLevel(g_SmpLinear, i.uv, 0.0f).a);
+        return float4(ao, ao, ao, ao);
+    }
+
+    // Mode 1: Standalone Jimenez multi-bounce colored AO composite (multiplicative blend onto scene)
+    if (mode == 1)
+    {
+        int2 pix = int2(i.pos.xy);
+#ifdef USE_MSAA
+        float viewZ = g_Position.Load(pix, 0).z;
+        float3 albedo = g_Diffuse.Load(pix, 0).rgb;
+        float3 accum = g_Accumulator.Load(pix, 0).rgb;
+#else
+        float viewZ = g_Position.Load(int3(pix, 0)).z;
+        float3 albedo = g_Diffuse.Load(int3(pix, 0)).rgb;
+        float3 accum = g_Accumulator.Load(int3(pix, 0)).rgb;
+#endif
+        if (viewZ <= 0.001f)
+            return float4(1.0f, 1.0f, 1.0f, 1.0f);
+
+        float ao = saturate(g_SourceTex.SampleLevel(g_SmpLinear, i.uv, 0.0f).a);
+        float3 coloredAO = MultiBounceAO(ao, albedo);
+
+        // Attenuate primarily ambient-lit regions so direct sunlight & bright lamps are not over-darkened
+        float directLum = dot(max(accum, 0.0f), float3(0.3f, 0.59f, 0.11f));
+        float ambientWeight = 1.0f / (1.0f + directLum * 1.4f);
+        float3 finalMul = lerp(float3(1.0f, 1.0f, 1.0f), coloredAO, ambientWeight);
+        return float4(saturate(finalMul), 1.0f);
+    }
+
+    // Mode 2: Export Hi-Z Contact Shadow visibility into shadow RT (rgb = shadow, a = 1)
+    if (mode == 2)
+    {
+        float s = saturate(g_SourceTex.SampleLevel(g_SmpLinear, i.uv, 0.0f).r);
+        return float4(s, s, s, 1.0f);
+    }
+
+    // Mode 3: Standalone Hi-Z Contact Shadow multiplicative composite onto direct sun accumulator
+    {
+        float s = saturate(g_SourceTex.SampleLevel(g_SmpLinear, i.uv, 0.0f).r);
+        return float4(s, s, s, 1.0f);
+    }
+}

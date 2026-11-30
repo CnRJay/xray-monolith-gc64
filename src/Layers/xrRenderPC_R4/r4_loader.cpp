@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "r4.h"
+#include "r4_native_graphics.h"
 #include "../xrRender/ResourceManager.h"
 #include "../xrRender/fbasicvisual.h"
 #include "../../xrEngine/fmesh.h"
@@ -446,6 +447,14 @@ void CRender::level_Unload()
 
 	GMBase.clear();
 	GMRainWet.clear();
+	m_rain_occ_valid = false;
+	m_rain_occ_render_pending = false;
+	extern void ClearStaticShadowCache();
+	ClearStaticShadowCache();
+	if (TargetMain && TargetMain->m_native_gfx)
+		TargetMain->m_native_gfx->InvalidateHistory();
+	if (TargetSVP && TargetSVP->m_native_gfx)
+		TargetSVP->m_native_gfx->InvalidateHistory();
 	for (sun::cascade& cascade : m_sun_cascades)
 		cascade.GMCascade.clear();
 

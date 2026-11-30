@@ -34,8 +34,10 @@ public:
 
 	LPCSTR _get_level()
 	{
+		if (!g_pGameLevel)
+			return "";
 		const shared_str level_name = g_pGameLevel->name();
-		return level_name.c_str();
+		return level_name.c_str() ? level_name.c_str() : "";
 	}
 };
 
@@ -123,6 +125,12 @@ public:
 	adopt_compiler& _o_scopelense(u32 lenseType)
 	{
 		C->SH->flags.iScopeLense = lenseType;
+		return *this;
+	}
+
+	adopt_compiler& _o_afterupscaling(bool E)
+	{
+		C->SH->flags.bAfterUpscaling = E;
 		return *this;
 	}
 
@@ -407,6 +415,7 @@ void CResourceManager::LS_Load()
 		.def("aref", &adopt_compiler::_aref, return_reference_to<1>())
 
 		.def("scopelense", &adopt_compiler::_o_scopelense, return_reference_to<1>()) //  Redotix99: for 3D Shader Based Scopes
+		.def("afterupscaling", &adopt_compiler::_o_afterupscaling, return_reference_to<1>())
 
 		//	For compatibility only
 		.def("dx10color_write_enable", &adopt_compiler::_dx10color_write_enable, return_reference_to<1>())
@@ -578,6 +587,10 @@ Shader* CResourceManager::_lua_Create(LPCSTR d_shader, LPCSTR s_textures)
 		C.bDetail = dxRenderDeviceRender::Instance().Resources->m_textures_description.GetDetailTexture(
 			C.L_textures[0], C.detail_texture, C.detail_scaler);
 		S.E[1] = C._lua_Compile(s_shader, "normal");
+#if RENDER == R_R4
+		if (S.E[1] && S.E[1]->flags.bDistort && strstr(s_shader, "effects_water"))
+			S.E[1]->flags.isWater = TRUE;
+#endif
 	}
 
 	// Compile element

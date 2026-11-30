@@ -1,0 +1,64 @@
+#include "native_common.hlsli"
+
+#ifdef USE_MSAA
+Texture2DMS<float4> g_Pos  : register(t0);
+Texture2DMS<float4> g_Heat : register(t1);
+#else
+Texture2D<float4>   g_Pos  : register(t0);
+Texture2D<float4>   g_Heat : register(t1);
+#endif
+
+struct PSIn
+{
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+};
+
+struct PSOut
+{
+    float4 posOut  : SV_Target0;
+    float4 heatOut : SV_Target1;
+};
+
+// Nearest-texel depth-preserving upscale of G-Buffer position and heatvision buffers
+// to display resolution for post-upscale shaders ($user$upscaled_pos, $user$upscaled_heat).
+PSOut main(PSIn i)
+{
+    PSOut o;
+    o.posOut  = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    o.heatOut = float4(0.0f, 0.0f, 0.0f, 0.0f);
+
+#ifdef USE_MSAA
+    uint pw = 0, ph = 0, ps = 0;
+    g_Pos.GetDimensions(pw, ph, ps);
+    if (pw > 0 && ph > 0)
+    {
+        int2 pp = clamp(int2(i.uv * float2(pw, ph)), int2(0, 0), int2(pw, ph) - 1);
+        o.posOut = g_Pos.Load(pp, 0);
+    }
+    uint hw = 0, hh = 0, hs = 0;
+    g_Heat.GetDimensions(hw, hh, hs);
+    if (hw > 0 && hh > 0)
+    {
+        int2 hp = clamp(int2(i.uv * float2(hw, hh)), int2(0, 0), int2(hw, hh) - 1);
+        o.heatOut = g_Heat.Load(hp, 0);
+    }
+#else
+    uint pw = 0, ph = 0;
+    g_Pos.GetDimensions(pw, ph);
+    if (pw > 0 && ph > 0)
+    {
+        int2 pp = clamp(int2(i.uv * float2(pw, ph)), int2(0, 0), int2(pw, ph) - 1);
+        o.posOut = g_Pos.Load(int3(pp, 0));
+    }
+    uint hw = 0, hh = 0;
+    g_Heat.GetDimensions(hw, hh);
+    if (hw > 0 && hh > 0)
+    {
+        int2 hp = clamp(int2(i.uv * float2(hw, hh)), int2(0, 0), int2(hw, hh) - 1);
+        o.heatOut = g_Heat.Load(int3(hp, 0));
+    }
+#endif
+
+    return o;
+}

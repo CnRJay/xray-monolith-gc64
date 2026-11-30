@@ -430,6 +430,7 @@ void CRenderDevice::SnapshotRenderFrame()
 	m_rt_view.svp_opt_obj_mm = m_SecondViewport.svp_opt_obj_mm;
 	m_rt_view.svp_panel_aspect = m_SecondViewport.svp_panel_aspect;
 	m_rt_view.svp_mag = m_SecondViewport.svp_mag;
+	m_rt_view.pda_3d_active = m_pda_3d_active;
 
 	if (g_pGamePersistent)
 	{
@@ -461,6 +462,36 @@ void CRenderDevice::SnapshotRenderFrame()
 			m_rt_env.bloom_threshold = desc.bloom_threshold;
 			m_rt_env.bloom_exposure = desc.bloom_exposure;
 			m_rt_env.bloom_sky_intensity = desc.bloom_sky_intensity;
+		}
+		{
+			float weather_cov = -1.f;
+			LPCSTR wname = env.CurrentWeatherName.size() ? env.CurrentWeatherName.c_str()
+				: (env.CurrentCycleName.size() ? env.CurrentCycleName.c_str() : nullptr);
+			if (wname && wname[0])
+			{
+				char low[128];
+				size_t len = strlen(wname);
+				if (len >= sizeof(low)) len = sizeof(low) - 1;
+				for (size_t i = 0; i < len; ++i)
+					low[i] = (char)tolower((unsigned char)wname[i]);
+				low[len] = '\0';
+
+				if (strstr(low, "storm") || strstr(low, "thunder") || strstr(low, "blowout") || strstr(low, "surge") || strstr(low, "psi"))
+					weather_cov = 0.88f;
+				else if (strstr(low, "rain") || strstr(low, "drizzle"))
+					weather_cov = 0.76f;
+				else if (strstr(low, "cloudy") || strstr(low, "overcast") || strstr(low, "dark"))
+					weather_cov = 0.64f;
+				else if (strstr(low, "fog") || strstr(low, "mist") || strstr(low, "tuman"))
+					weather_cov = 0.50f;
+				else if (strstr(low, "partly"))
+					weather_cov = 0.38f;
+				else if (strstr(low, "clear"))
+					weather_cov = 0.14f;
+				else if (strstr(low, "night"))
+					weather_cov = 0.24f;
+			}
+			m_rt_env.weather_cloud_coverage = weather_cov;
 		}
 		m_rt_env.wetness_factor = env.wetness_factor;
 		m_rt_env.wind_strength_factor = env.wind_strength_factor;
@@ -764,6 +795,7 @@ void CRenderDevice::on_idle()
 		m_decoupled_ui_recording = false;
 
 		const bool pda_pending = m_decoupled_pda_pending;
+		m_rt_view.pda_3d_active = m_pda_3d_active || pda_pending;
 		const bool reshade_active = use_reshade;
 		const bool legacy_svp_frame = m_rt_view.legacy_svp_frame;
 

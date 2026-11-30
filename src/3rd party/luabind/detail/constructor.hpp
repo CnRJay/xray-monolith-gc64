@@ -53,12 +53,25 @@ namespace luabind { namespace detail
             return luabind::luabind_new<T>(applyArg<ConstructorArgs, Indices>(L)...);
         }
 
+        template <typename... ConstructorArgs, size_t... Indices>
+        static void* applyInplaceImpl(lua_State* L, void* storage, std::index_sequence<Indices...>)
+        {
+            T* pResult = static_cast<T*>(storage);
+            return luabind::luabind_new_detail_copy_constructor::initialize(pResult, applyArg<ConstructorArgs, Indices>(L)...);
+        }
+
     public:
 
         template <typename... ConstructorArgs>
         static void* apply(lua_State* L, weak_ref const&)
         {
             return applyImpl<ConstructorArgs...>(L, std::make_index_sequence<sizeof...(ConstructorArgs)>());
+        }
+
+        template <typename... ConstructorArgs>
+        static void* apply_inplace(lua_State* L, void* storage)
+        {
+            return applyInplaceImpl<ConstructorArgs...>(L, storage, std::make_index_sequence<sizeof...(ConstructorArgs)>());
         }
     };
 

@@ -5,6 +5,7 @@
 #include 	"SkeletonCustom.h"
 
 #include "../../xrCore/profiler.h"
+#include "../../xrCore/xrSIMD.h"
 
 extern int psSkeletonUpdate;
 
@@ -214,7 +215,7 @@ void CKinematics::CLBone(const CBoneData* bd, CBoneInstance& bi, const Fmatrix* 
 	if (bi.callback())
 		bi.callback()(&bi);
 
-	bi.mRenderTransform.mul_43(bi.mTransform, bd->m2b_transform);
+	xrSIMD::Dispatch.Mul43(bi.mRenderTransform, bi.mTransform, bd->m2b_transform);
 }
 
 void CKinematics::Bone_GetAnimPos(Fmatrix& pos, u16 id, u8 mask_channel, bool ignore_callbacks)

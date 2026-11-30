@@ -27,21 +27,28 @@ void main(uint3 id : SV_DispatchThreadID)
 
     float3 totalLight = float3(0.0f, 0.0f, 0.0f);
 
-    // 1. Multi-cascade shadowed Sun scattering (god-rays)
+    // 1. Multi-cascade shadowed Sun scattering (god-rays + Oz/Wrenninge dual-octave multi-scattering)
     if (vSunDir.w > 0.5f)
     {
         float sunVis = g_SunVis[id];
         // vSunDir.xyz points from sun toward scene (same direction as photon travel),
         // so forward scatter peaks when viewDir aligns with -vSunDir (looking toward sun)
         float cosTheta = dot(viewDir, -vSunDir.xyz);
-        float phase = min(PhaseDualHG(cosTheta, g), 1.35f);
-        totalLight += vSunColor.rgb * (sunVis * phase * 1.15f);
+        float phase1 = min(PhaseDualHG(cosTheta, g), 1.35f);
+        // Second softer scattering octave keeps dense Zone fog & sun shafts rich instead of flat grey
+        float phase2 = min(PhaseHG(cosTheta, g * 0.45f), 0.75f);
+        float msWeight = vFroxelV2.x * 0.38f;
+        float msSunVis = lerp(sunVis, sqrt(saturate(sunVis)), 0.45f);
+        float volMult = lerp(1.0f, vFroxelV2.z, 0.5f);
+        totalLight += vSunColor.rgb * (sunVis * phase1 * 1.15f + msSunVis * phase2 * msWeight) * volMult;
     }
 
     // 2. Shadowed spotlights accumulated from the live DX11 shadow atlas
     totalLight += g_SpotAccum[id].rgb * 1.6f;
 
     // 3. Dynamic point lights and unshadowed spotlights (campfires, anomalies, lamps, flashes)
+    //    Also injects subtle localized volumetric haze around bright point emitters (campfires/anomalies)
+    float localDensityBoost = 0.0f;
     uint numLights = uint(vCascadeAndLights.z);
     [loop]
     for (uint i = 0; i < numLights; ++i)
@@ -65,6 +72,13 @@ void main(uint3 id : SV_DispatchThreadID)
             spotAtten = saturate((c - L.dirCone.w) * L.spotParams.x);
             spotAtten *= spotAtten;
         }
+        else
+        {
+            // Campfires / anomalies get localized rising mist/smoke plume density inside their inner core
+            float core = saturate(1.0f - normDistSq * 2.5f);
+            float plumeNoise = 0.55f + 0.45f * Noise3D(worldPos * 0.65f - float3(0.0f, vAmbientColor.w * 0.9f, 0.0f));
+            localDensityBoost += core * core * plumeNoise * 0.0022f;
+        }
 
         float window = saturate(1.0f - normDistSq * normDistSq);
         float distAtten = (window * window) / (1.0f + distSq * 0.45f);
@@ -77,10 +91,11 @@ void main(uint3 id : SV_DispatchThreadID)
 
     // 4. Hemisphere / sky ambient scattering (keeps shadowed mist atmospheric without crushing blacks)
     float3 ambientScatter = (vHemiColor.rgb * 0.09f + vAmbientColor.rgb * 0.07f + vFogColor.rgb * 0.06f) * (1.0f / (4.0f * FROXEL_PI));
-    totalLight += ambientScatter;
+    totalLight += ambientScatter * (1.0f + vFroxelV2.x * 0.22f);
 
-    float3 inScatter = totalLight * albedo * extinction;
-    float4 currentVal = float4(inScatter, extinction);
+    float totalExtinction = extinction + localDensityBoost;
+    float3 inScatter = totalLight * albedo * totalExtinction;
+    float4 currentVal = float4(inScatter, totalExtinction);
     if (any(isnan(currentVal)) || any(isinf(currentVal)))
         currentVal = float4(0.0f, 0.0f, 0.0f, 0.0f);
     currentVal = clamp(currentVal, float4(0.0f, 0.0f, 0.0f, 0.0f), float4(64.0f, 64.0f, 64.0f, 8.0f));

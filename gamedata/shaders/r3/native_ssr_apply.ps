@@ -1,0 +1,19 @@
+#include "native_common.hlsli"
+
+Texture2D<float4> g_SsrResolved : register(t0);
+SamplerState      g_SmpLinear   : register(s0);
+
+struct PSIn
+{
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+};
+
+float4 main(PSIn i) : SV_Target
+{
+    float4 ssr = g_SsrResolved.SampleLevel(g_SmpLinear, i.uv, 0.0f);
+    if (any(isnan(ssr)) || any(isinf(ssr)))
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+    // Hardware alpha blend (Src = SRC_ALPHA, Dest = INV_SRC_ALPHA) computes lerp(SceneRGB, ssr.rgb, ssr.a)
+    return float4(clamp(ssr.rgb, 0.0f, 16.0f), saturate(ssr.a));
+}

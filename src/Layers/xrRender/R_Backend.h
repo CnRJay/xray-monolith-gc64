@@ -322,6 +322,7 @@ public:
 
 #if defined(USE_DX11)
 	void override_Texture(shared_str name, ref_texture texture);
+	void clear_TextureOverrides();
 #endif
 
 	void set_Textures(STextureList* T);

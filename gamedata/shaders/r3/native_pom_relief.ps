@@ -1,0 +1,106 @@
+#include "native_lighting_common.hlsli"
+
+#ifdef MSAA_SAMPLES
+Texture2DMS<float4> tPosition : register(t0);
+Texture2DMS<float4> tColor    : register(t1);
+#else
+Texture2D<float4> tPosition   : register(t0);
+Texture2D<float4> tColor      : register(t1);
+#endif
+Texture2D<float2> tHiZ        : register(t2);
+SamplerState smpLinearClamp   : register(s0);
+
+struct PSIn
+{
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+};
+
+float MicroHeight(float3 albedo, float gloss)
+{
+    float luma = dot(albedo, float3(0.299f, 0.587f, 0.114f));
+    // Rough mortar/cracks/bark grooves have lower luminance & lower gloss than raised bricks/stones
+    return saturate(luma * 0.85f + (1.0f - gloss) * 0.15f);
+}
+
+// Silhouette-safe directional micro-relief POM self-shadowing (multiplicative onto scene color)
+float4 main(PSIn i) : SV_Target0
+{
+    if (vSunDirView.w < 0.5f || vPbrParams.z <= 0.001f)
+        return float4(1.0f, 1.0f, 1.0f, 1.0f);
+
+    uint2 pix = uint2(i.pos.xy);
+#ifdef MSAA_SAMPLES
+    float4 gpos = tPosition.Load(int2(pix), 0);
+    float4 gcol = tColor.Load(int2(pix), 0);
+#else
+    float4 gpos = tPosition.Load(int3(pix, 0));
+    float4 gcol = tColor.Load(int3(pix, 0));
+#endif
+    float viewZ = gpos.z;
+    float maxDist = max(vPbrParams.w, 15.0f);
+    // Exclude HUD weapon/hands (< 1.2m) and distant geometry (> maxDist)
+    if (viewZ < 1.2f || viewZ > maxDist)
+        return float4(1.0f, 1.0f, 1.0f, 1.0f);
+
+    float mtl = NL_UnpackMtl(gpos.w);
+    float hemi = NL_UnpackHemi(gpos.w);
+    // Exclude foliage, smooth surfaces, and dark indoor/deeply shadowed surfaces
+    if (abs(mtl - NL_MAT_FLORA) < 0.055f || gcol.a > 0.78f || hemi < 0.12f)
+        return float4(1.0f, 1.0f, 1.0f, 1.0f);
+
+    float3 N = NL_UnpackNormal(gpos.xy);
+    float3 L = normalize(vSunDirView.xyz);
+    float NdotL = dot(N, L);
+    if (NdotL <= 0.04f)
+        return float4(1.0f, 1.0f, 1.0f, 1.0f);
+
+    // Project view-space sun vector into screen-space march direction
+    float3 viewPos = NL_ReconstructViewPos(i.uv, viewZ);
+    float3 stepView = viewPos + L * 0.15f;
+    float invZ = 1.0f / max(stepView.z, 0.05f);
+    float2 stepUV = float2(
+        (stepView.x * vProjParams.x * invZ + vProjParams.z) * 0.5f + 0.5f,
+        0.5f - (stepView.y * vProjParams.y * invZ + vProjParams.w) * 0.5f);
+    float2 marchDir = stepUV - i.uv;
+    float dirLen = length(marchDir * vScreenParams.xy);
+    if (dirLen < 1e-4f)
+        return float4(1.0f, 1.0f, 1.0f, 1.0f);
+    marchDir = (marchDir / dirLen) * vScreenParams.zw; // 1-pixel step in UV
+
+    float baseH = MicroHeight(gcol.rgb, gcol.a);
+    float distFade = (1.0f - smoothstep(maxDist * 0.45f, maxDist, viewZ)) * smoothstep(1.2f, 2.2f, viewZ);
+    // Stronger relief at grazing sun angles, gentler at noon
+    float grazingBoost = saturate(1.15f - NdotL * 0.65f);
+    float maxRadiusPx = clamp(5.5f / sqrt(max(viewZ * 0.25f, 0.5f)), 1.5f, 5.5f);
+
+    // 6-step silhouette-safe heightfield self-shadow march
+    float occ = 0.0f;
+    float depthThresh = max(viewZ * 0.015f, 0.03f);
+    [unroll]
+    for (int s = 1; s <= 6; ++s)
+    {
+        float fracStep = float(s) / 6.0f;
+        float2 sUV = saturate(i.uv + marchDir * (fracStep * maxRadiusPx));
+        int2 sPix = clamp(int2(sUV * vScreenParams.xy), int2(0, 0), int2((int)vScreenParams.x - 1, (int)vScreenParams.y - 1));
+#ifdef MSAA_SAMPLES
+        float4 sPos = tPosition.Load(sPix, 0);
+        float4 sCol = tColor.Load(sPix, 0);
+#else
+        float4 sPos = tPosition.Load(int3(sPix, 0));
+        float4 sCol = tColor.Load(int3(sPix, 0));
+#endif
+        // Silhouette safety: stop contributing across true geometric depth edges!
+        if (abs(sPos.z - viewZ) > depthThresh)
+            break;
+
+        float sH = MicroHeight(sCol.rgb, sCol.a);
+        float dh = (sH - baseH) - fracStep * 0.16f;
+        if (dh > 0.0f)
+            occ = max(occ, saturate(dh * 3.2f) * (1.0f - fracStep * 0.45f));
+    }
+
+    float hemiFade = smoothstep(0.12f, 0.45f, hemi);
+    float shadowFactor = 1.0f - saturate(occ * vPbrParams.z * grazingBoost * distFade * hemiFade * 0.18f);
+    return float4(shadowFactor, shadowFactor, shadowFactor, 1.0f);
+}

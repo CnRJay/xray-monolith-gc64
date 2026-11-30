@@ -237,6 +237,10 @@ void CBackend::override_Texture(shared_str name, ref_texture texture) {
 	textureOverrides[name] = texture;
 	T = NULL; // Make sure to clear the current cached textures to force a rebind
 }
+void CBackend::clear_TextureOverrides() {
+	textureOverrides.clear();
+	T = NULL;
+}
 #endif
 
 void CBackend::set_Textures(STextureList* _T)

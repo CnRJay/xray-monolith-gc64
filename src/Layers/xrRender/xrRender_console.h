@@ -299,6 +299,106 @@ extern ECORE_API float ps_r4_volumetric_density;
 extern ECORE_API float ps_r4_volumetric_anisotropy;
 extern ECORE_API float ps_r4_volumetric_temporal;
 
+extern ECORE_API int ps_r4_native_graphics;
+extern ECORE_API int ps_r4_native_gtao;
+extern ECORE_API int ps_r4_native_gtao_quality;
+extern ECORE_API float ps_r4_native_gtao_radius;
+extern ECORE_API float ps_r4_native_gtao_intensity;
+extern ECORE_API int ps_r4_native_contact_shadows;
+extern ECORE_API int ps_r4_native_contact_shadows_quality;
+extern ECORE_API float ps_r4_native_contact_shadows_len;
+extern ECORE_API int ps_r4_native_ssgi;
+extern ECORE_API int ps_r4_native_ssgi_quality;
+extern ECORE_API float ps_r4_native_ssgi_intensity;
+extern ECORE_API float ps_r4_native_ssgi_radius;
+extern ECORE_API int ps_r4_native_ssr;
+extern ECORE_API int ps_r4_native_ssr_quality;
+extern ECORE_API float ps_r4_native_ssr_intensity;
+extern ECORE_API float ps_r4_native_ssr_max_roughness;
+extern ECORE_API int ps_r4_native_wetness;
+extern ECORE_API float ps_r4_native_puddle_amount;
+extern ECORE_API float ps_r4_native_wetness_override;
+extern ECORE_API int ps_r4_native_rain;
+extern ECORE_API float ps_r4_native_rain_intensity;
+extern ECORE_API int ps_r4_native_water;
+extern ECORE_API int ps_r4_native_water_quality;
+extern ECORE_API float ps_r4_native_water_turbidity;
+extern ECORE_API float ps_r4_native_water_reflections;
+extern ECORE_API float ps_r4_native_water_caustics;
+extern ECORE_API int ps_r4_native_taa;
+extern ECORE_API float ps_r4_native_rcas_sharpness;
+extern ECORE_API int ps_r4_native_bloom;
+extern ECORE_API float ps_r4_native_bloom_intensity;
+extern ECORE_API float ps_r4_native_bloom_threshold;
+extern ECORE_API int ps_r4_reflex;
+extern ECORE_API int ps_r4_native_preset;
+extern ECORE_API int ps_r4_native_sky;
+extern ECORE_API float ps_r4_native_sky_blend;
+extern ECORE_API int ps_r4_native_clouds;
+extern ECORE_API float ps_r4_native_clouds_coverage;
+extern ECORE_API int ps_r4_native_cloud_shadows;
+extern ECORE_API int ps_r4_native_exposure;
+extern ECORE_API int ps_r4_native_tonemap;
+extern ECORE_API int ps_r4_native_shadow_stab;
+extern ECORE_API int ps_r4_native_pcss;
+extern ECORE_API float ps_r4_native_pcss_softness;
+extern ECORE_API int ps_r4_native_pbr_lighting;
+extern ECORE_API float ps_r4_native_foliage_sss;
+extern ECORE_API float ps_r4_volumetric_multiscatter;
+extern ECORE_API float ps_r4_volumetric_height_fog;
+extern ECORE_API int ps_r4_native_dof;
+extern ECORE_API float ps_r4_native_dof_strength;
+extern ECORE_API int ps_r4_native_mblur;
+extern ECORE_API float ps_r4_native_mblur_strength;
+extern ECORE_API int ps_r4_native_visor_rain;
+extern ECORE_API float ps_r4_native_visor_rain_strength;
+extern ECORE_API int ps_r4_clustered_lights;
+extern ECORE_API int ps_r4_static_shadow_cache;
+extern ECORE_API int ps_r4_native_pom;
+extern ECORE_API float ps_r4_native_pom_strength;
+extern ECORE_API int ps_r4_native_wind;
+extern ECORE_API float ps_r4_native_wind_strength;
+extern ECORE_API int ps_r__simd_avx2;
+extern ECORE_API int ps_r4_upscaler;
+extern ECORE_API int ps_r4_upscaler_quality;
+extern ECORE_API int ps_r4_dlss_preset;
+extern ECORE_API int ps_r4_upscaler_automipmap;
+
+// Shared 16-phase Halton (2, 3) sub-pixel jitter sequence in [-0.5, +0.5] pixels.
+// Shared identically between ssfx_jitter vertex shader constant and DLSS / FSR / Native TAA.
+inline void GetUpscalerHalton16Px(u32 frameIndex, float& outJx, float& outJy)
+{
+	static constexpr float kJx[16] =
+	{
+		 0.000000f, -0.250000f,  0.250000f, -0.375000f,
+		 0.125000f, -0.125000f,  0.375000f, -0.437500f,
+		 0.062500f, -0.187500f,  0.312500f, -0.312500f,
+		 0.187500f, -0.062500f,  0.437500f, -0.468750f
+	};
+	static constexpr float kJy[16] =
+	{
+		-0.166667f,  0.166667f, -0.388889f, -0.055556f,
+		 0.277778f, -0.277778f,  0.055556f,  0.388889f,
+		-0.462963f, -0.129630f,  0.203704f, -0.351852f,
+		-0.018519f,  0.314815f, -0.240741f,  0.092593f
+	};
+	const u32 idx = frameIndex & 15u;
+	outJx = kJx[idx];
+	outJy = kJy[idx];
+}
+extern ECORE_API Fvector4 ps_ssfx_ao_setup1;
+extern ECORE_API Fvector4 ps_ssfx_il_setup1;
+extern ECORE_API int ps_ssfx_is_underground;
+extern ECORE_API Fvector4 ps_ssfx_cascades_resolution;
+extern ECORE_API Fvector4 ps_ssfx_cascades_delay;
+extern ECORE_API Fvector4 ps_ssfx_ice;
+extern ECORE_API Fvector4 ps_ssfx_ice_color_close;
+extern ECORE_API Fvector3 ps_ssfx_ice_color_far;
+extern ECORE_API Fvector4 ps_ssfx_flowmap_setup;
+extern ECORE_API Fvector4 ps_ssfx_dev_1;
+extern ECORE_API Fvector4 ps_ssfx_dev_2;
+extern ECORE_API Fvector4 ps_ssfx_dev_3;
+
 ////
 
 //	x - min (0), y - focus (1.4), z - max (100)

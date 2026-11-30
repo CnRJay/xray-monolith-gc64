@@ -328,7 +328,7 @@ void destroyEngine()
 }
 
 extern int psEngineCfgVer;
-static constexpr int CURRENT_ENGINE_CFG_VER = 1;
+static constexpr int CURRENT_ENGINE_CFG_VER = 2;
 
 static void migrateCvar(LPCSTR name, LPCSTR value)
 {
@@ -352,6 +352,14 @@ static void migrateUserConfig()
 		migrateCvar("lua_parallel_gc_trigger_mb", "16");
 		migrateCvar("lua_parallel_gc_budget_us", "1500");
 		psEngineCfgVer = 1;
+	}
+
+	if (psEngineCfgVer < 2)
+	{
+		// v2: Raise 64-bit GC64 hysteresis window to 96 MB to reduce GCSatomic pause frequency
+		// in heavily modded installs.
+		migrateCvar("lua_parallel_gc_trigger_mb", "96");
+		psEngineCfgVer = 2;
 	}
 
 	Msg("* [ConfigMigration] Migrated %s config v%d -> v%d", Console->ConfigFile, oldVer, psEngineCfgVer);

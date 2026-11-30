@@ -20,6 +20,7 @@ private:
     IKinematics* m_shadow_model = nullptr;
     shared_str              m_visual_name;
     shared_str              m_last_outfit_sect;
+    shared_str              m_last_actor_visual;
     shared_str              m_last_model;
     std::optional<float> m_fwd_offset = std::nullopt;
     float                   m_y_offset = 0.f;

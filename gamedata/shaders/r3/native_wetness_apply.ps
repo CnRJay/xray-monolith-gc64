@@ -1,0 +1,23 @@
+Texture2D<float2> g_WetNormal : register(t0);
+Texture2D<float4> g_WetColor  : register(t1);
+
+struct PSIn
+{
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+};
+
+struct PSOut
+{
+    float4 posNorm : SV_Target0; // Hardware write mask = R|G (preserves .z viewZ and .w hemi/mtl!)
+    float4 colGloss : SV_Target1; // Full RGBA overwrite onto rt_Color
+};
+
+PSOut main(PSIn i)
+{
+    int3 pix = int3(int2(i.pos.xy), 0);
+    PSOut o;
+    o.posNorm = float4(g_WetNormal.Load(pix), 0.0f, 0.0f);
+    o.colGloss = g_WetColor.Load(pix);
+    return o;
+}

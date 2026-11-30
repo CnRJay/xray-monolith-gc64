@@ -204,6 +204,7 @@ extern BOOL duplicate_story_id_crash;
 
 extern BOOL spawn_antifreeze;
 extern BOOL spawn_antifreeze_debug;
+extern float spawn_antifreeze_budget_ms;
 
 extern float IK_CALC_DIST;
 extern float IK_CALC_SSA;
@@ -756,21 +757,31 @@ public:
 
 	CCC_DemoRecord(LPCSTR N) : IConsole_Command(N)
 	{
+		bEmptyArgsHandled = true;
 	};
 
 	virtual void Execute(LPCSTR args)
 	{
-#ifndef	DEBUG
-		//if (GameID() != eGameIDSingle)
-		//{
-		//	Msg("For this game type Demo Record is disabled.");
-		//	return;
-		//};
-#endif
+		if (!g_pGameLevel)
+		{
+			Msg("! %s requires a loaded level.", cName);
+			return;
+		}
 		Console->Hide();
 
+		// Toggle off cleanly if freecam/demo_record is already active and invoked with no explicit filename
+		const bool hasArgs = (args && args[0] != 0);
+		if (!hasArgs && !pDemoRecords.empty())
+		{
+			for (auto pDemoRecord : pDemoRecords)
+				pDemoRecord->StopDemo();
+			pDemoRecords.clear();
+			return;
+		}
+
+		LPCSTR demoName = hasArgs ? args : "debug_cam";
 		LPSTR fn_;
-		STRCONCAT(fn_, args, ".xrdemo");
+		STRCONCAT(fn_, demoName, ".xrdemo");
 		string_path fn;
 		FS.update_path(fn, "$game_saves$", fn_);
 
@@ -789,6 +800,11 @@ public:
 
 	virtual void Execute(LPCSTR args)
 	{
+		if (!g_pGameLevel)
+		{
+			Msg("! %s requires a loaded level.", cName);
+			return;
+		}
 #ifndef	DEBUG
 		//if (GameID() != eGameIDSingle)
 		//{
@@ -836,6 +852,11 @@ public:
 
 	virtual void Execute(LPCSTR args)
 	{
+		if (!g_pGameLevel)
+		{
+			Msg("! %s requires a loaded level.", cName);
+			return;
+		}
 #ifndef	DEBUG
 		//if (GameID() != eGameIDSingle)
 		//{
@@ -885,6 +906,11 @@ public:
 
 	virtual void Execute(LPCSTR args)
 	{
+		if (!g_pGameLevel)
+		{
+			Msg("! %s requires a loaded level.", cName);
+			return;
+		}
 #ifndef	DEBUG
 		//if (GameID() != eGameIDSingle)
 		//{
@@ -914,6 +940,11 @@ public:
 
 	virtual void Execute(LPCSTR args)
 	{
+		if (!g_pGameLevel)
+		{
+			Msg("! %s requires a loaded level.", cName);
+			return;
+		}
 #ifndef	DEBUG
 		//if (GameID() != eGameIDSingle)
 		//{
@@ -942,6 +973,11 @@ public:
 
 	virtual void Execute(LPCSTR args)
 	{
+		if (!g_pGameLevel)
+		{
+			Msg("! %s requires a loaded level.", cName);
+			return;
+		}
 #ifndef	DEBUG
 		//if (GameID() != eGameIDSingle)
 		//{
@@ -2781,6 +2817,7 @@ void CCC_RegisterCommands()
 	//#ifndef MASTER_GOLD
 	CMD1(CCC_DemoPlay, "demo_play");
 	CMD1(CCC_DemoRecord, "demo_record");
+	CMD1(CCC_DemoRecord, "freecam");
 	CMD1(CCC_DemoRecordBlockedInput, "demo_record_blocked_input");
 	CMD1(CCC_DemoRecordStop, "demo_record_stop");
 	CMD1(CCC_DemoRecordReturnCtrlInputs, "demo_record_return_ctrl_inputs");
@@ -3360,6 +3397,7 @@ void CCC_RegisterCommands()
 
 	CMD4(CCC_Integer, "spawn_antifreeze", &spawn_antifreeze, 0, 1);
 	CMD4(CCC_Integer, "spawn_antifreeze_debug", &spawn_antifreeze_debug, 0, 1);
+	CMD4(CCC_Float, "spawn_antifreeze_budget_ms", &spawn_antifreeze_budget_ms, 0.0f, 50.0f);
 
 	CMD4(CCC_Float, "ik_calc_dist", &IK_CALC_DIST, 50, 150);
 	CMD4(CCC_Float, "ik_calc_ssa", &IK_CALC_SSA, 0.001f, 0.02f);

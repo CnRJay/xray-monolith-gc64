@@ -80,6 +80,7 @@ u32 lvInterpSteps = 0;
 #ifdef SPAWN_ANTIFREEZE
 BOOL spawn_antifreeze = TRUE;
 BOOL spawn_antifreeze_debug = FALSE;
+float spawn_antifreeze_budget_ms = 2.5f;
 static HANDLE prefetch_thread_signal;
 // set by the prefetch thread when it has left, so the level can wait for it before freeing what it uses
 static HANDLE prefetch_thread_done = nullptr;
@@ -676,8 +677,36 @@ void CLevel::ProcessSpawnEvents()
         }
 	}
 
-	for (const auto& E : events_to_process)
+	const bool use_budget = (Device.dwPrecacheFrame == 0 && spawn_antifreeze_budget_ms > 0.0f);
+	const u64 budget_start = use_budget ? CPU::QPC() : 0;
+	const u64 budget_cycles = use_budget ? static_cast<u64>(spawn_antifreeze_budget_ms * 0.001 * double(CPU::qpc_freq)) : 0;
+
+	for (size_t idx = 0; idx < events_to_process.size(); ++idx)
 	{
+		if (use_budget && idx > 0 && (CPU::QPC() - budget_start) >= budget_cycles)
+		{
+			xrSRWLockGuard g(prefetch_lock);
+			// Prepend remaining unprocessed events to the front of spawn_events->queue
+			// to preserve strict FIFO parent-before-child ordering for A-Life spawns.
+			xr_vector<NET_Event> merged;
+			merged.reserve((events_to_process.size() - idx) + spawn_events->queue.size());
+			for (size_t rem = idx; rem < events_to_process.size(); ++rem)
+				merged.push_back(events_to_process[rem]);
+			for (const auto& queued : spawn_events->queue)
+				merged.push_back(queued);
+			spawn_events->queue.swap(merged);
+
+			for (const auto& kv : spawn_events_data_copy)
+			{
+				if (spawn_events_data->find(kv.first) == spawn_events_data->end())
+					spawn_events_data->insert(kv);
+			}
+			if (spawn_antifreeze_debug)
+				Msg("[ProcessSpawnEvents] budget %.2fms reached after %zu/%zu spawns, deferring %zu to next frame",
+					spawn_antifreeze_budget_ms, idx, events_to_process.size(), events_to_process.size() - idx);
+			break;
+		}
+		const auto& E = events_to_process[idx];
 		auto data = make_intrusive<ProcessNetPacket>();
 		u16 ID, type;
 		ALife::_OBJECT_ID dest;
@@ -1280,7 +1309,7 @@ void CLevel::OnFrame()
 
 int psLUA_GCSTEP = 300;
 int psLua_ParallelGCStep = 75;
-int psLua_ParallelGC_TriggerMB = 16;
+int psLua_ParallelGC_TriggerMB = 96;
 int psLua_ParallelGC_BudgetUS = 1500;
 extern BOOL psLua_ParallelGC;
 extern BOOL psLua_ParallelGC_debug;
@@ -1408,12 +1437,16 @@ extern int ps_r4_hdr10_pda; // NOTE: this is a hack to avoid double HDR tonemapp
 void CLevel::OnRender()
 {
 	Device.dwViewport++;
+	Device.m_pda_3d_active = false;
 	// PDA
 	if (game && CurrentGameUI() && &CurrentGameUI()->GetPdaMenu() != nullptr)
 	{
 		CUIPdaWnd* pda = &CurrentGameUI()->GetPdaMenu();
 		if (psActorFlags.test(AF_3D_PDA) && pda->IsShown())
 		{
+			Device.m_pda_3d_active = true;
+			if (!Device.m_decoupled_ui_recording)
+				Device.m_rt_view.pda_3d_active = true;
 			const bool decoupled_rec = Device.m_decoupled_ui_recording;
 			if (decoupled_rec)
 			{

@@ -3,6 +3,7 @@
 
 #include	"xrRender_console.h"
 #include	"dxRenderDeviceRender.h"
+#include	"../../xrCore/xrSIMD.h"
 
 #include "../../build_config_defines.h"
 #include "Debug/renderdoc_app.h" // r__rdc_capture
@@ -331,6 +332,80 @@ float ps_r4_volumetric_range = 120.0f;
 float ps_r4_volumetric_density = 1.0f;
 float ps_r4_volumetric_anisotropy = 0.65f;
 float ps_r4_volumetric_temporal = 0.90f;
+
+int ps_r4_native_graphics = 1;
+int ps_r4_native_gtao = 1;
+int ps_r4_native_gtao_quality = 1;
+float ps_r4_native_gtao_radius = 1.25f;
+float ps_r4_native_gtao_intensity = 1.20f;
+int ps_r4_native_contact_shadows = 1;
+int ps_r4_native_contact_shadows_quality = 1;
+float ps_r4_native_contact_shadows_len = 1.0f;
+int ps_r4_native_ssgi = 1;
+int ps_r4_native_ssgi_quality = 1;
+float ps_r4_native_ssgi_intensity = 1.25f;
+float ps_r4_native_ssgi_radius = 9.0f;
+int ps_r4_native_ssr = 1;
+int ps_r4_native_ssr_quality = 1;
+float ps_r4_native_ssr_intensity = 1.0f;
+float ps_r4_native_ssr_max_roughness = 0.72f;
+int ps_r4_native_wetness = 1;
+float ps_r4_native_puddle_amount = 1.0f;
+float ps_r4_native_wetness_override = -1.0f;
+int ps_r4_native_rain = 1;
+float ps_r4_native_rain_intensity = 1.0f;
+int ps_r4_native_water = 1;
+int ps_r4_native_water_quality = 1;
+float ps_r4_native_water_turbidity = 1.0f;
+float ps_r4_native_water_reflections = 1.0f;
+float ps_r4_native_water_caustics = 1.0f;
+int ps_r4_native_taa = 1;
+float ps_r4_native_rcas_sharpness = 0.45f;
+int ps_r4_native_bloom = 1;
+float ps_r4_native_bloom_intensity = 1.0f;
+float ps_r4_native_bloom_threshold = 1.05f;
+int ps_r4_reflex = 1;
+int ps_r4_native_preset = 0;
+int ps_r4_native_sky = 1;
+float ps_r4_native_sky_blend = 0.65f;
+int ps_r4_native_clouds = 1;
+float ps_r4_native_clouds_coverage = 1.0f;
+int ps_r4_native_cloud_shadows = 1;
+int ps_r4_native_exposure = 1;
+int ps_r4_native_tonemap = 1;
+int ps_r4_native_shadow_stab = 1;
+int ps_r4_native_pcss = 1;
+float ps_r4_native_pcss_softness = 1.0f;
+int ps_r4_native_pbr_lighting = 1;
+float ps_r4_native_foliage_sss = 1.0f;
+float ps_r4_volumetric_multiscatter = 1.0f;
+float ps_r4_volumetric_height_fog = 0.75f;
+int ps_r4_native_dof = 1;
+float ps_r4_native_dof_strength = 1.0f;
+int ps_r4_native_mblur = 0;
+float ps_r4_native_mblur_strength = 0.5f;
+int ps_r4_native_visor_rain = 1;
+float ps_r4_native_visor_rain_strength = 1.0f;
+int ps_r4_clustered_lights = 1;
+int ps_r4_static_shadow_cache = 1;
+int ps_r4_native_pom = 1;
+float ps_r4_native_pom_strength = 0.85f;
+int ps_r4_native_wind = 1;
+float ps_r4_native_wind_strength = 1.0f;
+int ps_r__simd_avx2 = 1;
+int ps_r4_upscaler = 1;
+int ps_r4_upscaler_quality = 0;
+int ps_r4_dlss_preset = 0;
+int ps_r4_upscaler_automipmap = 1;
+Fvector4 ps_ssfx_cascades_resolution = { 1.0f, 1.0f, 1.0f, 0.0f };
+Fvector4 ps_ssfx_cascades_delay = { 0.0f, 0.0f, 0.0f, 0.0f };
+Fvector4 ps_ssfx_ice = { 0.1f, 0.5f, 0.4f, 2.5f };
+Fvector4 ps_ssfx_ice_color_close = { 0.6f, 0.9f, 1.0f, 0.5f };
+Fvector3 ps_ssfx_ice_color_far = { 1.0f, 1.0f, 1.0f };
+Fvector4 ps_ssfx_flowmap_setup = { 1.0f, 1.0f, 0.0f, 0.0f };
+Fvector4 ps_ssfx_dev_1 = { 0.0f, 0.0f, 0.0f, 0.0f };
+Fvector4 ps_ssfx_dev_2 = { 0.0f, 0.0f, 0.0f, 0.0f };
+Fvector4 ps_ssfx_dev_3 = { 0.0f, 0.0f, 0.0f, 0.0f };
 
 // HDR10 parameters
 float ps_r4_hdr10_whitepoint_nits = 400.0f; // r4-only, default = 400 nits
@@ -1701,6 +1776,411 @@ void xrRender_initconsole()
 	CMD4(CCC_Float, "r4_volumetric_density", &ps_r4_volumetric_density, 0.0f, 4.0f);
 	CMD4(CCC_Float, "r4_volumetric_anisotropy", &ps_r4_volumetric_anisotropy, -0.5f, 0.92f);
 	CMD4(CCC_Float, "r4_volumetric_temporal", &ps_r4_volumetric_temporal, 0.0f, 0.96f);
+	CMD4(CCC_Integer, "r4_native_graphics", &ps_r4_native_graphics, 0, 1);
+	CMD4(CCC_Integer, "r4_native_gtao", &ps_r4_native_gtao, 0, 1);
+	CMD4(CCC_Integer, "r4_native_gtao_quality", &ps_r4_native_gtao_quality, 0, 2);
+	CMD4(CCC_Float, "r4_native_gtao_radius", &ps_r4_native_gtao_radius, 0.2f, 4.0f);
+	CMD4(CCC_Float, "r4_native_gtao_intensity", &ps_r4_native_gtao_intensity, 0.0f, 3.0f);
+	CMD4(CCC_Integer, "r4_native_contact_shadows", &ps_r4_native_contact_shadows, 0, 1);
+	CMD4(CCC_Integer, "r4_native_contact_shadows_quality", &ps_r4_native_contact_shadows_quality, 0, 2);
+	CMD4(CCC_Float, "r4_native_contact_shadows_len", &ps_r4_native_contact_shadows_len, 0.2f, 3.0f);
+	CMD4(CCC_Integer, "r4_native_ssgi", &ps_r4_native_ssgi, 0, 1);
+	CMD4(CCC_Integer, "r4_native_ssgi_quality", &ps_r4_native_ssgi_quality, 0, 2);
+	CMD4(CCC_Float, "r4_native_ssgi_intensity", &ps_r4_native_ssgi_intensity, 0.0f, 3.0f);
+	CMD4(CCC_Float, "r4_native_ssgi_radius", &ps_r4_native_ssgi_radius, 2.0f, 20.0f);
+	CMD4(CCC_Integer, "r4_native_ssr", &ps_r4_native_ssr, 0, 1);
+	CMD4(CCC_Integer, "r4_native_ssr_quality", &ps_r4_native_ssr_quality, 0, 2);
+	CMD4(CCC_Float, "r4_native_ssr_intensity", &ps_r4_native_ssr_intensity, 0.0f, 2.0f);
+	CMD4(CCC_Float, "r4_native_ssr_max_roughness", &ps_r4_native_ssr_max_roughness, 0.1f, 0.95f);
+	CMD4(CCC_Integer, "r4_native_wetness", &ps_r4_native_wetness, 0, 1);
+	CMD4(CCC_Float, "r4_native_puddle_amount", &ps_r4_native_puddle_amount, 0.0f, 2.0f);
+	CMD4(CCC_Float, "r4_native_wetness_override", &ps_r4_native_wetness_override, -1.0f, 1.0f);
+	CMD4(CCC_Integer, "r4_native_rain", &ps_r4_native_rain, 0, 1);
+	CMD4(CCC_Float, "r4_native_rain_intensity", &ps_r4_native_rain_intensity, 0.0f, 2.0f);
+	CMD4(CCC_Integer, "r4_native_water", &ps_r4_native_water, 0, 1);
+	CMD4(CCC_Integer, "r4_native_water_quality", &ps_r4_native_water_quality, 0, 2);
+	CMD4(CCC_Float, "r4_native_water_turbidity", &ps_r4_native_water_turbidity, 0.1f, 4.0f);
+	CMD4(CCC_Float, "r4_native_water_reflections", &ps_r4_native_water_reflections, 0.0f, 2.0f);
+	CMD4(CCC_Float, "r4_native_water_caustics", &ps_r4_native_water_caustics, 0.0f, 2.0f);
+	CMD4(CCC_Integer, "r4_native_taa", &ps_r4_native_taa, 0, 1);
+	CMD4(CCC_Float, "r4_native_rcas_sharpness", &ps_r4_native_rcas_sharpness, 0.0f, 1.0f);
+	CMD4(CCC_Integer, "r4_native_bloom", &ps_r4_native_bloom, 0, 1);
+	CMD4(CCC_Float, "r4_native_bloom_intensity", &ps_r4_native_bloom_intensity, 0.0f, 2.5f);
+	CMD4(CCC_Float, "r4_native_bloom_threshold", &ps_r4_native_bloom_threshold, 0.2f, 4.0f);
+	CMD4(CCC_Integer, "r4_native_sky", &ps_r4_native_sky, 0, 2);
+	CMD4(CCC_Float, "r4_native_sky_blend", &ps_r4_native_sky_blend, 0.0f, 1.0f);
+	CMD4(CCC_Integer, "r4_native_clouds", &ps_r4_native_clouds, 0, 1);
+	CMD4(CCC_Float, "r4_native_clouds_coverage", &ps_r4_native_clouds_coverage, 0.0f, 2.0f);
+	CMD4(CCC_Integer, "r4_native_cloud_shadows", &ps_r4_native_cloud_shadows, 0, 1);
+	CMD4(CCC_Integer, "r4_native_exposure", &ps_r4_native_exposure, 0, 1);
+	CMD4(CCC_Integer, "r4_native_tonemap", &ps_r4_native_tonemap, 0, 2);
+	CMD4(CCC_Integer, "r4_native_shadow_stab", &ps_r4_native_shadow_stab, 0, 1);
+	CMD4(CCC_Integer, "r4_native_pcss", &ps_r4_native_pcss, 0, 1);
+	CMD4(CCC_Float, "r4_native_pcss_softness", &ps_r4_native_pcss_softness, 0.1f, 2.0f);
+	CMD4(CCC_Integer, "r4_native_pbr_lighting", &ps_r4_native_pbr_lighting, 0, 1);
+	CMD4(CCC_Float, "r4_native_foliage_sss", &ps_r4_native_foliage_sss, 0.0f, 2.0f);
+	CMD4(CCC_Float, "r4_volumetric_multiscatter", &ps_r4_volumetric_multiscatter, 0.0f, 2.0f);
+	CMD4(CCC_Float, "r4_volumetric_height_fog", &ps_r4_volumetric_height_fog, 0.0f, 2.0f);
+	CMD4(CCC_Integer, "r4_native_dof", &ps_r4_native_dof, 0, 1);
+	CMD4(CCC_Float, "r4_native_dof_strength", &ps_r4_native_dof_strength, 0.0f, 2.0f);
+	CMD4(CCC_Integer, "r4_native_mblur", &ps_r4_native_mblur, 0, 1);
+	CMD4(CCC_Float, "r4_native_mblur_strength", &ps_r4_native_mblur_strength, 0.0f, 2.0f);
+	CMD4(CCC_Integer, "r4_native_visor_rain", &ps_r4_native_visor_rain, 0, 1);
+	CMD4(CCC_Float, "r4_native_visor_rain_strength", &ps_r4_native_visor_rain_strength, 0.0f, 2.0f);
+	CMD4(CCC_Integer, "r4_clustered_lights", &ps_r4_clustered_lights, 0, 1);
+	CMD4(CCC_Integer, "r4_static_shadow_cache", &ps_r4_static_shadow_cache, 0, 1);
+	CMD4(CCC_Integer, "r4_native_pom", &ps_r4_native_pom, 0, 1);
+	CMD4(CCC_Float, "r4_native_pom_strength", &ps_r4_native_pom_strength, 0.0f, 2.0f);
+	CMD4(CCC_Integer, "r4_native_wind", &ps_r4_native_wind, 0, 1);
+	CMD4(CCC_Float, "r4_native_wind_strength", &ps_r4_native_wind_strength, 0.0f, 2.0f);
+	{
+		class CCC_SimdAVX2 : public CCC_Integer
+		{
+		public:
+			CCC_SimdAVX2(LPCSTR N, int* V) : CCC_Integer(N, V, 0, 1) {}
+			virtual void Execute(LPCSTR args) override
+			{
+				CCC_Integer::Execute(args);
+				xrSIMD::SetAVX2Enabled(*value != 0);
+				Msg("* [xrSIMD] AVX2+FMA3 dispatch: %s (hardware available=%d)",
+					xrSIMD::IsAVX2Active() ? "ON" : "OFF", xrSIMD::IsAVX2Available() ? 1 : 0);
+			}
+		};
+		CMD2(CCC_SimdAVX2, "r__simd_avx2", &ps_r__simd_avx2);
+	}
+	CMD4(CCC_Integer, "r4_upscaler", &ps_r4_upscaler, 0, 3);
+	CMD4(CCC_Integer, "r4_upscaler_quality", &ps_r4_upscaler_quality, 0, 4);
+	CMD4(CCC_Integer, "r4_dlss_preset", &ps_r4_dlss_preset, 0, 13);
+	CMD4(CCC_Integer, "r4_upscaler_automipmap", &ps_r4_upscaler_automipmap, 0, 1);
+	CMD4(CCC_Integer, "r4_reflex", &ps_r4_reflex, 0, 2);
+	{
+		// Token/alias commands for shader-pack upscaler & Reflex configuration (persisted via canonical r4_* cvars)
+		// Track whether an external MCM script (e.g. ssfx_upscalers.script) has explicitly
+		// changed its own value vs. merely re-broadcasting its cached defaults on every
+		// on_option_change event (such as clicking Apply in Modded EXEs Options).
+		// Direct console commands (!fromScript) always apply immediately.
+		static bool s_ssfx_upscaler_mcm_owned = false;
+
+		class CCC_AliasTokenInt : public IConsole_Command
+		{
+			int* m_val;
+			const xr_token* m_tokens;
+			int m_min, m_max;
+			bool m_isMasterUpscaler;
+			bool m_hasScriptVal;
+			int m_lastScriptVal;
+
+			void ApplyValue(int newVal)
+			{
+				const bool fromScript = (Console && Console->ScriptCaller() && Console->ScriptCaller()[0] != 0);
+				if (fromScript)
+				{
+					if (!m_hasScriptVal)
+					{
+						m_hasScriptVal = true;
+						m_lastScriptVal = newVal;
+						if (m_isMasterUpscaler)
+						{
+							if (newVal != 0)
+							{
+								s_ssfx_upscaler_mcm_owned = true;
+								*m_val = newVal;
+							}
+							else
+							{
+								s_ssfx_upscaler_mcm_owned = false;
+							}
+						}
+						else if (s_ssfx_upscaler_mcm_owned)
+						{
+							*m_val = newVal;
+						}
+						return;
+					}
+					if (newVal == m_lastScriptVal)
+						return; // Ignore unchanged MCM re-broadcast on unrelated on_option_change
+					m_lastScriptVal = newVal;
+					if (m_isMasterUpscaler)
+						s_ssfx_upscaler_mcm_owned = (newVal != 0);
+				}
+				*m_val = newVal;
+			}
+		public:
+			CCC_AliasTokenInt(LPCSTR N, int* V, const xr_token* T, int mn, int mx, bool isMasterUpscaler = false)
+				: IConsole_Command(N), m_val(V), m_tokens(T), m_min(mn), m_max(mx),
+				  m_isMasterUpscaler(isMasterUpscaler), m_hasScriptVal(false), m_lastScriptVal(0)
+			{
+				bEmptyArgsHandled = FALSE;
+			}
+			virtual void Execute(LPCSTR args) override
+			{
+				if (!args || !*args) return;
+				for (const xr_token* tok = m_tokens; tok && tok->name; ++tok)
+				{
+					if (_stricmp(args, tok->name) == 0)
+					{
+						ApplyValue(tok->id);
+						return;
+					}
+				}
+				char* endp = nullptr;
+				long v = strtol(args, &endp, 10);
+				if (endp && endp != args)
+				{
+					ApplyValue(clampr(int(v), m_min, m_max));
+					return;
+				}
+				InvalidSyntax();
+			}
+			virtual void Status(TStatus& S) override
+			{
+				for (const xr_token* tok = m_tokens; tok && tok->name; ++tok)
+				{
+					if (tok->id == *m_val)
+					{
+						xr_strcpy(S, tok->name);
+						return;
+					}
+				}
+				xr_sprintf(S, "%d", *m_val);
+			}
+			virtual void Info(TInfo& I) override
+			{
+				I[0] = 0;
+				for (const xr_token* tok = m_tokens; tok && tok->name; ++tok)
+				{
+					if (I[0]) xr_strcat(I, "/");
+					xr_strcat(I, tok->name);
+				}
+			}
+			virtual void Save(IWriter*) override {}
+		};
+
+		class CCC_AliasSharpness : public IConsole_Command
+		{
+			float* m_val;
+			bool m_hasScriptVal;
+			float m_lastScriptVal;
+		public:
+			CCC_AliasSharpness(LPCSTR N, float* V)
+				: IConsole_Command(N), m_val(V), m_hasScriptVal(false), m_lastScriptVal(0.0f)
+			{
+				bEmptyArgsHandled = FALSE;
+			}
+			virtual void Execute(LPCSTR args) override
+			{
+				if (!args || !*args) return;
+				const float v = clampr(float(atof(args)), 0.0f, 1.0f);
+				const bool fromScript = (Console && Console->ScriptCaller() && Console->ScriptCaller()[0] != 0);
+				if (fromScript)
+				{
+					if (!m_hasScriptVal)
+					{
+						m_hasScriptVal = true;
+						m_lastScriptVal = v;
+						if (s_ssfx_upscaler_mcm_owned)
+							*m_val = v;
+						return;
+					}
+					if (fabsf(v - m_lastScriptVal) < 1e-4f)
+						return;
+					m_lastScriptVal = v;
+				}
+				*m_val = v;
+			}
+			virtual void Status(TStatus& S) override { xr_sprintf(S, "%3.3f", *m_val); }
+			virtual void Info(TInfo& I) override { xr_strcpy(I, "float value in range [0.000, 1.000]"); }
+			virtual void Save(IWriter*) override {}
+		};
+
+		class CCC_AliasIntNoSave : public CCC_Integer
+		{
+			bool m_hasScriptVal;
+			int m_lastScriptVal;
+		public:
+			CCC_AliasIntNoSave(LPCSTR N, int* V, int mn, int mx)
+				: CCC_Integer(N, V, mn, mx), m_hasScriptVal(false), m_lastScriptVal(0) {}
+			virtual void Execute(LPCSTR args) override
+			{
+				if (!args || !*args) return;
+				const int v = clampr(atoi(args), min, max);
+				const bool fromScript = (Console && Console->ScriptCaller() && Console->ScriptCaller()[0] != 0);
+				if (fromScript)
+				{
+					if (!m_hasScriptVal)
+					{
+						m_hasScriptVal = true;
+						m_lastScriptVal = v;
+						if (s_ssfx_upscaler_mcm_owned)
+							*value = v;
+						return;
+					}
+					if (v == m_lastScriptVal)
+						return;
+					m_lastScriptVal = v;
+				}
+				*value = v;
+			}
+			virtual void Save(IWriter*) override {}
+		};
+
+		static xr_token s_ssfx_upscaler_tok[] = {
+			{ "off",  0 },
+			{ "taa",  1 },
+			{ "dlss", 2 },
+			{ "fsr",  3 },
+			{ nullptr, 0 }
+		};
+		static xr_token s_ssfx_upscaler_res_tok[] = {
+			{ "dlaa/nativeaa",     0 },
+			{ "native",            0 },
+			{ "quality",           1 },
+			{ "balanced",          2 },
+			{ "performance",       3 },
+			{ "ultra performance", 4 },
+			{ nullptr, 0 }
+		};
+		static xr_token s_ssfx_dlss_preset_tok[] = {
+			{ "default",  0 },
+			{ "preset_f", 6 },
+			{ "preset_j", 10 },
+			{ "preset_k", 11 },
+			{ "preset_l", 12 },
+			{ "preset_m", 13 },
+			{ nullptr, 0 }
+		};
+		static xr_token s_ssfx_reflex_tok[] = {
+			{ "off",      0 },
+			{ "on",       1 },
+			{ "on+boost", 2 },
+			{ "boost",    2 },
+			{ nullptr, 0 }
+		};
+
+		Console->AddCommand(xr_new<CCC_AliasTokenInt>("ssfx_upscaler", &ps_r4_upscaler, s_ssfx_upscaler_tok, 0, 3, true));
+		Console->AddCommand(xr_new<CCC_AliasTokenInt>("ssfx_upscaler_resolution", &ps_r4_upscaler_quality, s_ssfx_upscaler_res_tok, 0, 4));
+		Console->AddCommand(xr_new<CCC_AliasSharpness>("ssfx_upscaler_sharp", &ps_r4_native_rcas_sharpness));
+		Console->AddCommand(xr_new<CCC_AliasIntNoSave>("ssfx_upscaler_automipmap", &ps_r4_upscaler_automipmap, 0, 1));
+		Console->AddCommand(xr_new<CCC_AliasTokenInt>("ssfx_dlss_preset", &ps_r4_dlss_preset, s_ssfx_dlss_preset_tok, 0, 13));
+		Console->AddCommand(xr_new<CCC_AliasTokenInt>("ssfx_reflex", &ps_r4_reflex, s_ssfx_reflex_tok, 0, 2));
+	}
+	{
+		class CCC_NativePreset : public CCC_Integer
+		{
+		public:
+			CCC_NativePreset(LPCSTR N, int* V) : CCC_Integer(N, V, 0, 3) {}
+			virtual void Execute(LPCSTR args) override
+			{
+				CCC_Integer::Execute(args);
+				const int p = *value;
+				if (p == 0)
+					return;
+
+				ps_r4_native_graphics = 1;
+				ps_r4_native_taa = 1;
+				ps_r4_native_bloom = 1;
+				ps_r4_native_wetness = 1;
+				ps_r4_native_rain = 1;
+				ps_r4_native_water = 1;
+				ps_r4_native_sky = 1;
+				ps_r4_native_exposure = 1;
+				ps_r4_native_tonemap = 1;
+				ps_r4_native_shadow_stab = 1;
+				ps_r4_volumetric_froxels = 1;
+				ps_r4_native_gtao = 1;
+				ps_r4_native_contact_shadows = 1;
+				ps_r4_native_ssr = 1;
+
+				if (p == 1) // Performance
+				{
+					ps_r4_native_gtao_quality = 0;
+					ps_r4_native_contact_shadows_quality = 0;
+					ps_r4_native_ssgi = 0;
+					ps_r4_native_ssgi_quality = 0;
+					ps_r4_native_ssr_quality = 0;
+					ps_r4_native_water_quality = 0;
+					ps_r4_volumetric_quality = 0;
+					ps_r4_native_clouds = 0;
+					ps_r4_native_cloud_shadows = 0;
+					ps_r4_native_pcss = 0;
+					ps_r4_native_pbr_lighting = 1;
+					ps_r4_native_pom = 0;
+					ps_r4_clustered_lights = 1;
+					ps_r4_native_dof = 0;
+					ps_r4_native_visor_rain = 1;
+					ps_r4_native_wind = 1;
+					Msg("* [NATIVE_GFX] Applied preset: Performance");
+				}
+				else if (p == 2) // Balanced (Recommended)
+				{
+					ps_r4_native_gtao_quality = 1;
+					ps_r4_native_contact_shadows_quality = 1;
+					ps_r4_native_ssgi = 1;
+					ps_r4_native_ssgi_quality = 1;
+					ps_r4_native_ssr_quality = 1;
+					ps_r4_native_water_quality = 1;
+					ps_r4_volumetric_quality = 1;
+					ps_r4_native_clouds = 1;
+					ps_r4_native_cloud_shadows = 1;
+					ps_r4_native_pcss = 1;
+					ps_r4_native_pbr_lighting = 1;
+					ps_r4_native_pom = 1;
+					ps_r4_clustered_lights = 1;
+					ps_r4_native_dof = 1;
+					ps_r4_native_visor_rain = 1;
+					ps_r4_native_wind = 1;
+					Msg("* [NATIVE_GFX] Applied preset: Balanced (Recommended)");
+				}
+				else if (p == 3) // Ultra
+				{
+					ps_r4_native_gtao_quality = 2;
+					ps_r4_native_contact_shadows_quality = 2;
+					ps_r4_native_ssgi = 1;
+					ps_r4_native_ssgi_quality = 2;
+					ps_r4_native_ssr_quality = 2;
+					ps_r4_native_water_quality = 2;
+					ps_r4_volumetric_quality = 2;
+					ps_r4_native_clouds = 1;
+					ps_r4_native_cloud_shadows = 1;
+					ps_r4_native_pcss = 1;
+					ps_r4_native_pbr_lighting = 1;
+					ps_r4_native_pom = 1;
+					ps_r4_clustered_lights = 1;
+					ps_r4_native_dof = 1;
+					ps_r4_native_visor_rain = 1;
+					ps_r4_native_wind = 1;
+					Msg("* [NATIVE_GFX] Applied preset: Ultra");
+				}
+				// Reset to Custom after applying one-shot preset so individual tweaks persist across restarts.
+				*value = 0;
+			}
+			virtual void Save(IWriter*) override {}
+		};
+
+		class CCC_OptimizeLegacy : public IConsole_Command
+		{
+		public:
+			CCC_OptimizeLegacy(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = true; }
+			virtual void Execute(LPCSTR) override
+			{
+				Console->Execute("r3_msaa st_opt_off");
+				Console->Execute("r2_ssao_mode disabled");
+				Console->Execute("r2_ssao st_opt_off");
+				Console->Execute("r2_sun_shafts st_opt_off");
+				Console->Execute("r4_cbuffer_skip_unchanged 1");
+				Console->Execute("r4_post_pingpong 1");
+				Console->Execute("r4_sun_cascade_cache 1");
+				Console->Execute("r__mt_details 1");
+				Console->Execute("r4_parallel_cull 1");
+				Console->Execute("r__mt_decouple 1");
+				Console->Execute("r4_native_graphics 1");
+				Msg("* [NATIVE_GFX] Optimized legacy X-Ray settings (disabled redundant MSAA/SSAO/sunshafts, enabled DX11/MT pipeline wins).");
+			}
+		};
+
+		CMD2(CCC_NativePreset, "r4_native_preset", &ps_r4_native_preset);
+		CMD1(CCC_OptimizeLegacy, "r4_optimize_legacy");
+	}
 	CMD4(CCC_Integer, "r__gpu_markers", &r__gpu_markers, 0, 1);
 	CMD4(CCC_Integer, "r__shader_debug", &r__shader_debug, 0, 1);
 
@@ -1797,7 +2277,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Vector4, "ssfx_ao", &ps_ssfx_ao, Fvector4().set(0, 0, 0, 0), Fvector4().set(8, 10, 1, 10));
 	CMD4(CCC_Vector4, "ssfx_ao_setup1", &ps_ssfx_ao_setup1, Fvector4().set(0, 0, 0, 0), Fvector4().set(300, 1, 1, 1));
 
-	CMD4(CCC_Vector4, "ssfx_water", &ps_ssfx_water, Fvector4().set(1, 0, 0, 0), Fvector4().set(8, 1, 1, 0));
+	CMD4(CCC_Vector4, "ssfx_water", &ps_ssfx_water, Fvector4().set(0, 0, 0, 0), Fvector4().set(8, 1, 1, 10));
 	CMD4(CCC_Vector3, "ssfx_water_quality", &ps_ssfx_water_quality, Fvector3().set(0, 0, 0), Fvector3().set(4, 3, 0));
 	CMD4(CCC_Vector4, "ssfx_water_setup1", &ps_ssfx_water_setup1, Fvector4().set(0, 0, 0, 0), Fvector4().set(2, 10, 1, 0.1));
 	CMD4(CCC_Vector4, "ssfx_water_setup2", &ps_ssfx_water_setup2, Fvector4().set(0, 0, 0, 0), Fvector4().set(1, 10, 1, 1));
@@ -1810,7 +2290,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Vector4, "ssfx_terrain_offset", &ps_ssfx_terrain_offset, Fvector4().set(-1, -1, -1, -1), Fvector4().set(1, 1, 1, 1));
 
 	CMD4(CCC_Vector3, "ssfx_shadows", &ps_ssfx_shadows, Fvector3().set(128, 1536, 0), Fvector3().set(1536, 4096, 0));
-	CMD4(CCC_Vector4, "ssfx_volumetric", &ps_ssfx_volumetric, Fvector4().set(0, 0, 1.0, 1.0), Fvector4().set(1.0, 5.0, 5.0, 16.0));
+	CMD4(CCC_Vector4, "ssfx_volumetric", &ps_ssfx_volumetric, Fvector4().set(0, 0, 0.0, 0.0), Fvector4().set(1.0, 5.0, 5.0, 16.0));
 
 	CMD4(CCC_Vector3, "ssfx_shadow_bias", &ps_ssfx_shadow_bias, Fvector3().set(0, 0, 0), Fvector3().set(1.0, 1.0, 1.0));
 
@@ -1851,6 +2331,16 @@ void xrRender_initconsole()
 
 	CMD4(CCC_Vector4, "ssfx_wpn_dof_1", &ps_ssfx_wpn_dof_1, tw2_min, tw2_max);
 	CMD4(CCC_Float, "ssfx_wpn_dof_2", &ps_ssfx_wpn_dof_2, 0, 1);
+
+	CMD4(CCC_Vector4, "ssfx_cascades_resolution", &ps_ssfx_cascades_resolution, Fvector4().set(0.0f, 0.0f, 0.0f, 0.0f), Fvector4().set(8192.0f, 8192.0f, 8192.0f, 8192.0f));
+	CMD4(CCC_Vector4, "ssfx_cascades_delay", &ps_ssfx_cascades_delay, Fvector4().set(0.0f, 0.0f, 0.0f, 0.0f), Fvector4().set(60.0f, 60.0f, 60.0f, 60.0f));
+	CMD4(CCC_Vector4, "ssfx_ice", &ps_ssfx_ice, Fvector4().set(0.0f, 0.0f, 0.0f, 0.0f), Fvector4().set(1.0f, 1.0f, 2.0f, 20.0f));
+	CMD4(CCC_Vector4, "ssfx_ice_color_close", &ps_ssfx_ice_color_close, Fvector4().set(0.0f, 0.0f, 0.0f, 0.0f), Fvector4().set(1.0f, 1.0f, 1.0f, 2.0f));
+	CMD4(CCC_Vector3, "ssfx_ice_color_far", &ps_ssfx_ice_color_far, Fvector3().set(0.0f, 0.0f, 0.0f), Fvector3().set(1.0f, 1.0f, 1.0f));
+	CMD4(CCC_Vector4, "ssfx_flowmap_setup", &ps_ssfx_flowmap_setup, Fvector4().set(-100.0f, -100.0f, -100.0f, -100.0f), Fvector4().set(100.0f, 100.0f, 100.0f, 100.0f));
+	CMD4(CCC_Vector4, "ssfx_dev_1", &ps_ssfx_dev_1, tw2_min, tw2_max);
+	CMD4(CCC_Vector4, "ssfx_dev_2", &ps_ssfx_dev_2, tw2_min, tw2_max);
+	CMD4(CCC_Vector4, "ssfx_dev_3", &ps_ssfx_dev_3, tw2_min, tw2_max);
 
 	//--DSR-- SilencerOverheat_start
 	CMD4(CCC_Float, "sil_glow_max_temp", &sil_glow_max_temp, 0.f, 1.f);

@@ -7,6 +7,10 @@
 #include "SvpDlss.h"
 class light;
 class CVolumetricFroxels;
+class CNativeGraphics;
+class CNativeLighting;
+class CNativePost;
+class CNativeWindField;
 
 // pip SVP scene render extent for the color/depth/MV targets, full display-res (svp_height) at gate 0
 // so r__svp_render_scale is inert until the DLSS scaffolding is active (r__svp_dlss != 0)
@@ -241,6 +245,27 @@ public:
 
 	ref_rt rt_ssfx_prevPos;
 
+	// Display-resolution upscaler targets & shader-pack compatibility RTs
+	ref_rt rt_scene_aa;
+	ref_rt rt_scene_final;
+	ref_rt rt_upscaled_pos;
+	ref_rt rt_upscaled_heat;
+	ref_rt rt_3dssmask;
+	ref_rt rt_ssfx_rain_ripples;
+	ref_rt rt_ssfx_rain_ripples_prev;
+	ref_rt rt_ssfx_water_waves_tmp;
+
+	// Dynamic render-resolution depth buffer (SRV-readable R24G8_TYPELESS for DLSS / FSR)
+	u32 DisplayWidth = 0;
+	u32 DisplayHeight = 0;
+	ID3D11Texture2D* m_scaledDepthTex = nullptr;
+	ID3D11DepthStencilView* m_scaledDepthDsv = nullptr;
+	ID3D11ShaderResourceView* m_scaledDepthSrv = nullptr;
+
+	bool IsScaled() const { return DisplayWidth > 0 && DisplayHeight > 0 && (Width != DisplayWidth || Height != DisplayHeight); }
+	ID3D11Texture2D* GetHardwareDepthTex() const;
+	void SwitchToDisplayResolution();
+
 	ref_shader s_ssfx_water;
 	ref_shader s_ssfx_water_blur;
 	ref_shader s_ssfx_water_ssr;
@@ -418,6 +443,10 @@ public:
 	ref_geom g_menu;
 	ref_shader s_ui_icons[6];
 	ref_shader s_ui_3d_icons_postprocess;
+	CNativeGraphics* m_native_gfx = nullptr;
+	CNativeLighting* m_native_lighting = nullptr;
+	CNativePost* m_native_post = nullptr;
+	CNativeWindField* m_native_wind = nullptr;
 
 	bool bDistort;
 	bool bCaptureScopeLens;

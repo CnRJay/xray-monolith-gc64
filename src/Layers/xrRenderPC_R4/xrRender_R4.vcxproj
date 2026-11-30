@@ -570,6 +570,15 @@
     <ClInclude Include="r4.h" />
     <ClInclude Include="r4_rendertarget.h" />
     <ClInclude Include="r4_volumetric_froxels.h" />
+    <ClInclude Include="r4_render_view_context.h" />
+    <ClInclude Include="r4_render_graph.h" />
+    <ClInclude Include="r4_native_lighting.h" />
+    <ClInclude Include="r4_native_post.h" />
+    <ClInclude Include="r4_native_wind.h" />
+    <ClInclude Include="r4_native_graphics.h" />
+    <ClInclude Include="r4_streamline.h" />
+    <ClInclude Include="r4_fsr3.h" />
+    <ClInclude Include="r4_upscaler.h" />
     <ClInclude Include="svp_target.h" />
     <ClInclude Include="svp_camera.h" />
     <ClInclude Include="svp_optics.h" />
@@ -809,6 +818,53 @@
     <ClCompile Include="r4_loader.cpp" />
     <ClCompile Include="r4_rendertarget.cpp" />
     <ClCompile Include="r4_volumetric_froxels.cpp" />
+    <ClCompile Include="r4_render_graph.cpp" />
+    <ClCompile Include="r4_native_lighting.cpp" />
+    <ClCompile Include="r4_native_post.cpp" />
+    <ClCompile Include="r4_native_wind.cpp" />
+    <ClCompile Include="r4_native_graphics.cpp" />
+    <ClCompile Include="r4_streamline.cpp" />
+    <ClCompile Include="r4_fsr3.cpp">
+      <AdditionalIncludeDirectories>$(SolutionDir)3rd party\ffx_fsr3_dx11\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="..\..\3rd party\ffx_fsr3_dx11\src\backends\dx11\DXBCChecksum.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\..\3rd party\ffx_fsr3_dx11\src\backends\dx11\md5.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="..\..\3rd party\ffx_fsr3_dx11\src\backends\dx11\ffx_dx11.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <AdditionalIncludeDirectories>$(SolutionDir)3rd party\ffx_fsr3_dx11\include;$(SolutionDir)3rd party\ffx_fsr3_dx11\src\backends\shared;$(SolutionDir)3rd party\ffx_fsr3_dx11\src\shared;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="..\..\3rd party\ffx_fsr3_dx11\src\backends\shared\ffx_shader_blobs.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <AdditionalIncludeDirectories>$(SolutionDir)3rd party\ffx_fsr3_dx11\include;$(SolutionDir)3rd party\ffx_fsr3_dx11\src\backends\shared;$(SolutionDir)3rd party\ffx_fsr3_dx11\src\components;$(SolutionDir)3rd party\ffx_fsr3_dx11\shaders;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="..\..\3rd party\ffx_fsr3_dx11\src\backends\shared\blob_accessors\ffx_fsr3upscaler_shaderblobs.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <AdditionalIncludeDirectories>$(SolutionDir)3rd party\ffx_fsr3_dx11\include;$(SolutionDir)3rd party\ffx_fsr3_dx11\src\backends\shared;$(SolutionDir)3rd party\ffx_fsr3_dx11\src\components;$(SolutionDir)3rd party\ffx_fsr3_dx11\shaders;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="..\..\3rd party\ffx_fsr3_dx11\src\components\fsr3upscaler\ffx_fsr3upscaler.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <AdditionalIncludeDirectories>$(SolutionDir)3rd party\ffx_fsr3_dx11\include;$(SolutionDir)3rd party\ffx_fsr3_dx11\src\shared;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="..\..\3rd party\ffx_fsr3_dx11\src\shared\ffx_assert.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <AdditionalIncludeDirectories>$(SolutionDir)3rd party\ffx_fsr3_dx11\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="..\..\3rd party\ffx_fsr3_dx11\src\shared\ffx_object_management.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <AdditionalIncludeDirectories>$(SolutionDir)3rd party\ffx_fsr3_dx11\include;$(SolutionDir)3rd party\ffx_fsr3_dx11\src\shared;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
     <ClCompile Include="r4_rendertarget_accum_direct.cpp" />
     <ClCompile Include="r4_rendertarget_accum_omnipart_geom.cpp" />
     <ClCompile Include="r4_rendertarget_accum_point.cpp" />

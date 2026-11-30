@@ -4,6 +4,7 @@
 #include "../xrRender/FBasicVisual.h"
 
 #include "../xrRender/R_sun_support.h"
+#include "r4_native_graphics.h"
 
 const float tweak_rain_COP_initial_offs = 1200.f;
 const float tweak_rain_ortho_xform_initial_offs = 1000.f; //. ?
@@ -256,4 +257,128 @@ void CRender::render_rain()
 	Target->phase_rain();
 	Target->draw_rain(RainLight);
 	Target->rt_smap_depth->pTexture->surface_set(old_surf);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Cached Top-Down Orthographic Rain Occlusion Map (120m x 120m around player)
+// Extracted on Main Thread only when player moves > 3m; rendered depth-only on Render Thread.
+void CRender::extract_rain_occlusion()
+{
+	m_rain_occ_render_pending = false;
+
+	if (!ps_r4_native_graphics || (!ps_r4_native_wetness && !ps_r4_native_rain && !ps_r4_native_water))
+		return;
+	if (!pOutdoorSector || ps_ssfx_is_underground != 0 || !g_pGamePersistent || !g_pGamePersistent->Environment().CurrentEnv)
+		return;
+
+	const float rainDens = g_pGamePersistent->Environment().CurrentEnv->rain_density;
+	const float wetFactor = (ps_r4_native_wetness_override >= 0.0f)
+		? ps_r4_native_wetness_override
+		: g_pGamePersistent->Environment().wetness_factor;
+	if (rainDens < 0.005f && wetFactor < 0.003f)
+		return;
+
+	const Fvector cam = Device.vCameraPosition;
+	if (m_rain_occ_valid)
+	{
+		const float dx = cam.x - m_rain_occ_cam_pos.x;
+		const float dz = cam.z - m_rain_occ_cam_pos.z;
+		const float dy = _abs(cam.y - m_rain_occ_cam_pos.y);
+		if ((dx * dx + dz * dz) < 9.0f && dy < 6.0f)
+			return;
+	}
+
+	constexpr float kBoxSize = 120.0f;
+	constexpr float kTexelWorld = kBoxSize / float(CNativeGraphics::RAIN_OCC_RES);
+
+	// Snap ortho center to texel increments in world XZ to prevent roof edge shimmer while walking
+	const float snapX = floorf(cam.x / kTexelWorld) * kTexelWorld;
+	const float snapZ = floorf(cam.z / kTexelWorld) * kTexelWorld;
+	const float snapY = floorf(cam.y * 0.5f) * 2.0f;
+
+	Fvector eyePos;
+	eyePos.set(snapX, snapY + 120.0f, snapZ);
+	Fvector lookDir;
+	lookDir.set(0.0f, -1.0f, 0.0f);
+	Fvector upDir;
+	upDir.set(0.0f, 0.0f, 1.0f);
+
+	Fmatrix mView, mProj;
+	mView.build_camera_dir(eyePos, lookDir, upDir);
+	mProj.build_projection_ortho(kBoxSize, kBoxSize, 0.5f, 200.0f);
+	m_rain_occ_vp.mul(mProj, mView);
+
+	CFrustum rainFrustum;
+	rainFrustum.CreateFromMatrix(m_rain_occ_vp, FRUSTUM_P_LRTB + FRUSTUM_P_NEAR + FRUSTUM_P_FAR);
+
+	const u32 savedPhase = phase;
+	phase = PHASE_SMAP;
+	GMRainWet.traverse(pOutdoorSector, rainFrustum, eyePos, m_rain_occ_vp);
+	GMRainWet.r_dsgraph_capture_static();
+	phase = savedPhase;
+
+	m_rain_occ_cam_pos = cam;
+	m_rain_occ_valid = true;
+	m_rain_occ_render_pending = true;
+}
+
+void CRender::render_rain_occlusion()
+{
+	if (!m_rain_occ_render_pending)
+		return;
+	m_rain_occ_render_pending = false;
+
+	if (!TargetMain || !TargetMain->m_native_gfx)
+		return;
+
+	ID3D11DepthStencilView* rainDsv = TargetMain->m_native_gfx->EnsureRainOcclusionTarget();
+	if (!rainDsv)
+		return;
+
+	PIX_EVENT(NATIVE_RAIN_OCC_MAP);
+
+	const bool hasStatic =
+		!GMRainWet.RGraph.mapStaticPasses[0][0].empty() ||
+		!GMRainWet.RGraph.mapStaticPasses[1][0].empty() ||
+		!GMRainWet.RGraph.mapStaticSorted.Sorted.empty();
+
+	const u32 savedPhase = phase;
+	phase = PHASE_SMAP;
+
+	RCache.set_RT(nullptr, 0);
+	RCache.set_RT(nullptr, 1);
+	RCache.set_RT(nullptr, 2);
+	RCache.set_RT(nullptr, 3);
+	RCache.set_ZB(rainDsv);
+	HW.pContext->ClearDepthStencilView(rainDsv, D3D11_CLEAR_DEPTH, 1.0f, 0);
+
+	D3D11_VIEWPORT vp{};
+	vp.TopLeftX = 0.0f;
+	vp.TopLeftY = 0.0f;
+	vp.Width = float(CNativeGraphics::RAIN_OCC_RES);
+	vp.Height = float(CNativeGraphics::RAIN_OCC_RES);
+	vp.MinDepth = 0.0f;
+	vp.MaxDepth = 1.0f;
+	HW.pContext->RSSetViewports(1, &vp);
+
+	if (hasStatic)
+	{
+		RCache.set_Stencil(FALSE);
+		RCache.set_CullMode(CULL_NONE);
+		RCache.set_xform_world(Fidentity);
+		RCache.set_xform_view(Fidentity);
+		RCache.set_xform_project(m_rain_occ_vp);
+		GMRainWet.r_dsgraph_render_graph(0);
+	}
+
+	// Restore camera xforms, cull mode, depth target, and full viewport so G-Buffer never inherits the ortho matrix
+	RCache.set_ZB(nullptr);
+	RCache.set_CullMode(CULL_CCW);
+	RCache.set_xform_world(Fidentity);
+	RCache.set_xform_view(Device.m_rt_view.mView);
+	RCache.set_xform_project(Device.m_rt_view.mProject);
+	rmNormal();
+
+	phase = savedPhase;
+	TargetMain->m_native_gfx->SetRainOcclusionState(m_rain_occ_vp, true);
 }

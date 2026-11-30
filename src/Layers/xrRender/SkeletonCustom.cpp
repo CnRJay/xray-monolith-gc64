@@ -579,38 +579,59 @@ bool CKinematics::CopyBonesFrom(IKinematics* _from)
 	CalculateBones_Invalidate();
 	CalculateBones(TRUE);
 
-	CBoneInstance& root = bone_instances[iRoot];
-	root.mTransform.identity();
-	root.mRenderTransform.mul_43(root.mTransform, (*bones)[iRoot]->m2b_transform);
-
-	auto copy_bone = [&](u16 dst_id, u16 src_id)
+	const u16 dst_count = LL_BoneCount();
+	bool same_layout = (dst_count == from->LL_BoneCount());
+	if (same_layout)
 	{
+		for (u16 i = 0; i < dst_count; ++i)
+		{
+			if ((*bones)[i]->name != (*from->bones)[i]->name)
+			{
+				same_layout = false;
+				break;
+			}
+		}
+	}
+
+	// Copy in hierarchy order (parent before child) so:
+	// 1. Every bone computes mRenderTransform using THIS skeleton's own m2b_transform (never from's).
+	// 2. Any extra bone present in this model but absent from 'from' inherits parent * bind_transform
+	//    instead of staying frozen at bind-pose origin and stretching geometry.
+	// 3. Hidden bones stay collapsed to their live animated parent position.
+	std::function<void(CBoneData*, const Fmatrix*)> copy_hierarchy = [&](CBoneData* bd, const Fmatrix* parent_pose)
+	{
+		const u16 dst_id = bd->GetSelfID();
 		CBoneInstance& dst = bone_instances[dst_id];
-		const Fmatrix& pose = from->LL_GetTransform(src_id);
+
+		const u16 src_id = same_layout ? dst_id : from->LL_BoneID(bd->name);
+		Fmatrix pose;
+		if (src_id != BI_NONE)
+			pose = from->LL_GetTransform(src_id);
+		else if (parent_pose)
+			pose.mul_43(*parent_pose, bd->bind_transform);
+		else
+			pose.identity();
 
 		// Hidden bones stay collapsed, but keep the pose for when they are shown again
 		dst.mTransformHidden = pose;
 		if (LL_GetBoneVisible(dst_id))
 		{
 			dst.mTransform = pose;
-			dst.mRenderTransform = from->bone_instances[src_id].mRenderTransform;
+			dst.mRenderTransform.mul_43(dst.mTransform, bd->m2b_transform);
 		}
+		else
+		{
+			dst.mTransform.scale(0.f, 0.f, 0.f);
+			if (parent_pose)
+				dst.mTransform.c = parent_pose->c;
+			dst.mRenderTransform.mul_43(dst.mTransform, bd->m2b_transform);
+		}
+
+		for (CBoneData* child : bd->children)
+			copy_hierarchy(child, &pose);
 	};
 
-	if (LL_BoneCount() == from->LL_BoneCount())
-	{
-		for (u16 i = 0; i < LL_BoneCount(); ++i)
-			copy_bone(i, i);
-	}
-	else
-	{
-		for (const auto& [name, id] : *bone_map_N)
-		{
-			u16 src_id = from->LL_BoneID(name);
-			if (src_id != BI_NONE)
-				copy_bone(id, src_id);
-		}
-	}
+	copy_hierarchy((*bones)[iRoot], nullptr);
 
 	// Bounds of the copied pose
 	vis.box = from->vis.box;

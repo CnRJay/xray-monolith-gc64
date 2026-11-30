@@ -18,6 +18,9 @@ void CRenderTarget::phase_scene_prepare()
 		HW.pContext->ClearRenderTargetView(rt_Heat->pRT, ColorRGBA);
 		//--DSR-- HeatVision_end
 
+		if (rt_ssfx_motion_vectors && rt_ssfx_motion_vectors->pRT)
+			HW.pContext->ClearRenderTargetView(rt_ssfx_motion_vectors->pRT, ColorRGBA);
+
 		if (!RImplementation.o.dx10_msaa)
 			HW.pContext->ClearDepthStencilView(baseZB, D3D_CLEAR_DEPTH | D3D_CLEAR_STENCIL, 1.0f, 0);
 		else

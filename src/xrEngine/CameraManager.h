@@ -181,6 +181,7 @@ public:
 	void UpdateFromCamera(const CCameraBase* C);
 
 	void ApplyDevice(float _viewport_near);
+	void UpdateDemoWhilePaused();
 	void ApplyPP();
 	static void ResetPP();
 

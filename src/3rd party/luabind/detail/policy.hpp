@@ -667,7 +667,10 @@ namespace luabind { namespace detail
 			assert(crep && "you are trying to use an unregistered type");
 
 			// create the struct to hold the object
-			void* obj = lua_newuserdata(L, sizeof(object_rep));
+			// Non-owning cpp_class pointers have no destructor and no Lua __finalize: skip __gc list.
+			void* obj = (crep->get_class_type() == class_rep::cpp_class)
+				? lua_newuserdata_nofinalize(L, sizeof(object_rep))
+				: lua_newuserdata(L, sizeof(object_rep));
 			//new(obj) object_rep(ptr, crep, object_rep::owner, destructor_s<T>::apply);
 			new(obj) object_rep(ptr, crep, 0, nullptr);
 
@@ -756,6 +759,23 @@ namespace luabind { namespace detail
 			// if you get caught in this assert you are
 			// trying to use an unregistered type
 			assert(crep && "you are trying to use an unregistered type");
+
+			// Inline trivially-destructible non-polymorphic value types (Fvector, Fmatrix, Frect, CTime, etc.)
+			// directly inside a no-finalizer userdata: avoids separate C++ heap alloc/free AND skips __gc.
+			if constexpr (std::is_trivially_destructible_v<T> && !std::is_polymorphic_v<T> && alignof(T) <= alignof(void*))
+			{
+				if (!crep->has_holder() && crep->get_class_type() == class_rep::cpp_class)
+				{
+					constexpr size_t kAlign = alignof(T) > alignof(void*) ? alignof(T) : alignof(void*);
+					constexpr size_t kOffset = (sizeof(object_rep) + kAlign - 1) & ~(kAlign - 1);
+					char* mem = static_cast<char*>(lua_newuserdata_nofinalize(L, kOffset + sizeof(T)));
+					void* object_ptr = new(mem + kOffset) T(ref);
+					new(mem) object_rep(object_ptr, crep, 0, nullptr);
+					detail::getref(L, crep->metatable_ref());
+					lua_setmetatable(L, -2);
+					return;
+				}
+			}
 
 			void* obj_rep;
 			void* held;
@@ -908,7 +928,9 @@ namespace luabind { namespace detail
 			assert(crep && "you are trying to use an unregistered type");
 
 			// create the struct to hold the object
-			void* obj = lua_newuserdata(L, sizeof(object_rep));
+			void* obj = (crep->get_class_type() == class_rep::cpp_class)
+				? lua_newuserdata_nofinalize(L, sizeof(object_rep))
+				: lua_newuserdata(L, sizeof(object_rep));
 			assert(obj && "internal error, please report");
 			// we send 0 as destructor since we know it will never be called
 			new(obj) object_rep(const_cast<T*>(ptr), crep, object_rep::constant, nullptr);
@@ -977,7 +999,9 @@ namespace luabind { namespace detail
 			T* ptr = &ref;
 
 			// create the struct to hold the object
-			void* obj = lua_newuserdata(L, sizeof(object_rep));
+			void* obj = (crep->get_class_type() == class_rep::cpp_class)
+				? lua_newuserdata_nofinalize(L, sizeof(object_rep))
+				: lua_newuserdata(L, sizeof(object_rep));
 			assert(obj && "internal error, please report");
 			new(obj) object_rep(ptr, crep, 0, 0);
 
@@ -1030,7 +1054,9 @@ namespace luabind { namespace detail
 			T const* ptr = &ref;
 
 			// create the struct to hold the object
-			void* obj = lua_newuserdata(L, sizeof(object_rep));
+			void* obj = (crep->get_class_type() == class_rep::cpp_class)
+				? lua_newuserdata_nofinalize(L, sizeof(object_rep))
+				: lua_newuserdata(L, sizeof(object_rep));
 			assert(obj && "internal error, please report");
 			new(obj) object_rep(const_cast<T*>(ptr), crep, object_rep::constant, nullptr);
 

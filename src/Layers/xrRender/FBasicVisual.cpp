@@ -123,33 +123,60 @@ void dxRender_Visual::MarkAsGlowing(bool is_glowing)
 
 void dxRender_Visual::SetShaderTexture(LPCSTR s_shader, LPCSTR s_texture)
 {
-	if (s_shader && strlen(s_shader))
+	bool new_no_shadow = flags.test(IRenderVisualFlags::eNoShadow) != FALSE;
+	shared_str new_shader = dbg_shader;
+	shared_str new_texture = dbg_texture;
+
+	if (s_shader && s_shader[0])
 	{
-		char* shader = xr_strdup(s_shader);
-		char* no_shadow = strstr(shader, "$no_shadows");
+		char* shader_copy = xr_strdup(s_shader);
+		char* no_shadow = strstr(shader_copy, "$no_shadows");
 
 		if (no_shadow)
 		{
-			flags.set(IRenderVisualFlags::eNoShadow, TRUE);
+			new_no_shadow = true;
 			*no_shadow = 0;
 		}
 		else
-			flags.set(IRenderVisualFlags::eNoShadow, FALSE);
+			new_no_shadow = false;
 
-		dbg_shader = shader;
-		xr_delete(shader);
+		new_shader = shader_copy;
+		xr_delete(shader_copy);
 	}
 
-	if (s_texture && strlen(s_texture))
+	if (s_texture && s_texture[0])
 	{
-		dbg_texture = s_texture;
+		new_texture = s_texture;
 	}
 
+	// Skip redundant shader recreation if shader, texture, and shadow flag are unchanged.
+	if (shader._get() &&
+		new_no_shadow == (flags.test(IRenderVisualFlags::eNoShadow) != FALSE) &&
+		new_shader.equal(dbg_shader) &&
+		new_texture.equal(dbg_texture))
+	{
+		return;
+	}
+
+#ifndef _EDITOR
+	// Replacing an existing visual shader frees the old Shader/ShaderElement/SPass.
+	// Wait for the decoupled render thread to finish Frame N before freeing them so
+	// active RGraph draw entries cannot dereference destroyed passes (e.g. 3D PDA LED scripts).
+	if (shader._get() && Device.IsDecoupledRenderBusy())
+		Device.FlushRenderThread();
+#endif
+
+	flags.set(IRenderVisualFlags::eNoShadow, new_no_shadow ? TRUE : FALSE);
+	dbg_shader = new_shader;
+	dbg_texture = new_texture;
+
+	const int prev_skinning = Engine.External.GetSkinningMode();
 	Engine.External.SetSkinningMode(skinning);
-    	bool prev_hud = ::Render->hud_loading;
-    	::Render->hud_loading = hud;
-    	shader.create(*dbg_shader, *dbg_texture);
-    	::Render->hud_loading = prev_hud;
+	bool prev_hud = ::Render->hud_loading;
+	::Render->hud_loading = hud;
+	shader.create(*dbg_shader, *dbg_texture);
+	::Render->hud_loading = prev_hud;
+	Engine.External.SetSkinningMode(prev_skinning);
 }
 
 void dxRender_Visual::ResetShaderTexture()

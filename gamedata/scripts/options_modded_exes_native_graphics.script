@@ -1,0 +1,318 @@
+--- Native DX11 Compute Graphics options tree
+
+-- Import smart constructors
+options_builder.import_into(this)
+
+local function native_gfx_present()
+	local ok, b = pcall(function() return get_console():get_variable_bounds("r4_native_graphics") end)
+	return ok and b ~= nil and b.max ~= nil
+end
+
+local function on_optimize_legacy()
+	exec_console_cmd("r4_optimize_legacy")
+	exec_console_cmd("cfg_save")
+end
+
+local _full = filter_false(page {
+	{ id = "native_graphics" },
+
+	-- Quick Setup & Quality Preset (Upscaling, DLSS, FSR & Reflex live under Visual -> Upscaling & Latency)
+	list {
+		id = "r4_native_preset",
+		def = "0",
+		content = {
+			{ "0", "native_preset_custom" },
+			{ "1", "native_preset_performance" },
+			{ "2", "native_preset_balanced" },
+			{ "3", "native_preset_ultra" },
+		},
+	},
+	list_bool { id = "r4_native_graphics", def = "1" },
+	button {
+		id = "r4_optimize_legacy_btn",
+		functor_ui = on_optimize_legacy,
+		precondition = function() return true end,
+	},
+
+	line {},
+
+	-- Tonemapping, Exposure, Shadow Stabilization & Bloom
+	get_item_if_exists(list {
+		id = "r4_native_tonemap",
+		def = "1",
+		content = {
+			{ "0", "native_tonemap_legacy" },
+			{ "1", "native_tonemap_agx" },
+			{ "2", "native_tonemap_agx_punchy" },
+		},
+	}),
+	get_item_if_exists(list_bool { id = "r4_native_exposure", def = "1" }),
+	get_item_if_exists(list_bool { id = "r4_native_shadow_stab", def = "1" }),
+	get_item_if_exists(list_bool { id = "r4_native_pcss", def = "1" }),
+	get_item_if_exists(track {
+		id = "r4_native_pcss_softness",
+		def = 1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(list_bool { id = "r4_native_pbr_lighting", def = "1" }),
+	get_item_if_exists(track {
+		id = "r4_native_foliage_sss",
+		def = 1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(list_bool { id = "r4_clustered_lights", def = "1" }),
+	get_item_if_exists(list_bool { id = "r4_native_pom", def = "1" }),
+	get_item_if_exists(track {
+		id = "r4_native_pom_strength",
+		def = 0.85,
+		step = 0.05,
+	}),
+	get_item_if_exists(list_bool { id = "r4_native_bloom", def = "1" }),
+	get_item_if_exists(track {
+		id = "r4_native_bloom_intensity",
+		def = 1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_bloom_threshold",
+		def = 1.05,
+		step = 0.05,
+	}),
+
+	line {},
+
+	-- Ambient Occlusion, Contact Shadows & Global Illumination
+	get_item_if_exists(list_bool { id = "r4_native_gtao", def = "1" }),
+	get_item_if_exists(list {
+		id = "r4_native_gtao_quality",
+		def = "1",
+		content = {
+			{ "0", "native_q_low" },
+			{ "1", "native_q_med" },
+			{ "2", "native_q_high" },
+		},
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_gtao_radius",
+		def = 1.25,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_gtao_intensity",
+		def = 1.20,
+		step = 0.05,
+	}),
+
+	line {},
+
+	get_item_if_exists(list_bool { id = "r4_native_contact_shadows", def = "1" }),
+	get_item_if_exists(list {
+		id = "r4_native_contact_shadows_quality",
+		def = "1",
+		content = {
+			{ "0", "native_q_low" },
+			{ "1", "native_q_med" },
+			{ "2", "native_q_high" },
+		},
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_contact_shadows_len",
+		def = 1.0,
+		step = 0.05,
+	}),
+
+	line {},
+
+	get_item_if_exists(list_bool { id = "r4_native_ssgi", def = "1" }),
+	get_item_if_exists(list {
+		id = "r4_native_ssgi_quality",
+		def = "1",
+		content = {
+			{ "0", "native_q_low" },
+			{ "1", "native_q_med" },
+			{ "2", "native_q_high" },
+		},
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_ssgi_intensity",
+		def = 1.25,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_ssgi_radius",
+		def = 9.0,
+		step = 0.5,
+	}),
+
+	line {},
+
+	-- 3D Froxel Volumetrics
+	get_item_if_exists(list_bool { id = "r4_volumetric_froxels", def = "1" }),
+	get_item_if_exists(list {
+		id = "r4_volumetric_quality",
+		def = "1",
+		content = {
+			{ "0", "native_froxel_low" },
+			{ "1", "native_froxel_med" },
+			{ "2", "native_froxel_high" },
+		},
+	}),
+	get_item_if_exists(track {
+		id = "r4_volumetric_range",
+		def = 120.0,
+		step = 5.0,
+	}),
+	get_item_if_exists(track {
+		id = "r4_volumetric_density",
+		def = 1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "r4_volumetric_anisotropy",
+		def = 0.65,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "r4_volumetric_temporal",
+		def = 0.90,
+		step = 0.02,
+	}),
+	get_item_if_exists(track {
+		id = "r4_volumetric_multiscatter",
+		def = 1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "r4_volumetric_height_fog",
+		def = 0.75,
+		step = 0.05,
+	}),
+
+	line {},
+
+	-- Reflections, PBR Wetness & Volumetric Storm Rain
+	get_item_if_exists(list_bool { id = "r4_native_ssr", def = "1" }),
+	get_item_if_exists(list {
+		id = "r4_native_ssr_quality",
+		def = "1",
+		content = {
+			{ "0", "native_q_low" },
+			{ "1", "native_q_med" },
+			{ "2", "native_q_high" },
+		},
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_ssr_intensity",
+		def = 1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_ssr_max_roughness",
+		def = 0.72,
+		step = 0.02,
+	}),
+
+	line {},
+
+	get_item_if_exists(list_bool { id = "r4_native_wetness", def = "1" }),
+	get_item_if_exists(track {
+		id = "r4_native_puddle_amount",
+		def = 1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_wetness_override",
+		def = -1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(list_bool { id = "r4_native_rain", def = "1" }),
+	get_item_if_exists(track {
+		id = "r4_native_rain_intensity",
+		def = 1.0,
+		step = 0.05,
+	}),
+
+	line {},
+
+	-- Native PBR Water
+	get_item_if_exists(list_bool { id = "r4_native_water", def = "1" }),
+	get_item_if_exists(list {
+		id = "r4_native_water_quality",
+		def = "1",
+		content = {
+			{ "0", "native_q_low" },
+			{ "1", "native_q_med" },
+			{ "2", "native_q_high" },
+		},
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_water_turbidity",
+		def = 1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_water_reflections",
+		def = 1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_water_caustics",
+		def = 1.0,
+		step = 0.05,
+	}),
+
+	line {},
+
+	-- Sky Atmosphere, 3D Volumetric Clouds & Moving Cloud Shadows
+	get_item_if_exists(list {
+		id = "r4_native_sky",
+		def = "1",
+		content = {
+			{ "0", "native_off" },
+			{ "1", "native_sky_mod_aerial" },
+			{ "2", "native_sky_procedural" },
+		},
+	}),
+	get_item_if_exists(track {
+		id = "r4_native_sky_blend",
+		def = 0.65,
+		step = 0.05,
+	}),
+	get_item_if_exists(list_bool { id = "r4_native_clouds", def = "1" }),
+	get_item_if_exists(track {
+		id = "r4_native_clouds_coverage",
+		def = 1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(list_bool { id = "r4_native_cloud_shadows", def = "1" }),
+
+	line {},
+
+	-- Post-Processing & GPU Wind-Field
+	get_item_if_exists(list_bool { id = "r4_native_dof", def = "1" }),
+	get_item_if_exists(track {
+		id = "r4_native_dof_strength",
+		def = 1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(list_bool { id = "r4_native_mblur", def = "0" }),
+	get_item_if_exists(track {
+		id = "r4_native_mblur_strength",
+		def = 0.5,
+		step = 0.05,
+	}),
+	get_item_if_exists(list_bool { id = "r4_native_visor_rain", def = "1" }),
+	get_item_if_exists(track {
+		id = "r4_native_visor_rain_strength",
+		def = 1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(list_bool { id = "r4_native_wind", def = "1" }),
+	get_item_if_exists(track {
+		id = "r4_native_wind_strength",
+		def = 1.0,
+		step = 0.05,
+	}),
+})
+
+PAGE = native_gfx_present() and _full or page { { id = "native_graphics" }, line {} }

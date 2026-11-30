@@ -172,9 +172,9 @@ IC void CBackend::set_Matrices			(SMatrixList*	_M)
 #endif
 
 IC void CBackend::set_Element(ShaderElement* S, u32 pass)
- {
-    if (!S->passes[pass])
-        return;
+{
+	if (!S || pass >= S->passes.size() || !S->passes[pass])
+		return;
 	SPass& P = *(S->passes[pass]);
 	set_States(P.state);
 #if defined(USE_DX10) || defined(USE_DX11)

@@ -523,12 +523,7 @@ void CEnvDescriptorMixer::lerp(CEnvironment* env, CEnvDescriptor& A, CEnvDescrip
 
 	sun_color.lerp(A.sun_color, B.sun_color, f);
 
-	if (rain_density > 0.f)
-		env->wetness_factor += rain_density * ssfx_wetness_multiplier.x * Device.fTimeDelta / WETNESS_CHANGE_TIME;
-	else
-		env->wetness_factor -= ssfx_wetness_multiplier.y * Device.fTimeDelta / WETNESS_CHANGE_TIME;
-
-	clamp(env->wetness_factor, 0.f, 1.f);
+	// Wetness accumulation/drying moved to CEnvironment::lerp so Weather Editor locks still form puddles.
 
 	//Brightness adjustment
 	boost(env);

@@ -1,0 +1,19 @@
+#include "native_lighting_common.hlsli"
+
+Texture2D<float> tPcssResolved : register(t0);
+SamplerState smpLinearClamp : register(s0);
+
+struct PSIn
+{
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+};
+
+// Multiplicative penumbra softening onto rt_Accumulator (gentle fringe modulation, never crushes shadows)
+float4 main(PSIn i) : SV_Target0
+{
+    float vis = tPcssResolved.SampleLevel(smpLinearClamp, i.uv, 0);
+    float softness = saturate(vPcssParams.w * 0.22f);
+    float factor = lerp(1.0f, saturate(vis), softness);
+    return float4(factor, factor, factor, 1.0f);
+}

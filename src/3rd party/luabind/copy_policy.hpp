@@ -48,6 +48,21 @@ namespace luabind { namespace detail {
 			// to use an unregistered type
 			assert(crep && "you are trying to use an unregistered type");
 
+			if constexpr (std::is_trivially_destructible_v<T> && !std::is_polymorphic_v<T> && alignof(T) <= alignof(void*))
+			{
+				if (crep->get_class_type() == class_rep::cpp_class)
+				{
+					constexpr size_t kAlign = alignof(T) > alignof(void*) ? alignof(T) : alignof(void*);
+					constexpr size_t kOffset = (sizeof(object_rep) + kAlign - 1) & ~(kAlign - 1);
+					char* mem = static_cast<char*>(lua_newuserdata_nofinalize(L, kOffset + sizeof(T)));
+					void* copied_obj = new(mem + kOffset) T(*ptr);
+					new(mem) object_rep(copied_obj, crep, 0, nullptr);
+					detail::getref(L, crep->metatable_ref());
+					lua_setmetatable(L, -2);
+					return;
+				}
+			}
+
 			T* copied_obj = luabind_new<T>(*ptr);
 
 			// create the struct to hold the object
@@ -72,6 +87,21 @@ namespace luabind { namespace detail {
 			// if you get caught in this assert you are trying
 			// to use an unregistered type
 			assert(crep && "you are trying to use an unregistered type");
+
+			if constexpr (std::is_trivially_destructible_v<T> && !std::is_polymorphic_v<T> && alignof(T) <= alignof(void*))
+			{
+				if (crep->get_class_type() == class_rep::cpp_class)
+				{
+					constexpr size_t kAlign = alignof(T) > alignof(void*) ? alignof(T) : alignof(void*);
+					constexpr size_t kOffset = (sizeof(object_rep) + kAlign - 1) & ~(kAlign - 1);
+					char* mem = static_cast<char*>(lua_newuserdata_nofinalize(L, kOffset + sizeof(T)));
+					void* copied_obj = new(mem + kOffset) T(ref);
+					new(mem) object_rep(copied_obj, crep, 0, nullptr);
+					detail::getref(L, crep->metatable_ref());
+					lua_setmetatable(L, -2);
+					return;
+				}
+			}
 
 			T* copied_obj = luabind_new<T>(ref);
 

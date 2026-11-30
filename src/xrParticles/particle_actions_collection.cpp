@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #pragma hdrstop
 
+#include "../xrCore/xrSIMD.h"
 #include "particle_actions_collection.h"
 #include "particle_effect.h"
 
@@ -869,13 +870,14 @@ void PAGravitate::Transform(const Fmatrix&) { ; }
 // Acceleration in a constant direction
 void PAGravity::Execute(ParticleEffect* effect, const float dt, float& tm_max)
 {
+	if (effect->p_count == 0)
+		return;
 	pVector ddir(direction * dt);
-
-	for (u32 i = 0; i < effect->p_count; i++)
-	{
-		// Step velocity with acceleration
-		effect->particles[i].vel += ddir;
-	}
+	xrSIMD::Dispatch.ParticleAccelDampAoS(
+		effect->particles, effect->p_count, sizeof(Particle),
+		u32(offsetof(Particle, vel) / sizeof(float)),
+		ddir.x, ddir.y, ddir.z,
+		1.0f, 1.0f, 1.0f);
 }
 
 void PAGravity::Transform(const Fmatrix&) { ; }
@@ -1077,16 +1079,16 @@ void PAMatchVelocity::Transform(const Fmatrix&) { ; }
 
 void PAMove::Execute(ParticleEffect* effect, const float dt, float& tm_max)
 {
-	// Step particle positions forward by dt, and age the particles.
-	for (u32 i = 0; i < effect->p_count; i++)
-	{
-		Particle& m = effect->particles[i];
-		// move
-		m.age += dt;
-		m.posB = m.pos;
-		//        m.velB 	= m.vel;
-		m.pos += m.vel * dt;
-	}
+	if (effect->p_count == 0)
+		return;
+	// Step particle positions forward by dt, and age the particles (AVX2+FMA3 runtime dispatched).
+	xrSIMD::Dispatch.ParticleMoveAoS(
+		effect->particles, effect->p_count, sizeof(Particle),
+		u32(offsetof(Particle, pos) / sizeof(float)),
+		u32(offsetof(Particle, posB) / sizeof(float)),
+		u32(offsetof(Particle, vel) / sizeof(float)),
+		u32(offsetof(Particle, age) / sizeof(float)),
+		dt);
 }
 
 void PAMove::Transform(const Fmatrix&) { ; }
