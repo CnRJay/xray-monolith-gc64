@@ -32,12 +32,10 @@ void main(uint3 id : SV_DispatchThreadID)
     sum += g_BloomLow.SampleLevel(g_SmpLinear, uv + float2( 0.0f,  d.y), 0.0f).rgb * 2.0f;
     sum += g_BloomLow.SampleLevel(g_SmpLinear, uv + float2( d.x,  d.y), 0.0f).rgb * 1.0f;
 
-    float3 upsampled = sum * (1.0f / 16.0f);
-    float3 high = g_BloomHigh.Load(int3(id.xy, 0)).rgb;
+    float3 upsampled = min(max(sum * (1.0f / 16.0f), 0.0f), 12.0f);
+    float3 high = min(max(g_BloomHigh.Load(int3(id.xy, 0)).rgb, 0.0f), 12.0f);
 
-    float3 res = high * 0.45f + upsampled * 0.65f;
-    if (any(isnan(res)) || any(isinf(res)))
-        res = float3(0.0f, 0.0f, 0.0f);
+    float3 res = min(max(high * 0.50f + upsampled * 0.50f, 0.0f), 12.0f);
 
-    g_BloomOut[id.xy] = float4(max(res, 0.0f), 1.0f);
+    g_BloomOut[id.xy] = float4(res, 1.0f);
 }

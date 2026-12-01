@@ -87,7 +87,7 @@ void main(uint3 id : SV_DispatchThreadID)
 
         float3 sN = UnpackGBufNormal(sPos.xy);
         float wDepth = exp(-abs(sPos.z - centerZ) * invDepthSigma);
-        float wNorm = pow(saturate(dot(centerN, sN)), 12.0f);
+        float wNorm = pow(saturate(dot(centerN, sN)), isHud ? 4.0f : 12.0f);
         float wRough = exp(-abs(sMeta.g - roughness) * 6.0f);
         float w = kBase[i] * wDepth * wNorm * wRough;
 

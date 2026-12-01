@@ -105,9 +105,10 @@ float3 SampleSkyReflectionFallback(float3 worldDir, float mip, float tmScale, fl
     float3 e1 = g_Env1.SampleLevel(g_SmpLinear, skyDir, mip).rgb;
     float3 cubeSky = lerp(e0, e1, saturate(vWaterParams2.w)) * vSkyColor.rgb * 1.35f;
 
-    // Smoothly blend horizon band into weather fog color so off-screen sky matches on-screen horizon seamlessly
-    float horizonBlend = 1.0f - smoothstep(0.0f, 0.16f, d.y);
-    float3 skyCol = lerp(cubeSky, vFogColorWorld.rgb, horizonBlend * 0.65f);
+    // Smoothly blend horizon & overcast/fogged sky into weather fog color so off-screen sky matches on-screen mist
+    float horizonBlend = 1.0f - smoothstep(0.0f, 0.22f, d.y);
+    float overcastMix = saturate(vSkyParams.z * 0.55f + vWetParams.y * 0.45f);
+    float3 skyCol = lerp(cubeSky, vFogColorWorld.rgb, max(horizonBlend * 0.72f, overcastMix * 0.42f));
 
     // If Procedural Sky Blend (r4_native_sky >= 2) is active, blend in matching overcast/Rayleigh sky gradient
     float skyBlend = saturate(vSkyParams.x);
@@ -375,7 +376,8 @@ float4 main(WaterVSOut I) : SV_Target
     float clearSky = (1.0f - rain * 0.85f) * (1.0f - smoothstep(0.45f, 0.88f, cloudCov) * 0.82f);
 
     float rawTm = g_Tonemap.Load(int3(0, 0, 0)).x;
-    float tmScale = (isnan(rawTm) || isinf(rawTm)) ? 1.0f : clamp(rawTm, 0.25f, 1.25f);
+    float exactTm = (isnan(rawTm) || isinf(rawTm) || rawTm <= 0.001f) ? 1.0f : clamp(rawTm, 0.05f, 8.0f);
+    float tmScale = clamp(exactTm, 0.35f, 2.25f);
 
     if (vWaterParams1.w > 0.01f && sunActive > 0.5f && sunElev > 0.03f && clearSky > 0.02f && opticalPath < 6.0f && detailFade > 0.01f)
     {
@@ -398,10 +400,10 @@ float4 main(WaterVSOut I) : SV_Target
     float3 sigma = float3(1.15f, 0.72f, 0.62f) * turbidity;
     float3 transmittance = exp(-sigma * opticalPath);
 
-    // Mood-accurate deep water scatter driven by live weather hemi/ambient/sun (natural dark olive-slate Zone water)
+    // Mood-accurate deep water scatter driven by live weather hemi/ambient/fog/sun (natural olive-slate Zone water)
     float hemiVis = saturate(I.hemiOcc * 1.15f);
-    float3 waterBaseTint = lerp(float3(0.022f, 0.034f, 0.028f), float3(0.028f, 0.042f, 0.036f), saturate(I.vertData.g));
-    float3 envLit = (vSsrEnv.rgb * (0.38f * hemiVis) + vWaterAmbient.rgb * 0.48f + vCloudColor.rgb * (0.22f * sunElev * sunOcc * clearSky)) * tmScale;
+    float3 waterBaseTint = lerp(float3(0.052f, 0.068f, 0.060f), float3(0.068f, 0.088f, 0.076f), saturate(I.vertData.g));
+    float3 envLit = (vSsrEnv.rgb * (0.48f * hemiVis) + vWaterAmbient.rgb * 0.55f + vFogColorWorld.rgb * (0.28f * hemiVis) + vCloudColor.rgb * (0.24f * sunElev * sunOcc * clearSky)) * tmScale;
     float3 deepScatter = waterBaseTint * envLit;
 
     // Subtle wave-crest subsurface sun transmission when looking toward low sun in clear weather
@@ -467,11 +469,29 @@ float4 main(WaterVSOut I) : SV_Target
     }
 
     // ------------------------------------------------------------------------
-    // 7. Atmospheric Distance Fog (Exact X-Ray Match)
+    // 7. Atmospheric Distance + Height Fog (Exact combine_1 / SSFX_HEIGHT_FOG Match)
     // ------------------------------------------------------------------------
-    float fogFactor = saturate((distToCam - vSsrFog.x) * vSsrFog.y);
-    fogFactor = fogFactor * fogFactor;
-    waterColor = lerp(waterColor, vFogColorWorld.rgb * tmScale, fogFactor);
+    float distFog = saturate((distToCam - vSsrFog.x) * vSsrFog.y);
+    float fogFactor = distFog;
+    float3 fogColRaw = vFogColorWorld.rgb;
+    if (vWaterFog.w > 0.5f && vWaterFog.x > 0.001f)
+    {
+        float fogHeight = smoothstep(vWaterFog.x, -vWaterFog.x, I.posWorld.y);
+        fogFactor = saturate(distFog + fogHeight * (distFog * vWaterFog.y));
+        if (sunActive > 0.5f && vWaterFog.z > 0.001f)
+        {
+            float sunScatter = saturate(dot(-sunDirW, -Vw));
+            float3 sunFog = lerp(vFogColorWorld.rgb, vCloudColor.rgb, sunScatter);
+            fogColRaw = lerp(vFogColorWorld.rgb, sunFog, saturate(fogHeight * vWaterFog.z));
+        }
+    }
+
+    // Match combine_1.ps tonemap(o.low, ..., fogColor, tm_scale) so water blends invisibly into scene fog
+    float3 fogScaled = max(fogColRaw, 0.0f) * exactTm;
+    float3 fogScene = (vWaterAmbient.w > 0.5f)
+        ? fogScaled
+        : (fogScaled * (1.0f + fogScaled / (1.7f * 1.7f))) / (fogScaled + 1.0f);
+    waterColor = lerp(waterColor, fogScene, fogFactor);
 
     return float4(max(waterColor, 0.0f), shoreAlpha);
 }

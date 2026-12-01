@@ -60,6 +60,7 @@ void CRenderGraph::UnbindComputeSlots(ID3D11DeviceContext* ctx, u32 srvCount, u3
 		ID3D11ShaderResourceView* nullSrvs[16] = {};
 		const u32 n = srvCount > 16 ? 16 : srvCount;
 		ctx->CSSetShaderResources(0, n, nullSrvs);
+		RCache.InvalidateCSResources(n);
 	}
 	if (uavCount > 0)
 	{
@@ -127,11 +128,13 @@ void CRenderGraph::PreparePassTransitions(ID3D11DeviceContext* ctx, const char* 
 	{
 		ID3D11ShaderResourceView* nullSrvs[16] = {};
 		ctx->CSSetShaderResources(0, 16, nullSrvs);
+		RCache.InvalidateCSResources(16);
 	}
 	if (needUnbindPsSrv)
 	{
 		ID3D11ShaderResourceView* nullSrvs[16] = {};
 		ctx->PSSetShaderResources(0, 16, nullSrvs);
+		RCache.InvalidatePSResources(16);
 	}
 
 	++m_passCount;

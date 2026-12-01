@@ -597,8 +597,11 @@ bool CKinematics::CopyBonesFrom(IKinematics* _from)
 	// 1. Every bone computes mRenderTransform using THIS skeleton's own m2b_transform (never from's).
 	// 2. Any extra bone present in this model but absent from 'from' inherits parent * bind_transform
 	//    instead of staying frozen at bind-pose origin and stretching geometry.
-	// 3. Hidden bones stay collapsed to their live animated parent position.
-	std::function<void(CBoneData*, const Fmatrix*)> copy_hierarchy = [&](CBoneData* bd, const Fmatrix* parent_pose)
+	// 3. Hidden bones stay collapsed to their highest visible ancestor's position (matching LL_SetBoneVisible),
+	//    so hidden subtrees (neck/head/arms on first-person legs) collapse to a single zero-area point
+	//    instead of stretching black triangles between different floating bone positions.
+	std::function<void(CBoneData*, const Fmatrix*, const Fvector*)> copy_hierarchy =
+		[&](CBoneData* bd, const Fmatrix* parent_pose, const Fvector* parent_collapsed_c)
 	{
 		const u16 dst_id = bd->GetSelfID();
 		CBoneInstance& dst = bone_instances[dst_id];
@@ -622,16 +625,16 @@ bool CKinematics::CopyBonesFrom(IKinematics* _from)
 		else
 		{
 			dst.mTransform.scale(0.f, 0.f, 0.f);
-			if (parent_pose)
-				dst.mTransform.c = parent_pose->c;
+			if (parent_collapsed_c)
+				dst.mTransform.c = *parent_collapsed_c;
 			dst.mRenderTransform.mul_43(dst.mTransform, bd->m2b_transform);
 		}
 
 		for (CBoneData* child : bd->children)
-			copy_hierarchy(child, &pose);
+			copy_hierarchy(child, &pose, &dst.mTransform.c);
 	};
 
-	copy_hierarchy((*bones)[iRoot], nullptr);
+	copy_hierarchy((*bones)[iRoot], nullptr, nullptr);
 
 	// Bounds of the copied pose
 	vis.box = from->vis.box;

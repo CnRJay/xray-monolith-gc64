@@ -721,7 +721,7 @@ void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave
 	{
 		CDetail& Object = *objects[O];
 		xr_vector<SlotItemVec*>& vis = list[O];
-		if (!vis.empty())
+		if (!vis.empty() && Object.shader && Object.shader->E[lod_id])
 		{
 			for (u32 iPass = 0; iPass < Object.shader->E[lod_id]->passes.size(); ++iPass)
 			{
@@ -799,29 +799,63 @@ void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave
 					}
 				}
 
-				Fvector4* c_ExData = 0;
-				{
-					void* pExtraData;
-					RCache.get_ConstantDirect(strExData, hw_BatchSize * sizeof(Fvector4), &pExtraData, 0, 0);
-					c_ExData = (Fvector4*)pExtraData;
-				}
-				VERIFY(c_ExData);
-
-				//ref_constant constArray = RCache.get_c(strArray);
-				//VERIFY(constArray);
-
-				//u32			c_base				= x_array->vs.index;
-				//Fvector4*	c_storage			= RCache.get_ConstantCache_Vertex().get_array_f().access(c_base);
+				u32 effectiveBatchSize = hw_BatchSize;
 				Fvector4* c_storage = 0;
 				//	Map constants to memory directly
 				{
-					void* pVData;
+					void* pVData = 0;
 					RCache.get_ConstantDirect(strArray,
-					                          hw_BatchSize * sizeof(Fvector4) * 4,
+					                          effectiveBatchSize * sizeof(Fvector4) * 4,
 					                          &pVData, 0, 0);
+					if (!pVData)
+					{
+						// If a custom detail VS declares a smaller array[N*4] than hw_BatchSize*4,
+						// clamp the batch size to the available cbuffer capacity so it still renders.
+						R_constant* C = RCache.get_c(strArray);
+						if (C && (C->destination & RC_dest_vertex))
+						{
+							const u32 cbIdx = (C->destination & RC_dest_vertex_cb_index_mask) >> RC_dest_vertex_cb_index_shift;
+							if (cbIdx < CBackend::MaxCBuffers && RCache.m_aVertexConstants[cbIdx])
+							{
+								const u32 bufSize = RCache.m_aVertexConstants[cbIdx]->GetSize();
+								if ((u32)C->vs.index < bufSize)
+								{
+									const u32 maxFit = (bufSize - (u32)C->vs.index) / (sizeof(Fvector4) * 4);
+									const u32 clamped = _min(effectiveBatchSize, maxFit);
+									if (clamped > 0)
+									{
+										RCache.get_ConstantDirect(strArray,
+										                          clamped * sizeof(Fvector4) * 4,
+										                          &pVData, 0, 0);
+										if (pVData)
+											effectiveBatchSize = clamped;
+									}
+								}
+							}
+						}
+					}
 					c_storage = (Fvector4*)pVData;
 				}
-				VERIFY(c_storage);
+				if (!c_storage)
+				{
+					static bool s_loggedMissingArray = false;
+					if (!s_loggedMissingArray)
+					{
+						s_loggedMissingArray = true;
+						R_constant* cArr = RCache.get_c(strArray);
+						R_constant* cInst = RCache.get_c(shared_str("dt_instance_base"));
+						Msg("! [DETAILS] detail shader '%s' (lod %u, pass %u) has no usable VS constant 'array' (has_array=%d, has_dt_instance_base=%d, batch=%u); skipping legacy draw",
+						    Object.shader_name.c_str(), lod_id, iPass, cArr ? 1 : 0, cInst ? 1 : 0, hw_BatchSize);
+					}
+					continue;
+				}
+
+				Fvector4* c_ExData = 0;
+				{
+					void* pExtraData = 0;
+					RCache.get_ConstantDirect(strExData, effectiveBatchSize * sizeof(Fvector4), &pExtraData, 0, 0);
+					c_ExData = (Fvector4*)pExtraData;
+				}
 
 				u32 dwBatch = 0;
 
@@ -888,7 +922,7 @@ void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave
 
 						//RCache.set_ca(&*constArray, base+3, s,				s,				s,				h		);
 						dwBatch ++;
-						if (dwBatch == hw_BatchSize)
+						if (dwBatch == effectiveBatchSize)
 						{
 							// flush
 							Device.Statistic->RenderDUMP_DT_Count += dwBatch;
@@ -904,13 +938,20 @@ void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave
 
 							//	Remap constants to memory directly (just in case anything goes wrong)
 							{
-								void* pVData;
+								void* pVData = 0;
 								RCache.get_ConstantDirect(strArray,
-								                          hw_BatchSize * sizeof(Fvector4) * 4,
+								                          effectiveBatchSize * sizeof(Fvector4) * 4,
 								                          &pVData, 0, 0);
 								c_storage = (Fvector4*)pVData;
 							}
-							VERIFY(c_storage);
+							if (c_ExData)
+							{
+								void* pExtraData = 0;
+								RCache.get_ConstantDirect(strExData, effectiveBatchSize * sizeof(Fvector4), &pExtraData, 0, 0);
+								c_ExData = (Fvector4*)pExtraData;
+							}
+							if (!c_storage)
+								break;
 						}
 					}
 				}

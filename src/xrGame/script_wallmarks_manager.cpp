@@ -10,9 +10,9 @@ ScriptWallmarksArray::ScriptWallmarksArray(LPCSTR section)
 	m_wallmarks = xr_new<FactoryPtr<IWallMarkArray>>();
 	m_section = section;
 
-	R_ASSERT2(pSettings->section_exist(section), make_string("[ScriptWallmarksManager] Can't find section '%s'", m_section));
-	LPCSTR wallmarks_string = READ_IF_EXISTS(pSettings, r_string, m_section, "wallmarks", nullptr);
-	R_ASSERT2(wallmarks_string, make_string("[ScriptWallmarksManager] Can't find 'wallmarks' in section '%s'", m_section));
+	R_ASSERT2(pSettings->section_exist(m_section.c_str()), make_string("[ScriptWallmarksManager] Can't find section '%s'", m_section.c_str()));
+	LPCSTR wallmarks_string = READ_IF_EXISTS(pSettings, r_string, m_section.c_str(), "wallmarks", nullptr);
+	R_ASSERT2(wallmarks_string, make_string("[ScriptWallmarksManager] Can't find 'wallmarks' in section '%s'", m_section.c_str()));
 
 	string256 tmp;
 	int cnt = _GetItemCount(wallmarks_string);
@@ -34,9 +34,12 @@ ScriptWallmarksManager::~ScriptWallmarksManager()
 
 IWallMarkArray* ScriptWallmarksManager::FindSection(LPCSTR section)
 {
+	if (!section || !section[0])
+		return nullptr;
+
 	for (auto i : m_script_wallmarks)
 	{
-		if (!xr_strcmp(i->m_section, section))
+		if (i->m_section.size() && !xr_strcmp(i->m_section.c_str(), section))
 			return &**i->m_wallmarks;
 	}
 
@@ -89,7 +92,8 @@ void ScriptWallmarksManager::PlaceWallmark(Fvector dir, Fvector start_pos,
 			end_point.set(0, 0, 0);
 			end_point.mad(start_pos, dir, result.range);
 
-			::Render->add_StaticWallmark(FindSection(section), end_point, wallmark_size, pTri, pVerts, ttl, true, rotation);
+			if (IWallMarkArray* wm = FindSection(section))
+				::Render->add_StaticWallmark(wm, end_point, wallmark_size, pTri, pVerts, ttl, true, rotation);
 		}
 	}
 }
@@ -104,7 +108,12 @@ void ScriptWallmarksManager::PlaceSkeletonWallmark(CScriptGameObject* obj, LPCST
 	}
 
 	CObject* object = &obj->object();
-	Render->add_SkeletonWallmark(&object->renderable.xform, object->Visual()->dcast_PKinematics(), FindSection(section), start,
-		dir, size, ttl, true);
+	if (!object || !object->Visual())
+		return;
+	IKinematics* kin = object->Visual()->dcast_PKinematics();
+	if (!kin)
+		return;
+	if (IWallMarkArray* wm = FindSection(section))
+		Render->add_SkeletonWallmark(&object->renderable.xform, kin, wm, start, dir, size, ttl, true);
 }
 

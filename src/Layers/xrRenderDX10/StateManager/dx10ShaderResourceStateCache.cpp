@@ -134,6 +134,28 @@ void dx10ShaderResourceStateCache::UnbindPSResource(ID3DShaderResourceView* pRes
 	}
 }
 
+void dx10ShaderResourceStateCache::InvalidatePSResources(u32 count)
+{
+	if (count > CBackend::mtMaxPixelShaderTextures)
+		count = CBackend::mtMaxPixelShaderTextures;
+	if (count == 0)
+		return;
+	ZeroMemory(m_PSViews, count * sizeof(m_PSViews[0]));
+	if (m_bUpdatePSViews)
+	{
+		if (m_uiMaxPSView < count)
+		{
+			m_bUpdatePSViews = false;
+			m_uiMinPSView = 0xFFFFFFFF;
+			m_uiMaxPSView = 0xFFFFFFFF;
+		}
+		else if (m_uiMinPSView < count)
+		{
+			m_uiMinPSView = count;
+		}
+	}
+}
+
 void dx10ShaderResourceStateCache::SetGSResource(u32 uiSlot, ID3DShaderResourceView* pRes)
 {
 	VERIFY(uiSlot<CBackend::mtMaxGeometryShaderTextures);
@@ -236,6 +258,28 @@ void dx10ShaderResourceStateCache::SetCSResource(u32 uiSlot, ID3DShaderResourceV
 			m_bUpdateCSViews = true;
 			m_uiMinCSView = uiSlot;
 			m_uiMaxCSView = uiSlot;
+		}
+	}
+}
+
+void dx10ShaderResourceStateCache::InvalidateCSResources(u32 count)
+{
+	if (count > CBackend::mtMaxComputeShaderTextures)
+		count = CBackend::mtMaxComputeShaderTextures;
+	if (count == 0)
+		return;
+	ZeroMemory(m_CSViews, count * sizeof(m_CSViews[0]));
+	if (m_bUpdateCSViews)
+	{
+		if (m_uiMaxCSView < count)
+		{
+			m_bUpdateCSViews = false;
+			m_uiMinCSView = 0xFFFFFFFF;
+			m_uiMaxCSView = 0xFFFFFFFF;
+		}
+		else if (m_uiMinCSView < count)
+		{
+			m_uiMinCSView = count;
 		}
 	}
 }

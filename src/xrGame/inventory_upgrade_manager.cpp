@@ -324,7 +324,7 @@ void Manager::test_all_upgrades( CInventoryItem& item )
 			        make_string( "Upgrade <%s> in item <%s> does not exist!", upgrade_id.c_str(), item_section.c_str()
 			        ));
 
-			VERIFY2(root_p->contain_upgrade( upgrade_id ),
+			VERIFY2(root_p && root_p->contain_upgrade( upgrade_id ),
 			        make_string( "Inventory item <%s> not contain upgrade <%s> !", item_section.c_str(), upgrade_id.
 				        c_str() ));
 

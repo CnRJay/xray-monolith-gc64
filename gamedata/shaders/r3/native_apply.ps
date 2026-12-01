@@ -47,11 +47,11 @@ float4 main(PSIn i) : SV_Target
             return float4(1.0f, 1.0f, 1.0f, 1.0f);
 
         float ao = saturate(g_SourceTex.SampleLevel(g_SmpLinear, i.uv, 0.0f).a);
-        float3 coloredAO = MultiBounceAO(ao, albedo);
+        float3 coloredAO = MultiBounceAO(pow(ao, 1.15f), albedo);
 
         // Attenuate primarily ambient-lit regions so direct sunlight & bright lamps are not over-darkened
         float directLum = dot(max(accum, 0.0f), float3(0.3f, 0.59f, 0.11f));
-        float ambientWeight = 1.0f / (1.0f + directLum * 1.4f);
+        float ambientWeight = 1.0f / (1.0f + directLum * 0.95f);
         float3 finalMul = lerp(float3(1.0f, 1.0f, 1.0f), coloredAO, ambientWeight);
         return float4(saturate(finalMul), 1.0f);
     }

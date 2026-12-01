@@ -163,9 +163,13 @@ namespace
 
 		ctx->Draw(3, 0);
 
-		ID3D11ShaderResourceView* nullSrvs[8] = {};
+		ID3D11ShaderResourceView* nullSrvs[16] = {};
 		if (srvCount > 0)
-			ctx->PSSetShaderResources(0, srvCount > 8 ? 8 : srvCount, nullSrvs);
+		{
+			const u32 unbindCount = srvCount > 16 ? 16 : srvCount;
+			ctx->PSSetShaderResources(0, unbindCount, nullSrvs);
+			RCache.InvalidatePSResources(unbindCount);
+		}
 
 		// Restore exact previous DX11 pipeline state
 		ctx->OMSetRenderTargets(8, oldRtvs, oldDsv);

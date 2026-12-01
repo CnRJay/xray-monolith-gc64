@@ -43,7 +43,8 @@ cbuffer NativeFrameCB : register(b0)
     float4 vTonemapParams;     // x = mode (1=AgX Filmic, 2=AgX Punchy), y = exposureMult, z = gamma, w = unused
     float4 vWaterParams1;      // x = waveStrength, y = turbidity, z = reflStrength, w = causticsStrength
     float4 vWaterParams2;      // x = ssrSteps, y = rainRippleScale, z = foamStrength, w = envBlendWeight
-    float4 vWaterAmbient;      // xyz = live weather ambient color, w = unused
+    float4 vWaterAmbient;      // xyz = live weather ambient color, w = isHDR10 (0/1)
+    float4 vWaterFog;          // x = heightFogHeight, y = heightFogDensity, z = heightFogSunBlend, w = heightFogEnabled (0/1)
 };
 
 static const float NATIVE_PI = 3.14159265359f;

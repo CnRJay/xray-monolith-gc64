@@ -108,6 +108,7 @@ namespace
 		HW.pContext->CSSetUnorderedAccessViews(0, 2, nullUavs, nullptr);
 		HW.pContext->CSSetShaderResources(0, 6, nullSrvs);
 		HW.pContext->CSSetShader(nullptr, nullptr, 0);
+		RCache.InvalidateCSResources(6);
 	}
 }
 
@@ -448,10 +449,19 @@ void CVolumetricFroxels::BeginFrame(bool sunEnabled)
 		sunDir = sun->direction;
 		sunDir.normalize_safe();
 		sunCol.set(sun->color.r, sun->color.g, sun->color.b);
-		// Respect weather sunshafts / sun intensity so cloudy/night weather stays balanced
+		// Respect weather sunshafts / sun intensity so cloudy/night weather stays balanced,
+		// and soft-compress extreme weather-mod sun_color peaks so sunlit sky haze never blows out flat white/yellow.
 		const float lum = sunCol.x * 0.3f + sunCol.y * 0.59f + sunCol.z * 0.11f;
 		if (lum > 0.002f)
+		{
 			sunActive = 1.0f;
+			if (lum > 1.6f)
+			{
+				const float excess = lum - 1.6f;
+				const float compLum = 1.6f + excess / (1.0f + excess * 0.65f);
+				sunCol.mul(compLum / lum);
+			}
+		}
 	}
 	m_cbData.vSunDir.set(sunDir.x, sunDir.y, sunDir.z, sunActive);
 	m_cbData.vSunColor.set(sunCol.x, sunCol.y, sunCol.z, clampr(ps_r4_volumetric_anisotropy, -0.5f, 0.92f));

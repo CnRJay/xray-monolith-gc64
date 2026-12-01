@@ -278,7 +278,12 @@ public:
 				fsr.resetHistory = in.resetHistory;
 
 				ID3D11RenderTargetView* nullRtvs[8]{};
+				ID3D11ShaderResourceView* nullSrvs[16]{};
+				ID3D11UnorderedAccessView* nullUavs[8]{};
 				HW.pContext->OMSetRenderTargets(8, nullRtvs, nullptr);
+				HW.pContext->PSSetShaderResources(0, 16, nullSrvs);
+				HW.pContext->CSSetShaderResources(0, 16, nullSrvs);
+				HW.pContext->CSSetUnorderedAccessViews(0, 8, nullUavs, nullptr);
 
 				const bool ok = CFsr3Manager::Instance().EvaluateFSR3(HW.pContext, fsr);
 				RCache.Invalidate(false);

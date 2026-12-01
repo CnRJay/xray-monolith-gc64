@@ -216,27 +216,40 @@ void main(uint3 id : SV_DispatchThreadID)
     m1 *= inv9;
     float3 sigma = sqrt(max(m2 * inv9 - m1 * m1, 0.0f));
 
-    // Speed-adaptive variance gamma: crisp & ghost-free on fast motion, rock-solid when still
+    // Speed-adaptive variance gamma: generous when still so 16-phase Halton jitter converges rock-solid
+    // on gravel/grass/trees, tightening cleanly under camera/object motion to prevent ghosting.
     float pixelSpeed = length(vel * vScreenParams.xy);
+    float motionFactor = smoothstep(0.05f, 1.50f, pixelSpeed);
     float speedFactor = saturate(pixelSpeed * 0.14f);
     bool skyBorder = (skyCount > 0 && skyCount < 9);
-    float gamma = skyBorder ? 0.90f : lerp(1.25f, 0.82f, speedFactor);
+
+    // 5-tap Catmull-Rom bicubic history lookup
+    float3 histRGB = SampleHistoryCatmullRom5(prevUV, vScreenParams.xy, vScreenParams.zw);
+    float3 histYcc = RGBToYCoCg(KarisForward(histRGB));
+
+    // Stationary anti-flicker: when camera/pixel is still, high frame-to-frame luma delta is sub-pixel jitter
+    // (gravel speculars, pine needles, fences), NOT disocclusion — widen clamp and boost history stability.
+    float lumaContrast = abs(curYcc.x - histYcc.x) / max(max(curYcc.x, histYcc.x), 0.15f);
+    float stillAntiFlicker = (1.0f - motionFactor) * saturate(lumaContrast * 1.6f);
+
+    float gamma = skyBorder
+        ? lerp(1.55f, 0.85f, motionFactor)
+        : lerp(1.75f, 0.90f, speedFactor);
+    gamma += stillAntiFlicker * 0.45f;
 
     float3 aabbMin = max(minYcc, m1 - gamma * sigma);
     float3 aabbMax = min(maxYcc, m1 + gamma * sigma);
-
-    // 5-tap Catmull-Rom bicubic history lookup + YCoCg variance clipping
-    float3 histRGB = SampleHistoryCatmullRom5(prevUV, vScreenParams.xy, vScreenParams.zw);
-    float3 histYcc = RGBToYCoCg(KarisForward(histRGB));
     float3 clippedYcc = ClipAABB(aabbMin, aabbMax, curYcc, histYcc);
 
-    // Adaptive temporal blend: high stability when stationary, responsive under fast panning/disocclusion
+    // Adaptive temporal blend: ~95.5-97% history when stationary converges all 16 Halton samples cleanly;
+    // disocclusion relaxation only applies under actual motion so stationary high-frequency detail never oscillates.
     float clipDist = length(histYcc - clippedYcc);
-    float disocc = saturate(clipDist * 8.0f);
-    float baseWeight = lerp(0.88f, 0.66f, speedFactor);
+    float disocc = saturate(clipDist * 8.0f) * motionFactor;
+    float baseWeight = lerp(0.955f, 0.68f, speedFactor);
     float histWeight = baseWeight * (1.0f - disocc * 0.45f) * (1.0f - saturate(mvCenter.w * 4.0f));
+    histWeight = min(0.97f, histWeight + stillAntiFlicker * 0.015f);
     if (skyBorder)
-        histWeight = min(histWeight, 0.84f);
+        histWeight = min(histWeight, lerp(0.95f, 0.82f, motionFactor));
 
     float3 blendedYcc = lerp(curYcc, clippedYcc, saturate(histWeight));
     float3 outRGB = KarisInverse(YCoCgToRGB(blendedYcc));

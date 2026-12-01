@@ -160,12 +160,12 @@ void main(uint3 id : SV_DispatchThreadID)
     float coverage = vSkyParams.z;
 
     float cosTheta = dot(rayDir, toSun);
-    float phase = DualLobePhase(cosTheta);
+    float phase = min(DualLobePhase(cosTheta), 0.72f);
 
     // Direct sunlight + weather-balanced ambient sky & dark storm base colors
-    float3 sunLight = vCloudColor.rgb * (sunActive * lerp(2.1f, 0.85f, rainDens));
-    float3 skyTopAmb = max(vSkyColor.rgb, vSsrEnv.rgb) * lerp(0.95f, 0.42f, rainDens);
-    float3 skyBotAmb = lerp(vFogColorWorld.rgb * 0.55f, vSsrEnv.rgb * 0.30f, rainDens);
+    float3 sunLight = vCloudColor.rgb * (sunActive * lerp(1.15f, 0.55f, rainDens));
+    float3 skyTopAmb = max(vSkyColor.rgb, vSsrEnv.rgb) * lerp(0.85f, 0.40f, rainDens);
+    float3 skyBotAmb = lerp(vFogColorWorld.rgb * 0.52f, vSsrEnv.rgb * 0.28f, rainDens);
 
     float3 accumLight = float3(0.0f, 0.0f, 0.0f);
     float transmittance = 1.0f;
@@ -195,7 +195,7 @@ void main(uint3 id : SV_DispatchThreadID)
             float3 ambient = lerp(skyBotAmb, skyTopAmb, saturate(hFrac * 0.85f + 0.15f));
             ambient *= lerp(0.55f, 1.0f, exp(-dens * 1.4f));
 
-            float3 stepScat = sunLight * (directEnergy * phase * 2.4f) + ambient * (0.72f + 0.28f * hFrac);
+            float3 stepScat = sunLight * (directEnergy * phase * 1.15f) + ambient * (0.72f + 0.28f * hFrac);
 
             // Energy-conserving analytical integration across the step (Sebastien Hillaire / Frostbite)
             float sigmaT = dens * 0.0028f;
@@ -207,6 +207,10 @@ void main(uint3 id : SV_DispatchThreadID)
 
         t += stepSize;
     }
+
+    // Soft highlight roll-off preserves wispy cloud structure and silver-lining detail directly in front of the sun
+    accumLight = max(accumLight, 0.0f);
+    accumLight = accumLight / (1.0f + accumLight * 0.35f);
 
     // Distance atmospheric horizon fade so distant clouds merge naturally into weather/mod skybox horizons
     float horizonFade = smoothstep(0.03f, 0.20f, rayDir.y);

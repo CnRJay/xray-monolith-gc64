@@ -17,6 +17,7 @@ class CScriptSound
 {
 	mutable ref_sound m_sound;
 	shared_str m_caSoundToPlay;
+	bool m_bLooped;
 
 	friend class CScriptSoundAction;
 public:

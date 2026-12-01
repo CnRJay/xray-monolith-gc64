@@ -816,12 +816,16 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 		// format, Ascii must pick a UAV-capable SVP output for real DLSS. gate 0 keeps the stock target
 		m_svp_dlss_built = (!isMain && ps_r__svp_dlss != 0);
 		bool svp_uav = (m_svp_dlss_built && rt_Color->fmt == D3DFMT_A16B16G16R16F);
+		// 3D PDA UI is copied straight from the swapchain backbuffer via CopyResource(rt_ui_pda, backBuffer),
+		// so on the main target rt_ui_pda MUST stay at native display resolution even when DLSS/FSR scaling is active.
+		const u32 pda_w = (isMain && DisplayWidth > 0) ? DisplayWidth : w;
+		const u32 pda_h = (isMain && DisplayHeight > 0) ? DisplayHeight : h;
 		if (RImplementation.o.dx11_hdr10) {
 			rt_secondVP = createUnique(r2_RT_secondVP, svp_out_w, svp_out_h, rt_Color->fmt, 1, svp_uav); //--#SM+#-- +SecondVP+
-			rt_ui_pda = createUnique(r2_RT_ui, w, h, D3DFMT_A2R10G10B10); // NOTE: this is a hack to use DXGI R10G10B10A2_UNORM
+			rt_ui_pda = createUnique(r2_RT_ui, pda_w, pda_h, D3DFMT_A2R10G10B10); // NOTE: this is a hack to use DXGI R10G10B10A2_UNORM
 		} else {
 			rt_secondVP = createUnique(r2_RT_secondVP, svp_out_w, svp_out_h, rt_Color->fmt, 1, svp_uav); //--#SM+#-- +SecondVP+
-			rt_ui_pda = createUnique(r2_RT_ui, w, h, D3DFMT_A8R8G8B8);
+			rt_ui_pda = createUnique(r2_RT_ui, pda_w, pda_h, D3DFMT_A8R8G8B8);
 		}
 
 		// pip mipped svp color source, feeds the near-blur prefilter so each sparse ring area-averages

@@ -313,6 +313,7 @@ void HUD_SOUND_COLLECTION_LAYERED::PlaySound(LPCSTR alias, const Fvector& positi
 {
 	PROF_EVENT("HUD_SOUND_COLLECTION_LAYERED::PlaySound", PROF_CAT(Audio));
 	LPCSTR alias_to_play = alias;
+	xr_string override_alias;
 	::luabind::functor<::luabind::object> funct;
 	if (ai().script_engine().functor("_G.COnBeforePlayHudSound", funct))
 	{
@@ -363,13 +364,13 @@ void HUD_SOUND_COLLECTION_LAYERED::PlaySound(LPCSTR alias, const Fvector& positi
 				}
 				else
 				{
-					xr_string new_alias = xr_string(section) + "|" + line;
-					if (!FindSoundItem(new_alias.c_str(), false))
+					override_alias = xr_string(section) + "|" + line;
+					if (!FindSoundItem(override_alias.c_str(), false))
 					{
 						auto old_sound = FindSoundItem(alias, false);
 						if (old_sound)
 						{
-							alias_to_play = new_alias.c_str();
+							alias_to_play = override_alias.c_str();
 							LoadSound(section, line, alias_to_play, old_sound->m_b_exclusive, old_sound->m_type);
 
 							// Crash if override sound was defined but wasn't loaded correctly
@@ -377,12 +378,12 @@ void HUD_SOUND_COLLECTION_LAYERED::PlaySound(LPCSTR alias, const Fvector& positi
 						}
 						else
 						{
-							Msg("!_G.COnBeforePlayHudSound callback, HUD_SOUND_COLLECTION_LAYERED::PlaySound, failed to override sound item %s with %s, sound item by original alias %s not found", alias, new_alias.c_str(), alias);
+							Msg("!_G.COnBeforePlayHudSound callback, HUD_SOUND_COLLECTION_LAYERED::PlaySound, failed to override sound item %s with %s, sound item by original alias %s not found", alias, override_alias.c_str(), alias);
 						}
 					}
 					else
 					{
-						alias_to_play = new_alias.c_str();
+						alias_to_play = override_alias.c_str();
 						//Msg("HUD_SOUND_COLLECTION_LAYERED::PlaySound, overriding sound item %s with %s, already exists", alias, alias_to_play);
 					}
 				}

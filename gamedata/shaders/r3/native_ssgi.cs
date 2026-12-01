@@ -49,8 +49,15 @@ void main(uint3 id : SV_DispatchThreadID)
 
     uint2 fullDims = uint2(vScreenParams.xy);
     uint frameIdx = uint(vGtaoExtra.w);
-    // 2x2 rotating checkerboard sub-pixel selection gives full-res spatial coverage over 4 frames
-    uint2 subOff = uint2(frameIdx & 1u, (frameIdx >> 1u) & 1u);
+    // 2x2 rotating checkerboard sub-pixel selection gives full-res spatial coverage over 4 frames for world geometry;
+    // keep HUD weapon pixels on a stable (0,0) tap since HUD skips world-space temporal accumulation.
+    uint2 basePix = min(id.xy * 2u, fullDims - 1u);
+#ifdef USE_MSAA
+    float baseZ = g_Position.Load(int2(basePix), 0).z;
+#else
+    float baseZ = g_Position.Load(int3(basePix, 0)).z;
+#endif
+    uint2 subOff = (baseZ > 0.001f && baseZ < 1.35f) ? uint2(0u, 0u) : uint2(frameIdx & 1u, (frameIdx >> 1u) & 1u);
     uint2 fullPix = min(id.xy * 2u + subOff, fullDims - 1u);
 
 #ifdef USE_MSAA
@@ -84,7 +91,9 @@ void main(uint3 id : SV_DispatchThreadID)
     float3 T, B;
     BuildOrthonormalBasis(viewN, T, B);
 
-    float4 noise = SampleSTBN(g_STBN, id.xy, frameIdx);
+    // HUD weapons do not use world-space temporal reprojection in native_ssgi_temporal.cs, so keep
+    // HUD sampling deterministic in time (spatial-only STBN) to prevent per-frame flickering speckles.
+    float4 noise = isHud ? SampleSTBN(g_STBN, id.xy, 0u) : SampleSTBN(g_STBN, id.xy, frameIdx);
     uint rayCount = uint(clamp(vSsgiConfig.z, 1.0f, 6.0f));
     uint stepCount = uint(clamp(vSsgiConfig.w, 4.0f, 16.0f));
     float maxWorldLen = isHud ? min(vSsgiConfig.y * 0.35f, 3.0f) : vSsgiConfig.y;
@@ -149,7 +158,7 @@ void main(uint3 id : SV_DispatchThreadID)
             if (coarseZ < cur.z)
             {
                 float sampleZ = g_HiZ.SampleLevel(g_SmpPoint, cur.xy, 0.0f).x;
-                if (sampleZ < HIZ_SKY_DEPTH - 1.0f)
+                if (sampleZ < HIZ_SKY_DEPTH - 1.0f && (!isHud || sampleZ > 1.35f))
                 {
                     float thickness = 0.25f + sampleZ * 0.085f;
                     float delta = cur.z - sampleZ;
@@ -159,9 +168,11 @@ void main(uint3 id : SV_DispatchThreadID)
 #ifdef USE_MSAA
                         float4 hitPosG = g_Position.Load(int2(hitPix), 0);
                         float3 hitAccum = g_Accumulator.Load(int2(hitPix), 0).rgb;
+                        float3 hitDiff = g_Diffuse.Load(int2(hitPix), 0).rgb;
 #else
                         float4 hitPosG = g_Position.Load(int3(hitPix, 0));
                         float3 hitAccum = g_Accumulator.Load(int3(hitPix, 0)).rgb;
+                        float3 hitDiff = g_Diffuse.Load(int3(hitPix, 0)).rgb;
 #endif
                         // Reject hits on backfaces of thin walls so bright exteriors never leak indoors
                         float3 hitN = UnpackGBufNormal(hitPosG.xy);
@@ -171,14 +182,18 @@ void main(uint3 id : SV_DispatchThreadID)
                             float3 hitViewPos = ReconstructViewPos(cur.xy, sampleZ);
                             float hitDist = length(hitViewPos - viewPos);
                             float distAtten = (1.0f - smoothstep(maxWorldLen * 0.65f, maxWorldLen, hitDist))
-                                            / (1.0f + hitDist * 0.22f);
+                                            / (1.0f + hitDist * 0.28f);
 
                             float2 edge = min(cur.xy, 1.0f - cur.xy);
                             float edgeFade = saturate(min(edge.x, edge.y) * 16.0f);
 
-                            float3 rad = max(hitAccum, 0.0f);
+                            // Physically attenuate bounced light by the hit surface's linear diffuse reflectance
+                            // so dark grimy bunker walls absorb light instead of bouncing 100% white radiance.
+                            float3 hitAlbedoLin = pow(saturate(hitDiff), 2.2f);
+                            float3 hitReflectance = lerp(hitAlbedoLin, saturate(hitDiff), 0.22f);
+                            float3 rad = max(hitAccum, 0.0f) * hitReflectance;
 
-                            // Soft multi-bounce feedback from previous-frame resolved SSGI
+                            // Strictly energy-conserving 2nd-bounce feedback (loop gain < 0.18 prevents bunker runaway)
                             if (vSsgiExtra.w > 0.001f)
                             {
                                 float3 hitWorld = mul(float4(hitViewPos, 1.0f), mInvView).xyz;
@@ -190,14 +205,14 @@ void main(uint3 id : SV_DispatchThreadID)
                                     if (all(prevUv > 0.01f) && all(prevUv < 0.99f))
                                     {
                                         float3 prevBounce = max(g_SsgiPrev.SampleLevel(g_SmpLinear, prevUv, 0.0f).rgb, 0.0f);
-                                        rad += prevBounce * 0.32f;
+                                        rad += prevBounce * (hitReflectance * 0.18f);
                                     }
                                 }
                             }
 
-                            // Soft highlight knee prevents specular fireflies while keeping rich indirect bounce
+                            // Energy-conserving soft highlight knee prevents fireflies & interior over-brightening
                             float lum = dot(rad, float3(0.3f, 0.59f, 0.11f));
-                            rad *= 3.5f / (1.0f + lum * 0.45f);
+                            rad *= 1.15f / (1.0f + lum * 0.65f);
 
                             accumIrradiance += rad * (facing * distAtten * edgeFade);
                             hitCount += 1.0f;

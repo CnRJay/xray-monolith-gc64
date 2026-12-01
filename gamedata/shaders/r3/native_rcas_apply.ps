@@ -66,12 +66,12 @@ float4 main(PSIn i) : SV_Target
     float fL = Luma(f);
     float hL = Luma(h);
 
-    // Local noise estimator prevents amplifying grain in flat/noisy areas
+    // Local noise estimator prevents amplifying grain & 1-pixel gravel/foliage shimmer
     float nz = 0.25f * (bL + dL + fL + hL) - eL;
     float maxL = max(max(bL, dL), max(eL, max(fL, hL)));
     float minL = min(min(bL, dL), min(eL, min(fL, hL)));
     nz = saturate(abs(nz) / max(maxL - minL, 1e-4f));
-    nz = -0.5f * nz + 1.0f;
+    nz = -0.75f * nz + 1.0f;
 
     float3 mn4 = min(min(b, d), min(f, h));
     float3 mx4 = max(max(b, d), max(f, h));

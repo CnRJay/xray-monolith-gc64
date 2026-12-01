@@ -191,6 +191,7 @@ private:
 		Fvector4 vWaterParams1;
 		Fvector4 vWaterParams2;
 		Fvector4 vWaterAmbient;
+		Fvector4 vWaterFog;
 	};
 
 	struct SWaterLayoutEntry

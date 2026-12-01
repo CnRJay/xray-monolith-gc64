@@ -132,7 +132,10 @@ void main(uint3 id : SV_DispatchThreadID)
     float reflGloss = gloss * fresnel * (isFlora ? 0.25f : 1.0f);
     float worldMask = clamp(reflGloss * vSsrParams.x, 0.0f, 0.92f);
     float wpnCap = vSsrParams.w + vSsrEnv.w * 0.12f;
-    float wpnMask = clamp(reflGloss * vSsrParams.z, 0.0f, wpnCap);
+    // Smoothly attenuate HUD weapon reflections on rough/knurled surfaces (scope tubes, textured polymer)
+    // so only smooth metal/glass picks up reflections without noisy speckles.
+    float wpnSmoothMask = smoothstep(0.58f, 0.22f, roughness);
+    float wpnMask = clamp(reflGloss * vSsrParams.z * wpnSmoothMask, 0.0f, wpnCap);
 
     // Distance fog fade so distant wet terrain blends seamlessly into fog
     float fogT = saturate((length(viewPos) - vSsrFog.x) * vSsrFog.y);
@@ -150,19 +153,29 @@ void main(uint3 id : SV_DispatchThreadID)
         return;
     }
 
-    // Stochastic GGX VNDF microfacet normal perturbed by STBN blue noise
-    float4 noise = SampleSTBN(g_STBN, id.xy, uint(vGtaoExtra.w));
-    float3 T, B;
-    BuildBasis(viewN, T, B);
-    float3 Ve = float3(dot(toCam, T), dot(toCam, B), max(dot(toCam, viewN), 0.02f));
-    float ggxAlpha = clamp(roughness * roughness * 0.65f, 0.001f, isHud ? 0.18f : 0.45f);
-    float3 Hlocal = SampleGGXVNDF(Ve, ggxAlpha, noise.xy);
-    float3 Hview = normalize(T * Hlocal.x + B * Hlocal.y + viewN * Hlocal.z);
-    float3 reflDir = reflect(viewDir, Hview);
-
-    // Prevent grazing stochastic rays from dipping under the geometric surface
-    if (dot(reflDir, viewN) < 0.02f)
+    // Stochastic GGX VNDF microfacet normal perturbed by STBN blue noise.
+    // HUD weapons do not use world-space temporal SSR accumulation, so keep their reflection ray
+    // deterministic (no 1-spp per-frame blue-noise jitter) to eliminate golden sky/sun fireflies on scopes/guns.
+    float4 noise = isHud ? SampleSTBN(g_STBN, id.xy, 0u) : SampleSTBN(g_STBN, id.xy, uint(vGtaoExtra.w));
+    float3 reflDir;
+    if (isHud)
+    {
         reflDir = reflect(viewDir, viewN);
+    }
+    else
+    {
+        float3 T, B;
+        BuildBasis(viewN, T, B);
+        float3 Ve = float3(dot(toCam, T), dot(toCam, B), max(dot(toCam, viewN), 0.02f));
+        float ggxAlpha = clamp(roughness * roughness * 0.65f, 0.001f, 0.45f);
+        float3 Hlocal = SampleGGXVNDF(Ve, ggxAlpha, noise.xy);
+        float3 Hview = normalize(T * Hlocal.x + B * Hlocal.y + viewN * Hlocal.z);
+        reflDir = reflect(viewDir, Hview);
+
+        // Prevent grazing stochastic rays from dipping under the geometric surface
+        if (dot(reflDir, viewN) < 0.02f)
+            reflDir = reflect(viewDir, viewN);
+    }
 
     float hemiVis = UnpackGBufHemi(gpos.w);
     float3 worldRefl = normalize(mul(float4(reflDir, 0.0f), mInvView).xyz);
@@ -294,6 +307,14 @@ void main(uint3 id : SV_DispatchThreadID)
 
     if (any(isnan(outColor)) || any(isinf(outColor)))
         outColor = fallbackSky;
+
+    // Soft-compress extreme HDR sun hits on HUD weapons so reflections never sparkle into bright golden fireflies
+    if (isHud)
+    {
+        float peak = max(outColor.r, max(outColor.g, outColor.b));
+        outColor *= 1.0f / (1.0f + peak * 0.45f);
+        outColor = min(outColor, float3(1.5f, 1.5f, 1.5f));
+    }
 
     float finalReflectWeight = reflectWeight * lerp(skyFallbackWeight, 1.0f, hitConfidence);
     g_SsrRaw[id.xy] = float4(clamp(outColor, 0.0f, 16.0f), hitZ);

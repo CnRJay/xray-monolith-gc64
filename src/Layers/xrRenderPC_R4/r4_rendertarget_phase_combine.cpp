@@ -969,12 +969,22 @@ void CRenderTarget::phase_combine()
 			tm_beg(svp_stats::SEC_C_BLOOM);
 			if (ps_r4_native_graphics && ps_r4_native_bloom && m_native_gfx && m_native_gfx->HasHiZThisFrame() && rt_Generic_0 && rt_ssfx_bloom1)
 			{
-				m_native_gfx->DispatchAndExportBloom(
-					rt_Generic_0->pTexture->get_SRView(),
-					rt_ssfx_bloom1->pRT,
-					_max(1u, Device.m_rt_view.dwWidth / 2u),
-					_max(1u, Device.m_rt_view.dwHeight / 2u),
-					svp_pass);
+				// Always clear rt_ssfx_bloom1 to (0, 0, 0, 0) so every modded combine_2_naa.ps
+				// (blend_soft, tonemap_add_sRGB, or physical bloom lerp(..., bloom.a)) is a clean no-op.
+				HW.pContext->ClearRenderTargetView(rt_ssfx_bloom1->pRT, ColorRGBA);
+
+				extern Fvector4 ps_dev_param_8;
+				const bool nvg_or_hv = (ps_r2_nightvision > 0 || ps_r2_heatvision > 0 || floorf(ps_dev_param_8.x) >= 1.0f);
+				const bool hdr10_bloom = (RImplementation.o.dx11_hdr10 && ps_r4_hdr10_bloom_on);
+				if (!nvg_or_hv && !hdr10_bloom && !_menu_pp)
+				{
+					m_native_gfx->DispatchAndExportBloom(
+						rt_Generic_0->pTexture->get_SRView(),
+						rt_Generic_0->pRT,
+						Device.m_rt_view.dwWidth,
+						Device.m_rt_view.dwHeight,
+						svp_pass);
+				}
 			}
 			else
 			{

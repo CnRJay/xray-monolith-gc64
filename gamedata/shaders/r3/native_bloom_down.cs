@@ -5,6 +5,13 @@ SamplerState g_SmpLinear     : register(s0);
 
 RWTexture2D<float4> g_BloomDst : register(u0);
 
+float3 SanitizeTap(float3 c)
+{
+    // max(NaN, 0) -> 0 per DXBC/IEEE maxNum, then min clamps +Inf cleanly even without /Gis
+    c = max(c, 0.0f);
+    return min(c, 12.0f);
+}
+
 float KarisWeight(float3 c)
 {
     float l = dot(c, float3(0.2126f, 0.7152f, 0.0722f));
@@ -13,7 +20,7 @@ float KarisWeight(float3 c)
 
 float3 SoftThreshold(float3 c, float threshold, float knee)
 {
-    c = clamp(c, 0.0f, 12.0f);
+    c = SanitizeTap(c);
     float br = max(c.r, max(c.g, c.b));
     float rq = clamp(br - threshold + knee, 0.0f, 2.0f * knee);
     rq = (rq * rq) / max(4.0f * knee, 1e-5f);
@@ -32,23 +39,23 @@ void main(uint3 id : SV_DispatchThreadID)
     float2 invSrc = 1.0f / max(vBloomPass.xy, 1.0f);
     float2 uv = (float2(id.xy) + 0.5f) / max(vBloomPass.zw, 1.0f);
 
-    float3 a = g_BloomSrc.SampleLevel(g_SmpLinear, uv + float2(-2.0f, -2.0f) * invSrc, 0.0f).rgb;
-    float3 b = g_BloomSrc.SampleLevel(g_SmpLinear, uv + float2( 0.0f, -2.0f) * invSrc, 0.0f).rgb;
-    float3 c = g_BloomSrc.SampleLevel(g_SmpLinear, uv + float2( 2.0f, -2.0f) * invSrc, 0.0f).rgb;
+    float3 a = SanitizeTap(g_BloomSrc.SampleLevel(g_SmpLinear, uv + float2(-2.0f, -2.0f) * invSrc, 0.0f).rgb);
+    float3 b = SanitizeTap(g_BloomSrc.SampleLevel(g_SmpLinear, uv + float2( 0.0f, -2.0f) * invSrc, 0.0f).rgb);
+    float3 c = SanitizeTap(g_BloomSrc.SampleLevel(g_SmpLinear, uv + float2( 2.0f, -2.0f) * invSrc, 0.0f).rgb);
 
-    float3 d = g_BloomSrc.SampleLevel(g_SmpLinear, uv + float2(-1.0f, -1.0f) * invSrc, 0.0f).rgb;
-    float3 e = g_BloomSrc.SampleLevel(g_SmpLinear, uv + float2( 1.0f, -1.0f) * invSrc, 0.0f).rgb;
+    float3 d = SanitizeTap(g_BloomSrc.SampleLevel(g_SmpLinear, uv + float2(-1.0f, -1.0f) * invSrc, 0.0f).rgb);
+    float3 e = SanitizeTap(g_BloomSrc.SampleLevel(g_SmpLinear, uv + float2( 1.0f, -1.0f) * invSrc, 0.0f).rgb);
 
-    float3 f = g_BloomSrc.SampleLevel(g_SmpLinear, uv + float2(-2.0f,  0.0f) * invSrc, 0.0f).rgb;
-    float3 g = g_BloomSrc.SampleLevel(g_SmpLinear, uv,                                 0.0f).rgb;
-    float3 h = g_BloomSrc.SampleLevel(g_SmpLinear, uv + float2( 2.0f,  0.0f) * invSrc, 0.0f).rgb;
+    float3 f = SanitizeTap(g_BloomSrc.SampleLevel(g_SmpLinear, uv + float2(-2.0f,  0.0f) * invSrc, 0.0f).rgb);
+    float3 g = SanitizeTap(g_BloomSrc.SampleLevel(g_SmpLinear, uv,                                 0.0f).rgb);
+    float3 h = SanitizeTap(g_BloomSrc.SampleLevel(g_SmpLinear, uv + float2( 2.0f,  0.0f) * invSrc, 0.0f).rgb);
 
-    float3 i = g_BloomSrc.SampleLevel(g_SmpLinear, uv + float2(-1.0f,  1.0f) * invSrc, 0.0f).rgb;
-    float3 j = g_BloomSrc.SampleLevel(g_SmpLinear, uv + float2( 1.0f,  1.0f) * invSrc, 0.0f).rgb;
+    float3 i = SanitizeTap(g_BloomSrc.SampleLevel(g_SmpLinear, uv + float2(-1.0f,  1.0f) * invSrc, 0.0f).rgb);
+    float3 j = SanitizeTap(g_BloomSrc.SampleLevel(g_SmpLinear, uv + float2( 1.0f,  1.0f) * invSrc, 0.0f).rgb);
 
-    float3 k = g_BloomSrc.SampleLevel(g_SmpLinear, uv + float2(-2.0f,  2.0f) * invSrc, 0.0f).rgb;
-    float3 l = g_BloomSrc.SampleLevel(g_SmpLinear, uv + float2( 0.0f,  2.0f) * invSrc, 0.0f).rgb;
-    float3 m = g_BloomSrc.SampleLevel(g_SmpLinear, uv + float2( 2.0f,  2.0f) * invSrc, 0.0f).rgb;
+    float3 k = SanitizeTap(g_BloomSrc.SampleLevel(g_SmpLinear, uv + float2(-2.0f,  2.0f) * invSrc, 0.0f).rgb);
+    float3 l = SanitizeTap(g_BloomSrc.SampleLevel(g_SmpLinear, uv + float2( 0.0f,  2.0f) * invSrc, 0.0f).rgb);
+    float3 m = SanitizeTap(g_BloomSrc.SampleLevel(g_SmpLinear, uv + float2( 2.0f,  2.0f) * invSrc, 0.0f).rgb);
 
     float3 outColor;
     if (vMisc.z > 0.5f)

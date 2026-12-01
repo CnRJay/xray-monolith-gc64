@@ -243,7 +243,7 @@ script_attachment::script_attachment(LPCSTR name, LPCSTR model_name)
     m_motion_end_cb = nullptr;
 	m_ph_contact_callback_func = nullptr;
 	m_script_ui = nullptr;
-	m_script_ui_func = 0;
+	m_script_ui_func = nullptr;
 	m_script_ui_mat = Fidentity;
 	m_script_ui_offset[0].set(0, 0, 0);
 	m_script_ui_offset[1].set(0, 0, 0);
@@ -1927,7 +1927,7 @@ void script_attachment::SetScriptUI(LPCSTR ui_func)
 		return;
 	}
 
-	if (m_script_ui_func != nullptr && 0 == xr_strcmp(m_script_ui_func, ui_func)) return;
+	if (m_script_ui_func.size() && 0 == xr_strcmp(m_script_ui_func.c_str(), ui_func)) return;
 
 	::luabind::functor<CUIDialogWndEx*> funct;
 

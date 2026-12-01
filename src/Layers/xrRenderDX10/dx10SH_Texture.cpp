@@ -225,6 +225,13 @@ void CTexture::ProcessStaging()
 	VERIFY(pSurface);
 	VERIFY(flags.bLoadedAsStaging);
 
+#if defined(USE_DX11)
+	// ProcessStaging() calls HW.pContext->CopyResource() on the non-thread-safe D3D11
+	// immediate context. Drain the decoupled Render Thread if called off the Render Thread.
+	if (!CRenderThread::IsOnRenderThread() && Device.IsDecoupledRenderBusy())
+		Device.FlushRenderThread();
+#endif
+
 	ID3DBaseTexture* pTargetSurface = 0;
 
 	D3D_RESOURCE_DIMENSION type;

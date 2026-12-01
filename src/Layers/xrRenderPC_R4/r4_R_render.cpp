@@ -1499,6 +1499,24 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted)
 	if (Details)
 		Details->details_clear();
 
+	const bool scaledHudUi = (TargetMain && Target == TargetMain && TargetMain->IsScaled());
+	static const shared_str s_rtNamePosHudUi(r2_RT_P);
+	if (scaledHudUi)
+	{
+		// On dynamically scaled frames (DLSS/FSR Quality..UltraPerf), the 3D scene rendered into m_scaledDepthDsv
+		// and left display-res HW.secret_pBaseZB uncleared/stale. Clear HW.secret_pBaseZB, ensure display-res
+		// backbuffer + DSV are bound, and bind display-res rt_upscaled_pos to $user$position so 3D HUD/attachment
+		// screens (e.g. Wearable Devices Promin & Vektor wd_ui.s / wd_crt*.s + wd_occlude) pass hardware Z-test,
+		// depth-sort their own layers, and occlude accurately at full native display resolution.
+		const u32 dw = TargetMain->DisplayWidth > 0 ? TargetMain->DisplayWidth : Device.m_rt_view.dwWidth;
+		const u32 dh = TargetMain->DisplayHeight > 0 ? TargetMain->DisplayHeight : Device.m_rt_view.dwHeight;
+		Target->u_setrt(dw, dh, HW.secret_pBaseRT, nullptr, nullptr, HW.secret_pBaseZB);
+		if (HW.secret_pBaseZB)
+			HW.pContext->ClearDepthStencilView(HW.secret_pBaseZB, D3D_CLEAR_DEPTH | D3D_CLEAR_STENCIL, 1.0f, 0);
+		if (TargetMain->rt_upscaled_pos && TargetMain->rt_upscaled_pos->pTexture)
+			RCache.override_Texture(s_rtNamePosHudUi, TargetMain->rt_upscaled_pos->pTexture);
+	}
+
 	if (preExtracted)
 	{
 		PROF_EVENT("render_hud_replay");
@@ -1523,6 +1541,9 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted)
 		if (g_hud->RenderCamAttachedUIQuery())
 			GMBase.r_dsgraph_render_cam_ui();
 	}
+
+	if (scaledHudUi && TargetMain->rt_Position && TargetMain->rt_Position->pTexture)
+		RCache.override_Texture(s_rtNamePosHudUi, TargetMain->rt_Position->pTexture);
 }
 namespace
 {
@@ -1647,7 +1668,7 @@ void CRender::RenderToTarget(RRT target)
 	switch (target)
 	{
 	case rtPDA:
-		RT = &Target->rt_ui_pda;
+		RT = TargetMain ? &TargetMain->rt_ui_pda : &Target->rt_ui_pda;
 		break;
 	case rtSVP:
 		RT = &Target->rt_secondVP;
@@ -1658,9 +1679,25 @@ void CRender::RenderToTarget(RRT target)
 	}
 
 	ID3DTexture2D* pBuffer = nullptr;
-	HW.m_pSwapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), (LPVOID*)&pBuffer);
-	HW.pContext->CopyResource((*RT)->pSurface, pBuffer);
-	pBuffer->Release();
+	if (SUCCEEDED(HW.m_pSwapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), (LPVOID*)&pBuffer)) && pBuffer)
+	{
+		if (RT && *RT && (*RT)->pSurface)
+		{
+			D3D11_TEXTURE2D_DESC srcDesc{}, dstDesc{};
+			pBuffer->GetDesc(&srcDesc);
+			(*RT)->pSurface->GetDesc(&dstDesc);
+			if (srcDesc.Width == dstDesc.Width && srcDesc.Height == dstDesc.Height)
+			{
+				HW.pContext->CopyResource((*RT)->pSurface, pBuffer);
+			}
+			else
+			{
+				D3D11_BOX srcBox{ 0, 0, 0, _min(srcDesc.Width, dstDesc.Width), _min(srcDesc.Height, dstDesc.Height), 1 };
+				HW.pContext->CopySubresourceRegion((*RT)->pSurface, 0, 0, 0, 0, pBuffer, 0, &srcBox);
+			}
+		}
+		pBuffer->Release();
+	}
 }
 
 u32 CRender::ScopeBegin(LPCWSTR name)

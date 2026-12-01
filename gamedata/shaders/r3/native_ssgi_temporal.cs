@@ -75,8 +75,8 @@ void main(uint3 id : SV_DispatchThreadID)
     float3 variance = max(m2 / max(weightSum, 1e-4f) - mean * mean, 0.0f);
     float3 stddev = sqrt(variance);
 
-    // Seed with spatial mean on frame 0 / disocclusions so 1st frame is already smooth
-    float3 resolved = lerp(curVal, mean, 0.35f);
+    // Seed with spatial mean on frame 0 / disocclusions; HUD weapons use full 3x3 depth-guided mean for flicker-free bounce
+    float3 resolved = (centerZ <= 1.35f) ? mean : lerp(curVal, mean, 0.35f);
     float histLen = 1.0f;
 
     float temporalMax = vSsgiExtra.w;

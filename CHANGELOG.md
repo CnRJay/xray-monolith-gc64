@@ -10,6 +10,46 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [1.0.0-beta.5] - 2026-12-01
+
+> **Beta Pre-Release (WIP)**: Stability, visual polish, upscaling, and audio bugfix update for the `1.0.0` public beta. Use `STALKER-Anomaly-DX11_v1.0.0-beta.5.zip` for normal play (profiling disabled), or `STALKER-Anomaly-ProfiledDX11_v1.0.0-beta.5.zip` if you want to capture Optick profiles (`prof_capture`) for bug reports. Always delete `appdata/shaders_cache` after extracting.
+
+### Fixed
+- **Far Sun Shadow Flickering (`r4_native_pcss` + `r4_sun_cascade_cache`)**:
+  - Fixed extreme strobing across distant terrain and buildings on cached far sun shadow cascades caused by the DX11 render graph and native post-process/lighting passes unbinding pixel-shader resource slots without invalidating X-Ray's shader resource state cache.
+- **Crash Loading Saves with Custom/Mixed Grass Shaders (`dx10DetailManager_VS.cpp`)**:
+  - Fixed a null-pointer crash in the legacy grass/detail render path when a detail vertex shader omits or declares a smaller `array` constant buffer than the default batch size (now dynamically clamps batch size to available cbuffer capacity and safely skips passes lacking `array`).
+- **Floating Black Triangle Artifacts Above & Below Player (`g_legs 1`)**:
+  - Fixed stretched pure-black triangles appearing in the sky when looking up and next to the weapon when looking down, caused by hidden child bones (head/arms) in `CKinematics::CopyBonesFrom` collapsing to different un-collapsed parent positions instead of a single ancestor point.
+- **Speckled Light Flickering on Weapons & Scopes (`r4_native_ssr`, `r4_native_ssgi`)**:
+  - Fixed noisy golden/bright flickering speckles across textured weapon receivers and scope tubes facing sunlight by switching HUD weapon reflections/GI to deterministic non-jittered sampling with soft HDR highlight compression and eliminating HUD self-bounce hits.
+- **Native PBR Water Fog Mismatch & Dark Swamp Water (`r4_native_water`)**:
+  - Fixed water cutting through heavy fog as dark patches (e.g., Great Swamps) by matching X-Ray's linear distance fog, height fog (`ssfx_fog`), and eye-adapted tonemapped fog color verbatim, and lifting overcast/murky deep-water ambient scattering so steep-angle water no longer crushes to black.
+- **Native TAA Shimmering (`r4_native_taa`)**:
+  - Reduced sub-pixel shimmering on gravel, grass, and tree silhouettes against the sky by raising stationary history convergence for 16-phase Halton jitter, disabling stationary disocclusion weight drops, adding stationary anti-flicker variance damping, and strengthening RCAS high-frequency noise damping.
+- **Black / Crushed-Dark 3D Screen with Native Bloom (`r4_native_bloom`, Linux/DXVK & Modded Bloom Shaders)**:
+  - Fixed a solid black or heavily crushed/bloom-only 3D viewport (while 2D HUD/UI remained visible) caused by (1) `DispatchAndExportBloom` unbinding its compute shader inside the multi-mip downsample/upsample loops, leaving the final bloom mip uninitialized on Linux/DXVK, and (2) writing `bloom.a = 1.0` into `rt_ssfx_bloom1`, which caused physical-bloom `combine_2_naa.ps` shader mods that interpret `bloom.a` as a linear scene-blend weight to wipe out the underlying scene. Native Karis bloom now re-binds compute state per mip, sanitizes all taps against `NaN`/`Inf`, composites directly onto the HDR scene target (`rt_Generic_0`) before AgX tonemapping (automatically disabled during NVG/HeatVision/HDR10 bloom), and clears `rt_ssfx_bloom1` to `(0, 0, 0, 0)` for universal modpack compatibility.
+- **3D PDA & Wearable 3D Device Screens (Promin, Vektor, Detectors) with DLSS/FSR Upscaling (`r4_upscaler`)**:
+  - Fixed the 3D PDA screen rendering pure black or showing a hall-of-mirrors feedback loop whenever dynamic render resolution scaling (DLSS/FSR Quality, Balanced, Performance, Ultra Performance) was active: `rt_ui_pda` is now allocated at native display resolution and `CBackend::OnFrameBegin()` switches to display resolution before pre-scene 3D PDA rendering so RTV/DSV dimensions match cleanly.
+  - Fixed 3D HUD & camera-attached device screens (such as **Wearable Devices** Promin & Vektor `wd_ui.s` / `wd_crt*.s`) disappearing or failing depth tests under dynamic upscaling by clearing display-resolution `HW.secret_pBaseZB` and binding display-resolution `rt_upscaled_pos` to `$user$position` during post-combine 3D HUD/attachment UI replay so hardware Z-sorting and `wd_occlude()` depth occlusion run at full native display resolution.
+- **Washed-Out Lighting & Over-Bright Interiors (`r4_native_ssgi`, `r4_native_exposure`, `r4_native_tonemap`)**:
+  - Eliminated the runaway indirect-lighting feedback loop in enclosed bunkers and tunnels (e.g., Sidorovich's bunker) by physically multiplying bounced SSGI light by hit-surface linear diffuse albedo, reducing recursive multi-bounce gain below unity, grounding indirect bounce in corners/crevices via XeGTAO, and removing excessive specular sheen on matte interior walls.
+  - Added a scotopic dark-scene ceiling to the 256-bin histogram auto-exposure so dark bunkers, underground labs, and nights remain moody and atmospheric instead of being auto-lifted into washed-out daylight.
+  - Upgraded the AgX filmic tonemapper to preserve FP16 HDR highlight headroom above `1.0` (eliminating flat clipped sun/fire blobs) alongside a shadow-preserving black-point toe and subtle midtone S-curve contrast for deeper, grittier, higher-contrast Zone atmosphere without crushing near-black detail.
+- **Blown-Out Sun & Sunlit Cloud Glare (`r4_native_clouds`, `r4_native_sky`, `r4_volumetric_froxels`)**:
+  - Fixed a giant flat yellow-white sun blowout across the sky and sunlit clouds (unaffected by toggling bloom) caused by unclamped HDR weather-mod `sun_color` values stacking across 3D volumetric cloud forward scattering, the Mode 1 Mie sky aureole, and froxel sun scattering, then hard-clipping at `1.0` in AgX. Soft-compressed extreme sun radiance in clouds/sky/froxels, tightened the Mie solar aureole, added cloud highlight roll-off, and preserved HDR headroom through AgX so the sun and sunlit cloud silver-lining keep crisp natural detail.
+- **Crash When Shooting NPCs / Placing Script Wallmarks (`ScriptWallmarksManager`, `script_attachment`)**:
+  - Fixed a use-after-free access violation inside `ScriptWallmarksManager::FindSection` (`ucrtbase!strcmp`) triggered when combat/blood-decal scripts passed dynamically constructed Lua strings to `wallmarks_manager():place()` and LuaJIT GC later collected the raw `LPCSTR` pointer cached in `ScriptWallmarksArray::m_section`. Replaced raw `LPCSTR` storage with engine-owned `shared_str` in both `ScriptWallmarksArray::m_section` and `script_attachment::m_script_ui_func`, and added null visual/section guards.
+- **Missing or Cut-Off Inventory / Weapon Equip & Unequip Sounds (`CScriptSound`, `HUD_SOUND_COLLECTION_LAYERED`)**:
+  - Fixed fire-and-forget one-shot script sounds (such as inventory weapon equip/unequip/pickup sounds played via local `sound_object` instances in `itms_manager.play_item_sound` and `utils_obj.play_sound`) being randomly silenced or cut off mid-playback when LuaJIT GC finalized the temporary `CScriptSound` userdata (`~CScriptSound` now detaches active non-looped emitters so they finish naturally while still stopping dropped looped sounds).
+  - Fixed a use-after-free on `alias_to_play` inside `HUD_SOUND_COLLECTION_LAYERED::PlaySound` when a Lua `on_before_play_hud_sound` callback overrode a weapon/HUD sound's `section`/`line`, which could intermittently drop overridden weapon sounds.
+- **Random Crash on Post-Process / Color-Map Texture Load (`r__mt_decouple`)**:
+  - Fixed a random `d3d11.dll` access violation during gameplay (most visible on Linux/DXVK when entering anomaly, radiation, or post-process zones) caused by `ColorMapManager::UpdateTexture()` calling `CTexture::surface_get()` -> `CTexture::ProcessStaging()` (`HW.pContext->CopyResource`) directly from the Game Thread while the decoupled Render Thread was concurrently using the D3D11 immediate context. Both `ColorMapManager::UpdateTexture()` and `CTexture::ProcessStaging()` now safely drain the Render Thread if invoked off the Render Thread.
+- **FSR 3.1.2 Compatibility & Resource Leak (`r4_upscaler 3`)**:
+  - Unbound stale PS/CS shader resource and UAV bindings prior to FidelityFX FSR 3.1.2 dispatch and fixed a per-frame COM texture reference leak during upscaler evaluation.
+
+---
+
 ## [1.0.0-beta.4] - 2026-11-30
 
 > **Beta Pre-Release (WIP)**: Major feature update for the `1.0.0` public beta adding the built-in Next-Gen Graphics overhaul, NVIDIA DLSS 4.5 / AMD FSR 3.1.2 / NVIDIA Reflex, 1M+ object ID limit, Freecam overhaul, runtime AVX2 acceleration, and Beta 3 grass/PIP scope fixes. This build is still a work in progress and some features may have rough edges -- please report bugs with screenshots, videos, and your `appdata/logs/xray_*.log`. Use `STALKER-Anomaly-DX11_v1.0.0-beta.4.zip` for normal play (profiling disabled), or `STALKER-Anomaly-ProfiledDX11_v1.0.0-beta.4.zip` if you want to capture Optick profiles (`prof_capture`) for bug reports. Always delete `appdata/shaders_cache` after extracting.

@@ -13,12 +13,14 @@ public:
 
 	void SetPSResource(u32 uiSlot, ID3DShaderResourceView* pRes);
 	void UnbindPSResource(ID3DShaderResourceView* pRes);
+	void InvalidatePSResources(u32 count = CBackend::mtMaxPixelShaderTextures);
 	void SetGSResource(u32 uiSlot, ID3DShaderResourceView* pRes);
 	void SetVSResource(u32 uiSlot, ID3DShaderResourceView* pRes);
 #ifdef USE_DX11
 	void SetDSResource(u32 uiSlot, ID3DShaderResourceView* pRes);
 	void SetHSResource(u32 uiSlot, ID3DShaderResourceView* pRes);
 	void SetCSResource(u32 uiSlot, ID3DShaderResourceView* pRes);
+	void InvalidateCSResources(u32 count = CBackend::mtMaxComputeShaderTextures);
 #endif
 
 private:

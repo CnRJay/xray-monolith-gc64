@@ -243,6 +243,12 @@ private:
 
 public:
 	void Invalidate(bool clearTextureOverrides = true); // pip: SetActive needs a full cache reset per viewport (was private)
+#if defined(USE_DX10) || defined(USE_DX11)
+	void InvalidatePSResources(u32 count = mtMaxPixelShaderTextures);
+#ifdef USE_DX11
+	void InvalidateCSResources(u32 count = mtMaxComputeShaderTextures);
+#endif
+#endif
 	struct _stats
 	{
 		u32 polys;

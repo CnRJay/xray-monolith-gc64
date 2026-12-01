@@ -46,6 +46,7 @@ static float script_sound_hook_volume_mult(LPCSTR file, const Fvector* pos, CScr
 }
 
 CScriptSound::CScriptSound(LPCSTR caSoundName, ESoundTypes sound_type)
+	: m_bLooped(false)
 {
 	m_caSoundToPlay = caSoundName;
 	string_path l_caFileName;
@@ -61,6 +62,14 @@ CScriptSound::CScriptSound(LPCSTR caSoundName, ESoundTypes sound_type)
 
 CScriptSound::~CScriptSound()
 {
+	// Detach active one-shot (non-looped) script sounds instead of stopping them when Lua drops
+	// a temporary sound_object (e.g. inventory equip/pickup helpers) and GC finalizes it before
+	// playback completes. The emitter holds owner_data and releases it on natural completion.
+	if (!m_bLooped && m_sound._feedback())
+	{
+		m_sound._p = 0;
+		return;
+	}
 #ifdef DEBUG
 	THROW3(!m_sound._feedback(), "playing sound is not completed, but is destroying",
 	       m_sound._handle() ? m_sound._handle()->file_name() : "unknown");
@@ -133,6 +142,8 @@ void CScriptSound::Play(CScriptGameObject* object, float delay, int flags)
 	float volume_mult = script_sound_hook_volume_mult(*m_caSoundToPlay, NULL, object);
 	if (volume_mult <= EPS_S)
 		return;
+	if (!m_sound._feedback())
+		m_bLooped = (flags & sm_Looped) != 0;
 	m_sound.play((object) ? &object->object() : NULL, flags, delay);
 	if (volume_mult < 1.0f)
 		m_sound.set_volume(volume_mult);
@@ -145,6 +156,8 @@ void CScriptSound::PlayAtPos(CScriptGameObject* object, const Fvector& position,
 	float volume_mult = script_sound_hook_volume_mult(*m_caSoundToPlay, &position, object);
 	if (volume_mult <= EPS_S)
 		return;
+	if (!m_sound._feedback())
+		m_bLooped = (flags & sm_Looped) != 0;
 	m_sound.play_at_pos((object) ? &object->object() : NULL, position, flags, delay);
 	if (volume_mult < 1.0f)
 		m_sound.set_volume(volume_mult);

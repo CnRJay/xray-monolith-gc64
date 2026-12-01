@@ -589,6 +589,8 @@ bool CStreamlineManager::EvaluateDLSS(ID3D11DeviceContext* ctx, const SStreamlin
 	ctx->PSSetShaderResources(0, 8, nullSrv);
 	ctx->CSSetShaderResources(0, 8, nullSrv);
 	ctx->CSSetUnorderedAccessViews(0, 4, nullUav, nullptr);
+	RCache.InvalidatePSResources(8);
+	RCache.InvalidateCSResources(8);
 
 	const sl::BaseStructure* inputs[1] = { &viewport };
 	auto fnEval = reinterpret_cast<PFun_slEvaluateFeature*>(m_fnEvaluateFeature);

@@ -12,14 +12,15 @@ struct PSIn
 float4 main(PSIn i) : SV_Target
 {
     float3 b = g_BloomFinal.SampleLevel(g_SmpLinear, i.uv, 0.0f).rgb;
+    b = min(max(b, 0.0f), 16.0f);
     float intensity = clamp(vBloomParams.z, 0.0f, 4.0f);
 
-    // Soft energy-conserving filmic shoulder + subtle vibrance matching combine_2 expectations
-    b *= intensity;
+    // Soft energy-conserving filmic shoulder + subtle vibrance for direct additive scene compositing
+    b = b * (intensity * 0.28f);
     float lum = dot(b, float3(0.2126f, 0.7152f, 0.0722f));
-    b = lerp(lum.xxx, b, 1.12f);
+    b = lerp(lum.xxx, b, 1.06f);
     b = max(b, 0.0f);
-    b = b / (1.0f + b * 0.55f);
+    b = b / (1.0f + b * 0.85f);
 
-    return float4(saturate(b), 1.0f);
+    return float4(min(max(b, 0.0f), 0.65f), 0.0f);
 }

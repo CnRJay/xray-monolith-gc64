@@ -56,8 +56,18 @@ void CBackend::OnFrameBegin()
 		RImplementation.rmNormal();
 #if defined(USE_DX11)
 		RImplementation.TargetMain->SetActive();
-		set_RT(HW.pBaseRT);
-		set_ZB(HW.pBaseZB);
+		if (RImplementation.TargetMain->IsScaled())
+		{
+			// Keep frame-start base RT/ZB + viewport at native display resolution so pre-scene
+			// swapchain UI passes (3D PDA render-to-target) have matching RTV/DSV dimensions.
+			// CRender::RenderSubmit / CRender::Render switches to scaled resolution via SetActive(true).
+			RImplementation.TargetMain->SwitchToDisplayResolution();
+		}
+		else
+		{
+			set_RT(HW.pBaseRT);
+			set_ZB(HW.pBaseZB);
+		}
 #else
 		set_RT(HW.pBaseRT);
 		set_ZB(HW.pBaseZB);
@@ -173,6 +183,29 @@ void CBackend::Invalidate(bool clearTextureOverrides)
 	for (u32 m_it =0; m_it< 8;)		matrices	[m_it++]	= 0;
 #endif
 }
+
+#if defined(USE_DX10) || defined(USE_DX11)
+void CBackend::InvalidatePSResources(u32 count)
+{
+	if (count > mtMaxPixelShaderTextures)
+		count = mtMaxPixelShaderTextures;
+	T = nullptr;
+	if (count > 0)
+		ZeroMemory(textures_ps, count * sizeof(textures_ps[0]));
+	SRVSManager.InvalidatePSResources(count);
+}
+#ifdef USE_DX11
+void CBackend::InvalidateCSResources(u32 count)
+{
+	if (count > mtMaxComputeShaderTextures)
+		count = mtMaxComputeShaderTextures;
+	T = nullptr;
+	if (count > 0)
+		ZeroMemory(textures_cs, count * sizeof(textures_cs[0]));
+	SRVSManager.InvalidateCSResources(count);
+}
+#endif
+#endif
 
 void CBackend::set_ClipPlanes(u32 _enable, Fplane* _planes /*=NULL */, u32 count/* =0*/)
 {

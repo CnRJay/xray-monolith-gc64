@@ -113,6 +113,7 @@ namespace
 		HW.pContext->CSSetUnorderedAccessViews(0, 5, nullUavs, nullptr);
 		HW.pContext->CSSetShaderResources(0, 10, nullSrvs);
 		HW.pContext->CSSetShader(nullptr, nullptr, 0);
+		RCache.InvalidateCSResources(10);
 	}
 
 	// Deterministic 32x32 toroidal Void-and-Cluster blue-noise tile generator (~1-2 ms at init)
@@ -1205,6 +1206,13 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	HW.pContext->ClearUnorderedAccessViewFloat(m_wetColorUav, zero4);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_taaHistoryUav[0], zero4);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_taaHistoryUav[1], zero4);
+	for (u32 m = 0; m < BLOOM_MIPS; ++m)
+	{
+		if (m_bloomDownUav[m])
+			HW.pContext->ClearUnorderedAccessViewFloat(m_bloomDownUav[m], zero4);
+		if (m < BLOOM_MIPS - 1 && m_bloomUpUav[m])
+			HW.pContext->ClearUnorderedAccessViewFloat(m_bloomUpUav[m], zero4);
+	}
 	HW.pContext->ClearUnorderedAccessViewFloat(m_cloudRawUav, neutralCloud);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_cloudResolvedUav[0], neutralCloud);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_cloudResolvedUav[1], neutralCloud);
@@ -1334,6 +1342,7 @@ void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 widt
 			HW.pContext->CSSetShaderResources(0, 1, &nullSrv);
 		}
 		HW.pContext->CSSetShader(nullptr, nullptr, 0);
+		RCache.InvalidateCSResources(1);
 	}
 
 	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
@@ -2084,6 +2093,7 @@ void CNativeGraphics::DispatchAndApplyWetness(ID3D11ShaderResourceView* posSrv, 
 
 		ID3D11ShaderResourceView* nullSrvs[2]{};
 		HW.pContext->PSSetShaderResources(0, 2, nullSrvs);
+		RCache.InvalidatePSResources(2);
 
 		HW.pContext->VSSetShader(oldVs, nullptr, 0);
 		HW.pContext->PSSetShader(oldPs, nullptr, 0);
@@ -2242,6 +2252,10 @@ bool CNativeGraphics::RenderStormRain(ID3D11RenderTargetView* sceneRtv, ID3D11Sh
 
 	ID3D11ShaderResourceView* srvs[4] = { m_hizSrv, posSrv, rainOccSrv, m_stbnSrv };
 	ID3D11SamplerState* smps[2] = { m_smpPointClamp, m_smpShadowCmp };
+	ID3D11Buffer* oldPsCb = nullptr;
+	ID3D11SamplerState* oldPsSmps[2]{};
+	HW.pContext->PSGetConstantBuffers(0, 1, &oldPsCb);
+	HW.pContext->PSGetSamplers(0, 2, oldPsSmps);
 	HW.pContext->PSSetConstantBuffers(0, 1, &m_cbFrame);
 	HW.pContext->PSSetShaderResources(0, 4, srvs);
 	HW.pContext->PSSetSamplers(0, 2, smps);
@@ -2249,6 +2263,11 @@ bool CNativeGraphics::RenderStormRain(ID3D11RenderTargetView* sceneRtv, ID3D11Sh
 
 	ID3D11ShaderResourceView* nullSrvs[4]{};
 	HW.pContext->PSSetShaderResources(0, 4, nullSrvs);
+	RCache.InvalidatePSResources(4);
+	HW.pContext->PSSetConstantBuffers(0, 1, &oldPsCb);
+	HW.pContext->PSSetSamplers(0, 2, oldPsSmps);
+	_RELEASE(oldPsCb);
+	for (auto* s : oldPsSmps) _RELEASE(s);
 
 	HW.pContext->VSSetShader(oldVs, nullptr, 0);
 	HW.pContext->PSSetShader(oldPs, nullptr, 0);
@@ -2372,12 +2391,17 @@ void CNativeGraphics::DispatchAndApplyTAA(ID3D11ShaderResourceView* sceneSrv, ID
 		HW.pContext->PSSetShader(msaa ? m_psRcasApplyMsaa : m_psRcasApply, nullptr, 0);
 
 		ID3D11ShaderResourceView* psSrvs[2] = { m_taaHistorySrv[curIdx], motionVecSrv };
+		ID3D11Buffer* oldPsCb = nullptr;
+		HW.pContext->PSGetConstantBuffers(0, 1, &oldPsCb);
 		HW.pContext->PSSetConstantBuffers(0, 1, &m_cbFrame);
 		HW.pContext->PSSetShaderResources(0, 2, psSrvs);
 		HW.pContext->Draw(3, 0);
 
 		ID3D11ShaderResourceView* nullSrvs[2]{};
 		HW.pContext->PSSetShaderResources(0, 2, nullSrvs);
+		RCache.InvalidatePSResources(2);
+		HW.pContext->PSSetConstantBuffers(0, 1, &oldPsCb);
+		_RELEASE(oldPsCb);
 
 		HW.pContext->VSSetShader(oldVs, nullptr, 0);
 		HW.pContext->PSSetShader(oldPs, nullptr, 0);
@@ -2410,7 +2434,7 @@ void CNativeGraphics::DispatchAndExportBloom(ID3D11ShaderResourceView* sceneSrv,
 	u32 dstWidth, u32 dstHeight, bool isSVP)
 {
 	if (!ps_r4_native_graphics || !ps_r4_native_bloom || !m_hizBuiltThisFrame ||
-		!sceneSrv || !bloomDstRtv || !m_csBloomDown || !m_csBloomUp || !m_psBloomExport)
+		!sceneSrv || !bloomDstRtv || !m_csBloomDown || !m_csBloomUp || !m_psBloomExport || !m_blendAddRgb)
 		return;
 
 	PIX_EVENT(NATIVE_KARIS_BLOOM);
@@ -2425,9 +2449,9 @@ void CNativeGraphics::DispatchAndExportBloom(ID3D11ShaderResourceView* sceneSrv,
 	}
 
 	const float threshold = clampr(ps_r4_native_bloom_threshold * (ps_ssfx_bloom_use_presets ? (envThreshold / 1.05f) : 1.0f), 0.25f, 3.5f);
-	const float softKnee = threshold * 0.50f;
-	const float intensity = clampr(ps_r4_native_bloom_intensity * envExposure * (isSVP ? 0.75f : 1.0f), 0.0f, 3.5f);
-	const float filterRadius = clampr(ps_ssfx_bloom_2.x > 0.1f ? (ps_ssfx_bloom_2.x * 0.55f) : 1.15f, 0.65f, 2.0f);
+	const float softKnee = threshold * 0.45f;
+	const float intensity = clampr(ps_r4_native_bloom_intensity * envExposure * (isSVP ? 0.70f : 1.0f), 0.0f, 3.5f);
+	const float filterRadius = clampr(ps_ssfx_bloom_2.x > 0.1f ? (ps_ssfx_bloom_2.x * 0.42f) : 1.15f, 0.75f, 1.65f);
 
 	ID3D11RenderTargetView* oldRtvs[8]{};
 	ID3D11DepthStencilView* oldDsv = nullptr;
@@ -2436,8 +2460,7 @@ void CNativeGraphics::DispatchAndExportBloom(ID3D11ShaderResourceView* sceneSrv,
 	HW.pContext->OMSetRenderTargets(8, nullRtvs, nullptr);
 
 	// 1. 6-Mip 13-tap Jimenez + Karis Downsample Pyramid (1/2 -> 1/64)
-	HW.pContext->CSSetShader(m_csBloomDown, nullptr, 0);
-	HW.pContext->CSSetSamplers(0, 1, &m_smpLinearClamp);
+	// NOTE: UnbindComputeSlots() clears CSSetShader(nullptr), so re-bind CS + sampler every mip!
 	for (u32 m = 0; m < BLOOM_MIPS; ++m)
 	{
 		const u32 srcW = (m == 0) ? m_width : m_bloomW[m - 1];
@@ -2451,6 +2474,8 @@ void CNativeGraphics::DispatchAndExportBloom(ID3D11ShaderResourceView* sceneSrv,
 		UploadFrameCB();
 
 		ID3D11ShaderResourceView* src = (m == 0) ? sceneSrv : m_bloomDownSrv[m - 1];
+		HW.pContext->CSSetShader(m_csBloomDown, nullptr, 0);
+		HW.pContext->CSSetSamplers(0, 1, &m_smpLinearClamp);
 		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
 		HW.pContext->CSSetShaderResources(0, 1, &src);
 		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_bloomDownUav[m], nullptr);
@@ -2459,8 +2484,6 @@ void CNativeGraphics::DispatchAndExportBloom(ID3D11ShaderResourceView* sceneSrv,
 	}
 
 	// 2. 5-Step 9-tap Progressive Tent Upsample (1/64 -> 1/2)
-	HW.pContext->CSSetShader(m_csBloomUp, nullptr, 0);
-	HW.pContext->CSSetSamplers(0, 1, &m_smpLinearClamp);
 	for (int m = int(BLOOM_MIPS) - 2; m >= 0; --m)
 	{
 		const u32 lowW = m_bloomW[m + 1];
@@ -2474,6 +2497,8 @@ void CNativeGraphics::DispatchAndExportBloom(ID3D11ShaderResourceView* sceneSrv,
 
 		ID3D11ShaderResourceView* lowSrv = (m == int(BLOOM_MIPS) - 2) ? m_bloomDownSrv[m + 1] : m_bloomUpSrv[m + 1];
 		ID3D11ShaderResourceView* srvs[2] = { lowSrv, m_bloomDownSrv[m] };
+		HW.pContext->CSSetShader(m_csBloomUp, nullptr, 0);
+		HW.pContext->CSSetSamplers(0, 1, &m_smpLinearClamp);
 		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
 		HW.pContext->CSSetShaderResources(0, 2, srvs);
 		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_bloomUpUav[m], nullptr);
@@ -2481,7 +2506,8 @@ void CNativeGraphics::DispatchAndExportBloom(ID3D11ShaderResourceView* sceneSrv,
 		UnbindComputeSlots();
 	}
 
-	// 3. Export final half-res Karis bloom directly into rt_ssfx_bloom1
+	// 3. Composite final Karis bloom directly onto the scene RT (additive RGB, preserves scene alpha).
+	// Avoids relying on modded combine_2_naa.ps bloom.a contracts (e.g. blend_soft vs physical lerp).
 	{
 		ID3D11BlendState* oldBlend = nullptr;
 		FLOAT oldBlendFactor[4]{};
@@ -2525,7 +2551,7 @@ void CNativeGraphics::DispatchAndExportBloom(ID3D11ShaderResourceView* sceneSrv,
 		HW.pContext->RSSetViewports(1, &vp);
 
 		const FLOAT bf[4] = { 0.f, 0.f, 0.f, 0.f };
-		HW.pContext->OMSetBlendState(m_blendReplace, bf, 0xFFFFFFFF);
+		HW.pContext->OMSetBlendState(m_blendAddRgb, bf, 0xFFFFFFFF);
 		HW.pContext->OMSetDepthStencilState(m_dsDisabled, 0);
 		HW.pContext->RSSetState(m_rsNoCull);
 
@@ -2535,6 +2561,10 @@ void CNativeGraphics::DispatchAndExportBloom(ID3D11ShaderResourceView* sceneSrv,
 		HW.pContext->GSSetShader(nullptr, nullptr, 0);
 		HW.pContext->PSSetShader(m_psBloomExport, nullptr, 0);
 
+		ID3D11Buffer* oldPsCb = nullptr;
+		ID3D11SamplerState* oldPsSmp = nullptr;
+		HW.pContext->PSGetConstantBuffers(0, 1, &oldPsCb);
+		HW.pContext->PSGetSamplers(0, 1, &oldPsSmp);
 		HW.pContext->PSSetConstantBuffers(0, 1, &m_cbFrame);
 		HW.pContext->PSSetShaderResources(0, 1, &m_bloomUpSrv[0]);
 		HW.pContext->PSSetSamplers(0, 1, &m_smpLinearClamp);
@@ -2542,6 +2572,11 @@ void CNativeGraphics::DispatchAndExportBloom(ID3D11ShaderResourceView* sceneSrv,
 
 		ID3D11ShaderResourceView* nullSrv[1]{};
 		HW.pContext->PSSetShaderResources(0, 1, nullSrv);
+		RCache.InvalidatePSResources(1);
+		HW.pContext->PSSetConstantBuffers(0, 1, &oldPsCb);
+		HW.pContext->PSSetSamplers(0, 1, &oldPsSmp);
+		_RELEASE(oldPsCb);
+		_RELEASE(oldPsSmp);
 
 		HW.pContext->VSSetShader(oldVs, nullptr, 0);
 		HW.pContext->PSSetShader(oldPs, nullptr, 0);
@@ -2758,12 +2793,22 @@ void CNativeGraphics::PopulateSkyCloudCB(bool sunEnabled, bool isSVP)
 		? (sunActive * sunElevFade * (1.0f - rainClamped * 0.35f) * 0.88f)
 		: 0.0f;
 
+	// Soft-compress extreme weather-mod HDR sun colors (e.g. Atmospherics 3.0..6.0+) while preserving sun hue
+	// so 3D volumetric clouds and sky Mie aureole keep crisp silver-lining detail instead of blowing out to flat yellow.
+	Fvector3 clampedSunCol = { _max(sunCol.x, 0.0f), _max(sunCol.y, 0.0f), _max(sunCol.z, 0.0f) };
+	const float sunColLum = clampedSunCol.x * 0.2126f + clampedSunCol.y * 0.7152f + clampedSunCol.z * 0.0722f;
+	if (sunColLum > 0.001f)
+	{
+		const float compressedLum = sunColLum / (1.0f + sunColLum * 0.45f);
+		clampedSunCol.mul(compressedLum / sunColLum);
+	}
+
 	m_cbData.vSsrEnv.set(hemiCol.x, hemiCol.y, hemiCol.z, rainClamped);
 	m_cbData.vSsrFog.w = underground ? 1.0f : 0.0f;
 	m_cbData.vSkyParams.set(skyBlend, cloudsOn, coverage, densityScale);
 	m_cbData.vSkyColor.set(_max(skyCol.x, 0.0f), _max(skyCol.y, 0.0f), _max(skyCol.z, 0.0f), aerialStrength);
 	m_cbData.vCloudParams.set(float(m_halfWidth), float(m_halfHeight), float(m_frameCounter), cloudTemporal);
-	m_cbData.vCloudColor.set(_max(sunCol.x, 0.0f), _max(sunCol.y, 0.0f), _max(sunCol.z, 0.0f), rainClamped);
+	m_cbData.vCloudColor.set(clampedSunCol.x, clampedSunCol.y, clampedSunCol.z, rainClamped);
 	m_cbData.vCloudWind.set(m_cloudWindAccumX, m_cloudWindAccumZ, 1200.0f, 3100.0f);
 	m_cbData.vCloudShadowParams.set(snapX, snapZ, shadowExtent, shadowStrength);
 	m_cbData.vSunDirWorld.set(toSunW.x, toSunW.y, toSunW.z, sunActive);
@@ -2915,6 +2960,10 @@ void CNativeGraphics::ApplyCloudShadowsToAccumulator(ID3D11RenderTargetView* acc
 	HW.pContext->PSSetShader(msaa ? m_psCloudShadowApplyMsaa : m_psCloudShadowApply, nullptr, 0);
 
 	ID3D11ShaderResourceView* srvs[2] = { posSrv, cloudShadowSrv };
+	ID3D11Buffer* oldPsCb = nullptr;
+	ID3D11SamplerState* oldPsSmp = nullptr;
+	HW.pContext->PSGetConstantBuffers(0, 1, &oldPsCb);
+	HW.pContext->PSGetSamplers(0, 1, &oldPsSmp);
 	HW.pContext->PSSetConstantBuffers(0, 1, &m_cbFrame);
 	HW.pContext->PSSetShaderResources(0, 2, srvs);
 	HW.pContext->PSSetSamplers(0, 1, &m_smpLinearClamp);
@@ -2922,6 +2971,11 @@ void CNativeGraphics::ApplyCloudShadowsToAccumulator(ID3D11RenderTargetView* acc
 
 	ID3D11ShaderResourceView* nullSrvs[2]{};
 	HW.pContext->PSSetShaderResources(0, 2, nullSrvs);
+	RCache.InvalidatePSResources(2);
+	HW.pContext->PSSetConstantBuffers(0, 1, &oldPsCb);
+	HW.pContext->PSSetSamplers(0, 1, &oldPsSmp);
+	_RELEASE(oldPsCb);
+	_RELEASE(oldPsSmp);
 
 	HW.pContext->VSSetShader(oldVs, nullptr, 0);
 	HW.pContext->PSSetShader(oldPs, nullptr, 0);
@@ -3017,6 +3071,10 @@ void CNativeGraphics::ApplySkyAndCloudsToScene(ID3D11RenderTargetView* sceneRtv,
 	HW.pContext->PSSetShader(msaa ? m_psSkyApplyMsaa : m_psSkyApply, nullptr, 0);
 
 	ID3D11ShaderResourceView* srvs[3] = { posSrv, m_cloudResolvedSrv[m_cloudCurrentIdx], tonemapSrv };
+	ID3D11Buffer* oldPsCb = nullptr;
+	ID3D11SamplerState* oldPsSmp = nullptr;
+	HW.pContext->PSGetConstantBuffers(0, 1, &oldPsCb);
+	HW.pContext->PSGetSamplers(0, 1, &oldPsSmp);
 	HW.pContext->PSSetConstantBuffers(0, 1, &m_cbFrame);
 	HW.pContext->PSSetShaderResources(0, 3, srvs);
 	HW.pContext->PSSetSamplers(0, 1, &m_smpLinearClamp);
@@ -3024,6 +3082,11 @@ void CNativeGraphics::ApplySkyAndCloudsToScene(ID3D11RenderTargetView* sceneRtv,
 
 	ID3D11ShaderResourceView* nullSrvs[3]{};
 	HW.pContext->PSSetShaderResources(0, 3, nullSrvs);
+	RCache.InvalidatePSResources(3);
+	HW.pContext->PSSetConstantBuffers(0, 1, &oldPsCb);
+	HW.pContext->PSSetSamplers(0, 1, &oldPsSmp);
+	_RELEASE(oldPsCb);
+	_RELEASE(oldPsSmp);
 
 	HW.pContext->VSSetShader(oldVs, nullptr, 0);
 	HW.pContext->PSSetShader(oldPs, nullptr, 0);
@@ -3189,6 +3252,7 @@ bool CNativeGraphics::DispatchAndExportHistogramExposure(ID3D11ShaderResourceVie
 
 		ID3D11ShaderResourceView* nullSrv[1]{};
 		HW.pContext->PSSetShaderResources(0, 1, nullSrv);
+		RCache.InvalidatePSResources(1);
 
 		HW.pContext->VSSetShader(oldVs, nullptr, 0);
 		HW.pContext->PSSetShader(oldPs, nullptr, 0);
@@ -3278,12 +3342,17 @@ void CNativeGraphics::ApplyAgXTonemap(ID3D11RenderTargetView* dstRtv, ID3D11Shad
 	HW.pContext->VSSetShader(m_vsApply, nullptr, 0);
 	HW.pContext->GSSetShader(nullptr, nullptr, 0);
 	HW.pContext->PSSetShader(m_psAgxApply, nullptr, 0);
+	ID3D11Buffer* oldPsCb = nullptr;
+	HW.pContext->PSGetConstantBuffers(0, 1, &oldPsCb);
 	HW.pContext->PSSetConstantBuffers(0, 1, &m_cbFrame);
 	HW.pContext->PSSetShaderResources(0, 1, &srcSrv);
 	HW.pContext->Draw(3, 0);
 
 	ID3D11ShaderResourceView* nullSrv[1]{};
 	HW.pContext->PSSetShaderResources(0, 1, nullSrv);
+	RCache.InvalidatePSResources(1);
+	HW.pContext->PSSetConstantBuffers(0, 1, &oldPsCb);
+	_RELEASE(oldPsCb);
 
 	HW.pContext->VSSetShader(oldVs, nullptr, 0);
 	HW.pContext->PSSetShader(oldPs, nullptr, 0);
@@ -3496,12 +3565,17 @@ void CNativeGraphics::ApplyUpscaledColorWithRCAS(ID3D11ShaderResourceView* srcSr
 	HW.pContext->PSSetShader(msaa ? m_psRcasApplyMsaa : m_psRcasApply, nullptr, 0);
 
 	ID3D11ShaderResourceView* psSrvs[2] = { srcSrv, motionVecSrv };
+	ID3D11Buffer* oldPsCb = nullptr;
+	HW.pContext->PSGetConstantBuffers(0, 1, &oldPsCb);
 	HW.pContext->PSSetConstantBuffers(0, 1, &m_cbFrame);
 	HW.pContext->PSSetShaderResources(0, 2, psSrvs);
 	HW.pContext->Draw(3, 0);
 
 	ID3D11ShaderResourceView* nullSrvs[2]{};
 	HW.pContext->PSSetShaderResources(0, 2, nullSrvs);
+	RCache.InvalidatePSResources(2);
+	HW.pContext->PSSetConstantBuffers(0, 1, &oldPsCb);
+	_RELEASE(oldPsCb);
 
 	HW.pContext->VSSetShader(oldVs, nullptr, 0);
 	HW.pContext->PSSetShader(oldPs, nullptr, 0);
@@ -3596,6 +3670,7 @@ void CNativeGraphics::UpscalePosAndHeat(ID3D11ShaderResourceView* posSrv, ID3D11
 
 	ID3D11ShaderResourceView* nullSrvs[2]{};
 	HW.pContext->PSSetShaderResources(0, 2, nullSrvs);
+	RCache.InvalidatePSResources(2);
 
 	HW.pContext->VSSetShader(oldVs, nullptr, 0);
 	HW.pContext->PSSetShader(oldPs, nullptr, 0);
@@ -3913,7 +3988,10 @@ bool CNativeGraphics::RenderWater(ID3D11Texture2D* sceneTex, ID3D11RenderTargetV
 	m_cbData.vSsrEnv.set(hemiCol.x, hemiCol.y, hemiCol.z, rainClamped);
 	m_cbData.vSsrFog.set(fogNear, 1.0f / _max(fogFar - fogNear, 1.0f), 140.0f, underground ? 1.0f : 0.0f);
 	m_cbData.vFogColorWorld.set(fogCol.x, fogCol.y, fogCol.z, fogFar);
-	m_cbData.vWaterAmbient.set(ambientCol.x, ambientCol.y, ambientCol.z, 0.0f);
+	m_cbData.vWaterAmbient.set(ambientCol.x, ambientCol.y, ambientCol.z, (RImplementation.o.dx11_hdr10 != 0) ? 1.0f : 0.0f);
+	extern Fvector4 ps_ssfx_fog;
+	const bool ssfxFogActive = (RImplementation.o.ssfx_fog != 0) && (ps_ssfx_fog.x > 0.001f || ps_ssfx_fog.y > 0.001f);
+	m_cbData.vWaterFog.set(ps_ssfx_fog.x, ps_ssfx_fog.y, ps_ssfx_fog.z, ssfxFogActive ? 1.0f : 0.0f);
 	m_cbData.vWaterParams1.set(waveStrength, turbidity, reflStrength, causticsStrength);
 	m_cbData.vWaterParams2.set(ssrSteps, kWaterRainScale[q], kWaterFoamScale[q], clampr(envWeight, 0.0f, 1.0f));
 	UploadFrameCB();
@@ -4116,6 +4194,7 @@ bool CNativeGraphics::RenderWater(ID3D11Texture2D* sceneTex, ID3D11RenderTargetV
 	// Unbind SRVs and restore DX11 pipeline state
 	ID3D11ShaderResourceView* nullSrvs[9]{};
 	HW.pContext->PSSetShaderResources(0, 9, nullSrvs);
+	RCache.InvalidatePSResources(9);
 	HW.pContext->PSSetSamplers(0, 4, oldPsSmps);
 	HW.pContext->VSSetConstantBuffers(0, 1, &oldVsCb);
 	HW.pContext->PSSetConstantBuffers(0, 1, &oldPsCb);

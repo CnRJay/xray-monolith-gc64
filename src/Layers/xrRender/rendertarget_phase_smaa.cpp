@@ -167,7 +167,9 @@ void CRenderTarget::phase_ssfx_taa()
 		uin.isHDR = (RImplementation.o.dx11_hdr10 != 0);
 		uin.resetHistory = m_taa_seed_history;
 
-		if (CNativeUpscalerManager::Instance().Evaluate(m_native_gfx, ps_r4_upscaler, ps_r4_upscaler_quality, HW.Caps.id_vendor, uin))
+		const bool evalOk = CNativeUpscalerManager::Instance().Evaluate(m_native_gfx, ps_r4_upscaler, ps_r4_upscaler_quality, HW.Caps.id_vendor, uin);
+		_RELEASE(uin.colorInputTex);
+		if (evalOk)
 		{
 			m_taa_seed_history = false;
 			if (isScaledMain && rt_upscaled_pos)

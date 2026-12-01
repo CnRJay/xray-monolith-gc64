@@ -73,7 +73,11 @@ void main(uint gIdx : SV_GroupIndex)
         float mgY = tmAmount;
         float mgZ = lerp(1.0f, lowLum, tmAmount);
         float targetScale = mgX / max(avgLum * mgY + mgZ, 0.01f);
-        targetScale = clamp(targetScale, 0.15f, 8.0f);
+
+        // Scotopic dark-scene ceiling: keep underground bunkers, tunnels, and nights genuinely dark
+        // and atmospheric rather than auto-lifting pitch-black rooms into washed-out daylight.
+        float darkDamp = lerp(0.76f, 1.0f, smoothstep(0.015f, 0.18f, avgLum));
+        targetScale = clamp(targetScale * darkDamp, 0.18f, 3.2f);
 
         float prevScale = g_PrevLumTex.Load(int3(0, 0, 0)).x;
         if (!isfinite(prevScale) || prevScale < 0.02f || prevScale > 20.0f)
@@ -84,6 +88,6 @@ void main(uint gIdx : SV_GroupIndex)
         float alpha = saturate(1.0f - exp(-adaptDt * speedMult * 3.0f));
         float adapted = lerp(prevScale, targetScale, alpha);
 
-        g_ExposureOut[uint2(0, 0)] = clamp(adapted, 0.15f, 8.0f);
+        g_ExposureOut[uint2(0, 0)] = clamp(adapted, 0.18f, 3.2f);
     }
 }

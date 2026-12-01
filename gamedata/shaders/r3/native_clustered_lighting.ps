@@ -46,7 +46,7 @@ float4 main(PSIn i) : SV_Target0
         return float4(0.0f, 0.0f, 0.0f, 0.0f);
 
     float gloss = saturate(gcol.a);
-    if (gloss <= 0.10f)
+    if (gloss <= 0.16f)
         return float4(0.0f, 0.0f, 0.0f, 0.0f);
 
     uint gx = (uint)vClusterParams.x;
@@ -115,5 +115,5 @@ float4 main(PSIn i) : SV_Target0
         specSum += min((D * Vis) * F * NdotL * atten * L.colorType.rgb, float3(1.5f, 1.5f, 1.5f));
     }
 
-    return float4(min(specSum * 0.24f, float3(2.0f, 2.0f, 2.0f)), 0.0f);
+    return float4(min(specSum * 0.16f, float3(1.5f, 1.5f, 1.5f)), 0.0f);
 }
