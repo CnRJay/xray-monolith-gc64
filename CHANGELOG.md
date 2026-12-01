@@ -59,8 +59,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Fixed stretched/disconnected limbs, rigid bind-pose torso snapping, and misaligned weapon attachment shadows on the player's first-person legs and body shadow.
 - **3D PDA & Freecam Stability**:
   - Fixed rare crashes when scripts swap shaders on active 3D PDAs or visuals while the decoupled Render Thread is running, and fixed `demo_record` / `demo_play` crashing if typed from the main menu.
-- **Modpack Shader Compatibility**:
-  - Widened shader-pack console variable limits and fixed early-startup crashes so popular weather and shader modpacks load cleanly alongside the new engine.
+- **Screen Space Shaders 24 (SSS 24) & Modpack Shader Compatibility**:
+  - Added full engine compatibility for Screen Space Shaders 24 (SSS 24), widened shader-pack console variable limits, and fixed early-startup crashes so popular weather and shader modpacks load cleanly alongside the new engine.
 
 ### Console Variables Added
 - **Graphics Master & Presets**: `r4_native_graphics`, `r4_native_preset`, `r4_optimize_legacy`
