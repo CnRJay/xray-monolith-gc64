@@ -163,13 +163,8 @@ jobs:
             TAG="${GITHUB_REF#refs/tags/}"
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          if echo "${TAG}" | grep -qiE -- '-(wip|alpha|beta|rc|pre)'; then
-            echo "prerelease=true" >> "$GITHUB_OUTPUT"
-            echo "title=X-Ray Monolith: Next Gen ${TAG} (Pre-Release)" >> "$GITHUB_OUTPUT"
-          else
-            echo "prerelease=false" >> "$GITHUB_OUTPUT"
-            echo "title=X-Ray Monolith: Next Gen ${TAG}" >> "$GITHUB_OUTPUT"
-          fi
+          echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          echo "title=X-Ray Monolith: Next Gen ${TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Extract Changelog Notes
         shell: python
