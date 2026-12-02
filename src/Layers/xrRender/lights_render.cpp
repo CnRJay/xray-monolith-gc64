@@ -304,7 +304,7 @@ namespace
 			dst.dirCone.set(vDir.x, vDir.y, vDir.z, outerCos);
 			const float margin = 1.5f * invSmap;
 			dst.atlasBounds.set(view_sx + margin, view_sy + margin, view_sx + view_dim - margin, view_sy + view_dim - margin);
-			const float filterRad = invSmap * clampr(2.0f * ps_r4_native_pcss_softness, 0.8f, 3.2f);
+			const float filterRad = invSmap * clampr(1.1f * ps_r4_native_pcss_softness, 0.5f, 1.8f);
 			dst.extra.set(1.0f / _max(innerCos - outerCos, 0.01f), invSmap, filterRad, 0.0012f);
 		}
 

@@ -116,7 +116,9 @@ void main(uint3 dtid : SV_DispatchThreadID)
     float3 F0 = lerp(float3(0.04f, 0.04f, 0.04f), albedoLin, metallic * 0.65f);
     float msComp = 1.0f + rough * 0.28f;
 
-    float4 noise = NL_SampleSTBN(tSTBN, pix, (uint)vPcssExtra.y);
+    // Use temporally stable spatial blue-noise rotation (frame 0) so shadowed dynamic light speculars
+    // stay rock-solid without per-frame noise shimmer along shadow edges.
+    float4 noise = NL_SampleSTBN(tSTBN, pix, 0u);
     float angle = noise.x * (2.0f * NL_PI);
     float sA, cA;
     sincos(angle, sA, cA);
@@ -168,9 +170,15 @@ void main(uint3 dtid : SV_DispatchThreadID)
             suv.z <= 0.0f || suv.z >= 1.0f)
             continue;
 
+        // Soft border fade inside atlas tile prevents double-brightening seams on 6-face omnipart campfires
+        float2 tileSize = max(L.atlasBounds.zw - L.atlasBounds.xy, 1e-4f);
+        float2 tileNorm = (suv.xy - L.atlasBounds.xy) / tileSize;
+        float2 edgeDist = min(tileNorm, 1.0f - tileNorm);
+        float tileEdgeFade = (L.colorType.w > 0.5f) ? 1.0f : smoothstep(0.0f, 0.035f, min(edgeDist.x, edgeDist.y));
+
         // 8-tap STBN-rotated soft shadow test clamped strictly within the light's atlas tile
         float recZ = suv.z - L.extra.w * (1.0f + 1.4f * slopeBias);
-        float fRad = L.extra.z * lerp(0.75f, 1.5f, saturate(sqrt(distSq) / max(range, 1.0f)));
+        float fRad = L.extra.z * lerp(0.75f, 1.35f, saturate(sqrt(distSq) / max(range, 1.0f)));
         float visSum = 0.0f;
         [unroll]
         for (int s = 0; s < 8; ++s)
@@ -179,7 +187,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
             float2 tapUV = clamp(suv.xy + off, L.atlasBounds.xy, L.atlasBounds.zw);
             visSum += tShadowAtlas.SampleCmpLevelZero(smpShadowCmp, tapUV, recZ);
         }
-        float shadowVis = visSum * 0.125f;
+        float shadowVis = (visSum * 0.125f) * tileEdgeFade;
         if (shadowVis <= 0.005f)
             continue;
 

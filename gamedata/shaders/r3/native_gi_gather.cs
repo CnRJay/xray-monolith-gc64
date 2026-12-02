@@ -40,6 +40,8 @@ float4 SampleClipmap(float3 worldPos)
     float3 uvw1;
     float w1 = WGI_WorldToWrapUVW(worldPos, 1u, uvw1);
     float4 c1 = (w1 > 0.01f) ? tClip1Rad.SampleLevel(smpLinearWrap, uvw1, 0.0f) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+    // Attenuate coarse 2.0m outer cascade slightly so far voxels never bleed light across thin indoor walls
+    c1.rgb *= 0.55f;
     return lerp(c1 * w1, c0, w0);
 }
 
@@ -108,10 +110,10 @@ void main(uint3 id : SV_DispatchThreadID)
     coneDirs[4] = normalize(worldN * kCosTilt + (T * s0 + B * (-c0)) * kSinTilt);
 
     static const float kConeWeights[5] = { 0.30f, 0.175f, 0.175f, 0.175f, 0.175f };
-    static const float kStepDists[5]   = { 0.70f, 1.55f, 3.10f, 6.00f, 11.5f };
+    static const float kStepDists[5]   = { 0.55f, 1.30f, 2.75f, 5.50f, 10.0f };
 
-    // Bias ray origin off surface along normal so a voxel never self-occludes
-    float3 origin = worldPos + worldN * 0.52f;
+    // Bias ray origin cleanly on our side of thin walls (matches normal-offset injection)
+    float3 origin = worldPos + worldN * 0.38f;
 
     float3 giAccum = float3(0.0f, 0.0f, 0.0f);
     float skyVisAccum = 0.0f;

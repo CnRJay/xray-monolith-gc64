@@ -1412,13 +1412,17 @@ void CNativeGraphics::ConsiderDynamicLightList(const xr_vector<light*>& list, fl
 		if (!L || !L->vis.visible || L->range < 1.0f)
 			continue;
 		const float dSq = camPos.distance_to_sqr(L->position);
-		const float maxR = _min(L->range * 1.25f, 26.0f);
+		const float maxR = _min(L->range * 1.15f, 16.0f);
 		if (dSq > maxR * maxR)
 			continue;
 		const float lum = L->color.r * 0.3f + L->color.g * 0.59f + L->color.b * 0.11f;
 		if (lum < 0.05f)
 			continue;
-		const float score = (lum * L->range * weightBoost) / (1.5f + dSq * 0.15f);
+		// Stickiness bonus for the previously tracked light prevents flickering campfires from ping-ponging selection
+		float hyst = 1.0f;
+		if (m_hasPrevDomDynLight && L->position.distance_to_sqr(m_prevDomDynLightPos) < 2.25f)
+			hyst = 1.45f;
+		const float score = (lum * L->range * weightBoost * hyst) / (1.5f + dSq * 0.22f);
 		if (score > m_domDynLightScore)
 		{
 			m_domDynLightScore = score;
@@ -1465,8 +1469,14 @@ void CNativeGraphics::DispatchContactShadows(ID3D11ShaderResourceView* posSrv, I
 
 		if (m_hasDomDynLight)
 		{
+			m_prevDomDynLightPos = m_domDynLightPos;
+			m_hasPrevDomDynLight = true;
 			Device.m_rt_view.mView.transform_tiny(sunDirView, m_domDynLightPos);
 			sunActive = 2.0f; // Dynamic-light positional contact shadow mode
+		}
+		else
+		{
+			m_hasPrevDomDynLight = false;
 		}
 	}
 

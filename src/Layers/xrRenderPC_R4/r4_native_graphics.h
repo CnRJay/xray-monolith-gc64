@@ -272,8 +272,10 @@ private:
 	Fmatrix m_rainOccViewProj = Fidentity;
 	Fvector m_prevCamPos{ 0.f, 0.f, 0.f };
 	Fvector m_domDynLightPos{ 0.f, 0.f, 0.f };
+	Fvector m_prevDomDynLightPos{ 0.f, 0.f, 0.f };
 	float m_domDynLightScore = 0.0f;
 	bool m_hasDomDynLight = false;
+	bool m_hasPrevDomDynLight = false;
 	SNativeFrameCB m_cbData{};
 
 	// Shaders (non-MSAA and MSAA variants where G-buffer is sampled)

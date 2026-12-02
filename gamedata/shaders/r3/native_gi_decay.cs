@@ -68,6 +68,11 @@ void main(uint3 id : SV_DispatchThreadID)
         for (uint k = 0u; k < numLights; ++k)
         {
             SWgiLight L = tLights[k];
+            // Never inject shadowed lights (campfires, flashlights, bunker spots) without a shadow test:
+            // screen-space surfel injection already captures their exact shadowed bounce from rt_Accumulator,
+            // whereas unshadowed 3D injection leaks light straight through solid brick walls into dark rooms.
+            if (L.spotExtra.w > 0.5f)
+                continue;
             float3 toLight = L.posRange.xyz - viewPos;
             float distSq = dot(toLight, toLight);
             float range = L.posRange.w;
@@ -77,12 +82,12 @@ void main(uint3 id : SV_DispatchThreadID)
 
             float invDist = rsqrt(max(distSq, 0.08f));
             float3 lDir = toLight * invDist;
-            float ndl = hasNormal ? saturate(dot(viewN, lDir) * 0.85f + 0.15f) : 0.45f;
-            if (ndl <= 0.01f)
+            float ndl = hasNormal ? saturate(dot(viewN, lDir)) : 0.30f;
+            if (ndl <= 0.08f)
                 continue;
 
             float atten = saturate(1.0f - distSq / max(rangeSq, 1e-3f));
-            atten = (atten * atten) / (1.0f + distSq * 0.35f);
+            atten = (atten * atten) / (1.0f + distSq * 0.45f);
 
             if (L.colorType.w > 0.5f)
             {
@@ -93,12 +98,12 @@ void main(uint3 id : SV_DispatchThreadID)
                 atten *= cone * cone;
             }
 
-            // Modulate with neutral diffuse albedo approximation (~0.32) for off-screen bounce stability
-            dynAdd += min(L.colorType.rgb * (atten * ndl * 0.28f), float3(1.4f, 1.4f, 1.4f));
+            // Modulate with conservative diffuse albedo approximation for subtle off-screen persistence
+            dynAdd += min(L.colorType.rgb * (atten * ndl * 0.14f), float3(0.85f, 0.85f, 0.85f));
         }
 
         // Inject smoothly without runaway accumulation
-        rad.rgb = max(rad.rgb, min(dynAdd, float3(2.5f, 2.5f, 2.5f)));
+        rad.rgb = max(rad.rgb, min(dynAdd, float3(1.4f, 1.4f, 1.4f)));
     }
 
     uRadOut[id] = clamp(rad, float4(0.0f, 0.0f, 0.0f, 0.0f), float4(8.0f, 8.0f, 8.0f, 1.0f));

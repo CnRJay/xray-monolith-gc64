@@ -50,22 +50,22 @@ void main(uint3 id : SV_DispatchThreadID)
         if (hasCN)
         {
             float front = dot(cN, dirToNeighbor);
-            if (front < -0.15f)
+            if (front <= 0.0f)
                 continue;
-            w *= saturate(front * 0.85f + 0.25f);
+            w *= saturate(front);
         }
 
         // If neighbor is a solid surface facing AWAY from center, block transmission through that wall!
-        if (nRad.a > 0.25f)
+        if (nRad.a > 0.20f)
         {
             float nLenSq = dot(nNrm.xyz, nNrm.xyz);
             if (nLenSq > 0.04f)
             {
                 float3 nN = nNrm.xyz * rsqrt(nLenSq);
                 float facing = dot(nN, -dirToNeighbor);
-                if (facing < -0.20f)
+                if (facing < 0.05f)
                     continue;
-                w *= saturate(facing * 0.75f + 0.30f);
+                w *= saturate(facing);
             }
         }
 
@@ -73,15 +73,15 @@ void main(uint3 id : SV_DispatchThreadID)
         weightSum += w;
     }
 
-    float3 diffused = (weightSum > 1e-3f) ? (gatherSum / max(weightSum, 2.2f)) : float3(0.0f, 0.0f, 0.0f);
+    float3 diffused = (weightSum > 1e-3f) ? (gatherSum / max(weightSum, 2.8f)) : float3(0.0f, 0.0f, 0.0f);
 
     // Energy-conserving propagation:
     // - Solid voxels retain their direct injected exitance + subtle secondary bounce (< 1.0 prevents runaway!)
-    // - Empty air voxels transport bounced light smoothly through doorways and corridors
-    float bounceGain = clamp(vCascadeSel.z, 0.15f, 0.82f);
+    // - Empty air voxels transport bounced light smoothly through open rooms without leaking around corners
+    float bounceGain = clamp(vCascadeSel.z * 0.72f, 0.15f, 0.56f);
     float3 outRgb = isSolid
-        ? max(centerRad.rgb, diffused * (bounceGain * 0.58f))
-        : lerp(centerRad.rgb * 0.65f, diffused * bounceGain, 0.72f);
+        ? max(centerRad.rgb, diffused * (bounceGain * 0.45f))
+        : lerp(centerRad.rgb * 0.55f, diffused * bounceGain, 0.65f);
 
     uRadOut[id] = float4(clamp(outRgb, 0.0f, 6.0f), centerRad.a);
 }

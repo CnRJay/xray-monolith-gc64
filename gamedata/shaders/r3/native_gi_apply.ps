@@ -78,11 +78,11 @@ float4 main(PSIn i) : SV_Target0
 
     // Ground indirect room bounce cleanly in dark corners via XeGTAO
     float ao = saturate(tGtao.SampleLevel(smpLinearClamp, i.uv, 0.0f).a);
-    float creviceWeight = lerp(0.22f, 1.0f, ao * ao);
+    float creviceWeight = lerp(0.10f, 1.0f, ao * ao);
 
     // When close-range SSGI is also active, balance World-Space GI gain so both complement each other
-    // without over-brightening interiors (World GI carries broad view-independent room/campfire bounce!)
-    float ssgiCoexistScale = (vParams.w > 0.5f) ? 0.55f : 0.82f;
+    // without washing out dark rooms or hallways
+    float ssgiCoexistScale = (vParams.w > 0.5f) ? 0.36f : 0.68f;
     float3 albedoLin = pow(saturate(albedoSrgb), 2.2f);
     float3 tint = lerp(float3(1.0f, 1.0f, 1.0f), albedoLin, 0.25f);
 

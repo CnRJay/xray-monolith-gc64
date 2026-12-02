@@ -69,33 +69,42 @@ void main(uint3 id : SV_DispatchThreadID)
     float3 skyBounce = (vSkyColor.w < 0.5f) ? (vSkyColor.rgb * (hemi * 0.28f)) : float3(0.0f, 0.0f, 0.0f);
     float3 exitance = clamp(albedoLin * (directLit + skyBounce), 0.0f, 4.5f);
 
-    // Inject into Cascade 0 (near 32m x 16m x 32m @ 0.5m)
+    // Offset injection slightly along surface normal so opposite faces of thin 0.25m interior walls
+    // quantize into SEPARATE voxels instead of fighting over the same voxel (stops wall bleed & flickering!)
     uint3 tex0;
-    if (WGI_WorldToTexel(worldPos, 0u, tex0))
+    if (WGI_WorldToTexel(worldPos + worldN * 0.24f, 0u, tex0))
     {
         float4 prevR = uRad0[tex0];
         float4 prevN = uNorm0[tex0];
-        float alpha = (prevR.a < 0.05f) ? 1.0f : 0.28f;
-        float3 newR = lerp(prevR.rgb, exitance, alpha);
-        float  newO = max(prevR.a, 0.85f);
-        float3 sumN = lerp(prevN.xyz, worldN, alpha);
-        float  nLen = length(sumN);
-        uRad0[tex0] = float4(newR, newO);
-        uNorm0[tex0] = float4((nLen > 1e-4f) ? (sumN / nLen) : worldN, 1.0f);
+        bool oppFace = (prevN.w > 0.35f && dot(prevN.xyz, worldN) < -0.25f);
+        if (!oppFace)
+        {
+            float alpha = (prevR.a < 0.05f) ? 0.65f : 0.10f;
+            float3 newR = lerp(prevR.rgb, exitance, alpha);
+            float  newO = max(prevR.a, 0.85f);
+            float3 sumN = lerp(prevN.xyz, worldN, alpha);
+            float  nLen = length(sumN);
+            uRad0[tex0] = float4(newR, newO);
+            uNorm0[tex0] = float4((nLen > 1e-4f) ? (sumN / nLen) : worldN, 1.0f);
+        }
     }
 
     // Inject into Cascade 1 (mid 128m x 48m x 128m @ 2.0m x 1.5m x 2.0m)
     uint3 tex1;
-    if (WGI_WorldToTexel(worldPos, 1u, tex1))
+    if (WGI_WorldToTexel(worldPos + worldN * 0.70f, 1u, tex1))
     {
         float4 prevR = uRad1[tex1];
         float4 prevN = uNorm1[tex1];
-        float alpha = (prevR.a < 0.05f) ? 1.0f : 0.22f;
-        float3 newR = lerp(prevR.rgb, exitance, alpha);
-        float  newO = max(prevR.a, 0.78f);
-        float3 sumN = lerp(prevN.xyz, worldN, alpha);
-        float  nLen = length(sumN);
-        uRad1[tex1] = float4(newR, newO);
-        uNorm1[tex1] = float4((nLen > 1e-4f) ? (sumN / nLen) : worldN, 1.0f);
+        bool oppFace = (prevN.w > 0.35f && dot(prevN.xyz, worldN) < -0.25f);
+        if (!oppFace)
+        {
+            float alpha = (prevR.a < 0.05f) ? 0.55f : 0.08f;
+            float3 newR = lerp(prevR.rgb, exitance, alpha);
+            float  newO = max(prevR.a, 0.78f);
+            float3 sumN = lerp(prevN.xyz, worldN, alpha);
+            float  nLen = length(sumN);
+            uRad1[tex1] = float4(newR, newO);
+            uNorm1[tex1] = float4((nLen > 1e-4f) ? (sumN / nLen) : worldN, 1.0f);
+        }
     }
 }

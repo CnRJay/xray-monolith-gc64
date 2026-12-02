@@ -136,7 +136,7 @@ float4 TraceWorldGiSpecular(float3 originWorld, float3 worldRefl)
         if (trans < 0.05f)
             break;
     }
-    return float4(clamp(accumRad * 0.85f, 0.0f, 4.0f), saturate(trans));
+    return float4(clamp(accumRad * 0.42f, 0.0f, 2.5f), saturate(trans));
 }
 
 [numthreads(8, 8, 1)]
@@ -241,17 +241,20 @@ void main(uint3 id : SV_DispatchThreadID)
     float skyFallbackWeight = smoothstep(0.06f, 0.55f, hemiVis) * smoothstep(-0.02f, 0.42f, worldRefl.y);
 
     // Upgrade SSR off-screen fallback with true World-Space Local Specular IBL from our 3D Radiance Clipmap
-    if (vWgiClip0Extra.y > 0.5f)
+    if (vWgiClip0Extra.y > 0.5f && gloss > 0.14f)
     {
         float3 worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
         float3 worldN = normalize(mul(float4(viewN, 0.0f), mInvView).xyz);
+        // Keep origin on our side of thin walls (0.22m normal + reflection step) so dark indoor props
+        // never reflect bright exteriors across thin brick walls!
         float3 wgiStart = isHud
-            ? (float3(mInvView._41, mInvView._42, mInvView._43) + worldN * 0.45f)
-            : (worldPos + worldN * 0.48f);
+            ? (float3(mInvView._41, mInvView._42, mInvView._43) + worldN * 0.30f)
+            : (worldPos + worldN * 0.22f + worldRefl * 0.25f);
         float4 localIbl = TraceWorldGiSpecular(wgiStart, worldRefl);
         float localOcc = saturate(1.0f - localIbl.a);
-        fallbackSky = localIbl.rgb + fallbackSky * localIbl.a;
-        skyFallbackWeight = max(skyFallbackWeight * localIbl.a, localOcc * 0.82f);
+        float glossGate = smoothstep(0.14f, 0.45f, gloss);
+        fallbackSky = localIbl.rgb * glossGate + fallbackSky * localIbl.a;
+        skyFallbackWeight = max(skyFallbackWeight * localIbl.a, localOcc * 0.55f * glossGate);
     }
 
     // Rays pointing strongly toward the camera cannot reliably hit on-screen surfaces

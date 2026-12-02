@@ -282,11 +282,11 @@ float4 main(PSIn i) : SV_Target0
     }
 
     // 3B. Night / Underground Dominant Dynamic-Light Contact Shadow Grounding (flashlights, campfires, lab lamps)
-    if (vSunDirView.w < 0.5f && vMisc.z > 0.5f && viewZ < 32.0f)
+    if (vSunDirView.w < 0.5f && vMisc.z > 0.5f && viewZ < 16.0f)
     {
         float dynContact = saturate(tContactVis.SampleLevel(smpLinearClamp, i.uv, 0));
-        float dynFade = 1.0f - smoothstep(16.0f, 30.0f, viewZ);
-        pomShadow *= lerp(1.0f, lerp(0.76f, 1.0f, dynContact), dynFade);
+        float dynFade = 1.0f - smoothstep(8.0f, 15.0f, viewZ);
+        pomShadow *= lerp(1.0f, lerp(0.88f, 1.0f, dynContact), dynFade);
     }
 
     // 4. Silhouette-Safe Micro-Relief POM Self-Shadowing

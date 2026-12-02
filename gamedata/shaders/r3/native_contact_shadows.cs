@@ -79,9 +79,9 @@ void main(uint3 id : SV_DispatchThreadID)
     // Distance-scaled ray length: tight & precise on HUD weapons/hands, proportional in the world
     float rayLen = isHud
         ? vContactParams.w
-        : (clamp(viewZ * 0.042f, 0.35f, isDynLight ? 1.8f : 3.0f) * vContactParams.x);
+        : (clamp(viewZ * 0.042f, 0.35f, isDynLight ? 0.85f : 3.0f) * vContactParams.x);
     if (isDynLight)
-        rayLen = min(rayLen, maxDynDist * 0.80f);
+        rayLen = min(rayLen, min(maxDynDist * 0.65f, 0.85f));
 
     // Prevent ray from crossing behind the near camera plane
     if (toSun.z < -1e-4f)
@@ -108,7 +108,8 @@ void main(uint3 id : SV_DispatchThreadID)
     uint numSteps = uint(clamp(vContactParams.y, 4.0f, 24.0f));
     float invSteps = 1.0f / float(numSteps);
 
-    float4 noise = SampleSTBN(g_STBN, id.xy, uint(vGtaoExtra.w));
+    // Use deterministic spatial STBN on night dynamic-light contact shadows (no per-frame flicker!)
+    float4 noise = SampleSTBN(g_STBN, id.xy, isDynLight ? 0u : uint(vGtaoExtra.w));
     float jitter = noise.z;
 
     float baseThickness = isHud ? 0.028f : (vContactParams.z + viewZ * 0.022f);
