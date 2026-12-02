@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "r4.h"
 #include "r4_native_graphics.h"
+#include "r4_native_world_gi.h"
 #include "r4_shader_cache.h"
 #include "../xrRender/ResourceManager.h"
 #include "../xrRender/fbasicvisual.h"
@@ -460,6 +461,8 @@ void CRender::level_Unload()
 	ClearStaticShadowCache();
 	if (TargetMain && TargetMain->m_native_gfx)
 		TargetMain->m_native_gfx->InvalidateHistory();
+	if (TargetMain && TargetMain->m_native_world_gi)
+		TargetMain->m_native_world_gi->ResetHistory();
 	if (TargetSVP && TargetSVP->m_native_gfx)
 		TargetSVP->m_native_gfx->InvalidateHistory();
 	for (sun::cascade& cascade : m_sun_cascades)

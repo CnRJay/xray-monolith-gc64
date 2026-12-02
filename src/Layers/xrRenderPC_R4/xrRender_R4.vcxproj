@@ -575,6 +575,7 @@
     <ClInclude Include="r4_native_lighting.h" />
     <ClInclude Include="r4_native_post.h" />
     <ClInclude Include="r4_native_wind.h" />
+    <ClInclude Include="r4_native_world_gi.h" />
     <ClInclude Include="r4_native_graphics.h" />
     <ClInclude Include="r4_shader_cache.h" />
     <ClInclude Include="r4_streamline.h" />
@@ -823,6 +824,7 @@
     <ClCompile Include="r4_native_lighting.cpp" />
     <ClCompile Include="r4_native_post.cpp" />
     <ClCompile Include="r4_native_wind.cpp" />
+    <ClCompile Include="r4_native_world_gi.cpp" />
     <ClCompile Include="r4_native_graphics.cpp" />
     <ClCompile Include="r4_shader_cache.cpp" />
     <ClCompile Include="r4_streamline.cpp" />

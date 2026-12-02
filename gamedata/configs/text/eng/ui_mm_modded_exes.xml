@@ -1818,7 +1818,7 @@
 		<text>XeGTAO Intensity (r4_native_gtao_intensity)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_gtao_intensity_desc">
-		<text>Occlusion strength multiplier. Default: 1.20.</text>
+		<text>Occlusion strength multiplier. Default: 0.65.</text>
 	</string>
 
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_contact_shadows">
@@ -1863,6 +1863,18 @@
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssgi_radius_desc">
 		<text>Maximum world-space bounce trace distance in meters. Default: 9.0.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_world_gi">
+		<text>World-Space 3D Radiance GI (r4_native_world_gi)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_world_gi_desc">
+		<text>2-cascade toroidal 3D radiance clipmap global illumination with multi-bounce propagation, off-screen dynamic-light bounce, and world-space local specular reflections. Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_world_gi_intensity">
+		<text>World-Space GI Intensity (r4_native_world_gi_intensity)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_world_gi_intensity_desc">
+		<text>Strength multiplier for world-space 3D radiance clipmap diffuse bounce lighting. Default: 1.0.</text>
 	</string>
 
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_froxels">

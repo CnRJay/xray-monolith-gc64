@@ -42,9 +42,33 @@ void main(uint3 id : SV_DispatchThreadID)
         return;
     }
 
+    bool isHud = (hudMask > 0.5f);
+    float2 uv = (float2(id.xy) + 0.5f) * vScreenParams.zw;
+    float3 viewPos = ReconstructViewPos(uv, viewZ);
+
     float3 viewN = UnpackGBufNormal(gpos.xy);
-    // vSunDirView.xyz points from sun -> scene, so toSun = -vSunDirView.xyz
-    float3 toSun = normalize(-vSunDirView.xyz);
+    // vSunDirView.w == 1: directional sun (toSun = -vSunDirView.xyz)
+    // vSunDirView.w >= 1.5: dominant nearby dynamic light at view-space position vSunDirView.xyz (night / underground!)
+    bool isDynLight = (vSunDirView.w > 1.5f);
+    float3 toSun;
+    float maxDynDist = 100.0f;
+    if (isDynLight)
+    {
+        float3 deltaL = vSunDirView.xyz - viewPos;
+        float distSq = dot(deltaL, deltaL);
+        if (distSq < 0.04f || distSq > 676.0f) // < 20cm or > 26m
+        {
+            g_ContactOut[id.xy] = 1.0f;
+            return;
+        }
+        maxDynDist = sqrt(distSq);
+        toSun = deltaL / maxDynDist;
+    }
+    else
+    {
+        toSun = normalize(-vSunDirView.xyz);
+    }
+
     float nDotL = dot(viewN, toSun);
     if (nDotL <= 0.01f)
     {
@@ -52,14 +76,12 @@ void main(uint3 id : SV_DispatchThreadID)
         return;
     }
 
-    bool isHud = (hudMask > 0.5f);
-    float2 uv = (float2(id.xy) + 0.5f) * vScreenParams.zw;
-    float3 viewPos = ReconstructViewPos(uv, viewZ);
-
     // Distance-scaled ray length: tight & precise on HUD weapons/hands, proportional in the world
     float rayLen = isHud
         ? vContactParams.w
-        : (clamp(viewZ * 0.042f, 0.35f, 3.0f) * vContactParams.x);
+        : (clamp(viewZ * 0.042f, 0.35f, isDynLight ? 1.8f : 3.0f) * vContactParams.x);
+    if (isDynLight)
+        rayLen = min(rayLen, maxDynDist * 0.80f);
 
     // Prevent ray from crossing behind the near camera plane
     if (toSun.z < -1e-4f)

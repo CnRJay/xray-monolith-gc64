@@ -6,6 +6,7 @@
 #include "r4_native_lighting.h"
 #include "r4_native_post.h"
 #include "r4_native_wind.h"
+#include "r4_native_world_gi.h"
 #include "blender_light_mask.h"
 #include "blender_light_direct.h"
 #include "blender_light_point.h"
@@ -672,6 +673,7 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 	if (isMain)
 	{
 		m_froxels = xr_new<CVolumetricFroxels>();
+		m_native_world_gi = xr_new<CNativeWorldGI>();
 	}
 	m_native_gfx = xr_new<CNativeGraphics>();
 	m_native_lighting = xr_new<CNativeLighting>();
@@ -1835,6 +1837,7 @@ CRenderTarget::~CRenderTarget()
 
 	extern void ClearStaticShadowCache();
 	ClearStaticShadowCache();
+	xr_delete(m_native_world_gi);
 	xr_delete(m_native_wind);
 	xr_delete(m_native_post);
 	xr_delete(m_native_lighting);

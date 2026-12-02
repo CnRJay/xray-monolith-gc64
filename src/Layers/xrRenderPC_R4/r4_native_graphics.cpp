@@ -58,11 +58,11 @@ namespace
 	void UnbindComputeSlots()
 	{
 		ID3D11UnorderedAccessView* nullUavs[5] = { nullptr, nullptr, nullptr, nullptr, nullptr };
-		ID3D11ShaderResourceView* nullSrvs[10] = { nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr };
+		ID3D11ShaderResourceView* nullSrvs[12] = {};
 		HW.pContext->CSSetUnorderedAccessViews(0, 5, nullUavs, nullptr);
-		HW.pContext->CSSetShaderResources(0, 10, nullSrvs);
+		HW.pContext->CSSetShaderResources(0, 12, nullSrvs);
 		HW.pContext->CSSetShader(nullptr, nullptr, 0);
-		RCache.InvalidateCSResources(10);
+		RCache.InvalidateCSResources(12);
 	}
 
 	// Deterministic 32x32 toroidal Void-and-Cluster blue-noise tile generator (~1-2 ms at init)
@@ -1400,6 +1400,32 @@ void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 widt
 	m_prevViewProjValid = true;
 	m_frameCounter++;
 	m_hizBuiltThisFrame = true;
+	m_hasDomDynLight = false;
+	m_domDynLightScore = 0.0f;
+}
+
+void CNativeGraphics::ConsiderDynamicLightList(const xr_vector<light*>& list, float weightBoost)
+{
+	const Fvector& camPos = Device.m_rt_view.vCameraPosition;
+	for (light* L : list)
+	{
+		if (!L || !L->vis.visible || L->range < 1.0f)
+			continue;
+		const float dSq = camPos.distance_to_sqr(L->position);
+		const float maxR = _min(L->range * 1.25f, 26.0f);
+		if (dSq > maxR * maxR)
+			continue;
+		const float lum = L->color.r * 0.3f + L->color.g * 0.59f + L->color.b * 0.11f;
+		if (lum < 0.05f)
+			continue;
+		const float score = (lum * L->range * weightBoost) / (1.5f + dSq * 0.15f);
+		if (score > m_domDynLightScore)
+		{
+			m_domDynLightScore = score;
+			m_domDynLightPos = L->position;
+			m_hasDomDynLight = true;
+		}
+	}
 }
 
 void CNativeGraphics::DispatchContactShadows(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* motionVecSrv,
@@ -1423,6 +1449,24 @@ void CNativeGraphics::DispatchContactShadows(ID3D11ShaderResourceView* posSrv, I
 			Device.m_rt_view.mView.transform_dir(sunDirView, sun->direction);
 			sunDirView.normalize_safe();
 			sunActive = 1.0f;
+		}
+	}
+
+	// Night / Underground fallback: trace crisp contact shadows from the dominant nearby dynamic light
+	// (player headlamp/flashlight, campfire, or overhead bunker lamp) so night raids and labs stay grounded!
+	if (sunActive < 0.5f && !isSVP)
+	{
+		if (!m_hasDomDynLight)
+		{
+			ConsiderDynamicLightList(RImplementation.LP_normal.v_shadowed, 2.0f);
+			ConsiderDynamicLightList(RImplementation.LP_normal.v_spot, 1.4f);
+			ConsiderDynamicLightList(RImplementation.LP_normal.v_point, 1.0f);
+		}
+
+		if (m_hasDomDynLight)
+		{
+			Device.m_rt_view.mView.transform_tiny(sunDirView, m_domDynLightPos);
+			sunActive = 2.0f; // Dynamic-light positional contact shadow mode
 		}
 	}
 
@@ -1765,7 +1809,10 @@ void CNativeGraphics::ApplySSGIToAccumulator(ID3D11RenderTargetView* accumRtv, I
 void CNativeGraphics::DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* diffuseSrv,
 	ID3D11ShaderResourceView* sceneSrv, ID3D11ShaderResourceView* motionVecSrv,
 	ID3D11ShaderResourceView* env0Srv, ID3D11ShaderResourceView* env1Srv,
-	ID3D11ShaderResourceView* tonemapSrv, bool msaa, bool isSVP)
+	ID3D11ShaderResourceView* tonemapSrv, bool msaa, bool isSVP,
+	ID3D11Buffer* wgiSpecCb,
+	ID3D11ShaderResourceView* wgiClip0Srv,
+	ID3D11ShaderResourceView* wgiClip1Srv)
 {
 	m_ssrBuiltThisFrame = false;
 
@@ -1830,9 +1877,11 @@ void CNativeGraphics::DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11Shader
 	const u32 prevIdx = m_ssrCurrentIdx;
 	const u32 curIdx = 1u - prevIdx;
 
-	// Pass 1: Tile-early-out Stochastic GGX VNDF + Hierarchical Hi-Z Raymarch + Binary Refinement
+	// Pass 1: Tile-early-out Stochastic GGX VNDF + Hierarchical Hi-Z Raymarch + World-Space Local Specular IBL
 	{
-		ID3D11ShaderResourceView* srvs[9] = {
+		const bool hasWgiIbl = (wgiSpecCb && wgiClip0Srv && wgiClip1Srv && !isSVP);
+		ID3D11Buffer* cbs[2] = { m_cbFrame, hasWgiIbl ? wgiSpecCb : nullptr };
+		ID3D11ShaderResourceView* srvs[11] = {
 			m_hizSrv,
 			posSrv,
 			diffuseSrv,
@@ -1841,17 +1890,21 @@ void CNativeGraphics::DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11Shader
 			motionVecSrv,
 			env0Srv,
 			env1Srv,
-			tonemapSrv
+			tonemapSrv,
+			hasWgiIbl ? wgiClip0Srv : nullptr,
+			hasWgiIbl ? wgiClip1Srv : nullptr
 		};
-		ID3D11SamplerState* smps[2] = { m_smpPointClamp, m_smpLinearClamp };
+		ID3D11SamplerState* smps[3] = { m_smpPointClamp, m_smpLinearClamp, m_smpLinearWrap };
 		ID3D11UnorderedAccessView* uavs[2] = { m_ssrRawUav, m_ssrMetaUav };
 
 		HW.pContext->CSSetShader(msaa ? m_csSsrTraceMsaa : m_csSsrTrace, nullptr, 0);
-		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
-		HW.pContext->CSSetShaderResources(0, 9, srvs);
-		HW.pContext->CSSetSamplers(0, 2, smps);
+		HW.pContext->CSSetConstantBuffers(0, 2, cbs);
+		HW.pContext->CSSetShaderResources(0, 11, srvs);
+		HW.pContext->CSSetSamplers(0, 3, smps);
 		HW.pContext->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
 		HW.pContext->Dispatch(gx, gy, 1u);
+		ID3D11Buffer* nullCb1 = nullptr;
+		HW.pContext->CSSetConstantBuffers(1, 1, &nullCb1);
 		UnbindComputeSlots();
 	}
 

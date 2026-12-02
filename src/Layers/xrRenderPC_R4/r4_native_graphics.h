@@ -3,6 +3,7 @@
 #include "r4_render_graph.h"
 
 struct SDeclaration;
+class light;
 
 class CNativeGraphics
 {
@@ -56,7 +57,9 @@ public:
 	// Tier 0: Build full min/max linear view-Z Hi-Z depth pyramid immediately after G-buffer fill
 	void BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 width, u32 height, bool msaa, bool isSVP);
 
-	// Tier 2: Hi-Z Screen-Space Sun & HUD Weapon Contact Shadows (compute + bilateral denoise)
+	// Tier 2: Hi-Z Screen-Space Sun, Night Dynamic-Light & HUD Weapon Contact Shadows (compute + bilateral denoise)
+	void ResetDominantDynamicLight() { m_hasDomDynLight = false; m_domDynLightScore = 0.0f; }
+	void ConsiderDynamicLightList(const xr_vector<light*>& list, float weightBoost);
 	void DispatchContactShadows(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* motionVecSrv,
 		bool sunEnabled, bool msaa, bool isSVP);
 
@@ -87,11 +90,14 @@ public:
 	void ApplySSGIToAccumulator(ID3D11RenderTargetView* accumRtv, ID3D11ShaderResourceView* posSrv,
 		ID3D11ShaderResourceView* diffuseSrv, u32 width, u32 height, bool msaa);
 
-	// Tier 3: Tile-Classified Stochastic Hi-Z GGX Screen-Space Reflections + Reflection-Parallax Temporal Resolve
+	// Tier 3: Tile-Classified Stochastic Hi-Z GGX Screen-Space Reflections + World-Space Local Specular IBL Fallback
 	void DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* diffuseSrv,
 		ID3D11ShaderResourceView* sceneSrv, ID3D11ShaderResourceView* motionVecSrv,
 		ID3D11ShaderResourceView* env0Srv, ID3D11ShaderResourceView* env1Srv,
-		ID3D11ShaderResourceView* tonemapSrv, bool msaa, bool isSVP);
+		ID3D11ShaderResourceView* tonemapSrv, bool msaa, bool isSVP,
+		ID3D11Buffer* wgiSpecCb = nullptr,
+		ID3D11ShaderResourceView* wgiClip0Srv = nullptr,
+		ID3D11ShaderResourceView* wgiClip1Srv = nullptr);
 
 	// Hardware alpha-blended SSR composite onto lit scene color
 	void ApplySSRToScene(ID3D11RenderTargetView* sceneRtv, u32 width, u32 height);
@@ -265,6 +271,9 @@ private:
 	Fmatrix m_prevViewProj = Fidentity;
 	Fmatrix m_rainOccViewProj = Fidentity;
 	Fvector m_prevCamPos{ 0.f, 0.f, 0.f };
+	Fvector m_domDynLightPos{ 0.f, 0.f, 0.f };
+	float m_domDynLightScore = 0.0f;
+	bool m_hasDomDynLight = false;
 	SNativeFrameCB m_cbData{};
 
 	// Shaders (non-MSAA and MSAA variants where G-buffer is sampled)

@@ -311,6 +311,8 @@ extern ECORE_API int ps_r4_native_ssgi;
 extern ECORE_API int ps_r4_native_ssgi_quality;
 extern ECORE_API float ps_r4_native_ssgi_intensity;
 extern ECORE_API float ps_r4_native_ssgi_radius;
+extern ECORE_API int ps_r4_native_world_gi;
+extern ECORE_API float ps_r4_native_world_gi_intensity;
 extern ECORE_API int ps_r4_native_ssr;
 extern ECORE_API int ps_r4_native_ssr_quality;
 extern ECORE_API float ps_r4_native_ssr_intensity;

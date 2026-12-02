@@ -7,6 +7,7 @@
 #include "r4_native_graphics.h"
 #include "r4_native_lighting.h"
 #include "r4_native_post.h"
+#include "r4_native_world_gi.h"
 #include "r4_upscaler.h"
 #include "svp_stats.h" // pip combine sub timers for the breakdown panel
 
@@ -232,6 +233,38 @@ void CRenderTarget::phase_combine()
 				tm_beg(svp_stats::SEC_C_IL);
 				phase_ssfx_il(); // [SSFX] - New IL Phase
 				tm_end(svp_stats::SEC_C_IL);
+			}
+
+			// World-Space 3D Radiance Clipmap Global Illumination (view-independent multi-bounce room/campfire/sun bounce)
+			const bool isSvpNow = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
+			if (!isSvpNow && ps_r4_native_graphics && ps_r4_native_world_gi && m_native_world_gi &&
+				m_native_gfx && m_native_gfx->HasHiZThisFrame() && rt_Position && rt_Color && rt_Accumulator)
+			{
+				ID3D11ShaderResourceView* posSrv = rt_Position->pTexture->get_SRView();
+				ID3D11ShaderResourceView* diffuseSrv = rt_Color->pTexture->get_SRView();
+				ID3D11ShaderResourceView* accumSrv = rt_Accumulator->pTexture->get_SRView();
+				ID3D11ShaderResourceView* mvSrv = rt_ssfx_motion_vectors ? rt_ssfx_motion_vectors->pTexture->get_SRView() : nullptr;
+				ID3D11ShaderResourceView* dynLightsSrv = (m_native_lighting && m_native_lighting->HasClustersThisFrame())
+					? m_native_lighting->GetClusterLightSrv() : nullptr;
+				const u32 dynLightCount = (m_native_lighting && m_native_lighting->HasClustersThisFrame())
+					? m_native_lighting->GetClusterLightCount() : 0u;
+				m_native_world_gi->Dispatch(
+					m_native_gfx->GetRenderGraph(),
+					posSrv, diffuseSrv, accumSrv, mvSrv,
+					m_native_gfx->GetSTBNBlueNoiseSrv(),
+					dynLightsSrv, dynLightCount,
+					Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
+					RImplementation.o.dx10_msaa != 0,
+					use_native_ssgi && m_native_gfx->HasSsgiThisFrame());
+				if (m_native_world_gi->HasGIThisFrame() && m_native_gfx->GetGtaoSrv())
+				{
+					m_native_world_gi->ApplyToAccumulator(
+						m_native_gfx->GetRenderGraph(),
+						rt_Accumulator->pRT,
+						posSrv, diffuseSrv, m_native_gfx->GetGtaoSrv(),
+						Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
+						RImplementation.o.dx10_msaa != 0);
+				}
 			}
 		}
 	}
@@ -521,8 +554,14 @@ void CRenderTarget::phase_combine()
 		ID3D11ShaderResourceView* env0Srv = t_envmap_0 ? t_envmap_0->get_SRView() : nullptr;
 		ID3D11ShaderResourceView* env1Srv = t_envmap_1 ? t_envmap_1->get_SRView() : nullptr;
 		ID3D11ShaderResourceView* tmSrv = rt_LUM_pool[0] ? rt_LUM_pool[0]->pTexture->get_SRView() : nullptr;
+		CNativeWorldGI* wgiSrc = (RImplementation.TargetMain && RImplementation.TargetMain->m_native_world_gi)
+			? RImplementation.TargetMain->m_native_world_gi : m_native_world_gi;
+		const bool hasWgiIbl = (!svp_pass && wgiSrc && wgiSrc->HasClipmapValid());
 		m_native_gfx->DispatchSSR(posSrv, diffuseSrv, sceneSrv, mvSrv, env0Srv, env1Srv, tmSrv,
-			RImplementation.o.dx10_msaa != 0, svp_pass);
+			RImplementation.o.dx10_msaa != 0, svp_pass,
+			hasWgiIbl ? wgiSrc->GetSpecFallbackCB() : nullptr,
+			hasWgiIbl ? wgiSrc->GetClipmapRadSrv(0) : nullptr,
+			hasWgiIbl ? wgiSrc->GetClipmapRadSrv(1) : nullptr);
 		native_ssr_pending = m_native_gfx->HasSsrThisFrame();
 		tm_end(svp_stats::SEC_C_SSR);
 	}
@@ -541,14 +580,18 @@ void CRenderTarget::phase_combine()
 	const bool want_cluster = (ps_r4_native_graphics && ps_r4_clustered_lights && !svp_pass &&
 		m_native_lighting && m_native_lighting->HasClustersThisFrame());
 	const bool want_pom = (ps_r4_native_graphics && ps_r4_native_pom && ps_r4_native_pom_strength > 0.001f && !svp_pass);
+	const bool want_night_contact = (ps_r4_native_graphics && ps_r4_native_contact_shadows && !svp_pass &&
+		m_native_gfx && m_native_gfx->HasContactShadowsThisFrame());
 
-	if ((native_ssr_pending || want_pbr || want_cluster || want_pom) &&
+	if ((native_ssr_pending || want_pbr || want_cluster || want_pom || want_night_contact) &&
 		m_native_gfx && m_native_gfx->HasHiZThisFrame() && rt_Position && rt_Color)
 	{
 		ID3D11RenderTargetView* targetRtv = RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT;
 		ID3D11ShaderResourceView* contactSrv = m_native_gfx->HasContactShadowsThisFrame()
 			? m_native_gfx->GetContactShadowSrv() : nullptr;
 		ID3D11ShaderResourceView* ssrSrv = native_ssr_pending ? m_native_gfx->GetSsrSrv() : nullptr;
+		ID3D11ShaderResourceView* gtaoSrv = m_native_gfx->HasGtaoThisFrame()
+			? m_native_gfx->GetGtaoSrv() : nullptr;
 
 		const bool fusedOk = (m_native_lighting != nullptr) && m_native_lighting->ApplyFusedSceneComposite(
 			m_native_gfx->GetRenderGraph(),
@@ -557,6 +600,7 @@ void CRenderTarget::phase_combine()
 			rt_Color->pTexture->get_SRView(),
 			contactSrv,
 			ssrSrv,
+			gtaoSrv,
 			want_pbr,
 			want_cluster,
 			want_pom,

@@ -809,6 +809,7 @@ bool CNativeLighting::ApplyFusedSceneComposite(
 	ID3D11ShaderResourceView* colorSrv,
 	ID3D11ShaderResourceView* contactSrv,
 	ID3D11ShaderResourceView* ssrSrv,
+	ID3D11ShaderResourceView* gtaoSrv,
 	bool enablePBR,
 	bool enableClustered,
 	bool enablePOM,
@@ -828,8 +829,9 @@ bool CNativeLighting::ApplyFusedSceneComposite(
 	const bool wantCluster = enableClustered && m_clustersBuiltThisFrame && m_clusterLightCount > 0 &&
 		m_clusterLightsSrv && m_clusterGridSrv && m_clusterIndicesSrv;
 	const bool wantPOM = enablePOM && vc.bSunActive && ps_r4_native_pom && ps_r4_native_pom_strength > 0.001f;
+	const bool wantNightContact = (!vc.bSunActive && contactSrv != nullptr && !vc.isSVP);
 
-	if (!wantSSR && !wantPBR && !wantCluster && !wantPOM)
+	if (!wantSSR && !wantPBR && !wantCluster && !wantPOM && !wantNightContact)
 		return true;
 
 	ID3D11ShaderResourceView* pcssSrv = m_pcssBuiltThisFrame ? m_pcssResolvedSrv : nullptr;
@@ -848,11 +850,12 @@ bool CNativeLighting::ApplyFusedSceneComposite(
 	cb.vProjParams.set(vc.mProj._11, vc.mProj._22, vc.mProj._31, vc.mProj._32);
 	cb.vSunDirView.set(-vc.vSunDirView.x, -vc.vSunDirView.y, -vc.vSunDirView.z, vc.bSunActive ? 1.0f : 0.0f);
 	cb.vSunColor.set(vc.vSunColor.x, vc.vSunColor.y, vc.vSunColor.z, clearSkyFactor);
+	cb.vPcssExtra.set(0.0f, 0.0f, 0.0f, gtaoSrv ? 1.0f : 0.0f);
 	cb.vPbrParams.set(ps_r4_native_pbr_lighting ? 1.0f : 0.0f, ps_r4_native_foliage_sss, ps_r4_native_pom_strength, 45.0f);
 	cb.vClusterParams.set(float(CLUSTER_GRID_X), float(CLUSTER_GRID_Y), float(CLUSTER_GRID_Z), float(m_clusterLightCount));
 	cb.vClusterDepth.set(zNear, zFar, logScale, logBias);
 	cb.vMisc.set(vc.isSVP ? 1.0f : 0.0f, msaa ? 1.0f : 0.0f, contactSrv ? 1.0f : 0.0f, pcssSrv ? 1.0f : 0.0f);
-	cb.vCompositeFlags.set(wantSSR ? 1.0f : 0.0f, wantPBR ? 1.0f : 0.0f, wantCluster ? 1.0f : 0.0f, wantPOM ? 1.0f : 0.0f);
+	cb.vCompositeFlags.set(wantSSR ? 1.0f : 0.0f, wantPBR ? 1.0f : 0.0f, wantCluster ? 1.0f : 0.0f, (wantPOM || wantNightContact) ? 1.0f : 0.0f);
 	UpdateCB(cb);
 
 	PIX_EVENT(NATIVE_SCENE_COMPOSITE_FUSED);
@@ -865,10 +868,11 @@ bool CNativeLighting::ApplyFusedSceneComposite(
 		.ReadSRV(wantCluster ? m_clusterGridSrv : nullptr)
 		.ReadSRV(wantCluster ? m_clusterIndicesSrv : nullptr)
 		.ReadSRV(ssrSrv)
+		.ReadSRV(gtaoSrv)
 		.WriteRTV(sceneRtv)
 		.Execute(HW.pContext, [&](ID3D11DeviceContext* ctx)
 		{
-			ID3D11ShaderResourceView* srvs[8] = {
+			ID3D11ShaderResourceView* srvs[9] = {
 				posSrv,
 				colorSrv,
 				pcssSrv,
@@ -876,11 +880,12 @@ bool CNativeLighting::ApplyFusedSceneComposite(
 				wantCluster ? m_clusterLightsSrv : nullptr,
 				wantCluster ? m_clusterGridSrv : nullptr,
 				wantCluster ? m_clusterIndicesSrv : nullptr,
-				ssrSrv
+				ssrSrv,
+				gtaoSrv
 			};
 			ID3D11SamplerState* smps[1] = { m_smpLinearClamp };
 			DrawFullscreenPass(ctx, sceneRtv, m_vsFullscreen, ps, m_cb,
-				srvs, 8, smps, 1, m_blendComposite, m_rsNoCull, m_dsDisable, width, height);
+				srvs, 9, smps, 1, m_blendComposite, m_rsNoCull, m_dsDisable, width, height);
 		});
 
 	return true;

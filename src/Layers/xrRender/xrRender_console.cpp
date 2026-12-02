@@ -348,6 +348,8 @@ int ps_r4_native_ssgi = 1;
 int ps_r4_native_ssgi_quality = 1;
 float ps_r4_native_ssgi_intensity = 1.25f;
 float ps_r4_native_ssgi_radius = 9.0f;
+int ps_r4_native_world_gi = 1;
+float ps_r4_native_world_gi_intensity = 1.0f;
 int ps_r4_native_ssr = 1;
 int ps_r4_native_ssr_quality = 1;
 float ps_r4_native_ssr_intensity = 1.0f;
@@ -1793,6 +1795,8 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_native_ssgi_quality", &ps_r4_native_ssgi_quality, 0, 2);
 	CMD4(CCC_Float, "r4_native_ssgi_intensity", &ps_r4_native_ssgi_intensity, 0.0f, 3.0f);
 	CMD4(CCC_Float, "r4_native_ssgi_radius", &ps_r4_native_ssgi_radius, 2.0f, 20.0f);
+	CMD4(CCC_Integer, "r4_native_world_gi", &ps_r4_native_world_gi, 0, 1);
+	CMD4(CCC_Float, "r4_native_world_gi_intensity", &ps_r4_native_world_gi_intensity, 0.0f, 3.0f);
 	CMD4(CCC_Integer, "r4_native_ssr", &ps_r4_native_ssr, 0, 1);
 	CMD4(CCC_Integer, "r4_native_ssr_quality", &ps_r4_native_ssr_quality, 0, 2);
 	CMD4(CCC_Float, "r4_native_ssr_intensity", &ps_r4_native_ssr_intensity, 0.0f, 2.0f);
@@ -2119,6 +2123,7 @@ void xrRender_initconsole()
 					ps_r4_native_contact_shadows_quality = 0;
 					ps_r4_native_ssgi = 0;
 					ps_r4_native_ssgi_quality = 0;
+					ps_r4_native_world_gi = 0;
 					ps_r4_native_ssr_quality = 0;
 					ps_r4_native_water_quality = 0;
 					ps_r4_volumetric_quality = 0;
@@ -2139,6 +2144,7 @@ void xrRender_initconsole()
 					ps_r4_native_contact_shadows_quality = 1;
 					ps_r4_native_ssgi = 1;
 					ps_r4_native_ssgi_quality = 1;
+					ps_r4_native_world_gi = 1;
 					ps_r4_native_ssr_quality = 1;
 					ps_r4_native_water_quality = 1;
 					ps_r4_volumetric_quality = 1;
@@ -2159,6 +2165,7 @@ void xrRender_initconsole()
 					ps_r4_native_contact_shadows_quality = 2;
 					ps_r4_native_ssgi = 1;
 					ps_r4_native_ssgi_quality = 2;
+					ps_r4_native_world_gi = 1;
 					ps_r4_native_ssr_quality = 2;
 					ps_r4_native_water_quality = 2;
 					ps_r4_volumetric_quality = 2;

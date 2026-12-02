@@ -102,7 +102,7 @@ public:
 		u32 width, u32 height,
 		bool msaa);
 
-	// Fused 4-in-1 Scene Composite (SSR + Sun GGX/Foliage SSS + Clustered GGX + POM Self-Shadowing)
+	// Fused 4-in-1 Scene Composite (SSR + Sun GGX/Foliage SSS/Skin SSS + Clustered GGX + Lagarde SO + POM/Night Contact Shadows)
 	// Returns true if fused composite executed; false if caller should fall back to individual passes.
 	bool ApplyFusedSceneComposite(
 		CRenderGraph& rg,
@@ -111,6 +111,7 @@ public:
 		ID3D11ShaderResourceView* colorSrv,
 		ID3D11ShaderResourceView* contactSrv,
 		ID3D11ShaderResourceView* ssrSrv,
+		ID3D11ShaderResourceView* gtaoSrv,
 		bool enablePBR,
 		bool enableClustered,
 		bool enablePOM,

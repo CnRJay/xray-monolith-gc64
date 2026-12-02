@@ -742,6 +742,13 @@ void CRender::render_lights(light_Package& LP)
 
 	if (ps_r4_volumetric_froxels && TargetMain && TargetMain->m_froxels)
 		TargetMain->m_froxels->CollectDynamicLights(LP.v_point, LP.v_spot);
+	if (TargetMain && TargetMain->m_native_gfx)
+	{
+		TargetMain->m_native_gfx->ResetDominantDynamicLight();
+		TargetMain->m_native_gfx->ConsiderDynamicLightList(LP.v_shadowed, 2.0f);
+		TargetMain->m_native_gfx->ConsiderDynamicLightList(LP.v_spot, 1.4f);
+		TargetMain->m_native_gfx->ConsiderDynamicLightList(LP.v_point, 1.0f);
+	}
 	DispatchNativeLightClusters(LP.v_point, LP.v_spot);
 
 	Target->phase_accumulator();
@@ -1065,6 +1072,13 @@ void CRender::render_lights_submit(light_Package& LP)
 
 	if (ps_r4_volumetric_froxels && TargetMain && TargetMain->m_froxels)
 		TargetMain->m_froxels->CollectDynamicLights(LP.v_point, LP.v_spot);
+	if (TargetMain && TargetMain->m_native_gfx)
+	{
+		TargetMain->m_native_gfx->ResetDominantDynamicLight();
+		TargetMain->m_native_gfx->ConsiderDynamicLightList(LP.v_shadowed, 2.0f);
+		TargetMain->m_native_gfx->ConsiderDynamicLightList(LP.v_spot, 1.4f);
+		TargetMain->m_native_gfx->ConsiderDynamicLightList(LP.v_point, 1.0f);
+	}
 	DispatchNativeLightClusters(LP.v_point, LP.v_spot);
 
 	Target->phase_accumulator();

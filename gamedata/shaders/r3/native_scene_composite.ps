@@ -27,6 +27,7 @@ StructuredBuffer<SNativeClusterLight> tLights      : register(t4);
 StructuredBuffer<uint2>               tGrid        : register(t5);
 StructuredBuffer<uint>                tIndices     : register(t6);
 Texture2D<float4>                     tSsrResolved : register(t7);
+Texture2D<float4>                     tGtao        : register(t8);
 
 SamplerState smpLinearClamp : register(s0);
 
@@ -35,6 +36,24 @@ struct PSIn
     float4 pos : SV_Position;
     float2 uv  : TEXCOORD0;
 };
+
+// Sebastien Lagarde (Frostbite) physical Specular Occlusion from AO + roughness + NdotV
+float FC_SpecularOcclusion(float NdotV, float ao, float rough)
+{
+    return saturate(pow(max(NdotV + ao, 1e-4f), exp2(-16.0f * rough - 1.0f)) - 1.0f + ao);
+}
+
+// Subtle warm Subsurface Skin Scattering detector for organic NPC faces/hands (matte warm skin chroma)
+float FC_SkinMask(float3 albedoSrgb, float gloss, bool isFoliage)
+{
+    if (isFoliage || gloss > 0.38f)
+        return 0.0f;
+    float rg = albedoSrgb.r - albedoSrgb.g;
+    float gb = albedoSrgb.g - albedoSrgb.b;
+    float luma = dot(albedoSrgb, float3(0.299f, 0.587f, 0.114f));
+    return smoothstep(0.03f, 0.14f, rg) * smoothstep(0.01f, 0.10f, gb)
+         * smoothstep(0.14f, 0.30f, luma) * (1.0f - smoothstep(0.75f, 0.92f, luma));
+}
 
 float FC_D_GGX(float NdotH, float alpha2)
 {
@@ -112,9 +131,14 @@ float4 main(PSIn i) : SV_Target0
     float metallic = saturate((gloss - 0.55f) * 1.6f) * smoothstep(0.08f, 0.35f, max(albedoLin.r, max(albedoLin.g, albedoLin.b)));
     float3 F0 = lerp(float3(0.04f, 0.04f, 0.04f), albedoLin, metallic * 0.65f);
 
+    // Physical Lagarde Specular Occlusion from XeGTAO suppresses fake specular sheen inside dark corners & crevices
+    float ao = (vPcssExtra.w > 0.5f) ? saturate(tGtao.SampleLevel(smpLinearClamp, i.uv, 0.0f).a) : 1.0f;
+    float specOcc = FC_SpecularOcclusion(NdotV, ao, rough);
+    float skinMask = FC_SkinMask(gcol.rgb, gloss, isFoliage);
+
     float3 Lsun = normalize(vSunDirView.xyz);
 
-    // 2. Energy-Conserving Sun GGX + Foliage Subsurface Backlight Translucency
+    // 2. Energy-Conserving Sun GGX + Foliage Subsurface Backlight Translucency + Skin Subsurface Wrap
     if (vCompositeFlags.y > 0.5f && vSunDirView.w > 0.5f)
     {
         float sunVis = (vMisc.w > 0.5f) ? tPcssVis.SampleLevel(smpLinearClamp, i.uv, 0) : 1.0f;
@@ -129,7 +153,8 @@ float4 main(PSIn i) : SV_Target0
 
             if (vPbrParams.x > 0.001f && !isFoliage)
             {
-                float NdotL = saturate(dot(N, Lsun));
+                float rawNdotL = dot(N, Lsun);
+                float NdotL = saturate(rawNdotL);
                 if (NdotL > 0.01f && gloss > 0.14f)
                 {
                     float3 H = normalize(V + Lsun);
@@ -140,8 +165,16 @@ float4 main(PSIn i) : SV_Target0
                     float3 F = FC_F_Schlick(VdotH, F0);
                     float msComp = 1.0f + rough * 0.30f;
 
-                    float3 ggxSpec = (D * Vis * msComp) * F * NdotL * sunRad;
+                    float3 ggxSpec = (D * Vis * msComp) * F * NdotL * sunRad * specOcc;
                     addColor += min(ggxSpec, float3(1.2f, 1.2f, 1.2f)) * (vPbrParams.x * 0.14f);
+                }
+
+                // Soft warm Subsurface Skin Scattering across the sun shadow terminator (NPC faces & hands)
+                if (skinMask > 0.02f && viewZ < 35.0f)
+                {
+                    float wrap = saturate((rawNdotL + 0.35f) / 1.35f) * (1.0f - saturate(rawNdotL * 1.4f));
+                    float3 skinSss = albedoLin * float3(1.0f, 0.32f, 0.16f) * sunRad * (wrap * skinMask * 0.22f);
+                    addColor += min(skinSss, float3(0.25f, 0.10f, 0.06f));
                 }
             }
 
@@ -210,11 +243,19 @@ float4 main(PSIn i) : SV_Target0
                 float Vis = FC_V_SmithGGXCorrelated(NdotV, NdotL, alpha2);
                 float3 F = FC_F_Schlick(VdotH, F0);
 
-                specSum += min((D * Vis) * F * NdotL * atten * L.colorType.rgb, float3(1.5f, 1.5f, 1.5f));
+                specSum += min((D * Vis) * F * NdotL * atten * L.colorType.rgb * specOcc, float3(1.5f, 1.5f, 1.5f));
             }
 
             addColor += min(specSum * 0.16f, float3(1.5f, 1.5f, 1.5f));
         }
+    }
+
+    // 3B. Night / Underground Dominant Dynamic-Light Contact Shadow Grounding (flashlights, campfires, lab lamps)
+    if (vSunDirView.w < 0.5f && vMisc.z > 0.5f && viewZ < 32.0f)
+    {
+        float dynContact = saturate(tContactVis.SampleLevel(smpLinearClamp, i.uv, 0));
+        float dynFade = 1.0f - smoothstep(16.0f, 30.0f, viewZ);
+        pomShadow *= lerp(1.0f, lerp(0.76f, 1.0f, dynContact), dynFade);
     }
 
     // 4. Silhouette-Safe Micro-Relief POM Self-Shadowing
