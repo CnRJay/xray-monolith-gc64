@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <cstring>
 #include <type_traits>
 
 #ifndef LUABIND_MEMORY_MANAGER_GENERATOR
@@ -30,6 +31,9 @@ struct luabind_new_detail<true> {
     template <typename T, typename... Args>
     static T* initialize(T *result, Args&&...)
     {
+        // Zero-initialize default-constructed POD types (vector(), vector2(), matrix(), Frect(), etc.)
+        // so recycled LuaJIT GC64 userdata memory never leaks stale NaN-boxed TValue bytes into C++.
+        std::memset(result, 0, sizeof(T));
         return	(result);
     }
 };

@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "r4_native_graphics.h"
+#include "r4_shader_cache.h"
 #include "r4_upscaler.h"
 #include "../../xrEngine/igame_persistent.h"
 #include "../../xrEngine/environment.h"
@@ -15,62 +16,10 @@ namespace
 {
 	// Shared across Main & SVP viewports so the 512x512 trochoidal wave/caustics map dispatches at most once per frame
 	u32 s_waterWavesFrame = u32(-1);
-	class CNativeShaderInclude : public ID3DInclude
-	{
-	public:
-		HRESULT __stdcall Open(D3D_INCLUDE_TYPE /*IncludeType*/, LPCSTR pFileName, LPCVOID /*pParentData*/,
-			LPCVOID* ppData, UINT* pBytes) override
-		{
-			string_path path;
-			strconcat(sizeof(path), path, ::Render->getShaderPath(), pFileName);
-			IReader* R = FS.r_open("$game_shaders$", path);
-			if (!R)
-				return E_FAIL;
-
-			const u32 sz = R->length();
-			void* mem = xr_malloc(sz);
-			CopyMemory(mem, R->pointer(), sz);
-			FS.r_close(R);
-
-			*ppData = mem;
-			*pBytes = sz;
-			return S_OK;
-		}
-
-		HRESULT __stdcall Close(LPCVOID pData) override
-		{
-			void* ptr = const_cast<void*>(pData);
-			xr_free(ptr);
-			return S_OK;
-		}
-	};
-
 	bool CompileNativeShader(LPCSTR fileName, LPCSTR target, const D3D_SHADER_MACRO* defines, ID3DBlob** outBlob)
 	{
-		string_path path;
-		strconcat(sizeof(path), path, ::Render->getShaderPath(), fileName);
-		IReader* R = FS.r_open("$game_shaders$", path);
-		if (!R)
-		{
-			Msg("! [NATIVE_GFX] Missing shader file: %s", path);
-			return false;
-		}
-
-		CNativeShaderInclude includer;
-		ID3DBlob* errBlob = nullptr;
-		UINT flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS;
-		HRESULT hr = D3DCompile(R->pointer(), R->length(), fileName, defines, &includer, "main", target, flags, 0, outBlob, &errBlob);
-		FS.r_close(R);
-
-		if (FAILED(hr))
-		{
-			Msg("! [NATIVE_GFX] Failed to compile %s (%s): %s", fileName, target,
-				errBlob ? (LPCSTR)errBlob->GetBufferPointer() : "unknown error");
-			_RELEASE(errBlob);
-			return false;
-		}
-		_RELEASE(errBlob);
-		return true;
+		return CDX11ShaderCache::Instance().CompileOrLoadFromFile(
+			fileName, "main", target, defines, CDX11ShaderCache::kNativeStrictFlags, outBlob, "NATIVE_GFX");
 	}
 
 	bool CreateTex2DUavSrv(u32 w, u32 h, DXGI_FORMAT fmt,
@@ -388,6 +337,7 @@ void CNativeGraphics::ReleaseSizeResources()
 	m_halfWidth = 0;
 	m_halfHeight = 0;
 	m_hizMipCount = 0;
+	m_prevViewProjValid = false;
 	m_historyValid = false;
 	m_ssgiHistoryValid = false;
 	m_ssrHistoryValid = false;
@@ -473,6 +423,7 @@ void CNativeGraphics::Destroy()
 	_RELEASE(m_csWetness);
 	_RELEASE(m_csWetnessMsaa);
 	_RELEASE(m_psWetnessApply);
+	_RELEASE(m_psHudStamp);
 	_RELEASE(m_psRainStorm);
 	_RELEASE(m_psRainStormMsaa);
 
@@ -484,6 +435,7 @@ void CNativeGraphics::Destroy()
 	_RELEASE(m_psRcasApplyMsaa);
 	_RELEASE(m_psPosHeatUpscale);
 	_RELEASE(m_psPosHeatUpscaleMsaa);
+	_RELEASE(m_psDepthUpscale);
 
 	_RELEASE(m_csBloomDown);
 	_RELEASE(m_csBloomUp);
@@ -535,8 +487,11 @@ void CNativeGraphics::Destroy()
 	_RELEASE(m_blendAlpha);
 	_RELEASE(m_blendPremulTrans);
 	_RELEASE(m_blendWetApply);
+	_RELEASE(m_blendWriteBlue);
 	_RELEASE(m_dsDisabled);
 	_RELEASE(m_dsDepthReadOnly);
+	_RELEASE(m_dsDepthWriteAlways);
+	_RELEASE(m_dsHudStamp);
 	_RELEASE(m_rsNoCull);
 	_RELEASE(m_rsWater);
 
@@ -658,6 +613,7 @@ bool CNativeGraphics::ShareImmutableFrom(const CNativeGraphics* master)
 	addRefCopy(m_csWetness, master->m_csWetness);
 	addRefCopy(m_csWetnessMsaa, master->m_csWetnessMsaa);
 	addRefCopy(m_psWetnessApply, master->m_psWetnessApply);
+	addRefCopy(m_psHudStamp, master->m_psHudStamp);
 	addRefCopy(m_psRainStorm, master->m_psRainStorm);
 	addRefCopy(m_psRainStormMsaa, master->m_psRainStormMsaa);
 
@@ -669,6 +625,7 @@ bool CNativeGraphics::ShareImmutableFrom(const CNativeGraphics* master)
 	addRefCopy(m_psRcasApplyMsaa, master->m_psRcasApplyMsaa);
 	addRefCopy(m_psPosHeatUpscale, master->m_psPosHeatUpscale);
 	addRefCopy(m_psPosHeatUpscaleMsaa, master->m_psPosHeatUpscaleMsaa);
+	addRefCopy(m_psDepthUpscale, master->m_psDepthUpscale);
 
 	addRefCopy(m_csBloomDown, master->m_csBloomDown);
 	addRefCopy(m_csBloomUp, master->m_csBloomUp);
@@ -706,8 +663,11 @@ bool CNativeGraphics::ShareImmutableFrom(const CNativeGraphics* master)
 	addRefCopy(m_blendAlpha, master->m_blendAlpha);
 	addRefCopy(m_blendPremulTrans, master->m_blendPremulTrans);
 	addRefCopy(m_blendWetApply, master->m_blendWetApply);
+	addRefCopy(m_blendWriteBlue, master->m_blendWriteBlue);
 	addRefCopy(m_dsDisabled, master->m_dsDisabled);
 	addRefCopy(m_dsDepthReadOnly, master->m_dsDepthReadOnly);
+	addRefCopy(m_dsDepthWriteAlways, master->m_dsDepthWriteAlways);
+	addRefCopy(m_dsHudStamp, master->m_dsHudStamp);
 	addRefCopy(m_rsNoCull, master->m_rsNoCull);
 	addRefCopy(m_rsWater, master->m_rsWater);
 
@@ -854,6 +814,7 @@ bool CNativeGraphics::EnsureShaders()
 		return SUCCEEDED(hr);
 	};
 
+	const D3D_SHADER_MACRO depthOnlyMacros[] = { { "DEPTH_ONLY", "1" }, { nullptr, nullptr } };
 	if (!loadPS("native_apply.ps", nullptr, &m_psApply) ||
 		!loadPS("native_apply.ps", msaaMacros, &m_psApplyMsaa) ||
 		!loadPS("native_ssgi_apply.ps", nullptr, &m_psSsgiApply) ||
@@ -866,6 +827,7 @@ bool CNativeGraphics::EnsureShaders()
 		!loadPS("native_rcas_apply.ps", msaaMacros, &m_psRcasApplyMsaa) ||
 		!loadPS("native_pos_heat_upscale.ps", nullptr, &m_psPosHeatUpscale) ||
 		!loadPS("native_pos_heat_upscale.ps", msaaMacros, &m_psPosHeatUpscaleMsaa) ||
+		!loadPS("native_pos_heat_upscale.ps", depthOnlyMacros, &m_psDepthUpscale) ||
 		!loadPS("native_bloom_export.ps", nullptr, &m_psBloomExport) ||
 		!loadPS("native_sky_apply.ps", nullptr, &m_psSkyApply) ||
 		!loadPS("native_sky_apply.ps", msaaMacros, &m_psSkyApplyMsaa) ||
@@ -879,6 +841,24 @@ bool CNativeGraphics::EnsureShaders()
 		Destroy();
 		m_initAttempted = true;
 		return false;
+	}
+
+	{
+		static const char kHudStampPS[] = "float4 main() : SV_Target { return float4(0.0f, 0.0f, 1.0f, 0.0f); }\n";
+		std::vector<u8> hudBytecode;
+		ID3DBlob* hudErr = nullptr;
+		if (FAILED(CDX11ShaderCache::Instance().CompileOrLoadFromSource(
+				"native_hud_stamp.ps", kHudStampPS, UINT(sizeof(kHudStampPS) - 1), "main", "ps_5_0", nullptr,
+				CDX11ShaderCache::kNativeFastFlags, 0, false, hudBytecode, &hudErr)) ||
+			hudBytecode.empty() ||
+			FAILED(HW.pDevice->CreatePixelShader(hudBytecode.data(), hudBytecode.size(), nullptr, &m_psHudStamp)))
+		{
+			_RELEASE(hudErr);
+			Destroy();
+			m_initAttempted = true;
+			return false;
+		}
+		_RELEASE(hudErr);
 	}
 
 	// Constant buffer
@@ -986,6 +966,12 @@ bool CNativeGraphics::EnsureShaders()
 		bwet.RenderTarget[1].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
 		HW.pDevice->CreateBlendState(&bwet, &m_blendWetApply);
 
+		// Blue-channel-only write mask for stamping HUD mask into rt_ssfx_motion_vectors.b (preserves RG velocity & A skip mask)
+		D3D11_BLEND_DESC bblue{};
+		bblue.RenderTarget[0].BlendEnable = FALSE;
+		bblue.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_BLUE;
+		HW.pDevice->CreateBlendState(&bblue, &m_blendWriteBlue);
+
 		D3D11_DEPTH_STENCIL_DESC dsd{};
 		dsd.DepthEnable = FALSE;
 		dsd.StencilEnable = FALSE;
@@ -997,6 +983,28 @@ bool CNativeGraphics::EnsureShaders()
 		dsro.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
 		dsro.StencilEnable = FALSE;
 		HW.pDevice->CreateDepthStencilState(&dsro, &m_dsDepthReadOnly);
+
+		D3D11_DEPTH_STENCIL_DESC dswa{};
+		dswa.DepthEnable = TRUE;
+		dswa.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+		dswa.DepthFunc = D3D11_COMPARISON_ALWAYS;
+		dswa.StencilEnable = FALSE;
+		HW.pDevice->CreateDepthStencilState(&dswa, &m_dsDepthWriteAlways);
+
+		// Passes only where existing hardware depth < 0.02005 (rmNear HUD depth range [0..0.02]) and geometry stencil bit 0x01 is set
+		D3D11_DEPTH_STENCIL_DESC dshud{};
+		dshud.DepthEnable = TRUE;
+		dshud.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+		dshud.DepthFunc = D3D11_COMPARISON_GREATER;
+		dshud.StencilEnable = TRUE;
+		dshud.StencilReadMask = 0x01;
+		dshud.StencilWriteMask = 0x00;
+		dshud.FrontFace.StencilFailOp = D3D11_STENCIL_OP_KEEP;
+		dshud.FrontFace.StencilDepthFailOp = D3D11_STENCIL_OP_KEEP;
+		dshud.FrontFace.StencilPassOp = D3D11_STENCIL_OP_KEEP;
+		dshud.FrontFace.StencilFunc = D3D11_COMPARISON_EQUAL;
+		dshud.BackFace = dshud.FrontFace;
+		HW.pDevice->CreateDepthStencilState(&dshud, &m_dsHudStamp);
 
 		D3D11_RASTERIZER_DESC rsd{};
 		rsd.FillMode = D3D11_FILL_SOLID;
@@ -1222,6 +1230,7 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	m_halfWidth = halfW;
 	m_halfHeight = halfH;
 	m_hizMipCount = mips;
+	m_prevViewProjValid = false;
 	m_historyValid = false;
 	m_ssgiHistoryValid = false;
 	m_ssrHistoryValid = false;
@@ -1240,6 +1249,43 @@ void CNativeGraphics::UploadFrameCB()
 		CopyMemory(mapped.pData, &m_cbData, sizeof(m_cbData));
 		HW.pContext->Unmap(m_cbFrame, 0);
 	}
+}
+
+void CNativeGraphics::StampHudMask(ID3D11RenderTargetView* mvRtv, ID3D11DepthStencilView* depthDsv, u32 width, u32 height)
+{
+	if (!ps_r4_native_graphics || !mvRtv || !depthDsv || !HW.pDevice || !HW.pContext || width == 0 || height == 0)
+		return;
+	if (!EnsureShaders() || !m_vsApply || !m_psHudStamp || !m_blendWriteBlue || !m_dsHudStamp || !m_rsWater)
+		return;
+
+	PIX_EVENT(NATIVE_HUD_MASK_STAMP);
+
+	SNativePassStateGuard guard(HW.pContext, 0u, true);
+
+	HW.pContext->OMSetRenderTargets(1, &mvRtv, depthDsv);
+
+	// m_vsApply outputs z_ndc = 0.0 -> viewport maps it to MinDepth = 0.02005 (just past rmNear MaxDepth = 0.02).
+	// Combined with DepthFunc = GREATER, this passes exclusively for HUD pixels (including per-sample under MSAA).
+	D3D11_VIEWPORT vp{};
+	vp.TopLeftX = 0.0f;
+	vp.TopLeftY = 0.0f;
+	vp.Width = float(width);
+	vp.Height = float(height);
+	vp.MinDepth = 0.02005f;
+	vp.MaxDepth = 1.0f;
+	HW.pContext->RSSetViewports(1, &vp);
+
+	const FLOAT bf[4] = { 0.f, 0.f, 0.f, 0.f };
+	HW.pContext->OMSetBlendState(m_blendWriteBlue, bf, 0xFFFFFFFF);
+	HW.pContext->OMSetDepthStencilState(m_dsHudStamp, 0x01);
+	HW.pContext->RSSetState(m_rsWater);
+
+	HW.pContext->IASetInputLayout(nullptr);
+	HW.pContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	HW.pContext->VSSetShader(m_vsApply, nullptr, 0);
+	HW.pContext->GSSetShader(nullptr, nullptr, 0);
+	HW.pContext->PSSetShader(m_psHudStamp, nullptr, 0);
+	HW.pContext->Draw(3, 0);
 }
 
 void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 width, u32 height, bool msaa, bool isSVP)
@@ -1267,8 +1313,9 @@ void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 widt
 		RImplementation.Target ? RImplementation.Target->get_height() : height,
 		isSVP, msaa, m_prevViewProj, m_frameCounter);
 	m_renderGraph.BeginFrame(m_viewCtx);
-	if (m_historyValid && m_prevCamPos.distance_to_sqr(RV.vCameraPosition) > 625.0f)
+	if (m_prevViewProjValid && m_prevCamPos.distance_to_sqr(RV.vCameraPosition) > 625.0f)
 	{
+		m_prevViewProjValid = false;
 		m_historyValid = false;
 		m_ssgiHistoryValid = false;
 		m_ssrHistoryValid = false;
@@ -1283,7 +1330,7 @@ void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 widt
 	m_cbData.mView = RV.mView;
 	m_cbData.mInvView = RV.mInvView;
 	m_cbData.mProj = RV.mProject;
-	m_cbData.mPrevViewProj = m_historyValid ? m_prevViewProj : viewProj;
+	m_cbData.mPrevViewProj = m_prevViewProjValid ? m_prevViewProj : viewProj;
 
 	m_cbData.vScreenParams.set(float(width), float(height), 1.0f / float(width), 1.0f / float(height));
 	m_cbData.vProjParams.set(RV.mProject._11, RV.mProject._22, RV.mProject._31, RV.mProject._32);
@@ -1350,6 +1397,7 @@ void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 widt
 	_RELEASE(oldDsv);
 
 	m_prevViewProj = viewProj;
+	m_prevViewProjValid = true;
 	m_frameCounter++;
 	m_hizBuiltThisFrame = true;
 }
@@ -1478,10 +1526,10 @@ void CNativeGraphics::DispatchGTAO(ID3D11ShaderResourceView* posSrv, ID3D11Shade
 	const u32 prevIdx = m_gtaoCurrentIdx;
 	const u32 curIdx = 1u - prevIdx;
 	{
-		ID3D11ShaderResourceView* srvs[3] = { m_gtaoRawSrv, posSrv, m_gtaoResolvedSrv[prevIdx] };
+		ID3D11ShaderResourceView* srvs[4] = { m_gtaoRawSrv, posSrv, m_gtaoResolvedSrv[prevIdx], motionVecSrv };
 		HW.pContext->CSSetShader(msaa ? m_csGtaoDenoiseMsaa : m_csGtaoDenoise, nullptr, 0);
 		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
-		HW.pContext->CSSetShaderResources(0, 3, srvs);
+		HW.pContext->CSSetShaderResources(0, 4, srvs);
 		HW.pContext->CSSetSamplers(0, 1, &m_smpLinearClamp);
 		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_gtaoResolvedUav[curIdx], nullptr);
 		HW.pContext->Dispatch(gx, gy, 1u);
@@ -1507,40 +1555,7 @@ void CNativeGraphics::DrawFullscreenApply(ID3D11RenderTargetView* targetRtv, ID3
 	m_cbData.vMisc.z = float(mode);
 	UploadFrameCB();
 
-	ID3D11RenderTargetView* oldRtvs[8]{};
-	ID3D11DepthStencilView* oldDsv = nullptr;
-	HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
-
-	ID3D11BlendState* oldBlend = nullptr;
-	FLOAT oldBlendFactor[4]{};
-	UINT oldSampleMask = 0xFFFFFFFFu;
-	HW.pContext->OMGetBlendState(&oldBlend, oldBlendFactor, &oldSampleMask);
-
-	ID3D11DepthStencilState* oldDs = nullptr;
-	UINT oldStencilRef = 0;
-	HW.pContext->OMGetDepthStencilState(&oldDs, &oldStencilRef);
-
-	ID3D11RasterizerState* oldRs = nullptr;
-	HW.pContext->RSGetState(&oldRs);
-
-	D3D11_VIEWPORT oldVp{};
-	UINT numVp = 1;
-	HW.pContext->RSGetViewports(&numVp, &oldVp);
-
-	ID3D11VertexShader* oldVs = nullptr;
-	ID3D11PixelShader* oldPs = nullptr;
-	ID3D11GeometryShader* oldGs = nullptr;
-	ID3D11HullShader* oldHs = nullptr;
-	ID3D11DomainShader* oldDsShader = nullptr;
-	ID3D11InputLayout* oldIl = nullptr;
-	D3D11_PRIMITIVE_TOPOLOGY oldTopo = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
-	HW.pContext->VSGetShader(&oldVs, nullptr, nullptr);
-	HW.pContext->PSGetShader(&oldPs, nullptr, nullptr);
-	HW.pContext->GSGetShader(&oldGs, nullptr, nullptr);
-	HW.pContext->HSGetShader(&oldHs, nullptr, nullptr);
-	HW.pContext->DSGetShader(&oldDsShader, nullptr, nullptr);
-	HW.pContext->IAGetInputLayout(&oldIl);
-	HW.pContext->IAGetPrimitiveTopology(&oldTopo);
+	SNativePassStateGuard guard(HW.pContext, 4u, true);
 
 	D3D11_VIEWPORT vp{};
 	vp.TopLeftX = 0.0f;
@@ -1590,38 +1605,6 @@ void CNativeGraphics::DrawFullscreenApply(ID3D11RenderTargetView* targetRtv, ID3
 	HW.pContext->PSSetSamplers(0, 1, &m_smpLinearClamp);
 
 	HW.pContext->Draw(3, 0);
-
-	ID3D11ShaderResourceView* nullSrvs[4] = { nullptr, nullptr, nullptr, nullptr };
-	HW.pContext->PSSetShaderResources(0, 4, nullSrvs);
-
-	// Restore exact DX11 state and invalidate RCache wrappers
-	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
-	HW.pContext->OMSetBlendState(oldBlend, oldBlendFactor, oldSampleMask);
-	HW.pContext->OMSetDepthStencilState(oldDs, oldStencilRef);
-	HW.pContext->RSSetState(oldRs);
-	if (numVp > 0)
-		HW.pContext->RSSetViewports(1, &oldVp);
-	HW.pContext->VSSetShader(oldVs, nullptr, 0);
-	HW.pContext->PSSetShader(oldPs, nullptr, 0);
-	HW.pContext->GSSetShader(oldGs, nullptr, 0);
-	HW.pContext->HSSetShader(oldHs, nullptr, 0);
-	HW.pContext->DSSetShader(oldDsShader, nullptr, 0);
-	HW.pContext->IASetInputLayout(oldIl);
-	HW.pContext->IASetPrimitiveTopology(oldTopo);
-
-	for (auto* rtv : oldRtvs) _RELEASE(rtv);
-	_RELEASE(oldDsv);
-	_RELEASE(oldBlend);
-	_RELEASE(oldDs);
-	_RELEASE(oldRs);
-	_RELEASE(oldVs);
-	_RELEASE(oldPs);
-	_RELEASE(oldGs);
-	_RELEASE(oldHs);
-	_RELEASE(oldDsShader);
-	_RELEASE(oldIl);
-
-	RCache.Invalidate(false);
 }
 
 void CNativeGraphics::ExportGTAO(ID3D11RenderTargetView* dstRtv, u32 width, u32 height)
@@ -1724,10 +1707,10 @@ void CNativeGraphics::DispatchSSGI(ID3D11ShaderResourceView* posSrv, ID3D11Shade
 
 	// Pass 2: SVGF-lite variance-clamped temporal accumulation -> m_ssgiResolvedTex[curIdx]
 	{
-		ID3D11ShaderResourceView* srvs[3] = { m_ssgiRawSrv, posSrv, m_ssgiResolvedSrv[prevIdx] };
+		ID3D11ShaderResourceView* srvs[4] = { m_ssgiRawSrv, posSrv, m_ssgiResolvedSrv[prevIdx], motionVecSrv };
 		HW.pContext->CSSetShader(msaa ? m_csSsgiTemporalMsaa : m_csSsgiTemporal, nullptr, 0);
 		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
-		HW.pContext->CSSetShaderResources(0, 3, srvs);
+		HW.pContext->CSSetShaderResources(0, 4, srvs);
 		HW.pContext->CSSetSamplers(0, 1, &m_smpLinearClamp);
 		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_ssgiResolvedUav[curIdx], nullptr);
 		HW.pContext->Dispatch(gx, gy, 1u);
@@ -1874,15 +1857,16 @@ void CNativeGraphics::DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11Shader
 
 	// Pass 2: Roughness-adaptive 3x3 spatial reuse + reflection-parallax temporal resolve
 	{
-		ID3D11ShaderResourceView* srvs[4] = {
+		ID3D11ShaderResourceView* srvs[5] = {
 			m_ssrRawSrv,
 			m_ssrMetaSrv,
 			posSrv,
-			m_ssrResolvedSrv[prevIdx]
+			m_ssrResolvedSrv[prevIdx],
+			motionVecSrv
 		};
 		HW.pContext->CSSetShader(msaa ? m_csSsrResolveMsaa : m_csSsrResolve, nullptr, 0);
 		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
-		HW.pContext->CSSetShaderResources(0, 4, srvs);
+		HW.pContext->CSSetShaderResources(0, 5, srvs);
 		HW.pContext->CSSetSamplers(0, 1, &m_smpLinearClamp);
 		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_ssrResolvedUav[curIdx], nullptr);
 		HW.pContext->Dispatch(gx, gy, 1u);
@@ -2123,7 +2107,12 @@ void CNativeGraphics::DispatchAndApplyWetness(ID3D11ShaderResourceView* posSrv, 
 
 bool CNativeGraphics::RenderStormRain(ID3D11RenderTargetView* sceneRtv, ID3D11ShaderResourceView* posSrv,
 	ID3D11ShaderResourceView* rainOccSrv, const Fmatrix& rainOccVp, bool rainOccValid,
-	u32 width, u32 height, bool msaa, bool isSVP)
+	u32 width, u32 height, bool msaa, bool isSVP,
+	ID3D11Buffer* clusterCb,
+	ID3D11ShaderResourceView* clusterLightsSrv,
+	ID3D11ShaderResourceView* clusterGridSrv,
+	ID3D11ShaderResourceView* clusterIndicesSrv,
+	float liveGustFactor)
 {
 	if (!ps_r4_native_graphics || !ps_r4_native_rain || !m_hizBuiltThisFrame ||
 		!sceneRtv || !posSrv || !m_psRainStorm)
@@ -2169,7 +2158,7 @@ bool CNativeGraphics::RenderStormRain(ID3D11RenderTargetView* sceneRtv, ID3D11Sh
 	const float windAngle = -windDir;
 	const float windX = _sin(windAngle);
 	const float windZ = _cos(windAngle);
-	const float windNorm = clampr(windVel * 0.001f, 0.0f, 1.0f);
+	const float windNorm = clampr(windVel * 0.001f * liveGustFactor, 0.0f, 1.0f);
 	const float timeSec = Device.m_rt_view.fTimeGlobal;
 
 	// Physically lit storm rain tint derived strictly from live sky/hemi/fog luminance (never glowing blue-grey at night)
@@ -2185,47 +2174,19 @@ bool CNativeGraphics::RenderStormRain(ID3D11RenderTargetView* sceneRtv, ID3D11Sh
 	if (sunDirV.square_magnitude() > 1e-6f)
 		sunDirV.normalize();
 
+	const bool hasClusters = (clusterCb && clusterLightsSrv && clusterGridSrv && clusterIndicesSrv && !isSVP);
+
 	m_cbData.mRainOccViewProj = rainOccVp;
 	m_cbData.vSunDirView.set(sunDirV.x, sunDirV.y, sunDirV.z, 1.0f);
 	m_cbData.vGtaoExtra.w = float(m_frameCounter & 63u);
 	m_cbData.vSsrFog.w = underground ? 1.0f : 0.0f;
+	m_cbData.vMisc.w = hasClusters ? 1.0f : 0.0f;
 	m_cbData.vWetParams.set(clampr(rainDens, 0.0f, 1.0f), clampr(rainDens, 0.0f, 1.0f), clampr(ps_r4_native_puddle_amount, 0.0f, 2.0f), timeSec);
 	m_cbData.vRainWind.set(windX, windZ, windNorm, (rainOccValid && rainOccSrv != nullptr) ? 1.0f : 0.0f);
 	m_cbData.vRainColor.set(litRain.x, litRain.y, litRain.z, rainInt * (isSVP ? 0.75f : 1.0f));
 	UploadFrameCB();
 
-	ID3D11RenderTargetView* oldRtvs[8]{};
-	ID3D11DepthStencilView* oldDsv = nullptr;
-	HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
-
-	ID3D11BlendState* oldBlend = nullptr;
-	FLOAT oldBlendFactor[4]{};
-	UINT oldSampleMask = 0xFFFFFFFF;
-	HW.pContext->OMGetBlendState(&oldBlend, oldBlendFactor, &oldSampleMask);
-
-	ID3D11DepthStencilState* oldDs = nullptr;
-	UINT oldStencilRef = 0;
-	HW.pContext->OMGetDepthStencilState(&oldDs, &oldStencilRef);
-
-	ID3D11RasterizerState* oldRs = nullptr;
-	HW.pContext->RSGetState(&oldRs);
-
-	UINT numVps = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
-	D3D11_VIEWPORT oldVps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
-	HW.pContext->RSGetViewports(&numVps, oldVps);
-
-	D3D11_PRIMITIVE_TOPOLOGY oldTopo = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
-	HW.pContext->IAGetPrimitiveTopology(&oldTopo);
-
-	ID3D11InputLayout* oldLayout = nullptr;
-	HW.pContext->IAGetInputLayout(&oldLayout);
-
-	ID3D11VertexShader* oldVs = nullptr;
-	ID3D11PixelShader* oldPs = nullptr;
-	ID3D11GeometryShader* oldGs = nullptr;
-	HW.pContext->VSGetShader(&oldVs, nullptr, nullptr);
-	HW.pContext->PSGetShader(&oldPs, nullptr, nullptr);
-	HW.pContext->GSGetShader(&oldGs, nullptr, nullptr);
+	SNativePassStateGuard guard(HW.pContext, hasClusters ? 7u : 4u, true);
 
 	ID3D11RenderTargetView* outRtv[1] = { sceneRtv };
 	HW.pContext->OMSetRenderTargets(1, outRtv, nullptr);
@@ -2250,45 +2211,18 @@ bool CNativeGraphics::RenderStormRain(ID3D11RenderTargetView* sceneRtv, ID3D11Sh
 	HW.pContext->GSSetShader(nullptr, nullptr, 0);
 	HW.pContext->PSSetShader(msaa ? m_psRainStormMsaa : m_psRainStorm, nullptr, 0);
 
-	ID3D11ShaderResourceView* srvs[4] = { m_hizSrv, posSrv, rainOccSrv, m_stbnSrv };
+	ID3D11Buffer* cbs[2] = { m_cbFrame, hasClusters ? clusterCb : nullptr };
+	ID3D11ShaderResourceView* srvs[7] = {
+		m_hizSrv, posSrv, rainOccSrv, m_stbnSrv,
+		hasClusters ? clusterLightsSrv : nullptr,
+		hasClusters ? clusterGridSrv : nullptr,
+		hasClusters ? clusterIndicesSrv : nullptr
+	};
 	ID3D11SamplerState* smps[2] = { m_smpPointClamp, m_smpShadowCmp };
-	ID3D11Buffer* oldPsCb = nullptr;
-	ID3D11SamplerState* oldPsSmps[2]{};
-	HW.pContext->PSGetConstantBuffers(0, 1, &oldPsCb);
-	HW.pContext->PSGetSamplers(0, 2, oldPsSmps);
-	HW.pContext->PSSetConstantBuffers(0, 1, &m_cbFrame);
-	HW.pContext->PSSetShaderResources(0, 4, srvs);
+	HW.pContext->PSSetConstantBuffers(0, hasClusters ? 2u : 1u, cbs);
+	HW.pContext->PSSetShaderResources(0, hasClusters ? 7u : 4u, srvs);
 	HW.pContext->PSSetSamplers(0, 2, smps);
 	HW.pContext->Draw(3, 0);
-
-	ID3D11ShaderResourceView* nullSrvs[4]{};
-	HW.pContext->PSSetShaderResources(0, 4, nullSrvs);
-	RCache.InvalidatePSResources(4);
-	HW.pContext->PSSetConstantBuffers(0, 1, &oldPsCb);
-	HW.pContext->PSSetSamplers(0, 2, oldPsSmps);
-	_RELEASE(oldPsCb);
-	for (auto* s : oldPsSmps) _RELEASE(s);
-
-	HW.pContext->VSSetShader(oldVs, nullptr, 0);
-	HW.pContext->PSSetShader(oldPs, nullptr, 0);
-	HW.pContext->GSSetShader(oldGs, nullptr, 0);
-	HW.pContext->IASetInputLayout(oldLayout);
-	HW.pContext->IASetPrimitiveTopology(oldTopo);
-	if (numVps > 0) HW.pContext->RSSetViewports(numVps, oldVps);
-	HW.pContext->RSSetState(oldRs);
-	HW.pContext->OMSetDepthStencilState(oldDs, oldStencilRef);
-	HW.pContext->OMSetBlendState(oldBlend, oldBlendFactor, oldSampleMask);
-	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
-
-	_RELEASE(oldVs);
-	_RELEASE(oldPs);
-	_RELEASE(oldGs);
-	_RELEASE(oldLayout);
-	_RELEASE(oldRs);
-	_RELEASE(oldDs);
-	_RELEASE(oldBlend);
-	for (auto* rtv : oldRtvs) _RELEASE(rtv);
-	_RELEASE(oldDsv);
 
 	return true;
 }
@@ -2297,7 +2231,7 @@ void CNativeGraphics::DispatchAndApplyTAA(ID3D11ShaderResourceView* sceneSrv, ID
 	ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* motionVecSrv,
 	u32 width, u32 height, bool msaa, bool isSVP, bool seedHistory)
 {
-	if (!ps_r4_native_graphics || !ps_r4_native_taa || !m_hizBuiltThisFrame ||
+	if (!ps_r4_native_graphics || (!ps_r4_native_taa && ps_r4_upscaler < 2) || !m_hizBuiltThisFrame ||
 		!sceneSrv || !sceneRtv || !posSrv || !m_csTaa || !m_psRcasApply)
 		return;
 
@@ -2310,8 +2244,22 @@ void CNativeGraphics::DispatchAndApplyTAA(ID3D11ShaderResourceView* sceneSrv, ID
 	const u32 curIdx = 1u - prevIdx;
 	const float sharp = clampr(ps_r4_native_rcas_sharpness, 0.0f, 1.0f);
 
+	// Exact UV-space shift applied to rasterized geometry by ssfx_jitter (+jx/W, -jy/H).
+	// Bypassed pixels (True PIP scope lens, 3D PDA screen, history reset) sample at uv + (jitterU, jitterV)
+	// so jittered lens/HUD geometry resolves rock-solid with zero frame-to-frame vibration.
+	float jitterU = 0.0f, jitterV = 0.0f;
+	if (!isSVP)
+	{
+		const u32 f = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
+		float jx = 0.0f, jy = 0.0f;
+		GetUpscalerHalton16Px(f, jx, jy);
+		jitterU = jx / float(_max(width, 1u));
+		jitterV = -jy / float(_max(height, 1u));
+	}
+
 	m_cbData.vScreenParams.set(float(width), float(height), 1.0f / float(width), 1.0f / float(height));
-	m_cbData.vTaaParams.set(m_taaHistoryValid ? 1.0f : 0.0f, sharp, (!isSVP && Device.m_rt_view.pda_3d_active) ? 1.0f : 0.0f, 0.0f);
+	m_cbData.vTaaParams.set(m_taaHistoryValid ? 1.0f : 0.0f, sharp, jitterU, jitterV);
+	m_cbData.vMisc.w = (!isSVP && Device.m_rt_view.pda_3d_active) ? 1.0f : 0.0f;
 	UploadFrameCB();
 
 	// Unbind RTVs before reading rt_Generic_0 as SRV in compute
@@ -2803,16 +2751,38 @@ void CNativeGraphics::PopulateSkyCloudCB(bool sunEnabled, bool isSVP)
 		clampedSunCol.mul(compressedLum / sunColLum);
 	}
 
-	m_cbData.vSsrEnv.set(hemiCol.x, hemiCol.y, hemiCol.z, rainClamped);
+	// X-Ray weather sky_color / fog_color / hemi_color are authored in gamma/sRGB-like units.
+	// At night (low sky/sun luma), convert them toward linear radiance so overcast night clouds stay deep
+	// and brooding instead of glowing milky grey above dark terrain.
+	const float skyRawLum = _max(skyCol.x, 0.0f) * 0.2126f + _max(skyCol.y, 0.0f) * 0.7152f + _max(skyCol.z, 0.0f) * 0.0722f;
+	const float fogRawLum = _max(fogCol.x, 0.0f) * 0.2126f + _max(fogCol.y, 0.0f) * 0.7152f + _max(fogCol.z, 0.0f) * 0.0722f;
+	const float dayLuma = _max(skyRawLum, _max(fogRawLum, sunColLum * 0.65f));
+	const float dayFactor = clampr((dayLuma - 0.14f) / 0.30f, 0.0f, 1.0f);
+	const float nightGamma = 2.05f - 1.05f * dayFactor; // 2.05 at night -> 1.0 in full daylight
+	auto linNight = [nightGamma](const Fvector3& c) -> Fvector3 {
+		return Fvector3{
+			powf(_max(c.x, 0.0f), nightGamma),
+			powf(_max(c.y, 0.0f), nightGamma),
+			powf(_max(c.z, 0.0f), nightGamma)
+		};
+	};
+	const Fvector3 adjSkyCol = linNight(skyCol);
+	const Fvector3 adjFogCol = linNight(fogCol);
+	const Fvector3 adjHemiCol = linNight(hemiCol);
+	// Suppress exaggerated moon/night direct cloud scattering so overcast night clouds don't self-illuminate
+	const float nightSunScale = 0.22f + 0.78f * dayFactor;
+	clampedSunCol.mul(nightSunScale);
+
+	m_cbData.vSsrEnv.set(adjHemiCol.x, adjHemiCol.y, adjHemiCol.z, rainClamped);
 	m_cbData.vSsrFog.w = underground ? 1.0f : 0.0f;
 	m_cbData.vSkyParams.set(skyBlend, cloudsOn, coverage, densityScale);
-	m_cbData.vSkyColor.set(_max(skyCol.x, 0.0f), _max(skyCol.y, 0.0f), _max(skyCol.z, 0.0f), aerialStrength);
+	m_cbData.vSkyColor.set(adjSkyCol.x, adjSkyCol.y, adjSkyCol.z, aerialStrength);
 	m_cbData.vCloudParams.set(float(m_halfWidth), float(m_halfHeight), float(m_frameCounter), cloudTemporal);
 	m_cbData.vCloudColor.set(clampedSunCol.x, clampedSunCol.y, clampedSunCol.z, rainClamped);
 	m_cbData.vCloudWind.set(m_cloudWindAccumX, m_cloudWindAccumZ, 1200.0f, 3100.0f);
 	m_cbData.vCloudShadowParams.set(snapX, snapZ, shadowExtent, shadowStrength);
 	m_cbData.vSunDirWorld.set(toSunW.x, toSunW.y, toSunW.z, sunActive);
-	m_cbData.vFogColorWorld.set(_max(fogCol.x, 0.0f), _max(fogCol.y, 0.0f), _max(fogCol.z, 0.0f), _max(fogFar, 80.0f));
+	m_cbData.vFogColorWorld.set(adjFogCol.x, adjFogCol.y, adjFogCol.z, _max(fogFar, 80.0f));
 }
 
 void CNativeGraphics::DispatchCloudsAndShadows(bool sunEnabled, bool isSVP)
@@ -2903,38 +2873,7 @@ void CNativeGraphics::ApplyCloudShadowsToAccumulator(ID3D11RenderTargetView* acc
 		return;
 	UploadFrameCB();
 
-	ID3D11RenderTargetView* oldRtvs[8]{};
-	ID3D11DepthStencilView* oldDsv = nullptr;
-	HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
-
-	ID3D11BlendState* oldBlend = nullptr;
-	FLOAT oldBlendFactor[4]{};
-	UINT oldSampleMask = 0xFFFFFFFF;
-	HW.pContext->OMGetBlendState(&oldBlend, oldBlendFactor, &oldSampleMask);
-
-	ID3D11DepthStencilState* oldDs = nullptr;
-	UINT oldStencilRef = 0;
-	HW.pContext->OMGetDepthStencilState(&oldDs, &oldStencilRef);
-
-	ID3D11RasterizerState* oldRs = nullptr;
-	HW.pContext->RSGetState(&oldRs);
-
-	UINT numVps = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
-	D3D11_VIEWPORT oldVps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
-	HW.pContext->RSGetViewports(&numVps, oldVps);
-
-	D3D11_PRIMITIVE_TOPOLOGY oldTopo = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
-	HW.pContext->IAGetPrimitiveTopology(&oldTopo);
-
-	ID3D11InputLayout* oldLayout = nullptr;
-	HW.pContext->IAGetInputLayout(&oldLayout);
-
-	ID3D11VertexShader* oldVs = nullptr;
-	ID3D11PixelShader* oldPs = nullptr;
-	ID3D11GeometryShader* oldGs = nullptr;
-	HW.pContext->VSGetShader(&oldVs, nullptr, nullptr);
-	HW.pContext->PSGetShader(&oldPs, nullptr, nullptr);
-	HW.pContext->GSGetShader(&oldGs, nullptr, nullptr);
+	SNativePassStateGuard guard(HW.pContext, 2u, true);
 
 	ID3D11RenderTargetView* outRtv[1] = { accumRtv };
 	HW.pContext->OMSetRenderTargets(1, outRtv, nullptr);
@@ -2960,43 +2899,10 @@ void CNativeGraphics::ApplyCloudShadowsToAccumulator(ID3D11RenderTargetView* acc
 	HW.pContext->PSSetShader(msaa ? m_psCloudShadowApplyMsaa : m_psCloudShadowApply, nullptr, 0);
 
 	ID3D11ShaderResourceView* srvs[2] = { posSrv, cloudShadowSrv };
-	ID3D11Buffer* oldPsCb = nullptr;
-	ID3D11SamplerState* oldPsSmp = nullptr;
-	HW.pContext->PSGetConstantBuffers(0, 1, &oldPsCb);
-	HW.pContext->PSGetSamplers(0, 1, &oldPsSmp);
 	HW.pContext->PSSetConstantBuffers(0, 1, &m_cbFrame);
 	HW.pContext->PSSetShaderResources(0, 2, srvs);
 	HW.pContext->PSSetSamplers(0, 1, &m_smpLinearClamp);
 	HW.pContext->Draw(3, 0);
-
-	ID3D11ShaderResourceView* nullSrvs[2]{};
-	HW.pContext->PSSetShaderResources(0, 2, nullSrvs);
-	RCache.InvalidatePSResources(2);
-	HW.pContext->PSSetConstantBuffers(0, 1, &oldPsCb);
-	HW.pContext->PSSetSamplers(0, 1, &oldPsSmp);
-	_RELEASE(oldPsCb);
-	_RELEASE(oldPsSmp);
-
-	HW.pContext->VSSetShader(oldVs, nullptr, 0);
-	HW.pContext->PSSetShader(oldPs, nullptr, 0);
-	HW.pContext->GSSetShader(oldGs, nullptr, 0);
-	HW.pContext->IASetInputLayout(oldLayout);
-	HW.pContext->IASetPrimitiveTopology(oldTopo);
-	if (numVps > 0) HW.pContext->RSSetViewports(numVps, oldVps);
-	HW.pContext->RSSetState(oldRs);
-	HW.pContext->OMSetDepthStencilState(oldDs, oldStencilRef);
-	HW.pContext->OMSetBlendState(oldBlend, oldBlendFactor, oldSampleMask);
-	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
-
-	_RELEASE(oldVs);
-	_RELEASE(oldPs);
-	_RELEASE(oldGs);
-	_RELEASE(oldLayout);
-	_RELEASE(oldRs);
-	_RELEASE(oldDs);
-	_RELEASE(oldBlend);
-	for (auto* rtv : oldRtvs) _RELEASE(rtv);
-	_RELEASE(oldDsv);
 }
 
 
@@ -3014,38 +2920,7 @@ void CNativeGraphics::ApplySkyAndCloudsToScene(ID3D11RenderTargetView* sceneRtv,
 	PopulateSkyCloudCB(true, isSVP);
 	UploadFrameCB();
 
-	ID3D11RenderTargetView* oldRtvs[8]{};
-	ID3D11DepthStencilView* oldDsv = nullptr;
-	HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
-
-	ID3D11BlendState* oldBlend = nullptr;
-	FLOAT oldBlendFactor[4]{};
-	UINT oldSampleMask = 0xFFFFFFFF;
-	HW.pContext->OMGetBlendState(&oldBlend, oldBlendFactor, &oldSampleMask);
-
-	ID3D11DepthStencilState* oldDs = nullptr;
-	UINT oldStencilRef = 0;
-	HW.pContext->OMGetDepthStencilState(&oldDs, &oldStencilRef);
-
-	ID3D11RasterizerState* oldRs = nullptr;
-	HW.pContext->RSGetState(&oldRs);
-
-	UINT numVps = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
-	D3D11_VIEWPORT oldVps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
-	HW.pContext->RSGetViewports(&numVps, oldVps);
-
-	D3D11_PRIMITIVE_TOPOLOGY oldTopo = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
-	HW.pContext->IAGetPrimitiveTopology(&oldTopo);
-
-	ID3D11InputLayout* oldLayout = nullptr;
-	HW.pContext->IAGetInputLayout(&oldLayout);
-
-	ID3D11VertexShader* oldVs = nullptr;
-	ID3D11PixelShader* oldPs = nullptr;
-	ID3D11GeometryShader* oldGs = nullptr;
-	HW.pContext->VSGetShader(&oldVs, nullptr, nullptr);
-	HW.pContext->PSGetShader(&oldPs, nullptr, nullptr);
-	HW.pContext->GSGetShader(&oldGs, nullptr, nullptr);
+	SNativePassStateGuard guard(HW.pContext, 3u, true);
 
 	ID3D11RenderTargetView* outRtv[1] = { sceneRtv };
 	HW.pContext->OMSetRenderTargets(1, outRtv, nullptr);
@@ -3071,43 +2946,10 @@ void CNativeGraphics::ApplySkyAndCloudsToScene(ID3D11RenderTargetView* sceneRtv,
 	HW.pContext->PSSetShader(msaa ? m_psSkyApplyMsaa : m_psSkyApply, nullptr, 0);
 
 	ID3D11ShaderResourceView* srvs[3] = { posSrv, m_cloudResolvedSrv[m_cloudCurrentIdx], tonemapSrv };
-	ID3D11Buffer* oldPsCb = nullptr;
-	ID3D11SamplerState* oldPsSmp = nullptr;
-	HW.pContext->PSGetConstantBuffers(0, 1, &oldPsCb);
-	HW.pContext->PSGetSamplers(0, 1, &oldPsSmp);
 	HW.pContext->PSSetConstantBuffers(0, 1, &m_cbFrame);
 	HW.pContext->PSSetShaderResources(0, 3, srvs);
 	HW.pContext->PSSetSamplers(0, 1, &m_smpLinearClamp);
 	HW.pContext->Draw(3, 0);
-
-	ID3D11ShaderResourceView* nullSrvs[3]{};
-	HW.pContext->PSSetShaderResources(0, 3, nullSrvs);
-	RCache.InvalidatePSResources(3);
-	HW.pContext->PSSetConstantBuffers(0, 1, &oldPsCb);
-	HW.pContext->PSSetSamplers(0, 1, &oldPsSmp);
-	_RELEASE(oldPsCb);
-	_RELEASE(oldPsSmp);
-
-	HW.pContext->VSSetShader(oldVs, nullptr, 0);
-	HW.pContext->PSSetShader(oldPs, nullptr, 0);
-	HW.pContext->GSSetShader(oldGs, nullptr, 0);
-	HW.pContext->IASetInputLayout(oldLayout);
-	HW.pContext->IASetPrimitiveTopology(oldTopo);
-	if (numVps > 0) HW.pContext->RSSetViewports(numVps, oldVps);
-	HW.pContext->RSSetState(oldRs);
-	HW.pContext->OMSetDepthStencilState(oldDs, oldStencilRef);
-	HW.pContext->OMSetBlendState(oldBlend, oldBlendFactor, oldSampleMask);
-	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
-
-	_RELEASE(oldVs);
-	_RELEASE(oldPs);
-	_RELEASE(oldGs);
-	_RELEASE(oldLayout);
-	_RELEASE(oldRs);
-	_RELEASE(oldDs);
-	_RELEASE(oldBlend);
-	for (auto* rtv : oldRtvs) _RELEASE(rtv);
-	_RELEASE(oldDsv);
 }
 
 
@@ -3290,38 +3132,7 @@ void CNativeGraphics::ApplyAgXTonemap(ID3D11RenderTargetView* dstRtv, ID3D11Shad
 	m_cbData.vTonemapParams.set(float(clampr(mode, 1, 2)), clampr(exposureMult, 0.25f, 3.0f), 1.0f, 0.0f);
 	UploadFrameCB();
 
-	ID3D11RenderTargetView* oldRtvs[8]{};
-	ID3D11DepthStencilView* oldDsv = nullptr;
-	HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
-
-	ID3D11BlendState* oldBlend = nullptr;
-	FLOAT oldBlendFactor[4]{};
-	UINT oldSampleMask = 0xFFFFFFFF;
-	HW.pContext->OMGetBlendState(&oldBlend, oldBlendFactor, &oldSampleMask);
-
-	ID3D11DepthStencilState* oldDs = nullptr;
-	UINT oldStencilRef = 0;
-	HW.pContext->OMGetDepthStencilState(&oldDs, &oldStencilRef);
-
-	ID3D11RasterizerState* oldRs = nullptr;
-	HW.pContext->RSGetState(&oldRs);
-
-	UINT numVps = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
-	D3D11_VIEWPORT oldVps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
-	HW.pContext->RSGetViewports(&numVps, oldVps);
-
-	D3D11_PRIMITIVE_TOPOLOGY oldTopo = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
-	HW.pContext->IAGetPrimitiveTopology(&oldTopo);
-
-	ID3D11InputLayout* oldLayout = nullptr;
-	HW.pContext->IAGetInputLayout(&oldLayout);
-
-	ID3D11VertexShader* oldVs = nullptr;
-	ID3D11PixelShader* oldPs = nullptr;
-	ID3D11GeometryShader* oldGs = nullptr;
-	HW.pContext->VSGetShader(&oldVs, nullptr, nullptr);
-	HW.pContext->PSGetShader(&oldPs, nullptr, nullptr);
-	HW.pContext->GSGetShader(&oldGs, nullptr, nullptr);
+	SNativePassStateGuard guard(HW.pContext, 1u, true);
 
 	ID3D11RenderTargetView* outRtv[1] = { dstRtv };
 	HW.pContext->OMSetRenderTargets(1, outRtv, nullptr);
@@ -3342,38 +3153,9 @@ void CNativeGraphics::ApplyAgXTonemap(ID3D11RenderTargetView* dstRtv, ID3D11Shad
 	HW.pContext->VSSetShader(m_vsApply, nullptr, 0);
 	HW.pContext->GSSetShader(nullptr, nullptr, 0);
 	HW.pContext->PSSetShader(m_psAgxApply, nullptr, 0);
-	ID3D11Buffer* oldPsCb = nullptr;
-	HW.pContext->PSGetConstantBuffers(0, 1, &oldPsCb);
 	HW.pContext->PSSetConstantBuffers(0, 1, &m_cbFrame);
 	HW.pContext->PSSetShaderResources(0, 1, &srcSrv);
 	HW.pContext->Draw(3, 0);
-
-	ID3D11ShaderResourceView* nullSrv[1]{};
-	HW.pContext->PSSetShaderResources(0, 1, nullSrv);
-	RCache.InvalidatePSResources(1);
-	HW.pContext->PSSetConstantBuffers(0, 1, &oldPsCb);
-	_RELEASE(oldPsCb);
-
-	HW.pContext->VSSetShader(oldVs, nullptr, 0);
-	HW.pContext->PSSetShader(oldPs, nullptr, 0);
-	HW.pContext->GSSetShader(oldGs, nullptr, 0);
-	HW.pContext->IASetInputLayout(oldLayout);
-	HW.pContext->IASetPrimitiveTopology(oldTopo);
-	if (numVps > 0) HW.pContext->RSSetViewports(numVps, oldVps);
-	HW.pContext->RSSetState(oldRs);
-	HW.pContext->OMSetDepthStencilState(oldDs, oldStencilRef);
-	HW.pContext->OMSetBlendState(oldBlend, oldBlendFactor, oldSampleMask);
-	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
-
-	_RELEASE(oldVs);
-	_RELEASE(oldPs);
-	_RELEASE(oldGs);
-	_RELEASE(oldLayout);
-	_RELEASE(oldRs);
-	_RELEASE(oldDs);
-	_RELEASE(oldBlend);
-	for (auto* rtv : oldRtvs) _RELEASE(rtv);
-	_RELEASE(oldDsv);
 }
 
 
@@ -3511,38 +3293,7 @@ void CNativeGraphics::ApplyUpscaledColorWithRCAS(ID3D11ShaderResourceView* srcSr
 	m_cbData.vTaaParams.set(1.0f, clampr(sharpness, 0.0f, 1.0f), 0.0f, 0.0f);
 	UploadFrameCB();
 
-	ID3D11RenderTargetView* oldRtvs[8]{};
-	ID3D11DepthStencilView* oldDsv = nullptr;
-	HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
-
-	ID3D11BlendState* oldBlend = nullptr;
-	FLOAT oldBlendFactor[4]{};
-	UINT oldSampleMask = 0xFFFFFFFF;
-	HW.pContext->OMGetBlendState(&oldBlend, oldBlendFactor, &oldSampleMask);
-
-	ID3D11DepthStencilState* oldDs = nullptr;
-	UINT oldStencilRef = 0;
-	HW.pContext->OMGetDepthStencilState(&oldDs, &oldStencilRef);
-
-	ID3D11RasterizerState* oldRs = nullptr;
-	HW.pContext->RSGetState(&oldRs);
-
-	UINT numVps = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
-	D3D11_VIEWPORT oldVps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
-	HW.pContext->RSGetViewports(&numVps, oldVps);
-
-	D3D11_PRIMITIVE_TOPOLOGY oldTopo = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
-	HW.pContext->IAGetPrimitiveTopology(&oldTopo);
-
-	ID3D11InputLayout* oldLayout = nullptr;
-	HW.pContext->IAGetInputLayout(&oldLayout);
-
-	ID3D11VertexShader* oldVs = nullptr;
-	ID3D11PixelShader* oldPs = nullptr;
-	ID3D11GeometryShader* oldGs = nullptr;
-	HW.pContext->VSGetShader(&oldVs, nullptr, nullptr);
-	HW.pContext->PSGetShader(&oldPs, nullptr, nullptr);
-	HW.pContext->GSGetShader(&oldGs, nullptr, nullptr);
+	SNativePassStateGuard guard(HW.pContext, 2u, true);
 
 	ID3D11RenderTargetView* outRtv[1] = { dstRtv };
 	HW.pContext->OMSetRenderTargets(1, outRtv, nullptr);
@@ -3565,38 +3316,9 @@ void CNativeGraphics::ApplyUpscaledColorWithRCAS(ID3D11ShaderResourceView* srcSr
 	HW.pContext->PSSetShader(msaa ? m_psRcasApplyMsaa : m_psRcasApply, nullptr, 0);
 
 	ID3D11ShaderResourceView* psSrvs[2] = { srcSrv, motionVecSrv };
-	ID3D11Buffer* oldPsCb = nullptr;
-	HW.pContext->PSGetConstantBuffers(0, 1, &oldPsCb);
 	HW.pContext->PSSetConstantBuffers(0, 1, &m_cbFrame);
 	HW.pContext->PSSetShaderResources(0, 2, psSrvs);
 	HW.pContext->Draw(3, 0);
-
-	ID3D11ShaderResourceView* nullSrvs[2]{};
-	HW.pContext->PSSetShaderResources(0, 2, nullSrvs);
-	RCache.InvalidatePSResources(2);
-	HW.pContext->PSSetConstantBuffers(0, 1, &oldPsCb);
-	_RELEASE(oldPsCb);
-
-	HW.pContext->VSSetShader(oldVs, nullptr, 0);
-	HW.pContext->PSSetShader(oldPs, nullptr, 0);
-	HW.pContext->GSSetShader(oldGs, nullptr, 0);
-	HW.pContext->IASetInputLayout(oldLayout);
-	HW.pContext->IASetPrimitiveTopology(oldTopo);
-	if (numVps > 0) HW.pContext->RSSetViewports(numVps, oldVps);
-	HW.pContext->RSSetState(oldRs);
-	HW.pContext->OMSetDepthStencilState(oldDs, oldStencilRef);
-	HW.pContext->OMSetBlendState(oldBlend, oldBlendFactor, oldSampleMask);
-	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
-
-	_RELEASE(oldVs);
-	_RELEASE(oldPs);
-	_RELEASE(oldGs);
-	_RELEASE(oldLayout);
-	_RELEASE(oldRs);
-	_RELEASE(oldDs);
-	_RELEASE(oldBlend);
-	for (auto* rtv : oldRtvs) _RELEASE(rtv);
-	_RELEASE(oldDsv);
 }
 
 
@@ -3671,6 +3393,105 @@ void CNativeGraphics::UpscalePosAndHeat(ID3D11ShaderResourceView* posSrv, ID3D11
 	ID3D11ShaderResourceView* nullSrvs[2]{};
 	HW.pContext->PSSetShaderResources(0, 2, nullSrvs);
 	RCache.InvalidatePSResources(2);
+
+	HW.pContext->VSSetShader(oldVs, nullptr, 0);
+	HW.pContext->PSSetShader(oldPs, nullptr, 0);
+	HW.pContext->GSSetShader(oldGs, nullptr, 0);
+	HW.pContext->IASetInputLayout(oldLayout);
+	HW.pContext->IASetPrimitiveTopology(oldTopo);
+	if (numVps > 0) HW.pContext->RSSetViewports(numVps, oldVps);
+	HW.pContext->RSSetState(oldRs);
+	HW.pContext->OMSetDepthStencilState(oldDs, oldStencilRef);
+	HW.pContext->OMSetBlendState(oldBlend, oldBlendFactor, oldSampleMask);
+	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
+
+	_RELEASE(oldVs);
+	_RELEASE(oldPs);
+	_RELEASE(oldGs);
+	_RELEASE(oldLayout);
+	_RELEASE(oldRs);
+	_RELEASE(oldDs);
+	_RELEASE(oldBlend);
+	for (auto* rtv : oldRtvs) _RELEASE(rtv);
+	_RELEASE(oldDsv);
+}
+
+void CNativeGraphics::CopyTextureToRtv(ID3D11RenderTargetView* dstRtv, ID3D11ShaderResourceView* srcSrv, u32 width, u32 height)
+{
+	if (!dstRtv || !srcSrv || width == 0 || height == 0 || !EnsureShaders())
+		return;
+	PIX_EVENT(NATIVE_COPY_TEXTURE_TO_RTV);
+	DrawFullscreenApply(dstRtv, srcSrv, nullptr, nullptr, nullptr, width, height, 6, 0, false);
+}
+
+void CNativeGraphics::CopyDepthToDsv(ID3D11ShaderResourceView* depthSrv, ID3D11DepthStencilView* dstDsv, u32 width, u32 height)
+{
+	if (!depthSrv || !dstDsv || !HW.pContext || width == 0 || height == 0)
+		return;
+	if (!EnsureShaders() || !m_vsApply || !m_psDepthUpscale || !m_dsDepthWriteAlways)
+		return;
+
+	PIX_EVENT(NATIVE_DEPTH_UPSCALE);
+
+	ID3D11RenderTargetView* oldRtvs[8]{};
+	ID3D11DepthStencilView* oldDsv = nullptr;
+	HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
+
+	ID3D11BlendState* oldBlend = nullptr;
+	FLOAT oldBlendFactor[4]{};
+	UINT oldSampleMask = 0xFFFFFFFF;
+	HW.pContext->OMGetBlendState(&oldBlend, oldBlendFactor, &oldSampleMask);
+
+	ID3D11DepthStencilState* oldDs = nullptr;
+	UINT oldStencilRef = 0;
+	HW.pContext->OMGetDepthStencilState(&oldDs, &oldStencilRef);
+
+	ID3D11RasterizerState* oldRs = nullptr;
+	HW.pContext->RSGetState(&oldRs);
+
+	UINT numVps = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+	D3D11_VIEWPORT oldVps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+	HW.pContext->RSGetViewports(&numVps, oldVps);
+
+	D3D11_PRIMITIVE_TOPOLOGY oldTopo = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+	HW.pContext->IAGetPrimitiveTopology(&oldTopo);
+
+	ID3D11InputLayout* oldLayout = nullptr;
+	HW.pContext->IAGetInputLayout(&oldLayout);
+
+	ID3D11VertexShader* oldVs = nullptr;
+	ID3D11PixelShader* oldPs = nullptr;
+	ID3D11GeometryShader* oldGs = nullptr;
+	HW.pContext->VSGetShader(&oldVs, nullptr, nullptr);
+	HW.pContext->PSGetShader(&oldPs, nullptr, nullptr);
+	HW.pContext->GSGetShader(&oldGs, nullptr, nullptr);
+
+	HW.pContext->OMSetRenderTargets(0, nullptr, dstDsv);
+
+	D3D11_VIEWPORT vp{};
+	vp.Width = float(width);
+	vp.Height = float(height);
+	vp.MinDepth = 0.0f;
+	vp.MaxDepth = 1.0f;
+	HW.pContext->RSSetViewports(1, &vp);
+
+	const FLOAT bf[4] = { 0.f, 0.f, 0.f, 0.f };
+	HW.pContext->OMSetBlendState(m_blendReplace, bf, 0xFFFFFFFF);
+	HW.pContext->OMSetDepthStencilState(m_dsDepthWriteAlways, 0);
+	HW.pContext->RSSetState(m_rsNoCull);
+
+	HW.pContext->IASetInputLayout(nullptr);
+	HW.pContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	HW.pContext->VSSetShader(m_vsApply, nullptr, 0);
+	HW.pContext->GSSetShader(nullptr, nullptr, 0);
+	HW.pContext->PSSetShader(m_psDepthUpscale, nullptr, 0);
+
+	HW.pContext->PSSetShaderResources(0, 1, &depthSrv);
+	HW.pContext->Draw(3, 0);
+
+	ID3D11ShaderResourceView* nullSrv = nullptr;
+	HW.pContext->PSSetShaderResources(0, 1, &nullSrv);
+	RCache.InvalidatePSResources(1);
 
 	HW.pContext->VSSetShader(oldVs, nullptr, 0);
 	HW.pContext->PSSetShader(oldPs, nullptr, 0);

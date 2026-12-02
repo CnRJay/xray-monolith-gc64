@@ -555,7 +555,7 @@ bool svpCamera()
 		// the fit drops the old optic's value and reseeds at the next settle
 		const bool epoch = (params.svp_optic_epoch != s_ratio_epoch);
 		s_ratio_epoch = params.svp_optic_epoch;
-		const bool can_track = (aim_rot > 0.999f) && !alt_sight;
+		const bool can_track = params.IsSVPActive() && (aim_rot > 0.999f) && !alt_sight;
 		if (analytic_ok)
 		{
 			// a session gap or an optic swap drops the latch, the raise value is meaningless so the
@@ -576,10 +576,20 @@ bool svpCamera()
 		const float cfg_max = (fovp_c.x > EPS) ? fov_aim / deg2rad(svp_factor_to_fov(fovp_c.x, fscale_c)) : 0.f;
 		static float s_mag_ceiling = 0.f;
 		static u32 s_ceiling_frame = 0;
-		if (Device.dwFrame != s_ceiling_frame + 1) s_mag_ceiling = 0.f; // session gap drops the hold
+		static u32 s_ceiling_session = u32(-1);
+		static u32 s_ceiling_epoch = 0;
+		// drop the latched ceiling whenever SVP is inactive, a new ADS session begins, or the optic changes;
+		// otherwise the un-ADS frame (zoomed=0, rot=1.000, cleared typed config -> raw LTX scope_zoom_factor)
+		// poisons s_mag_ceiling and clamps the entire next ADS raise until rot > 0.999f snaps it back up.
+		if (!params.IsSVPActive() || Device.dwFrame != s_ceiling_frame + 1
+			|| camera_session != s_ceiling_session || params.svp_optic_epoch != s_ceiling_epoch)
+			s_mag_ceiling = 0.f;
 		s_ceiling_frame = Device.dwFrame;
+		s_ceiling_session = camera_session;
+		s_ceiling_epoch = params.svp_optic_epoch;
 		const float rot_c = g_pGamePersistent->m_pGShaderConstants->hud_params.x;
-		if (cfg_max > EPS && rot_c > 0.999f) s_mag_ceiling = cfg_max; // latch the settled config max
+		if (params.IsSVPActive() && !params.svp_alt_sight && cfg_max > EPS && rot_c > 0.999f)
+			s_mag_ceiling = cfg_max; // latch the settled config max
 		const float ceiling = (s_mag_ceiling > EPS) ? s_mag_ceiling : cfg_max;
 		if (ceiling > EPS && scope_magnification > ceiling) scope_magnification = ceiling;
 	}
@@ -859,7 +869,11 @@ bool svpCamera()
 
 	float fNearPlane_hud, fFarPlane_hud;
 	Device.matrices[0].mProject.decompose_projection(_, _, fNearPlane_hud, fFarPlane_hud);
-	auto svp_proj = Fmatrix().build_projection(vfov_use, aspect, near_plane, fFarPlane);
+	// Keep the SVP world projection at full main-camera near plane (0.20 m unless manually overridden)
+	// so 24-bit depth precision at distant magnified targets never degrades into z-fighting when a rifle
+	// barrel/front sight pulls svp_auto_near down to 5 mm; svp_proj_hud carries the tight weapon near plane.
+	const float world_near = near_manual ? near_plane : fNearPlane;
+	auto svp_proj = Fmatrix().build_projection(vfov_use, aspect, world_near, fFarPlane);
 	auto svp_proj_hud = Fmatrix().build_projection(vfov_use, aspect, near_plane, fFarPlane_hud);
 	// Place the objective axis on its physical eyepiece chart point
 	if (entrance_ray_mode == 2)
@@ -936,6 +950,7 @@ bool svpCamera()
 		const u32 jf = Device.dwFrame; // latch once, stable on the render thread this frame
 		Fvector2 jpx = svp_jitter_offset(jf);
 		svp_apply_jitter(svp_proj, jpx, (float)RImplementation.TargetSVP->Width, (float)RImplementation.TargetSVP->Height);
+		svp_apply_jitter(svp_proj_hud, jpx, (float)RImplementation.TargetSVP->Width, (float)RImplementation.TargetSVP->Height);
 		Device.m_SecondViewport.svp_jitter_px = jpx;
 	}
 

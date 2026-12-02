@@ -9,6 +9,24 @@ Texture2D<float4>   g_Position : register(t1);
 Texture2D<float>  g_RainOcc  : register(t2);
 Texture3D<float4> g_STBN     : register(t3);
 
+struct SRainClusterLight
+{
+    float4 posRange;
+    float4 colorType;
+    float4 dirCone;
+    float4 spotExtra;
+};
+
+cbuffer NativeRainClusterCB : register(b1)
+{
+    float4 vRainClusterParams; // x = gridX, y = gridY, z = gridZ, w = lightCount
+    float4 vRainClusterDepth;  // x = zNear, y = zFar, z = logScale, w = logBias
+};
+
+StructuredBuffer<SRainClusterLight> g_RainLights  : register(t4);
+StructuredBuffer<uint2>             g_RainGrid    : register(t5);
+StructuredBuffer<uint>              g_RainIndices : register(t6);
+
 SamplerState g_SmpPoint             : register(s0);
 SamplerComparisonState g_SmpShadowCmp : register(s1);
 
@@ -126,6 +144,13 @@ float4 main(PSIn i) : SV_Target
 
     float stormStrength = saturate(rainDens * 0.75f + rainDens * rainDens * 0.65f) * rainInt;
     float totalSheet = 0.0f;
+    float3 dynRainLight = float3(0.0f, 0.0f, 0.0f);
+    bool hasClusters = (vMisc.w > 0.5f && vRainClusterParams.w > 0.5f);
+    uint gx = (uint)max(vRainClusterParams.x, 1.0f);
+    uint gy = (uint)max(vRainClusterParams.y, 1.0f);
+    uint gz = (uint)max(vRainClusterParams.z, 1.0f);
+    uint cx = min((uint)(i.uv.x * float(gx)), gx - 1u);
+    uint cy = min((uint)(i.uv.y * float(gy)), gy - 1u);
 
     [unroll]
     for (int l = 0; l < 4; ++l)
@@ -163,10 +188,55 @@ float4 main(PSIn i) : SV_Target
         // Very subtle volumetric storm curtain body only on mid/far layers (scaled to scene luminance, never glowing blobs)
         float mistBody = (l >= 2) ? (rainDens * rainDens * 0.028f * squall * float(l - 1) * 0.5f) : 0.0f;
 
-        totalSheet += (sheet * kLayerWeight[l] * horizonFactor + mistBody) * depthVis * cover * squall;
+        float layerContrib = (sheet * kLayerWeight[l] * horizonFactor + mistBody) * depthVis * cover * squall;
+        totalSheet += layerContrib;
+
+        // Forward+ clustered dynamic lighting on rain curtains (flashlights, campfires, muzzle flashes, lamps)
+        if (hasClusters && layerContrib > 0.005f && l < 3)
+        {
+            float3 sampleView = viewRay * d;
+            float vz = max(sampleView.z, vRainClusterDepth.x);
+            if (vz < vRainClusterDepth.y)
+            {
+                uint cz = min((uint)max(floor(log(vz) * vRainClusterDepth.z + vRainClusterDepth.w), 0.0f), gz - 1u);
+                uint2 grid = g_RainGrid[cx + cy * gx + cz * (gx * gy)];
+                uint maxLights = min(grid.y, 16u);
+                float3 layerLight = float3(0.0f, 0.0f, 0.0f);
+                [loop]
+                for (uint k = 0u; k < maxLights; ++k)
+                {
+                    SRainClusterLight L = g_RainLights[g_RainIndices[grid.x + k]];
+                    float3 toLight = L.posRange.xyz - sampleView;
+                    float distSq = dot(toLight, toLight);
+                    float rangeSq = L.posRange.w * L.posRange.w;
+                    if (distSq >= rangeSq)
+                        continue;
+
+                    float invDist = rsqrt(max(distSq, 1e-4f));
+                    float3 lDir = toLight * invDist;
+                    float atten = saturate(1.0f - distSq / max(rangeSq, 1e-4f));
+                    atten = (atten * atten) / (1.0f + distSq * 0.22f);
+
+                    if (L.colorType.w > 0.5f)
+                    {
+                        float cosAng = dot(-lDir, L.dirCone.xyz);
+                        if (cosAng <= L.dirCone.w)
+                            continue;
+                        float cone = saturate((cosAng - L.dirCone.w) * L.spotExtra.x);
+                        atten *= cone * cone;
+                    }
+
+                    // Raindrop Mie glint toward/away from light beam (dramatic headlamp rain needles!)
+                    float cosTheta = abs(dot(viewRay, lDir));
+                    float glint = 0.55f + 0.95f * pow(cosTheta, 2.0f);
+                    layerLight += L.colorType.rgb * (atten * glint);
+                }
+                dynRainLight += min(layerLight, float3(2.2f, 2.2f, 2.2f)) * (layerContrib * 0.85f);
+            }
+        }
     }
 
-    // Physically lit rain color (sky/hemi ambient + gentle forward scatter toward sun/sky break)
+    // Physically lit rain color (sky/hemi ambient + gentle forward scatter toward sun/sky break + clustered dynamic lights)
     float3 rainRgb = vRainColor.rgb;
     if (vSunDirView.w > 0.5f)
     {
@@ -175,5 +245,7 @@ float4 main(PSIn i) : SV_Target
     }
 
     float alpha = saturate(totalSheet * stormStrength * 0.52f);
-    return float4(rainRgb, alpha);
+    if (alpha > 1e-3f)
+        rainRgb += dynRainLight / max(totalSheet, 0.15f);
+    return float4(min(rainRgb, float3(3.0f, 3.0f, 3.0f)), alpha);
 }

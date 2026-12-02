@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "r4_native_lighting.h"
+#include "r4_shader_cache.h"
 #include "../xrRender/xrRender_console.h"
 #include <d3dcompiler.h>
 
@@ -26,29 +27,8 @@ namespace
 
 	bool CompileShaderFromGamedata(LPCSTR relPath, LPCSTR target, const D3D_SHADER_MACRO* macros, ID3DBlob** outBlob)
 	{
-		string_path fullPath;
-		FS.update_path(fullPath, "$game_shaders$", relPath);
-		if (!FS.exist(fullPath))
-		{
-			Msg("! [NativeLighting] Missing shader file: %s", fullPath);
-			return false;
-		}
-
-		WCHAR wpath[MAX_PATH * 2];
-		MultiByteToWideChar(CP_ACP, 0, fullPath, -1, wpath, sizeof(wpath) / sizeof(wpath[0]));
-
-		ID3DBlob* errBlob = nullptr;
-		const UINT flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
-		HRESULT hr = D3DCompileFromFile(wpath, macros, D3D_COMPILE_STANDARD_FILE_INCLUDE, "main", target, flags, 0, outBlob, &errBlob);
-		if (FAILED(hr))
-		{
-			Msg("! [NativeLighting] Failed to compile %s (%s): hr=0x%08X %s",
-				relPath, target, (u32)hr, errBlob ? (const char*)errBlob->GetBufferPointer() : "");
-			SafeRelease(errBlob);
-			return false;
-		}
-		SafeRelease(errBlob);
-		return true;
+		return CDX11ShaderCache::Instance().CompileOrLoadFromFile(
+			relPath, "main", target, macros, CDX11ShaderCache::kNativeFastFlags, outBlob, "NativeLighting");
 	}
 
 	ID3D11ComputeShader* CreateCS(LPCSTR relPath, bool msaa)
@@ -99,41 +79,7 @@ namespace
 		ID3D11DepthStencilState* dsState,
 		u32 width, u32 height)
 	{
-		// Save full DX11 pipeline state so RCache / StateManager caches stay 100% intact
-		ID3D11RenderTargetView* oldRtvs[8] = {};
-		ID3D11DepthStencilView* oldDsv = nullptr;
-		ID3D11BlendState* oldBlend = nullptr;
-		FLOAT oldBlendFactor[4] = {};
-		UINT oldSampleMask = 0;
-		ID3D11DepthStencilState* oldDs = nullptr;
-		UINT oldStencilRef = 0;
-		ID3D11RasterizerState* oldRs = nullptr;
-		D3D11_VIEWPORT oldVp = {};
-		UINT numVp = 1;
-		ID3D11VertexShader* oldVs = nullptr;
-		ID3D11PixelShader* oldPs = nullptr;
-		ID3D11GeometryShader* oldGs = nullptr;
-		ID3D11HullShader* oldHs = nullptr;
-		ID3D11DomainShader* oldDsShader = nullptr;
-		ID3D11InputLayout* oldIl = nullptr;
-		D3D11_PRIMITIVE_TOPOLOGY oldTopo = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
-		ID3D11Buffer* oldPsCb = nullptr;
-		ID3D11SamplerState* oldPsSmps[4] = {};
-
-		ctx->OMGetRenderTargets(8, oldRtvs, &oldDsv);
-		ctx->OMGetBlendState(&oldBlend, oldBlendFactor, &oldSampleMask);
-		ctx->OMGetDepthStencilState(&oldDs, &oldStencilRef);
-		ctx->RSGetState(&oldRs);
-		ctx->RSGetViewports(&numVp, &oldVp);
-		ctx->VSGetShader(&oldVs, nullptr, nullptr);
-		ctx->PSGetShader(&oldPs, nullptr, nullptr);
-		ctx->GSGetShader(&oldGs, nullptr, nullptr);
-		ctx->HSGetShader(&oldHs, nullptr, nullptr);
-		ctx->DSGetShader(&oldDsShader, nullptr, nullptr);
-		ctx->IAGetInputLayout(&oldIl);
-		ctx->IAGetPrimitiveTopology(&oldTopo);
-		ctx->PSGetConstantBuffers(0, 1, &oldPsCb);
-		ctx->PSGetSamplers(0, 4, oldPsSmps);
+		SNativePassStateGuard guard(ctx, srvCount > 0 ? srvCount : 1u, true);
 
 		D3D11_VIEWPORT vp = {};
 		vp.Width = float(width);
@@ -162,45 +108,6 @@ namespace
 			ctx->PSSetSamplers(0, smpCount, smps);
 
 		ctx->Draw(3, 0);
-
-		ID3D11ShaderResourceView* nullSrvs[16] = {};
-		if (srvCount > 0)
-		{
-			const u32 unbindCount = srvCount > 16 ? 16 : srvCount;
-			ctx->PSSetShaderResources(0, unbindCount, nullSrvs);
-			RCache.InvalidatePSResources(unbindCount);
-		}
-
-		// Restore exact previous DX11 pipeline state
-		ctx->OMSetRenderTargets(8, oldRtvs, oldDsv);
-		ctx->OMSetBlendState(oldBlend, oldBlendFactor, oldSampleMask);
-		ctx->OMSetDepthStencilState(oldDs, oldStencilRef);
-		ctx->RSSetState(oldRs);
-		if (numVp > 0)
-			ctx->RSSetViewports(1, &oldVp);
-		ctx->VSSetShader(oldVs, nullptr, 0);
-		ctx->PSSetShader(oldPs, nullptr, 0);
-		ctx->GSSetShader(oldGs, nullptr, 0);
-		ctx->HSSetShader(oldHs, nullptr, 0);
-		ctx->DSSetShader(oldDsShader, nullptr, 0);
-		ctx->IASetInputLayout(oldIl);
-		ctx->IASetPrimitiveTopology(oldTopo);
-		ctx->PSSetConstantBuffers(0, 1, &oldPsCb);
-		ctx->PSSetSamplers(0, 4, oldPsSmps);
-
-		for (auto*& rtv : oldRtvs) SafeRelease(rtv);
-		SafeRelease(oldDsv);
-		SafeRelease(oldBlend);
-		SafeRelease(oldDs);
-		SafeRelease(oldRs);
-		SafeRelease(oldVs);
-		SafeRelease(oldPs);
-		SafeRelease(oldGs);
-		SafeRelease(oldHs);
-		SafeRelease(oldDsShader);
-		SafeRelease(oldIl);
-		SafeRelease(oldPsCb);
-		for (auto*& s : oldPsSmps) SafeRelease(s);
 	}
 }
 
@@ -243,16 +150,20 @@ void CNativeLighting::DestroyShaders()
 		SafeRelease(m_psPbrLighting[i]);
 		SafeRelease(m_psClusteredLighting[i]);
 		SafeRelease(m_psPomRelief[i]);
+		SafeRelease(m_psSceneComposite[i]);
 	}
 	SafeRelease(m_psPcssApply);
 	SafeRelease(m_csLightCull);
+	SafeRelease(m_psForwardLights);
 
 	SafeRelease(m_cb);
+	SafeRelease(m_clusterForwardCb);
 	SafeRelease(m_smpPointClamp);
 	SafeRelease(m_smpLinearClamp);
 	SafeRelease(m_smpShadowCmp);
 	SafeRelease(m_blendMul);
 	SafeRelease(m_blendAdd);
+	SafeRelease(m_blendComposite);
 	SafeRelease(m_rsNoCull);
 	SafeRelease(m_dsDisable);
 
@@ -291,6 +202,13 @@ bool CNativeLighting::EnsureShaders()
 	cbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
 	if (FAILED(HW.pDevice->CreateBuffer(&cbd, nullptr, &m_cb)))
 		return false;
+
+	D3D11_BUFFER_DESC fcbd = {};
+	fcbd.ByteWidth = sizeof(Fvector4) * 2;
+	fcbd.Usage = D3D11_USAGE_DYNAMIC;
+	fcbd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+	fcbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+	HW.pDevice->CreateBuffer(&fcbd, nullptr, &m_clusterForwardCb);
 
 	D3D11_SAMPLER_DESC sd = {};
 	sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
@@ -333,6 +251,18 @@ bool CNativeLighting::EnsureShaders()
 	abd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
 	HW.pDevice->CreateBlendState(&abd, &m_blendAdd);
 
+	// Fused composite blend: Dst_new = Src.rgb * 1 + Dst_old * Src.a
+	D3D11_BLEND_DESC cbdBlend = {};
+	cbdBlend.RenderTarget[0].BlendEnable = TRUE;
+	cbdBlend.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+	cbdBlend.RenderTarget[0].DestBlend = D3D11_BLEND_SRC_ALPHA;
+	cbdBlend.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+	cbdBlend.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
+	cbdBlend.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+	cbdBlend.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+	cbdBlend.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
+	HW.pDevice->CreateBlendState(&cbdBlend, &m_blendComposite);
+
 	D3D11_RASTERIZER_DESC rsd = {};
 	rsd.FillMode = D3D11_FILL_SOLID;
 	rsd.CullMode = D3D11_CULL_NONE;
@@ -367,6 +297,17 @@ bool CNativeLighting::EnsureShaders()
 	{
 		m_psPomRelief[0] = CreatePS("r3\\native_pom_relief.ps", false);
 		m_psPomRelief[1] = CreatePS("r3\\native_pom_relief.ps", true);
+	}
+	FS.update_path(checkPath, "$game_shaders$", "r3\\native_scene_composite.ps");
+	if (FS.exist(checkPath))
+	{
+		m_psSceneComposite[0] = CreatePS("r3\\native_scene_composite.ps", false);
+		m_psSceneComposite[1] = CreatePS("r3\\native_scene_composite.ps", true);
+	}
+	FS.update_path(checkPath, "$game_shaders$", "r3\\native_forward_lights.ps");
+	if (FS.exist(checkPath))
+	{
+		m_psForwardLights = CreatePS("r3\\native_forward_lights.ps", false);
 	}
 
 	m_shadersReady = (m_vsFullscreen && m_csPcssSun[0] && m_csPcssDenoise[0] && m_psPcssApply && m_psPbrLighting[0]);
@@ -733,6 +674,17 @@ void CNativeLighting::BuildLightClusters(
 	cb.vClusterDepth.set(zNear, zFar, logScale, logBias);
 	UpdateCB(cb);
 
+	if (m_clusterForwardCb)
+	{
+		D3D11_MAPPED_SUBRESOURCE fmapped = {};
+		if (SUCCEEDED(HW.pContext->Map(m_clusterForwardCb, 0, D3D11_MAP_WRITE_DISCARD, 0, &fmapped)))
+		{
+			Fvector4 fwdData[2] = { cb.vClusterParams, cb.vClusterDepth };
+			CopyMemory(fmapped.pData, fwdData, sizeof(fwdData));
+			HW.pContext->Unmap(m_clusterForwardCb, 0);
+		}
+	}
+
 	PIX_EVENT(NATIVE_CLUSTER_LIGHT_CULL);
 	rg.Pass("NativeCluster_Cull")
 		.ReadSRV(m_clusterLightsSrv)
@@ -847,5 +799,140 @@ void CNativeLighting::ApplyPOMReliefToScene(
 			ID3D11SamplerState* smps[1] = { m_smpLinearClamp };
 			DrawFullscreenPass(ctx, sceneRtv, m_vsFullscreen, ps, m_cb,
 				srvs, 3, smps, 1, m_blendMul, m_rsNoCull, m_dsDisable, width, height);
+		});
+}
+
+bool CNativeLighting::ApplyFusedSceneComposite(
+	CRenderGraph& rg,
+	ID3D11RenderTargetView* sceneRtv,
+	ID3D11ShaderResourceView* posSrv,
+	ID3D11ShaderResourceView* colorSrv,
+	ID3D11ShaderResourceView* contactSrv,
+	ID3D11ShaderResourceView* ssrSrv,
+	bool enablePBR,
+	bool enableClustered,
+	bool enablePOM,
+	u32 width, u32 height,
+	bool msaa)
+{
+	if (!ps_r4_native_graphics || !sceneRtv || !posSrv || !colorSrv || !EnsureShaders())
+		return false;
+
+	ID3D11PixelShader* ps = m_psSceneComposite[msaa ? 1 : 0];
+	if (!ps || !m_blendComposite)
+		return false;
+
+	const SRenderViewContext& vc = rg.GetViewContext();
+	const bool wantSSR = (ssrSrv != nullptr);
+	const bool wantPBR = enablePBR && vc.bSunActive && (ps_r4_native_pbr_lighting || ps_r4_native_foliage_sss > 0.001f);
+	const bool wantCluster = enableClustered && m_clustersBuiltThisFrame && m_clusterLightCount > 0 &&
+		m_clusterLightsSrv && m_clusterGridSrv && m_clusterIndicesSrv;
+	const bool wantPOM = enablePOM && vc.bSunActive && ps_r4_native_pom && ps_r4_native_pom_strength > 0.001f;
+
+	if (!wantSSR && !wantPBR && !wantCluster && !wantPOM)
+		return true;
+
+	ID3D11ShaderResourceView* pcssSrv = m_pcssBuiltThisFrame ? m_pcssResolvedSrv : nullptr;
+
+	const float zNear = std::max(vc.zNear, 0.2f);
+	const float zFar = 200.0f;
+	const float logScale = float(CLUSTER_GRID_Z) / std::log(zFar / zNear);
+	const float logBias = -float(CLUSTER_GRID_Z) * std::log(zNear) / std::log(zFar / zNear);
+	const float clearSkyFactor = clampr(1.0f - vc.fRainDensity * 1.4f, 0.0f, 1.0f) * clampr(vc.fSunIntensity * 1.25f, 0.0f, 1.0f);
+
+	SNativeLightingCB cb = {};
+	cb.mView = vc.mView;
+	cb.mInvView = vc.mInvView;
+	cb.mProj = vc.mProj;
+	cb.vScreenParams.set(float(width), float(height), 1.0f / float(width), 1.0f / float(height));
+	cb.vProjParams.set(vc.mProj._11, vc.mProj._22, vc.mProj._31, vc.mProj._32);
+	cb.vSunDirView.set(-vc.vSunDirView.x, -vc.vSunDirView.y, -vc.vSunDirView.z, vc.bSunActive ? 1.0f : 0.0f);
+	cb.vSunColor.set(vc.vSunColor.x, vc.vSunColor.y, vc.vSunColor.z, clearSkyFactor);
+	cb.vPbrParams.set(ps_r4_native_pbr_lighting ? 1.0f : 0.0f, ps_r4_native_foliage_sss, ps_r4_native_pom_strength, 45.0f);
+	cb.vClusterParams.set(float(CLUSTER_GRID_X), float(CLUSTER_GRID_Y), float(CLUSTER_GRID_Z), float(m_clusterLightCount));
+	cb.vClusterDepth.set(zNear, zFar, logScale, logBias);
+	cb.vMisc.set(vc.isSVP ? 1.0f : 0.0f, msaa ? 1.0f : 0.0f, contactSrv ? 1.0f : 0.0f, pcssSrv ? 1.0f : 0.0f);
+	cb.vCompositeFlags.set(wantSSR ? 1.0f : 0.0f, wantPBR ? 1.0f : 0.0f, wantCluster ? 1.0f : 0.0f, wantPOM ? 1.0f : 0.0f);
+	UpdateCB(cb);
+
+	PIX_EVENT(NATIVE_SCENE_COMPOSITE_FUSED);
+	rg.Pass("NativeSceneComposite_Fused")
+		.ReadSRV(posSrv)
+		.ReadSRV(colorSrv)
+		.ReadSRV(pcssSrv)
+		.ReadSRV(contactSrv)
+		.ReadSRV(wantCluster ? m_clusterLightsSrv : nullptr)
+		.ReadSRV(wantCluster ? m_clusterGridSrv : nullptr)
+		.ReadSRV(wantCluster ? m_clusterIndicesSrv : nullptr)
+		.ReadSRV(ssrSrv)
+		.WriteRTV(sceneRtv)
+		.Execute(HW.pContext, [&](ID3D11DeviceContext* ctx)
+		{
+			ID3D11ShaderResourceView* srvs[8] = {
+				posSrv,
+				colorSrv,
+				pcssSrv,
+				contactSrv,
+				wantCluster ? m_clusterLightsSrv : nullptr,
+				wantCluster ? m_clusterGridSrv : nullptr,
+				wantCluster ? m_clusterIndicesSrv : nullptr,
+				ssrSrv
+			};
+			ID3D11SamplerState* smps[1] = { m_smpLinearClamp };
+			DrawFullscreenPass(ctx, sceneRtv, m_vsFullscreen, ps, m_cb,
+				srvs, 8, smps, 1, m_blendComposite, m_rsNoCull, m_dsDisable, width, height);
+		});
+
+	return true;
+}
+
+void CNativeLighting::ApplyForwardParticleLighting(
+	CRenderGraph& rg,
+	ID3D11RenderTargetView* sceneRtv,
+	ID3D11ShaderResourceView* posSrv,
+	ID3D11ShaderResourceView* preForwardSrv,
+	ID3D11ShaderResourceView* postForwardSrv,
+	u32 width, u32 height)
+{
+	if (!ps_r4_native_graphics || !ps_r4_clustered_lights || !m_clustersBuiltThisFrame || m_clusterLightCount == 0)
+		return;
+	if (!sceneRtv || !posSrv || !preForwardSrv || !postForwardSrv || !m_psForwardLights ||
+		!m_clusterLightsSrv || !m_clusterGridSrv || !m_clusterIndicesSrv)
+		return;
+
+	const SRenderViewContext& vc = rg.GetViewContext();
+	const float zNear = std::max(vc.zNear, 0.2f);
+	const float zFar = 200.0f;
+	const float logScale = float(CLUSTER_GRID_Z) / std::log(zFar / zNear);
+	const float logBias = -float(CLUSTER_GRID_Z) * std::log(zNear) / std::log(zFar / zNear);
+
+	SNativeLightingCB cb = {};
+	cb.mView = vc.mView;
+	cb.mInvView = vc.mInvView;
+	cb.mProj = vc.mProj;
+	cb.vScreenParams.set(float(width), float(height), 1.0f / float(width), 1.0f / float(height));
+	cb.vProjParams.set(vc.mProj._11, vc.mProj._22, vc.mProj._31, vc.mProj._32);
+	cb.vClusterParams.set(float(CLUSTER_GRID_X), float(CLUSTER_GRID_Y), float(CLUSTER_GRID_Z), float(m_clusterLightCount));
+	cb.vClusterDepth.set(zNear, zFar, logScale, logBias);
+	UpdateCB(cb);
+
+	PIX_EVENT(NATIVE_FORWARD_PARTICLE_LIGHTS);
+	rg.Pass("NativeForward_Particles")
+		.ReadSRV(posSrv)
+		.ReadSRV(preForwardSrv)
+		.ReadSRV(postForwardSrv)
+		.ReadSRV(m_clusterLightsSrv)
+		.ReadSRV(m_clusterGridSrv)
+		.ReadSRV(m_clusterIndicesSrv)
+		.WriteRTV(sceneRtv)
+		.Execute(HW.pContext, [&](ID3D11DeviceContext* ctx)
+		{
+			ID3D11ShaderResourceView* srvs[6] = {
+				posSrv, preForwardSrv, postForwardSrv,
+				m_clusterLightsSrv, m_clusterGridSrv, m_clusterIndicesSrv
+			};
+			ID3D11SamplerState* smps[1] = { m_smpPointClamp };
+			DrawFullscreenPass(ctx, sceneRtv, m_vsFullscreen, m_psForwardLights, m_cb,
+				srvs, 6, smps, 1, m_blendAdd, m_rsNoCull, m_dsDisable, width, height);
 		});
 }

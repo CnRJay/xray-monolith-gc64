@@ -269,6 +269,7 @@ namespace R_dsgraph
 		mapDSGraphItems<float, true> mapScopeHUDSorted;
 		mapDSGraphItems<float, true> mapScopeHUDObjective;
 		mapDSGraphItems<float, true> mapReflexHUDSorted;
+		mapDSGraphItems<float, true> mapTransparentHUDSorted;
 		mapDSGraphItems<float, false> mapScopeHUD;
 		mapDSGraphItems<float, false> mapScopeCamAttached;
 		mapDSGraphItems<float, false> mapScopeCamAttachedSorted;
@@ -362,6 +363,7 @@ namespace R_dsgraph
 				mapScopeHUDSorted.clear_and_free();
 				mapScopeHUDObjective.clear_and_free();
 				mapReflexHUDSorted.clear_and_free();
+				mapTransparentHUDSorted.clear_and_free();
 #endif
 			}
 			else
@@ -392,6 +394,7 @@ namespace R_dsgraph
 				mapScopeHUDSorted.clear();
 				mapScopeHUDObjective.clear();
 				mapReflexHUDSorted.clear();
+				mapTransparentHUDSorted.clear();
 #endif
 			}
 		}

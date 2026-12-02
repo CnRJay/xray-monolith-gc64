@@ -1,6 +1,8 @@
 #include "froxel_common.hlsli"
 
-RWTexture3D<float4> g_MediaOut : register(u0);
+Texture2D<float4>   g_WindField : register(t0);
+SamplerState        g_SmpLinear : register(s0);
+RWTexture3D<float4> g_MediaOut  : register(u0);
 
 [numthreads(8, 8, 4)]
 void main(uint3 id : SV_DispatchThreadID)
@@ -11,6 +13,21 @@ void main(uint3 id : SV_DispatchThreadID)
 
     float jitter = FroxelIGN(id, vWindAndJitter.w);
     float3 worldPos = FroxelToWorldPos(id, jitter);
+
+    // Sample live 256x256 GPU wind-field + blast/anomaly shockwave simulation
+    float2 localWindBend = float2(0.0f, 0.0f);
+    float localShockCrush = 0.0f;
+    if (vWindFieldOrigin.w > 0.5f)
+    {
+        float2 wUV = (worldPos.xz - vWindFieldOrigin.xy) * vWindFieldOrigin.z + 0.5f;
+        if (all(wUV >= 0.01f) && all(wUV <= 0.99f))
+        {
+            float4 wf = g_WindField.SampleLevel(g_SmpLinear, wUV, 0.0f);
+            float groundWeight = exp(-max(worldPos.y - (vCameraPos.y - 2.0f), 0.0f) * 0.08f);
+            localWindBend = wf.xy * groundWeight;
+            localShockCrush = saturate(wf.z) * groundWeight;
+        }
+    }
 
     // Base weather fog density scaled into physically balanced extinction units (1/m)
     // Scale by fog_density / fog_far and Atmospherics ssfx_fog_scattering hookup
@@ -31,11 +48,13 @@ void main(uint3 id : SV_DispatchThreadID)
     // Animated 3D curl-advected wind mist pockets + valley/swamp low-lying fog banks
     float windSpeed = clamp(vHemiColor.w * 0.08f, 0.15f, 1.5f) * (1.0f + rainRaw * 1.4f);
     float3 windDrift = float3(vWindAndJitter.x, 0.08f + rainRaw * 0.15f, vWindAndJitter.y) * (vAmbientColor.w * windSpeed);
-    float n = Fbm3D(worldPos * 0.045f + windDrift);
-    float valleyNoise = Fbm3D(worldPos * float3(0.018f, 0.055f, 0.018f) + windDrift * 0.65f + float3(5.3f, 0.0f, 11.7f));
+    float3 samplePos = worldPos - float3(localWindBend.x, localShockCrush * 0.65f, localWindBend.y) * 2.2f;
+    float n = Fbm3D(samplePos * 0.045f + windDrift);
+    float valleyNoise = Fbm3D(samplePos * float3(0.018f, 0.055f, 0.018f) + windDrift * 0.65f + float3(5.3f, 0.0f, 11.7f));
     float valleyLayer = exp(-max(relHeight + 0.8f, 0.0f) * 0.22f) * smoothstep(0.32f, 0.78f, valleyNoise);
     float valleyMist = valleyLayer * vFroxelV2.y * (0.0018f + weatherFogRate * 0.55f + rainRaw * 0.0012f) * vFogColor.w;
-    float noiseMod = lerp(0.68f - rainRaw * 0.12f, 1.42f + rainRaw * 0.35f, n);
+    float gustDensityBoost = 1.0f + length(localWindBend) * 0.14f + localShockCrush * 0.45f;
+    float noiseMod = lerp(0.68f - rainRaw * 0.12f, 1.42f + rainRaw * 0.35f, n) * gustDensityBoost;
 
     // Soft near-camera fade so fog never muddies weapon HUD / immediate foreground
     float camDist = length(worldPos - vCameraPos.xyz);

@@ -111,13 +111,10 @@ void CRenderGraph::PreparePassTransitions(ID3D11DeviceContext* ctx, const char* 
 		}
 	}
 
-	m_omUnboundForPass = false;
 	if (needUnbindOm)
 	{
-		ctx->OMGetRenderTargets(8, m_savedRtvs, &m_savedDsv);
-		ID3D11RenderTargetView* nullRtvs[8] = {};
-		ctx->OMSetRenderTargets(8, nullRtvs, nullptr);
-		m_omUnboundForPass = true;
+		ctx->OMSetRenderTargets(0, nullptr, nullptr);
+		RCache.MarkRTDirty();
 	}
 	if (needUnbindCsUav)
 	{
@@ -154,15 +151,4 @@ void CRenderGraph::FinishPass(ID3D11DeviceContext* ctx, const char* /*passName*/
 	}
 	if (hadComputeWrite)
 		UnbindComputeSlots(ctx, 12, 4);
-
-	if (m_omUnboundForPass)
-	{
-		ctx->OMSetRenderTargets(8, m_savedRtvs, m_savedDsv);
-		for (auto*& rtv : m_savedRtvs)
-		{
-			if (rtv) { rtv->Release(); rtv = nullptr; }
-		}
-		if (m_savedDsv) { m_savedDsv->Release(); m_savedDsv = nullptr; }
-		m_omUnboundForPass = false;
-	}
 }

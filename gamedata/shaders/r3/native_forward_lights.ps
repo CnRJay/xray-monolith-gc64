@@ -1,0 +1,116 @@
+#include "native_lighting_common.hlsli"
+
+// Forward+ Clustered Dynamic Point/Spot Lighting for World Smoke, Gunsmoke,
+// Campfire Plumes, Dust, and Translucent Particles.
+// Works universally across vanilla and modded particle shaders without overriding them.
+
+Texture2D<float4>                     tPosition    : register(t0);
+Texture2D<float4>                     tPreForward  : register(t1);
+Texture2D<float4>                     tPostForward : register(t2);
+StructuredBuffer<SNativeClusterLight> tLights      : register(t3);
+StructuredBuffer<uint2>               tGrid        : register(t4);
+StructuredBuffer<uint>                tIndices     : register(t5);
+
+struct PSIn
+{
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+};
+
+float4 main(PSIn i) : SV_Target0
+{
+    uint2 pix = uint2(i.pos.xy);
+    float3 preCol  = tPreForward.Load(int3(pix, 0)).rgb;
+    float3 postCol = tPostForward.Load(int3(pix, 0)).rgb;
+
+    float3 diff = postCol - preCol;
+    float diffMag = max(abs(diff.r), max(abs(diff.g), abs(diff.b)));
+    if (diffMag < 0.008f)
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+
+    float postLuma = dot(max(postCol, 0.0f), float3(0.2126f, 0.7152f, 0.0722f));
+    // Exclude already-bright emissive sparks, fire cores, and muzzle flash cores
+    float emissiveSuppress = 1.0f - smoothstep(0.55f, 1.30f, postLuma);
+    if (emissiveSuppress <= 0.01f)
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+
+    float4 gpos = tPosition.Load(int3(pix, 0));
+    float opaqueZ = gpos.z;
+    bool isSky = (opaqueZ <= 0.01f || isnan(opaqueZ) || isinf(opaqueZ));
+    float maxZ = isSky ? 42.0f : min(opaqueZ, 42.0f);
+    // Exclude HUD foreground pixels
+    if (!isSky && opaqueZ < 0.85f)
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+
+    float smokeMask = smoothstep(0.008f, 0.075f, diffMag) * emissiveSuppress;
+    float3 viewRay = normalize(NL_ReconstructViewPos(i.uv, 1.0f));
+
+    uint gx = (uint)vClusterParams.x;
+    uint gy = (uint)vClusterParams.y;
+    uint gz = (uint)vClusterParams.z;
+    uint cx = min((uint)(i.uv.x * float(gx)), gx - 1u);
+    uint cy = min((uint)(i.uv.y * float(gy)), gy - 1u);
+
+    float zStart = max(vClusterDepth.x, 0.45f);
+    if (maxZ <= zStart + 0.1f)
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+
+    // Evaluate 5 non-overlapping depth strata along the air column in front of opaque geometry
+    float3 scatterSum = float3(0.0f, 0.0f, 0.0f);
+    static const float kStrataFrac[5] = { 0.10f, 0.25f, 0.45f, 0.68f, 0.90f };
+    uint prevCz = 0xFFFFFFFFu;
+
+    [unroll]
+    for (int s = 0; s < 5; ++s)
+    {
+        float zSample = lerp(zStart, maxZ, kStrataFrac[s]);
+        uint cz = min((uint)max(floor(log(max(zSample, vClusterDepth.x)) * vClusterDepth.z + vClusterDepth.w), 0.0f), gz - 1u);
+        if (cz == prevCz)
+            continue;
+        prevCz = cz;
+
+        uint clusterIdx = cx + cy * gx + cz * (gx * gy);
+        uint2 grid = tGrid[clusterIdx];
+        if (grid.y == 0u)
+            continue;
+
+        float3 samplePos = viewRay * (zSample / max(viewRay.z, 0.25f));
+        uint maxCount = min(grid.y, 24u);
+        [loop]
+        for (uint k = 0u; k < maxCount; ++k)
+        {
+            uint lightIdx = tIndices[grid.x + k];
+            SNativeClusterLight L = tLights[lightIdx];
+            float3 toLight = L.posRange.xyz - samplePos;
+            float distSq = dot(toLight, toLight);
+            float range = L.posRange.w;
+            float rangeSq = range * range;
+            if (distSq >= rangeSq)
+                continue;
+
+            float invDist = rsqrt(max(distSq, 1e-4f));
+            float3 lDir = toLight * invDist;
+
+            float atten = saturate(1.0f - distSq / max(rangeSq, 1e-4f));
+            atten = (atten * atten) / (1.0f + distSq * 0.28f);
+
+            if (L.colorType.w > 0.5f)
+            {
+                float cosAng = dot(-lDir, L.dirCone.xyz);
+                if (cosAng <= L.dirCone.w)
+                    continue;
+                float cone = saturate((cosAng - L.dirCone.w) * L.spotExtra.x);
+                atten *= cone * cone;
+            }
+
+            // Dual-lobe Mie forward + isotropic smoke scattering phase
+            float cosTheta = dot(viewRay, lDir);
+            float phase = 0.55f + 0.65f * pow(saturate(cosTheta * 0.5f + 0.5f), 2.5f);
+            scatterSum += min(L.colorType.rgb * (atten * phase), float3(1.5f, 1.5f, 1.5f));
+        }
+    }
+
+    float3 smokeTint = lerp(float3(0.55f, 0.56f, 0.60f), saturate(max(postCol, 0.0f) / max(postLuma, 0.12f)), 0.35f);
+    float3 litSmoke = min(smokeTint * scatterSum * (smokeMask * 0.28f), float3(1.25f, 1.25f, 1.25f));
+    return float4(max(litSmoke, 0.0f), 0.0f);
+}

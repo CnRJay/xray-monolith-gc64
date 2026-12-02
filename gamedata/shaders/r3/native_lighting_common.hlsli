@@ -19,6 +19,7 @@ cbuffer NativeLightingCB : register(b0)
     float4 vClusterParams;   // x = gridX (16), y = gridY (9), z = gridZ (24), w = lightCount
     float4 vClusterDepth;    // x = zNear, y = zFar, z = logScale, w = logBias
     float4 vMisc;            // x = isSVP, y = isMSAA, z = hasContactSrv, w = hasCloudSrv
+    float4 vCompositeFlags;  // x = enableSSR, y = enablePBR, z = enableClustered, w = enablePOM
 };
 
 static const float NL_PI = 3.14159265359f;

@@ -1,5 +1,29 @@
 #include "native_common.hlsli"
 
+struct PSIn
+{
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+};
+
+#ifdef DEPTH_ONLY
+
+Texture2D<float> g_Depth : register(t0);
+
+// Nearest-texel hardware depth upscale (render-res D24S8 -> display-res D24S8)
+// for post-DLSS/FSR display-resolution 3DSS scope lens depth testing.
+float main(PSIn i) : SV_Depth
+{
+    uint dw = 0, dh = 0;
+    g_Depth.GetDimensions(dw, dh);
+    if (dw == 0 || dh == 0)
+        return 1.0f;
+    int2 dp = clamp(int2(i.uv * float2(dw, dh)), int2(0, 0), int2(dw, dh) - 1);
+    return g_Depth.Load(int3(dp, 0));
+}
+
+#else
+
 #ifdef USE_MSAA
 Texture2DMS<float4> g_Pos  : register(t0);
 Texture2DMS<float4> g_Heat : register(t1);
@@ -7,12 +31,6 @@ Texture2DMS<float4> g_Heat : register(t1);
 Texture2D<float4>   g_Pos  : register(t0);
 Texture2D<float4>   g_Heat : register(t1);
 #endif
-
-struct PSIn
-{
-    float4 pos : SV_Position;
-    float2 uv  : TEXCOORD0;
-};
 
 struct PSOut
 {
@@ -62,3 +80,5 @@ PSOut main(PSIn i)
 
     return o;
 }
+
+#endif

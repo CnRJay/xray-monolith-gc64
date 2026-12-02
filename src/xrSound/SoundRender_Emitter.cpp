@@ -11,7 +11,7 @@ extern float psSoundVEffects;
 
 void CSoundRender_Emitter::set_position(const Fvector& pos)
 {
-	if (source()->channels_num() == 1)
+	if (!b2D && source()->channels_num() == 1)
 		p_source.update_position(pos);
 	else
 		p_source.position.set(0, 0, 0);
@@ -97,6 +97,7 @@ void CSoundRender_Emitter::Event_Propagade()
 void CSoundRender_Emitter::switch_to_2D()
 {
 	b2D = TRUE;
+	p_source.position.set(0, 0, 0);
 	set_priority(100.f);
 }
 
@@ -104,6 +105,7 @@ void CSoundRender_Emitter::switch_to_Intro()
 {
 	bIntro = true;
 	b2D = TRUE;
+	p_source.position.set(0, 0, 0);
 	set_priority(100.f);
 }
 

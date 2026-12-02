@@ -194,6 +194,27 @@ void CBackend::InvalidatePSResources(u32 count)
 		ZeroMemory(textures_ps, count * sizeof(textures_ps[0]));
 	SRVSManager.InvalidatePSResources(count);
 }
+void CBackend::InvalidateNativePassState(bool preserveRT)
+{
+	ID3DRenderTargetView* savedRt[4] = { pRT[0], pRT[1], pRT[2], pRT[3] };
+	ID3DDepthStencilView* savedZb = pZB;
+	const bool hadRt = (savedRt[0] || savedRt[1] || savedRt[2] || savedRt[3] || savedZb);
+
+	Invalidate(false);
+
+	if (preserveRT && hadRt)
+	{
+		for (int i = 0; i < 4; ++i)
+			pRT[i] = savedRt[i];
+		pZB = savedZb;
+		m_bChangedRTorZB = true;
+	}
+}
+void CBackend::MarkRTDirty()
+{
+	if (pRT[0] || pRT[1] || pRT[2] || pRT[3] || pZB)
+		m_bChangedRTorZB = true;
+}
 #ifdef USE_DX11
 void CBackend::InvalidateCSResources(u32 count)
 {

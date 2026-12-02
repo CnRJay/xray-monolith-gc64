@@ -516,12 +516,15 @@ public:
 	void RenderToTarget(RRT target) override;
 	u32 ScopeBegin(LPCWSTR name) override;
 	void ScopeEnd(u32 scope) override;
+	void PushWindShockwave(const Fvector& worldPos, float maxRadius, float strength) override;
+	float GetLiveWindGustFactor() const;
 	// Constructor/destructor/loader
 	CRender();
 	virtual ~CRender();
 
 	void addShaderOption(const char* name, const char* value);
 	void clearAllShaderOptions() { m_ShaderOptions.clear(); }
+	u64 ComputeShaderSettingsSignature() const;
 
 	virtual size_t SectorsCount() { return Sectors.size(); }
 

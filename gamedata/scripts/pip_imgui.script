@@ -170,10 +170,12 @@ local function draw_setting(setting)
         return
     end
     if kind == "bool" then
-        local changed, value = ImGui.Checkbox(label .. "##" .. name, get_bool(name))
+        local current_bool = (name == "r__svpscope") and (get_integer(name) ~= 0) or get_bool(name)
+        local changed, value = ImGui.Checkbox(label .. "##" .. name, current_bool)
         show_tooltip(name, bounds)
         if changed then
-            set_number(name, value and 1 or 0, true)
+            local num = (name == "r__svpscope") and (value and 2 or 0) or (value and 1 or 0)
+            set_number(name, num, true)
         end
         return
     end
@@ -329,27 +331,40 @@ local function render_window()
     local expanded, visible = ImGui.Begin(
         "Picture in Picture Settings", show_window, 0)
     show_window = not not visible
+    local pip_enabled = get_integer("r__svpscope") ~= 0
     if expanded and ImGui.BeginTabBar("pip_settings_tabs", 0) then
         if ImGui.BeginTabItem("General", true, 0) then
-            draw_group(groups.general)
+            for _, setting in ipairs(groups.general) do
+                local name = setting[1]
+                if pip_enabled or name == "r__svpscope" or name == "g_zoom_smooth" or name == "g_zoom_analog" then
+                    draw_setting(setting)
+                end
+            end
+            if not pip_enabled then
+                ImGui.Separator()
+                ImGui.TextDisabled("True Picture-in-Picture is disabled (r__svpscope 0).")
+                ImGui.TextDisabled("Enable Picture in Picture above to access True PiP optics, quality, and workbench controls.")
+            end
             ImGui.EndTabItem()
         end
-        if ImGui.BeginTabItem("Optics", true, 0) then
-            draw_group(groups.optics)
-            ImGui.EndTabItem()
-        end
-        if ImGui.BeginTabItem("Quality", true, 0) then
-            draw_group(groups.quality)
-            ImGui.EndTabItem()
-        end
-        if ImGui.BeginTabItem("Current Scope Profile", true, 0) then
-            draw_profile()
-            draw_fixture()
-            ImGui.EndTabItem()
-        end
-        if ImGui.BeginTabItem("Optics Workbench", true, 0) then
-            draw_workbench()
-            ImGui.EndTabItem()
+        if pip_enabled then
+            if ImGui.BeginTabItem("Optics", true, 0) then
+                draw_group(groups.optics)
+                ImGui.EndTabItem()
+            end
+            if ImGui.BeginTabItem("Quality", true, 0) then
+                draw_group(groups.quality)
+                ImGui.EndTabItem()
+            end
+            if ImGui.BeginTabItem("Current Scope Profile", true, 0) then
+                draw_profile()
+                draw_fixture()
+                ImGui.EndTabItem()
+            end
+            if ImGui.BeginTabItem("Optics Workbench", true, 0) then
+                draw_workbench()
+                ImGui.EndTabItem()
+            end
         end
         ImGui.EndTabBar()
     end

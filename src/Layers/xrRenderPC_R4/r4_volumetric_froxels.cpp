@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "r4_volumetric_froxels.h"
+#include "r4_shader_cache.h"
 #include "../../xrEngine/igame_persistent.h"
 #include "../../xrEngine/environment.h"
 #include "../xrRender/light.h"
@@ -9,62 +10,10 @@
 
 namespace
 {
-	class CFroxelShaderInclude : public ID3DInclude
-	{
-	public:
-		HRESULT __stdcall Open(D3D_INCLUDE_TYPE /*IncludeType*/, LPCSTR pFileName, LPCVOID /*pParentData*/,
-			LPCVOID* ppData, UINT* pBytes) override
-		{
-			string_path path;
-			strconcat(sizeof(path), path, ::Render->getShaderPath(), pFileName);
-			IReader* R = FS.r_open("$game_shaders$", path);
-			if (!R)
-				return E_FAIL;
-
-			const u32 sz = R->length();
-			void* mem = xr_malloc(sz);
-			CopyMemory(mem, R->pointer(), sz);
-			FS.r_close(R);
-
-			*ppData = mem;
-			*pBytes = sz;
-			return S_OK;
-		}
-
-		HRESULT __stdcall Close(LPCVOID pData) override
-		{
-			void* ptr = const_cast<void*>(pData);
-			xr_free(ptr);
-			return S_OK;
-		}
-	};
-
 	bool CompileFroxelShader(LPCSTR fileName, LPCSTR target, const D3D_SHADER_MACRO* defines, ID3DBlob** outBlob)
 	{
-		string_path path;
-		strconcat(sizeof(path), path, ::Render->getShaderPath(), fileName);
-		IReader* R = FS.r_open("$game_shaders$", path);
-		if (!R)
-		{
-			Msg("! [FROXEL] Missing shader file: %s", path);
-			return false;
-		}
-
-		CFroxelShaderInclude includer;
-		ID3DBlob* errBlob = nullptr;
-		UINT flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS;
-		HRESULT hr = D3DCompile(R->pointer(), R->length(), fileName, defines, &includer, "main", target, flags, 0, outBlob, &errBlob);
-		FS.r_close(R);
-
-		if (FAILED(hr))
-		{
-			Msg("! [FROXEL] Failed to compile %s (%s): %s", fileName, target,
-				errBlob ? (LPCSTR)errBlob->GetBufferPointer() : "unknown error");
-			_RELEASE(errBlob);
-			return false;
-		}
-		_RELEASE(errBlob);
-		return true;
+		return CDX11ShaderCache::Instance().CompileOrLoadFromFile(
+			fileName, "main", target, defines, CDX11ShaderCache::kNativeStrictFlags, outBlob, "FROXEL");
 	}
 
 	bool CreateVolumeTexture3D(u32 w, u32 h, u32 d, DXGI_FORMAT fmt,
@@ -734,7 +683,7 @@ void CVolumetricFroxels::CollectDynamicLights(const xr_vector<light*>& points, c
 	}
 }
 
-void CVolumetricFroxels::DispatchVolumePasses()
+void CVolumetricFroxels::DispatchVolumePasses(ID3D11ShaderResourceView* windFieldSrv, const Fvector4& windOriginParams)
 {
 	if (!m_frameActive)
 		return;
@@ -753,17 +702,26 @@ void CVolumetricFroxels::DispatchVolumePasses()
 	}
 
 	m_cbData.vCascadeAndLights.z = float(numLights);
+	if (windFieldSrv && windOriginParams.z > 1.0f)
+		m_cbData.vWindFieldOrigin.set(windOriginParams.x, windOriginParams.y, 1.0f / windOriginParams.z, 1.0f);
+	else
+		m_cbData.vWindFieldOrigin.set(0.0f, 0.0f, 1.0f / 128.0f, 0.0f);
 	UploadFrameCB();
 
 	const u32 gx = (m_gridW + 7u) / 8u;
 	const u32 gy = (m_gridH + 7u) / 8u;
 	const u32 gz = (m_gridD + 3u) / 4u;
 
-	// Pass 1: Participating media injection (weather fog + height stratification + 3D wind noise)
+	// Pass 1: Participating media injection (weather fog + height stratification + live GPU wind/shockwave field)
 	{
 		PIX_EVENT(FROXEL_INJECT);
 		HW.pContext->CSSetShader(m_csInject, nullptr, 0);
 		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
+		if (windFieldSrv)
+		{
+			HW.pContext->CSSetShaderResources(0, 1, &windFieldSrv);
+			HW.pContext->CSSetSamplers(0, 1, &m_smpLinearClamp);
+		}
 		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_mediaUav, nullptr);
 		HW.pContext->Dispatch(gx, gy, gz);
 		UnbindComputeSlots();

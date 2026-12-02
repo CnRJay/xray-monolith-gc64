@@ -47,10 +47,12 @@ void main(uint3 id : SV_DispatchThreadID)
     if (nDotV < 0.0f)
         viewNormal = normalize(viewNormal - viewVec * (nDotV - 0.05f));
 
-    bool isHud = (hudMask > 0.5f) || (viewZ < 1.35f);
+    bool isHud = (hudMask > 0.5f);
+    float mtl = UnpackGBufMtl(gpos.w);
+    bool isFlora = !isHud && ((abs(mtl - 0.5f) <= 0.06f) || (abs(mtl - 0.15f) <= 0.05f));
 
-    // World-space radius adapts tightly on HUD weapons/hands for crisp rail & hand contact crevices
-    float worldRadius = isHud ? min(vGtaoParams.x * 0.14f, 0.16f) : vGtaoParams.x;
+    // World-space radius adapts tightly on HUD weapons/hands and stays gentle on thin grass/foliage billboards
+    float worldRadius = isHud ? min(vGtaoParams.x * 0.14f, 0.16f) : (isFlora ? vGtaoParams.x * 0.45f : vGtaoParams.x);
     float projScale = 0.5f * abs(vProjParams.y) * vScreenParams.y;
     float screenRadiusPx = (worldRadius * projScale) / max(viewZ, 0.15f);
 
@@ -169,8 +171,11 @@ void main(uint3 id : SV_DispatchThreadID)
 
     // Smooth distance fadeout near maxDist so AO never pops out
     float distFade = 1.0f - smoothstep(maxDist * 0.72f, maxDist, viewZ);
-    float intensity = vGtaoParams.y * (isHud ? vGtaoExtra.y : 1.0f);
+    float intensity = vGtaoParams.y * (isHud ? vGtaoExtra.y : (isFlora ? 0.42f : 1.0f));
     visibility = lerp(1.0f, pow(max(visibility, 1e-4f), max(intensity, 0.01f)), distFade);
+    // Thin translucent grass/foliage billboards must never crush to black rings where blades meet the ground
+    if (isFlora)
+        visibility = lerp(1.0f, visibility, 0.55f);
 
     float3 bentNormal = (dot(bentNormalAccum, bentNormalAccum) > 1e-5f)
         ? normalize(bentNormalAccum)

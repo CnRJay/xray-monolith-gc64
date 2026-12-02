@@ -486,6 +486,9 @@ public:
 	virtual u32 ScopeBegin(LPCWSTR name) { return u32(-1); }
 	virtual void ScopeEnd(u32 scope) {}
 
+	// Push world-space explosion / anomaly / muzzle shockwave into GPU wind & fog simulation
+	virtual void PushWindShockwave(const Fvector& worldPos, float maxRadius, float strength) {}
+
 	// Constructor/destructor
 	virtual ~IRender_interface();
 protected:

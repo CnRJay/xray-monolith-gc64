@@ -46,10 +46,10 @@ void main(uint3 tid : SV_DispatchThreadID)
         return;
     }
 
-    // If a G-Buffer MV shader already wrote a per-object/HUD velocity (or HUD mask), preserve it.
-    // Never fall through to world-camera reprojection on HUD weapons/scopes (abs(rawMv.z) > 0.85 or viewZ < 1.35m),
+    // If a G-Buffer MV shader already wrote a per-object/HUD velocity (or hardware-depth HUD mask), preserve it.
+    // Never fall through to world-camera reprojection on HUD weapons/scopes (rawMv.z > 0.5),
     // because HUD geometry is rendered with mProject_hud and world reprojection produces bogus smearing across the sky.
-    bool isHud = (abs(rawMv.z) > 0.85f) || (gpos.z > 0.01f && gpos.z < 1.35f);
+    bool isHud = (rawMv.z > 0.5f);
     bool hasObjMv = ((abs(rawMv.x) + abs(rawMv.y)) > 1e-6f) || isHud;
     float2 mv = rawMv.xy;
 

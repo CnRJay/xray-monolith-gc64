@@ -2,11 +2,13 @@
 
 Texture2D<float4>   g_SsgiRaw     : register(t0);
 #ifdef USE_MSAA
-Texture2DMS<float4> g_Position    : register(t1);
+Texture2DMS<float4> g_Position      : register(t1);
+Texture2DMS<float4> g_MotionVectors : register(t3);
 #else
-Texture2D<float4>   g_Position    : register(t1);
+Texture2D<float4>   g_Position      : register(t1);
+Texture2D<float4>   g_MotionVectors : register(t3);
 #endif
-Texture2D<float4>   g_SsgiHistory : register(t2);
+Texture2D<float4>   g_SsgiHistory   : register(t2);
 
 SamplerState g_SmpLinear : register(s0);
 
@@ -24,8 +26,10 @@ void main(uint3 id : SV_DispatchThreadID)
 
 #ifdef USE_MSAA
     float4 cPos = g_Position.Load(int2(fullPix), 0);
+    float hudMask = g_MotionVectors.Load(int2(fullPix), 0).b;
 #else
     float4 cPos = g_Position.Load(int3(fullPix, 0));
+    float hudMask = g_MotionVectors.Load(int3(fullPix, 0)).b;
 #endif
 
     float centerZ = cPos.z;
@@ -76,11 +80,12 @@ void main(uint3 id : SV_DispatchThreadID)
     float3 stddev = sqrt(variance);
 
     // Seed with spatial mean on frame 0 / disocclusions; HUD weapons use full 3x3 depth-guided mean for flicker-free bounce
-    float3 resolved = (centerZ <= 1.35f) ? mean : lerp(curVal, mean, 0.35f);
+    const bool isHud = (hudMask > 0.5f);
+    float3 resolved = isHud ? mean : lerp(curVal, mean, 0.35f);
     float histLen = 1.0f;
 
     float temporalMax = vSsgiExtra.w;
-    if (temporalMax > 0.001f && centerZ > 1.35f)
+    if (temporalMax > 0.001f && !isHud)
     {
         float2 uv = (float2(fullPix) + 0.5f) * vScreenParams.zw;
         float3 viewPos = ReconstructViewPos(uv, centerZ);

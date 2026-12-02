@@ -129,13 +129,16 @@ void main(uint3 id : SV_DispatchThreadID)
     float3 curRGB = g_Current.Load(int3(pix, 0)).rgb;
 
     // Respect True PIP scope lens hard skip mask (rt_ssfx_motion_vectors.w >= 0.25),
-    // 3D PDA active HUD screen (vTaaParams.z > 0.5), and history reset
+    // 3D PDA active HUD screen (vMisc.w > 0.5), and history reset.
+    // Sample g_Current at the exact unjittered UV (uv + vTaaParams.zw) so jittered scope lens
+    // geometry (scope_vertex.vs) and 3D PDA screens stay rock-solid with zero sub-pixel vibration.
     float4 mvCenter = LoadMV(pix);
     float centerDepth = LoadDepth(pix);
-    bool pdaHudBypass = (vTaaParams.z > 0.5f) && ((abs(mvCenter.z) > 0.85f) || (centerDepth > 0.01f && centerDepth < 1.35f));
+    bool pdaHudBypass = (vMisc.w > 0.5f) && (mvCenter.z > 0.5f);
     if (vTaaParams.x < 0.5f || mvCenter.w >= 0.25f || pdaHudBypass)
     {
-        g_TaaOut[id.xy] = float4(curRGB, 1.0f);
+        float3 unjitterRGB = g_Current.SampleLevel(g_SmpLinear, saturate(uv + vTaaParams.zw), 0.0f).rgb;
+        g_TaaOut[id.xy] = float4(unjitterRGB, 1.0f);
         return;
     }
 
@@ -166,9 +169,12 @@ void main(uint3 id : SV_DispatchThreadID)
 
     float4 mvDilated = LoadMV(bestPix);
     float2 vel = mvDilated.xy;
+    bool isHud = (mvCenter.z > 0.5f) || (mvDilated.z > 0.5f);
 
-    // Camera-reprojection fallback when motion vector buffer is empty (e.g. sky or legacy shaders)
-    if (dot(vel, vel) < 1e-10f)
+    // Camera-reprojection fallback when motion vector buffer is empty (e.g. sky or legacy shaders).
+    // Never fall back to world-camera reprojection on HUD weapons/scopes (mProjectHud != mProj),
+    // otherwise ADS FOV interpolation creates bogus velocity spikes across the weapon and scope body.
+    if (!isHud && dot(vel, vel) < 1e-10f)
     {
         float reDepth = (bestDepth >= HIZ_SKY_DEPTH - 1.0f) ? 2000.0f : bestDepth;
         float3 viewPos = ReconstructViewPos(uv, reDepth);

@@ -18,7 +18,7 @@ public:
 	~CNativeGraphics();
 
 	void Destroy();
-	void InvalidateHistory() { m_historyValid = false; m_ssgiHistoryValid = false; m_ssrHistoryValid = false; m_taaHistoryValid = false; m_cloudHistoryValid = false; }
+	void InvalidateHistory() { m_prevViewProjValid = false; m_historyValid = false; m_ssgiHistoryValid = false; m_ssrHistoryValid = false; m_taaHistoryValid = false; m_cloudHistoryValid = false; }
 
 	bool IsReady() const { return m_shadersReady && m_width > 0 && m_height > 0; }
 	bool HasHiZThisFrame() const { return m_hizBuiltThisFrame; }
@@ -48,6 +48,10 @@ public:
 	u32 GetHiZMipCount() const { return m_hizMipCount; }
 	CRenderGraph& GetRenderGraph() { return m_renderGraph; }
 	const SRenderViewContext& GetViewContext() const { return m_viewCtx; }
+
+	// Tier 0: Stamp exact hardware-depth HUD mask (rmNear z <= 0.02) into rt_ssfx_motion_vectors.b
+	// so every downstream native shader distinguishes HUD weapons from close world geometry without a viewZ cutoff
+	void StampHudMask(ID3D11RenderTargetView* mvRtv, ID3D11DepthStencilView* depthDsv, u32 width, u32 height);
 
 	// Tier 0: Build full min/max linear view-Z Hi-Z depth pyramid immediately after G-buffer fill
 	void BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 width, u32 height, bool msaa, bool isSVP);
@@ -98,10 +102,15 @@ public:
 		ID3D11ShaderResourceView* rainOccSrv, const Fmatrix& rainOccVp, bool rainOccValid,
 		u32 width, u32 height, bool msaa, bool isSVP);
 
-	// Tier 3: Multi-Layer Volumetric Storm Rain Curtains + Ground Splash Mist (depth- & roof-occluded)
+	// Tier 3: Multi-Layer Volumetric Storm Rain Curtains + Ground Splash Mist (depth- & roof-occluded + Forward+ clustered lights)
 	bool RenderStormRain(ID3D11RenderTargetView* sceneRtv, ID3D11ShaderResourceView* posSrv,
 		ID3D11ShaderResourceView* rainOccSrv, const Fmatrix& rainOccVp, bool rainOccValid,
-		u32 width, u32 height, bool msaa, bool isSVP);
+		u32 width, u32 height, bool msaa, bool isSVP,
+		ID3D11Buffer* clusterCb = nullptr,
+		ID3D11ShaderResourceView* clusterLightsSrv = nullptr,
+		ID3D11ShaderResourceView* clusterGridSrv = nullptr,
+		ID3D11ShaderResourceView* clusterIndicesSrv = nullptr,
+		float liveGustFactor = 1.0f);
 
 	// Tier 3: Native DX11 PBR Water (512x512 Compute Waves & Caustics + Depth-Clamped Refraction + Beer-Lambert + Hi-Z SSR + Roof-Occluded Rain Ripples)
 	bool RenderWater(ID3D11Texture2D* sceneTex, ID3D11RenderTargetView* sceneRtv,
@@ -127,6 +136,8 @@ public:
 	void UpscalePosAndHeat(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* heatSrv,
 		ID3D11RenderTargetView* dstPosRtv, ID3D11RenderTargetView* dstHeatRtv,
 		u32 displayW, u32 displayH, bool msaa);
+	void CopyTextureToRtv(ID3D11RenderTargetView* dstRtv, ID3D11ShaderResourceView* srcSrv, u32 width, u32 height);
+	void CopyDepthToDsv(ID3D11ShaderResourceView* depthSrv, ID3D11DepthStencilView* dstDsv, u32 width, u32 height);
 	ID3D11Texture2D* GetExposureTex() const { return m_exposureOutTex; }
 
 	// Tier 4: Native Compute 6-Mip Karis Dual-Kawase Bloom exported into rt_ssfx_bloom1
@@ -227,6 +238,7 @@ private:
 	bool m_cloudsBuiltThisFrame = false;
 	bool m_cloudShadowBuiltThisFrame = false;
 	bool m_rainOccValid = false;
+	bool m_prevViewProjValid = false;
 	bool m_historyValid = false;
 	bool m_ssgiHistoryValid = false;
 	bool m_ssrHistoryValid = false;
@@ -292,6 +304,7 @@ private:
 	ID3D11ComputeShader* m_csWetness = nullptr;
 	ID3D11ComputeShader* m_csWetnessMsaa = nullptr;
 	ID3D11PixelShader* m_psWetnessApply = nullptr;
+	ID3D11PixelShader* m_psHudStamp = nullptr;
 	ID3D11PixelShader* m_psRainStorm = nullptr;
 	ID3D11PixelShader* m_psRainStormMsaa = nullptr;
 
@@ -303,6 +316,7 @@ private:
 	ID3D11PixelShader* m_psRcasApplyMsaa = nullptr;
 	ID3D11PixelShader* m_psPosHeatUpscale = nullptr;
 	ID3D11PixelShader* m_psPosHeatUpscaleMsaa = nullptr;
+	ID3D11PixelShader* m_psDepthUpscale = nullptr;
 
 	ID3D11ComputeShader* m_csBloomDown = nullptr;
 	ID3D11ComputeShader* m_csBloomUp = nullptr;
@@ -343,8 +357,11 @@ private:
 	ID3D11BlendState* m_blendAlpha = nullptr;
 	ID3D11BlendState* m_blendPremulTrans = nullptr;
 	ID3D11BlendState* m_blendWetApply = nullptr;
+	ID3D11BlendState* m_blendWriteBlue = nullptr;
 	ID3D11DepthStencilState* m_dsDisabled = nullptr;
 	ID3D11DepthStencilState* m_dsDepthReadOnly = nullptr;
+	ID3D11DepthStencilState* m_dsDepthWriteAlways = nullptr;
+	ID3D11DepthStencilState* m_dsHudStamp = nullptr;
 	ID3D11RasterizerState* m_rsNoCull = nullptr;
 	ID3D11RasterizerState* m_rsWater = nullptr;
 

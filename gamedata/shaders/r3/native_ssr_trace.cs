@@ -125,12 +125,14 @@ void main(uint3 id : SV_DispatchThreadID)
     float nDotV = saturate(dot(viewN, toCam));
     float fresnel = lerp(0.025f, 1.0f, pow(1.0f - nDotV, 5.0f));
 
-    bool isHud = (hudMask > 0.5f) || (viewZ < 1.35f);
+    bool isHud = (hudMask > 0.5f);
     float mtl = UnpackMtl(gpos.w);
     bool isFlora = abs(mtl - 0.5f) <= 0.05f;
 
-    float reflGloss = gloss * fresnel * (isFlora ? 0.25f : 1.0f);
-    float worldMask = clamp(reflGloss * vSsrParams.x, 0.0f, 0.92f);
+    // Suppress mirror-like sky SSR on rough/porous wet dirt & soil while keeping puddles, wet asphalt, and metal crisp
+    float worldSmoothGate = smoothstep(0.18f, 0.54f, gloss);
+    float reflGloss = gloss * fresnel * (isFlora ? 0.20f : 1.0f);
+    float worldMask = clamp(reflGloss * worldSmoothGate * vSsrParams.x, 0.0f, 0.90f);
     float wpnCap = vSsrParams.w + vSsrEnv.w * 0.12f;
     // Smoothly attenuate HUD weapon reflections on rough/knurled surfaces (scope tubes, textured polymer)
     // so only smooth metal/glass picks up reflections without noisy speckles.
@@ -244,8 +246,14 @@ void main(uint3 id : SV_DispatchThreadID)
         if (coarseZ < cur.z)
         {
             float sampleZ = g_HiZ.SampleLevel(g_SmpPoint, cur.xy, 0.0f).x;
+            uint2 samplePix = min(uint2(cur.xy * vScreenParams.xy), dims - 1u);
+#ifdef USE_MSAA
+            float sampleHud = g_MotionVectors.Load(int2(samplePix), 0).b;
+#else
+            float sampleHud = g_MotionVectors.Load(int3(samplePix, 0)).b;
+#endif
             // Reject sky and reject HUD weapon foreground from reflections (HUD depth space is compressed and causes rail/mount self-hit blotches)
-            bool validOccluder = (sampleZ < HIZ_SKY_DEPTH - 1.0f) && (sampleZ > 1.35f);
+            bool validOccluder = (sampleZ < HIZ_SKY_DEPTH - 1.0f) && (sampleHud <= 0.5f);
             float thickness = 0.14f + sampleZ * 0.055f + stepPx * 0.003f;
             float delta = cur.z - sampleZ;
 
@@ -260,7 +268,13 @@ void main(uint3 id : SV_DispatchThreadID)
                     float mid = 0.5f * (lo + hi);
                     float3 midScr = startScr + rayDelta * mid;
                     float midZ = g_HiZ.SampleLevel(g_SmpPoint, midScr.xy, 0.0f).x;
-                    if (midZ < midScr.z && (midZ > 1.35f))
+                    uint2 midPix = min(uint2(midScr.xy * vScreenParams.xy), dims - 1u);
+#ifdef USE_MSAA
+                    float midHud = g_MotionVectors.Load(int2(midPix), 0).b;
+#else
+                    float midHud = g_MotionVectors.Load(int3(midPix, 0)).b;
+#endif
+                    if (midZ < midScr.z && midHud <= 0.5f)
                         hi = mid;
                     else
                         lo = mid;
@@ -268,7 +282,13 @@ void main(uint3 id : SV_DispatchThreadID)
 
                 float3 refined = startScr + rayDelta * hi;
                 float refZ = g_HiZ.SampleLevel(g_SmpPoint, refined.xy, 0.0f).x;
-                if (refZ < HIZ_SKY_DEPTH - 1.0f && (refZ > 1.35f) && abs(refined.z - refZ) < thickness * 1.25f)
+                uint2 refPix = min(uint2(refined.xy * vScreenParams.xy), dims - 1u);
+#ifdef USE_MSAA
+                float refHud = g_MotionVectors.Load(int2(refPix), 0).b;
+#else
+                float refHud = g_MotionVectors.Load(int3(refPix, 0)).b;
+#endif
+                if (refZ < HIZ_SKY_DEPTH - 1.0f && refHud <= 0.5f && abs(refined.z - refZ) < thickness * 1.25f)
                 {
                     hitFound = true;
                     hitUV = refined.xy;

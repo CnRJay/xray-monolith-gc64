@@ -89,9 +89,14 @@ void main(uint3 id : SV_DispatchThreadID)
         totalLight += L.colorVol.rgb * (spotAtten * distAtten * phase * L.spotParams.y * 1.6f);
     }
 
-    // 4. Hemisphere / sky ambient scattering (keeps shadowed mist atmospheric without crushing blacks)
-    float3 ambientScatter = (vHemiColor.rgb * 0.09f + vAmbientColor.rgb * 0.07f + vFogColor.rgb * 0.06f) * (1.0f / (4.0f * FROXEL_PI));
-    totalLight += ambientScatter * (1.0f + vFroxelV2.x * 0.22f);
+    // 4. Hemisphere / sky / weather-fog equilibrium scattering.
+    // Keep shadowed & overcast fog converging toward the weather preset's fog_color (converted cleanly
+    // from sRGB-like weather values) instead of attenuating the scene into dark black soot.
+    float3 fogLin  = pow(max(vFogColor.rgb, 0.0f), 1.55f);
+    float3 hemiLin = pow(max(vHemiColor.rgb, 0.0f), 1.35f);
+    float3 ambLin  = pow(max(vAmbientColor.rgb, 0.0f), 1.35f);
+    float3 ambientScatter = fogLin * 0.44f + hemiLin * 0.22f + ambLin * 0.12f;
+    totalLight += ambientScatter * (1.0f + vFroxelV2.x * 0.18f);
 
     float totalExtinction = extinction + localDensityBoost;
     float3 inScatter = totalLight * albedo * totalExtinction;

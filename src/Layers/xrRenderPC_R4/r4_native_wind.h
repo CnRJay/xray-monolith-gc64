@@ -1,6 +1,8 @@
 #pragma once
 
 #include "r4_render_graph.h"
+#include <atomic>
+#include <mutex>
 
 // ============================================================================
 // GPU World-Anchored Wind-Field & Interactive Grass Simulation (CNativeWindField)
@@ -29,6 +31,7 @@ public:
 
 	ID3D11ShaderResourceView* GetWindFieldSrv() const { return m_fieldSrv[m_curIdx]; }
 	Fvector4 GetFieldOriginParams() const { return m_originParams; }
+	float GetLiveGustFactor() const { return m_liveGustFactor.load(std::memory_order_relaxed); }
 	bool IsReady() const { return m_ready && m_fieldSrv[m_curIdx] != nullptr; }
 
 private:
@@ -57,6 +60,8 @@ private:
 	u32 m_curIdx = 0;
 	Fvector m_prevActorPos = { 0, 0, 0 };
 	Fvector4 m_originParams = { 0, 0, FIELD_WORLD_SIZE, 1.0f / float(FIELD_RES) };
+	std::atomic<float> m_liveGustFactor{ 1.0f };
+	std::mutex m_shockMtx;
 	SShockwave m_shocks[MAX_SHOCKWAVES];
 
 	ID3D11Buffer* m_cb = nullptr;

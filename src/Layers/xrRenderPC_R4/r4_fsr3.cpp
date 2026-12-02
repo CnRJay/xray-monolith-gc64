@@ -211,9 +211,10 @@ bool CFsr3Manager::EvaluateFSR3(ID3D11DeviceContext* ctx, const SFsr3DispatchInp
 	dd.reconstructedPrevNearestDepth = wrapTex(m_reconstructedDepthTex, L"FSR3_ReconstructedDepth", FFX_RESOURCE_STATE_UNORDERED_ACCESS);
 	dd.output = wrapTex(in.colorOutputTex, L"FSR3_OutputColor", FFX_RESOURCE_STATE_UNORDERED_ACCESS);
 
-	// ssfx_jitter = (+2*jx/W, +2*jy/H) shifts rasterized pixels by (+jx, -jy); FSR 3.1 expects (+jx, +jy)
+	// ssfx_jitter = (+2*jx/W, +2*jy/H) shifts rasterized DX11 UVs by (+jx/W, -jy/H);
+	// FSR 3.1 computes fLrUvJittered = fHrUv + Jitter() / RenderSize(), so it expects (+jx, -jy).
 	dd.jitterOffset.x = in.jitterPx.x;
-	dd.jitterOffset.y = in.jitterPx.y;
+	dd.jitterOffset.y = -in.jitterPx.y;
 	// native_mv_prepare.cs writes UV-space (curUV - prevUV); FSR expects pixel-space (prevPx - curPx)
 	dd.motionVectorScale.x = -float(in.renderWidth);
 	dd.motionVectorScale.y = -float(in.renderHeight);

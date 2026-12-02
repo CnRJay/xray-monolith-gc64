@@ -52,7 +52,7 @@ void main(uint3 id : SV_DispatchThreadID)
         return;
     }
 
-    bool isHud = (hudMask > 0.5f) || (viewZ < 1.35f);
+    bool isHud = (hudMask > 0.5f);
     float2 uv = (float2(id.xy) + 0.5f) * vScreenParams.zw;
     float3 viewPos = ReconstructViewPos(uv, viewZ);
 

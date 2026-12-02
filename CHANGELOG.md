@@ -8,6 +8,46 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **Modern Unified DX11 Shader Cache & Multi-Threaded Pre-Warm Pipeline (`r4_shader_cache`, `r4_shader_prewarm`, `r4_shader_cache_clear`)**:
+  - **No More Manual `shaders_cache` Deletion**: Replaces X-Ray's thousands of loose `appdata/shaders_cache/r4/*` files with a single content-addressed binary store (`appdata/shaders_cache/dx11_cache.bin`) keyed by a 128-bit hash of every shader's source, recursive `#include` tree, preprocessor macros, compile flags, `ShaderBus` version, and GPU/driver version. Modifying any shader, updating the EXE, installing shader mods, or updating GPU drivers automatically recompiles only affected shaders and migrates/cleans up the legacy `shaders_cache/r4/` folder automatically on first launch.
+  - **Unified Caching for All Built-In DX11 Shaders**: All ~85 native compute/vertex/pixel shaders (Next-Gen Graphics, PCSS/PBR/Clustered Lighting, Post-Process, Wind Field, and 3D Froxel Volumetrics) now share the unified binary cache and pre-compile in parallel across all CPU cores on startup (`tbb::parallel_for`), cutting warm startup shader init to milliseconds.
+  - **Multi-Threaded Level-Load Shader Pre-Warming**: Automatically records compiled legacy X-Ray shader permutations into a persistent manifest (`appdata/shaders_cache/dx11_manifest.bin`) and pre-compiles any missing or updated permutations in parallel across all CPU cores during level load with live `"Compiling shaders... X / Y (P%)"` loading-screen progress—eliminating in-game shader compilation stutters after updates or GPU driver upgrades while keeping warm loads instant.
+- **Forward+ Clustered Lighting for Rain, Smoke & Particles (`r4_clustered_lights`, `r4_native_rain`)**:
+  - Falling storm rain curtains, world smoke, gunsmoke, campfire plumes, and translucent particles are now dynamically illuminated by nearby flashlights, campfires, muzzle flashes, and lamps via the 3D light cluster grid.
+- **Live GPU Wind Field & Blast Shockwave Simulation (`r4_native_wind`)**:
+  - Wired explosions, anomaly blowouts, Burer/Pseudogiant shockwaves, and close gunshots into the 256x256 GPU wind-field simulation, driving synchronized wind gusts and blast rings across 3D volumetric mist/fog, storm rain curtains, and grass/tree foliage.
+
+### Performance
+- **Fused 4-in-1 Native Scene Composite & DX11 State Query Elimination**:
+  - Merged native SSR, Sun GGX / Foliage SSS, Clustered Dynamic GGX, and POM self-shadowing into a single G-Buffer pass (`native_scene_composite.ps`), cutting full-screen memory bandwidth and removing redundant per-pass DX11 `Get*` COM state queries across native graphics and lighting passes.
+
+### Console Variables Added
+- `r4_shader_cache` (`0..1`, default `1`) — Enable unified content-addressed DX11 binary shader cache (`appdata/shaders_cache/dx11_cache.bin`).
+- `r4_shader_prewarm` (`0..1`, default `1`) — Enable multi-threaded startup native shader pre-warming and level-load manifest pre-warming.
+- `r4_shader_cache_clear` — Console command to purge the unified DX11 shader cache and permutation manifest on demand.
+
+### Fixed
+- **Hard Horizontal Seam / Cutoff on Close Wet Surfaces & Reflections (`r4_native_wetness`, `r4_native_ssr`, `r4_native_gtao`, `r4_native_ssgi`)**:
+  - Fixed a razor-sharp camera-aligned seam where wetness, puddles, ripples, reflections, and AO abruptly cut off or changed appearance on floors, ledges, and walls within `1.35 m` of the camera (especially noticeable when looking down or standing near wet concrete). Replaced the `viewZ < 1.35` HUD depth heuristic across native wetness, SSR, GTAO, contact shadows, SSGI, motion vector prep, and TAA with an exact hardware-depth HUD mask pass (`rmNear` depth `<= 0.02`, blue-channel-only write into `rt_ssfx_motion_vectors.b`) that works uniformly with or without MSAA and across both modded and vanilla weapon shaders.
+- **Duplicate Terrain Puddles & Stepped Parallax Layering in Puddles (`r4_native_wetness`, `ssfx_terrain_pom`, `ssfx_timedelta`)**:
+  - Fixed terrain shaders stacking a second puddle/ripple/refraction layer underneath Native PBR Wetness & Dynamic Puddles by zeroing the terrain shader puddle water-level (`ssfx_terrain_pom.w`) whenever `r4_native_wetness` is active (seamlessly restored when `r4_native_wetness 0`).
+  - Fixed `ssfx_timedelta.y` being hardcoded to `0` instead of the current frame counter, restoring per-frame IGN temporal dithering so terrain POM depressions smooth out cleanly under TAA/DLSS/FSR instead of showing static staircase layers inside puddles.
+- **Laggy, Delayed, or Randomly Missing Knife, Detector & Scripted 2D Action Sounds (`luabind`, `xrSound`)**:
+  - Fixed default-constructed POD userdata created by Lua scripts (`vector()`, `vector2()`, `matrix()`, `Frect()`, `Fbox()`, `flags32()`, etc.) retaining uninitialized recycled LuaJIT GC64 heap bytes (including NaN-boxed tag words) when allocated via the zero-GC in-place Luabind constructor. In `animation_common.script` (`snd_obj:play_no_feedback(..., sound_object.s2d, 0, vector(), ...)`), stale `NaN` bytes caused the sound emitter to immediately abort silently, while large finite garbage coordinates triggered OpenAL spatial attenuation or up to 3.5 seconds of speed-of-sound delay.
+  - Hardened `CSoundRender_Emitter` so 2D sounds (`sm_2D`) always keep relative position `(0, 0, 0)`, never inherit 3D speed-of-sound distance delay, and no longer divide emitter priority by distance from world origin.
+- **TAA / FSR 3.1.2 Compatibility, True PIP Scope Shaking, ADS Jitter & High-Zoom Z-Fighting (`r4_upscaler`, `r4_native_taa`, `r4_fsr3`, `svp_camera`)**:
+  - Decoupled engine Native TAA / Upscaling (`r4_upscaler`, `r4_native_taa`) from the external script-driven `ssfx_taa` cvar when `r4_native_graphics 1` is active: turning off upscaling/TAA (`r4_upscaler 0` or `r4_native_taa 0`) now cleanly suppresses external TAA jitter and shader passes, while enabling Native TAA (`r4_upscaler 1`) always runs the temporal resolve even when `ssfx_taa.x` is `0` in older shader packs.
+  - Fixed vertical sub-pixel shaking inside True PIP scope lenses under **FSR 3.1.2 (`r4_upscaler 3`)** and **Native TAA (`r4_upscaler 1`)**: fixed an inverted `dd.jitterOffset.y` sign in `r4_fsr3.cpp` (which previously doubled vertical Halton jitter to ~1.85 px inside reactive scope lenses instead of cancelling it) and passed the exact frame Halton-16 UV unjitter offset (`vTaaParams.zw`) into `native_taa.cs` for masked lens & 3D PDA bypass pixels.
+  - Fixed whole-screen TAA/FSR/DLSS temporarily turning off and jittering during ADS aim-in animations by preventing `CRender::ResetSVPHistory()` from flushing `TargetMain`'s world temporal history when per-pixel scope lens masking (`ps_r4_native_graphics`) is active, preventing world-camera velocity fallback on HUD weapons/scopes in `native_taa.cs`, and decoupling `mPrevViewProj` validity from `r4_native_gtao`.
+  - Fixed distant building signs and coplanar wall textures flickering/z-fighting through high-magnification True PIP scopes (such as the Leupold Mark 4 / CQBSS mounted behind a front sight or rail) by keeping the SVP world projection at full main-camera near-plane distance (`0.20 m`) while rendering the close weapon barrel and hybrid reflex sight with `svp_proj_hud` (`rmNear()`), restoring 40x distant 24-bit depth buffer precision.
+  - Ensured Native XeGTAO always exports into `rt_ssfx_temp` / `rt_ssfx_ao` when external AO shaders are installed (even if `ssfx_ao.y` is `0`) so ambient occlusion is consistently applied to diffuse ambient lighting in `combine_1`.
+- **Night Cloud Brightness, Dark Volumetric Fog, Excessive Rain Gloss/Puddles, Grass Base AO & Sun Brightness**:
+  - Fixed overcast night clouds appearing overly bright compared to dark night terrain by properly gamma-linearizing dim night weather sky/fog colors and capping night auto-exposure lift on clouds and sky.
+  - Fixed overly dark fog on overcast/foggy weathers by correcting ambient fog in-scattering equilibrium in 3D Froxel Volumetrics so shadowed mist converges naturally toward the active weather's `fog_color`.
+  - Fixed excessive wet ground glossiness and near-100% water-sheet flooding during/after rain by tightening puddle slope gating, recalibrating puddle basin clustering (~18-28% natural flat-depression coverage), capping porous soil/mud wet sheen to realistic damp satin, and gating sky SSR away from rough damp dirt.
+  - Fixed overly dark ambient occlusion rings at the base of grass and foliage by adding foliage-specific XeGTAO radius/intensity attenuation, removing a redundant second AO exponent, and lowering the default `r4_native_gtao_intensity` to `0.65` (with one-time `user.ltx` v4 migration alongside `r2_sun_lumscale 1.0` to prevent overblown sunlit hands and terrain).
+
 ---
 
 ## [1.0.0-beta.5] - 2026-12-01

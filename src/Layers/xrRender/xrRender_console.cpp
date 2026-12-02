@@ -7,6 +7,9 @@
 
 #include "../../build_config_defines.h"
 #include "Debug/renderdoc_app.h" // r__rdc_capture
+#if RENDER == R_R4
+#include "../xrRenderPC_R4/r4_shader_cache.h"
+#endif
 
 u32 ps_Preset = 2;
 xr_token qpreset_token [ ] = {
@@ -337,7 +340,7 @@ int ps_r4_native_graphics = 1;
 int ps_r4_native_gtao = 1;
 int ps_r4_native_gtao_quality = 1;
 float ps_r4_native_gtao_radius = 1.25f;
-float ps_r4_native_gtao_intensity = 1.20f;
+float ps_r4_native_gtao_intensity = 0.65f;
 int ps_r4_native_contact_shadows = 1;
 int ps_r4_native_contact_shadows_quality = 1;
 float ps_r4_native_contact_shadows_len = 1.0f;
@@ -397,6 +400,8 @@ int ps_r4_upscaler = 1;
 int ps_r4_upscaler_quality = 0;
 int ps_r4_dlss_preset = 0;
 int ps_r4_upscaler_automipmap = 1;
+int ps_r4_shader_cache = 1;
+int ps_r4_shader_prewarm = 1;
 Fvector4 ps_ssfx_cascades_resolution = { 1.0f, 1.0f, 1.0f, 0.0f };
 Fvector4 ps_ssfx_cascades_delay = { 0.0f, 0.0f, 0.0f, 0.0f };
 Fvector4 ps_ssfx_ice = { 0.1f, 0.5f, 0.4f, 2.5f };
@@ -1853,6 +1858,23 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_dlss_preset", &ps_r4_dlss_preset, 0, 13);
 	CMD4(CCC_Integer, "r4_upscaler_automipmap", &ps_r4_upscaler_automipmap, 0, 1);
 	CMD4(CCC_Integer, "r4_reflex", &ps_r4_reflex, 0, 2);
+	CMD4(CCC_Integer, "r4_shader_cache", &ps_r4_shader_cache, 0, 1);
+	CMD4(CCC_Integer, "r4_shader_prewarm", &ps_r4_shader_prewarm, 0, 1);
+#if RENDER == R_R4
+	{
+		class CCC_ShaderCacheClear : public IConsole_Command
+		{
+		public:
+			CCC_ShaderCacheClear(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+			virtual void Execute(LPCSTR) override
+			{
+				CDX11ShaderCache::Instance().ClearCache();
+			}
+			virtual void Save(IWriter*) override {}
+		};
+		CMD1(CCC_ShaderCacheClear, "r4_shader_cache_clear");
+	}
+#endif
 	{
 		// Token/alias commands for shader-pack upscaler & Reflex configuration (persisted via canonical r4_* cvars)
 		// Track whether an external MCM script (e.g. ssfx_upscalers.script) has explicitly

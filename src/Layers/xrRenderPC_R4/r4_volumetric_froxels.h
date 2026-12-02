@@ -29,7 +29,8 @@ public:
 	void CollectDynamicLights(const xr_vector<light*>& points, const xr_vector<light*>& spots);
 
 	// Execute media injection -> unified lighting + temporal reprojection -> front-to-back transmittance integration.
-	void DispatchVolumePasses();
+	void DispatchVolumePasses(ID3D11ShaderResourceView* windFieldSrv = nullptr,
+		const Fvector4& windOriginParams = Fvector4{ 0.f, 0.f, 128.f, 0.f });
 
 	// Composite the integrated 3D volumetric LUT onto the active scene color target with hardware Beer-Lambert blend.
 	void ApplyToScene(ID3D11RenderTargetView* targetRtv, ID3D11ShaderResourceView* posSrv,
@@ -60,6 +61,7 @@ private:
 		Fvector4 vScreenParams;
 		Fvector4 vSunCascadeUVClip;
 		Fvector4 vFroxelV2; // x = multiScatter, y = heightFog, z = ssfxVolMult, w = ssfxFogMult
+		Fvector4 vWindFieldOrigin; // xy = worldOriginXZ, z = invWorldSize, w = active (0/1)
 	};
 
 	struct SFroxelLightGPU

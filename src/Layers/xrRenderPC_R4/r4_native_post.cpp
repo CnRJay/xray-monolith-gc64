@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "r4_native_post.h"
+#include "r4_shader_cache.h"
 #include "../xrRender/xrRender_console.h"
 #include "../../xrEngine/IGame_Persistent.h"
 #include "../../xrEngine/ShadersExternalData.h"
@@ -29,31 +30,13 @@ namespace
 
 	ID3D11ComputeShader* CompilePostCS(LPCSTR relPath, bool msaa)
 	{
-		string_path fullPath;
-		FS.update_path(fullPath, "$game_shaders$", relPath);
-		if (!FS.exist(fullPath))
-		{
-			Msg("! [NativePost] Missing shader file: %s", fullPath);
-			return nullptr;
-		}
-
-		WCHAR wpath[MAX_PATH * 2];
-		MultiByteToWideChar(CP_ACP, 0, fullPath, -1, wpath, sizeof(wpath) / sizeof(wpath[0]));
-
 		const D3D_SHADER_MACRO msaaMacros[] = { { "MSAA_SAMPLES", "1" }, { nullptr, nullptr } };
 		ID3DBlob* blob = nullptr;
-		ID3DBlob* err = nullptr;
-		const UINT flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
-		HRESULT hr = D3DCompileFromFile(wpath, msaa ? msaaMacros : nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE,
-			"main", "cs_5_0", flags, 0, &blob, &err);
-		if (FAILED(hr))
+		if (!CDX11ShaderCache::Instance().CompileOrLoadFromFile(
+			relPath, "main", "cs_5_0", msaa ? msaaMacros : nullptr, CDX11ShaderCache::kNativeFastFlags, &blob, "NativePost"))
 		{
-			Msg("! [NativePost] Failed to compile %s: hr=0x%08X %s",
-				relPath, (u32)hr, err ? (const char*)err->GetBufferPointer() : "");
-			SafeReleasePost(err);
 			return nullptr;
 		}
-		SafeReleasePost(err);
 		ID3D11ComputeShader* cs = nullptr;
 		HW.pDevice->CreateComputeShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &cs);
 		SafeReleasePost(blob);

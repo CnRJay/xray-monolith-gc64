@@ -328,7 +328,7 @@ void destroyEngine()
 }
 
 extern int psEngineCfgVer;
-static constexpr int CURRENT_ENGINE_CFG_VER = 2;
+static constexpr int CURRENT_ENGINE_CFG_VER = 4;
 
 static void migrateCvar(LPCSTR name, LPCSTR value)
 {
@@ -360,6 +360,22 @@ static void migrateUserConfig()
 		// in heavily modded installs.
 		migrateCvar("lua_parallel_gc_trigger_mb", "96");
 		psEngineCfgVer = 2;
+	}
+
+	if (psEngineCfgVer < 3)
+	{
+		// v3: Keep grass visible inside True PIP scopes by default (fixes old PIP menu default of 1).
+		migrateCvar("r__svp_skip_grass", "0");
+		psEngineCfgVer = 3;
+	}
+
+	if (psEngineCfgVer < 4)
+	{
+		// v4: Calibrate default sun lumscale (prevent overblown sunlit hands/world under native lighting + AgX)
+		// and lower XeGTAO default intensity from 1.20 to 0.65 for cleaner foliage grounding.
+		migrateCvar("r2_sun_lumscale", "1.0");
+		migrateCvar("r4_native_gtao_intensity", "0.65");
+		psEngineCfgVer = 4;
 	}
 
 	Msg("* [ConfigMigration] Migrated %s config v%d -> v%d", Console->ConfigFile, oldVer, psEngineCfgVer);

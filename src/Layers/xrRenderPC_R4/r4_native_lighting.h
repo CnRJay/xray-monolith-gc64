@@ -102,6 +102,30 @@ public:
 		u32 width, u32 height,
 		bool msaa);
 
+	// Fused 4-in-1 Scene Composite (SSR + Sun GGX/Foliage SSS + Clustered GGX + POM Self-Shadowing)
+	// Returns true if fused composite executed; false if caller should fall back to individual passes.
+	bool ApplyFusedSceneComposite(
+		CRenderGraph& rg,
+		ID3D11RenderTargetView* sceneRtv,
+		ID3D11ShaderResourceView* posSrv,
+		ID3D11ShaderResourceView* colorSrv,
+		ID3D11ShaderResourceView* contactSrv,
+		ID3D11ShaderResourceView* ssrSrv,
+		bool enablePBR,
+		bool enableClustered,
+		bool enablePOM,
+		u32 width, u32 height,
+		bool msaa);
+
+	// Forward+ Clustered Dynamic Lighting for World Smoke, Gunsmoke, Campfire Plumes & Particles
+	void ApplyForwardParticleLighting(
+		CRenderGraph& rg,
+		ID3D11RenderTargetView* sceneRtv,
+		ID3D11ShaderResourceView* posSrv,
+		ID3D11ShaderResourceView* preForwardSrv,
+		ID3D11ShaderResourceView* postForwardSrv,
+		u32 width, u32 height);
+
 	bool HasPCSSThisFrame() const { return m_pcssBuiltThisFrame && m_pcssResolvedSrv != nullptr; }
 	bool HasClustersThisFrame() const { return m_clustersBuiltThisFrame && m_clusterLightCount > 0; }
 
@@ -109,6 +133,7 @@ public:
 	ID3D11ShaderResourceView* GetClusterLightSrv() const { return m_clusterLightsSrv; }
 	ID3D11ShaderResourceView* GetClusterGridSrv() const { return m_clusterGridSrv; }
 	ID3D11ShaderResourceView* GetClusterIndexSrv() const { return m_clusterIndicesSrv; }
+	ID3D11Buffer* GetClusterForwardCB() const { return m_clusterForwardCb; }
 	u32 GetClusterLightCount() const { return m_clusterLightCount; }
 
 private:
@@ -130,6 +155,7 @@ private:
 		Fvector4 vClusterParams;
 		Fvector4 vClusterDepth;
 		Fvector4 vMisc;
+		Fvector4 vCompositeFlags;
 	};
 
 	bool EnsureShaders();
@@ -149,11 +175,13 @@ private:
 	u32 m_clusterLightCount = 0;
 
 	ID3D11Buffer* m_cb = nullptr;
+	ID3D11Buffer* m_clusterForwardCb = nullptr;
 	ID3D11SamplerState* m_smpPointClamp = nullptr;
 	ID3D11SamplerState* m_smpLinearClamp = nullptr;
 	ID3D11SamplerState* m_smpShadowCmp = nullptr;
 	ID3D11BlendState* m_blendMul = nullptr;
 	ID3D11BlendState* m_blendAdd = nullptr;
+	ID3D11BlendState* m_blendComposite = nullptr;
 	ID3D11RasterizerState* m_rsNoCull = nullptr;
 	ID3D11DepthStencilState* m_dsDisable = nullptr;
 
@@ -166,6 +194,8 @@ private:
 	ID3D11ComputeShader* m_csLightCull = nullptr;
 	ID3D11PixelShader* m_psClusteredLighting[2]{};
 	ID3D11PixelShader* m_psPomRelief[2]{};
+	ID3D11PixelShader* m_psSceneComposite[2]{};
+	ID3D11PixelShader* m_psForwardLights = nullptr;
 
 	// Size-dependent PCSS textures
 	ID3D11Texture2D* m_pcssAccumTex = nullptr;

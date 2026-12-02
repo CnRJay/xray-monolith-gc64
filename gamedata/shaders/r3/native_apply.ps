@@ -47,7 +47,7 @@ float4 main(PSIn i) : SV_Target
             return float4(1.0f, 1.0f, 1.0f, 1.0f);
 
         float ao = saturate(g_SourceTex.SampleLevel(g_SmpLinear, i.uv, 0.0f).a);
-        float3 coloredAO = MultiBounceAO(pow(ao, 1.15f), albedo);
+        float3 coloredAO = MultiBounceAO(ao, albedo);
 
         // Attenuate primarily ambient-lit regions so direct sunlight & bright lamps are not over-darkened
         float directLum = dot(max(accum, 0.0f), float3(0.3f, 0.59f, 0.11f));
@@ -61,6 +61,12 @@ float4 main(PSIn i) : SV_Target
     {
         float s = saturate(g_SourceTex.SampleLevel(g_SmpLinear, i.uv, 0.0f).r);
         return float4(s, s, s, 1.0f);
+    }
+
+    // Mode 6: Direct RGBA fullscreen copy (used e.g. to snapshot display-res upscaled color for post-DLSS 3DSS scopes)
+    if (mode == 6)
+    {
+        return g_SourceTex.SampleLevel(g_SmpLinear, i.uv, 0.0f);
     }
 
     // Mode 3: Standalone Hi-Z Contact Shadow multiplicative composite onto direct sun accumulator

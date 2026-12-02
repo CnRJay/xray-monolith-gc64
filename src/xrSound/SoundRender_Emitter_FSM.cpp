@@ -45,7 +45,7 @@ void CSoundRender_Emitter::update(float dt)
 		bRewind = FALSE;
 	}
 
-	if (m_current_state != stStopped && !_valid(p_source.position))
+	if (m_current_state != stStopped && !b2D && !_valid(p_source.position))
 	{
 		// release the target, the stopped emitter gets deleted this frame
 		if (target) SoundRender->i_stop(this);
@@ -61,7 +61,7 @@ void CSoundRender_Emitter::update(float dt)
 	if (need_preplay_update && m_current_state < stPlaying && starting_delay == 0.f)
 	{
 		PROF_EVENT("Sound: distance delay", PROF_CAT(Audio));
-		if (_valid(p_source.position) && !p_source.position.similar(Fvector().set(0.f, 0.f, 0.f)) && owner_data && source() && source()->channels_num() == 1)
+		if (!b2D && _valid(p_source.position) && !p_source.position.similar(Fvector().set(0.f, 0.f, 0.f)) && owner_data && source() && source()->channels_num() == 1)
 		{
 			//Smooth Ramp Using Hermite(Smootherstep)
 			static auto CalculateSmoothSoundDelay = [](float distance, float speedOfSound, float rampStart, float rampRange)
@@ -423,17 +423,11 @@ float CSoundRender_Emitter::priority()
 {
 	float volume_att = 1.f;
 
-	float dist = SoundRender->listener_position().distance_to(p_source.position);
-
-	if (b2D)
+	if (!b2D)
 	{
-		volume_att = p_source.min_distance / (psSoundRolloff * dist);
-		clamp(volume_att, 0.f, 1.f);
-	}
-	else
-	{
+		float dist = SoundRender->listener_position().distance_to(p_source.position);
 		float min_max = p_source.max_distance - p_source.min_distance;
-		volume_att = (p_source.max_distance - dist) / min_max;
+		volume_att = (min_max > EPS_S) ? (p_source.max_distance - dist) / min_max : 1.f;
 		clamp(volume_att, 0.f, p_source.volume);
 	}
 

@@ -195,6 +195,8 @@ void CDSGraphManager::svp_latch_hud_poses()
 		grab(n.pMatrix);
 	for (auto& n : RGraph.mapReflexHUDSorted)
 		grab(n.pMatrix);
+	for (auto& n : RGraph.mapTransparentHUDSorted)
+		grab(n.pMatrix);
 
 	extern int scope_svp_enabled;
 	extern int ps_r__svp_weapon_continuity;
@@ -225,6 +227,8 @@ void CDSGraphManager::svp_latch_hud_poses()
 			capture(n.pVisual);
 		for (auto& n : RGraph.mapReflexHUDSorted)
 			capture(n.pVisual);
+		for (auto& n : RGraph.mapTransparentHUDSorted)
+			capture(n.pVisual);
 	}
 
 	m_svp_bone.clear();
@@ -250,6 +254,8 @@ void CDSGraphManager::svp_latch_hud_poses()
 	for (auto& n : RGraph.mapScopeHUDObjective)
 		grab_bone(n.pVisual);
 	for (auto& n : RGraph.mapReflexHUDSorted)
+		grab_bone(n.pVisual);
+	for (auto& n : RGraph.mapTransparentHUDSorted)
 		grab_bone(n.pVisual);
 #endif
 }

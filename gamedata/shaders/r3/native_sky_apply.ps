@@ -81,7 +81,13 @@ float4 main(PSIn i) : SV_Target
 #endif
 
     float rawTm = g_Tonemap.Load(int3(0, 0, 0)).x;
-    float tmScale = (isnan(rawTm) || isinf(rawTm)) ? 1.0f : clamp(rawTm, 0.25f, 1.55f);
+    float tmScale = (isnan(rawTm) || isinf(rawTm)) ? 1.0f : clamp(rawTm, 0.25f, 1.45f);
+
+    // At night, auto-exposure lifts dark scenes (rawTm > 1.0), which must NOT brighten overcast night clouds
+    // into milky grey above dark terrain. Cap sky/cloud exposure boost smoothly based on live sky brightness.
+    float skyLumaNow = dot(max(vSkyColor.rgb, vFogColorWorld.rgb), float3(0.2126f, 0.7152f, 0.0722f));
+    float skyDayMask = smoothstep(0.03f, 0.22f, skyLumaNow);
+    float skyTmScale = min(tmScale, lerp(0.55f, 1.25f, skyDayMask));
 
     float3 viewRay = normalize(ReconstructViewPos(i.uv, 1.0f));
     float3 worldRay = normalize(mul(viewRay, (float3x3)mInvView));
@@ -93,7 +99,7 @@ float4 main(PSIn i) : SV_Target
     {
         float skyBlend = saturate(vSkyParams.x);
         float3 physSky = (skyBlend > 0.001f)
-            ? EvalPhysicalSky(worldRay, vSunDirWorld.xyz, vSunDirWorld.w, vCloudColor.w) * tmScale
+            ? EvalPhysicalSky(worldRay, vSunDirWorld.xyz, vSunDirWorld.w, vCloudColor.w) * skyTmScale
             : float3(0.0f, 0.0f, 0.0f);
 
         // Mode 1 (Mod Skybox + Aerial Perspective): preserve 100% of the authored skybox cubemap
@@ -105,7 +111,7 @@ float4 main(PSIn i) : SV_Target
             float mie = pow(saturate(cosTheta), 42.0f) * 0.055f + pow(saturate(cosTheta), 240.0f) * 0.14f;
             float clearness = (1.0f - vCloudColor.w * 0.88f) * (1.0f - smoothstep(0.60f, 0.92f, vSkyParams.z) * 0.72f);
             float elevMask = smoothstep(0.01f, 0.14f, worldRay.y);
-            subtleHalo = vCloudColor.rgb * (mie * vSunDirWorld.w * clearness * elevMask * aerialStrength) * tmScale;
+            subtleHalo = vCloudColor.rgb * (mie * vSunDirWorld.w * clearness * elevMask * aerialStrength) * skyTmScale;
         }
 
         float3 cloudRgb = float3(0.0f, 0.0f, 0.0f);
@@ -115,7 +121,7 @@ float4 main(PSIn i) : SV_Target
             float4 cl = g_CloudTex.SampleLevel(g_SmpLinear, i.uv, 0.0f);
             if (!any(isnan(cl)) && !any(isinf(cl)))
             {
-                cloudRgb = max(cl.rgb, 0.0f) * tmScale;
+                cloudRgb = max(cl.rgb, 0.0f) * skyTmScale;
                 cloudTrans = saturate(cl.a);
             }
         }

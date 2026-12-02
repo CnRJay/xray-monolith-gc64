@@ -3,6 +3,9 @@
 -- Import smart constructors
 options_builder.import_into(this)
 
+local PAGE_PATH = "modded_exes/visual/pip"
+local _pending_pip_mode = nil
+
 -- a matched PiP exe registers the PiP cvars; on a non-PiP engine the controls below would read cvars that
 -- do not exist and crash the menu on open. probe one PiP cvar safely (get_variable_bounds returns an empty
 -- table for a missing command) and only expose the controls when the engine actually supports them
@@ -11,38 +14,172 @@ local function pip_engine_present()
 	return ok and b ~= nil and b.max ~= nil
 end
 
+local function current_pip_mode()
+	if _pending_pip_mode ~= nil then
+		return _pending_pip_mode
+	end
+	local ok, v = pcall(function() return get_console():get_integer("r__svpscope") end)
+	return (ok and tonumber(v)) or 0
+end
+
+local function is_pip_enabled()
+	return current_pip_mode() ~= 0
+end
+
+local function clear_cached_controls(ui, ids)
+	if not ui or not ui.CacheValue or not ui.GetOption then
+		return
+	end
+	for _, ctrl_id in ipairs(ids) do
+		local v = ui:GetOption(PAGE_PATH .. "/" .. ctrl_id)
+		if v then
+			ui:CacheValue(PAGE_PATH, ctrl_id, nil, v)
+		end
+	end
+end
+
+-- Hide/show True PiP sub-options immediately when r__svpscope is toggled between Off (0) and On (2)
+local _hooked_ui_options = false
+local function ensure_live_refresh_hook()
+	if _hooked_ui_options or not ui_options or not ui_options.UIOptions or not ui_options.UIOptions.Callback_List then
+		return
+	end
+	_hooked_ui_options = true
+
+	local UI = ui_options.UIOptions
+
+	local orig_cb_list = UI.Callback_List
+	UI.Callback_List = function(self, ctrl, path, opt, v)
+		orig_cb_list(self, ctrl, path, opt, v)
+		if path == PAGE_PATH and opt == "r__svpscope" then
+			local i = ctrl and ctrl:CurrentID()
+			local content = i and self:GetContent(path, opt, v)
+			if content and content[i] then
+				_pending_pip_mode = tonumber(content[i][1])
+			end
+			if not is_pip_enabled() then
+				clear_cached_controls(self, {
+					"r__svp_scale",
+					"r__svp_quality",
+					"r__svp_skip_grass",
+					"r__svp_skip_ssr",
+					"r__svp_stats",
+				})
+			end
+			if self.last_curr_tree and self.last_path == PAGE_PATH then
+				self._pip_need_refresh = true
+			end
+		end
+	end
+
+	local orig_update = UI.Update
+	if orig_update then
+		UI.Update = function(self, ...)
+			if self._pip_need_refresh then
+				self._pip_need_refresh = nil
+				if self.last_curr_tree and self.last_path == PAGE_PATH then
+					self:Reset_opt(self.last_curr_tree, self.last_path)
+				end
+			end
+			return orig_update(self, ...)
+		end
+	end
+
+	local orig_accept = UI.On_Accept
+	if orig_accept then
+		UI.On_Accept = function(self, ...)
+			_pending_pip_mode = nil
+			return orig_accept(self, ...)
+		end
+	end
+
+	local orig_cancel = UI.On_Cancel
+	if orig_cancel then
+		UI.On_Cancel = function(self, ...)
+			_pending_pip_mode = nil
+			return orig_cancel(self, ...)
+		end
+	end
+
+	local orig_discard = UI.On_Discard
+	if orig_discard then
+		UI.On_Discard = function(self, ...)
+			_pending_pip_mode = nil
+			return orig_discard(self, ...)
+		end
+	end
+
+	local orig_reset = UI.OnButton_Reset
+	if orig_reset then
+		UI.OnButton_Reset = function(self, ...)
+			if self.last_path == PAGE_PATH then
+				_pending_pip_mode = nil
+			end
+			return orig_reset(self, ...)
+		end
+	end
+
+	local orig_default = UI.OnButton_Default
+	if orig_default then
+		UI.OnButton_Default = function(self, ...)
+			if self.last_path == PAGE_PATH then
+				_pending_pip_mode = 2
+			end
+			return orig_default(self, ...)
+		end
+	end
+end
+
+local function with_pip_precond(item)
+	if not item then
+		return false
+	end
+	item.precondition = { function()
+		ensure_live_refresh_hook()
+		return is_pip_enabled()
+	end }
+	return item
+end
+
 local _full = filter_false(page {
 	{ id = "pip" },
 
 	list {
 		id = "r__svpscope",
+		def = "2",
+		precondition = { function()
+			ensure_live_refresh_hook()
+			return true
+		end },
 		content = {
 			{"0", "native_off"},
 			{"2", "native_on"}
 		},
 	},
-	get_item_if_exists(track {
+	with_pip_precond(get_item_if_exists(track {
 		id = "r__svp_scale",
 		def = 0.5,
 		step = 0.05,
-	}),
-	get_item_if_exists(list {
+	})),
+	with_pip_precond(get_item_if_exists(list {
 		id = "r__svp_quality",
+		def = "0",
 		content = {
 			{"0", "svp_quality_fast"},
 			{"1", "svp_quality_full"}
 		},
-	}),
-	get_item_if_exists(list_bool { id = "r__svp_skip_grass", def = "1" }),
-	get_item_if_exists(list {
+	})),
+	with_pip_precond(get_item_if_exists(list_bool { id = "r__svp_skip_grass", def = "0" })),
+	with_pip_precond(get_item_if_exists(list {
 		id = "r__svp_skip_ssr",
+		def = "1",
 		content = {
 			{"0", "svp_ssr_full"},
 			{"1", "svp_ssr_skip_water"},
 			{"2", "svp_ssr_skip_all"}
 		},
-	}),
-	get_item_if_exists(list_bool { id = "r__svp_stats", def = "0" }),
+	})),
+	with_pip_precond(get_item_if_exists(list_bool { id = "r__svp_stats", def = "0" })),
 
 	line {},
 

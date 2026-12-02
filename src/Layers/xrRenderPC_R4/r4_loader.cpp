@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "r4.h"
 #include "r4_native_graphics.h"
+#include "r4_shader_cache.h"
 #include "../xrRender/ResourceManager.h"
 #include "../xrRender/fbasicvisual.h"
 #include "../../xrEngine/fmesh.h"
@@ -339,6 +340,9 @@ void CRender::level_Load(IReader* fs)
 	dxRenderDeviceRender::Instance().Resources->DeferredLoad(TRUE);
 	IReader* chunk;
 
+	// Pre-warm previously-seen shader permutations in parallel across CPU cores
+	CDX11ShaderCache::Instance().PrewarmManifest(ComputeShaderSettingsSignature());
+
 	// Shaders
 	//	g_pGamePersistent->LoadTitle		("st_loading_shaders");
 	g_pGamePersistent->LoadTitle();
@@ -432,6 +436,9 @@ void CRender::level_Load(IReader* fs)
 	// Lights
 	// pApp->LoadTitle			("Loading lights...");
 	LoadLights(fs);
+
+	// Persist any newly compiled shaders / manifest entries atomically before gameplay starts
+	CDX11ShaderCache::Instance().FlushIfDirty();
 
 	// End
 	pApp->LoadEnd();

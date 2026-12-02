@@ -11,6 +11,8 @@
 #include "../xrRender/dxWallMarkArray.h"
 #include "../xrRender/dxUIShader.h"
 #include "../xrRender/xrRender_console.h" // r__shader_debug
+#include "r4_shader_cache.h"
+#include "r4_native_wind.h"
 #include "svp_stats.h" // pip render-stats overlay, query pool release on reset/destroy
 
 #include "../xrRenderDX10/3DFluid/dx103DFluidManager.h"
@@ -556,6 +558,9 @@ void CRender::create()
 
 	m_bMakeAsyncSS = false;
 
+	CDX11ShaderCache::Instance().Initialize();
+	CDX11ShaderCache::Instance().PrewarmNativeShaders();
+
 	Target = xr_new<CRenderTarget>();
 	TargetMain = Target;
 	TargetSVP = nullptr;
@@ -594,6 +599,7 @@ void CRender::destroy()
 	PSLibrary.OnDestroy();
 	Device.seqFrame.Remove(this);
 	Device.ModelDefferClear = nullptr;
+	CDX11ShaderCache::Instance().Shutdown();
 }
 
 void CRender::reset_begin()
@@ -618,6 +624,8 @@ void CRender::reset_begin()
 void CRender::reset_end()
 {
 	HWOCC.occq_create(occq_size);
+
+	CDX11ShaderCache::Instance().OnDeviceReset();
 
 	Target = xr_new<CRenderTarget>();
 	TargetMain = Target;
@@ -2054,6 +2062,40 @@ HRESULT CRender::shader_compile(
 
 	HRESULT _result = E_FAIL;
 
+	if (ps_r4_shader_cache && !r__shader_debug)
+	{
+		std::vector<u8> bytecode;
+		ID3DBlob* pErrorBuf = nullptr;
+		_result = CDX11ShaderCache::Instance().CompileOrLoadFromSource(
+			name,
+			pSrcData,
+			SrcDataLen,
+			pFunctionName,
+			pTarget,
+			defines,
+			Flags,
+			ComputeShaderSettingsSignature(),
+			true,
+			bytecode,
+			&pErrorBuf);
+
+		if (SUCCEEDED(_result) && !bytecode.empty())
+		{
+			_result = create_shader(pTarget, reinterpret_cast<DWORD*>(bytecode.data()), u32(bytecode.size()),
+			                        name, result, o.disasm);
+		}
+		else
+		{
+			Log("! ", name);
+			if (pErrorBuf)
+				Log("! error: ", (LPCSTR)pErrorBuf->GetBufferPointer());
+			else
+				Msg("Can't compile shader hr=0x%08x", _result);
+		}
+		_RELEASE(pErrorBuf);
+		return _result;
+	}
+
 	string_path folder_name, folder;
 	xr_strcpy(folder, "r3\\objects\\r4\\");
 	xr_strcat(folder, name);
@@ -2188,6 +2230,40 @@ HRESULT CRender::shader_compile(
 	return _result;
 }
 
+u64 CRender::ComputeShaderSettingsSignature() const
+{
+	auto mix = [](u64 h, u64 v) -> u64
+	{
+		h ^= v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
+		h *= 0xBF58476D1CE4E5B9ull;
+		return h ^ (h >> 31);
+	};
+
+	u64 h = 0xCBF29CE484222325ull;
+	h = mix(h, u64(ShaderBus::version()));
+	h = mix(h, u64(HW.FeatureLevel));
+	h = mix(h, u64(o.dx10_msaa) | (u64(o.dx10_msaa_samples) << 1) | (u64(o.dx10_msaa_opt) << 5) |
+	           (u64(o.dx10_msaa_hybrid) << 6) | (u64(o.dx10_msaa_alphatest) << 7) | (u64(o.dx10_sm4_1) << 9));
+	h = mix(h, u64(o.smapsize) | (u64(o.sunstatic) << 16) | (u64(o.forceskinw) << 17) |
+	           (u64(o.advancedpp) << 18) | (u64(o.volumetricfog) << 19) | (u64(o.dx11_enable_tessellation) << 20) |
+	           (u64(o.dx10_minmax_sm) << 21) | (u64(o.HW_smap) << 23) | (u64(o.HW_smap_PCF) << 24));
+	h = mix(h, u64(o.ssao_blur_on) | (u64(o.ssao_opt_data) << 1) | (u64(o.ssao_half_data) << 2) |
+	           (u64(o.ssao_hbao) << 3) | (u64(o.ssao_hdao) << 4) | (u64(o.ssao_ultra) << 5) |
+	           (u64(o.hbao_vectorized) << 6));
+	h = mix(h, u64(ps_r_sun_quality) | (u64(ps_r_ssao) << 8) | (u64(ps_r_sun_shafts) << 16) |
+	           (u64(ps_sunshafts_mode) << 24) | (u64(ps_smaa_quality) << 32));
+	h = mix(h, u64(ps_r2_ls_flags.get()));
+	h = mix(h, u64(ps_r2_ls_flags_ext.get()));
+	h = mix(h, u64(ps_r2_anomaly_flags.get()));
+	h = mix(h, u64(o.ssfx_core) | (u64(o.ssfx_rain) << 1) | (u64(o.ssfx_blood) << 2) |
+	           (u64(o.ssfx_branches) << 3) | (u64(o.ssfx_hud_raindrops) << 4) | (u64(o.ssfx_ssr) << 5) |
+	           (u64(o.ssfx_terrain) << 6) | (u64(o.ssfx_volumetric) << 7) | (u64(o.ssfx_water) << 8) |
+	           (u64(o.ssfx_ao) << 9) | (u64(o.ssfx_il) << 10) | (u64(o.ssfx_sss) << 11) |
+	           (u64(o.ssfx_bloom) << 12) | (u64(o.ssfx_taa) << 13) | (u64(o.ssfx_fog) << 14) |
+	           (u64(o.ssfx_motionblur) << 15) | (u64(o.ssfx_motionvectors) << 16) | (u64(o.ssfx_glass) << 17));
+	return h;
+}
+
 static inline bool match_shader(LPCSTR const debug_shader_id, LPCSTR const full_shader_id, LPCSTR const mask,
                                 size_t const mask_length)
 {
@@ -2255,4 +2331,17 @@ static inline bool match_shader_id(LPCSTR const debug_shader_id, LPCSTR const fu
 	return false;
 #endif // #ifdef DEBUG
 #endif// #if 1
+}
+
+void CRender::PushWindShockwave(const Fvector& worldPos, float maxRadius, float strength)
+{
+	if (TargetMain && TargetMain->m_native_wind)
+		TargetMain->m_native_wind->PushShockwave(worldPos, maxRadius, strength);
+}
+
+float CRender::GetLiveWindGustFactor() const
+{
+	if (TargetMain && TargetMain->m_native_wind && TargetMain->m_native_wind->IsReady())
+		return TargetMain->m_native_wind->GetLiveGustFactor();
+	return 1.0f;
 }

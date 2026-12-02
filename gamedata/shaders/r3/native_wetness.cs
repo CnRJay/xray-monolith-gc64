@@ -116,8 +116,8 @@ void main(uint3 id : SV_DispatchThreadID)
     float puddleAmt = clamp(vWetParams.z, 0.0f, 2.0f);
     float timeSec = vWetParams.w;
 
-    // Pass-through for sky, invalid depth, HUD weapons, or dry conditions
-    if (viewZ <= 0.001f || viewZ >= 240.0f || hudMask > 0.5f || viewZ < 1.35f ||
+    // Pass-through for sky, invalid depth, HUD weapons (exact hardware-depth + shader HUD mask), or dry conditions
+    if (viewZ <= 0.001f || viewZ >= 240.0f || hudMask > 0.5f ||
         wetness < 0.003f || isnan(viewZ) || isinf(viewZ))
     {
         g_WetNormalOut[id.xy] = gpos.xy;
@@ -166,63 +166,63 @@ void main(uint3 id : SV_DispatchThreadID)
     }
 
     // ------------------------------------------------------------------------
-    // Stage 1: Physically-Based Porosity Wetness (darkening + wet film gloss)
+    // Stage 1: Physically-Based Porosity Wetness (darkening + realistic damp sheen)
     // ------------------------------------------------------------------------
-    float upExposure = saturate(worldN.y * 1.35f + 0.25f);
-    float wetSurf = saturate(wetness * 1.55f) * cover * upExposure;
+    float upExposure = saturate(worldN.y * 1.15f + 0.12f);
+    float wetSurf = saturate(wetness * 1.15f) * cover * upExposure;
     float porosity = saturate(1.0f - gloss * 1.45f);
 
-    // gcol.rgb is sRGB-encoded: avoid pow() in sRGB space which crushes dark shaded dirt toward black
-    // after combine_1 converts sRGB->linear. Darken midtone stone/brick/concrete ~20-24% in sRGB
-    // (~40% linear) while keeping dark soil/mud readable in overcast shade.
+    // gcol.rgb is sRGB-encoded: darken porous stone/brick/soil richly without crushing shadows
     float baseLuma = dot(albedo, float3(0.299f, 0.587f, 0.114f));
-    float darkScale = lerp(0.90f, 0.78f, smoothstep(0.06f, 0.35f, baseLuma));
+    float darkScale = lerp(0.90f, 0.76f, smoothstep(0.06f, 0.35f, baseLuma));
     float3 darkAlbedo = albedo * darkScale;
     float3 chromaDeep = lerp(float3(baseLuma, baseLuma, baseLuma) * darkScale, darkAlbedo, 1.08f);
     darkAlbedo = lerp(darkAlbedo, max(chromaDeep, 0.0f), smoothstep(0.08f, 0.25f, baseLuma));
-    albedo = lerp(albedo, darkAlbedo, porosity * wetSurf * 0.85f);
+    albedo = lerp(albedo, darkAlbedo, porosity * wetSurf * 0.82f);
 
-    // Wet surface gloss ramps up smoothly with wetness
-    float wetGlossTarget = lerp(0.36f, 0.58f, saturate(wetness * 0.85f + rainDens * 0.35f));
-    gloss = lerp(gloss, max(gloss, wetGlossTarget), wetSurf * 0.82f);
+    // Differentiate porous rough dirt/mud (stays damp satin, never plastic!) from hard non-porous stone/metal/asphalt
+    float materialWetCap = lerp(0.46f, 0.20f, porosity);
+    float wetGlossTarget = materialWetCap * lerp(0.82f, 1.14f, saturate(wetness * 0.70f + rainDens * 0.30f));
+    gloss = lerp(gloss, max(gloss, wetGlossTarget), wetSurf * 0.68f);
 
     // ------------------------------------------------------------------------
-    // Stage 2: Dynamic Puddle Nucleation, Expansion & Drying on Flat Surfaces
+    // Stage 2: Dynamic Puddle Nucleation, Expansion & Drying on Flat Basins
     // ------------------------------------------------------------------------
-    float flatSlope = smoothstep(0.84f, 0.965f, worldN.y);
+    // Strict slope gate ensures standing puddles only pool on truly flat ground/roads, never hillsides
+    float flatSlope = smoothstep(0.935f, 0.988f, worldN.y);
     float puddleMask = 0.0f;
     float puddleDepth = 0.0f;
     float dampRing = 0.0f;
 
     if (flatSlope > 0.005f && puddleAmt > 0.005f)
     {
-        // Multi-scale world-space depressions (macro 4-9m basins + meso 1.5m ruts + fine cracks)
-        float macroCavity = PuddleFbm(worldPos.xz * 0.13f);
+        // Contrast-stretched world-space basins + regional dry-patch clustering so puddles stay localized (~18-28% max)
+        float macroCavity = smoothstep(0.24f, 0.72f, PuddleFbm(worldPos.xz * 0.14f));
+        float regionDry   = smoothstep(0.30f, 0.68f, PuddleFbm(worldPos.xz * 0.032f + float2(31.4f, 17.8f)));
         float detailCavity = ValueNoise2D(worldPos.xz * 1.45f);
         float lum = dot(gcol.rgb, float3(0.299f, 0.587f, 0.114f));
-        // Darker crevices and tracks fill slightly earlier than bright ridges
-        float cavityHeight = macroCavity * 0.78f + detailCavity * 0.12f + lum * 0.10f;
+        float cavityHeight = macroCavity * 0.68f + regionDry * 0.20f + detailCavity * 0.08f + lum * 0.04f;
 
-        // Water level rises continuously as rain accumulates (0.08 -> 1.0) and recedes while drying
-        float waterLevel = smoothstep(0.08f, 0.96f, wetness) * (0.68f * puddleAmt);
+        // Water level rises organically during rain and stays strictly in low depressions (never floods 98% of terrain)
+        float waterLevel = smoothstep(0.16f, 0.98f, wetness) * (0.34f * puddleAmt);
         float rawDepth = (waterLevel - cavityHeight) * flatSlope * cover;
 
         // Damp darkened ring forms just ahead of the expanding puddle edge (and lingers while drying)
-        float dampBand = smoothstep(-0.085f, 0.015f, rawDepth) * smoothstep(0.05f, 0.25f, wetness) * flatSlope * cover;
-        puddleMask = smoothstep(0.0f, 0.048f, rawDepth);
-        puddleDepth = saturate(rawDepth * 4.2f);
+        float dampBand = smoothstep(-0.065f, 0.015f, rawDepth) * smoothstep(0.10f, 0.30f, wetness) * flatSlope * cover;
+        puddleMask = smoothstep(0.0f, 0.042f, rawDepth);
+        puddleDepth = saturate(rawDepth * 5.0f);
         dampRing = saturate(dampBand - puddleMask);
 
-        // Damp ring darkens porous ground gently around puddle shoreline (sRGB-calibrated)
-        albedo *= lerp(1.0f, 0.90f, dampRing * porosity);
-        gloss = lerp(gloss, max(gloss, 0.56f), dampRing * 0.7f);
+        // Damp ring darkens porous ground gently around puddle shoreline without glossy latex sheen
+        albedo *= lerp(1.0f, 0.89f, dampRing * porosity);
+        gloss = lerp(gloss, max(gloss, 0.34f), dampRing * 0.55f);
 
         // Standing water absorbs light subtly without crushing shaded mud below readability
         float3 puddleTint = lerp(float3(0.93f, 0.94f, 0.96f), float3(0.83f, 0.85f, 0.89f), puddleDepth);
         albedo = lerp(albedo, albedo * puddleTint, puddleMask * 0.65f);
 
-        // High puddle gloss feeds directly into Milestone 3 Stochastic Hi-Z GGX SSR + specular lights
-        float puddleGloss = lerp(0.82f, 0.95f, puddleDepth);
+        // Crisp standing-water gloss feeds Stochastic Hi-Z GGX SSR exclusively inside true puddles
+        float puddleGloss = lerp(0.76f, 0.88f, puddleDepth);
         gloss = lerp(gloss, max(gloss, puddleGloss), puddleMask);
     }
 

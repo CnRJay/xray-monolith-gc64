@@ -114,9 +114,48 @@ private:
 	u32 m_trackedCount = 0;
 	u32 m_passCount = 0;
 	u32 m_barrierCount = 0;
+};
 
-	// Saved OM targets restored automatically at FinishPass so legacy X-Ray passes never lose RTV/DSV
-	ID3D11RenderTargetView* m_savedRtvs[8]{};
-	ID3D11DepthStencilView* m_savedDsv = nullptr;
-	bool m_omUnboundForPass = false;
+// Lightweight zero-COM-query DX11 pass state guard.
+// Replaces per-pass OMGet/RSGet/VSGet/PSGet/IAGet COM queries + AddRef/Release churn
+// with clean hardware unbinding + RCache.InvalidateNativePassState(true).
+struct SNativePassStateGuard
+{
+	ID3D11DeviceContext* ctx = nullptr;
+	D3D11_VIEWPORT savedVp{};
+	UINT numVp = 1;
+	u32 srvUnbindCount = 8;
+	bool restoreViewport = true;
+
+	explicit SNativePassStateGuard(ID3D11DeviceContext* c, u32 maxSrvs = 8, bool preserveViewport = true)
+		: ctx(c), srvUnbindCount(maxSrvs > 16 ? 16 : maxSrvs), restoreViewport(preserveViewport)
+	{
+		if (ctx && restoreViewport)
+			ctx->RSGetViewports(&numVp, &savedVp);
+	}
+
+	~SNativePassStateGuard()
+	{
+		if (!ctx)
+			return;
+
+		if (srvUnbindCount > 0)
+		{
+			ID3D11ShaderResourceView* nullSrvs[16]{};
+			ctx->PSSetShaderResources(0, srvUnbindCount, nullSrvs);
+		}
+		ID3D11Buffer* nullCbs[2]{};
+		ctx->PSSetConstantBuffers(0, 2, nullCbs);
+		ctx->VSSetShader(nullptr, nullptr, 0);
+		ctx->PSSetShader(nullptr, nullptr, 0);
+		ctx->GSSetShader(nullptr, nullptr, 0);
+		ctx->HSSetShader(nullptr, nullptr, 0);
+		ctx->DSSetShader(nullptr, nullptr, 0);
+		ctx->OMSetRenderTargets(0, nullptr, nullptr);
+
+		if (restoreViewport && numVp > 0)
+			ctx->RSSetViewports(1, &savedVp);
+
+		RCache.InvalidateNativePassState(true);
+	}
 };

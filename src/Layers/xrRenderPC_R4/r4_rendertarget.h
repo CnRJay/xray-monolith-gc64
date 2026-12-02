@@ -527,6 +527,7 @@ public:
 	void svp_objective_hud_report();
 	void EvalSVP_DLSS(const SvpDlssInputs& in);
 	u32 draw_reflex(bool svp = false);
+	u32 draw_transparent_hud();
 	bool draw_hybrid_reflex();
 	void phase_lut();
 	void phase_smaa();

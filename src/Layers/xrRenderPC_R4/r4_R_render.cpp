@@ -171,7 +171,10 @@ extern u32 g_r;
 
 void CRender::ResetSVPHistory()
 {
-	if (TargetMain)
+	// Under Native Graphics (Native TAA / DLSS / FSR), TargetMain masks the scope lens per-pixel
+	// via rt_ssfx_motion_vectors.w (s_svp_taa_stamp), so resetting TargetMain history on ADS /
+	// SVP camera transitions would needlessly nuke temporal AA across the whole world during aim-in.
+	if (TargetMain && !ps_r4_native_graphics)
 		TargetMain->m_taa_seed_history = true;
 	if (TargetSVP)
 		TargetSVP->m_taa_seed_history = true;
@@ -1063,7 +1066,8 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 			{
 				const auto& svp_mat = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.matrices[1] : Device.matrices[1];
 				RCache.set_xform_view(svp_mat.mView);
-				RCache.set_xform_project(svp_mat.mProject);
+				RCache.set_xform_project(svp_mat.mProjectHud);
+				rmNear();
 				extern bool g_svp_hud_frozen_pass;
 				extern bool g_svp_hud_history_write;
 				extern bool svp_objective_hud_current();
@@ -1075,6 +1079,8 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 				GMBase.r_dsgraph_render_hud_svp();
 				g_svp_hud_frozen_pass = frozen_was;
 				g_svp_hud_history_write = history_was;
+				rmNormal();
+				RCache.set_xform_project(svp_mat.mProject);
 			}
 			else
 				GMBase.RGraph.mapHUD.clear(); // consume the deferred main-pass clear
@@ -1162,6 +1168,15 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		{
 			ID3D11ShaderResourceView* posSrv = Target->rt_Position->pTexture->get_SRView();
 			ID3D11ShaderResourceView* mvSrv = Target->rt_ssfx_motion_vectors ? Target->rt_ssfx_motion_vectors->pTexture->get_SRView() : nullptr;
+			if (!svp_pass && Target->rt_ssfx_motion_vectors && Target->rt_ssfx_motion_vectors->pRT)
+			{
+				ID3D11DepthStencilView* depthDsv = RImplementation.o.dx10_msaa
+					? (Target->rt_MSAADepth ? Target->rt_MSAADepth->pZRT : nullptr)
+					: Target->baseZB;
+				Target->m_native_gfx->StampHudMask(
+					Target->rt_ssfx_motion_vectors->pRT, depthDsv,
+					Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight);
+			}
 			Target->m_native_gfx->BuildHiZPyramid(posSrv, Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
 				RImplementation.o.dx10_msaa != 0, svp_pass);
 
@@ -1477,7 +1492,13 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted)
 
 	{
 		if (ps_r4_volumetric_froxels && TargetMain && TargetMain->m_froxels)
-			TargetMain->m_froxels->DispatchVolumePasses();
+		{
+			ID3D11ShaderResourceView* windSrv = (TargetMain->m_native_wind && TargetMain->m_native_wind->IsReady())
+				? TargetMain->m_native_wind->GetWindFieldSrv() : nullptr;
+			const Fvector4 windOrigin = (TargetMain->m_native_wind && TargetMain->m_native_wind->IsReady())
+				? TargetMain->m_native_wind->GetFieldOriginParams() : Fvector4{ 0.f, 0.f, 128.f, 0.f };
+			TargetMain->m_froxels->DispatchVolumePasses(windSrv, windOrigin);
+		}
 		else if (RImplementation.o.ssfx_volumetric)
 			Target->phase_ssfx_volumetric_blur();
 	}

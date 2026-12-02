@@ -3,11 +3,13 @@
 Texture2D<float4>   g_SsrRaw     : register(t0);
 Texture2D<float4>   g_SsrMeta    : register(t1);
 #ifdef USE_MSAA
-Texture2DMS<float4> g_Position   : register(t2);
+Texture2DMS<float4> g_Position      : register(t2);
+Texture2DMS<float4> g_MotionVectors : register(t4);
 #else
-Texture2D<float4>   g_Position   : register(t2);
+Texture2D<float4>   g_Position      : register(t2);
+Texture2D<float4>   g_MotionVectors : register(t4);
 #endif
-Texture2D<float4>   g_SsrHistory : register(t3);
+Texture2D<float4>   g_SsrHistory    : register(t3);
 
 SamplerState g_SmpLinear : register(s0);
 
@@ -30,8 +32,10 @@ void main(uint3 id : SV_DispatchThreadID)
 
 #ifdef USE_MSAA
     float4 cPos = g_Position.Load(int2(id.xy), 0);
+    float hudMask = g_MotionVectors.Load(int2(id.xy), 0).b;
 #else
     float4 cPos = g_Position.Load(int3(id.xy, 0));
+    float hudMask = g_MotionVectors.Load(int3(id.xy, 0)).b;
 #endif
     float centerZ = cPos.z;
     if (centerZ <= 0.001f || isnan(centerZ) || isinf(centerZ))
@@ -45,7 +49,7 @@ void main(uint3 id : SV_DispatchThreadID)
     float roughness = meta.g;
 
     // Roughness-adaptive 3x3 spatial reuse: mirror puddles stay razor-sharp, rough wet asphalt & HUD weapons gather smoothly
-    const bool isHud = (centerZ <= 1.35f);
+    const bool isHud = (hudMask > 0.5f);
     int stride = (!isHud && roughness > 0.28f) ? 2 : 1;
     float spatialMix = smoothstep(0.06f, 0.26f, roughness);
     if (isHud)
@@ -108,7 +112,7 @@ void main(uint3 id : SV_DispatchThreadID)
     float temporalMax = vSsrConfig.z;
 
     // Reflection-parallax temporal reprojection using reflected hit distance (prevents puddle smearing)
-    if (temporalMax > 0.001f && centerZ > 1.35f)
+    if (temporalMax > 0.001f && !isHud)
     {
         float2 uv = (float2(id.xy) + 0.5f) * vScreenParams.zw;
         float3 viewPos = ReconstructViewPos(uv, centerZ);

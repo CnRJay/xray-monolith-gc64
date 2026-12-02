@@ -363,6 +363,8 @@ extern ECORE_API int ps_r4_upscaler;
 extern ECORE_API int ps_r4_upscaler_quality;
 extern ECORE_API int ps_r4_dlss_preset;
 extern ECORE_API int ps_r4_upscaler_automipmap;
+extern ECORE_API int ps_r4_shader_cache;
+extern ECORE_API int ps_r4_shader_prewarm;
 
 // Shared 16-phase Halton (2, 3) sub-pixel jitter sequence in [-0.5, +0.5] pixels.
 // Shared identically between ssfx_jitter vertex shader constant and DLSS / FSR / Native TAA.

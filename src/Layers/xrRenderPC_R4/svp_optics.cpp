@@ -1104,14 +1104,14 @@ u32 CRenderTarget::draw_reflex(bool svp)
 	Fmatrix FTold = on_rt ? Device.m_rt_view.mFullTransform : Device.mFullTransform;
 	if (svp)
 	{
-		// Match the objective world and weapon projection
+		// Match the objective world and weapon projection (use mProjectHud so close hybrid reflex sights never near-clip)
 		const auto& m1 = on_rt ? Device.m_rt_view.matrices[1] : Device.matrices[1];
 		if (on_rt)
-			Device.m_rt_view.mFullTransform.mul(m1.mProject, m1.mView);
+			Device.m_rt_view.mFullTransform.mul(m1.mProjectHud, m1.mView);
 		else
-			Device.mFullTransform.mul(m1.mProject, m1.mView);
+			Device.mFullTransform.mul(m1.mProjectHud, m1.mView);
 		RCache.set_xform_view(m1.mView);
-		RCache.set_xform_project(m1.mProject);
+		RCache.set_xform_project(m1.mProjectHud);
 	}
 	else
 	{
@@ -1369,6 +1369,82 @@ u32 CRenderTarget::draw_reflex(bool svp)
 	return drawn;
 }
 
+// Draw 3DSS ADS Shader Switcher (models_transparent_hud) scope housings with their own shader
+// using the latched HUD weapon pose so translucent scope bodies align cleanly with the True PIP lens.
+u32 CRenderTarget::draw_transparent_hud()
+{
+	auto& nodes = RImplementation.GMBase.RGraph.mapTransparentHUDSorted;
+	if (nodes.empty())
+		return 0;
+
+	PIX_EVENT_F("RENDER_TRANSPARENT_HUD x%u", (u32)nodes.size());
+
+	const bool on_rt = CRenderThread::IsOnRenderThread();
+	Fmatrix FTold = on_rt ? Device.m_rt_view.mFullTransform : Device.mFullTransform;
+	if (on_rt)
+	{
+		Device.m_rt_view.mFullTransform = Device.m_rt_view.mFullTransformHud;
+		RCache.set_xform_project(Device.m_rt_view.mProjectHud);
+	}
+	else
+	{
+		Device.mFullTransform = Device.mFullTransformHud;
+		RCache.set_xform_project(Device.mProjectHud);
+	}
+	RImplementation.rmNear();
+
+	u32 drawn = 0;
+	for (auto& N : nodes)
+	{
+		if (!N.pVisual || !N.pSE || !N.pMatrix)
+			continue;
+
+		RCache.set_Element(N.pSE);
+		Fmatrix refW = *RImplementation.GMBase.svp_pose_of(N.pMatrix);
+		CSkeletonX* sk = fast_dynamic_cast<CSkeletonX*>(N.pVisual);
+		const bool frozen = svp_objective_hud_current() && sk && sk->SVP_BoneSnapshotReady();
+		if (!frozen && sk)
+		{
+			Fmatrix bL, bNow;
+			if (RImplementation.GMBase.svp_lens_bone_of(N.pVisual, bL) && sk->SVP_LensBoneXform(bNow))
+			{
+				Fmatrix inv;
+				inv.invert(bNow);
+				refW.mulB_43(bL);
+				refW.mulB_43(inv);
+			}
+		}
+
+		RCache.set_xform_world(refW);
+		RImplementation.apply_object(N.pObject);
+		RImplementation.apply_lmaterial();
+		const bool frozen_was = g_svp_hud_frozen_pass;
+		const bool history_was = g_svp_hud_history_write;
+		if (frozen)
+		{
+			g_svp_hud_frozen_pass = true;
+			g_svp_hud_history_write = false;
+		}
+		N.pVisual->Render(0);
+		g_svp_hud_frozen_pass = frozen_was;
+		g_svp_hud_history_write = history_was;
+		drawn++;
+	}
+
+	RImplementation.rmNormal();
+	if (on_rt)
+	{
+		Device.m_rt_view.mFullTransform = FTold;
+		RCache.set_xform_project(Device.m_rt_view.mProject);
+	}
+	else
+	{
+		Device.mFullTransform = FTold;
+		RCache.set_xform_project(Device.mProject);
+	}
+	return drawn;
+}
+
 // Render an engaged hybrid through the objective camera
 bool CRenderTarget::draw_hybrid_reflex()
 {
@@ -1596,10 +1672,22 @@ void CRenderTarget::phase_3DSSReticle()
 			svp_copy_end(SVP_CP_PASS);
 		}
 
+		// Feed s_prev_frame ($user$generic_temp) only when 3DSS ADS Shader Switcher transparent HUD meshes are present
+		if (!RImplementation.GMBase.RGraph.mapTransparentHUDSorted.empty() && rt_Generic_temp && rt_Generic_0)
+			HW.pContext->CopyResource(rt_Generic_temp->pTexture->surface_get(), rt_Generic_0->pTexture->surface_get());
+
 		u_setrt(RImplementation.Target->rt_Generic_0, nullptr, RImplementation.Target->rt_Position, RImplementation.Target->baseZB);
 		RCache.set_CullMode(CULL_CCW);
 		RCache.set_Stencil(FALSE);
 		RCache.set_ColorWriteEnable();
+
+		if (!RImplementation.GMBase.RGraph.mapTransparentHUDSorted.empty())
+		{
+			draw_transparent_hud();
+			RCache.set_CullMode(CULL_CCW);
+			RCache.set_Stencil(FALSE);
+			RCache.set_ColorWriteEnable();
+		}
 
 		if (!reflex_in_svp)
 			draw_reflex(); // reflex / red dot, both 1x and magnifier
@@ -1759,12 +1847,19 @@ void CRenderTarget::phase_3DSSReticle()
 
 	RImplementation.render_Reticle();
 
-	// pip reflexes captured into mapReflexHUDSorted draw here for the fallback optics,
-	// the map is empty when true_pip is off
+	// pip transparent HUD housings (3DSS Shader Switcher) and reflexes draw here for fallback optics
+	// (1x sights / non-magnified optics under true_pip); both maps are empty when true_pip is off
 	u_setrt(RImplementation.Target->rt_Generic_0, RImplementation.Target->rt_Position, 0, HW.pBaseZB);
 	RCache.set_CullMode(CULL_CCW);
 	RCache.set_Stencil(FALSE);
 	RCache.set_ColorWriteEnable();
+	if (!RImplementation.GMBase.RGraph.mapTransparentHUDSorted.empty())
+	{
+		draw_transparent_hud();
+		RCache.set_CullMode(CULL_CCW);
+		RCache.set_Stencil(FALSE);
+		RCache.set_ColorWriteEnable();
+	}
 	draw_reflex();
 
 	// the capture maps clear at the main-pass combine tail now, past every consumer, the frame-start

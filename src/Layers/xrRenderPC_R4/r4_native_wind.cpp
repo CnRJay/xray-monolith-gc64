@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "r4_native_wind.h"
+#include "r4_shader_cache.h"
 #include "../xrRender/xrRender_console.h"
 #include <d3dcompiler.h>
 
@@ -48,6 +49,7 @@ void CNativeWindField::Destroy()
 
 void CNativeWindField::PushShockwave(const Fvector& worldPos, float maxRadius, float strength)
 {
+	std::lock_guard<std::mutex> lock(m_shockMtx);
 	for (auto& s : m_shocks)
 	{
 		if (!s.active)
@@ -76,28 +78,12 @@ bool CNativeWindField::EnsureResources()
 		return false;
 	m_attempted = true;
 
-	string_path fullPath;
-	FS.update_path(fullPath, "$game_shaders$", "r3\\native_wind_field.cs");
-	if (!FS.exist(fullPath))
-	{
-		Msg("! [NativeWind] Missing shader: %s", fullPath);
-		return false;
-	}
-
-	WCHAR wpath[MAX_PATH * 2];
-	MultiByteToWideChar(CP_ACP, 0, fullPath, -1, wpath, sizeof(wpath) / sizeof(wpath[0]));
-
 	ID3DBlob* blob = nullptr;
-	ID3DBlob* err = nullptr;
-	const UINT flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
-	HRESULT hr = D3DCompileFromFile(wpath, nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE, "main", "cs_5_0", flags, 0, &blob, &err);
-	if (FAILED(hr))
+	if (!CDX11ShaderCache::Instance().CompileOrLoadFromFile(
+		"r3\\native_wind_field.cs", "main", "cs_5_0", nullptr, CDX11ShaderCache::kNativeFastFlags, &blob, "NativeWind"))
 	{
-		Msg("! [NativeWind] Shader compile failed: hr=0x%08X %s", (u32)hr, err ? (const char*)err->GetBufferPointer() : "");
-		SafeReleaseWind(err);
 		return false;
 	}
-	SafeReleaseWind(err);
 	HW.pDevice->CreateComputeShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &m_csWind);
 	SafeReleaseWind(blob);
 	if (!m_csWind)
@@ -163,20 +149,36 @@ void CNativeWindField::Update(CRenderGraph& rg)
 	cb.vActorPos.set(vc.vCameraPos.x, vc.vCameraPos.y, vc.vCameraPos.z, clampr(actorSpeed, 0.0f, 15.0f));
 
 	u32 activeShocks = 0;
-	for (auto& s : m_shocks)
+	float nearbyShockBoost = 0.0f;
 	{
-		if (!s.active)
-			continue;
-		s.radius += dt * 18.0f;
-		s.strength *= expf(-dt * 2.2f);
-		if (s.radius > s.maxRadius || s.strength < 0.02f)
+		std::lock_guard<std::mutex> lock(m_shockMtx);
+		for (auto& s : m_shocks)
 		{
-			s.active = false;
-			continue;
+			if (!s.active)
+				continue;
+			s.radius += dt * 18.0f;
+			s.strength *= expf(-dt * 2.2f);
+			if (s.radius > s.maxRadius || s.strength < 0.02f)
+			{
+				s.active = false;
+				continue;
+			}
+			const float dx = s.posXZ.x - vc.vCameraPos.x;
+			const float dz = s.posXZ.y - vc.vCameraPos.z;
+			const float dist = sqrtf(dx * dx + dz * dz);
+			if (dist < 48.0f)
+				nearbyShockBoost += s.strength * (1.0f - dist / 48.0f);
+			cb.vShockwaves[activeShocks++].set(s.posXZ.x, s.posXZ.y, s.radius, s.strength);
 		}
-		cb.vShockwaves[activeShocks++].set(s.posXZ.x, s.posXZ.y, s.radius, s.strength);
 	}
 	cb.vParams.set(dt, ps_r4_native_wind_strength, vc.fRainDensity, float(activeShocks));
+
+	// Coherent multi-frequency gust wave for grass/tree foliage shaders (cl_wind_params)
+	const float gustWave = 0.85f
+		+ 0.25f * sinf(vc.fTimeSec * 0.47f + vc.vCameraPos.x * 0.015f)
+		+ 0.15f * sinf(vc.fTimeSec * 1.13f + vc.vCameraPos.z * 0.022f);
+	const float liveGust = clampr(gustWave * ps_r4_native_wind_strength + nearbyShockBoost * 0.45f, 0.65f, 2.25f);
+	m_liveGustFactor.store(liveGust, std::memory_order_relaxed);
 
 	D3D11_MAPPED_SUBRESOURCE mapped = {};
 	if (SUCCEEDED(HW.pContext->Map(m_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))

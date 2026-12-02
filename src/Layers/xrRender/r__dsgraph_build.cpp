@@ -268,6 +268,15 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 				i_mask[CDSGraphManager::fl_hud], val_hud_role);
 			return;
 		}
+		if (sh->flags.iScopeLense == 11)
+		{
+			for (const auto& n : RGraph.mapTransparentHUDSorted)
+				if (n.pVisual == pVisual)
+					return;
+			RGraph.mapTransparentHUDSorted.emplace_back(distSQ, SSA, val_pObject, pVisual, xform, sh,
+				i_mask[CDSGraphManager::fl_hud], val_hud_role);
+			return;
+		}
 		if (Device.m_SecondViewport.IsSVPActive())
 			return;
 	}
@@ -283,6 +292,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 				i_mask[CDSGraphManager::fl_hud], val_hud_role);
 			return;
 		case 3:
+		case 11:
 			RGraph.mapScopeHUDSorted.emplace_back(distSQ, SSA, val_pObject, pVisual, xform, sh,
 				i_mask[CDSGraphManager::fl_hud], val_hud_role);
 			return;

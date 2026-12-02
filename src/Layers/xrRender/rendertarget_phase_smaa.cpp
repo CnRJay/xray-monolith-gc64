@@ -117,7 +117,8 @@ void CRenderTarget::phase_ssfx_taa()
 	const bool hwUpscalerActive = (isMainTarget && !isSvpPass && ps_r4_upscaler >= 2 &&
 		CNativeUpscalerManager::Instance().IsHardwareUpscalerActive(ps_r4_upscaler) &&
 		RImplementation.o.dx10_msaa == 0 && m_native_gfx && rt_Generic_0 && rt_Position);
-	const bool nativeTaaActive = (ps_r4_native_graphics && ps_r4_native_taa && ps_r4_upscaler > 0 &&
+	const bool nativeTaaActive = (ps_r4_native_graphics &&
+		(ps_r4_upscaler >= 2 || (ps_r4_upscaler == 1 && ps_r4_native_taa != 0)) &&
 		m_native_gfx && m_native_gfx->HasHiZThisFrame() && rt_Generic_0 && rt_Position);
 
 	// Unified Native Upscaler / Temporal Reconstruction seam (NVIDIA DLSS 4.5 / AMD FSR 3.1 / Native Compute TAA+RCAS)
@@ -184,6 +185,11 @@ void CRenderTarget::phase_ssfx_taa()
 			return;
 		}
 	}
+
+	// When Native Graphics is enabled, never silently fall back to external shader-pack TAA if the user turned
+	// off upscaling/TAA (r4_upscaler 0 or r4_native_taa 0) or if s_ssfx_taa is unavailable.
+	if (ps_r4_native_graphics != 0 || !RImplementation.o.ssfx_taa)
+		return;
 
 	// a scope edge swaps the content source under the resolve, seed the history with the current
 	// frame so a stale scene never ghosts through

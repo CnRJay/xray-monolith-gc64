@@ -2,11 +2,13 @@
 
 Texture2D<float4>   g_GtaoRaw     : register(t0);
 #ifdef USE_MSAA
-Texture2DMS<float4> g_Position    : register(t1);
+Texture2DMS<float4> g_Position      : register(t1);
+Texture2DMS<float4> g_MotionVectors : register(t3);
 #else
-Texture2D<float4>   g_Position    : register(t1);
+Texture2D<float4>   g_Position      : register(t1);
+Texture2D<float4>   g_MotionVectors : register(t3);
 #endif
-Texture2D<float4>   g_GtaoHistory : register(t2);
+Texture2D<float4>   g_GtaoHistory   : register(t2);
 
 SamplerState g_SmpLinear : register(s0);
 
@@ -21,8 +23,10 @@ void main(uint3 id : SV_DispatchThreadID)
 
 #ifdef USE_MSAA
     float4 centerPos = g_Position.Load(int2(id.xy), 0);
+    float hudMask = g_MotionVectors.Load(int2(id.xy), 0).b;
 #else
     float4 centerPos = g_Position.Load(int3(id.xy, 0));
+    float hudMask = g_MotionVectors.Load(int3(id.xy, 0)).b;
 #endif
     float centerZ = centerPos.z;
     if (centerZ <= 0.001f || isnan(centerZ) || isinf(centerZ))
@@ -86,7 +90,7 @@ void main(uint3 id : SV_DispatchThreadID)
 
     // Lightweight temporal stabilization with tight spatial neighborhood clamping (zero ghosting)
     float temporalWeight = vGtaoExtra.z;
-    if (temporalWeight > 0.001f && centerZ > 1.35f)
+    if (temporalWeight > 0.001f && hudMask <= 0.5f)
     {
         float2 uv = (float2(id.xy) + 0.5f) * vScreenParams.zw;
         float3 viewPos = ReconstructViewPos(uv, centerZ);

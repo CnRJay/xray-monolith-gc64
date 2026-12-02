@@ -417,6 +417,9 @@ void IGame_Persistent::GrassBendersUpdate(u16 id, u8& data_idx, u32& data_frame,
 
 void IGame_Persistent::GrassBendersAddExplosion(u16 id, Fvector position, Fvector3 dir, float fade, float speed, float intensity, float radius)
 {
+	if (::Render && radius > 0.5f && intensity > 0.01f)
+		::Render->PushWindShockwave(position, std::max(radius, 8.0f), clampr(intensity * 1.35f, 0.25f, 3.0f));
+
 	if (ps_ssfx_grass_interactive.y < 1)
 		return;
 
@@ -435,6 +438,9 @@ void IGame_Persistent::GrassBendersAddExplosion(u16 id, Fvector position, Fvecto
 
 void IGame_Persistent::GrassBendersAddShot(u16 id, Fvector position, Fvector3 dir, float fade, float speed, float intensity, float radius)
 {
+	if (::Render && intensity > 0.05f && position.distance_to_xz_sqr(Device.vCameraPosition) < 400.0f)
+		::Render->PushWindShockwave(position, std::max(radius, 3.5f), clampr(intensity * 0.45f, 0.1f, 1.0f));
+
 	// Is disabled?
 	if (ps_ssfx_grass_interactive.y < 1 || intensity <= 0.0f)
 		return;

@@ -53,11 +53,11 @@ void main(uint3 id : SV_DispatchThreadID)
     // keep HUD weapon pixels on a stable (0,0) tap since HUD skips world-space temporal accumulation.
     uint2 basePix = min(id.xy * 2u, fullDims - 1u);
 #ifdef USE_MSAA
-    float baseZ = g_Position.Load(int2(basePix), 0).z;
+    float baseHud = g_MotionVectors.Load(int2(basePix), 0).b;
 #else
-    float baseZ = g_Position.Load(int3(basePix, 0)).z;
+    float baseHud = g_MotionVectors.Load(int3(basePix, 0)).b;
 #endif
-    uint2 subOff = (baseZ > 0.001f && baseZ < 1.35f) ? uint2(0u, 0u) : uint2(frameIdx & 1u, (frameIdx >> 1u) & 1u);
+    uint2 subOff = (baseHud > 0.5f) ? uint2(0u, 0u) : uint2(frameIdx & 1u, (frameIdx >> 1u) & 1u);
     uint2 fullPix = min(id.xy * 2u + subOff, fullDims - 1u);
 
 #ifdef USE_MSAA
@@ -86,7 +86,7 @@ void main(uint3 id : SV_DispatchThreadID)
     if (nDotV < 0.0f)
         viewN = normalize(viewN - viewVec * (nDotV - 0.08f));
 
-    bool isHud = (hudMask > 0.5f) || (viewZ < 1.35f);
+    bool isHud = (hudMask > 0.5f);
 
     float3 T, B;
     BuildOrthonormalBasis(viewN, T, B);
@@ -158,7 +158,7 @@ void main(uint3 id : SV_DispatchThreadID)
             if (coarseZ < cur.z)
             {
                 float sampleZ = g_HiZ.SampleLevel(g_SmpPoint, cur.xy, 0.0f).x;
-                if (sampleZ < HIZ_SKY_DEPTH - 1.0f && (!isHud || sampleZ > 1.35f))
+                if (sampleZ < HIZ_SKY_DEPTH - 1.0f)
                 {
                     float thickness = 0.25f + sampleZ * 0.085f;
                     float delta = cur.z - sampleZ;
@@ -169,11 +169,15 @@ void main(uint3 id : SV_DispatchThreadID)
                         float4 hitPosG = g_Position.Load(int2(hitPix), 0);
                         float3 hitAccum = g_Accumulator.Load(int2(hitPix), 0).rgb;
                         float3 hitDiff = g_Diffuse.Load(int2(hitPix), 0).rgb;
+                        float hitHud = g_MotionVectors.Load(int2(hitPix), 0).b;
 #else
                         float4 hitPosG = g_Position.Load(int3(hitPix, 0));
                         float3 hitAccum = g_Accumulator.Load(int3(hitPix, 0)).rgb;
                         float3 hitDiff = g_Diffuse.Load(int3(hitPix, 0)).rgb;
+                        float hitHud = g_MotionVectors.Load(int3(hitPix, 0)).b;
 #endif
+                        if (isHud && hitHud > 0.5f)
+                            continue;
                         // Reject hits on backfaces of thin walls so bright exteriors never leak indoors
                         float3 hitN = UnpackGBufNormal(hitPosG.xy);
                         float facing = smoothstep(-0.25f, 0.15f, dot(hitN, -rayDir));

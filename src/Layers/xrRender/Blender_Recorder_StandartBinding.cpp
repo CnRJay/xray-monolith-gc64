@@ -232,12 +232,22 @@ static class cl_wind_params : public R_constant_setup
 		const auto& RE = Device.m_rt_env;
 		if (RE.valid)
 		{
-			result.set(RE.wind_direction, RE.wind_velocity, 0.0f, 0.0f);
+			float gust = 1.0f;
+#if RENDER == R_R4
+			if (ps_r4_native_graphics && ps_r4_native_wind)
+				gust = RImplementation.GetLiveWindGustFactor();
+#endif
+			result.set(RE.wind_direction, RE.wind_velocity * gust, 0.0f, 0.0f);
 		}
 		else if (marker != Device.dwFrame)
 		{
 			CEnvDescriptor& E = *g_pGamePersistent->Environment().CurrentEnv;
-			result.set(E.wind_direction, E.wind_velocity, 0.0f, 0.0f);
+			float gust = 1.0f;
+#if RENDER == R_R4
+			if (ps_r4_native_graphics && ps_r4_native_wind)
+				gust = RImplementation.GetLiveWindGustFactor();
+#endif
+			result.set(E.wind_direction, E.wind_velocity * gust, 0.0f, 0.0f);
 		}
 		RCache.set_c(C, result);
 	}
@@ -1146,7 +1156,10 @@ static class ssfx_water : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
 	{
-		RCache.set_c(C, ps_ssfx_water);
+		Fvector4 v = ps_ssfx_water;
+		if (v.x < 1.0f)
+			v.x = 1.0f;
+		RCache.set_c(C, v);
 	}
 }    ssfx_water;
 
@@ -1249,7 +1262,13 @@ static class ssfx_terrain_pom : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
 	{
-		RCache.set_c(C, ps_ssfx_terrain_pom);
+		Fvector4 v = ps_ssfx_terrain_pom;
+#if defined(USE_DX11)
+		// Avoid double puddle/ripple/refraction layering on terrain when Native PBR Wetness is active
+		if (ps_r4_native_graphics && ps_r4_native_wetness)
+			v.w = 0.0f;
+#endif
+		RCache.set_c(C, v);
 	}
 }    ssfx_terrain_pom;
 
@@ -1272,21 +1291,19 @@ static class ssfx_jitter : public R_constant_setup
 #if defined(USE_DX11)
 		// SVP renders unjittered; skip main jitter on SVP pass so its gbuffer decode stays exact.
 		const bool isSvpPass = (Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp);
-		const bool externalUpscaler = (ps_r4_upscaler >= 2);
-		const bool nativeTaaOn = (ps_r4_native_graphics != 0 && ps_r4_native_taa != 0 && ps_r4_upscaler == 1);
+		const bool engineTemporalActive = (ps_r4_native_graphics != 0) &&
+			((ps_r4_upscaler >= 2) || (ps_r4_upscaler == 1 && ps_r4_native_taa != 0));
 		if (!isSvpPass)
 		{
 			const u32 f = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
 			const u32 w = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwWidth : Device.dwWidth;
 			const u32 h = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwHeight : Device.dwHeight;
 
-			if (externalUpscaler || nativeTaaOn)
+			if (engineTemporalActive)
 			{
 				float jx = 0.0f, jy = 0.0f;
-				float pjx = 0.0f, pjy = 0.0f;
 				GetUpscalerHalton16Px(f, jx, jy);
-				GetUpscalerHalton16Px(f > 0u ? (f - 1u) : 0u, pjx, pjy);
-				// DirectX / SSS24 / Streamline / FSR projection jitter convention:
+				// DirectX / Streamline / FSR projection jitter convention:
 				// O.hpos.xy += ssfx_jitter.xy * O.hpos.w  ==>  pixel_jittered = pixel_unjittered + (+jx, -jy)
 				// Matches gbuffer_stage.h (pos2d -= ssfx_jitter.xy * (screen_res.x, -screen_res.y) * 0.5)
 				// and scope_vertex.vs (ssp_jitter = ssfx_jitter.xy * (0.5, -0.5) * screen_res.xy).
@@ -1294,7 +1311,14 @@ static class ssfx_jitter : public R_constant_setup
 				const float invH = 2.0f / float(_max(h, 1u));
 				JitterX = jx * invW;
 				JitterY = jy * invH;
-				RCache.set_c(C, JitterX, JitterY, pjx * invW, pjy * invH);
+				RCache.set_c(C, JitterX, JitterY, 1.0f, 0.0f);
+				return;
+			}
+			else if (ps_r4_native_graphics != 0)
+			{
+				// Engine native graphics owns TAA/upscaling; when disabled (r4_upscaler 0 or r4_native_taa 0),
+				// suppress external TAA jitter regardless of script-driven ssfx_taa.x.
+				RCache.set_c(C, 0.0f, 0.0f, 0.0f, 0.0f);
 				return;
 			}
 			else if (ps_ssfx_taa.x > 0 && RImplementation.o.ssfx_taa)
@@ -1309,6 +1333,11 @@ static class ssfx_jitter : public R_constant_setup
 				JitterX = TAA_Offset[f % 4].x / float(_max(w, 1u));
 				JitterY = TAA_Offset[f % 4].y / float(_max(h, 1u));
 			}
+		}
+		else if (ps_r4_native_graphics != 0)
+		{
+			RCache.set_c(C, 0.0f, 0.0f, 0.0f, 0.0f);
+			return;
 		}
 #endif
 
@@ -1338,10 +1367,17 @@ static class cl_ssfx_upscaling_setup : public R_constant_setup
 		float upscalerCode = 0.0f;
 		float taaActive = 0.0f;
 #if defined(USE_DX11)
-		if (ps_r4_upscaler == 2) upscalerCode = 2.0f;
-		else if (ps_r4_upscaler == 3) upscalerCode = 1.0f;
-		if (ps_r4_upscaler >= 1 || (ps_ssfx_taa.x > 0 && RImplementation.o.ssfx_taa))
+		if (ps_r4_native_graphics != 0)
+		{
+			if (ps_r4_upscaler == 2) upscalerCode = 2.0f;
+			else if (ps_r4_upscaler == 3) upscalerCode = 1.0f;
+			if (ps_r4_upscaler >= 2 || (ps_r4_upscaler == 1 && ps_r4_native_taa != 0))
+				taaActive = 1.0f;
+		}
+		else if (ps_ssfx_taa.x > 0 && RImplementation.o.ssfx_taa)
+		{
 			taaActive = 1.0f;
+		}
 #endif
 		RCache.set_c(C, upscalerCode, float(ps_r4_upscaler_quality), taaActive, ps_r4_native_rcas_sharpness);
 	}
@@ -1386,7 +1422,10 @@ static class ssfx_fTimeDelta : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
 	{
-		RCache.set_c(C, CRenderThread::IsOnRenderThread() ? Device.m_rt_view.fTimeDelta : Device.fTimeDelta, 0, 0, 0);
+		const bool onRt = CRenderThread::IsOnRenderThread();
+		const float dt = onRt ? Device.m_rt_view.fTimeDelta : Device.fTimeDelta;
+		const u32 frame = onRt ? Device.m_rt_view.dwFrame : Device.dwFrame;
+		RCache.set_c(C, dt, float(frame & 63u), 0, 0);
 	}
 }    ssfx_fTimeDelta;
 

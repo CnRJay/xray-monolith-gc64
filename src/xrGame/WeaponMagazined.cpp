@@ -1839,6 +1839,9 @@ void CWeaponMagazined::OnZoomIn()
 		object->callback(GameObject::eOnWeaponZoomIn)(object->lua_game_object(), this->lua_game_object());
 #endif
 	//-Alundaio
+	// Re-sync typed optic magnifications pushed by actor_on_weapon_zoom_in (e.g. zzz_extra_scope_features)
+	// before the first aimed SVP camera frame so fixed-mag scopes start raising at their authored magnification.
+	UpdateSecondVP();
 
 	CActor* pActor = smart_cast<CActor*>(H_Parent());
 	if (pActor)
