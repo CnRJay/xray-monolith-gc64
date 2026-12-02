@@ -854,13 +854,14 @@ void CRenderTarget::phase_combine()
 	const bool lean_glass = (ps_r__pp_lean != 0) && !gen0_dirty;
 	if (RImplementation.o.ssfx_glass && lean_glass)
 		svp_stats_lean_flags |= svp_stats::LEAN_GLASS;
-	if ((RImplementation.o.ssfx_glass || want_fwd_particle_lights) && !lean_glass)
+	if ((RImplementation.o.ssfx_glass && !lean_glass) || want_fwd_particle_lights)
 	{
 		svp_copy_begin(SVP_CP_SCENE, rt_copy_bytes(rt_Generic_temp));
-		if (!RImplementation.o.dx10_msaa)
-			HW.pContext->CopyResource(rt_Generic_temp->pTexture->surface_get(), rt_Generic_0->pTexture->surface_get());
-		else
-			HW.pContext->CopyResource(rt_Generic_temp->pTexture->surface_get(), rt_Generic_0_r->pTexture->surface_get());
+		ID3DBaseTexture* dstTex = rt_Generic_temp->pTexture->surface_get();
+		ID3DBaseTexture* srcTex = (!RImplementation.o.dx10_msaa ? rt_Generic_0 : rt_Generic_0_r)->pTexture->surface_get();
+		HW.pContext->CopyResource(dstTex, srcTex);
+		_RELEASE(dstTex);
+		_RELEASE(srcTex);
 		svp_copy_end(SVP_CP_SCENE);
 	}
 
@@ -887,7 +888,11 @@ void CRenderTarget::phase_combine()
 		// Forward+ Clustered Dynamic Lighting on World Smoke, Gunsmoke, Campfire Plumes & Translucent Particles
 		if (want_fwd_particle_lights && RCache.stat.calls != fwd_calls0)
 		{
-			HW.pContext->CopyResource(rt_Generic->pTexture->surface_get(), rt_Generic_0->pTexture->surface_get());
+			ID3DBaseTexture* dstTex = rt_Generic->pTexture->surface_get();
+			ID3DBaseTexture* srcTex = rt_Generic_0->pTexture->surface_get();
+			HW.pContext->CopyResource(dstTex, srcTex);
+			_RELEASE(dstTex);
+			_RELEASE(srcTex);
 			m_native_lighting->ApplyForwardParticleLighting(
 				m_native_gfx->GetRenderGraph(),
 				rt_Generic_0->pRT,

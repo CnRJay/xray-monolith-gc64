@@ -118,6 +118,8 @@ void CRender::extract_sun_cascades()
 			activeCascades.push_back(i);
 	}
 	m_rt_sun_vista_needs_render = prepare_far_vista_cascade();
+	if (m_rt_sun_vista_needs_render)
+		m_far_vista_cascade.GMCascade.RGraph.clear();
 
 	if (!activeCascades.empty() || m_rt_sun_vista_needs_render)
 	{
@@ -306,6 +308,8 @@ void CRender::render_sun_cascades()
 			activeCascades.push_back(i);
 	}
 	const bool vistaNeedsRender = prepare_far_vista_cascade();
+	if (vistaNeedsRender)
+		m_far_vista_cascade.GMCascade.RGraph.clear();
 
 	if (!activeCascades.empty() || vistaNeedsRender)
 	{
@@ -774,7 +778,7 @@ bool CRender::prepare_far_vista_cascade()
 		const u32 age = Device.dwFrame - m_far_vista_cache.last_frame;
 		const float camMoveSq = Device.vCameraPosition.distance_to_sqr(m_far_vista_cache.cam_pos);
 		const float sunDot = L_dir.dotproduct(m_far_vista_cache.sun_dir);
-		if (age < 8u && camMoveSq < 400.0f && sunDot > 0.99997f)
+		if (age < 16u && camMoveSq < 900.0f && sunDot > 0.99997f)
 		{
 			m_far_vista_cascade.xform = m_far_vista_cache.xform;
 			return false;
@@ -860,9 +864,10 @@ void CRender::draw_far_vista_cascade_smap()
 
 		// Render static world geometry only with null pixel shader (zero dynamic/grass cost)
 		smap_null_arm(true);
-		m_far_vista_cascade.GMCascade.r_dsgraph_render_static(0, false);
+		m_far_vista_cascade.GMCascade.r_dsgraph_render_static(0, true);
 		smap_null_arm(false);
 	}
+	m_far_vista_cascade.GMCascade.RGraph.clear();
 
 	light* fuckingsun = (light*)Lights.sun_cascades[0]._get();
 	Fvector L_dir;

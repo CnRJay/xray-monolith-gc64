@@ -25,13 +25,26 @@ float4 main(PSIn i) : SV_Target0
 
     float3 diff = postCol - preCol;
     float diffMag = max(abs(diff.r), max(abs(diff.g), abs(diff.b)));
-    if (diffMag < 0.008f)
+    if (diffMag < 0.015f)
         return float4(0.0f, 0.0f, 0.0f, 0.0f);
 
     float postLuma = dot(max(postCol, 0.0f), float3(0.2126f, 0.7152f, 0.0722f));
-    // Exclude already-bright emissive sparks, fire cores, and muzzle flash cores
-    float emissiveSuppress = 1.0f - smoothstep(0.55f, 1.30f, postLuma);
+    // Exclude self-luminous fire cores, sparks, flares, and bright emissive particles
+    float emissiveSuppress = 1.0f - smoothstep(0.32f, 0.80f, postLuma);
     if (emissiveSuppress <= 0.01f)
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+
+    // Exclude purely additive colored glow billboards (e.g. campfire glow01 halos, anomaly flares)
+    // True alpha-blended smoke/dust is low-chroma or attenuates at least one background channel,
+    // whereas additive fire/glow sprites only add saturated warm/colored light on top of the scene.
+    float negDiff = max(0.0f, -min(diff.r, min(diff.g, diff.b)));
+    float3 diffPos = max(diff, 0.0f);
+    float diffPosMax = max(diffPos.r, max(diffPos.g, diffPos.b));
+    float diffPosMin = min(diffPos.r, min(diffPos.g, diffPos.b));
+    float diffChroma = (diffPosMax - diffPosMin) / max(diffPosMax, 0.02f);
+    float isPureAdditive = 1.0f - smoothstep(0.0005f, 0.008f, negDiff);
+    float glowSuppress = 1.0f - isPureAdditive * smoothstep(0.14f, 0.30f, diffChroma);
+    if (glowSuppress <= 0.01f)
         return float4(0.0f, 0.0f, 0.0f, 0.0f);
 
     float4 gpos = tPosition.Load(int3(pix, 0));
@@ -42,7 +55,11 @@ float4 main(PSIn i) : SV_Target0
     if (!isSky && opaqueZ < 0.85f)
         return float4(0.0f, 0.0f, 0.0f, 0.0f);
 
-    float smokeMask = smoothstep(0.008f, 0.075f, diffMag) * emissiveSuppress;
+    // Proportional soft ramp (never hard-boost faint 0.01 alpha tails into solid disks)
+    float smokeMask = saturate((diffMag - 0.015f) * 3.2f);
+    smokeMask = (smokeMask * smokeMask) * emissiveSuppress * glowSuppress;
+    if (smokeMask <= 0.005f)
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
     float3 viewRay = normalize(NL_ReconstructViewPos(i.uv, 1.0f));
 
     uint gx = (uint)vClusterParams.x;
@@ -93,6 +110,8 @@ float4 main(PSIn i) : SV_Target0
 
             float atten = saturate(1.0f - distSq / max(rangeSq, 1e-4f));
             atten = (atten * atten) / (1.0f + distSq * 0.28f);
+            // Suppress self-lighting inside a fire/anomaly's immediate flame core (< 0.85m)
+            atten *= smoothstep(0.35f, 1.65f, distSq);
 
             if (L.colorType.w > 0.5f)
             {

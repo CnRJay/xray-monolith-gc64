@@ -94,22 +94,22 @@ void main(uint3 id : SV_DispatchThreadID)
             if (maxC < 0.08f)
                 continue;
 
-            // 1. Warm orange/red fire light -> rising wind-bent 3D volumetric campfire smoke plume
+            // 1. Warm orange/red fire light -> rising wind-bent 3D volumetric campfire smoke plume above flames
             bool isWarmFire = (lc.r > lc.g * 1.18f && lc.r > lc.b * 1.65f);
-            if (isWarmFire && d.y > 0.15f && d.y < 5.8f)
+            if (isWarmFire && d.y > 0.85f && d.y < 6.0f)
             {
-                float hNorm = saturate((d.y - 0.15f) / 5.4f);
+                float hNorm = saturate((d.y - 0.85f) / 5.15f);
                 // Plume widens and bends smoothly downwind as it rises
                 float2 windDriftXZ = (vWindAndJitter.xy * clamp(vHemiColor.w * 0.12f, 0.15f, 1.2f) + localWindBend * 0.55f) * (hNorm * 1.85f);
                 float2 relXZ = d.xz - windDriftXZ;
-                float plumeRad = lerp(0.45f, 1.85f, hNorm);
+                float plumeRad = lerp(0.40f, 1.85f, hNorm);
                 float radial = 1.0f - saturate(length(relXZ) / plumeRad);
                 if (radial > 0.01f)
                 {
                     float billow = Fbm3D(worldPos * 0.75f - float3(vWindAndJitter.x * 0.4f, tSec * 0.85f, vWindAndJitter.y * 0.4f));
-                    float vertEnv = smoothstep(0.0f, 0.16f, hNorm) * (1.0f - smoothstep(0.55f, 1.0f, hNorm));
-                    float plume = radial * radial * vertEnv * smoothstep(0.28f, 0.82f, billow);
-                    float addE = plume * 0.032f * clamp(vFogColor.w, 0.5f, 1.8f);
+                    float vertEnv = smoothstep(0.0f, 0.22f, hNorm) * (1.0f - smoothstep(0.55f, 1.0f, hNorm));
+                    float plume = radial * radial * vertEnv * smoothstep(0.30f, 0.82f, billow);
+                    float addE = plume * 0.018f * clamp(vFogColor.w, 0.5f, 1.8f);
                     localExt += addE;
                     localTint += float3(0.72f, 0.68f, 0.65f) * addE;
                     tintWeight += addE;
