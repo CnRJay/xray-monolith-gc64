@@ -1459,13 +1459,26 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted)
 	}
 	svp_stats::section_end(svp_stats::SEC_MAIN_LIGHTS);
 
+	// Solve 3D Froxel Volumetric Fog & Lighting once on TargetMain BEFORE SVP combine so both
+	// TargetSVP (zero-cost reprojection inside True PIP scopes) and TargetMain share the exact same volume.
+	{
+		if (ps_r4_volumetric_froxels && TargetMain && TargetMain->m_froxels)
+		{
+			ID3D11ShaderResourceView* windSrv = (TargetMain->m_native_wind && TargetMain->m_native_wind->IsReady())
+				? TargetMain->m_native_wind->GetWindFieldSrv() : nullptr;
+			const Fvector4 windOrigin = (TargetMain->m_native_wind && TargetMain->m_native_wind->IsReady())
+				? TargetMain->m_native_wind->GetFieldOriginParams() : Fvector4{ 0.f, 0.f, 128.f, 0.f };
+			TargetMain->m_froxels->DispatchVolumePasses(windSrv, windOrigin);
+		}
+	}
+
 	// pip volumetric blur + combine per viewport, the SVP is combined and captured first so the main
 	// combine can composite the ready SVP image into the lens
 	if (svp)
 	{
 		svp_stats::section_begin(svp_stats::SEC_SVP_COMBINE);
 		TargetSVP->SetActive();
-		if (RImplementation.o.ssfx_volumetric)
+		if (!ps_r4_volumetric_froxels && RImplementation.o.ssfx_volumetric)
 			Target->phase_ssfx_volumetric_blur();
 		phase = PHASE_NORMAL;
 		{
@@ -1497,18 +1510,8 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted)
 		svp_stats::section_end(svp_stats::SEC_SVP_COMBINE);
 	}
 
-	{
-		if (ps_r4_volumetric_froxels && TargetMain && TargetMain->m_froxels)
-		{
-			ID3D11ShaderResourceView* windSrv = (TargetMain->m_native_wind && TargetMain->m_native_wind->IsReady())
-				? TargetMain->m_native_wind->GetWindFieldSrv() : nullptr;
-			const Fvector4 windOrigin = (TargetMain->m_native_wind && TargetMain->m_native_wind->IsReady())
-				? TargetMain->m_native_wind->GetFieldOriginParams() : Fvector4{ 0.f, 0.f, 128.f, 0.f };
-			TargetMain->m_froxels->DispatchVolumePasses(windSrv, windOrigin);
-		}
-		else if (RImplementation.o.ssfx_volumetric)
-			Target->phase_ssfx_volumetric_blur();
-	}
+	if (!ps_r4_volumetric_froxels && RImplementation.o.ssfx_volumetric)
+		Target->phase_ssfx_volumetric_blur();
 
 	phase = PHASE_NORMAL;
 

@@ -35,6 +35,29 @@ float4 main(PSIn i) : SV_Target
     float dither = (FroxelIGN(uint3(uint2(pix), 0), vWindAndJitter.w) - 0.5f) * vInvGridParams.z * 0.5f;
     float3 uvw = float3(i.uv, saturate(sliceNorm + dither));
 
+    // True PIP Scope (SVP) zero-cost reprojection into TargetMain's solved 3D froxel volume
+    if (vSunCascadeUVClip.z > 0.5f)
+    {
+        float2 ndc = float2(i.uv.x * 2.0f - 1.0f, 1.0f - i.uv.y * 2.0f);
+        float4 farClip = mul(float4(ndc, 1.0f, 1.0f), mSunCascadeXform);
+        float3 farWorld = farClip.xyz / max(abs(farClip.w), 1e-6f);
+        float3 rayDir = farWorld - vWindFieldOrigin.xyz;
+        float3 rayNorm = rayDir / max(length(rayDir), 1e-6f);
+        float cosTheta = max(dot(rayNorm, vCascadeAndLights.xyz), 0.1f);
+        float3 worldPos = vWindFieldOrigin.xyz + rayNorm * (evalDepth / cosTheta);
+
+        float4 mainClip = mul(float4(worldPos, 1.0f), mViewProj);
+        if (mainClip.w <= 1e-4f)
+            return float4(0.0f, 0.0f, 0.0f, 1.0f);
+        float2 mainNdc = mainClip.xy / mainClip.w;
+        float2 mainUV = float2(mainNdc.x * 0.5f + 0.5f, 0.5f - mainNdc.y * 0.5f);
+        float mainDepth = dot(worldPos - vCameraPos.xyz, vCameraDir.xyz);
+        if (any(mainUV < 0.0f) || any(mainUV > 1.0f) || mainDepth <= 0.05f)
+            return float4(0.0f, 0.0f, 0.0f, 1.0f);
+        float mainSlice = LinearDepthToSlice(min(mainDepth, vCameraDir.w));
+        uvw = float3(saturate(mainUV), saturate(mainSlice + dither));
+    }
+
     float4 vol = g_Integrated.SampleLevel(g_SmpLinear, uvw, 0.0f);
     if (any(isnan(vol)) || any(isinf(vol)))
         vol = float4(0.0f, 0.0f, 0.0f, 1.0f);

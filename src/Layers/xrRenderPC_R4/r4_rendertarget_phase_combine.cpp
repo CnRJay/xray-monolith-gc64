@@ -913,6 +913,20 @@ void CRenderTarget::phase_combine()
 				rt_LUM_pool[0]->pTexture->get_SRView(),
 				Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, RImplementation.o.dx10_msaa != 0);
 		}
+		else if (ps_r4_volumetric_froxels && svp_pass && RImplementation.TargetMain && RImplementation.TargetMain->m_froxels)
+		{
+			// Zero-cost True PIP scope volumetric fog & god rays via reprojection into TargetMain's solved 3D froxel volume
+			ID3D11RenderTargetView* targetRtv = RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT;
+			Fmatrix svpInvVP;
+			svpInvVP.invert(Device.m_rt_view.mFullTransform);
+			ID3D11ShaderResourceView* mainTmSrv = RImplementation.TargetMain->rt_LUM_pool[0]
+				? RImplementation.TargetMain->rt_LUM_pool[0]->pTexture->get_SRView()
+				: rt_LUM_pool[0]->pTexture->get_SRView();
+			RImplementation.TargetMain->m_froxels->ApplyToScene(
+				targetRtv, rt_Position->pTexture->get_SRView(), mainTmSrv,
+				Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, RImplementation.o.dx10_msaa != 0,
+				&svpInvVP, &Device.m_rt_view.vCameraPosition, &Device.m_rt_view.vCameraDirection);
+		}
 		else if (RImplementation.o.ssfx_volumetric)
 		{
 			if (m_bHasActiveVolumetric || m_bHasActiveVolumetric_spot)

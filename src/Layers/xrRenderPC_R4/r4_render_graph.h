@@ -23,6 +23,12 @@ enum class ERgState : u8
 	CopyDst,
 };
 
+enum class ERgQueue : u8
+{
+	Direct = 0,       // Graphics + inline compute queue
+	AsyncCompute = 1, // Eligible for DX12 async compute overlap (e.g. Hi-Z, Froxels, World-Space GI, Clouds, Wind)
+};
+
 struct SRgResourceRef
 {
 	ID3D11Resource* resource = nullptr;
