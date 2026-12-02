@@ -25,7 +25,18 @@ void CRender::Calculate()
 	// Transfer to global space to avoid deep pointer access
 	IRender_Target* T = getTarget();
 	float fov_factor = _sqr(90.f / Device.fFOV);
-	g_fSCREEN = float(T->get_width() * T->get_height()) * fov_factor * (EPS_S + ps_r__LOD);
+	u32 screen_w = T->get_width();
+	u32 screen_h = T->get_height();
+#if RENDER == R_R4
+	// Under hardware upscaling (DLSS/FSR), compute SSA/LOD thresholds against display resolution
+	// rather than the downscaled internal buffer so mid/far grass and LODs are not prematurely culled.
+	if (TargetMain && TargetMain->IsScaled() && TargetMain->DisplayWidth > 0 && TargetMain->DisplayHeight > 0)
+	{
+		screen_w = TargetMain->DisplayWidth;
+		screen_h = TargetMain->DisplayHeight;
+	}
+#endif
+	g_fSCREEN = float(screen_w * screen_h) * fov_factor * (EPS_S + ps_r__LOD);
 	r_ssaDISCARD = _sqr(ps_r__ssaDISCARD) / g_fSCREEN;
 	r_ssaDONTSORT = _sqr(ps_r__ssaDONTSORT / 3) / g_fSCREEN;
 	r_ssaLOD_A = _sqr(ps_r2_ssaLOD_A / 3) / g_fSCREEN;

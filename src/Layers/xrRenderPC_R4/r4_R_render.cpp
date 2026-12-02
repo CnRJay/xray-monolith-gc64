@@ -946,9 +946,15 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 	if (scope_3D_fake_enabled && Target == TargetMain
 		&& !(Device.true_pip_on && Device.IsRenderSVPActive()))
 	{
-		ID3D11Resource* zbuffer_res;
-		HW.pBaseZB->GetResource(&zbuffer_res);
-		HW.pContext->CopyResource(RImplementation.Target->rt_tempzb->pSurface, zbuffer_res);
+		ID3D11Resource* zbuffer_res = nullptr;
+		if (HW.pBaseZB)
+			HW.pBaseZB->GetResource(&zbuffer_res);
+		if (zbuffer_res)
+		{
+			if (RImplementation.Target->rt_tempzb && RImplementation.Target->rt_tempzb->pSurface)
+				HW.pContext->CopyResource(RImplementation.Target->rt_tempzb->pSurface, zbuffer_res);
+			_RELEASE(zbuffer_res);
+		}
 	}
 
 	if (RImplementation.o.dx10_msaa)
@@ -1244,6 +1250,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 			{
 				// Extra lights
 				Target->phase_ssfx_sss_ext(RImplementation.LP_normal);
+				Target->m_ssfx_sss_ext_valid = true;
 				sss_extended_rendered = true;
 			}
 			else

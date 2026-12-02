@@ -891,6 +891,14 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 			rt_ssfx_sss_ext = createUnique(r2_RT_ssfx_sss_ext, w, h, D3DFMT_A8R8G8B8); // SSS EXT Acc
 			rt_ssfx_sss_ext2 = createUnique(r2_RT_ssfx_sss_ext2, w, h, D3DFMT_A8R8G8B8); // SSS EXT Acc
 			rt_ssfx_sss_tmp = createUnique(r2_RT_ssfx_sss_tmp, w, h, D3DFMT_A8R8G8B8); // SSS EXT Acc
+
+			// Initialize to unshadowed (1.0) so a target that skips SSS (e.g. TargetSVP when r__svp_sss_sun=0)
+			// never samples uninitialized 0.0 black and kills dynamic point/spot lights.
+			const FLOAT sssWhite[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+			if (rt_ssfx_sss && rt_ssfx_sss->pRT)           HW.pContext->ClearRenderTargetView(rt_ssfx_sss->pRT, sssWhite);
+			if (rt_ssfx_sss_ext && rt_ssfx_sss_ext->pRT)   HW.pContext->ClearRenderTargetView(rt_ssfx_sss_ext->pRT, sssWhite);
+			if (rt_ssfx_sss_ext2 && rt_ssfx_sss_ext2->pRT) HW.pContext->ClearRenderTargetView(rt_ssfx_sss_ext2->pRT, sssWhite);
+			if (rt_ssfx_sss_tmp && rt_ssfx_sss_tmp->pRT)   HW.pContext->ClearRenderTargetView(rt_ssfx_sss_tmp->pRT, sssWhite);
 		}
 
 		if (RImplementation.o.ssfx_bloom)

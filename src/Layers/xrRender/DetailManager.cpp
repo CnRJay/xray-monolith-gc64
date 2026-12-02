@@ -347,12 +347,28 @@ void CDetailManager::UpdateVisibleM()
 	CFrustum ViewSVP;
 	float svp_ssa_boost = 1.0f;
 #if RENDER == R_R4
-	if (RDEVICE.m_SecondViewport.IsSVPActive() && RDEVICE.matrices[1].mProject._22 > EPS && RDEVICE.matrices[0].mProject._22 > EPS)
+	if (RDEVICE.true_pip_on && RDEVICE.m_SecondViewport.IsSVPActive() && RDEVICE.matrices[1].mProject._22 > EPS && RDEVICE.matrices[0].mProject._22 > EPS)
 	{
 		Fmatrix mSVP;
 		mSVP.mul(RDEVICE.matrices[1].mProject, RDEVICE.matrices[1].mView);
 		ViewSVP.CreateFromMatrix(mSVP, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
 		const float mag = clampr(RDEVICE.matrices[1].mProject._22 / RDEVICE.matrices[0].mProject._22, 1.0f, 8.0f);
+		svp_ssa_boost = mag * mag;
+		bSVP = true;
+	}
+	else if (!RDEVICE.true_pip_on && scope_3D_fake_enabled && g_pGamePersistent && g_pGamePersistent->m_pGShaderConstants &&
+		g_pGamePersistent->m_pGShaderConstants->hud_params.x > 0.5f && ps_shader_scope_params.x > 1.05f)
+	{
+		// Legacy 3DSS (r__svpscope 0) digitally magnifies the center of the main view without
+		// narrowing the main camera frustum. Boost grass SSA inside the center scope cone so
+		// mid/far grass inside legacy 3DSS scopes isn't culled out by r__ssa_discard.
+		const float mag = clampr(ps_shader_scope_params.x, 1.0f, 8.0f);
+		Fmatrix mZoomProj = RDEVICE.mProject_saved;
+		mZoomProj._11 *= mag;
+		mZoomProj._22 *= mag;
+		Fmatrix mSVP;
+		mSVP.mul(mZoomProj, RDEVICE.mView_saved);
+		ViewSVP.CreateFromMatrix(mSVP, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
 		svp_ssa_boost = mag * mag;
 		bSVP = true;
 	}

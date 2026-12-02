@@ -107,7 +107,7 @@ void CRenderTarget::accum_point(light* L)
 		RCache.set_c("Ldynamic_color", L_clr.x, L_clr.y, L_clr.z, L_spec);
 		RCache.set_c("m_texgen", m_Texgen);
 
-		RCache.set_c("sss_id", L->sss_id);
+		RCache.set_c("sss_id", m_ssfx_sss_ext_valid ? L->sss_id : -1);
 
 		// Fetch4 : enable
 		//		if (RImplementation.o.HW_smap_FETCH4)	{

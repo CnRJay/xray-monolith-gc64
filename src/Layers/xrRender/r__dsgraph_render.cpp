@@ -431,6 +431,36 @@ void CDSGraphManager::r_dsgraph_render_hud(bool _clear)
 		r_dsgraph_render_graph_sorted(RGraph.mapCamAttached);
 	}
 	RImplementation.rmNormal();
+
+#if defined(USE_DX11) // Redotix99: for 3D Shader Based Scopes — restore world depth inside the scope opening so grass/LODs pass Z-test
+	if (scope_3D_fake_enabled && !(Device.true_pip_on && Device.IsRenderSVPActive())
+		&& (!RGraph.mapScopeHUD.empty() || !RGraph.mapScopeCamAttached.empty()))
+	{
+		RCache.set_RT(RImplementation.o.dx10_msaa ? NULL : RImplementation.Target->rt_ssfx_temp->pRT, 3);
+
+		initializer.SetHudMode();
+		r_dsgraph_render_graph_sorted(RGraph.mapScopeHUD, _clear);
+		if (!RGraph.mapScopeCamAttached.empty())
+		{
+			initializer.SetCamMode();
+			r_dsgraph_render_graph_sorted(RGraph.mapScopeCamAttached, _clear);
+			initializer.SetHudMode();
+		}
+
+		if (!RImplementation.o.ssfx_motionvectors)
+			RCache.set_RT(NULL, 3);
+		else
+			RCache.set_RT(RImplementation.Target->rt_ssfx_motion_vectors->pRT, 3);
+
+		// Restore G-Buffer stencil write state (models_scope_zwrite sets cmp_func.equal ref=2)
+		RCache.set_Stencil(TRUE, D3DCMP_ALWAYS, 0x01, 0xff, 0x7f, D3DSTENCILOP_KEEP, D3DSTENCILOP_REPLACE, D3DSTENCILOP_KEEP);
+	}
+	if (_clear)
+	{
+		RGraph.mapScopeHUD.clear();
+		RGraph.mapScopeCamAttached.clear();
+	}
+#endif
 }
 
 void CDSGraphManager::r_dsgraph_render_hud_ui()
@@ -507,6 +537,11 @@ void CDSGraphManager::r_dsgraph_render_ScopeSorted()  //  Redotix99: for 3D Shad
 	// Rendering
 	RImplementation.rmNear();
 	r_dsgraph_render_graph_sorted(RGraph.mapScopeHUDSorted, true);
+	if (!RGraph.mapScopeCamAttachedSorted.empty())
+	{
+		initializer.SetCamMode();
+		r_dsgraph_render_graph_sorted(RGraph.mapScopeCamAttachedSorted, true);
+	}
 	RImplementation.rmNormal();
 }
 #endif

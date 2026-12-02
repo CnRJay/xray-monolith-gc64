@@ -478,6 +478,9 @@ private:
 	//	Igor: used for volumetric lights
 	bool m_bHasActiveVolumetric;
 	bool m_bHasActiveVolumetric_spot;
+public:
+	bool m_ssfx_sss_ext_valid = false;
+private:
 
 public:
 	CRenderTarget();

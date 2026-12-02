@@ -31,7 +31,7 @@ void CRenderTarget::phase_scene_prepare()
 
 		// Pre-populate depth=0 in the 4 outer corners of the square SVP target outside the lens circle.
 		// Early-Z rejects geometry fragments and leaves stencil=0 so deferred lighting skips them too.
-		if (Device.m_SecondViewport.IsSVPFrame())
+		if (Device.true_pip_on && Device.m_SecondViewport.IsSVPFrame())
 		{
 			constexpr int kSegsPerCorner = 8;
 			constexpr int kTris = 4 * kSegsPerCorner;
@@ -76,6 +76,7 @@ void CRenderTarget::phase_scene_prepare()
 	//	Igor: for volumetric lights
 	m_bHasActiveVolumetric = false;
 	m_bHasActiveVolumetric_spot = false;
+	m_ssfx_sss_ext_valid = false;
 	//	Clear later if try to draw volumetric
 }
 

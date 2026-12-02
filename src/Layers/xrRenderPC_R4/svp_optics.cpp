@@ -1709,12 +1709,8 @@ void CRenderTarget::phase_3DSSReticle()
 					t_svp_generic2->surface_set(S->rt_Position->pSurface);
 				if (t_svp_heat && S->rt_Heat)
 					t_svp_heat->surface_set(S->rt_Heat->pSurface);
-				if (t_svp_tonemap && S->t_LUM_dest)
-				{
-					ID3DBaseTexture* s = S->t_LUM_dest->surface_get();
-					t_svp_tonemap->surface_set(s);
-					_RELEASE(s);
-				}
+				if (t_svp_tonemap && S->rt_LUM_pool[0] && S->rt_LUM_pool[0]->pSurface)
+					t_svp_tonemap->surface_set(S->rt_LUM_pool[0]->pSurface);
 				RCache.Invalidate(false);
 
 				u_setrt(M->rt_Generic_0, nullptr, M->rt_Position, M->baseZB);
