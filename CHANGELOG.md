@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+---
+
+## [1.0.0-beta.6] - 2026-12-02
+
+> **Beta Pre-Release (WIP)**: Modern unified DX11 shader cache & multi-threaded pre-warming, Forward+ rain/smoke lighting, GPU wind shockwaves, fused native scene composite, and major True PIP / legacy 3DSS / upscaling / audio bugfixes. Use `STALKER-Anomaly-DX11_v1.0.0-beta.6.zip` for normal play (profiling disabled), or `STALKER-Anomaly-ProfiledDX11_v1.0.0-beta.6.zip` if you want to capture Optick profiles (`prof_capture`) for bug reports. Manual `appdata/shaders_cache` deletion is no longer required — the new unified cache migrates and cleans up legacy cache files automatically on first launch.
+
 ### Added
 - **Modern Unified DX11 Shader Cache & Multi-Threaded Pre-Warm Pipeline (`r4_shader_cache`, `r4_shader_prewarm`, `r4_shader_cache_clear`)**:
   - **No More Manual `shaders_cache` Deletion**: Replaces X-Ray's thousands of loose `appdata/shaders_cache/r4/*` files with a single content-addressed binary store (`appdata/shaders_cache/dx11_cache.bin`) keyed by a 128-bit hash of every shader's source, recursive `#include` tree, preprocessor macros, compile flags, `ShaderBus` version, and GPU/driver version. Modifying any shader, updating the EXE, installing shader mods, or updating GPU drivers automatically recompiles only affected shaders and migrates/cleans up the legacy `shaders_cache/r4/` folder automatically on first launch.
