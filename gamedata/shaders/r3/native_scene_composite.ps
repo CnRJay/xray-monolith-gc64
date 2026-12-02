@@ -25,9 +25,10 @@ Texture2D<float>                      tPcssVis     : register(t2);
 Texture2D<float>                      tContactVis  : register(t3);
 StructuredBuffer<SNativeClusterLight> tLights      : register(t4);
 StructuredBuffer<uint2>               tGrid        : register(t5);
-StructuredBuffer<uint>                tIndices     : register(t6);
-Texture2D<float4>                     tSsrResolved : register(t7);
-Texture2D<float4>                     tGtao        : register(t8);
+StructuredBuffer<uint>                tIndices      : register(t6);
+Texture2D<float4>                     tSsrResolved  : register(t7);
+Texture2D<float4>                     tGtao         : register(t8);
+Texture2D<float4>                     tShadowedSpec : register(t9);
 
 SamplerState smpLinearClamp : register(s0);
 
@@ -99,10 +100,10 @@ float4 main(PSIn i) : SV_Target0
     float pomShadow = 1.0f;
 
     // Early out if only SSR is active
-    if (vCompositeFlags.y <= 0.5f && vCompositeFlags.z <= 0.5f && vCompositeFlags.w <= 0.5f)
+    if (vCompositeFlags.y <= 0.5f && vCompositeFlags.z <= 0.5f && vCompositeFlags.w <= 0.5f && vPcssParams.z <= 0.5f)
         return float4(ssrPremul, 1.0f - ssrAlpha);
 
-    // Single G-buffer read shared across PBR Sun GGX, Foliage SSS, Clustered GGX, and POM
+    // Single G-buffer read shared across PBR Sun GGX, Foliage SSS, Clustered GGX, Shadowed PBR, and POM
     uint2 pix = uint2(i.pos.xy);
 #ifdef MSAA_SAMPLES
     float4 gpos = tPosition.Load(int2(pix), 0);
@@ -127,7 +128,14 @@ float4 main(PSIn i) : SV_Target0
     float gloss = saturate(gcol.a);
     float rough = clamp(1.0f - gloss * 0.88f, 0.08f, 0.92f);
     float alpha = rough * rough;
-    float alpha2 = alpha * alpha;
+    float rawAlpha2 = alpha * alpha;
+    // Kaplanyan / Hill Normal-Variance Specular Anti-Aliasing: widens GGX lobe on sub-pixel normal curvature
+    // to eliminate shimmering specular fireflies on wet asphalt, barbed wire, sheet metal, and weapon rails.
+    float3 dNdx = ddx(N);
+    float3 dNdy = ddy(N);
+    float normVar = 0.25f * (dot(dNdx, dNdx) + dot(dNdy, dNdy));
+    float alpha2 = saturate(rawAlpha2 + min(2.0f * normVar, 0.16f));
+
     float metallic = saturate((gloss - 0.55f) * 1.6f) * smoothstep(0.08f, 0.35f, max(albedoLin.r, max(albedoLin.g, albedoLin.b)));
     float3 F0 = lerp(float3(0.04f, 0.04f, 0.04f), albedoLin, metallic * 0.65f);
 
@@ -135,6 +143,14 @@ float4 main(PSIn i) : SV_Target0
     float ao = (vPcssExtra.w > 0.5f) ? saturate(tGtao.SampleLevel(smpLinearClamp, i.uv, 0.0f).a) : 1.0f;
     float specOcc = FC_SpecularOcclusion(NdotV, ao, rough);
     float skinMask = FC_SkinMask(gcol.rgb, gloss, isFoliage);
+
+    // 2A. Shadow-Atlas-Tested Dynamic Light PBR GGX + Skin SSS (player flashlight, shadowed campfires, bunker lamps)
+    if (vPcssParams.z > 0.5f)
+    {
+        float3 shSpec = tShadowedSpec.Load(int3(pix, 0)).rgb;
+        if (!any(isnan(shSpec)) && !any(isinf(shSpec)))
+            addColor += min(shSpec, float3(2.2f, 2.2f, 2.2f)) * lerp(0.55f, 1.0f, specOcc);
+    }
 
     float3 Lsun = normalize(vSunDirView.xyz);
 
@@ -211,6 +227,9 @@ float4 main(PSIn i) : SV_Target0
             {
                 uint lightIdx = tIndices[grid.x + k];
                 SNativeClusterLight L = tLights[lightIdx];
+                // Shadowed lights are already evaluated with exact shadow-atlas soft testing in tShadowedSpec
+                if (L.spotExtra.w > 0.5f)
+                    continue;
                 float3 toLight = L.posRange.xyz - viewPos;
                 float distSq = dot(toLight, toLight);
                 float range = L.posRange.w;
@@ -278,15 +297,17 @@ float4 main(PSIn i) : SV_Target0
                 marchDir = (marchDir / dirLen) * vScreenParams.zw;
                 float baseH = FC_MicroHeight(gcol.rgb, gcol.a);
                 float distFade = (1.0f - smoothstep(maxDist * 0.45f, maxDist, viewZ)) * smoothstep(1.2f, 2.2f, viewZ);
-                float grazingBoost = saturate(1.15f - NdotL * 0.65f);
-                float maxRadiusPx = clamp(5.5f / sqrt(max(viewZ * 0.25f, 0.5f)), 1.5f, 5.5f);
+                float grazingBoost = saturate(1.20f - NdotL * 0.62f);
+                float maxRadiusPx = clamp(6.5f / sqrt(max(viewZ * 0.25f, 0.5f)), 1.5f, 6.5f);
 
                 float occ = 0.0f;
+                float neighSum = 0.0f;
+                float neighCount = 0.0f;
                 float depthThresh = max(viewZ * 0.015f, 0.03f);
                 [unroll]
-                for (int s = 1; s <= 6; ++s)
+                for (int s = 1; s <= 8; ++s)
                 {
-                    float fracStep = float(s) / 6.0f;
+                    float fracStep = float(s) / 8.0f;
                     float2 sUV = saturate(i.uv + marchDir * (fracStep * maxRadiusPx));
                     int2 sPix = clamp(int2(sUV * vScreenParams.xy), int2(0, 0), int2((int)vScreenParams.x - 1, (int)vScreenParams.y - 1));
 #ifdef MSAA_SAMPLES
@@ -300,13 +321,21 @@ float4 main(PSIn i) : SV_Target0
                         break;
 
                     float sH = FC_MicroHeight(sCol.rgb, sCol.a);
-                    float dh = (sH - baseH) - fracStep * 0.16f;
+                    if (s <= 3)
+                    {
+                        neighSum += sH;
+                        neighCount += 1.0f;
+                    }
+                    float dh = (sH - baseH) - fracStep * 0.14f;
                     if (dh > 0.0f)
-                        occ = max(occ, saturate(dh * 3.2f) * (1.0f - fracStep * 0.45f));
+                        occ = max(occ, saturate(dh * 3.4f) * (1.0f - fracStep * 0.42f));
                 }
 
+                // Subtle micro-cavity depth contrast in mortar joints, concrete cracks & bark grooves
+                float microCavity = (neighCount > 0.5f) ? saturate((neighSum / neighCount - baseH) * 2.2f) : 0.0f;
                 float hemiFade = smoothstep(0.12f, 0.45f, hemi);
-                pomShadow = 1.0f - saturate(occ * vPbrParams.z * grazingBoost * distFade * hemiFade * 0.18f);
+                float reliefOcc = saturate(occ * grazingBoost * 0.20f + microCavity * 0.08f);
+                pomShadow *= 1.0f - saturate(reliefOcc * vPbrParams.z * distFade * hemiFade);
             }
         }
     }

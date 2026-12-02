@@ -11,7 +11,7 @@ Texture3D<float4> tSTBN : register(t2);
 SamplerState smpPointClamp : register(s0);
 SamplerComparisonState smpShadowCmp : register(s1);
 
-RWTexture2D<float2> uPcssAccum : register(u0); // r = weighted visibility, g = weight sum
+RWTexture2D<float4> uPcssAccum : register(u0); // r = weighted visibility, g = weight sum, b = far vista weight, a = reserved
 
 [numthreads(8, 8, 1)]
 void main(uint3 dtid : SV_DispatchThreadID)
@@ -23,11 +23,11 @@ void main(uint3 dtid : SV_DispatchThreadID)
         return;
 
     uint cascadeIdx = (uint)(vPcssParams.x + 0.5f);
-    float2 acc = (cascadeIdx == 0u) ? float2(0.0f, 0.0f) : uPcssAccum[pix];
+    float4 acc = (cascadeIdx == 0u) ? float4(0.0f, 0.0f, 0.0f, 0.0f) : uPcssAccum[pix];
 
     if (vSunDirView.w < 0.5f)
     {
-        uPcssAccum[pix] = float2(1.0f, 1.0f);
+        uPcssAccum[pix] = float4(1.0f, 1.0f, 0.0f, 0.0f);
         return;
     }
 
@@ -40,7 +40,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
     if (viewZ <= 0.01f || viewZ > 1500.0f)
     {
         if (cascadeIdx == 0u)
-            uPcssAccum[pix] = float2(1.0f, 1.0f);
+            uPcssAccum[pix] = float4(1.0f, 1.0f, 0.0f, 0.0f);
         return;
     }
 
@@ -60,24 +60,27 @@ void main(uint3 dtid : SV_DispatchThreadID)
     float NdotL = dot(N, vSunDirView.xyz);
     float slopeBias = saturate(1.0f - max(NdotL, 0.0f));
     float worldTexel = max(vPcssExtra.x, 12.0f) / max(vPcssParams.y, 512.0f);
-    float3 biasedWorldPos = worldPos + worldN * (worldTexel * (1.5f + 2.5f * slopeBias));
+    float normalBiasScale = (cascadeIdx >= 3u) ? (1.8f + 3.0f * slopeBias) : (1.5f + 2.5f * slopeBias);
+    float3 biasedWorldPos = worldPos + worldN * (worldTexel * normalBiasScale);
 
     float4 sc = mul(float4(biasedWorldPos, 1.0f), mShadow);
     float invW = 1.0f / max(abs(sc.w), 1e-6f);
     float3 shadowUVZ = sc.xyz * invW;
 
-    // Check inside current cascade bounds with smooth 10% border blend
+    // Check inside current cascade bounds with smooth border blend
     float2 edgeDist = min(shadowUVZ.xy, 1.0f - shadowUVZ.xy);
     float minEdge = min(edgeDist.x, edgeDist.y);
     if (minEdge <= 0.005f || shadowUVZ.z <= 0.0f || shadowUVZ.z >= 1.0f)
         return;
 
-    float cascadeWeight = smoothstep(0.005f, 0.11f, minEdge);
+    float borderEnd = (cascadeIdx >= 3u) ? 0.16f : 0.11f;
+    float cascadeWeight = smoothstep(0.005f, borderEnd, minEdge);
     // Dither cascade overlap slightly with STBN to hide any remaining seam
     float4 noise = NL_SampleSTBN(tSTBN, pix, (uint)vPcssExtra.y);
     float remainWeight = saturate(1.0f - acc.y);
     float effWeight = saturate(cascadeWeight * remainWeight);
-    if (cascadeIdx == 2u)
+    // Only clamp Cascade 2 to full remaining weight if Cascade 3 (far vista) is disabled
+    if (cascadeIdx == 2u && vPcssExtra.z < 1.5f)
         effWeight = remainWeight;
     if (effWeight <= 0.001f)
         return;
@@ -94,45 +97,63 @@ void main(uint3 dtid : SV_DispatchThreadID)
     float lightRadiusUV = max(vPcssParams.z, 0.25f) * cascadeScale * invSmap * 6.5f;
     float receiverZ = shadowUVZ.z - vPcssExtra.w * (1.0f + 1.5f * slopeBias);
 
-    // Stage 1: Blocker Search (12 rotated Poisson taps)
-    float blockerSum = 0.0f;
-    float blockerCount = 0.0f;
-    float searchRadius = lightRadiusUV * 1.35f;
-    [unroll]
-    for (int i = 0; i < 12; ++i)
-    {
-        float2 off = mul(kPoisson16[i], rot) * searchRadius;
-        float smDepth = tShadowMap.SampleLevel(smpPointClamp, shadowUVZ.xy + off, 0);
-        if (smDepth < receiverZ)
-        {
-            blockerSum += smDepth;
-            blockerCount += 1.0f;
-        }
-    }
-
     float visibility = 1.0f;
-    if (blockerCount > 0.5f)
+    if (cascadeIdx >= 3u)
     {
-        // Stage 2: Variable-Penumbra PCF scaled by blocker-to-receiver distance
-        float avgBlockerZ = blockerSum / blockerCount;
-        float blockerDist = max(receiverZ - avgBlockerZ, 0.0f);
-        // Physical penumbra width: razor sharp near contact, softly diffused far from blocker
-        float penumbraNorm = saturate(blockerDist * 28.0f);
-        float minFilterUV = invSmap * 1.15f;
-        float maxFilterUV = lightRadiusUV * 2.2f * max(vPcssParams.w, 0.2f);
-        float filterRadius = lerp(minFilterUV, maxFilterUV, penumbraNorm);
-
+        // Cascade 3 (160m-480m Far Vista): fast 8-tap STBN-rotated soft PCF (no blocker search needed at 150m+)
+        float vistaRadius = invSmap * 2.1f * clamp(vPcssParams.w, 0.5f, 1.8f);
         float litSum = 0.0f;
         [unroll]
-        for (int j = 0; j < 16; ++j)
+        for (int j = 0; j < 8; ++j)
         {
-            float2 off = mul(kPoisson16[j], rot) * filterRadius;
+            float2 off = mul(kPoisson16[j * 2], rot) * vistaRadius;
             litSum += tShadowMap.SampleCmpLevelZero(smpShadowCmp, shadowUVZ.xy + off, receiverZ);
         }
-        visibility = litSum * (1.0f / 16.0f);
+        visibility = litSum * 0.125f;
+    }
+    else
+    {
+        // Stage 1: Blocker Search (12 rotated Poisson taps)
+        float blockerSum = 0.0f;
+        float blockerCount = 0.0f;
+        float searchRadius = lightRadiusUV * 1.35f;
+        [unroll]
+        for (int i = 0; i < 12; ++i)
+        {
+            float2 off = mul(kPoisson16[i], rot) * searchRadius;
+            float smDepth = tShadowMap.SampleLevel(smpPointClamp, shadowUVZ.xy + off, 0);
+            if (smDepth < receiverZ)
+            {
+                blockerSum += smDepth;
+                blockerCount += 1.0f;
+            }
+        }
+
+        if (blockerCount > 0.5f)
+        {
+            // Stage 2: Variable-Penumbra PCF scaled by blocker-to-receiver distance
+            float avgBlockerZ = blockerSum / blockerCount;
+            float blockerDist = max(receiverZ - avgBlockerZ, 0.0f);
+            // Physical penumbra width: razor sharp near contact, softly diffused far from blocker
+            float penumbraNorm = saturate(blockerDist * 28.0f);
+            float minFilterUV = invSmap * 1.15f;
+            float maxFilterUV = lightRadiusUV * 2.2f * max(vPcssParams.w, 0.2f);
+            float filterRadius = lerp(minFilterUV, maxFilterUV, penumbraNorm);
+
+            float litSum = 0.0f;
+            [unroll]
+            for (int j = 0; j < 16; ++j)
+            {
+                float2 off = mul(kPoisson16[j], rot) * filterRadius;
+                litSum += tShadowMap.SampleCmpLevelZero(smpShadowCmp, shadowUVZ.xy + off, receiverZ);
+            }
+            visibility = litSum * (1.0f / 16.0f);
+        }
     }
 
     acc.x += visibility * effWeight;
     acc.y += effWeight;
+    if (cascadeIdx >= 3u)
+        acc.z += effWeight;
     uPcssAccum[pix] = acc;
 }

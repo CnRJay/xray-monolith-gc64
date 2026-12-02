@@ -161,11 +161,15 @@ void FTreeVisual::Render(float LOD)
 		prev_tvs[svp] = tvs; // Save previous frame calculations
 		tvs.calculate(cur_vp);
 	}
+	const bool isSmap = (RImplementation.phase == CRender::PHASE_SMAP);
 	// setup constants
 #if RENDER!=R_R1
-	Fmatrix xform_v;
-	xform_v.mul_43(RCache.get_xform_view(), xform);
-	RCache.tree.set_m_xform_v(xform_v); // matrix
+	if (!isSmap)
+	{
+		Fmatrix xform_v;
+		xform_v.mul_43(RCache.get_xform_view(), xform);
+		RCache.tree.set_m_xform_v(xform_v); // matrix
+	}
 #endif
 	float s = ps_r__Tree_SBC;
 	RCache.tree.set_m_xform(xform); // matrix
@@ -173,39 +177,48 @@ void FTreeVisual::Render(float LOD)
 	RCache.tree.set_wave(tvs.wave); // wave
 	RCache.tree.set_wind(tvs.wind); // wind
 
-	RCache.set_c(c_prev_wave, prev_tvs[svp].wave);
-	RCache.set_c(c_prev_wind, prev_tvs[svp].wind);
+	if (!isSmap)
+	{
+		RCache.set_c(c_prev_wave, prev_tvs[svp].wave);
+		RCache.set_c(c_prev_wind, prev_tvs[svp].wind);
+	}
 
 #if RENDER!=R_R1
-	s *= 1.3333f;
-	RCache.tree.set_c_scale(s * c_scale.rgb.x, s * c_scale.rgb.y, s * c_scale.rgb.z, s * c_scale.hemi); // scale
-	RCache.tree.set_c_bias(s * c_bias.rgb.x, s * c_bias.rgb.y, s * c_bias.rgb.z, s * c_bias.hemi); // bias
+	if (!isSmap)
+	{
+		s *= 1.3333f;
+		RCache.tree.set_c_scale(s * c_scale.rgb.x, s * c_scale.rgb.y, s * c_scale.rgb.z, s * c_scale.hemi); // scale
+		RCache.tree.set_c_bias(s * c_bias.rgb.x, s * c_bias.rgb.y, s * c_bias.rgb.z, s * c_bias.hemi); // bias
+		RCache.tree.set_c_sun(s * c_scale.sun, s * c_bias.sun, 0, 0); // sun
+	}
 #else
 	CEnvDescriptor& desc = *g_pGamePersistent->Environment().CurrentEnv;
 	RCache.tree.set_c_scale(s * c_scale.rgb.x, s * c_scale.rgb.y, s * c_scale.rgb.z, s * c_scale.hemi); // scale
 	RCache.tree.set_c_bias(s * c_bias.rgb.x + desc.ambient.x, s * c_bias.rgb.y + desc.ambient.y,
 	                       s * c_bias.rgb.z + desc.ambient.z, s * c_bias.hemi); // bias
-#endif
 	RCache.tree.set_c_sun(s * c_scale.sun, s * c_bias.sun, 0, 0); // sun
+#endif
 
 #if RENDER==R_R4 || RENDER==R_R3
 
 	if (ps_ssfx_grass_interactive.y > 0)
 	{
-		// Inter grass Settings
-		RCache.set_c(c_c_BendersSetup, ps_ssfx_int_grass_params_1);
-
 		// Pack grass benders once per viewport instead of re-looping for every tree draw.
 		static u32 s_benders_vp = u32(-1);
 		static int s_benders_qty = -1;
 		static Fvector4 s_benders_curr[32];
 		static Fvector4 s_benders_prev[32];
+		static R_constant* s_last_benders_c = nullptr;
+		static R_constant* s_last_prev_benders_c = nullptr;
+		static u32 s_last_benders_upload_vp = u32(-1);
 
 		const int BendersQty = _min(16, ps_ssfx_grass_interactive.y + 1);
 		if (s_benders_vp != cur_vp || s_benders_qty != BendersQty)
 		{
 			s_benders_vp = cur_vp;
 			s_benders_qty = BendersQty;
+			s_last_benders_c = nullptr;
+			s_last_prev_benders_c = nullptr;
 			ZeroMemory(s_benders_curr, sizeof(s_benders_curr));
 			ZeroMemory(s_benders_prev, sizeof(s_benders_prev));
 
@@ -246,10 +259,28 @@ void FTreeVisual::Render(float LOD)
 			}
 		}
 
+		// Upload bender arrays only when shader pass or viewport changes (skips redundant 512B copies across tree batches)
 		if (R_constant* cBenders = RCache.get_c(c_c_BendersPos))
-			RCache.set_c_bytes(cBenders, s_benders_curr, sizeof(s_benders_curr));
-		if (R_constant* cPrevBenders = RCache.get_c(c_c_PrevBendersPos))
-			RCache.set_c_bytes(cPrevBenders, s_benders_prev, sizeof(s_benders_prev));
+		{
+			if (s_last_benders_upload_vp != cur_vp || s_last_benders_c != cBenders)
+			{
+				RCache.set_c(c_c_BendersSetup, ps_ssfx_int_grass_params_1);
+				RCache.set_c_bytes(cBenders, s_benders_curr, sizeof(s_benders_curr));
+				s_last_benders_c = cBenders;
+				s_last_benders_upload_vp = cur_vp;
+			}
+		}
+		if (!isSmap)
+		{
+			if (R_constant* cPrevBenders = RCache.get_c(c_c_PrevBendersPos))
+			{
+				if (s_last_benders_upload_vp != cur_vp || s_last_prev_benders_c != cPrevBenders)
+				{
+					RCache.set_c_bytes(cPrevBenders, s_benders_prev, sizeof(s_benders_prev));
+					s_last_prev_benders_c = cPrevBenders;
+				}
+			}
+		}
 	}
 #endif
 }

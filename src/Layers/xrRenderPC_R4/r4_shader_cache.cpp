@@ -1105,6 +1105,8 @@ void CDX11ShaderCache::PrewarmNativeShaders()
 		{ "native_scene_composite.ps",         "ps_5_0", nullptr,          nullptr, kNativeFastFlags },
 		{ "native_scene_composite.ps",         "ps_5_0", "MSAA_SAMPLES",   "1",     kNativeFastFlags },
 		{ "native_forward_lights.ps",          "ps_5_0", nullptr,          nullptr, kNativeFastFlags },
+		{ "native_shadowed_lights_pbr.cs",     "cs_5_0", nullptr,          nullptr, kNativeFastFlags },
+		{ "native_shadowed_lights_pbr.cs",     "cs_5_0", "MSAA_SAMPLES",   "1",     kNativeFastFlags },
 
 		// CNativeWorldGI (8)
 		{ "native_gi_decay.cs",                "cs_5_0", nullptr,          nullptr, kNativeFastFlags },

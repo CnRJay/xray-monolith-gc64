@@ -17,6 +17,7 @@ extern float IK_CALC_DIST;
 extern float IK_ALWAYS_CALC_DIST;
 extern float IK_CALC_SSA;
 extern ENGINE_API BOOL g_bootComplete;
+extern int ps_r__anim_lod;
 BOOL r_optimize_calculate_bones = TRUE;
 
 class IRenderable;
@@ -56,28 +57,38 @@ void CKinematics::CalculateBones(BOOL bForceExact)
 
 			if ((!visibleCheck || lowSSA) && Device.m_SecondViewport.IsSVPActive())
 			{
-				const CRenderDevice::MatrixData& svp_m = Device.matrices[1];
+				// Cache SVP frustum & projection decomposition once per frame instead of recomputing
+				// Fmatrix::invert + decompose_projection + tanf + CreateFromMatrix per skeleton!
+				struct SvpBoneCullCache
+				{
+					u32 frame = u32(-1);
+					Fmatrix invView = Fidentity;
+					Fmatrix fullTransform = Fidentity;
+					float tanHalfFov = 1.0f;
+					CFrustum frustum;
+				};
+				static thread_local SvpBoneCullCache s_svpCache;
+				if (s_svpCache.frame != RDEVICE.dwFrame)
+				{
+					const CRenderDevice::MatrixData& svp_m = Device.matrices[1];
+					s_svpCache.invView.invert(svp_m.mView);
+					s_svpCache.fullTransform.mul(svp_m.mProject, svp_m.mView);
+					float svp_fov, svp_aspect, svp_np, svp_fp;
+					svp_m.mProject.decompose_projection(svp_fov, svp_aspect, svp_np, svp_fp);
+					s_svpCache.tanHalfFov = tanf(svp_fov * 0.5f);
+					s_svpCache.frustum._clear();
+					s_svpCache.frustum.CreateFromMatrix(s_svpCache.fullTransform, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
+					s_svpCache.frame = RDEVICE.dwFrame;
+				}
 
-				Fmatrix svp_invView;
-				svp_invView.invert(svp_m.mView);
-
-				Fmatrix svp_fullTransform;
-				svp_fullTransform.mul(svp_m.mProject, svp_m.mView);
-
-				float svp_fov, svp_aspect, svp_np, svp_fp;
-				svp_m.mProject.decompose_projection(svp_fov, svp_aspect, svp_np, svp_fp);
-
-				float svp_perceived_dist = svp_invView.c.distance_to(sphere.P) * tanf(svp_fov * 0.5f);
+				float svp_perceived_dist = s_svpCache.invView.c.distance_to(sphere.P) * s_svpCache.tanHalfFov;
 
 				Fvector4 v_res1, v_res2;
-				svp_fullTransform.transform(v_res1, sphere.P);
-				svp_fullTransform.transform(v_res2, Fvector(sphere.P).mad(svp_invView.i, sphere.R));
+				s_svpCache.fullTransform.transform(v_res1, sphere.P);
+				s_svpCache.fullTransform.transform(v_res2, Fvector(sphere.P).mad(s_svpCache.invView.i, sphere.R));
 				float svp_ssa = v_res1.sub(v_res2).magnitude();
 
-				CFrustum svp_frustum;
-				svp_frustum.CreateFromMatrix(svp_fullTransform, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
-
-				bool svp_visibleCheck = (svp_perceived_dist < IK_ALWAYS_CALC_DIST) || svp_frustum.testSphere_dirty(sphere.P, sphere.R);
+				bool svp_visibleCheck = (svp_perceived_dist < IK_ALWAYS_CALC_DIST) || s_svpCache.frustum.testSphere_dirty(sphere.P, sphere.R);
 
 				if (svp_visibleCheck)
 				{
@@ -94,22 +105,29 @@ void CKinematics::CalculateBones(BOOL bForceExact)
 			{
 				bForceExact = FALSE;
 				update_rate_k = _max(2.f, update_rate_k);
+				if (ps_r__anim_lod && canBeOptimized() && perceived_dist > 40.f)
+					update_rate_k = _max(6.f, update_rate_k);
+			}
 
-				/*if (RDEVICE.dwTimeGlobal % 100 < 10)
+			// Distance-tiered animation LOD for far NPCs/mutants (keeps close & scoped targets at full FPS)
+			if (ps_r__anim_lod && r_optimize_calculate_bones && canBeOptimized() && visibleCheck && !lowSSA)
+			{
+				if (perceived_dist > 100.f)
 				{
-					Msg("CKinematics::CalculateBones, object out of frustum, dist %.2f, update_rate_k %.2f", dist / dist_k, update_rate_k);
-				}*/
+					bForceExact = FALSE;
+					update_rate_k = _max(4.f, update_rate_k);
+				}
+				else if (perceived_dist > 55.f)
+				{
+					bForceExact = FALSE;
+					update_rate_k = _max(2.f, update_rate_k);
+				}
 			}
 
 			// screen space area check, perform when cvar is enabled and can be optimized
 			if (lowSSA)
 			{
 				bForceExact = FALSE;
-
-				/*if (RDEVICE.dwTimeGlobal % 100 < 10)
-				{
-					Msg("CKinematics::CalculateBones, object canBeOptimized and dist > IK_CALC_DIST * dist_k, dist %.2f, update_rate_k %.2f, ssa %.4f", dist / dist_k, update_rate_k, ssa);
-				}*/
 			}
 		}
 	}

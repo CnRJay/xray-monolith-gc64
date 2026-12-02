@@ -467,6 +467,9 @@ void CRender::level_Unload()
 		TargetSVP->m_native_gfx->InvalidateHistory();
 	for (sun::cascade& cascade : m_sun_cascades)
 		cascade.GMCascade.clear();
+	m_far_vista_cascade.GMCascade.clear();
+	m_cascade2_cache.valid = false;
+	m_far_vista_cache.valid = false;
 
 	u32 I;
 

@@ -17,6 +17,7 @@ PAGE = filter_false(page {
 	get_item_if_exists(list_bool { id = "r__mt_decouple", def = "1" }),
 	get_item_if_exists(list_bool { id = "r__mt_details", def = "1" }),
 	get_item_if_exists(list_bool { id = "r__simd_avx2", def = "1" }),
+	get_item_if_exists(list_bool { id = "r__anim_lod", def = "1" }),
 	get_item_if_exists(list_bool { id = "r4_parallel_cull", def = "1" }),
 	get_item_if_exists(list_bool { id = "r4_static_shadow_cache", def = "1" }),
 	get_item_if_exists(list_bool { id = "r4_cbuffer_skip_unchanged", def = "1" }),

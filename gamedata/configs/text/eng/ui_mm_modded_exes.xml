@@ -2267,6 +2267,18 @@
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_pcss_softness">
 		<text>PCSS Penumbra Softness (r4_native_pcss_softness)</text>
 	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_far_shadows">
+		<text>4th Far Vista Sun Cascade (r4_native_far_shadows)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_far_shadows_desc">
+		<text>Adds a cached 4th distant sun shadow cascade (160m-480m) so distant hills, bridges, cranes, and forests cast real soft shadows across open Zone vistas. Default: On.</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_far_shadows_dist">
+		<text>Far Vista Shadow Coverage (m) (r4_native_far_shadows_dist)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_far_shadows_dist_desc">
+		<text>World-space coverage width in meters for the 4th distant vista sun shadow cascade. Default: 450.</text>
+	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_pbr_lighting">
 		<text>Deferred GGX PBR Specular (r4_native_pbr_lighting)</text>
 	</string>
@@ -2320,6 +2332,12 @@
 	</string>
 	<string id="ui_mm_modded_exes_optimizations_r__simd_avx2_desc">
 		<text>Runtime CPUID-dispatched 8-wide AVX2+FMA3 kernels for frustum culling, grass visibility, particles, and skeletal bone transforms.</text>
+	</string>
+	<string id="ui_mm_modded_exes_optimizations_r__anim_lod">
+		<text>Distance Skeletal Animation LOD (r__anim_lod)</text>
+	</string>
+	<string id="ui_mm_modded_exes_optimizations_r__anim_lod_desc">
+		<text>Throttles skeleton bone update rate for distant and off-screen NPCs/mutants while keeping nearby and scoped targets at full frame rate. Default: On.</text>
 	</string>
 	<string id="ui_mm_modded_exes_optimizations_r4_static_shadow_cache">
 		<text>Static Light Shadow Tile Cache (r4_static_shadow_cache)</text>

@@ -381,6 +381,9 @@ int ps_r4_native_tonemap = 1;
 int ps_r4_native_shadow_stab = 1;
 int ps_r4_native_pcss = 1;
 float ps_r4_native_pcss_softness = 1.0f;
+int ps_r4_native_far_shadows = 1;
+float ps_r4_native_far_shadows_dist = 450.0f;
+int ps_r__anim_lod = 1;
 int ps_r4_native_pbr_lighting = 1;
 float ps_r4_native_foliage_sss = 1.0f;
 float ps_r4_volumetric_multiscatter = 1.0f;
@@ -1826,6 +1829,9 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_native_shadow_stab", &ps_r4_native_shadow_stab, 0, 1);
 	CMD4(CCC_Integer, "r4_native_pcss", &ps_r4_native_pcss, 0, 1);
 	CMD4(CCC_Float, "r4_native_pcss_softness", &ps_r4_native_pcss_softness, 0.1f, 2.0f);
+	CMD4(CCC_Integer, "r4_native_far_shadows", &ps_r4_native_far_shadows, 0, 1);
+	CMD4(CCC_Float, "r4_native_far_shadows_dist", &ps_r4_native_far_shadows_dist, 200.0f, 700.0f);
+	CMD4(CCC_Integer, "r__anim_lod", &ps_r__anim_lod, 0, 1);
 	CMD4(CCC_Integer, "r4_native_pbr_lighting", &ps_r4_native_pbr_lighting, 0, 1);
 	CMD4(CCC_Float, "r4_native_foliage_sss", &ps_r4_native_foliage_sss, 0.0f, 2.0f);
 	CMD4(CCC_Float, "r4_volumetric_multiscatter", &ps_r4_volumetric_multiscatter, 0.0f, 2.0f);
@@ -2130,6 +2136,7 @@ void xrRender_initconsole()
 					ps_r4_native_clouds = 0;
 					ps_r4_native_cloud_shadows = 0;
 					ps_r4_native_pcss = 0;
+					ps_r4_native_far_shadows = 0;
 					ps_r4_native_pbr_lighting = 1;
 					ps_r4_native_pom = 0;
 					ps_r4_clustered_lights = 1;
@@ -2151,6 +2158,7 @@ void xrRender_initconsole()
 					ps_r4_native_clouds = 1;
 					ps_r4_native_cloud_shadows = 1;
 					ps_r4_native_pcss = 1;
+					ps_r4_native_far_shadows = 1;
 					ps_r4_native_pbr_lighting = 1;
 					ps_r4_native_pom = 1;
 					ps_r4_clustered_lights = 1;
@@ -2172,6 +2180,7 @@ void xrRender_initconsole()
 					ps_r4_native_clouds = 1;
 					ps_r4_native_cloud_shadows = 1;
 					ps_r4_native_pcss = 1;
+					ps_r4_native_far_shadows = 1;
 					ps_r4_native_pbr_lighting = 1;
 					ps_r4_native_pom = 1;
 					ps_r4_clustered_lights = 1;
