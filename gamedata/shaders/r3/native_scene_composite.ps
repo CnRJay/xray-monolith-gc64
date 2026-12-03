@@ -211,10 +211,10 @@ float4 main(PSIn i) : SV_Target0
                 float distFade = 1.0f - smoothstep(120.0f, 280.0f, viewZ);
                 float3 H_sss = normalize(Lsun + N * 0.36f);
                 float backScatter = pow(saturate(dot(V, -H_sss)), 3.2f) * smoothstep(-0.15f, 0.55f, dot(V, -Lsun));
-                float wrapDiff = saturate(dot(N, Lsun) * 0.5f + 0.5f) * 0.22f;
-                float3 leafTint = float3(1.12f, 1.10f, 0.56f);
+                float wrapDiff = saturate(dot(N, Lsun) * 0.5f + 0.5f) * 0.16f;
+                float3 leafTint = float3(1.06f, 1.05f, 0.65f);
                 float3 sss = albedoLin * leafTint * sunRad * (backScatter + wrapDiff) * distFade;
-                addColor += min(sss, float3(0.72f, 0.72f, 0.72f)) * (vPbrParams.y * 0.34f);
+                addColor += min(sss, float3(0.68f, 0.68f, 0.68f)) * (vPbrParams.y * 0.32f);
             }
         }
     }

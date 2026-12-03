@@ -75,14 +75,14 @@ float4 main(PSIn i) : SV_Target
 
     float3 irradiance = sumRgb / max(sumW, 1e-4f);
 
-    // rt_Accumulator is multiplied by receiving surface albedo inside combine_1, so keep incoming
-    // indirect irradiance physically bounded and strongly grounded by XeGTAO in dark corners/crevices.
+    // Multiply incoming indirect irradiance by true receiving surface linear albedo (Lambertian BRDF):
+    // Enhanced Shaders / Atmospherics combine_1 adds rt_Accumulator directly without multiplying by D.rgb,
+    // so full albedoLinear prevents untinted milky grey wash on dark foliage, mud, and shadowed surfaces.
     float3 albedoLinear = pow(saturate(albedoSrgb), 2.2f);
-    float3 bounceTint = lerp(float3(1.0f, 1.0f, 1.0f), albedoLinear, 0.30f);
     float ao = saturate(g_GtaoTex.SampleLevel(g_SmpLinear, i.uv, 0.0f).a);
     float creviceWeight = lerp(0.18f, 1.0f, ao * ao);
 
-    float3 indirectBounce = irradiance * bounceTint * (vSsgiConfig.x * 0.62f * creviceWeight);
+    float3 indirectBounce = irradiance * albedoLinear * (vSsgiConfig.x * 1.65f * creviceWeight);
     if (any(isnan(indirectBounce)) || any(isinf(indirectBounce)))
         indirectBounce = float3(0.0f, 0.0f, 0.0f);
 

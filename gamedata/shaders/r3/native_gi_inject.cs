@@ -64,10 +64,13 @@ void main(uint3 id : SV_DispatchThreadID)
     if (directLum > 2.5f)
         directLit *= (2.5f + (directLum - 2.5f) / (1.0f + (directLum - 2.5f) * 0.65f)) / directLum;
 
-    // Include outdoor hemisphere sky bounce gently on exposed world surfaces
+    // Include outdoor hemisphere sky bounce gently on exposed world surfaces.
+    // Note: on Enhanced Shaders / Atmospherics, gacc.rgb is already post-albedo exitant radiance, so avoid
+    // over-squaring directLit while keeping skyBounce physically scaled by albedoLin.
     float hemi = float((asuint(gpos.w) >> 13u) & 255u) * (1.0f / 254.8f);
     float3 skyBounce = (vSkyColor.w < 0.5f) ? (vSkyColor.rgb * (hemi * 0.28f)) : float3(0.0f, 0.0f, 0.0f);
-    float3 exitance = clamp(albedoLin * (directLit + skyBounce), 0.0f, 4.5f);
+    float3 directExitance = directLit * lerp(float3(1.0f, 1.0f, 1.0f), albedoLin, 0.35f);
+    float3 exitance = clamp(directExitance + albedoLin * skyBounce, 0.0f, 4.5f);
 
     // Offset injection slightly along surface normal so opposite faces of thin 0.25m interior walls
     // quantize into SEPARATE voxels instead of fighting over the same voxel (stops wall bleed & flickering!)
