@@ -459,20 +459,31 @@ private:
 	u32 im_noise_shift_w;
 	u32 im_noise_shift_h;
 
-	float param_blur;
-	float param_gray;
-	float param_duality_h;
-	float param_duality_v;
-	float param_noise;
-	float param_noise_scale;
-	float param_noise_fps;
-	u32 param_color_base;
-	u32 param_color_gray;
-	Fvector param_color_add;
+public:
+	struct SPostprocessState
+	{
+		float blur = 0.f;
+		float gray = 0.f;
+		float duality_h = 0.f;
+		float duality_v = 0.f;
+		float noise = 0.f;
+		float noise_scale = 1.f;
+		float noise_fps = 25.f;
+		u32 color_base = color_rgba(127, 127, 127, 0);
+		u32 color_gray = color_rgba(85, 85, 85, 0);
+		Fvector color_add;
+		float cm_influence = 0.f;
+		float cm_interpolate = 0.f;
+		shared_str cm_tex0;
+		shared_str cm_tex1;
 
-	//	Color mapping
-	float param_color_map_influence;
-	float param_color_map_interpolate;
+		SPostprocessState() { color_add.set(0.f, 0.f, 0.f); }
+	};
+
+private:
+	// Main-thread staged PP state vs Render-thread frozen snapshot (prevents tearing/flashing under r__mt_decouple)
+	SPostprocessState m_pp_staged;
+	SPostprocessState m_pp_render;
 	ColorMapManager color_map_manager;
 
 	//	Igor: used for volumetric lights
@@ -611,26 +622,31 @@ public:
 	void phase_ui_3d_icons_postprocess();
 	void phase_pp();
 
-	virtual void set_blur(float f) { param_blur = f; }
-	virtual void set_gray(float f) { param_gray = f; }
-	virtual void set_duality_h(float f) { param_duality_h = _abs(f); }
-	virtual void set_duality_v(float f) { param_duality_v = _abs(f); }
-	virtual void set_noise(float f) { param_noise = f; }
-	virtual void set_noise_scale(float f) { param_noise_scale = f; }
-	virtual void set_noise_fps(float f) { param_noise_fps = _abs(f) + EPS_S; }
-	virtual void set_color_base(u32 f) { param_color_base = f; }
-	virtual void set_color_gray(u32 f) { param_color_gray = f; }
-	virtual void set_color_add(const Fvector& f) { param_color_add = f; }
+	void SnapshotPostprocess();
+	const SPostprocessState& GetStagedPostprocess() const { return m_pp_staged; }
+	void SetStagedPostprocess(const SPostprocessState& pp) { m_pp_staged = pp; }
+
+	virtual void set_blur(float f) { m_pp_staged.blur = f; }
+	virtual void set_gray(float f) { m_pp_staged.gray = f; }
+	virtual void set_duality_h(float f) { m_pp_staged.duality_h = _abs(f); }
+	virtual void set_duality_v(float f) { m_pp_staged.duality_v = _abs(f); }
+	virtual void set_noise(float f) { m_pp_staged.noise = f; }
+	virtual void set_noise_scale(float f) { m_pp_staged.noise_scale = f; }
+	virtual void set_noise_fps(float f) { m_pp_staged.noise_fps = _abs(f) + EPS_S; }
+	virtual void set_color_base(u32 f) { m_pp_staged.color_base = f; }
+	virtual void set_color_gray(u32 f) { m_pp_staged.color_gray = f; }
+	virtual void set_color_add(const Fvector& f) { m_pp_staged.color_add = f; }
 
 	virtual u32 get_width() { return dwWidth; }
 	virtual u32 get_height() { return dwHeight; }
 
-	virtual void set_cm_imfluence(float f) { param_color_map_influence = f; }
-	virtual void set_cm_interpolate(float f) { param_color_map_interpolate = f; }
+	virtual void set_cm_imfluence(float f) { m_pp_staged.cm_influence = f; }
+	virtual void set_cm_interpolate(float f) { m_pp_staged.cm_interpolate = f; }
 
 	virtual void set_cm_textures(const shared_str& tex0, const shared_str& tex1)
 	{
-		color_map_manager.SetTextures(tex0, tex1);
+		m_pp_staged.cm_tex0 = tex0;
+		m_pp_staged.cm_tex1 = tex1;
 	}
 
 	//	Need to reset stencil only when marker overflows.

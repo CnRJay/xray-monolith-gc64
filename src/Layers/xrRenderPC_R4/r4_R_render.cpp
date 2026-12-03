@@ -10,6 +10,7 @@
 #include "../xrRender/QueryHelper.h"
 #include "../../Include/xrAPI/xrAPI.h"          // pip DRender, the debug-line backend for the scope_debug world overlay
 #include "../../Include/xrRender/DebugRender.h" // pip IDebugRender::add_lines
+#include "../xrRender/dxDebugRender.h"
 #include "../xrRender/SkeletonX.h"              // pip CSkeletonX for the skinned lens bone transform
 #include "svp_camera.h"                         // pip svpCamera + the hud geometry snapshot
 #include "svp_stats.h"                          // pip per-viewport render-stats overlay
@@ -271,8 +272,11 @@ void CRender::EnsureMainRenderScale()
 	RCache.clear_TextureOverrides();
 	RCache.Invalidate();
 
+	const CRenderTarget::SPostprocessState savedPP = TargetMain->GetStagedPostprocess();
+
 	xr_delete(TargetMain);
 	TargetMain = xr_new<CRenderTarget>(nullptr, renderW, renderH);
+	TargetMain->SetStagedPostprocess(savedPP);
 	Target = TargetMain;
 	TargetMain->SetActive(true);
 	TargetMain->SwitchToDisplayResolution();
@@ -331,8 +335,12 @@ void CRender::ExtractFrame()
 	BOOL bSUN = ps_r2_ls_flags.test(R2FLAG_SUN) && (u_diffuse2s(sun_color.r, sun_color.g, sun_color.b) > EPS) && !Core.ParamsData.test(ECoreParams::r4_dev);
 	if (o.sunstatic) bSUN = FALSE;
 
-	// Freeze bone palettes, sky/env textures, and dynamic transforms for the upcoming Render Thread frame.
+	// Freeze bone palettes, sky/env textures, postprocess state, and dynamic transforms for the upcoming Render Thread frame.
 	g_rt_bone_arena.begin_frame(Device.dwFrame);
+	if (TargetMain)
+		TargetMain->SnapshotPostprocess();
+	else if (Target)
+		Target->SnapshotPostprocess();
 	if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv && g_pGamePersistent->Environment().m_pRender)
 	{
 		dxEnvironmentRender& envRen = *(dxEnvironmentRender*)&*g_pGamePersistent->Environment().m_pRender;
@@ -599,12 +607,30 @@ void CRender::RenderSubmit()
 	g_rt_bone_arena.end_frame();
 }
 
+void CRender::CaptureDebugRender()
+{
+	DebugRenderImpl.CaptureForRenderThread();
+	if (rdebug_render)
+		rdebug_render->CaptureForRenderThread();
+}
+
+void CRender::FlushDebugRender()
+{
+	DebugRenderImpl.Render();
+	if (rdebug_render)
+		rdebug_render->Render();
+}
+
 void CRender::Render()
 {
 	PIX_EVENT_C(CRender_Render, dx10_marker_frame);
 	dx10_annotate_frame();
 
 	EnsureMainRenderScale();
+	if (TargetMain)
+		TargetMain->SnapshotPostprocess();
+	else if (Target)
+		Target->SnapshotPostprocess();
 
 	rmNormal();
 

@@ -452,6 +452,8 @@ public:
 	virtual bool SupportsDecoupledRender() const { return false; }
 	virtual void ExtractFrame() {}
 	virtual void RenderSubmit() {}
+	virtual void CaptureDebugRender() {}
+	virtual void FlushDebugRender() {}
 	virtual void RenderUI3DDirect() = 0;
 	// Renderers without an atlas use RenderUI3DDirect for each icon.
 	// Return allocated dimensions, not pending console settings; resolution is the live icon scale.

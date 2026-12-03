@@ -5,34 +5,75 @@
 
 dxDebugRender DebugRenderImpl;
 
+void dxDebugRender::CaptureForRenderThread()
+{
+	xrCriticalSectionGuard guard(&m_cs);
+	m_rt_line_vertices.clear();
+	m_rt_line_indices.clear();
+	m_rt_line_vertices_hud.clear();
+	m_rt_line_indices_hud.clear();
+	m_rt_line_vertices.swap(m_line_vertices);
+	m_rt_line_indices.swap(m_line_indices);
+	m_rt_line_vertices_hud.swap(m_line_vertices_hud);
+	m_rt_line_indices_hud.swap(m_line_indices_hud);
+}
+
 void dxDebugRender::Render()
 {
-	RCache.set_xform_world(Fidentity);
+	const bool on_rt = CRenderThread::IsOnRenderThread();
+	if (!on_rt && (Device.m_decoupled_ui_recording || Device.IsDecoupledRenderBusy()))
+		return;
 
-	if (!m_line_vertices_hud.empty())
+	xr_unordered_map<u32, xr_vector<FVF::L>> local_verts;
+	xr_unordered_map<u32, xr_vector<u16>> local_inds;
+	xr_unordered_map<u32, xr_vector<FVF::L>> local_verts_hud;
+	xr_unordered_map<u32, xr_vector<u16>> local_inds_hud;
+
+	if (!on_rt)
+	{
+		xrCriticalSectionGuard guard(&m_cs);
+		local_verts.swap(m_line_vertices);
+		local_inds.swap(m_line_indices);
+		local_verts_hud.swap(m_line_vertices_hud);
+		local_inds_hud.swap(m_line_indices_hud);
+	}
+
+	auto& verts_hud = on_rt ? m_rt_line_vertices_hud : local_verts_hud;
+	auto& inds_hud = on_rt ? m_rt_line_indices_hud : local_inds_hud;
+	auto& verts = on_rt ? m_rt_line_vertices : local_verts;
+	auto& inds = on_rt ? m_rt_line_indices : local_inds;
+
+	if (verts_hud.empty() && verts.empty())
+		return;
+
+	const Fmatrix& viewM = on_rt ? Device.m_rt_view.mView : Device.mView;
+	const Fmatrix& projM = on_rt ? Device.m_rt_view.mProject : Device.mProject;
+	const Fmatrix& projHudM = on_rt ? Device.m_rt_view.mProjectHud : Device.mProjectHud;
+
+	RCache.set_xform_world(Fidentity);
+	RCache.set_xform_view(viewM);
+	RCache.set_xform_project(projM);
+	RCache.set_CullMode(CULL_NONE);
+	RCache.set_Scissor(NULL);
+
+	if (!verts_hud.empty())
 	{
 		// Change projection
-		const bool on_rt = CRenderThread::IsOnRenderThread();
 		Fmatrix FTold = on_rt ? Device.m_rt_view.mFullTransform : Device.mFullTransform;
 		if (on_rt)
-		{
 			Device.m_rt_view.mFullTransform = Device.m_rt_view.mFullTransformHud;
-			RCache.set_xform_project(Device.m_rt_view.mProjectHud);
-		}
 		else
-		{
 			Device.mFullTransform = Device.mFullTransformHud;
-			RCache.set_xform_project(Device.mProjectHud);
-		}
+		RCache.set_xform_project(projHudM);
 
 		// Rendering
 		::Render->rmNear();
 
-		for (auto& m_vert : m_line_vertices_hud)
+		for (auto& m_vert : verts_hud)
 		{
 			const u32& color = m_vert.first;
 			xr_vector<FVF::L>& vert_vec = m_vert.second;
-			auto& ind_vec = m_line_indices_hud.at(color);
+			auto& ind_vec = inds_hud.at(color);
 
 #if defined(USE_DX10) || defined(USE_DX11)
 			RCache.set_Shader(dxRenderDeviceRender::Instance().m_WireShader);
@@ -41,32 +82,27 @@ void dxDebugRender::Render()
 			RCache.dbg_Draw(D3DPT_LINELIST, &vert_vec.front(), vert_vec.size(), &ind_vec.front(), ind_vec.size() / 2);
 		}
 
-		m_line_vertices_hud.clear();
-		m_line_indices_hud.clear();
+		verts_hud.clear();
+		inds_hud.clear();
 
 		::Render->rmNormal();
 
 		// Restore projection
 		if (on_rt)
-		{
 			Device.m_rt_view.mFullTransform = FTold;
-			RCache.set_xform_project(Device.m_rt_view.mProject);
-		}
 		else
-		{
 			Device.mFullTransform = FTold;
-			RCache.set_xform_project(Device.mProject);
-		}
+		RCache.set_xform_project(projM);
 	}
 
-	if (m_line_vertices.empty())
+	if (verts.empty())
 		return;
 
-	for (auto& m_vert : m_line_vertices)
+	for (auto& m_vert : verts)
 	{
 		const u32& color = m_vert.first;
 		xr_vector<FVF::L>& vert_vec = m_vert.second;
-		auto& ind_vec = m_line_indices.at(color);
+		auto& ind_vec = inds.at(color);
 
 #if defined(USE_DX10) || defined(USE_DX11)
 		RCache.set_Shader(dxRenderDeviceRender::Instance().m_WireShader);
@@ -75,50 +111,91 @@ void dxDebugRender::Render()
 		RCache.dbg_Draw(D3DPT_LINELIST, &vert_vec.front(), vert_vec.size(), &ind_vec.front(), ind_vec.size() / 2);
 	}
 
-	m_line_vertices.clear();
-	m_line_indices.clear();
+	verts.clear();
+	inds.clear();
 }
 
 void dxDebugRender::add_lines(Fvector const* vertices, u32 const& vertex_count, u16 const* pairs, u32 const& pair_count, u32 const& color, bool bHud)
 {
-	size_t all_verts_count{}, all_inds_count{};
-	for (auto& m_vert : m_line_vertices)
+	auto appendTo = [&](xr_unordered_map<u32, xr_vector<FVF::L>>& vmap,
+	                    xr_unordered_map<u32, xr_vector<u16>>& imap,
+	                    xr_unordered_map<u32, xr_vector<FVF::L>>& vmap_hud,
+	                    xr_unordered_map<u32, xr_vector<u16>>& imap_hud,
+	                    bool canFlushNow)
 	{
-		const u32& color = m_vert.first;
-		const xr_vector<FVF::L>& vert_vec = m_vert.second;
-		all_verts_count += vert_vec.size();
-		all_inds_count += m_line_indices.at(color).size();
-	}
+		size_t all_verts_count{}, all_inds_count{};
+		for (auto& m_vert : vmap)
+		{
+			const u32& c = m_vert.first;
+			all_verts_count += m_vert.second.size();
+			all_inds_count += imap.at(c).size();
+		}
+		for (auto& m_vert : vmap_hud)
+		{
+			const u32& c = m_vert.first;
+			all_verts_count += m_vert.second.size();
+			all_inds_count += imap_hud.at(c).size();
+		}
 
-	for (auto& m_vert : m_line_vertices_hud)
+		if (((all_verts_count + vertex_count) >= u16(-1)) || ((all_inds_count + 2 * pair_count) >= u16(-1)))
+		{
+			if (!canFlushNow)
+				return;
+			Render();
+		}
+
+		auto& vert_vec = bHud ? vmap_hud[color] : vmap[color];
+		auto& ind_vec = bHud ? imap_hud[color] : imap[color];
+
+		const auto vertices_size = vert_vec.size(), indices_size = ind_vec.size();
+
+		ind_vec.resize(indices_size + 2 * pair_count);
+		auto I = ind_vec.begin() + indices_size, E = ind_vec.end();
+		const u16* J = pairs;
+		for (; I != E; ++I, ++J)
+			*I = u16(vertices_size + *J);
+
+		vert_vec.resize(vertices_size + vertex_count);
+		auto i = vert_vec.begin() + vertices_size, e = vert_vec.end();
+		Fvector const* j = vertices;
+		for (; i != e; ++i, ++j)
+		{
+			i->color = color;
+			i->p = *j;
+		}
+	};
+
+	if (CRenderThread::IsOnRenderThread())
 	{
-		const u32& color = m_vert.first;
-		const xr_vector<FVF::L>& vert_vec = m_vert.second;
-		all_verts_count += vert_vec.size();
-		all_inds_count += m_line_indices_hud.at(color).size();
+		appendTo(m_rt_line_vertices, m_rt_line_indices, m_rt_line_vertices_hud, m_rt_line_indices_hud, true);
+		return;
 	}
 
-	if (((all_verts_count + vertex_count) >= u16(-1)) || ((all_inds_count + 2 * pair_count) >= u16(-1)))
-		Render();
-
-	auto& vert_vec = bHud ? m_line_vertices_hud[color] : m_line_vertices[color];
-	auto& ind_vec = bHud ? m_line_indices_hud[color] : m_line_indices[color];
-
-	const auto vertices_size = vert_vec.size(), indices_size = ind_vec.size();
-
-	ind_vec.resize(indices_size + 2 * pair_count);
-	auto I = ind_vec.begin() + indices_size, E = ind_vec.end();
-	const u16* J = pairs;
-	for (; I != E; ++I, ++J)
-		*I = vertices_size + *J;
-
-	vert_vec.resize(vertices_size + vertex_count);
-	auto i = vert_vec.begin() + vertices_size, e = vert_vec.end();
-	Fvector const* j = vertices;
-	for (; i != e; ++i, ++j) {
-		i->color = color;
-		i->p = *j;
+	const bool canFlush = !Device.m_decoupled_ui_recording && !Device.IsDecoupledRenderBusy();
+	if (canFlush)
+	{
+		bool needFlush = false;
+		{
+			xrCriticalSectionGuard guard(&m_cs);
+			size_t all_verts_count{}, all_inds_count{};
+			for (auto& m_vert : m_line_vertices)
+			{
+				all_verts_count += m_vert.second.size();
+				all_inds_count += m_line_indices.at(m_vert.first).size();
+			}
+			for (auto& m_vert : m_line_vertices_hud)
+			{
+				all_verts_count += m_vert.second.size();
+				all_inds_count += m_line_indices_hud.at(m_vert.first).size();
+			}
+			needFlush = ((all_verts_count + vertex_count) >= u16(-1)) || ((all_inds_count + 2 * pair_count) >= u16(-1));
+		}
+		if (needFlush)
+			Render();
 	}
+
+	xrCriticalSectionGuard guard(&m_cs);
+	appendTo(m_line_vertices, m_line_indices, m_line_vertices_hud, m_line_indices_hud, false);
 }
 
 void dxDebugRender::NextSceneMode()
@@ -136,6 +213,8 @@ void dxDebugRender::ZEnable(bool bEnable)
 
 void dxDebugRender::OnFrameEnd()
 {
+	if (!CRenderThread::IsOnRenderThread() && (Device.m_decoupled_ui_recording || Device.IsDecoupledRenderBusy()))
+		return;
 	RCache.OnFrameEnd();
 }
 

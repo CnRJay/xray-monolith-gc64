@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+**Fixes:**
+- Fixed flashing psy and postprocess screen overlays (psy fields, radiation, concussion, alcohol) when decoupled rendering is enabled.
+- Fixed invisible Hideout Furniture placement indicators and debug wireframes when decoupled rendering is enabled.
+
 ---
 
 ## [1.0.0-beta.6] - 2026-12-02
