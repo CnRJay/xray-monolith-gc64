@@ -654,7 +654,7 @@ ShaderElement* CBlender_Compile::_lua_Compile(LPCSTR namesp, LPCSTR name)
 	// pip reclassify 3DSS ADS Shader Switcher (models_transparent_hud, tagged scopelense(3) for legacy 3DSS)
 	// as scopelense(11) so True PIP renders translucent scope housings separately without discarding them
 	// during closest-eyepiece selection or polluting eyepiece/objective lens detection.
-	if (namesp && strstr(namesp, "models_transparent_hud") == namesp)
+	if (E.flags.iScopeLense == 3 && namesp && strstr(namesp, "models_transparent_hud") == namesp)
 		E.flags.iScopeLense = 11;
 
 	r_End();
