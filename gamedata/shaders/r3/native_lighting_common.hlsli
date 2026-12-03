@@ -38,7 +38,7 @@ float3 NL_UnpackNormal(float2 enc)
 float NL_UnpackMtl(float mtlHemi)
 {
     uint packed = asuint(mtlHemi);
-    uint packedMtl = ((packed >> 21u) & 15u) + (((packed & 0x8000u) == 0u) ? 0u : 16u);
+    uint packedMtl = ((packed >> 21u) & 15u) + (((packed & 0x80000000u) == 0u) ? 0u : 16u);
     return float(packedMtl) * (1.0f / 31.0f) * 1.333333333f;
 }
 
