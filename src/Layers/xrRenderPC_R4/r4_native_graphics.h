@@ -108,16 +108,6 @@ public:
 		ID3D11ShaderResourceView* rainOccSrv, const Fmatrix& rainOccVp, bool rainOccValid,
 		u32 width, u32 height, bool msaa, bool isSVP);
 
-	// Tier 3: Multi-Layer Volumetric Storm Rain Curtains + Ground Splash Mist (depth- & roof-occluded + Forward+ clustered lights)
-	bool RenderStormRain(ID3D11RenderTargetView* sceneRtv, ID3D11ShaderResourceView* posSrv,
-		ID3D11ShaderResourceView* rainOccSrv, const Fmatrix& rainOccVp, bool rainOccValid,
-		u32 width, u32 height, bool msaa, bool isSVP,
-		ID3D11Buffer* clusterCb = nullptr,
-		ID3D11ShaderResourceView* clusterLightsSrv = nullptr,
-		ID3D11ShaderResourceView* clusterGridSrv = nullptr,
-		ID3D11ShaderResourceView* clusterIndicesSrv = nullptr,
-		float liveGustFactor = 1.0f);
-
 	// Tier 3: Native DX11 PBR Water (512x512 Compute Waves & Caustics + Depth-Clamped Refraction + Beer-Lambert + Hi-Z SSR + Roof-Occluded Rain Ripples)
 	bool RenderWater(ID3D11Texture2D* sceneTex, ID3D11RenderTargetView* sceneRtv,
 		ID3D11DepthStencilView* depthDsv, ID3D11ShaderResourceView* posSrv,
@@ -316,8 +306,6 @@ private:
 	ID3D11ComputeShader* m_csWetnessMsaa = nullptr;
 	ID3D11PixelShader* m_psWetnessApply = nullptr;
 	ID3D11PixelShader* m_psHudStamp = nullptr;
-	ID3D11PixelShader* m_psRainStorm = nullptr;
-	ID3D11PixelShader* m_psRainStormMsaa = nullptr;
 
 	ID3D11ComputeShader* m_csTaa = nullptr;
 	ID3D11ComputeShader* m_csTaaMsaa = nullptr;

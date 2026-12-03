@@ -1958,16 +1958,16 @@
 		<text>Leave at -1 for automatic weather-driven wetness. Raise between 0 and 1 only if you want to preview puddles during dry weather.\nDefault: -1.0. (r4_native_wetness_override)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rain">
-		<text>Storm Rain Curtains</text>
+		<text>Enhanced Storm Rain</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rain_desc">
-		<text>Adds wind-blown sheets of rain that catch flashlights and campfires while staying dry underneath roofs, bridges, and interiors.\nPerformance impact: Low. Default: On. (r4_native_rain)</text>
+		<text>Makes falling 3D raindrops sharper, faster, and denser during heavy storms while staying dry underneath roofs, bridges, and interiors.\nPerformance impact: Negligible. Default: On. (r4_native_rain)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rain_intensity">
-		<text>Storm Rain Visibility</text>
+		<text>Storm Rain Density</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rain_intensity_desc">
-		<text>Adjusts how heavy and visible storm rain sheets appear.\nDefault: 1.0. (r4_native_rain_intensity)</text>
+		<text>Adjusts how dense and visible falling 3D raindrops appear during heavy storms.\nDefault: 1.0. (r4_native_rain_intensity)</text>
 	</string>
 
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_water">

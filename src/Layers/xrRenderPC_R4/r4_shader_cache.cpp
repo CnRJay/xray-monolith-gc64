@@ -1071,8 +1071,6 @@ void CDX11ShaderCache::PrewarmNativeShaders()
 		{ "native_ssgi_apply.ps",              "ps_5_0", "USE_MSAA",       "1",     kNativeStrictFlags },
 		{ "native_ssr_apply.ps",               "ps_5_0", nullptr,          nullptr, kNativeStrictFlags },
 		{ "native_wetness_apply.ps",           "ps_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "native_rain_storm.ps",              "ps_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "native_rain_storm.ps",              "ps_5_0", "USE_MSAA",       "1",     kNativeStrictFlags },
 		{ "native_rcas_apply.ps",              "ps_5_0", nullptr,          nullptr, kNativeStrictFlags },
 		{ "native_rcas_apply.ps",              "ps_5_0", "USE_MSAA",       "1",     kNativeStrictFlags },
 		{ "native_pos_heat_upscale.ps",        "ps_5_0", nullptr,          nullptr, kNativeStrictFlags },
