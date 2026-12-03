@@ -1272,21 +1272,18 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 				}
 			}
 
-			if (ps_ssfx_sss_quality.w > 0)
+			if (!native_contact_handled && ps_ssfx_sss_quality.w > 0)
 			{
-				// Extra lights
+				// Extra lights (skipped when Native Hi-Z Contact Shadows + Shadowed Dynamic Lights PBR are active)
 				Target->phase_ssfx_sss_ext(RImplementation.LP_normal);
 				Target->m_ssfx_sss_ext_valid = true;
 				sss_extended_rendered = true;
 			}
-			else
+			else if (sss_extended_rendered)
 			{
-				if (sss_extended_rendered) // Clear buffer
-				{
-					sss_extended_rendered = false;
-					FLOAT ColorRGBA[4] = { 1,1,1,1 };
-					HW.pContext->ClearRenderTargetView(Target->rt_ssfx_sss_tmp->pRT, ColorRGBA);
-				}
+				sss_extended_rendered = false;
+				FLOAT ColorRGBA[4] = { 1,1,1,1 };
+				HW.pContext->ClearRenderTargetView(Target->rt_ssfx_sss_tmp->pRT, ColorRGBA);
 			}
 		}
 	}
@@ -1487,8 +1484,9 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted)
 
 	// Solve 3D Froxel Volumetric Fog & Lighting once on TargetMain BEFORE SVP combine so both
 	// TargetSVP (zero-cost reprojection inside True PIP scopes) and TargetMain share the exact same volume.
+	const bool use_froxels = (ps_r4_native_graphics && ps_r4_volumetric_froxels && TargetMain && TargetMain->m_froxels);
 	{
-		if (ps_r4_volumetric_froxels && TargetMain && TargetMain->m_froxels)
+		if (use_froxels)
 		{
 			ID3D11ShaderResourceView* windSrv = (TargetMain->m_native_wind && TargetMain->m_native_wind->IsReady())
 				? TargetMain->m_native_wind->GetWindFieldSrv() : nullptr;
@@ -1504,7 +1502,7 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted)
 	{
 		svp_stats::section_begin(svp_stats::SEC_SVP_COMBINE);
 		TargetSVP->SetActive();
-		if (!ps_r4_volumetric_froxels && RImplementation.o.ssfx_volumetric)
+		if (!use_froxels && RImplementation.o.ssfx_volumetric)
 			Target->phase_ssfx_volumetric_blur();
 		phase = PHASE_NORMAL;
 		{
@@ -1536,7 +1534,7 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted)
 		svp_stats::section_end(svp_stats::SEC_SVP_COMBINE);
 	}
 
-	if (!ps_r4_volumetric_froxels && RImplementation.o.ssfx_volumetric)
+	if (!use_froxels && RImplementation.o.ssfx_volumetric)
 		Target->phase_ssfx_volumetric_blur();
 
 	phase = PHASE_NORMAL;

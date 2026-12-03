@@ -195,7 +195,7 @@ void CRender::render_sun_cascades_submit()
 		if (useFarCache)
 			RCache.override_Texture(rtNameSmapDepth, TargetMain->rt_smap_depth_far->pTexture);
 
-		if (ps_r4_volumetric_froxels && TargetMain->m_froxels)
+		if (ps_r4_native_graphics && ps_r4_volumetric_froxels && TargetMain->m_froxels)
 		{
 			auto smap = useFarCache ? TargetMain->rt_smap_depth_far : TargetMain->rt_smap_depth;
 			const float zMin = (i == 0) ? 0.0f : m_sun_cascades[i - 1].size * 0.45f;
@@ -371,7 +371,7 @@ void CRender::render_sun_cascades()
 		if (useFarCache)
 			RCache.override_Texture(rtNameSmapDepth, TargetMain->rt_smap_depth_far->pTexture);
 
-		if (ps_r4_volumetric_froxels && TargetMain->m_froxels)
+		if (ps_r4_native_graphics && ps_r4_volumetric_froxels && TargetMain->m_froxels)
 		{
 			auto smap = useFarCache ? TargetMain->rt_smap_depth_far : TargetMain->rt_smap_depth;
 			const float zMin = (i == 0) ? 0.0f : m_sun_cascades[i - 1].size * 0.45f;
@@ -766,6 +766,9 @@ bool CRender::prepare_far_vista_cascade()
 		return false;
 
 	light* fuckingsun = (light*)Lights.sun_cascades[0]._get();
+	const float sunLum = fuckingsun->color.r * 0.3f + fuckingsun->color.g * 0.59f + fuckingsun->color.b * 0.11f;
+	if (sunLum < 0.015f)
+		return false;
 	Fvector L_dir;
 	L_dir.set(fuckingsun->direction);
 	if (L_dir.square_magnitude() < 1e-6f)
@@ -778,7 +781,9 @@ bool CRender::prepare_far_vista_cascade()
 		const u32 age = Device.dwFrame - m_far_vista_cache.last_frame;
 		const float camMoveSq = Device.vCameraPosition.distance_to_sqr(m_far_vista_cache.cam_pos);
 		const float sunDot = L_dir.dotproduct(m_far_vista_cache.sun_dir);
-		if (age < 16u && camMoveSq < 900.0f && sunDot > 0.99997f)
+		// Cascade 3 renders static world geometry only (160m-480m), so refresh on movement (>25m),
+		// meaningful sun-angle shift (>0.7 deg), or every 120 frames instead of hitching every 16 frames.
+		if (age < 120u && camMoveSq < 625.0f && sunDot > 0.99992f)
 		{
 			m_far_vista_cascade.xform = m_far_vista_cache.xform;
 			return false;

@@ -328,7 +328,7 @@ void destroyEngine()
 }
 
 extern int psEngineCfgVer;
-static constexpr int CURRENT_ENGINE_CFG_VER = 5;
+static constexpr int CURRENT_ENGINE_CFG_VER = 6;
 
 static void migrateCvar(LPCSTR name, LPCSTR value)
 {
@@ -385,6 +385,14 @@ static void migrateUserConfig()
 		migrateCvar("r4_native_gtao_intensity", "1.0");
 		migrateCvar("r4_native_ssgi_intensity", "0.85");
 		psEngineCfgVer = 5;
+	}
+
+	if (psEngineCfgVer < 6)
+	{
+		// v6: World-Space 3D GI and Screen-Space SSGI are mutually exclusive; default SSGI off while
+		// World GI handles bounce lighting (re-enabling SSGI works automatically if World GI is turned off).
+		migrateCvar("r4_native_ssgi", "0");
+		psEngineCfgVer = 6;
 	}
 
 	Msg("* [ConfigMigration] Migrated %s config v%d -> v%d", Console->ConfigFile, oldVer, psEngineCfgVer);

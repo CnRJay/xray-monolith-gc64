@@ -344,7 +344,7 @@ float ps_r4_native_gtao_intensity = 1.0f;
 int ps_r4_native_contact_shadows = 1;
 int ps_r4_native_contact_shadows_quality = 1;
 float ps_r4_native_contact_shadows_len = 1.0f;
-int ps_r4_native_ssgi = 1;
+int ps_r4_native_ssgi = 0;
 int ps_r4_native_ssgi_quality = 1;
 float ps_r4_native_ssgi_intensity = 0.85f;
 float ps_r4_native_ssgi_radius = 9.0f;
@@ -2149,7 +2149,7 @@ void xrRender_initconsole()
 				{
 					ps_r4_native_gtao_quality = 1;
 					ps_r4_native_contact_shadows_quality = 1;
-					ps_r4_native_ssgi = 1;
+					ps_r4_native_ssgi = 0;
 					ps_r4_native_ssgi_quality = 1;
 					ps_r4_native_world_gi = 1;
 					ps_r4_native_ssr_quality = 1;
@@ -2171,7 +2171,7 @@ void xrRender_initconsole()
 				{
 					ps_r4_native_gtao_quality = 2;
 					ps_r4_native_contact_shadows_quality = 2;
-					ps_r4_native_ssgi = 1;
+					ps_r4_native_ssgi = 0;
 					ps_r4_native_ssgi_quality = 2;
 					ps_r4_native_world_gi = 1;
 					ps_r4_native_ssr_quality = 2;

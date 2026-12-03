@@ -1844,7 +1844,7 @@
 		<text>Close-Range Bounce Lighting</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssgi_desc">
-		<text>Makes bright surfaces bounce realistic colored light onto nearby walls, weapons, and ceilings—like orange campfire glow on concrete or sunlit grass tinting shaded walls.\nPerformance impact: Medium. Default: On. (r4_native_ssgi)</text>
+		<text>Screen-space bounce lighting fallback when Room &amp; World Bounce Lighting is turned off (automatically bypassed on the main view while World Bounce Lighting is on so both never double-run).\nPerformance impact: Medium. Default: Off. (r4_native_ssgi)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssgi_quality">
 		<text>Close Bounce Quality</text>

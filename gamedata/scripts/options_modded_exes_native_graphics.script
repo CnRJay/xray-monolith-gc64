@@ -129,7 +129,7 @@ local _full = filter_false(page {
 
 	line {},
 
-	get_item_if_exists(list_bool { id = "r4_native_ssgi", def = "1" }),
+	get_item_if_exists(list_bool { id = "r4_native_ssgi", def = "0" }),
 	get_item_if_exists(list {
 		id = "r4_native_ssgi_quality",
 		def = "1",
