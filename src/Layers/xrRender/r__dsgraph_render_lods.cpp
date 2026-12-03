@@ -61,16 +61,21 @@ void CDSGraphManager::r_dsgraph_render_lods(bool _setup_zb, bool _clear)
 				cur_count = 1;
 			}
 
-			// calculate alpha
+			// calculate alpha (smooth Hermite S-curve crossfade when r4_dithered_lod is active)
 			float ssaDiff = P.ssa - r_ssaLOD_B;
-			float scale = ssaDiff / ssaRange;
-			int iA = iFloor((1 - scale) * 255.f);
+			float scale = clampr(ssaDiff / ssaRange, 0.f, 1.f);
+#if defined(USE_DX11)
+			if (ps_r4_dithered_lod)
+				scale = scale * scale * (3.f - 2.f * scale);
+#endif
+			int iA = iFloor((1.f - scale) * 255.f);
 			u32 uA = u32(clampr(iA, 0, 255));
 
-			// calculate direction and shift
+			// calculate direction and shift (use Render Thread camera snapshot when decoupled)
 			FLOD* lodV = (FLOD*)P.pVisual;
+			const Fvector& camPos = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.vCameraPosition : Device.vCameraPosition;
 			Fvector Ldir, shift;
-			Ldir.sub(lodV->vis.sphere.P, Device.vCameraPosition).normalize();
+			Ldir.sub(lodV->vis.sphere.P, camPos).normalize();
 			shift.mul(Ldir, -.5f * lodV->vis.sphere.R);
 
 			// gen geometry

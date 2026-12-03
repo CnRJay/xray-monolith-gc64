@@ -21,6 +21,8 @@
 #include "r4_upscaler.h"
 #include "r4_streamline.h"
 #include "r4_fsr3.h"
+#include "r4_texture_streamer.h"
+#include "r4_meshlet_culler.h"
 
 // set all per-viewport camera globals from an explicit view/proj/proj_hud
 // called by SetActive, the main path still uses on_idle
@@ -539,6 +541,8 @@ void CRender::RenderSubmit()
 	svp_stats::frame_begin();
 	svp_stats::section_begin(svp_stats::SEC_FRAME);
 
+	CTextureStreamer::Instance().Update(HW.pContext, Device.m_rt_view.dwFrame);
+
 	const bool svp = m_rt_svp;
 	const BOOL bSUN = m_rt_bSUN;
 
@@ -673,6 +677,8 @@ void CRender::Render()
 
 	if ((Device.dwFrame % (u32)ps_r__tex_evict_interval) == 0)
 		dxRenderDeviceRender::Instance().Resources->EvictStalledTextures();
+
+	CTextureStreamer::Instance().Update(HW.pContext, Device.dwFrame);
 
 	//.	VERIFY					(g_pGameLevel && g_pGameLevel->pHUD);
 
@@ -960,9 +966,46 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 	//******* Main render :: PART-0	-- first
 	{
 		PIX_EVENT(DEFER_PART0_SPLIT);
+		// GPU Meshlet Compute Cluster Culling (frustum + normal-cone + prev-frame Hi-Z occlusion)
+		bool meshletDispatched = false;
+		if (ps_r4_meshlets && CMeshletManager::Instance().IsReady())
+		{
+			Fmatrix cullVP;
+			cullVP.mul(RCache.get_xform_project(), RCache.get_xform_view());
+			const bool on_rt = CRenderThread::IsOnRenderThread();
+			Fvector camPos = on_rt ? Device.m_rt_view.vCameraPosition : Device.vCameraPosition;
+			if (svp_pass)
+			{
+				Fmatrix invSvpView;
+				invSvpView.invert(on_rt ? Device.m_rt_view.matrices[1].mView : Device.matrices[1].mView);
+				camPos.set(invSvpView.c);
+			}
+
+			CNativeGraphics* ng = (!svp_pass && ps_r4_meshlets_hiz && ps_r4_native_graphics && Target && Target->m_native_gfx)
+				? Target->m_native_gfx : nullptr;
+			const bool hasPrevHiZ = (ng != nullptr && ng->HasPrevHiZ());
+
+			meshletDispatched = CMeshletManager::Instance().DispatchCull(
+				HW.pContext,
+				cullVP,
+				camPos,
+				false,
+				Fvector{ 0.f, -1.f, 0.f },
+				hasPrevHiZ ? ng->GetHiZSrv() : nullptr,
+				hasPrevHiZ ? ng->GetPrevView() : Fidentity,
+				hasPrevHiZ ? ng->GetPrevProj() : Fidentity,
+				hasPrevHiZ ? ng->GetPrevViewProj() : Fidentity,
+				hasPrevHiZ ? ng->GetWidth() : 0u,
+				hasPrevHiZ ? ng->GetHeight() : 0u,
+				hasPrevHiZ ? ng->GetHiZMipCount() : 0u,
+				hasPrevHiZ,
+				ps_r4_meshlets_cone != 0);
+		}
 		// level, SPLIT
 		Target->phase_scene_begin();
 		GMBase.r_dsgraph_render_static(0, clearGraph);
+		if (meshletDispatched)
+			CMeshletManager::Instance().EndCullPass();
 		GMBase.r_dsgraph_render_dynamic(0, clearGraph);
 		Target->disable_aniso();
 	}
@@ -1272,21 +1315,18 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 				}
 			}
 
-			if (ps_ssfx_sss_quality.w > 0)
+			if (!native_contact_handled && ps_ssfx_sss_quality.w > 0)
 			{
-				// Extra lights
+				// Extra lights (skipped when Native Hi-Z Contact Shadows + Shadowed Dynamic Lights PBR are active)
 				Target->phase_ssfx_sss_ext(RImplementation.LP_normal);
 				Target->m_ssfx_sss_ext_valid = true;
 				sss_extended_rendered = true;
 			}
-			else
+			else if (sss_extended_rendered)
 			{
-				if (sss_extended_rendered) // Clear buffer
-				{
-					sss_extended_rendered = false;
-					FLOAT ColorRGBA[4] = { 1,1,1,1 };
-					HW.pContext->ClearRenderTargetView(Target->rt_ssfx_sss_tmp->pRT, ColorRGBA);
-				}
+				sss_extended_rendered = false;
+				FLOAT ColorRGBA[4] = { 1,1,1,1 };
+				HW.pContext->ClearRenderTargetView(Target->rt_ssfx_sss_tmp->pRT, ColorRGBA);
 			}
 		}
 	}
@@ -1485,13 +1525,27 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted)
 	}
 	svp_stats::section_end(svp_stats::SEC_MAIN_LIGHTS);
 
+	// Solve 3D Froxel Volumetric Fog & Lighting once on TargetMain BEFORE SVP combine so both
+	// TargetSVP (zero-cost reprojection inside True PIP scopes) and TargetMain share the exact same volume.
+	const bool use_froxels = (ps_r4_native_graphics && ps_r4_volumetric_froxels && TargetMain && TargetMain->m_froxels);
+	{
+		if (use_froxels)
+		{
+			ID3D11ShaderResourceView* windSrv = (TargetMain->m_native_wind && TargetMain->m_native_wind->IsReady())
+				? TargetMain->m_native_wind->GetWindFieldSrv() : nullptr;
+			const Fvector4 windOrigin = (TargetMain->m_native_wind && TargetMain->m_native_wind->IsReady())
+				? TargetMain->m_native_wind->GetFieldOriginParams() : Fvector4{ 0.f, 0.f, 128.f, 0.f };
+			TargetMain->m_froxels->DispatchVolumePasses(windSrv, windOrigin);
+		}
+	}
+
 	// pip volumetric blur + combine per viewport, the SVP is combined and captured first so the main
 	// combine can composite the ready SVP image into the lens
 	if (svp)
 	{
 		svp_stats::section_begin(svp_stats::SEC_SVP_COMBINE);
 		TargetSVP->SetActive();
-		if (RImplementation.o.ssfx_volumetric)
+		if (!use_froxels && RImplementation.o.ssfx_volumetric)
 			Target->phase_ssfx_volumetric_blur();
 		phase = PHASE_NORMAL;
 		{
@@ -1523,18 +1577,8 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted)
 		svp_stats::section_end(svp_stats::SEC_SVP_COMBINE);
 	}
 
-	{
-		if (ps_r4_volumetric_froxels && TargetMain && TargetMain->m_froxels)
-		{
-			ID3D11ShaderResourceView* windSrv = (TargetMain->m_native_wind && TargetMain->m_native_wind->IsReady())
-				? TargetMain->m_native_wind->GetWindFieldSrv() : nullptr;
-			const Fvector4 windOrigin = (TargetMain->m_native_wind && TargetMain->m_native_wind->IsReady())
-				? TargetMain->m_native_wind->GetFieldOriginParams() : Fvector4{ 0.f, 0.f, 128.f, 0.f };
-			TargetMain->m_froxels->DispatchVolumePasses(windSrv, windOrigin);
-		}
-		else if (RImplementation.o.ssfx_volumetric)
-			Target->phase_ssfx_volumetric_blur();
-	}
+	if (!use_froxels && RImplementation.o.ssfx_volumetric)
+		Target->phase_ssfx_volumetric_blur();
 
 	phase = PHASE_NORMAL;
 

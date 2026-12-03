@@ -199,7 +199,10 @@ public:
 		Fmatrix xform = Fidentity;
 		Fvector cam_pos = { 0, 0, 0 };
 		Fvector sun_dir = { 0, 0, 0 };
-	} m_cascade2_cache;
+	} m_cascade2_cache, m_far_vista_cache;
+
+	sun::cascade m_far_vista_cascade;
+	bool m_rt_sun_vista_needs_render = false;
 
 	CFrustum rainwet_cull_frustum;
 	Fvector3 rainwet_cull_COP;
@@ -256,6 +259,8 @@ public:
 	void init_cacades();
 	bool prepare_sun_cascade(u32 cascade_ind);
 	void draw_sun_cascade_smap(u32 cascade_ind);
+	bool prepare_far_vista_cascade();
+	void draw_far_vista_cascade_smap();
 	void shadowmap_sun_cascades();
 	void shadowmap_sun_cascade(u32 cascade_ind);
 	void render_sun_cascades();

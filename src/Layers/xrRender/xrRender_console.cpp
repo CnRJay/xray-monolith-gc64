@@ -9,6 +9,9 @@
 #include "Debug/renderdoc_app.h" // r__rdc_capture
 #if RENDER == R_R4
 #include "../xrRenderPC_R4/r4_shader_cache.h"
+#include "../xrRenderPC_R4/r4_texture_streamer.h"
+#include "../xrRenderPC_R4/r4_meshlet_culler.h"
+#include "../xrRenderPC_R4/r4_dxc_compiler.h"
 #endif
 
 u32 ps_Preset = 2;
@@ -340,14 +343,16 @@ int ps_r4_native_graphics = 1;
 int ps_r4_native_gtao = 1;
 int ps_r4_native_gtao_quality = 1;
 float ps_r4_native_gtao_radius = 1.25f;
-float ps_r4_native_gtao_intensity = 0.65f;
+float ps_r4_native_gtao_intensity = 1.0f;
 int ps_r4_native_contact_shadows = 1;
 int ps_r4_native_contact_shadows_quality = 1;
 float ps_r4_native_contact_shadows_len = 1.0f;
-int ps_r4_native_ssgi = 1;
+int ps_r4_native_ssgi = 0;
 int ps_r4_native_ssgi_quality = 1;
-float ps_r4_native_ssgi_intensity = 1.25f;
+float ps_r4_native_ssgi_intensity = 0.85f;
 float ps_r4_native_ssgi_radius = 9.0f;
+int ps_r4_native_world_gi = 1;
+float ps_r4_native_world_gi_intensity = 1.0f;
 int ps_r4_native_ssr = 1;
 int ps_r4_native_ssr_quality = 1;
 float ps_r4_native_ssr_intensity = 1.0f;
@@ -368,6 +373,7 @@ int ps_r4_native_bloom = 1;
 float ps_r4_native_bloom_intensity = 1.0f;
 float ps_r4_native_bloom_threshold = 1.05f;
 int ps_r4_reflex = 1;
+int ps_r4_low_latency = 1;
 int ps_r4_native_preset = 0;
 int ps_r4_native_sky = 1;
 float ps_r4_native_sky_blend = 0.65f;
@@ -379,6 +385,9 @@ int ps_r4_native_tonemap = 1;
 int ps_r4_native_shadow_stab = 1;
 int ps_r4_native_pcss = 1;
 float ps_r4_native_pcss_softness = 1.0f;
+int ps_r4_native_far_shadows = 1;
+float ps_r4_native_far_shadows_dist = 450.0f;
+int ps_r__anim_lod = 1;
 int ps_r4_native_pbr_lighting = 1;
 float ps_r4_native_foliage_sss = 1.0f;
 float ps_r4_volumetric_multiscatter = 1.0f;
@@ -402,6 +411,17 @@ int ps_r4_dlss_preset = 0;
 int ps_r4_upscaler_automipmap = 1;
 int ps_r4_shader_cache = 1;
 int ps_r4_shader_prewarm = 1;
+int ps_r4_tex_stream = 1;
+int ps_r4_tex_stream_budget_mb = 0; // 0 = auto via DXGI 1.4 QueryVideoMemoryInfo
+int ps_r4_tex_stream_upload_mb = 12;
+int ps_r4_tex_stream_tail_res = 128;
+int ps_r4_tex_stream_stats = 0;
+int ps_r4_gpu_grass_cull = 1;
+int ps_r4_gpu_grass_hiz = 1;
+int ps_r4_dithered_lod = 1;
+int ps_r4_meshlets = 1;
+int ps_r4_meshlets_hiz = 1;
+int ps_r4_meshlets_cone = 1;
 Fvector4 ps_ssfx_cascades_resolution = { 1.0f, 1.0f, 1.0f, 0.0f };
 Fvector4 ps_ssfx_cascades_delay = { 0.0f, 0.0f, 0.0f, 0.0f };
 Fvector4 ps_ssfx_ice = { 0.1f, 0.5f, 0.4f, 2.5f };
@@ -1793,6 +1813,8 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_native_ssgi_quality", &ps_r4_native_ssgi_quality, 0, 2);
 	CMD4(CCC_Float, "r4_native_ssgi_intensity", &ps_r4_native_ssgi_intensity, 0.0f, 3.0f);
 	CMD4(CCC_Float, "r4_native_ssgi_radius", &ps_r4_native_ssgi_radius, 2.0f, 20.0f);
+	CMD4(CCC_Integer, "r4_native_world_gi", &ps_r4_native_world_gi, 0, 1);
+	CMD4(CCC_Float, "r4_native_world_gi_intensity", &ps_r4_native_world_gi_intensity, 0.0f, 3.0f);
 	CMD4(CCC_Integer, "r4_native_ssr", &ps_r4_native_ssr, 0, 1);
 	CMD4(CCC_Integer, "r4_native_ssr_quality", &ps_r4_native_ssr_quality, 0, 2);
 	CMD4(CCC_Float, "r4_native_ssr_intensity", &ps_r4_native_ssr_intensity, 0.0f, 2.0f);
@@ -1822,6 +1844,9 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_native_shadow_stab", &ps_r4_native_shadow_stab, 0, 1);
 	CMD4(CCC_Integer, "r4_native_pcss", &ps_r4_native_pcss, 0, 1);
 	CMD4(CCC_Float, "r4_native_pcss_softness", &ps_r4_native_pcss_softness, 0.1f, 2.0f);
+	CMD4(CCC_Integer, "r4_native_far_shadows", &ps_r4_native_far_shadows, 0, 1);
+	CMD4(CCC_Float, "r4_native_far_shadows_dist", &ps_r4_native_far_shadows_dist, 200.0f, 700.0f);
+	CMD4(CCC_Integer, "r__anim_lod", &ps_r__anim_lod, 0, 1);
 	CMD4(CCC_Integer, "r4_native_pbr_lighting", &ps_r4_native_pbr_lighting, 0, 1);
 	CMD4(CCC_Float, "r4_native_foliage_sss", &ps_r4_native_foliage_sss, 0.0f, 2.0f);
 	CMD4(CCC_Float, "r4_volumetric_multiscatter", &ps_r4_volumetric_multiscatter, 0.0f, 2.0f);
@@ -1858,6 +1883,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_dlss_preset", &ps_r4_dlss_preset, 0, 13);
 	CMD4(CCC_Integer, "r4_upscaler_automipmap", &ps_r4_upscaler_automipmap, 0, 1);
 	CMD4(CCC_Integer, "r4_reflex", &ps_r4_reflex, 0, 2);
+	CMD4(CCC_Integer, "r4_low_latency", &ps_r4_low_latency, 0, 2);
 	CMD4(CCC_Integer, "r4_shader_cache", &ps_r4_shader_cache, 0, 1);
 	CMD4(CCC_Integer, "r4_shader_prewarm", &ps_r4_shader_prewarm, 0, 1);
 #if RENDER == R_R4
@@ -1873,6 +1899,56 @@ void xrRender_initconsole()
 			virtual void Save(IWriter*) override {}
 		};
 		CMD1(CCC_ShaderCacheClear, "r4_shader_cache_clear");
+	}
+	CMD4(CCC_Integer, "r4_tex_stream", &ps_r4_tex_stream, 0, 1);
+	CMD4(CCC_Integer, "r4_tex_stream_budget_mb", &ps_r4_tex_stream_budget_mb, 0, 24576);
+	CMD4(CCC_Integer, "r4_tex_stream_upload_mb", &ps_r4_tex_stream_upload_mb, 1, 64);
+	CMD4(CCC_Integer, "r4_tex_stream_tail_res", &ps_r4_tex_stream_tail_res, 64, 256);
+	CMD4(CCC_Integer, "r4_tex_stream_stats", &ps_r4_tex_stream_stats, 0, 1);
+	{
+		class CCC_TexStreamDump : public IConsole_Command
+		{
+		public:
+			CCC_TexStreamDump(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+			virtual void Execute(LPCSTR) override
+			{
+				CTextureStreamer::Instance().DumpStats();
+			}
+			virtual void Save(IWriter*) override {}
+		};
+		CMD1(CCC_TexStreamDump, "r4_tex_stream_dump");
+	}
+	CMD4(CCC_Integer, "r4_gpu_grass_cull", &ps_r4_gpu_grass_cull, 0, 1);
+	CMD4(CCC_Integer, "r4_gpu_grass_hiz", &ps_r4_gpu_grass_hiz, 0, 1);
+	CMD4(CCC_Integer, "r4_dithered_lod", &ps_r4_dithered_lod, 0, 1);
+	CMD4(CCC_Integer, "r4_meshlets", &ps_r4_meshlets, 0, 1);
+	CMD4(CCC_Integer, "r4_meshlets_hiz", &ps_r4_meshlets_hiz, 0, 1);
+	CMD4(CCC_Integer, "r4_meshlets_cone", &ps_r4_meshlets_cone, 0, 1);
+	{
+		class CCC_MeshletsDump : public IConsole_Command
+		{
+		public:
+			CCC_MeshletsDump(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+			virtual void Execute(LPCSTR) override
+			{
+				CMeshletManager::Instance().RequestDumpStats();
+			}
+			virtual void Save(IWriter*) override {}
+		};
+		CMD1(CCC_MeshletsDump, "r4_meshlets_dump");
+	}
+	{
+		class CCC_DxcTest : public IConsole_Command
+		{
+		public:
+			CCC_DxcTest(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+			virtual void Execute(LPCSTR) override
+			{
+				xrShaderCompiler::RunValidationSuite();
+			}
+			virtual void Save(IWriter*) override {}
+		};
+		CMD1(CCC_DxcTest, "r4_dxc_test");
 	}
 #endif
 	{
@@ -2119,12 +2195,14 @@ void xrRender_initconsole()
 					ps_r4_native_contact_shadows_quality = 0;
 					ps_r4_native_ssgi = 0;
 					ps_r4_native_ssgi_quality = 0;
+					ps_r4_native_world_gi = 0;
 					ps_r4_native_ssr_quality = 0;
 					ps_r4_native_water_quality = 0;
 					ps_r4_volumetric_quality = 0;
 					ps_r4_native_clouds = 0;
 					ps_r4_native_cloud_shadows = 0;
 					ps_r4_native_pcss = 0;
+					ps_r4_native_far_shadows = 0;
 					ps_r4_native_pbr_lighting = 1;
 					ps_r4_native_pom = 0;
 					ps_r4_clustered_lights = 1;
@@ -2137,14 +2215,16 @@ void xrRender_initconsole()
 				{
 					ps_r4_native_gtao_quality = 1;
 					ps_r4_native_contact_shadows_quality = 1;
-					ps_r4_native_ssgi = 1;
+					ps_r4_native_ssgi = 0;
 					ps_r4_native_ssgi_quality = 1;
+					ps_r4_native_world_gi = 1;
 					ps_r4_native_ssr_quality = 1;
 					ps_r4_native_water_quality = 1;
 					ps_r4_volumetric_quality = 1;
 					ps_r4_native_clouds = 1;
 					ps_r4_native_cloud_shadows = 1;
 					ps_r4_native_pcss = 1;
+					ps_r4_native_far_shadows = 1;
 					ps_r4_native_pbr_lighting = 1;
 					ps_r4_native_pom = 1;
 					ps_r4_clustered_lights = 1;
@@ -2157,14 +2237,16 @@ void xrRender_initconsole()
 				{
 					ps_r4_native_gtao_quality = 2;
 					ps_r4_native_contact_shadows_quality = 2;
-					ps_r4_native_ssgi = 1;
+					ps_r4_native_ssgi = 0;
 					ps_r4_native_ssgi_quality = 2;
+					ps_r4_native_world_gi = 1;
 					ps_r4_native_ssr_quality = 2;
 					ps_r4_native_water_quality = 2;
 					ps_r4_volumetric_quality = 2;
 					ps_r4_native_clouds = 1;
 					ps_r4_native_cloud_shadows = 1;
 					ps_r4_native_pcss = 1;
+					ps_r4_native_far_shadows = 1;
 					ps_r4_native_pbr_lighting = 1;
 					ps_r4_native_pom = 1;
 					ps_r4_clustered_lights = 1;

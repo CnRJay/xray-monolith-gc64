@@ -575,8 +575,14 @@
     <ClInclude Include="r4_native_lighting.h" />
     <ClInclude Include="r4_native_post.h" />
     <ClInclude Include="r4_native_wind.h" />
+    <ClInclude Include="r4_native_world_gi.h" />
     <ClInclude Include="r4_native_graphics.h" />
     <ClInclude Include="r4_shader_cache.h" />
+    <ClInclude Include="r4_texture_streamer.h" />
+    <ClInclude Include="r4_gpu_grass_cull.h" />
+    <ClInclude Include="r4_meshlet_culler.h" />
+    <ClInclude Include="r4_image_io.h" />
+    <ClInclude Include="r4_dxc_compiler.h" />
     <ClInclude Include="r4_streamline.h" />
     <ClInclude Include="r4_fsr3.h" />
     <ClInclude Include="r4_upscaler.h" />
@@ -823,8 +829,14 @@
     <ClCompile Include="r4_native_lighting.cpp" />
     <ClCompile Include="r4_native_post.cpp" />
     <ClCompile Include="r4_native_wind.cpp" />
+    <ClCompile Include="r4_native_world_gi.cpp" />
     <ClCompile Include="r4_native_graphics.cpp" />
     <ClCompile Include="r4_shader_cache.cpp" />
+    <ClCompile Include="r4_texture_streamer.cpp" />
+    <ClCompile Include="r4_gpu_grass_cull.cpp" />
+    <ClCompile Include="r4_meshlet_culler.cpp" />
+    <ClCompile Include="r4_image_io.cpp" />
+    <ClCompile Include="r4_dxc_compiler.cpp" />
     <ClCompile Include="r4_streamline.cpp" />
     <ClCompile Include="r4_fsr3.cpp">
       <AdditionalIncludeDirectories>$(SolutionDir)3rd party\ffx_fsr3_dx11\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>

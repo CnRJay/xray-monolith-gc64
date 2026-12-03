@@ -1071,8 +1071,6 @@ void CDX11ShaderCache::PrewarmNativeShaders()
 		{ "native_ssgi_apply.ps",              "ps_5_0", "USE_MSAA",       "1",     kNativeStrictFlags },
 		{ "native_ssr_apply.ps",               "ps_5_0", nullptr,          nullptr, kNativeStrictFlags },
 		{ "native_wetness_apply.ps",           "ps_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "native_rain_storm.ps",              "ps_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "native_rain_storm.ps",              "ps_5_0", "USE_MSAA",       "1",     kNativeStrictFlags },
 		{ "native_rcas_apply.ps",              "ps_5_0", nullptr,          nullptr, kNativeStrictFlags },
 		{ "native_rcas_apply.ps",              "ps_5_0", "USE_MSAA",       "1",     kNativeStrictFlags },
 		{ "native_pos_heat_upscale.ps",        "ps_5_0", nullptr,          nullptr, kNativeStrictFlags },
@@ -1088,7 +1086,7 @@ void CDX11ShaderCache::PrewarmNativeShaders()
 		{ "native_water.ps",                   "ps_5_0", nullptr,          nullptr, kNativeStrictFlags },
 		{ "native_water.ps",                   "ps_5_0", "USE_MSAA",       "1",     kNativeStrictFlags },
 
-		// CNativeLighting (13)
+		// CNativeLighting (15)
 		{ "native_apply.vs",                   "vs_5_0", nullptr,          nullptr, kNativeFastFlags },
 		{ "native_pcss_sun.cs",                "cs_5_0", nullptr,          nullptr, kNativeFastFlags },
 		{ "native_pcss_sun.cs",                "cs_5_0", "MSAA_SAMPLES",   "1",     kNativeFastFlags },
@@ -1105,6 +1103,18 @@ void CDX11ShaderCache::PrewarmNativeShaders()
 		{ "native_scene_composite.ps",         "ps_5_0", nullptr,          nullptr, kNativeFastFlags },
 		{ "native_scene_composite.ps",         "ps_5_0", "MSAA_SAMPLES",   "1",     kNativeFastFlags },
 		{ "native_forward_lights.ps",          "ps_5_0", nullptr,          nullptr, kNativeFastFlags },
+		{ "native_shadowed_lights_pbr.cs",     "cs_5_0", nullptr,          nullptr, kNativeFastFlags },
+		{ "native_shadowed_lights_pbr.cs",     "cs_5_0", "MSAA_SAMPLES",   "1",     kNativeFastFlags },
+
+		// CNativeWorldGI (8)
+		{ "native_gi_decay.cs",                "cs_5_0", nullptr,          nullptr, kNativeFastFlags },
+		{ "native_gi_inject.cs",               "cs_5_0", nullptr,          nullptr, kNativeFastFlags },
+		{ "native_gi_inject.cs",               "cs_5_0", "MSAA_SAMPLES",   "1",     kNativeFastFlags },
+		{ "native_gi_propagate.cs",            "cs_5_0", nullptr,          nullptr, kNativeFastFlags },
+		{ "native_gi_gather.cs",               "cs_5_0", nullptr,          nullptr, kNativeFastFlags },
+		{ "native_gi_gather.cs",               "cs_5_0", "MSAA_SAMPLES",   "1",     kNativeFastFlags },
+		{ "native_gi_apply.ps",                "ps_5_0", nullptr,          nullptr, kNativeFastFlags },
+		{ "native_gi_apply.ps",                "ps_5_0", "MSAA_SAMPLES",   "1",     kNativeFastFlags },
 
 		// CNativePost (7)
 		{ "native_dof_coc.cs",                 "cs_5_0", nullptr,          nullptr, kNativeFastFlags },

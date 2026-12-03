@@ -17,7 +17,17 @@ struct SNativeClusterLightGPU
 	Fvector4 posRange;   // xyz = view-space position, w = range
 	Fvector4 colorType;  // xyz = linear RGB * intensity, w = type (0=point, 1=spot)
 	Fvector4 dirCone;    // xyz = view-space spot dir, w = cos(outerCone)
-	Fvector4 spotExtra;  // x = invCosDelta, y = volumetricScale, z = specularScale, w = flags
+	Fvector4 spotExtra;  // x = invCosDelta, y = volumetricScale, z = specularScale, w = flags (1=shadowed)
+};
+
+struct SNativeShadowedLightGPU
+{
+	Fmatrix mWorldToShadow; // world-space -> shadow atlas UVZ
+	Fvector4 posRange;      // xyz = view-space position, w = range
+	Fvector4 colorType;     // xyz = linear RGB * intensity, w = type (0=omnipart, 1=spot)
+	Fvector4 dirCone;       // xyz = view-space spot dir, w = cos(outerCone)
+	Fvector4 atlasBounds;   // xy = minUV, zw = maxUV
+	Fvector4 extra;         // x = invCosDelta, y = invSmapSize, z = filterRadiusUV, w = depthBias
 };
 
 class CNativeLighting
@@ -29,6 +39,7 @@ public:
 	static constexpr u32 CLUSTER_COUNT = CLUSTER_GRID_X * CLUSTER_GRID_Y * CLUSTER_GRID_Z;
 	static constexpr u32 MAX_CLUSTER_LIGHTS = 256;
 	static constexpr u32 MAX_LIGHTS_PER_CLUSTER = 64;
+	static constexpr u32 MAX_SHADOWED_LIGHTS_PER_BATCH = 16;
 
 	CNativeLighting();
 	~CNativeLighting();
@@ -83,6 +94,18 @@ public:
 		u32 lightCount,
 		u32 width, u32 height);
 
+	// Stage E2 (Shadowed Dynamic Lights PBR): Shadow-atlas-tested soft GGX + skin SSS per shadowed batch
+	void AccumulateShadowedLightsPBR(
+		CRenderGraph& rg,
+		const SNativeShadowedLightGPU* lights,
+		u32 lightCount,
+		ID3D11ShaderResourceView* atlasSrv,
+		ID3D11ShaderResourceView* posSrv,
+		ID3D11ShaderResourceView* colorSrv,
+		ID3D11ShaderResourceView* stbnSrv,
+		u32 width, u32 height,
+		bool msaa);
+
 	// Stage F (Clustered Lighting): Evaluate all clustered non-shadowed point/spot lights onto scene
 	void ApplyClusteredLightingToScene(
 		CRenderGraph& rg,
@@ -102,7 +125,7 @@ public:
 		u32 width, u32 height,
 		bool msaa);
 
-	// Fused 4-in-1 Scene Composite (SSR + Sun GGX/Foliage SSS + Clustered GGX + POM Self-Shadowing)
+	// Fused 4-in-1 Scene Composite (SSR + Sun GGX/Foliage SSS/Skin SSS + Clustered GGX + Lagarde SO + POM/Night Contact Shadows)
 	// Returns true if fused composite executed; false if caller should fall back to individual passes.
 	bool ApplyFusedSceneComposite(
 		CRenderGraph& rg,
@@ -111,6 +134,7 @@ public:
 		ID3D11ShaderResourceView* colorSrv,
 		ID3D11ShaderResourceView* contactSrv,
 		ID3D11ShaderResourceView* ssrSrv,
+		ID3D11ShaderResourceView* gtaoSrv,
 		bool enablePBR,
 		bool enableClustered,
 		bool enablePOM,
@@ -173,6 +197,7 @@ private:
 	bool m_pcssBuiltThisFrame = false;
 	bool m_clustersBuiltThisFrame = false;
 	u32 m_clusterLightCount = 0;
+	u32 m_shadowedBatchCount = 0;
 
 	ID3D11Buffer* m_cb = nullptr;
 	ID3D11Buffer* m_clusterForwardCb = nullptr;
@@ -196,8 +221,9 @@ private:
 	ID3D11PixelShader* m_psPomRelief[2]{};
 	ID3D11PixelShader* m_psSceneComposite[2]{};
 	ID3D11PixelShader* m_psForwardLights = nullptr;
+	ID3D11ComputeShader* m_csShadowedLightsPbr[2]{};
 
-	// Size-dependent PCSS textures
+	// Size-dependent PCSS & shadowed dynamic-light PBR textures
 	ID3D11Texture2D* m_pcssAccumTex = nullptr;
 	ID3D11ShaderResourceView* m_pcssAccumSrv = nullptr;
 	ID3D11UnorderedAccessView* m_pcssAccumUav = nullptr;
@@ -205,6 +231,13 @@ private:
 	ID3D11Texture2D* m_pcssResolvedTex = nullptr;
 	ID3D11ShaderResourceView* m_pcssResolvedSrv = nullptr;
 	ID3D11UnorderedAccessView* m_pcssResolvedUav = nullptr;
+
+	ID3D11Texture2D* m_shadowedSpecTex = nullptr;
+	ID3D11ShaderResourceView* m_shadowedSpecSrv = nullptr;
+	ID3D11UnorderedAccessView* m_shadowedSpecUav = nullptr;
+
+	ID3D11Buffer* m_shadowedLightsBuf = nullptr;
+	ID3D11ShaderResourceView* m_shadowedLightsSrv = nullptr;
 
 	// Clustered lighting GPU buffers
 	ID3D11Buffer* m_clusterLightsBuf = nullptr;

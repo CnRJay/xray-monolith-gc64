@@ -61,6 +61,12 @@ public:
 	virtual void SetCacheXform_prev(Fmatrix& mView, Fmatrix& mProject) = 0;
 	virtual void OnAssetsChanged() = 0;
 
+	// Low-latency frame pacing & markers (simulation-start sleep before input poll,
+	// simulation-end token latch before Render Thread submission).
+	virtual void LowLatencyFrameBegin(u32 /*frameIndex*/, u32 /*frameLimitFps*/) {}
+	virtual void LowLatencySimulationEnd() {}
+	virtual bool IsLowLatencyFrameLimitActive() const { return false; }
+
 	virtual bool SwitchOutputMonitor(HMONITOR hTargetMon, HWND hWnd, u32 g_screenmode, u32& vidModeW, u32& vidModeH) { return false; }
 };
 

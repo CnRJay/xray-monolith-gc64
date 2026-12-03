@@ -25,6 +25,11 @@ cbuffer NativeLightingCB : register(b0)
 static const float NL_PI = 3.14159265359f;
 static const float NL_MAT_FLORA = 0.47451f;
 
+bool NL_IsFloraMtl(float mtl)
+{
+    return (abs(mtl - NL_MAT_FLORA) <= 0.055f) || (abs(mtl - 0.15f) <= 0.045f) || (abs(mtl - 1.161290f) <= 0.030f);
+}
+
 float3 NL_UnpackNormal(float2 enc)
 {
     float2 theta;
@@ -38,7 +43,7 @@ float3 NL_UnpackNormal(float2 enc)
 float NL_UnpackMtl(float mtlHemi)
 {
     uint packed = asuint(mtlHemi);
-    uint packedMtl = ((packed >> 21u) & 15u) + (((packed & 0x8000u) == 0u) ? 0u : 16u);
+    uint packedMtl = ((packed >> 21u) & 15u) + (((packed & 0x80000000u) == 0u) ? 0u : 16u);
     return float(packedMtl) * (1.0f / 31.0f) * 1.333333333f;
 }
 

@@ -20,40 +20,84 @@ public:
 	void OnDeviceReset()
 	{
 		m_appliedMode = -1;
+		m_appliedLimitUs = 0;
 	}
 
-	void OnFrameBegin(ID3D11Device* device, int requestedMode, u32 vendorId)
+	// Main Thread — immediately BEFORE input polling / FrameMove()
+	bool OnSimulationBegin(ID3D11Device* device, u32 frameIndex, int requestedMode, u32 frameLimitUs, u32 vendorId)
 	{
 		if (!device || vendorId != 0x10DEu)
-			return;
+			return false;
 
-		++m_frameId;
+		m_simFrameId = frameIndex ? u64(frameIndex) : (m_simFrameId + 1u);
 		if (CStreamlineManager::Instance().IsInitialized())
 		{
-			CStreamlineManager::Instance().BeginFrame(u32(m_frameId), requestedMode);
-			return;
+			CStreamlineManager::Instance().BeginSimulationFrame(u32(m_simFrameId), requestedMode, frameLimitUs);
+			return CStreamlineManager::Instance().IsReflexActive();
 		}
 
 		if (!EnsureLoaded())
-			return;
+			return false;
 
 		const int mode = clampr(requestedMode, 0, 2);
-		if (mode != m_appliedMode)
+		const u32 targetLimitUs = (mode > 0) ? frameLimitUs : 0u;
+		if (mode != m_appliedMode || targetLimitUs != m_appliedLimitUs)
 		{
-			ApplySleepMode(device, mode);
+			ApplySleepMode(device, mode, targetLimitUs);
 			m_appliedMode = mode;
+			m_appliedLimitUs = targetLimitUs;
 		}
 
 		if (m_appliedMode > 0 && m_fnSleep)
 		{
+			PROF_EVENT("NVAPI Reflex Sleep", PROF_CAT(Wait));
 			m_fnSleep(device);
 		}
 
 		if (m_appliedMode > 0 && m_fnSetLatencyMarker)
 		{
-			SetMarker(device, MARKER_SIMULATION_START);
-			SetMarker(device, MARKER_RENDERSUBMIT_START);
+			SetMarker(device, m_simFrameId, MARKER_SIMULATION_START);
+			SetMarker(device, m_simFrameId, MARKER_INPUT_SAMPLE);
 		}
+		return m_appliedMode > 0;
+	}
+
+	// Main Thread — at quiescent sync point right after ExtractFrame() / before Render Thread Submit
+	void OnSimulationEnd(ID3D11Device* device)
+	{
+		if (!device)
+			return;
+
+		if (CStreamlineManager::Instance().IsInitialized())
+		{
+			CStreamlineManager::Instance().OnSimulationEnd();
+			return;
+		}
+
+		if (m_available && m_appliedMode > 0 && m_fnSetLatencyMarker)
+			SetMarker(device, m_simFrameId, MARKER_SIMULATION_END);
+
+		m_renderFrameId = m_simFrameId;
+	}
+
+	// Render Thread (or coupled Main Thread) — at dxRenderDeviceRender::Begin()
+	void OnRenderSubmitBegin(ID3D11Device* device)
+	{
+		if (!device)
+			return;
+
+		if (CStreamlineManager::Instance().IsInitialized())
+		{
+			CStreamlineManager::Instance().OnRenderSubmitBegin();
+			return;
+		}
+
+		if (!m_available || m_appliedMode <= 0 || !m_fnSetLatencyMarker)
+			return;
+
+		if (m_renderFrameId == 0)
+			m_renderFrameId = ++m_simFrameId;
+		SetMarker(device, m_renderFrameId, MARKER_RENDERSUBMIT_START);
 	}
 
 	void OnPrePresent(ID3D11Device* device)
@@ -70,8 +114,8 @@ public:
 		if (!m_available || m_appliedMode <= 0 || !m_fnSetLatencyMarker)
 			return;
 
-		SetMarker(device, MARKER_RENDERSUBMIT_END);
-		SetMarker(device, MARKER_PRESENT_START);
+		SetMarker(device, m_renderFrameId, MARKER_RENDERSUBMIT_END);
+		SetMarker(device, m_renderFrameId, MARKER_PRESENT_START);
 	}
 
 	void OnPostPresent(ID3D11Device* device)
@@ -88,11 +132,22 @@ public:
 		if (!m_available || m_appliedMode <= 0 || !m_fnSetLatencyMarker)
 			return;
 
-		SetMarker(device, MARKER_PRESENT_END);
-		SetMarker(device, MARKER_SIMULATION_END);
+		SetMarker(device, m_renderFrameId, MARKER_PRESENT_END);
 	}
 
-	bool IsAvailable() const { return m_available; }
+	bool IsAvailable() const { return m_available || CStreamlineManager::Instance().IsReflexSupported(); }
+	bool IsReflexActive() const
+	{
+		if (CStreamlineManager::Instance().IsInitialized())
+			return CStreamlineManager::Instance().IsReflexActive();
+		return m_available && m_appliedMode > 0;
+	}
+	bool IsReflexFrameLimitActive() const
+	{
+		if (CStreamlineManager::Instance().IsInitialized())
+			return CStreamlineManager::Instance().IsReflexFrameLimitActive();
+		return m_available && m_appliedMode > 0 && m_appliedLimitUs > 0;
+	}
 
 private:
 	enum NvLatencyMarkerType : u32
@@ -167,7 +222,7 @@ private:
 		return true;
 	}
 
-	void ApplySleepMode(ID3D11Device* device, int mode)
+	void ApplySleepMode(ID3D11Device* device, int mode, u32 minimumIntervalUs)
 	{
 		if (!m_fnSetSleepMode)
 			return;
@@ -176,22 +231,25 @@ private:
 		params.version = u32(sizeof(NV_SET_SLEEP_MODE_PARAMS_V1)) | (1u << 16u);
 		params.bLowLatencyMode = (mode > 0) ? 1u : 0u;
 		params.bLowLatencyBoost = (mode >= 2) ? 1u : 0u;
-		params.minimumIntervalUs = 0;
+		params.minimumIntervalUs = minimumIntervalUs;
 		params.bUseMarkersToOptimize = (mode > 0 && m_fnSetLatencyMarker != nullptr) ? 1u : 0u;
 
 		const int status = m_fnSetSleepMode(device, &params);
 		static const char* kNames[3] = { "Off", "On", "On + Boost" };
-		if (status == 0)
-			Msg("* [REFLEX] NVIDIA Reflex set to %s.", kNames[clampr(mode, 0, 2)]);
-		else
-			Msg("! [REFLEX] NvAPI_D3D_SetSleepMode(%s) returned status %d.", kNames[clampr(mode, 0, 2)], status);
+		if (mode != m_appliedMode)
+		{
+			if (status == 0)
+				Msg("* [REFLEX] NVIDIA Reflex set to %s.", kNames[clampr(mode, 0, 2)]);
+			else
+				Msg("! [REFLEX] NvAPI_D3D_SetSleepMode(%s) returned status %d.", kNames[clampr(mode, 0, 2)], status);
+		}
 	}
 
-	void SetMarker(ID3D11Device* device, NvLatencyMarkerType type)
+	void SetMarker(ID3D11Device* device, u64 frameId, NvLatencyMarkerType type)
 	{
 		NV_LATENCY_MARKER_PARAMS_V1 params{};
 		params.version = u32(sizeof(NV_LATENCY_MARKER_PARAMS_V1)) | (1u << 16u);
-		params.frameID = m_frameId;
+		params.frameID = frameId;
 		params.markerType = u32(type);
 		m_fnSetLatencyMarker(device, &params);
 	}
@@ -199,7 +257,9 @@ private:
 	bool m_initAttempted = false;
 	bool m_available = false;
 	int m_appliedMode = -1;
-	u64 m_frameId = 0;
+	u32 m_appliedLimitUs = 0;
+	u64 m_simFrameId = 0;
+	u64 m_renderFrameId = 0;
 
 	PFN_NvAPI_D3D_SetSleepMode m_fnSetSleepMode = nullptr;
 	PFN_NvAPI_D3D_Sleep m_fnSleep = nullptr;

@@ -228,6 +228,21 @@
     <ClInclude Include="r4_shader_cache.h">
       <Filter>Core</Filter>
     </ClInclude>
+    <ClInclude Include="r4_texture_streamer.h">
+      <Filter>Core</Filter>
+    </ClInclude>
+    <ClInclude Include="r4_gpu_grass_cull.h">
+      <Filter>Core</Filter>
+    </ClInclude>
+    <ClInclude Include="r4_meshlet_culler.h">
+      <Filter>Core</Filter>
+    </ClInclude>
+    <ClInclude Include="r4_image_io.h">
+      <Filter>Core</Filter>
+    </ClInclude>
+    <ClInclude Include="r4_dxc_compiler.h">
+      <Filter>Core</Filter>
+    </ClInclude>
     <ClInclude Include="..\xrRender\r__dsgraph_types.h">
       <Filter>Core</Filter>
     </ClInclude>
@@ -1580,6 +1595,21 @@
       <Filter>Core</Filter>
     </ClCompile>
     <ClCompile Include="r4_shader_cache.cpp">
+      <Filter>Core</Filter>
+    </ClCompile>
+    <ClCompile Include="r4_texture_streamer.cpp">
+      <Filter>Core</Filter>
+    </ClCompile>
+    <ClCompile Include="r4_gpu_grass_cull.cpp">
+      <Filter>Core</Filter>
+    </ClCompile>
+    <ClCompile Include="r4_meshlet_culler.cpp">
+      <Filter>Core</Filter>
+    </ClCompile>
+    <ClCompile Include="r4_image_io.cpp">
+      <Filter>Core</Filter>
+    </ClCompile>
+    <ClCompile Include="r4_dxc_compiler.cpp">
       <Filter>Core</Filter>
     </ClCompile>
     <ClCompile Include="..\xrRender\light_vis.cpp">

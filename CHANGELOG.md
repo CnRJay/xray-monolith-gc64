@@ -10,6 +10,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 **New:**
 - Bundled 32-byte GPU grass instancing and depth-only grass shadows directly into the engine so they activate automatically with vanilla, Enhanced Shaders, SSS 23/24, and Atmospherics without needing a separate patch mod.
+- Low-latency waitable swapchain (`r4_low_latency`) and drift-free high-resolution frame pacer (`r__framelimit`) for snappier mouse response and flat frametimes on all GPUs.
+- Native mip-level texture streaming (`r4_tex_stream`) with automatic DXGI VRAM budgeting, faster level loads, and smooth LOD transitions.
+- GPU-driven Hi-Z grass culling (`r4_gpu_grass_cull`), smooth impostor LOD crossfades (`r4_dithered_lod`), and 128-triangle static level meshlet culling (`r4_meshlets`) across the main view and all sun shadow cascades.
+- Replaced legacy D3DX11 texture and screenshot I/O with native DDS and Windows WIC codecs for faster loading.
 
 **Fixes:**
 - Fixed missing grass when Atmospherics / SSS 24's Experimental Grass Instancing FOMOD option is installed.

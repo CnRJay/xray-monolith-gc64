@@ -22,6 +22,7 @@ public:
 	//	DX10 specific
 	void UpdateStencilRef(UINT Ref) { m_uiStencilRef = Ref; }
 	void UpdateAlphaRef(UINT Ref) { m_uiAlphaRef = Ref; }
+	ID3DRasterizerState* GetRasterizerState() const { return m_pRasterizerState; }
 
 	//	User restricted interface
 private:

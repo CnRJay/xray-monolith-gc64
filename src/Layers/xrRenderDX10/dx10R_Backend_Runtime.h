@@ -418,6 +418,57 @@ IC void CBackend::RenderInstanced(D3DPRIMITIVETYPE T, u32 instanceCount, u32 bas
 	PGO(Msg("PGO:DIPInst:%dv/%df x%d",countV,PC,instanceCount));
 }
 
+#ifdef USE_DX11
+IC void CBackend::RenderInstancedIndirect(D3DPRIMITIVETYPE T, ID3D11Buffer* argsBuf, u32 argsByteOffset)
+{
+	PROF_EVENT("RCache.RenderInstancedIndirect");
+	D3D_PRIMITIVE_TOPOLOGY Topology = TranslateTopology(T);
+	if (hs != 0 || ds != 0)
+	{
+		R_ASSERT(Topology == D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		Topology = D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST;
+	}
+
+	stat.calls++;
+
+	ApplyPrimitieTopology(Topology);
+	SRVSManager.Apply();
+	ApplyRTandZB();
+	ApplyVertexLayout();
+	StateManager.Apply();
+	constants.flush();
+
+	HW.pContext->DrawIndexedInstancedIndirect(argsBuf, argsByteOffset);
+}
+
+IC void CBackend::RenderIndexedIndirectWithIB32(D3DPRIMITIVETYPE T, ID3D11Buffer* ib32, ID3D11Buffer* argsBuf, u32 argsByteOffset)
+{
+	PROF_EVENT("RCache.RenderIndexedIndirectWithIB32");
+	D3D_PRIMITIVE_TOPOLOGY Topology = TranslateTopology(T);
+	if (hs != 0 || ds != 0)
+	{
+		R_ASSERT(Topology == D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		Topology = D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST;
+	}
+
+	stat.calls++;
+
+	ApplyPrimitieTopology(Topology);
+	SRVSManager.Apply();
+	ApplyRTandZB();
+	ApplyVertexLayout();
+	StateManager.Apply();
+	constants.flush();
+
+	ID3D11Buffer* savedIb = ib;
+	HW.pContext->IASetIndexBuffer(ib32, DXGI_FORMAT_R32_UINT, 0);
+	HW.pContext->DrawIndexedInstancedIndirect(argsBuf, argsByteOffset);
+	// Restore RCache's tracked 16-bit index buffer so subsequent draws stay consistent
+	if (savedIb)
+		HW.pContext->IASetIndexBuffer(savedIb, DXGI_FORMAT_R16_UINT, 0);
+}
+#endif
+
 IC void CBackend::Render(D3DPRIMITIVETYPE T, u32 startV, u32 PC)
 {
 	//	TODO: DX10: Remove triangle fan usage from the engine

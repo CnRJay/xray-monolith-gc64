@@ -33,8 +33,12 @@ public:
 		const Fvector4& windOriginParams = Fvector4{ 0.f, 0.f, 128.f, 0.f });
 
 	// Composite the integrated 3D volumetric LUT onto the active scene color target with hardware Beer-Lambert blend.
+	// Optional SVP parameters reproject True PIP scope pixels into TargetMain's solved 3D froxel volume at zero compute cost.
 	void ApplyToScene(ID3D11RenderTargetView* targetRtv, ID3D11ShaderResourceView* posSrv,
-		ID3D11ShaderResourceView* tonemapSrv, u32 width, u32 height, bool msaa);
+		ID3D11ShaderResourceView* tonemapSrv, u32 width, u32 height, bool msaa,
+		const Fmatrix* svpInvViewProj = nullptr,
+		const Fvector* svpCamPos = nullptr,
+		const Fvector* svpCamDir = nullptr);
 
 private:
 	struct SFroxelFrameCB

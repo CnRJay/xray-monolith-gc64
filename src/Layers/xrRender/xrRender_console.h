@@ -311,6 +311,8 @@ extern ECORE_API int ps_r4_native_ssgi;
 extern ECORE_API int ps_r4_native_ssgi_quality;
 extern ECORE_API float ps_r4_native_ssgi_intensity;
 extern ECORE_API float ps_r4_native_ssgi_radius;
+extern ECORE_API int ps_r4_native_world_gi;
+extern ECORE_API float ps_r4_native_world_gi_intensity;
 extern ECORE_API int ps_r4_native_ssr;
 extern ECORE_API int ps_r4_native_ssr_quality;
 extern ECORE_API float ps_r4_native_ssr_intensity;
@@ -331,6 +333,7 @@ extern ECORE_API int ps_r4_native_bloom;
 extern ECORE_API float ps_r4_native_bloom_intensity;
 extern ECORE_API float ps_r4_native_bloom_threshold;
 extern ECORE_API int ps_r4_reflex;
+extern ECORE_API int ps_r4_low_latency; // 0 = Off, 1 = On (DXGI Waitable Swapchain, max latency 2), 2 = Ultra (max latency 1)
 extern ECORE_API int ps_r4_native_preset;
 extern ECORE_API int ps_r4_native_sky;
 extern ECORE_API float ps_r4_native_sky_blend;
@@ -342,6 +345,9 @@ extern ECORE_API int ps_r4_native_tonemap;
 extern ECORE_API int ps_r4_native_shadow_stab;
 extern ECORE_API int ps_r4_native_pcss;
 extern ECORE_API float ps_r4_native_pcss_softness;
+extern ECORE_API int ps_r4_native_far_shadows;
+extern ECORE_API float ps_r4_native_far_shadows_dist;
+extern ECORE_API int ps_r__anim_lod;
 extern ECORE_API int ps_r4_native_pbr_lighting;
 extern ECORE_API float ps_r4_native_foliage_sss;
 extern ECORE_API float ps_r4_volumetric_multiscatter;
@@ -365,6 +371,17 @@ extern ECORE_API int ps_r4_dlss_preset;
 extern ECORE_API int ps_r4_upscaler_automipmap;
 extern ECORE_API int ps_r4_shader_cache;
 extern ECORE_API int ps_r4_shader_prewarm;
+extern ECORE_API int ps_r4_tex_stream;
+extern ECORE_API int ps_r4_tex_stream_budget_mb;
+extern ECORE_API int ps_r4_tex_stream_upload_mb;
+extern ECORE_API int ps_r4_tex_stream_tail_res;
+extern ECORE_API int ps_r4_tex_stream_stats;
+extern ECORE_API int ps_r4_gpu_grass_cull;
+extern ECORE_API int ps_r4_gpu_grass_hiz;
+extern ECORE_API int ps_r4_dithered_lod;
+extern ECORE_API int ps_r4_meshlets;
+extern ECORE_API int ps_r4_meshlets_hiz;
+extern ECORE_API int ps_r4_meshlets_cone;
 
 // Shared 16-phase Halton (2, 3) sub-pixel jitter sequence in [-0.5, +0.5] pixels.
 // Shared identically between ssfx_jitter vertex shader constant and DLSS / FSR / Native TAA.

@@ -16,9 +16,20 @@ Texture3D<float4>   g_STBN          : register(t4);
 TextureCube<float4> g_Env0          : register(t6);
 TextureCube<float4> g_Env1          : register(t7);
 Texture2D<float4>   g_Tonemap       : register(t8);
+Texture3D<float4>   g_WorldGiClip0  : register(t9);
+Texture3D<float4>   g_WorldGiClip1  : register(t10);
 
-SamplerState g_SmpPoint  : register(s0);
-SamplerState g_SmpLinear : register(s1);
+cbuffer NativeWorldGISpecCB : register(b1)
+{
+    float4 vWgiClip0Origin; // xyz = origin, w = voxelXZ (0.5)
+    float4 vWgiClip0Extra;  // x = voxelY (0.5), y = enabled (0/1), z = intensity, w = pad
+    float4 vWgiClip1Origin; // xyz = origin, w = voxelXZ (2.0)
+    float4 vWgiClip1Extra;  // x = voxelY (1.5), y = pad, z = pad, w = pad
+};
+
+SamplerState g_SmpPoint      : register(s0);
+SamplerState g_SmpLinear     : register(s1);
+SamplerState g_SmpLinearWrap : register(s2);
 
 RWTexture2D<float4> g_SsrRaw  : register(u0); // rgb = reflection color, a = hit viewZ (0 for sky/miss)
 RWTexture2D<float4> g_SsrMeta : register(u1); // r = reflectWeight, g = roughness, b = hitConfidence, a = hitDist
@@ -56,7 +67,7 @@ float3 SampleGGXVNDF(float3 Ve, float alpha, float2 u)
 float UnpackMtl(float mtlHemi)
 {
     uint packed = asuint(mtlHemi);
-    uint packedMtl = ((packed >> 21u) & 15u) + (((packed & 0x8000u) == 0u) ? 0u : 16u);
+    uint packedMtl = ((packed >> 21u) & 15u) + (((packed & 0x80000000u) == 0u) ? 0u : 16u);
     return float(packedMtl) * (1.0f / 31.0f) * 1.333333333f;
 }
 
@@ -81,6 +92,51 @@ float3 SampleSkyFallback(float3 worldReflDir, float roughness, float hemiVis)
 
     float3 sky = env * vSsrEnv.rgb * (vSsrParams.y * tmScale * skyVis);
     return saturate(sky);
+}
+
+// World-Space Local Specular IBL: trace 4 fast trilinear taps through the 2-cascade
+// 3D Radiance Clipmap along worldRefl so off-screen walls, ceilings, campfires & corridors
+// reflect physically and occlude outdoor skybox leakage indoors!
+float4 SampleWgiClipmap(float3 worldPos)
+{
+    float3 vSize0 = float3(vWgiClip0Origin.w, vWgiClip0Extra.x, vWgiClip0Origin.w);
+    float3 half0  = float3(32.0f, 16.0f, 32.0f) * vSize0;
+    float3 rel0   = abs(worldPos - vWgiClip0Origin.xyz) / half0;
+    float  maxR0  = max(rel0.x, max(rel0.y, rel0.z));
+    float  w0     = (maxR0 < 0.96f) ? (1.0f - smoothstep(0.78f, 0.96f, maxR0)) : 0.0f;
+    float4 c0     = (w0 > 0.01f)
+        ? g_WorldGiClip0.SampleLevel(g_SmpLinearWrap, frac(worldPos / (vSize0 * float3(64.0f, 32.0f, 64.0f))), 0.0f)
+        : float4(0.0f, 0.0f, 0.0f, 0.0f);
+    if (w0 >= 0.99f)
+        return c0;
+
+    float3 vSize1 = float3(vWgiClip1Origin.w, vWgiClip1Extra.x, vWgiClip1Origin.w);
+    float3 half1  = float3(32.0f, 16.0f, 32.0f) * vSize1;
+    float3 rel1   = abs(worldPos - vWgiClip1Origin.xyz) / half1;
+    float  maxR1  = max(rel1.x, max(rel1.y, rel1.z));
+    float  w1     = (maxR1 < 0.96f) ? (1.0f - smoothstep(0.78f, 0.96f, maxR1)) : 0.0f;
+    float4 c1     = (w1 > 0.01f)
+        ? g_WorldGiClip1.SampleLevel(g_SmpLinearWrap, frac(worldPos / (vSize1 * float3(64.0f, 32.0f, 64.0f))), 0.0f)
+        : float4(0.0f, 0.0f, 0.0f, 0.0f);
+    return lerp(c1 * w1, c0, w0);
+}
+
+float4 TraceWorldGiSpecular(float3 originWorld, float3 worldRefl)
+{
+    static const float kSpecDists[4] = { 1.15f, 2.85f, 6.50f, 14.0f };
+    float3 accumRad = float3(0.0f, 0.0f, 0.0f);
+    float trans = 1.0f;
+    [unroll]
+    for (int s = 0; s < 4; ++s)
+    {
+        float4 vox = SampleWgiClipmap(originWorld + worldRefl * kSpecDists[s]);
+        float occ = saturate(vox.a * 0.78f);
+        accumRad += trans * vox.rgb * (0.35f + 0.65f * occ);
+        trans *= (1.0f - occ * 0.85f);
+        if (trans < 0.05f)
+            break;
+    }
+    return float4(clamp(accumRad * 0.42f, 0.0f, 2.5f), saturate(trans));
 }
 
 [numthreads(8, 8, 1)]
@@ -127,7 +183,7 @@ void main(uint3 id : SV_DispatchThreadID)
 
     bool isHud = (hudMask > 0.5f);
     float mtl = UnpackMtl(gpos.w);
-    bool isFlora = abs(mtl - 0.5f) <= 0.05f;
+    bool isFlora = IsFloraMtl(mtl);
 
     // Suppress mirror-like sky SSR on rough/porous wet dirt & soil while keeping puddles, wet asphalt, and metal crisp
     float worldSmoothGate = smoothstep(0.18f, 0.54f, gloss);
@@ -183,6 +239,23 @@ void main(uint3 id : SV_DispatchThreadID)
     float3 worldRefl = normalize(mul(float4(reflDir, 0.0f), mInvView).xyz);
     float3 fallbackSky = SampleSkyFallback(worldRefl, roughness, hemiVis);
     float skyFallbackWeight = smoothstep(0.06f, 0.55f, hemiVis) * smoothstep(-0.02f, 0.42f, worldRefl.y);
+
+    // Upgrade SSR off-screen fallback with true World-Space Local Specular IBL from our 3D Radiance Clipmap
+    if (vWgiClip0Extra.y > 0.5f && gloss > 0.14f)
+    {
+        float3 worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
+        float3 worldN = normalize(mul(float4(viewN, 0.0f), mInvView).xyz);
+        // Keep origin on our side of thin walls (0.22m normal + reflection step) so dark indoor props
+        // never reflect bright exteriors across thin brick walls!
+        float3 wgiStart = isHud
+            ? (float3(mInvView._41, mInvView._42, mInvView._43) + worldN * 0.30f)
+            : (worldPos + worldN * 0.22f + worldRefl * 0.25f);
+        float4 localIbl = TraceWorldGiSpecular(wgiStart, worldRefl);
+        float localOcc = saturate(1.0f - localIbl.a);
+        float glossGate = smoothstep(0.14f, 0.45f, gloss);
+        fallbackSky = localIbl.rgb * glossGate + fallbackSky * localIbl.a;
+        skyFallbackWeight = max(skyFallbackWeight * localIbl.a, localOcc * 0.55f * glossGate);
+    }
 
     // Rays pointing strongly toward the camera cannot reliably hit on-screen surfaces
     float cameraFade = smoothstep(-0.65f, -0.15f, reflDir.z);

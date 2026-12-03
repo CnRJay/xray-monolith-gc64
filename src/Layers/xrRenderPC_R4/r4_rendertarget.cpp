@@ -6,6 +6,7 @@
 #include "r4_native_lighting.h"
 #include "r4_native_post.h"
 #include "r4_native_wind.h"
+#include "r4_native_world_gi.h"
 #include "blender_light_mask.h"
 #include "blender_light_direct.h"
 #include "blender_light_point.h"
@@ -664,6 +665,7 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 	if (isMain)
 	{
 		m_froxels = xr_new<CVolumetricFroxels>();
+		m_native_world_gi = xr_new<CNativeWorldGI>();
 	}
 	m_native_gfx = xr_new<CNativeGraphics>();
 	m_native_lighting = xr_new<CNativeLighting>();
@@ -1041,7 +1043,10 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 		if (smap_alloc)
 			rt_smap_depth = createUnique(r2_RT_smap_depth, size, size, depth_format);
 		if (isMain)
+		{
 			rt_smap_depth_far.create("$user$smap_depth_far", size, size, depth_format);
+			rt_smap_depth_vista.create("$user$smap_depth_vista", 1024, 1024, depth_format);
+		}
 
 		if (RImplementation.o.dx10_minmax_sm)
 		{
@@ -1599,19 +1604,36 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 			t_noise[it]->surface_set(t_noise_surf[it]);
 
 
-			//	Create noise mipped
+			//	Create noise mipped (point-sampled mip chain without D3DX11FilterTexture)
 			{
-				//	Autogen mipmaps
-				desc.MipLevels = 0;
-				R_CHK(HW.pDevice->CreateTexture2D(&desc, 0, &t_noise_surf_mipped));
+				u32 mipCount = 1;
+				for (u32 s = TEX_jitter; s > 1; s >>= 1) ++mipCount;
+
+				std::vector<std::vector<u32>> mipStorage(mipCount);
+				std::vector<D3D_SUBRESOURCE_DATA> mipData(mipCount);
+
+				mipStorage[0].assign(tempData[0], tempData[0] + size_t(TEX_jitter) * TEX_jitter);
+				mipData[0].pSysMem = mipStorage[0].data();
+				mipData[0].SysMemPitch = TEX_jitter * sizeof(u32);
+				mipData[0].SysMemSlicePitch = 0;
+
+				for (u32 m = 1; m < mipCount; ++m)
+				{
+					const u32 pw = std::max(1u, TEX_jitter >> (m - 1));
+					const u32 w = std::max(1u, TEX_jitter >> m);
+					mipStorage[m].resize(size_t(w) * w);
+					for (u32 y = 0; y < w; ++y)
+						for (u32 x = 0; x < w; ++x)
+							mipStorage[m][size_t(y) * w + x] = mipStorage[m - 1][size_t(y * 2u) * pw + (x * 2u)];
+					mipData[m].pSysMem = mipStorage[m].data();
+					mipData[m].SysMemPitch = w * sizeof(u32);
+					mipData[m].SysMemSlicePitch = 0;
+				}
+
+				desc.MipLevels = mipCount;
+				R_CHK(HW.pDevice->CreateTexture2D(&desc, mipData.data(), &t_noise_surf_mipped));
 				t_noise_mipped = dxRenderDeviceRender::Instance().Resources->_CreateTexture(r2_jitter_mipped);
 				t_noise_mipped->surface_set(t_noise_surf_mipped);
-
-				//	Update texture. Generate mips.
-
-				HW.pContext->CopySubresourceRegion(t_noise_surf_mipped, 0, 0, 0, 0, t_noise_surf[0], 0, 0);
-
-				D3DX11FilterTexture(HW.pContext, t_noise_surf_mipped, 0, D3DX10_FILTER_POINT);
 			}
 		}
 	}
@@ -1827,6 +1849,7 @@ CRenderTarget::~CRenderTarget()
 
 	extern void ClearStaticShadowCache();
 	ClearStaticShadowCache();
+	xr_delete(m_native_world_gi);
 	xr_delete(m_native_wind);
 	xr_delete(m_native_post);
 	xr_delete(m_native_lighting);

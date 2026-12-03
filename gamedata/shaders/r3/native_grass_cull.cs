@@ -1,0 +1,218 @@
+// ============================================================================
+// Native DX11 GPU-Driven Grass Compute Culler (Frustum + Distance + Dither + Hi-Z)
+// ============================================================================
+// Compacts surviving 32-byte DetailInstance records into a GPU-culled instance buffer
+// and writes DrawIndexedInstancedIndirect arguments (5 uints = 20 bytes / bucket).
+
+struct DetailInstance
+{
+    float3 pos;   // bytes  0..11: world position
+    uint   q01;   // bytes 12..15: packed quaternion snorm16[0..1]
+    uint   q2i;   // bytes 16..19: packed quaternion snorm16[2] + qidx
+    uint   nxy;   // bytes 20..23: packed octahedral terrain normal
+    uint   ach;   // bytes 24..27: low16 = alpha, byte2 = c_sun, byte3 = c_hemi
+    float  scale; // bytes 28..31: uniform draw scale
+};
+
+struct GrassBucketMeta
+{
+    uint srcBase;
+    uint srcCount;
+    uint dstBase;
+    uint indexCount;
+    uint startIndex;
+    uint baseVertex;
+    uint pad0;
+    uint pad1;
+};
+
+cbuffer GrassCullCB : register(b0)
+{
+    row_major float4x4 mViewProj;
+    row_major float4x4 mPrevView;
+    row_major float4x4 mPrevViewProj;
+
+    float4 vFrustumPlanes[6]; // xyz = inward unit normal, w = d (dot(n, p) + d >= -r)
+    float4 vCameraPos;        // xyz = eye pos, w = pad
+    float4 vFadeParams;       // x = mode (1=cam, 2=light), y = fadeDistSq, zw = lightXZ
+    float4 vHiZParams;        // x = width, y = height, z = maxMip, w = hizEnabled (0/1)
+    float4 vPrevProjScale;    // x = abs(prevProj._11), y = abs(prevProj._22), zw = pad
+    uint4  vCounts;           // x = totalInstances, y = bucketCount, z = ditherLodEnabled, w = pad
+};
+
+StructuredBuffer<DetailInstance>  t_srcInstances : register(t0);
+StructuredBuffer<GrassBucketMeta> t_buckets      : register(t1);
+Texture2D<float2>                 t_prevHiZ      : register(t2);
+
+RWStructuredBuffer<DetailInstance> u_culledInstances : register(u0);
+RWByteAddressBuffer                u_indirectArgs    : register(u1);
+
+// Deterministic spatial hash in [0, 1) for stable stochastic distance thinning
+float HashWorldXZ(float2 xz)
+{
+    uint2 p = asuint(floor(xz * 8.0f));
+    uint h = p.x * 1664525u + p.y * 1013904223u;
+    h ^= h >> 16u;
+    h *= 0x7FEB352Du;
+    h ^= h >> 15u;
+    h *= 0x846CA68Bu;
+    h ^= h >> 16u;
+    return float(h & 0x00FFFFFFu) * (1.0f / 16777216.0f);
+}
+
+// Entry 1: Initialize DrawIndexedInstancedIndirect args for each (var_id, object) bucket
+[numthreads(64, 1, 1)]
+void CSClearArgs(uint3 tid : SV_DispatchThreadID)
+{
+    uint b = tid.x;
+    if (b >= vCounts.y)
+        return;
+
+    GrassBucketMeta meta = t_buckets[b];
+    uint byteOff = b * 20u;
+    u_indirectArgs.Store(byteOff + 0u,  meta.indexCount);
+    u_indirectArgs.Store(byteOff + 4u,  0u); // InstanceCount (atomically incremented by CSCullGrass)
+    u_indirectArgs.Store(byteOff + 8u,  meta.startIndex);
+    u_indirectArgs.Store(byteOff + 12u, meta.baseVertex);
+    u_indirectArgs.Store(byteOff + 16u, 0u); // StartInstanceLocation
+}
+
+// Binary search bucket owning global instance index
+uint FindBucket(uint instIdx, uint bucketCount)
+{
+    uint lo = 0u;
+    uint hi = bucketCount;
+    [loop]
+    while (lo + 1u < hi)
+    {
+        uint mid = (lo + hi) >> 1u;
+        if (instIdx >= t_buckets[mid].srcBase)
+            lo = mid;
+        else
+            hi = mid;
+    }
+    return lo;
+}
+
+// Conservative previous-frame Hi-Z occlusion test (returns true if definitely occluded)
+bool IsOccludedByPrevHiZ(float3 sphereCenter, float radius)
+{
+    if (vHiZParams.w < 0.5f)
+        return false;
+
+    float4 prevView = mul(float4(sphereCenter, 1.0f), mPrevView);
+    float closestZ = prevView.z - radius - 0.55f;
+    // Never cull anything near or behind the previous-frame near plane
+    if (closestZ <= 0.45f)
+        return false;
+
+    float4 prevClip = mul(float4(sphereCenter, 1.0f), mPrevViewProj);
+    if (prevClip.w <= 0.1f)
+        return false;
+
+    float invW = 1.0f / prevClip.w;
+    float2 ndc = prevClip.xy * invW;
+    float2 uvCenter = float2(ndc.x * 0.5f + 0.5f, 0.5f - ndc.y * 0.5f);
+
+    // Conservative screen-space angular radius in UV space using exact previous projection scales
+    float projScaleX = vPrevProjScale.x;
+    float projScaleY = vPrevProjScale.y;
+    float2 uvRad = float2(
+        (radius * projScaleX) / max(prevView.z, 0.5f) * 0.5f,
+        (radius * projScaleY) / max(prevView.z, 0.5f) * 0.5f);
+
+    float2 uvMin = uvCenter - uvRad;
+    float2 uvMax = uvCenter + uvRad;
+
+    // Conservative disocclusion rule: if footprint touches or leaves previous screen,
+    // pass immediately so fast mouse turns never suffer 1-frame pop-in!
+    if (uvMin.x < 0.002f || uvMin.y < 0.002f || uvMax.x > 0.998f || uvMax.y > 0.998f)
+        return false;
+
+    float spanPx = max((uvMax.x - uvMin.x) * vHiZParams.x, (uvMax.y - uvMin.y) * vHiZParams.y);
+    int maxMip = int(vHiZParams.z);
+    int mip = clamp(int(ceil(log2(max(spanPx, 1.0f)))), 0, maxMip);
+
+    int2 mipDims = max(int2(int(vHiZParams.x) >> mip, int(vHiZParams.y) >> mip), int2(1, 1));
+    int2 pMin = clamp(int2(floor(uvMin * float2(mipDims))), int2(0, 0), mipDims - 1);
+    int2 pMax = clamp(int2(floor(uvMax * float2(mipDims))), int2(0, 0), mipDims - 1);
+
+    float z00 = t_prevHiZ.Load(int3(pMin.x, pMin.y, mip)).y;
+    float z10 = t_prevHiZ.Load(int3(pMax.x, pMin.y, mip)).y;
+    float z01 = t_prevHiZ.Load(int3(pMin.x, pMax.y, mip)).y;
+    float z11 = t_prevHiZ.Load(int3(pMax.x, pMax.y, mip)).y;
+
+    float maxOccluderZ = max(max(z00, z10), max(z01, z11));
+    return closestZ > maxOccluderZ;
+}
+
+// Entry 2: Cull all packed grass instances in parallel and compact survivors
+[numthreads(64, 1, 1)]
+void CSCullGrass(uint3 tid : SV_DispatchThreadID)
+{
+    uint idx = tid.x;
+    if (idx >= vCounts.x || vCounts.y == 0u)
+        return;
+
+    DetailInstance inst = t_srcInstances[idx];
+
+    // 1. Alpha & scale quick reject
+    uint alphaU16 = inst.ach & 0xFFFFu;
+    if (alphaU16 == 0u || inst.scale <= 0.001f)
+        return;
+
+    // 2. Distance / light fade cull + optional stochastic thinning in outer fade band
+    float fadeScale = 1.0f;
+    if (vFadeParams.x > 1.5f)
+    {
+        float2 dXZ = inst.pos.xz - vFadeParams.zw;
+        fadeScale = saturate(1.0f - dot(dXZ, dXZ) * 0.005f);
+    }
+    else if (vFadeParams.x > 0.5f)
+    {
+        float3 dCam = inst.pos.xyz - vCameraPos.xyz;
+        float distSq = dot(dCam, dCam);
+        if (distSq > vFadeParams.y)
+            fadeScale = saturate(1.0f - (distSq - vFadeParams.y) * 0.005f);
+    }
+
+    if (fadeScale <= 0.01f)
+        return;
+
+    if (vCounts.z != 0u && fadeScale < 0.99f)
+    {
+        // Stochastic distance thinning: drops outer-band tufts cleanly before VS/PS
+        float rnd = HashWorldXZ(inst.pos.xz);
+        if (rnd > saturate(fadeScale * 1.15f))
+            return;
+    }
+
+    // 3. Per-tuft 6-plane frustum cull (conservative radius covering swaying tall grass)
+    float radius = max(0.55f, inst.scale * 0.85f + 0.35f);
+    float3 center = inst.pos.xyz + float3(0.0f, radius * 0.55f, 0.0f);
+
+    [unroll]
+    for (uint p = 0u; p < 6u; ++p)
+    {
+        float4 pl = vFrustumPlanes[p];
+        if (dot(pl.xyz, center) + pl.w < -radius)
+            return;
+    }
+
+    // 4. Conservative previous-frame Hi-Z occlusion cull (main view only)
+    if (IsOccludedByPrevHiZ(center, radius))
+        return;
+
+    // 5. Find owning bucket and compact into culled output buffer
+    uint b = FindBucket(idx, vCounts.y);
+    GrassBucketMeta meta = t_buckets[b];
+    if (idx < meta.srcBase || idx >= (meta.srcBase + meta.srcCount))
+        return;
+
+    uint localSlot = 0u;
+    u_indirectArgs.InterlockedAdd(b * 20u + 4u, 1u, localSlot);
+    if (localSlot < meta.srcCount)
+    {
+        u_culledInstances[meta.dstBase + localSlot] = inst;
+    }
+}

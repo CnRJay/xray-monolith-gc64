@@ -58,11 +58,11 @@ namespace
 	void UnbindComputeSlots()
 	{
 		ID3D11UnorderedAccessView* nullUavs[5] = { nullptr, nullptr, nullptr, nullptr, nullptr };
-		ID3D11ShaderResourceView* nullSrvs[10] = { nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr };
+		ID3D11ShaderResourceView* nullSrvs[12] = {};
 		HW.pContext->CSSetUnorderedAccessViews(0, 5, nullUavs, nullptr);
-		HW.pContext->CSSetShaderResources(0, 10, nullSrvs);
+		HW.pContext->CSSetShaderResources(0, 12, nullSrvs);
 		HW.pContext->CSSetShader(nullptr, nullptr, 0);
-		RCache.InvalidateCSResources(10);
+		RCache.InvalidateCSResources(12);
 	}
 
 	// Deterministic 32x32 toroidal Void-and-Cluster blue-noise tile generator (~1-2 ms at init)
@@ -424,8 +424,6 @@ void CNativeGraphics::Destroy()
 	_RELEASE(m_csWetnessMsaa);
 	_RELEASE(m_psWetnessApply);
 	_RELEASE(m_psHudStamp);
-	_RELEASE(m_psRainStorm);
-	_RELEASE(m_psRainStormMsaa);
 
 	_RELEASE(m_csTaa);
 	_RELEASE(m_csTaaMsaa);
@@ -614,8 +612,6 @@ bool CNativeGraphics::ShareImmutableFrom(const CNativeGraphics* master)
 	addRefCopy(m_csWetnessMsaa, master->m_csWetnessMsaa);
 	addRefCopy(m_psWetnessApply, master->m_psWetnessApply);
 	addRefCopy(m_psHudStamp, master->m_psHudStamp);
-	addRefCopy(m_psRainStorm, master->m_psRainStorm);
-	addRefCopy(m_psRainStormMsaa, master->m_psRainStormMsaa);
 
 	addRefCopy(m_csTaa, master->m_csTaa);
 	addRefCopy(m_csTaaMsaa, master->m_csTaaMsaa);
@@ -821,8 +817,6 @@ bool CNativeGraphics::EnsureShaders()
 		!loadPS("native_ssgi_apply.ps", msaaMacros, &m_psSsgiApplyMsaa) ||
 		!loadPS("native_ssr_apply.ps", nullptr, &m_psSsrApply) ||
 		!loadPS("native_wetness_apply.ps", nullptr, &m_psWetnessApply) ||
-		!loadPS("native_rain_storm.ps", nullptr, &m_psRainStorm) ||
-		!loadPS("native_rain_storm.ps", msaaMacros, &m_psRainStormMsaa) ||
 		!loadPS("native_rcas_apply.ps", nullptr, &m_psRcasApply) ||
 		!loadPS("native_rcas_apply.ps", msaaMacros, &m_psRcasApplyMsaa) ||
 		!loadPS("native_pos_heat_upscale.ps", nullptr, &m_psPosHeatUpscale) ||
@@ -1396,10 +1390,42 @@ void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 widt
 	for (auto* rtv : oldRtvs) _RELEASE(rtv);
 	_RELEASE(oldDsv);
 
+	m_prevView = RV.mView;
+	m_prevProj = RV.mProject;
 	m_prevViewProj = viewProj;
 	m_prevViewProjValid = true;
 	m_frameCounter++;
 	m_hizBuiltThisFrame = true;
+	m_hasDomDynLight = false;
+	m_domDynLightScore = 0.0f;
+}
+
+void CNativeGraphics::ConsiderDynamicLightList(const xr_vector<light*>& list, float weightBoost)
+{
+	const Fvector& camPos = Device.m_rt_view.vCameraPosition;
+	for (light* L : list)
+	{
+		if (!L || !L->vis.visible || L->range < 1.0f)
+			continue;
+		const float dSq = camPos.distance_to_sqr(L->position);
+		const float maxR = _min(L->range * 1.15f, 16.0f);
+		if (dSq > maxR * maxR)
+			continue;
+		const float lum = L->color.r * 0.3f + L->color.g * 0.59f + L->color.b * 0.11f;
+		if (lum < 0.05f)
+			continue;
+		// Stickiness bonus for the previously tracked light prevents flickering campfires from ping-ponging selection
+		float hyst = 1.0f;
+		if (m_hasPrevDomDynLight && L->position.distance_to_sqr(m_prevDomDynLightPos) < 2.25f)
+			hyst = 1.45f;
+		const float score = (lum * L->range * weightBoost * hyst) / (1.5f + dSq * 0.22f);
+		if (score > m_domDynLightScore)
+		{
+			m_domDynLightScore = score;
+			m_domDynLightPos = L->position;
+			m_hasDomDynLight = true;
+		}
+	}
 }
 
 void CNativeGraphics::DispatchContactShadows(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* motionVecSrv,
@@ -1423,6 +1449,30 @@ void CNativeGraphics::DispatchContactShadows(ID3D11ShaderResourceView* posSrv, I
 			Device.m_rt_view.mView.transform_dir(sunDirView, sun->direction);
 			sunDirView.normalize_safe();
 			sunActive = 1.0f;
+		}
+	}
+
+	// Night / Underground fallback: trace crisp contact shadows from the dominant nearby dynamic light
+	// (player headlamp/flashlight, campfire, or overhead bunker lamp) so night raids and labs stay grounded!
+	if (sunActive < 0.5f && !isSVP)
+	{
+		if (!m_hasDomDynLight)
+		{
+			ConsiderDynamicLightList(RImplementation.LP_normal.v_shadowed, 2.0f);
+			ConsiderDynamicLightList(RImplementation.LP_normal.v_spot, 1.4f);
+			ConsiderDynamicLightList(RImplementation.LP_normal.v_point, 1.0f);
+		}
+
+		if (m_hasDomDynLight)
+		{
+			m_prevDomDynLightPos = m_domDynLightPos;
+			m_hasPrevDomDynLight = true;
+			Device.m_rt_view.mView.transform_tiny(sunDirView, m_domDynLightPos);
+			sunActive = 2.0f; // Dynamic-light positional contact shadow mode
+		}
+		else
+		{
+			m_hasPrevDomDynLight = false;
 		}
 	}
 
@@ -1765,7 +1815,10 @@ void CNativeGraphics::ApplySSGIToAccumulator(ID3D11RenderTargetView* accumRtv, I
 void CNativeGraphics::DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* diffuseSrv,
 	ID3D11ShaderResourceView* sceneSrv, ID3D11ShaderResourceView* motionVecSrv,
 	ID3D11ShaderResourceView* env0Srv, ID3D11ShaderResourceView* env1Srv,
-	ID3D11ShaderResourceView* tonemapSrv, bool msaa, bool isSVP)
+	ID3D11ShaderResourceView* tonemapSrv, bool msaa, bool isSVP,
+	ID3D11Buffer* wgiSpecCb,
+	ID3D11ShaderResourceView* wgiClip0Srv,
+	ID3D11ShaderResourceView* wgiClip1Srv)
 {
 	m_ssrBuiltThisFrame = false;
 
@@ -1830,9 +1883,11 @@ void CNativeGraphics::DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11Shader
 	const u32 prevIdx = m_ssrCurrentIdx;
 	const u32 curIdx = 1u - prevIdx;
 
-	// Pass 1: Tile-early-out Stochastic GGX VNDF + Hierarchical Hi-Z Raymarch + Binary Refinement
+	// Pass 1: Tile-early-out Stochastic GGX VNDF + Hierarchical Hi-Z Raymarch + World-Space Local Specular IBL
 	{
-		ID3D11ShaderResourceView* srvs[9] = {
+		const bool hasWgiIbl = (wgiSpecCb && wgiClip0Srv && wgiClip1Srv && !isSVP);
+		ID3D11Buffer* cbs[2] = { m_cbFrame, hasWgiIbl ? wgiSpecCb : nullptr };
+		ID3D11ShaderResourceView* srvs[11] = {
 			m_hizSrv,
 			posSrv,
 			diffuseSrv,
@@ -1841,17 +1896,21 @@ void CNativeGraphics::DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11Shader
 			motionVecSrv,
 			env0Srv,
 			env1Srv,
-			tonemapSrv
+			tonemapSrv,
+			hasWgiIbl ? wgiClip0Srv : nullptr,
+			hasWgiIbl ? wgiClip1Srv : nullptr
 		};
-		ID3D11SamplerState* smps[2] = { m_smpPointClamp, m_smpLinearClamp };
+		ID3D11SamplerState* smps[3] = { m_smpPointClamp, m_smpLinearClamp, m_smpLinearWrap };
 		ID3D11UnorderedAccessView* uavs[2] = { m_ssrRawUav, m_ssrMetaUav };
 
 		HW.pContext->CSSetShader(msaa ? m_csSsrTraceMsaa : m_csSsrTrace, nullptr, 0);
-		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
-		HW.pContext->CSSetShaderResources(0, 9, srvs);
-		HW.pContext->CSSetSamplers(0, 2, smps);
+		HW.pContext->CSSetConstantBuffers(0, 2, cbs);
+		HW.pContext->CSSetShaderResources(0, 11, srvs);
+		HW.pContext->CSSetSamplers(0, 3, smps);
 		HW.pContext->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
 		HW.pContext->Dispatch(gx, gy, 1u);
+		ID3D11Buffer* nullCb1 = nullptr;
+		HW.pContext->CSSetConstantBuffers(1, 1, &nullCb1);
 		UnbindComputeSlots();
 	}
 
@@ -2103,128 +2162,6 @@ void CNativeGraphics::DispatchAndApplyWetness(ID3D11ShaderResourceView* posSrv, 
 	_RELEASE(oldDsv);
 
 	m_wetnessBuiltThisFrame = true;
-}
-
-bool CNativeGraphics::RenderStormRain(ID3D11RenderTargetView* sceneRtv, ID3D11ShaderResourceView* posSrv,
-	ID3D11ShaderResourceView* rainOccSrv, const Fmatrix& rainOccVp, bool rainOccValid,
-	u32 width, u32 height, bool msaa, bool isSVP,
-	ID3D11Buffer* clusterCb,
-	ID3D11ShaderResourceView* clusterLightsSrv,
-	ID3D11ShaderResourceView* clusterGridSrv,
-	ID3D11ShaderResourceView* clusterIndicesSrv,
-	float liveGustFactor)
-{
-	if (!ps_r4_native_graphics || !ps_r4_native_rain || !m_hizBuiltThisFrame ||
-		!sceneRtv || !posSrv || !m_psRainStorm)
-		return false;
-
-	const auto& RE = Device.m_rt_env;
-	float rainDens = 0.0f;
-	float windDir = 0.0f;
-	float windVel = 0.0f;
-	Fvector3 hemiCol = { 0.35f, 0.38f, 0.42f };
-	Fvector3 rainCol = { 0.70f, 0.75f, 0.80f };
-	Fvector3 fogCol = { 0.40f, 0.43f, 0.47f };
-	Fvector3 sunDirW = { 0.0f, -1.0f, 0.0f };
-	if (RE.valid)
-	{
-		rainDens = RE.rain_density;
-		windDir = RE.wind_direction;
-		windVel = RE.wind_velocity;
-		hemiCol.set(RE.hemi_color.x, RE.hemi_color.y, RE.hemi_color.z);
-		rainCol = RE.rain_color;
-		fogCol = RE.fog_color;
-		sunDirW = RE.sun_dir;
-	}
-	else if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
-	{
-		const CEnvDescriptorMixer& desc = *g_pGamePersistent->Environment().CurrentEnv;
-		rainDens = desc.rain_density;
-		windDir = desc.wind_direction;
-		windVel = desc.wind_velocity;
-		hemiCol.set(desc.hemi_color.x, desc.hemi_color.y, desc.hemi_color.z);
-		rainCol = desc.rain_color;
-		fogCol = desc.fog_color;
-		sunDirW = desc.sun_dir;
-	}
-
-	const bool underground = (ps_ssfx_is_underground != 0);
-	const float rainInt = clampr(ps_r4_native_rain_intensity, 0.0f, 2.0f);
-	if (underground || rainDens < 0.015f || rainInt < 0.01f)
-		return false;
-
-	PIX_EVENT(NATIVE_VOLUMETRIC_RAIN);
-
-	const float windAngle = -windDir;
-	const float windX = _sin(windAngle);
-	const float windZ = _cos(windAngle);
-	const float windNorm = clampr(windVel * 0.001f * liveGustFactor, 0.0f, 1.0f);
-	const float timeSec = Device.m_rt_view.fTimeGlobal;
-
-	// Physically lit storm rain tint derived strictly from live sky/hemi/fog luminance (never glowing blue-grey at night)
-	const float envLum = _max(hemiCol.x + hemiCol.y + hemiCol.z, fogCol.x + fogCol.y + fogCol.z) * 0.3333f;
-	const float nightFloor = 0.004f + 0.014f * clampr(envLum * 2.5f, 0.0f, 1.0f);
-	Fvector3 litRain;
-	litRain.x = clampr((hemiCol.x * 0.65f + fogCol.x * 0.35f) * (0.45f + 0.65f * rainCol.x) + nightFloor, 0.004f, 0.78f);
-	litRain.y = clampr((hemiCol.y * 0.65f + fogCol.y * 0.35f) * (0.45f + 0.65f * rainCol.y) + nightFloor * 1.04f, 0.004f, 0.80f);
-	litRain.z = clampr((hemiCol.z * 0.65f + fogCol.z * 0.35f) * (0.45f + 0.65f * rainCol.z) + nightFloor * 1.10f, 0.005f, 0.84f);
-
-	Fvector sunDirV;
-	Device.m_rt_view.mView.transform_dir(sunDirV, sunDirW);
-	if (sunDirV.square_magnitude() > 1e-6f)
-		sunDirV.normalize();
-
-	const bool hasClusters = (clusterCb && clusterLightsSrv && clusterGridSrv && clusterIndicesSrv && !isSVP);
-
-	m_cbData.mRainOccViewProj = rainOccVp;
-	m_cbData.vSunDirView.set(sunDirV.x, sunDirV.y, sunDirV.z, 1.0f);
-	m_cbData.vGtaoExtra.w = float(m_frameCounter & 63u);
-	m_cbData.vSsrFog.w = underground ? 1.0f : 0.0f;
-	m_cbData.vMisc.w = hasClusters ? 1.0f : 0.0f;
-	m_cbData.vWetParams.set(clampr(rainDens, 0.0f, 1.0f), clampr(rainDens, 0.0f, 1.0f), clampr(ps_r4_native_puddle_amount, 0.0f, 2.0f), timeSec);
-	m_cbData.vRainWind.set(windX, windZ, windNorm, (rainOccValid && rainOccSrv != nullptr) ? 1.0f : 0.0f);
-	m_cbData.vRainColor.set(litRain.x, litRain.y, litRain.z, rainInt * (isSVP ? 0.75f : 1.0f));
-	UploadFrameCB();
-
-	SNativePassStateGuard guard(HW.pContext, hasClusters ? 7u : 4u, true);
-
-	ID3D11RenderTargetView* outRtv[1] = { sceneRtv };
-	HW.pContext->OMSetRenderTargets(1, outRtv, nullptr);
-
-	D3D11_VIEWPORT vp{};
-	vp.TopLeftX = 0.0f;
-	vp.TopLeftY = 0.0f;
-	vp.Width = float(width);
-	vp.Height = float(height);
-	vp.MinDepth = 0.0f;
-	vp.MaxDepth = 1.0f;
-	HW.pContext->RSSetViewports(1, &vp);
-
-	const FLOAT bf[4] = { 0.f, 0.f, 0.f, 0.f };
-	HW.pContext->OMSetBlendState(m_blendAlpha, bf, 0xFFFFFFFF);
-	HW.pContext->OMSetDepthStencilState(m_dsDisabled, 0);
-	HW.pContext->RSSetState(m_rsNoCull);
-
-	HW.pContext->IASetInputLayout(nullptr);
-	HW.pContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-	HW.pContext->VSSetShader(m_vsApply, nullptr, 0);
-	HW.pContext->GSSetShader(nullptr, nullptr, 0);
-	HW.pContext->PSSetShader(msaa ? m_psRainStormMsaa : m_psRainStorm, nullptr, 0);
-
-	ID3D11Buffer* cbs[2] = { m_cbFrame, hasClusters ? clusterCb : nullptr };
-	ID3D11ShaderResourceView* srvs[7] = {
-		m_hizSrv, posSrv, rainOccSrv, m_stbnSrv,
-		hasClusters ? clusterLightsSrv : nullptr,
-		hasClusters ? clusterGridSrv : nullptr,
-		hasClusters ? clusterIndicesSrv : nullptr
-	};
-	ID3D11SamplerState* smps[2] = { m_smpPointClamp, m_smpShadowCmp };
-	HW.pContext->PSSetConstantBuffers(0, hasClusters ? 2u : 1u, cbs);
-	HW.pContext->PSSetShaderResources(0, hasClusters ? 7u : 4u, srvs);
-	HW.pContext->PSSetSamplers(0, 2, smps);
-	HW.pContext->Draw(3, 0);
-
-	return true;
 }
 
 void CNativeGraphics::DispatchAndApplyTAA(ID3D11ShaderResourceView* sceneSrv, ID3D11RenderTargetView* sceneRtv,
@@ -2722,7 +2659,7 @@ void CNativeGraphics::PopulateSkyCloudCB(bool sunEnabled, bool isSVP)
 		// Weather mods like Atmospherics leave clouds_color at 0 and encode mood via weather cycles + skyboxes.
 		baseCov = weatherCov;
 	}
-	const float rawCov = clampr(_max(baseCov, 0.20f + rainClamped * 0.72f), 0.12f, 0.95f);
+	const float rawCov = clampr(_max(baseCov, 0.04f + rainClamped * 0.78f), 0.04f, 0.95f);
 	const float coverage = clampr(rawCov * covMult, 0.02f, 0.98f);
 	const float densityScale = 0.85f + rainClamped * 0.65f;
 

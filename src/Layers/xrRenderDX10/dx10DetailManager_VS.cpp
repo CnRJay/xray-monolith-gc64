@@ -6,6 +6,10 @@
 
 #include "../xrRenderDX10/dx10BufferUtils.h"
 #include "StateManager/dx10ShaderResourceStateCache.h"
+#ifdef USE_DX11
+#include "../xrRenderPC_R4/r4_gpu_grass_cull.h"
+#include "../xrRenderPC_R4/r4_native_graphics.h"
+#endif
 
 // Vars to store wind prev frame data ( Motion vectors )
 static u32 prev_frame = -1;
@@ -55,6 +59,8 @@ float GoToValue(float& current, float go_to)
 #ifdef USE_DX11
 // reserved vs resource slot for the instance records, the grass vs itself only binds s_waves at t0
 enum { DETAIL_INSTANCE_SRV_SLOT = 3 };
+static xr_vector<SGrassBucketMetaGPU> s_gpuGrassBuckets;
+static xr_vector<u32> s_gpuGrassBucketMap;
 
 ICF u16 dm_unorm16(float v) { return u16(iFloor(clampr(v, 0.f, 1.f) * 65535.f + .5f)); }
 ICF u8 dm_unorm8(float v) { return u8(iFloor(clampr(v, 0.f, 1.f) * 255.f + .5f)); }
@@ -200,6 +206,90 @@ void CDetailManager::hw_Render(light* L)
 		Device.Statistic->RenderDUMP_DT_Count = 0; // accumulates across this frame's phases
 		hw_Fill_Instances();
 	}
+
+	// GPU-driven compute frustum + distance + dither + previous-frame Hi-Z grass culling
+	if (hw_instancing && ps_r4_gpu_grass_cull && !objects.empty() && hw_instanceSRV)
+	{
+		const u32 nObj = (u32)objects.size();
+		const u32 totalSlots = 3u * nObj;
+		s_gpuGrassBuckets.clear();
+		s_gpuGrassBucketMap.assign(totalSlots, u32(-1));
+
+		xr_vector<u32> objVOff(nObj, 0u);
+		xr_vector<u32> objIOff(nObj, 0u);
+		u32 vo = 0, io = 0;
+		for (u32 O = 0; O < nObj; ++O)
+		{
+			objVOff[O] = vo;
+			objIOff[O] = io;
+			vo += objects[O]->number_vertices;
+			io += objects[O]->number_indices;
+		}
+
+		u32 totalInstances = 0;
+		for (u32 vid = 0; vid < 3u; ++vid)
+		{
+			for (u32 O = 0; O < nObj; ++O)
+			{
+				const u32 slot = vid * nObj + O;
+				const u32 cnt = hw_inst_count[slot];
+				if (cnt == 0)
+					continue;
+				const u32 base = hw_inst_base[slot];
+				const u32 end = base + cnt;
+				if (end > totalInstances)
+					totalInstances = end;
+
+				SGrassBucketMetaGPU meta{};
+				meta.srcBase = base;
+				meta.srcCount = cnt;
+				meta.dstBase = base;
+				meta.indexCount = objects[O]->number_indices;
+				meta.startIndex = objIOff[O];
+				meta.baseVertex = objVOff[O];
+				s_gpuGrassBucketMap[slot] = (u32)s_gpuGrassBuckets.size();
+				s_gpuGrassBuckets.push_back(meta);
+			}
+		}
+
+		if (totalInstances > 0 && !s_gpuGrassBuckets.empty())
+		{
+			Fmatrix cullVP;
+			cullVP.mul(RCache.get_xform_project(), RCache.get_xform_view());
+			const Fvector& camPos = on_rt ? Device.m_rt_view.vCameraPosition : Device.vCameraPosition;
+			Fvector4 fadeParams;
+			if (fade_distance <= -1)
+				fadeParams.set(2.f, 0.f, light_position.x, light_position.z);
+			else
+				fadeParams.set(1.f, fade_distance, 0.f, 0.f);
+
+			const bool isMainGbuf = (RImplementation.phase == CRender::PHASE_NORMAL &&
+				!Device.m_SecondViewport.IsSVPFrame() && L == nullptr);
+			CNativeGraphics* ng = (isMainGbuf && ps_r4_gpu_grass_hiz && ps_r4_native_graphics && RImplementation.Target)
+				? RImplementation.Target->m_native_gfx : nullptr;
+			const bool hasPrevHiZ = (ng != nullptr && ng->HasPrevHiZ());
+
+			CGpuGrassCuller::Instance().Dispatch(
+				HW.pContext,
+				hw_instanceSRV,
+				totalInstances,
+				hw_instance_cap,
+				s_gpuGrassBuckets.data(),
+				(u32)s_gpuGrassBuckets.size(),
+				cullVP,
+				camPos,
+				fadeParams,
+				hasPrevHiZ ? ng->GetHiZSrv() : nullptr,
+				hasPrevHiZ ? ng->GetPrevView() : Fidentity,
+				hasPrevHiZ ? ng->GetPrevProj() : Fidentity,
+				hasPrevHiZ ? ng->GetPrevViewProj() : Fidentity,
+				hasPrevHiZ ? ng->GetWidth() : 0u,
+				hasPrevHiZ ? ng->GetHeight() : 0u,
+				hasPrevHiZ ? ng->GetHiZMipCount() : 0u,
+				hasPrevHiZ,
+				isMainGbuf && (ps_r4_dithered_lod != 0));
+		}
+	}
 #endif
 
 	float scale = 1.f / float(quant);
@@ -244,6 +334,10 @@ void CDetailManager::hw_Render(light* L)
 		prev_dir1.set(dir1);
 		prev_dir2.set(dir2);
 	}
+
+#ifdef USE_DX11
+	CGpuGrassCuller::Instance().EndPass();
+#endif
 
 	RCache.set_CullMode(CULL_CCW);
 }
@@ -486,8 +580,9 @@ void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave
 		// the still set casts no cascade shadow so the sun site skips it, the scope gbuffer draws it
 		const bool sun_site = hw_run_frustum && hw_run_site == hw_run_site_sun && var_id != 0;
 		const bool svp_site = hw_run_frustum && hw_run_site == hw_run_site_svp;
-		const bool cull = (sun_site && ps_r__sun_grass_cull) || (svp_site && ps_r__svp_grass_cull);
-		if (cull || (sun_site && ps_r__sun_grass_runs))
+		const bool gpuCullActive = CGpuGrassCuller::Instance().IsActive();
+		const bool cull = !gpuCullActive && ((sun_site && ps_r__sun_grass_cull) || (svp_site && ps_r__svp_grass_cull));
+		if (cull || (!gpuCullActive && sun_site && ps_r__sun_grass_runs))
 		{
 			for (u32 O = 0; O < nObj; O++)
 			{
@@ -563,7 +658,8 @@ void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave
 						curE = E;
 						RCache.set_Element(E, iPass);
 						// set_Element can disturb the vs resource slots, re-bind the record buffer
-						SRVSManager.SetVSResource(DETAIL_INSTANCE_SRV_SLOT, hw_instanceSRV);
+						SRVSManager.SetVSResource(DETAIL_INSTANCE_SRV_SLOT,
+							gpuCullActive ? CGpuGrassCuller::Instance().GetCulledSRV() : hw_instanceSRV);
 						RImplementation.apply_lmaterial();
 
 						RCache.set_c(strConsts, consts);
@@ -632,7 +728,22 @@ void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave
 
 					// SV_InstanceID restarts at zero every draw so the range base travels as a constant
 					Fvector4 inst_base;
-					if (cull)
+					if (gpuCullActive)
+					{
+						const u32 bIdx = s_gpuGrassBucketMap[rbase + O];
+						if (bIdx != u32(-1))
+						{
+							inst_base.set(float(hw_inst_base[rbase + O]), 0.f, 0.f, 0.f);
+							RCache.set_c(strInstBase, inst_base);
+							RCache.RenderInstancedIndirect(
+								D3DPT_TRIANGLELIST,
+								CGpuGrassCuller::Instance().GetIndirectArgsBuffer(),
+								CGpuGrassCuller::Instance().GetBucketByteOffset(bIdx));
+							Device.Statistic->RenderDUMP_DT_Count += count;
+							RCache.stat.r.s_details.add(count * Object.number_vertices);
+						}
+					}
+					else if (cull)
 					{
 						// one draw per stretch of kept slots, the rejected stretches are never submitted
 						const u32 first = hw_run_base[rbase + O];

@@ -11,6 +11,7 @@ class CNativeGraphics;
 class CNativeLighting;
 class CNativePost;
 class CNativeWindField;
+class CNativeWorldGI;
 
 // pip SVP scene render extent for the color/depth/MV targets, full display-res (svp_height) at gate 0
 // so r__svp_render_scale is inert until the DLSS scaffolding is active (r__svp_dlss != 0)
@@ -197,6 +198,7 @@ public:
 	ref_rt rt_smap_surf; // 32bit,		color
 	ref_rt rt_smap_depth; // 24(32) bit,	depth
 	ref_rt rt_smap_depth_far; // cached far sun cascade shadowmap
+	ref_rt rt_smap_depth_vista; // cached 4th distant vista sun cascade shadowmap (160m-480m)
 	ref_rt rt_smap_depth_minmax; //	is used for min/max sm
 	//	TODO: DX10: CHeck if we need old-style SMAP
 	//	IDirect3DSurface9*			rt_smap_ZB;		//
@@ -447,6 +449,7 @@ public:
 	CNativeLighting* m_native_lighting = nullptr;
 	CNativePost* m_native_post = nullptr;
 	CNativeWindField* m_native_wind = nullptr;
+	CNativeWorldGI* m_native_world_gi = nullptr;
 
 	bool bDistort;
 	bool bCaptureScopeLens;
@@ -492,6 +495,7 @@ private:
 public:
 	bool m_ssfx_sss_ext_valid = false;
 private:
+	bool m_ssfx_il_cleared = false;
 
 public:
 	CRenderTarget();

@@ -65,52 +65,45 @@ float4 main(PSIn i) : SV_Target
     float luma = dot(c, float3(0.2126f, 0.7152f, 0.0722f));
     bool punchy = (vTonemapParams.x > 1.5f);
 
-    // Evaluate AgX across upper shadows, midtones & highlights so harsh yellow/orange lamps,
-    // fires, anomalies, and sunlit skies roll off filmically while keeping deep shadows clean.
-    float agxWeight = smoothstep(0.12f, 0.72f, peak);
+    // Apply AgX highlight roll-off strictly to bright upper-midtones & HDR peaks (> 0.45) so deep shadows,
+    // midtone foliage, dark weapons, and rich blue skies preserve their exact authored contrast & saturation
+    // while harsh fires, sun discs, anomalies, and lamps still roll off smoothly without hard RGB clipping.
+    float agxWeight = smoothstep(0.45f, 0.95f, peak);
 
     float3 result = c;
     if (agxWeight > 0.001f)
     {
-        // Preserve true FP16 HDR headroom above 1.0 (sun disc, sunlit clouds, fires) into the AgX curve
-        // so bright highlights desaturate smoothly toward creamy white with full gradient instead of hard-clipping.
-        float headroom = 1.0f + 2.0f * peak * peak;
+        float headroom = 1.0f + 1.6f * peak * peak;
         float3 hdrExcess = max(hdr - 1.0f, 0.0f);
         float3 lin = pow(max(c, 1e-5f), 2.2f) * headroom + hdrExcess * 1.35f;
         float3 agxCol = EvalAgXCurve(lin);
 
-        // Normalize white point so 1.0 stays crisp white while HDR peaks > 1.0 compress gracefully above it
-        float whiteNorm = EvalAgXCurve(float3(3.0f, 3.0f, 3.0f)).x;
+        float whiteNorm = EvalAgXCurve(float3(2.6f, 2.6f, 2.6f)).x;
         agxCol = saturate(agxCol / max(whiteNorm, 0.5f));
 
-        // Keep midtones grounded and let AgX naturally tame over-bright glare instead of re-boosting it
+        // Anchor luminance strictly <= input luma so AgX NEVER brightens skies or lifts midtones
         float agxLuma = dot(agxCol, float3(0.2126f, 0.7152f, 0.0722f));
-        float lumRatio = clamp(luma / max(agxLuma, 0.02f), 0.84f, 1.04f);
-        agxCol = saturate(agxCol * lerp(lumRatio, 1.0f, smoothstep(0.45f, 0.95f, peak)));
+        float lumRatio = clamp(luma / max(agxLuma, 0.02f), 0.86f, 1.00f);
+        agxCol = saturate(agxCol * lerp(lumRatio, 1.0f, smoothstep(0.75f, 1.15f, hdrPeak)));
 
-        float baseW = agxWeight * (punchy ? 0.94f : 0.84f);
-        float blendW = lerp(baseW, 1.0f, smoothstep(0.90f, 1.35f, hdrPeak));
+        float baseW = agxWeight * (punchy ? 0.80f : 0.68f);
+        float blendW = lerp(baseW, 1.0f, smoothstep(0.95f, 1.40f, hdrPeak));
         result = lerp(c, agxCol, blendW);
     }
 
-    // Filmic shadow grounding toe: removes washed-out gray haze in shadowed interiors & dusk
-    // while strictly protecting near-black readability (< 0.025 stays uncrushed).
-    float outLuma = dot(result, float3(0.2126f, 0.7152f, 0.0722f));
-    float toeMask = smoothstep(0.025f, 0.14f, outLuma) * (1.0f - smoothstep(0.28f, 0.58f, outLuma));
-    float toeGamma = punchy ? 1.13f : 1.08f;
-    result = lerp(result, pow(max(result, 1e-5f), toeGamma), toeMask);
+    // Never lift shadows (no shadowGamma wash): keep blacks anchored to preserve moody Zone contrast.
+    // Punchy mode adds a gentle filmic midtone S-curve and subtle vibrance; Filmic mode stays faithful.
+    if (punchy)
+    {
+        float outLuma = dot(result, float3(0.2126f, 0.7152f, 0.0722f));
+        float midMask = smoothstep(0.14f, 0.40f, outLuma) * (1.0f - smoothstep(0.76f, 0.98f, outLuma));
+        float3 sCurve = result * result * (3.0f - 2.0f * result);
+        result = saturate(lerp(result, sCurve, midMask * 0.16f));
 
-    // Subtle filmic midtone S-curve contrast gives wet concrete, rust, foliage & volumetric fog real weight
-    outLuma = dot(result, float3(0.2126f, 0.7152f, 0.0722f));
-    float midMask = smoothstep(0.06f, 0.30f, outLuma) * (1.0f - smoothstep(0.76f, 0.98f, outLuma));
-    float3 sCurve = result * result * (3.0f - 2.0f * result);
-    result = saturate(lerp(result, sCurve, midMask * (punchy ? 0.26f : 0.14f)));
-
-    // Controlled filmic saturation: keep deep shadows neutral & moody so dark areas never look muddy
-    outLuma = dot(result, float3(0.2126f, 0.7152f, 0.0722f));
-    float satBoost = punchy ? 1.10f : 1.03f;
-    float satMask = smoothstep(0.06f, 0.30f, outLuma);
-    result = saturate(lerp(outLuma.xxx, result, lerp(0.92f, satBoost, satMask)));
+        outLuma = dot(result, float3(0.2126f, 0.7152f, 0.0722f));
+        float satMask = smoothstep(0.05f, 0.28f, outLuma);
+        result = saturate(lerp(outLuma.xxx, result, lerp(1.00f, 1.08f, satMask)));
+    }
 
     return float4(result, src.a);
 }

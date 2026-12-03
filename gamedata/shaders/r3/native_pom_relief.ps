@@ -46,7 +46,7 @@ float4 main(PSIn i) : SV_Target0
     float mtl = NL_UnpackMtl(gpos.w);
     float hemi = NL_UnpackHemi(gpos.w);
     // Exclude foliage, smooth surfaces, and dark indoor/deeply shadowed surfaces
-    if (abs(mtl - NL_MAT_FLORA) < 0.055f || gcol.a > 0.78f || hemi < 0.12f)
+    if (NL_IsFloraMtl(mtl) || gcol.a > 0.78f || hemi < 0.12f)
         return float4(1.0f, 1.0f, 1.0f, 1.0f);
 
     float3 N = NL_UnpackNormal(gpos.xy);

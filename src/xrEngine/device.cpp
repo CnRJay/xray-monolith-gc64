@@ -310,6 +310,97 @@ float GetMonitorRefresh()
 extern int ps_framelimiter;
 extern u32 g_screenmode;
 
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+
+namespace
+{
+	// Drift-free hybrid sub-millisecond frame pacer:
+	// Uses Windows 10/11 high-resolution waitable timer to sleep with ~0% CPU burn
+	// until ~0.8 ms before the exact QPC deadline, then finishes with _mm_pause()
+	// spin-wait for microsecond-accurate frametime pacing. Runs BEFORE input poll
+	// so frame-cap wait time is never added to mouse-to-display latency.
+	class CHybridFramePacer
+	{
+	public:
+		CHybridFramePacer()
+		{
+			LARGE_INTEGER freq{};
+			QueryPerformanceFrequency(&freq);
+			m_qpcFreq = (freq.QuadPart > 0) ? double(freq.QuadPart) : 10000000.0;
+			m_timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+			if (!m_timer)
+				m_timer = CreateWaitableTimerW(nullptr, TRUE, nullptr);
+		}
+		~CHybridFramePacer()
+		{
+			if (m_timer)
+			{
+				CloseHandle(m_timer);
+				m_timer = nullptr;
+			}
+		}
+
+		void Reset() { m_nextDeadlineQpc = 0; }
+
+		void WaitForTargetPeriod(double targetSec)
+		{
+			if (targetSec <= 0.0)
+			{
+				m_nextDeadlineQpc = 0;
+				return;
+			}
+
+			LARGE_INTEGER nowLi{};
+			QueryPerformanceCounter(&nowLi);
+			const s64 now = nowLi.QuadPart;
+			const s64 periodTicks = s64(targetSec * m_qpcFreq);
+			if (periodTicks <= 0)
+				return;
+
+			// Initialize or resync if we fell behind by more than 1 full frame
+			if (m_nextDeadlineQpc == 0 || (now - m_nextDeadlineQpc) > periodTicks)
+				m_nextDeadlineQpc = now + periodTicks;
+
+			const s64 spinMarginTicks = s64(0.0008 * m_qpcFreq); // 0.8 ms fine spin window
+			const s64 remaining = m_nextDeadlineQpc - now;
+
+			if (remaining > spinMarginTicks && m_timer)
+			{
+				const s64 sleepTicks = remaining - spinMarginTicks;
+				const s64 sleep100ns = s64((double(sleepTicks) / m_qpcFreq) * 10000000.0);
+				if (sleep100ns > 0)
+				{
+					LARGE_INTEGER due{};
+					due.QuadPart = -sleep100ns;
+					if (SetWaitableTimer(m_timer, &due, 0, nullptr, nullptr, FALSE))
+						WaitForSingleObject(m_timer, 100);
+				}
+			}
+
+			for (;;)
+			{
+				QueryPerformanceCounter(&nowLi);
+				if (nowLi.QuadPart >= m_nextDeadlineQpc)
+					break;
+				_mm_pause();
+			}
+
+			m_nextDeadlineQpc += periodTicks;
+			if (nowLi.QuadPart > m_nextDeadlineQpc)
+				m_nextDeadlineQpc = nowLi.QuadPart;
+		}
+
+	private:
+		HANDLE m_timer = nullptr;
+		double m_qpcFreq = 10000000.0;
+		s64 m_nextDeadlineQpc = 0;
+	};
+
+	static CHybridFramePacer g_hybridFramePacer;
+}
+
 CTimer FreezeTimer;
 void mt_FreezeThread(void *ptr) {
 	float freezetime = 0.f;
@@ -597,6 +688,61 @@ void CRenderDevice::on_idle()
 		g_SASH.StartBenchmark();
 	}
 
+	// Pre-input frame pacing & low-latency synchronization (runs BEFORE FrameMove() / mouse poll
+	// so sleep/cap waits never add latency between mouse motion and frame presentation).
+	if (frame_record_on)
+	{
+		frame_record.start = CPU::QPC();
+		frame_record.cap[0] = frame_record.start;
+	}
+
+	if (b_is_Active && !dwPrecacheFrame)
+	{
+#ifdef ECO_RENDER
+		const bool eco_cap = (Device.Paused() || IsMainMenuActive());
+#else
+		const bool eco_cap = false;
+#endif
+		const u32 explicit_limit_fps = (ps_framelimiter > 0) ? u32(ps_framelimiter) : 0u;
+		u32 active_limit_fps = explicit_limit_fps;
+		double target_period_sec = 0.0;
+		if (explicit_limit_fps > 0)
+		{
+			target_period_sec = 1.0 / double(explicit_limit_fps);
+		}
+		else if (eco_cap)
+		{
+			if (refresh_rate == 0)
+				refresh_rate = GetMonitorRefresh();
+			target_period_sec = double(refresh_rate);
+			if (refresh_rate > 0.f)
+				active_limit_fps = u32(_max(1.0f, floorf((1.0f / refresh_rate) + 0.5f)));
+		}
+
+		// When Reflex isn't actively handling frame limiting, run the drift-free hybrid pacer first
+		// so the CPU sleeps with ~0% burn and wakes just before input polling.
+		if (target_period_sec > 0.0 && (!m_pRender || !m_pRender->IsLowLatencyFrameLimitActive()))
+		{
+			PROF_EVENT("Hybrid Frame Pacer", PROF_CAT(Wait));
+			g_hybridFramePacer.WaitForTargetPeriod(target_period_sec);
+		}
+		else
+		{
+			g_hybridFramePacer.Reset();
+		}
+
+		// NVIDIA Reflex Sleep (+ SIMULATION_START / INPUT_SAMPLE) or DXGI Waitable Swapchain Wait
+		if (m_pRender)
+			m_pRender->LowLatencyFrameBegin(dwFrame + 1, active_limit_fps);
+	}
+	else
+	{
+		g_hybridFramePacer.Reset();
+	}
+
+	if (frame_record_on)
+		frame_record.cap[1] = CPU::QPC();
+
 	const bool can_decouple =
 		ps_r__mt_decouple != 0 &&
 		m_render_thread.IsRunning() &&
@@ -609,8 +755,6 @@ void CRenderDevice::on_idle()
 	if (can_decouple)
 	{
 		// Stage 1: FrameMove + GameThread + CalculateBones for Frame N overlap with Render Thread executing Frame N-1.
-		if (frame_record_on)
-			frame_record.start = CPU::QPC();
 		FrameMove();
 		const bool record = frame_record_on;
 
@@ -626,27 +770,6 @@ void CRenderDevice::on_idle()
 		else
 			XRay::Engine::CalculateBonesThread();
 		secondary_tasks.run(&XRay::Engine::GameThread);
-
-		if (record)
-			frame_record.cap[0] = CPU::QPC();
-#ifdef ECO_RENDER
-		if (Device.Paused() || IsMainMenuActive() || ps_framelimiter)
-		{
-			PROF_EVENT("Eco Render", PROF_CAT(Wait));
-			if (refresh_rate == 0)
-				refresh_rate = GetMonitorRefresh();
-			float rr = ps_framelimiter ? (1.f / ps_framelimiter) : refresh_rate;
-			time_span = std::chrono::duration_cast<std::chrono::duration<float>>(tcurrentf - tlastf);
-			while (time_span.count() < rr)
-			{
-				tcurrentf = std::chrono::high_resolution_clock::now();
-				time_span = std::chrono::duration_cast<std::chrono::duration<float>>(tcurrentf - tlastf);
-			}
-			tlastf = std::chrono::high_resolution_clock::now();
-		}
-#endif
-		if (record)
-			frame_record.cap[1] = CPU::QPC();
 
 		// Sync barrier: join Frame N-1 Render Thread and Frame N secondary game tasks.
 		FlushRenderThread();
@@ -800,6 +923,11 @@ void CRenderDevice::on_idle()
 		const bool reshade_active = use_reshade;
 		const bool legacy_svp_frame = m_rt_view.legacy_svp_frame;
 
+		// Latch Frame N simulation end & low-latency token at the quiescent sync point
+		// right before handing Frame N to the Dedicated Render Thread.
+		if (m_pRender)
+			m_pRender->LowLatencySimulationEnd();
+
 		// Stage 2: Hand Frame N submission + Present to the Dedicated Render Thread and immediately return for Frame N+1!
 		m_render_thread.Submit([this, pda_pending, reshade_active, legacy_svp_frame]()
 		{
@@ -899,8 +1027,6 @@ void CRenderDevice::on_idle()
 	}
 
 	// The perf hub raises the gate in seqFrame, so it holds from FrameMove to the next
-	if (frame_record_on)
-		frame_record.start = CPU::QPC();
 	FrameMove();
 	const bool record = frame_record_on;
 
@@ -1014,35 +1140,9 @@ void CRenderDevice::on_idle()
 	Device.LuaGCCount = 0;
 
 	secondary_tasks.run(&XRay::Engine::GameThread);
-	
-	if (record)
-		frame_record.cap[0] = CPU::QPC();
-#ifdef ECO_RENDER // ECO_RENDER START
-	if (Device.Paused() || IsMainMenuActive() || ps_framelimiter)
-	{
-		PROF_EVENT("Eco Render", PROF_CAT(Wait));
 
-		if (refresh_rate == 0)
-			refresh_rate = GetMonitorRefresh();
-
-		float rr;
-
-		if (ps_framelimiter)
-			rr = 1.f / ps_framelimiter;
-		else
-			rr = refresh_rate;
-
-		time_span = std::chrono::duration_cast<std::chrono::duration<float>>(tcurrentf - tlastf);
-		while (time_span.count() < rr)
-		{
-			tcurrentf = std::chrono::high_resolution_clock::now();
-			time_span = std::chrono::duration_cast<std::chrono::duration<float>>(tcurrentf - tlastf);
-		}
-		tlastf = std::chrono::high_resolution_clock::now();
-	}
-#endif // ECO_RENDER END
-	if (record)
-		frame_record.cap[1] = CPU::QPC();
+	if (m_pRender)
+		m_pRender->LowLatencySimulationEnd();
 
 #ifndef DEDICATED_SERVER
 	Statistic->RenderTOTAL_Real.FrameStart();

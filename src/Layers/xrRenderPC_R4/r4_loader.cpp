@@ -1,7 +1,9 @@
 #include "stdafx.h"
 #include "r4.h"
 #include "r4_native_graphics.h"
+#include "r4_native_world_gi.h"
 #include "r4_shader_cache.h"
+#include "r4_meshlet_culler.h"
 #include "../xrRender/ResourceManager.h"
 #include "../xrRender/fbasicvisual.h"
 #include "../../xrEngine/fmesh.h"
@@ -401,6 +403,9 @@ void CRender::level_Load(IReader* fs)
 		LoadVisuals(chunk);
 		chunk->close();
 
+		// Build 128-triangle static level meshlets (frustum + normal-cone + Hi-Z compute culling / DX12 AS+MS ready)
+		CMeshletManager::Instance().BuildFromVisuals(Visuals, nVB, nIB);
+
 		// Details
 		//		g_pGamePersistent->LoadTitle("st_loading_details");
 		g_pGamePersistent->LoadTitle();
@@ -460,10 +465,16 @@ void CRender::level_Unload()
 	ClearStaticShadowCache();
 	if (TargetMain && TargetMain->m_native_gfx)
 		TargetMain->m_native_gfx->InvalidateHistory();
+	if (TargetMain && TargetMain->m_native_world_gi)
+		TargetMain->m_native_world_gi->ResetHistory();
 	if (TargetSVP && TargetSVP->m_native_gfx)
 		TargetSVP->m_native_gfx->InvalidateHistory();
+	CMeshletManager::Instance().UnloadLevel();
 	for (sun::cascade& cascade : m_sun_cascades)
 		cascade.GMCascade.clear();
+	m_far_vista_cascade.GMCascade.clear();
+	m_cascade2_cache.valid = false;
+	m_far_vista_cache.valid = false;
 
 	u32 I;
 
@@ -551,6 +562,8 @@ void CRender::LoadBuffers(CStreamReader* base_fs, BOOL _alternative)
 	xr_vector<ID3DIndexBuffer*>& _IB = _alternative ? xIB : nIB;
 
 	const bool tree_reorder = !_alternative && !tree_ranges.empty();
+	if (!_alternative)
+		CMeshletManager::Instance().BeginLevelCapture();
 	CTimer tree_timer;
 	u32 tree_span_cursor = 0;
 	u32 tree_range_cursor = 0;
@@ -594,6 +607,8 @@ void CRender::LoadBuffers(CStreamReader* base_fs, BOOL _alternative)
 				tree_ib_capture_vb(i, dcl, pData, vCount, vSize, tree_span_cursor);
 				tree_stat_ticks += tree_timer.GetElapsed_ticks();
 			}
+			if (!_alternative)
+				CMeshletManager::Instance().CaptureVB(i, dcl, pData, vCount, vSize);
 			dx10BufferUtils::CreateVertexBuffer(&_VB[i], pData, vCount * vSize);
 			xr_free(pData);
 		}
@@ -635,6 +650,8 @@ void CRender::LoadBuffers(CStreamReader* base_fs, BOOL _alternative)
 				tree_ib_reorder(i, (u16*)pData, iCount, tree_range_cursor);
 				tree_stat_ticks += tree_timer.GetElapsed_ticks();
 			}
+			if (!_alternative)
+				CMeshletManager::Instance().CaptureIB(i, reinterpret_cast<const u16*>(pData), iCount);
 			dx10BufferUtils::CreateIndexBuffer(&_IB[i], pData, iCount * 2);
 			xr_free(pData);
 

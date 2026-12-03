@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "r4_volumetric_froxels.h"
+#include "r4_render_graph.h"
 #include "r4_shader_cache.h"
 #include "../../xrEngine/igame_persistent.h"
 #include "../../xrEngine/environment.h"
@@ -353,7 +354,7 @@ void CVolumetricFroxels::BeginFrame(bool sunEnabled)
 	m_volumeReadyThisFrame = false;
 	m_collectedLights.clear();
 
-	if (!ps_r4_volumetric_froxels || !HW.pDevice || !HW.pContext)
+	if (!ps_r4_native_graphics || !ps_r4_volumetric_froxels || !HW.pDevice || !HW.pContext)
 		return;
 	if (!EnsureShaders() || !EnsureVolumeResources(ps_r4_volumetric_quality))
 		return;
@@ -454,7 +455,10 @@ void CVolumetricFroxels::BeginFrame(bool sunEnabled)
 	m_cbData.vCascadeAndLights.set(0.f, zFar, 0.f, 0.f);
 	m_cbData.vScreenParams.set(float(RV.dwWidth), float(RV.dwHeight),
 		RV.dwWidth ? 1.0f / float(RV.dwWidth) : 0.f, RV.dwHeight ? 1.0f / float(RV.dwHeight) : 0.f);
-	m_cbData.vSunCascadeUVClip.set(1.0f / float(_max(RImplementation.o.smapsize, 512)), 0.0008f, 0.f, 0.28f);
+	// Keep clear blue skies crisp and deep (0.08) while letting foggy/rainy skies blend naturally (up to 0.26)
+	const float skyFogRate = clampr(fogDens / _max(fogFar, 50.0f), 0.0f, 0.015f);
+	const float skyVolScale = clampr(0.08f + skyFogRate * 14.0f + clampr(rainDens, 0.0f, 1.0f) * 0.14f, 0.08f, 0.26f);
+	m_cbData.vSunCascadeUVClip.set(1.0f / float(_max(RImplementation.o.smapsize, 512)), 0.0008f, 0.f, skyVolScale);
 	// Froxels v2: dual-octave multi-scattering, valley/swamp mist, and Atmospherics ssfx_* CVar hookup
 	const float ssfxVolMult = (ps_ssfx_volumetric.x > 0.01f) ? clampr(ps_ssfx_volumetric.x, 0.35f, 2.5f) : 1.0f;
 	const float ssfxFogMult = (ps_ssfx_fog_scattering > 0.01f) ? clampr(ps_ssfx_fog_scattering, 0.35f, 2.5f) : 1.0f;
@@ -712,16 +716,14 @@ void CVolumetricFroxels::DispatchVolumePasses(ID3D11ShaderResourceView* windFiel
 	const u32 gy = (m_gridH + 7u) / 8u;
 	const u32 gz = (m_gridD + 3u) / 4u;
 
-	// Pass 1: Participating media injection (weather fog + height stratification + live GPU wind/shockwave field)
+	// Pass 1: Participating media injection (weather fog + height stratification + GPU wind + campfire/anomaly plumes)
 	{
 		PIX_EVENT(FROXEL_INJECT);
+		ID3D11ShaderResourceView* injSrvs[2] = { windFieldSrv, m_lightBufSrv };
 		HW.pContext->CSSetShader(m_csInject, nullptr, 0);
 		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
-		if (windFieldSrv)
-		{
-			HW.pContext->CSSetShaderResources(0, 1, &windFieldSrv);
-			HW.pContext->CSSetSamplers(0, 1, &m_smpLinearClamp);
-		}
+		HW.pContext->CSSetShaderResources(0, 2, injSrvs);
+		HW.pContext->CSSetSamplers(0, 1, &m_smpLinearClamp);
 		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_mediaUav, nullptr);
 		HW.pContext->Dispatch(gx, gy, gz);
 		UnbindComputeSlots();
@@ -767,59 +769,67 @@ void CVolumetricFroxels::DispatchVolumePasses(ID3D11ShaderResourceView* windFiel
 }
 
 void CVolumetricFroxels::ApplyToScene(ID3D11RenderTargetView* targetRtv, ID3D11ShaderResourceView* posSrv,
-	ID3D11ShaderResourceView* tonemapSrv, u32 width, u32 height, bool msaa)
+	ID3D11ShaderResourceView* tonemapSrv, u32 width, u32 height, bool msaa,
+	const Fmatrix* svpInvViewProj,
+	const Fvector* svpCamPos,
+	const Fvector* svpCamDir)
 {
 	if (!m_volumeReadyThisFrame || !targetRtv || !posSrv || !tonemapSrv)
 		return;
 
 	PIX_EVENT(FROXEL_APPLY);
 
+	const SFroxelFrameCB savedCb = m_cbData;
 	m_cbData.vScreenParams.set(float(width), float(height),
 		width ? 1.0f / float(width) : 0.f, height ? 1.0f / float(height) : 0.f);
+	if (svpInvViewProj && svpCamPos && svpCamDir)
+	{
+		m_cbData.mSunCascadeXform = *svpInvViewProj;
+		m_cbData.vSunCascadeUVClip.z = 1.0f;
+		m_cbData.vWindFieldOrigin.set(svpCamPos->x, svpCamPos->y, svpCamPos->z, 1.0f);
+		m_cbData.vCascadeAndLights.set(svpCamDir->x, svpCamDir->y, svpCamDir->z, 0.0f);
+	}
+	else
+	{
+		m_cbData.vSunCascadeUVClip.z = 0.0f;
+	}
 	UploadFrameCB();
 
-	D3D11_VIEWPORT vp{};
-	vp.TopLeftX = 0.0f;
-	vp.TopLeftY = 0.0f;
-	vp.Width = float(width);
-	vp.Height = float(height);
-	vp.MinDepth = 0.0f;
-	vp.MaxDepth = 1.0f;
-	HW.pContext->RSSetViewports(1, &vp);
+	{
+		// Zero-COM-query DX12-ready state guard: unbinds SRVs/CB/RTV cleanly and syncs X-Ray's state cache
+		SNativePassStateGuard stateGuard(HW.pContext, 3u, true);
 
-	HW.pContext->OMSetRenderTargets(1, &targetRtv, nullptr);
-	const FLOAT blendFactor[4] = { 0.f, 0.f, 0.f, 0.f };
-	HW.pContext->OMSetBlendState(m_blendApply, blendFactor, 0xffffffff);
-	HW.pContext->OMSetDepthStencilState(m_dsDisabled, 0);
-	HW.pContext->RSSetState(m_rsNoCull);
+		D3D11_VIEWPORT vp{};
+		vp.TopLeftX = 0.0f;
+		vp.TopLeftY = 0.0f;
+		vp.Width = float(width);
+		vp.Height = float(height);
+		vp.MinDepth = 0.0f;
+		vp.MaxDepth = 1.0f;
+		HW.pContext->RSSetViewports(1, &vp);
 
-	HW.pContext->IASetInputLayout(nullptr);
-	HW.pContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		HW.pContext->OMSetRenderTargets(1, &targetRtv, nullptr);
+		const FLOAT blendFactor[4] = { 0.f, 0.f, 0.f, 0.f };
+		HW.pContext->OMSetBlendState(m_blendApply, blendFactor, 0xffffffff);
+		HW.pContext->OMSetDepthStencilState(m_dsDisabled, 0);
+		HW.pContext->RSSetState(m_rsNoCull);
 
-	HW.pContext->VSSetShader(m_vsApply, nullptr, 0);
-	HW.pContext->GSSetShader(nullptr, nullptr, 0);
-	HW.pContext->HSSetShader(nullptr, nullptr, 0);
-	HW.pContext->DSSetShader(nullptr, nullptr, 0);
-	HW.pContext->PSSetShader(msaa ? m_psApplyMsaa : m_psApply, nullptr, 0);
-	HW.pContext->PSSetConstantBuffers(0, 1, &m_cbFrame);
+		HW.pContext->IASetInputLayout(nullptr);
+		HW.pContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
-	ID3D11ShaderResourceView* srvs[3] = { m_integratedSrv, posSrv, tonemapSrv };
-	HW.pContext->PSSetShaderResources(0, 3, srvs);
-	HW.pContext->PSSetSamplers(0, 1, &m_smpLinearClamp);
+		HW.pContext->VSSetShader(m_vsApply, nullptr, 0);
+		HW.pContext->GSSetShader(nullptr, nullptr, 0);
+		HW.pContext->HSSetShader(nullptr, nullptr, 0);
+		HW.pContext->DSSetShader(nullptr, nullptr, 0);
+		HW.pContext->PSSetShader(msaa ? m_psApplyMsaa : m_psApply, nullptr, 0);
+		HW.pContext->PSSetConstantBuffers(0, 1, &m_cbFrame);
 
-	HW.pContext->Draw(3, 0);
+		ID3D11ShaderResourceView* srvs[3] = { m_integratedSrv, posSrv, tonemapSrv };
+		HW.pContext->PSSetShaderResources(0, 3, srvs);
+		HW.pContext->PSSetSamplers(0, 1, &m_smpLinearClamp);
 
-	// Unbind RTV/SRVs/CB/sampler and synchronize X-Ray's state caches without wiping r4_post_pingpong textureOverrides
-	ID3D11RenderTargetView* nullRtv = nullptr;
-	ID3D11ShaderResourceView* nullSrvs[3] = { nullptr, nullptr, nullptr };
-	ID3D11Buffer* nullCb = nullptr;
-	ID3D11SamplerState* nullSmp = nullptr;
-	HW.pContext->OMSetRenderTargets(1, &nullRtv, nullptr);
-	HW.pContext->PSSetShaderResources(0, 3, nullSrvs);
-	HW.pContext->PSSetConstantBuffers(0, 1, &nullCb);
-	HW.pContext->PSSetSamplers(0, 1, &nullSmp);
-	HW.pContext->VSSetShader(nullptr, nullptr, 0);
-	HW.pContext->PSSetShader(nullptr, nullptr, 0);
+		HW.pContext->Draw(3, 0);
+	}
 
-	RCache.Invalidate(false);
+	m_cbData = savedCb;
 }

@@ -13,6 +13,9 @@
 #include "fvisual.h"
 
 #include "../xrRenderDX10/dx10BufferUtils.h"
+#if defined(USE_DX11)
+#include "../xrRenderPC_R4/r4_meshlet_culler.h"
+#endif
 
 //////////////////////////////////////////////////////////////////////
 // Construction/Destruction
@@ -212,6 +215,22 @@ void Fvisual::Load(const char* N, IReader* data, u32 dwFlags)
 void Fvisual::Render(float)
 {
 #if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
+#if RENDER == R_R4
+	if (ps_r4_meshlets && m_meshletVisualId != u32(-1) &&
+		(RImplementation.phase == CRender::PHASE_NORMAL || RImplementation.phase == CRender::PHASE_SMAP) &&
+		!RCache.is_TessEnabled() &&
+		CMeshletManager::Instance().IsCullActive())
+	{
+		RCache.set_Geometry(rm_geom);
+		RCache.RenderIndexedIndirectWithIB32(
+			D3DPT_TRIANGLELIST,
+			CMeshletManager::Instance().GetCulledIB(),
+			CMeshletManager::Instance().GetIndirectArgsBuffer(),
+			CMeshletManager::Instance().GetVisualArgsByteOffset(m_meshletVisualId));
+		RCache.stat.r.s_static.add(vCount);
+		return;
+	}
+#endif
 	if (m_fast && RImplementation.phase == CRender::PHASE_SMAP && !RCache.is_TessEnabled())
 	{
 		RCache.set_Geometry(m_fast->rm_geom);
@@ -253,4 +272,7 @@ void Fvisual::Copy(dxRender_Visual* pSrc)
 	PCOPY(dwPrimitives);
 
 	PCOPY(m_fast);
+#if defined(USE_DX11)
+	m_meshletVisualId = u32(-1); // Only baked world-space static level meshes use meshlet culling
+#endif
 }

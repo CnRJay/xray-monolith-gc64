@@ -495,6 +495,8 @@ public:
 #endif
 
 #ifdef USE_DX11
+	ICF void RenderInstancedIndirect(D3DPRIMITIVETYPE T, ID3D11Buffer* argsBuf, u32 argsByteOffset);
+	ICF void RenderIndexedIndirectWithIB32(D3DPRIMITIVETYPE T, ID3D11Buffer* ib32, ID3D11Buffer* argsBuf, u32 argsByteOffset);
 	ICF void Compute(UINT ThreadGroupCountX, UINT ThreadGroupCountY, UINT ThreadGroupCountZ);
 #endif
 

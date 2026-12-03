@@ -3,6 +3,7 @@
 #include "r4_render_graph.h"
 
 struct SDeclaration;
+class light;
 
 class CNativeGraphics
 {
@@ -32,6 +33,10 @@ public:
 
 	// Tier 0 shared resources for downstream native compute passes (SSGI, SSR, Water, Froxels)
 	ID3D11ShaderResourceView* GetHiZSrv() const { return m_hizSrv; }
+	bool HasPrevHiZ() const { return m_prevViewProjValid && m_hizSrv != nullptr && m_width > 0 && m_height > 0 && m_hizMipCount > 0; }
+	const Fmatrix& GetPrevView() const { return m_prevView; }
+	const Fmatrix& GetPrevProj() const { return m_prevProj; }
+	const Fmatrix& GetPrevViewProj() const { return m_prevViewProj; }
 	ID3D11ShaderResourceView* GetSTBNBlueNoiseSrv() const { return m_stbnSrv; }
 	ID3D11ShaderResourceView* GetGtaoSrv() const { return m_gtaoResolvedSrv[m_gtaoCurrentIdx]; }
 	ID3D11ShaderResourceView* GetContactShadowSrv() const { return m_contactResolvedSrv; }
@@ -56,7 +61,9 @@ public:
 	// Tier 0: Build full min/max linear view-Z Hi-Z depth pyramid immediately after G-buffer fill
 	void BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 width, u32 height, bool msaa, bool isSVP);
 
-	// Tier 2: Hi-Z Screen-Space Sun & HUD Weapon Contact Shadows (compute + bilateral denoise)
+	// Tier 2: Hi-Z Screen-Space Sun, Night Dynamic-Light & HUD Weapon Contact Shadows (compute + bilateral denoise)
+	void ResetDominantDynamicLight() { m_hasDomDynLight = false; m_domDynLightScore = 0.0f; }
+	void ConsiderDynamicLightList(const xr_vector<light*>& list, float weightBoost);
 	void DispatchContactShadows(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* motionVecSrv,
 		bool sunEnabled, bool msaa, bool isSVP);
 
@@ -87,11 +94,14 @@ public:
 	void ApplySSGIToAccumulator(ID3D11RenderTargetView* accumRtv, ID3D11ShaderResourceView* posSrv,
 		ID3D11ShaderResourceView* diffuseSrv, u32 width, u32 height, bool msaa);
 
-	// Tier 3: Tile-Classified Stochastic Hi-Z GGX Screen-Space Reflections + Reflection-Parallax Temporal Resolve
+	// Tier 3: Tile-Classified Stochastic Hi-Z GGX Screen-Space Reflections + World-Space Local Specular IBL Fallback
 	void DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* diffuseSrv,
 		ID3D11ShaderResourceView* sceneSrv, ID3D11ShaderResourceView* motionVecSrv,
 		ID3D11ShaderResourceView* env0Srv, ID3D11ShaderResourceView* env1Srv,
-		ID3D11ShaderResourceView* tonemapSrv, bool msaa, bool isSVP);
+		ID3D11ShaderResourceView* tonemapSrv, bool msaa, bool isSVP,
+		ID3D11Buffer* wgiSpecCb = nullptr,
+		ID3D11ShaderResourceView* wgiClip0Srv = nullptr,
+		ID3D11ShaderResourceView* wgiClip1Srv = nullptr);
 
 	// Hardware alpha-blended SSR composite onto lit scene color
 	void ApplySSRToScene(ID3D11RenderTargetView* sceneRtv, u32 width, u32 height);
@@ -101,16 +111,6 @@ public:
 		ID3D11ShaderResourceView* motionVecSrv, ID3D11RenderTargetView* posRtv, ID3D11RenderTargetView* diffuseRtv,
 		ID3D11ShaderResourceView* rainOccSrv, const Fmatrix& rainOccVp, bool rainOccValid,
 		u32 width, u32 height, bool msaa, bool isSVP);
-
-	// Tier 3: Multi-Layer Volumetric Storm Rain Curtains + Ground Splash Mist (depth- & roof-occluded + Forward+ clustered lights)
-	bool RenderStormRain(ID3D11RenderTargetView* sceneRtv, ID3D11ShaderResourceView* posSrv,
-		ID3D11ShaderResourceView* rainOccSrv, const Fmatrix& rainOccVp, bool rainOccValid,
-		u32 width, u32 height, bool msaa, bool isSVP,
-		ID3D11Buffer* clusterCb = nullptr,
-		ID3D11ShaderResourceView* clusterLightsSrv = nullptr,
-		ID3D11ShaderResourceView* clusterGridSrv = nullptr,
-		ID3D11ShaderResourceView* clusterIndicesSrv = nullptr,
-		float liveGustFactor = 1.0f);
 
 	// Tier 3: Native DX11 PBR Water (512x512 Compute Waves & Caustics + Depth-Clamped Refraction + Beer-Lambert + Hi-Z SSR + Roof-Occluded Rain Ripples)
 	bool RenderWater(ID3D11Texture2D* sceneTex, ID3D11RenderTargetView* sceneRtv,
@@ -262,9 +262,16 @@ private:
 	float m_cloudWindAccumZ = 0.0f;
 	float m_cloudLastTime = -1.0f;
 
+	Fmatrix m_prevView = Fidentity;
+	Fmatrix m_prevProj = Fidentity;
 	Fmatrix m_prevViewProj = Fidentity;
 	Fmatrix m_rainOccViewProj = Fidentity;
 	Fvector m_prevCamPos{ 0.f, 0.f, 0.f };
+	Fvector m_domDynLightPos{ 0.f, 0.f, 0.f };
+	Fvector m_prevDomDynLightPos{ 0.f, 0.f, 0.f };
+	float m_domDynLightScore = 0.0f;
+	bool m_hasDomDynLight = false;
+	bool m_hasPrevDomDynLight = false;
 	SNativeFrameCB m_cbData{};
 
 	// Shaders (non-MSAA and MSAA variants where G-buffer is sampled)
@@ -305,8 +312,6 @@ private:
 	ID3D11ComputeShader* m_csWetnessMsaa = nullptr;
 	ID3D11PixelShader* m_psWetnessApply = nullptr;
 	ID3D11PixelShader* m_psHudStamp = nullptr;
-	ID3D11PixelShader* m_psRainStorm = nullptr;
-	ID3D11PixelShader* m_psRainStormMsaa = nullptr;
 
 	ID3D11ComputeShader* m_csTaa = nullptr;
 	ID3D11ComputeShader* m_csTaaMsaa = nullptr;

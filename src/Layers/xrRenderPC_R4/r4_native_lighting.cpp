@@ -126,6 +126,7 @@ void CNativeLighting::BeginFrame()
 	m_pcssBuiltThisFrame = false;
 	m_clustersBuiltThisFrame = false;
 	m_clusterLightCount = 0;
+	m_shadowedBatchCount = 0;
 }
 
 void CNativeLighting::DestroySizeResources()
@@ -136,6 +137,9 @@ void CNativeLighting::DestroySizeResources()
 	SafeRelease(m_pcssResolvedUav);
 	SafeRelease(m_pcssResolvedSrv);
 	SafeRelease(m_pcssResolvedTex);
+	SafeRelease(m_shadowedSpecUav);
+	SafeRelease(m_shadowedSpecSrv);
+	SafeRelease(m_shadowedSpecTex);
 	m_width = 0;
 	m_height = 0;
 }
@@ -151,6 +155,7 @@ void CNativeLighting::DestroyShaders()
 		SafeRelease(m_psClusteredLighting[i]);
 		SafeRelease(m_psPomRelief[i]);
 		SafeRelease(m_psSceneComposite[i]);
+		SafeRelease(m_csShadowedLightsPbr[i]);
 	}
 	SafeRelease(m_psPcssApply);
 	SafeRelease(m_csLightCull);
@@ -175,6 +180,8 @@ void CNativeLighting::DestroyShaders()
 	SafeRelease(m_clusterIndicesUav);
 	SafeRelease(m_clusterIndicesSrv);
 	SafeRelease(m_clusterIndicesBuf);
+	SafeRelease(m_shadowedLightsSrv);
+	SafeRelease(m_shadowedLightsBuf);
 
 	m_shadersAttempted = false;
 	m_shadersReady = false;
@@ -309,6 +316,12 @@ bool CNativeLighting::EnsureShaders()
 	{
 		m_psForwardLights = CreatePS("r3\\native_forward_lights.ps", false);
 	}
+	FS.update_path(checkPath, "$game_shaders$", "r3\\native_shadowed_lights_pbr.cs");
+	if (FS.exist(checkPath))
+	{
+		m_csShadowedLightsPbr[0] = CreateCS("r3\\native_shadowed_lights_pbr.cs", false);
+		m_csShadowedLightsPbr[1] = CreateCS("r3\\native_shadowed_lights_pbr.cs", true);
+	}
 
 	m_shadersReady = (m_vsFullscreen && m_csPcssSun[0] && m_csPcssDenoise[0] && m_psPcssApply && m_psPbrLighting[0]);
 	if (m_shadersReady)
@@ -345,10 +358,31 @@ bool CNativeLighting::EnsureSizeResources(u32 width, u32 height)
 		return true;
 	};
 
-	if (!makeTex2D(width, height, DXGI_FORMAT_R16G16_FLOAT, &m_pcssAccumTex, &m_pcssAccumSrv, &m_pcssAccumUav))
+	if (!makeTex2D(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_pcssAccumTex, &m_pcssAccumSrv, &m_pcssAccumUav))
 		return false;
-	if (!makeTex2D(width, height, DXGI_FORMAT_R8_UNORM, &m_pcssResolvedTex, &m_pcssResolvedSrv, &m_pcssResolvedUav))
+	if (!makeTex2D(width, height, DXGI_FORMAT_R8G8_UNORM, &m_pcssResolvedTex, &m_pcssResolvedSrv, &m_pcssResolvedUav))
 		return false;
+	if (!makeTex2D(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_shadowedSpecTex, &m_shadowedSpecSrv, &m_shadowedSpecUav))
+		return false;
+
+	if (!m_shadowedLightsBuf && HW.pDevice)
+	{
+		D3D11_BUFFER_DESC bd = {};
+		bd.ByteWidth = sizeof(SNativeShadowedLightGPU) * MAX_SHADOWED_LIGHTS_PER_BATCH;
+		bd.Usage = D3D11_USAGE_DYNAMIC;
+		bd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+		bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+		bd.StructureByteStride = sizeof(SNativeShadowedLightGPU);
+		if (SUCCEEDED(HW.pDevice->CreateBuffer(&bd, nullptr, &m_shadowedLightsBuf)))
+		{
+			D3D11_SHADER_RESOURCE_VIEW_DESC srvd = {};
+			srvd.Format = DXGI_FORMAT_UNKNOWN;
+			srvd.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+			srvd.Buffer.NumElements = MAX_SHADOWED_LIGHTS_PER_BATCH;
+			HW.pDevice->CreateShaderResourceView(m_shadowedLightsBuf, &srvd, &m_shadowedLightsSrv);
+		}
+	}
 
 	m_width = width;
 	m_height = height;
@@ -484,7 +518,8 @@ void CNativeLighting::AccumulateSunCascadePCSS(
 	cb.vSunDirView.set(-vc.vSunDirView.x, -vc.vSunDirView.y, -vc.vSunDirView.z, vc.bSunActive ? 1.0f : 0.0f);
 	cb.vSunColor.set(vc.vSunColor.x, vc.vSunColor.y, vc.vSunColor.z, vc.fSunIntensity);
 	cb.vPcssParams.set(float(cascadeIdx), float(smapSize), 1.15f, ps_r4_native_pcss_softness);
-	cb.vPcssExtra.set(cascadeWorldSize, float(vc.frameIndex & 63u), cascadeIdx > 0 ? 1.0f : 0.0f, std::max(_abs(cascadeBias), 0.0008f));
+	const float vistaFlag = (cascadeIdx == 2u && ps_r4_native_far_shadows) ? 2.0f : (cascadeIdx > 0 ? 1.0f : 0.0f);
+	cb.vPcssExtra.set(cascadeWorldSize, float(vc.frameIndex & 63u), vistaFlag, std::max(_abs(cascadeBias), 0.0008f));
 	cb.vMisc.set(vc.isSVP ? 1.0f : 0.0f, msaa ? 1.0f : 0.0f, 0.0f, 0.0f);
 	UpdateCB(cb);
 
@@ -705,6 +740,81 @@ void CNativeLighting::BuildLightClusters(
 	m_clustersBuiltThisFrame = true;
 }
 
+void CNativeLighting::AccumulateShadowedLightsPBR(
+	CRenderGraph& rg,
+	const SNativeShadowedLightGPU* lights,
+	u32 lightCount,
+	ID3D11ShaderResourceView* atlasSrv,
+	ID3D11ShaderResourceView* posSrv,
+	ID3D11ShaderResourceView* colorSrv,
+	ID3D11ShaderResourceView* stbnSrv,
+	u32 width, u32 height,
+	bool msaa)
+{
+	if (!ps_r4_native_graphics || !ps_r4_native_pbr_lighting || !lights || lightCount == 0)
+		return;
+	if (!atlasSrv || !posSrv || !colorSrv || !stbnSrv)
+		return;
+	if (!EnsureShaders() || !EnsureSizeResources(width, height))
+		return;
+
+	ID3D11ComputeShader* cs = m_csShadowedLightsPbr[msaa ? 1 : 0];
+	if (!cs || !m_shadowedLightsBuf || !m_shadowedLightsSrv || !m_shadowedSpecUav)
+		return;
+
+	const u32 count = std::min(lightCount, MAX_SHADOWED_LIGHTS_PER_BATCH);
+	D3D11_MAPPED_SUBRESOURCE mapped = {};
+	if (FAILED(HW.pContext->Map(m_shadowedLightsBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+		return;
+	CopyMemory(mapped.pData, lights, sizeof(SNativeShadowedLightGPU) * count);
+	HW.pContext->Unmap(m_shadowedLightsBuf, 0);
+
+	const SRenderViewContext& vc = rg.GetViewContext();
+	SNativeLightingCB cb = {};
+	cb.mView = vc.mView;
+	cb.mInvView = vc.mInvView;
+	cb.mProj = vc.mProj;
+	cb.vScreenParams.set(float(width), float(height), 1.0f / float(width), 1.0f / float(height));
+	cb.vProjParams.set(vc.mProj._11, vc.mProj._22, vc.mProj._31, vc.mProj._32);
+	cb.vPcssParams.set(float(m_shadowedBatchCount), float(RImplementation.o.smapsize), 1.0f, ps_r4_native_pcss_softness);
+	cb.vPcssExtra.set(0.0f, float(vc.frameIndex & 63u), 0.0f, 0.0f);
+	cb.vClusterParams.set(0.0f, 0.0f, 0.0f, float(count));
+	UpdateCB(cb);
+
+	// Unbind OM targets temporarily so rt_smap_depth DSV never conflicts with tShadowAtlas SRV
+	ID3D11RenderTargetView* oldRtvs[8] = {};
+	ID3D11DepthStencilView* oldDsv = nullptr;
+	HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
+	ID3D11RenderTargetView* nullRtvs[8] = {};
+	HW.pContext->OMSetRenderTargets(8, nullRtvs, nullptr);
+
+	PIX_EVENT(NATIVE_SHADOWED_LIGHTS_PBR);
+	rg.Pass("NativeShadowedLights_PBR")
+		.ReadSRV(posSrv)
+		.ReadSRV(colorSrv)
+		.ReadSRV(atlasSrv)
+		.ReadSRV(stbnSrv)
+		.ReadSRV(m_shadowedLightsSrv)
+		.WriteUAV(m_shadowedSpecUav)
+		.Execute(HW.pContext, [&](ID3D11DeviceContext* ctx)
+		{
+			ID3D11ShaderResourceView* srvs[5] = { posSrv, colorSrv, atlasSrv, stbnSrv, m_shadowedLightsSrv };
+			ID3D11SamplerState* smps[2] = { m_smpPointClamp, m_smpShadowCmp };
+			ctx->CSSetShader(cs, nullptr, 0);
+			ctx->CSSetConstantBuffers(0, 1, &m_cb);
+			ctx->CSSetShaderResources(0, 5, srvs);
+			ctx->CSSetSamplers(0, 2, smps);
+			ctx->CSSetUnorderedAccessViews(0, 1, &m_shadowedSpecUav, nullptr);
+			ctx->Dispatch((width + 7) / 8, (height + 7) / 8, 1);
+		});
+
+	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
+	for (auto*& rtv : oldRtvs) SafeRelease(rtv);
+	SafeRelease(oldDsv);
+
+	++m_shadowedBatchCount;
+}
+
 void CNativeLighting::ApplyClusteredLightingToScene(
 	CRenderGraph& rg,
 	ID3D11RenderTargetView* sceneRtv,
@@ -809,6 +919,7 @@ bool CNativeLighting::ApplyFusedSceneComposite(
 	ID3D11ShaderResourceView* colorSrv,
 	ID3D11ShaderResourceView* contactSrv,
 	ID3D11ShaderResourceView* ssrSrv,
+	ID3D11ShaderResourceView* gtaoSrv,
 	bool enablePBR,
 	bool enableClustered,
 	bool enablePOM,
@@ -828,8 +939,10 @@ bool CNativeLighting::ApplyFusedSceneComposite(
 	const bool wantCluster = enableClustered && m_clustersBuiltThisFrame && m_clusterLightCount > 0 &&
 		m_clusterLightsSrv && m_clusterGridSrv && m_clusterIndicesSrv;
 	const bool wantPOM = enablePOM && vc.bSunActive && ps_r4_native_pom && ps_r4_native_pom_strength > 0.001f;
+	const bool wantNightContact = (!vc.bSunActive && contactSrv != nullptr && !vc.isSVP);
+	const bool wantShadowedPBR = (!vc.isSVP && m_shadowedBatchCount > 0 && m_shadowedSpecSrv != nullptr && ps_r4_native_pbr_lighting);
 
-	if (!wantSSR && !wantPBR && !wantCluster && !wantPOM)
+	if (!wantSSR && !wantPBR && !wantCluster && !wantPOM && !wantNightContact && !wantShadowedPBR)
 		return true;
 
 	ID3D11ShaderResourceView* pcssSrv = m_pcssBuiltThisFrame ? m_pcssResolvedSrv : nullptr;
@@ -848,11 +961,13 @@ bool CNativeLighting::ApplyFusedSceneComposite(
 	cb.vProjParams.set(vc.mProj._11, vc.mProj._22, vc.mProj._31, vc.mProj._32);
 	cb.vSunDirView.set(-vc.vSunDirView.x, -vc.vSunDirView.y, -vc.vSunDirView.z, vc.bSunActive ? 1.0f : 0.0f);
 	cb.vSunColor.set(vc.vSunColor.x, vc.vSunColor.y, vc.vSunColor.z, clearSkyFactor);
+	cb.vPcssParams.set(0.0f, 0.0f, wantShadowedPBR ? 1.0f : 0.0f, 0.0f);
+	cb.vPcssExtra.set(0.0f, 0.0f, 0.0f, gtaoSrv ? 1.0f : 0.0f);
 	cb.vPbrParams.set(ps_r4_native_pbr_lighting ? 1.0f : 0.0f, ps_r4_native_foliage_sss, ps_r4_native_pom_strength, 45.0f);
 	cb.vClusterParams.set(float(CLUSTER_GRID_X), float(CLUSTER_GRID_Y), float(CLUSTER_GRID_Z), float(m_clusterLightCount));
 	cb.vClusterDepth.set(zNear, zFar, logScale, logBias);
 	cb.vMisc.set(vc.isSVP ? 1.0f : 0.0f, msaa ? 1.0f : 0.0f, contactSrv ? 1.0f : 0.0f, pcssSrv ? 1.0f : 0.0f);
-	cb.vCompositeFlags.set(wantSSR ? 1.0f : 0.0f, wantPBR ? 1.0f : 0.0f, wantCluster ? 1.0f : 0.0f, wantPOM ? 1.0f : 0.0f);
+	cb.vCompositeFlags.set(wantSSR ? 1.0f : 0.0f, wantPBR ? 1.0f : 0.0f, wantCluster ? 1.0f : 0.0f, (wantPOM || wantNightContact) ? 1.0f : 0.0f);
 	UpdateCB(cb);
 
 	PIX_EVENT(NATIVE_SCENE_COMPOSITE_FUSED);
@@ -865,10 +980,12 @@ bool CNativeLighting::ApplyFusedSceneComposite(
 		.ReadSRV(wantCluster ? m_clusterGridSrv : nullptr)
 		.ReadSRV(wantCluster ? m_clusterIndicesSrv : nullptr)
 		.ReadSRV(ssrSrv)
+		.ReadSRV(gtaoSrv)
+		.ReadSRV(wantShadowedPBR ? m_shadowedSpecSrv : nullptr)
 		.WriteRTV(sceneRtv)
 		.Execute(HW.pContext, [&](ID3D11DeviceContext* ctx)
 		{
-			ID3D11ShaderResourceView* srvs[8] = {
+			ID3D11ShaderResourceView* srvs[10] = {
 				posSrv,
 				colorSrv,
 				pcssSrv,
@@ -876,11 +993,13 @@ bool CNativeLighting::ApplyFusedSceneComposite(
 				wantCluster ? m_clusterLightsSrv : nullptr,
 				wantCluster ? m_clusterGridSrv : nullptr,
 				wantCluster ? m_clusterIndicesSrv : nullptr,
-				ssrSrv
+				ssrSrv,
+				gtaoSrv,
+				wantShadowedPBR ? m_shadowedSpecSrv : nullptr
 			};
 			ID3D11SamplerState* smps[1] = { m_smpLinearClamp };
 			DrawFullscreenPass(ctx, sceneRtv, m_vsFullscreen, ps, m_cb,
-				srvs, 8, smps, 1, m_blendComposite, m_rsNoCull, m_dsDisable, width, height);
+				srvs, 10, smps, 1, m_blendComposite, m_rsNoCull, m_dsDisable, width, height);
 		});
 
 	return true;

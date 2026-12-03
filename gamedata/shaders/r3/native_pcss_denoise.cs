@@ -5,9 +5,9 @@ Texture2DMS<float4> tPosition : register(t0);
 #else
 Texture2D<float4> tPosition : register(t0);
 #endif
-Texture2D<float2> tPcssAccum : register(t1);
+Texture2D<float4> tPcssAccum : register(t1);
 
-RWTexture2D<float> uPcssResolved : register(u0);
+RWTexture2D<float2> uPcssResolved : register(u0); // r = denoised PCSS visibility, g = far-vista (Cascade 3) coverage
 
 [numthreads(8, 8, 1)]
 void main(uint3 dtid : SV_DispatchThreadID)
@@ -24,12 +24,14 @@ void main(uint3 dtid : SV_DispatchThreadID)
     float4 cPos = tPosition.Load(int3(pix, 0));
 #endif
     float cZ = cPos.z;
-    float2 cAcc = tPcssAccum.Load(int3(pix, 0));
+    float4 cAcc = tPcssAccum.Load(int3(pix, 0));
     float cVis = (cAcc.y > 0.01f) ? saturate(cAcc.x / cAcc.y) : 1.0f;
+    // Far-vista fraction: 0 inside Cascades 0-2, smoothly ramps to 1 in Cascade 3 (160m-480m)
+    float cVista = saturate(cAcc.z);
 
     if (cZ <= 0.01f || cZ > 1500.0f)
     {
-        uPcssResolved[pix] = 1.0f;
+        uPcssResolved[pix] = float2(1.0f, 0.0f);
         return;
     }
 
@@ -38,6 +40,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
 
     // Edge-preserving 3x3 bilateral denoise to smooth 1-spp Poisson STBN noise
     float visSum = cVis * 2.0f;
+    float vistaSum = cVista * 2.0f;
     float wSum = 2.0f;
 
     [unroll]
@@ -61,12 +64,14 @@ void main(uint3 dtid : SV_DispatchThreadID)
             float wSpatial = (abs(dx) + abs(dy) == 1) ? 1.0f : 0.65f;
             float weight = wDepth * wNorm * wSpatial;
 
-            float2 nAcc = tPcssAccum.Load(int3(np, 0));
+            float4 nAcc = tPcssAccum.Load(int3(np, 0));
             float nVis = (nAcc.y > 0.01f) ? saturate(nAcc.x / nAcc.y) : 1.0f;
             visSum += nVis * weight;
+            vistaSum += saturate(nAcc.z) * weight;
             wSum += weight;
         }
     }
 
-    uPcssResolved[pix] = saturate(visSum / max(wSum, 1e-4f));
+    float invW = 1.0f / max(wSum, 1e-4f);
+    uPcssResolved[pix] = float2(saturate(visSum * invW), saturate(vistaSum * invW));
 }

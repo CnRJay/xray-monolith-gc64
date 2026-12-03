@@ -92,11 +92,11 @@ void main(uint3 id : SV_DispatchThreadID)
     // 4. Hemisphere / sky / weather-fog equilibrium scattering.
     // Keep shadowed & overcast fog converging toward the weather preset's fog_color (converted cleanly
     // from sRGB-like weather values) instead of attenuating the scene into dark black soot.
-    float3 fogLin  = pow(max(vFogColor.rgb, 0.0f), 1.55f);
-    float3 hemiLin = pow(max(vHemiColor.rgb, 0.0f), 1.35f);
-    float3 ambLin  = pow(max(vAmbientColor.rgb, 0.0f), 1.35f);
-    float3 ambientScatter = fogLin * 0.44f + hemiLin * 0.22f + ambLin * 0.12f;
-    totalLight += ambientScatter * (1.0f + vFroxelV2.x * 0.18f);
+    float3 fogLin  = pow(max(vFogColor.rgb, 0.0f), 1.65f);
+    float3 hemiLin = pow(max(vHemiColor.rgb, 0.0f), 1.45f);
+    float3 ambLin  = pow(max(vAmbientColor.rgb, 0.0f), 1.45f);
+    float3 ambientScatter = fogLin * 0.22f + hemiLin * 0.09f + ambLin * 0.05f;
+    totalLight += ambientScatter * (1.0f + vFroxelV2.x * 0.14f);
 
     float totalExtinction = extinction + localDensityBoost;
     float3 inScatter = totalLight * albedo * totalExtinction;

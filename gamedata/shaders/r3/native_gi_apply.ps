@@ -1,0 +1,107 @@
+#include "native_gi_common.hlsli"
+
+// Pass 4: Full-Res Joint-Bilateral Upsample & XeGTAO-Grounded Additive HDR Composite into rt_Accumulator.
+
+Texture2D<float4>   tGiHalf    : register(t0);
+#ifdef MSAA_SAMPLES
+Texture2DMS<float4> tPosition  : register(t1);
+Texture2DMS<float4> tColor     : register(t2);
+#else
+Texture2D<float4>   tPosition  : register(t1);
+Texture2D<float4>   tColor     : register(t2);
+#endif
+Texture2D<float4>   tGtao      : register(t3);
+
+SamplerState smpLinearClamp : register(s0);
+
+struct PSIn
+{
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+};
+
+float4 main(PSIn i) : SV_Target0
+{
+    uint2 fullDims = uint2(vScreenParams.xy);
+    uint2 halfDims = uint2(vHalfParams.xy);
+    int2 pix = min(int2(i.pos.xy), int2(fullDims) - 1);
+
+#ifdef MSAA_SAMPLES
+    float4 cPos = tPosition.Load(pix, 0);
+    float3 albedoSrgb = tColor.Load(pix, 0).rgb;
+#else
+    float4 cPos = tPosition.Load(int3(pix, 0));
+    float3 albedoSrgb = tColor.Load(int3(pix, 0)).rgb;
+#endif
+
+    float centerZ = cPos.z;
+    if (centerZ <= 0.001f || centerZ > 115.0f || isnan(centerZ) || isinf(centerZ))
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+
+    float3 centerN = WGI_UnpackNormal(cPos.xy);
+
+    // Joint-bilateral 2x2 upsample preserves razor-sharp architectural & weapon silhouettes
+    float2 halfCoord = (float2(pix) + 0.5f) * 0.5f - 0.5f;
+    int2 baseHalf = int2(floor(halfCoord));
+    float2 fracHalf = frac(halfCoord);
+
+    float invDepthSigma = 1.0f / max(centerZ * 0.045f, 0.03f);
+    float3 sumRgb = float3(0.0f, 0.0f, 0.0f);
+    float sumSkyVis = 0.0f;
+    float sumW = 0.0f;
+
+    [unroll]
+    for (int dy = 0; dy <= 1; ++dy)
+    {
+        [unroll]
+        for (int dx = 0; dx <= 1; ++dx)
+        {
+            int2 hp = clamp(baseHalf + int2(dx, dy), int2(0, 0), int2(halfDims) - 1);
+            int2 fp = min(hp * 2, int2(fullDims) - 1);
+#ifdef MSAA_SAMPLES
+            float4 sPos = tPosition.Load(fp, 0);
+#else
+            float4 sPos = tPosition.Load(int3(fp, 0));
+#endif
+            float wBil = ((dx == 0) ? (1.0f - fracHalf.x) : fracHalf.x)
+                       * ((dy == 0) ? (1.0f - fracHalf.y) : fracHalf.y);
+            float wDepth = (sPos.z > 0.001f) ? exp(-abs(sPos.z - centerZ) * invDepthSigma) : 0.0f;
+            float3 sN = WGI_UnpackNormal(sPos.xy);
+            float wNorm = pow(saturate(dot(centerN, sN)), 6.0f);
+
+            float w = max(wBil * wDepth * wNorm, 1e-5f);
+            float4 giTap = tGiHalf.Load(int3(hp, 0));
+            sumRgb += giTap.rgb * w;
+            sumSkyVis += giTap.a * w;
+            sumW += w;
+        }
+    }
+
+    float3 worldIrradiance = sumRgb / max(sumW, 1e-4f);
+    float skyVis = saturate(sumSkyVis / max(sumW, 1e-4f));
+
+    // Ground indirect room bounce cleanly in dark corners via XeGTAO
+    float ao = saturate(tGtao.SampleLevel(smpLinearClamp, i.uv, 0.0f).a);
+    float creviceWeight = lerp(0.10f, 1.0f, ao * ao);
+
+    uint packed = asuint(cPos.w);
+    float hemi = float((packed >> 13u) & 255u) * (1.0f / 254.8f);
+    uint packedMtl = ((packed >> 21u) & 15u) + (((packed & 0x80000000u) == 0u) ? 0u : 16u);
+    float mtl = float(packedMtl) * (1.0f / 31.0f) * 1.333333333f;
+    bool isFoliage = (abs(mtl - 0.47451f) <= 0.055f) || (abs(mtl - 0.15f) <= 0.045f) || (abs(mtl - 1.161290f) <= 0.030f);
+
+    // Physical Lambertian diffuse reflection (L_o = albedoLin * E):
+    // combine_1's hmodel() already provides full outdoor sky-dome hemisphere ambient, so do NOT add extra
+    // skyFill here. Keep World GI strongest indoors, under overhangs, and around campfires/doorways while
+    // attenuating gently on open high-hemi outdoor terrain and foliage so shadows stay deep and grounded.
+    float ssgiCoexistScale = (vParams.w > 0.5f) ? 0.45f : 0.85f;
+    float outdoorDamp = lerp(1.0f, 0.42f, smoothstep(0.32f, 0.78f, hemi));
+    float floraDamp = isFoliage ? 0.35f : 1.0f;
+    float3 albedoLin = pow(saturate(albedoSrgb), 2.2f);
+
+    float3 outGi = worldIrradiance * (vParams.x * ssgiCoexistScale * outdoorDamp * floraDamp) * albedoLin * creviceWeight;
+    if (any(isnan(outGi)) || any(isinf(outGi)))
+        outGi = float3(0.0f, 0.0f, 0.0f);
+
+    return float4(clamp(outGi, 0.0f, 1.45f), 0.0f);
+}

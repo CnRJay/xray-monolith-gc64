@@ -42,6 +42,7 @@ namespace
 
 		MaskedOcclusionCulling* m_moc = nullptr;
 		Fmatrix m_full;
+		Fvector m_cop{ 0.f, 0.f, 0.f };
 		float m_near = 0.f;
 		int m_res_want = 1;
 		int m_res_applied = -1;
@@ -89,8 +90,6 @@ namespace
 
 	void occ_moc::begin_frame(const Fmatrix& full, const Fvector& cop, float near_w)
 	{
-		(void)cop;
-
 		if (!m_moc)
 		{
 			// picks the best implementation the running cpu supports
@@ -109,6 +108,7 @@ namespace
 		}
 
 		m_full.set(full);
+		m_cop.set(cop);
 		m_near = near_w;
 		m_moc->SetNearClipPlane(near_w);
 		m_moc->ClearBuffer();
@@ -118,6 +118,33 @@ namespace
 	bool occ_moc::emit(occTri& T, const Fvector* verts)
 	{
 		(void)T;
+		const float w0 = verts[0].x * m_full._14 + verts[0].y * m_full._24 + verts[0].z * m_full._34 + m_full._44;
+		const float w1 = verts[1].x * m_full._14 + verts[1].y * m_full._24 + verts[1].z * m_full._34 + m_full._44;
+		const float w2 = verts[2].x * m_full._14 + verts[2].y * m_full._24 + verts[2].z * m_full._34 + m_full._44;
+		const float maxW = _max(w0, _max(w1, w2));
+		if (maxW <= m_near)
+			return false;
+
+		// Guard against coarse level.hom / cform occluders straddling or brushing the camera near plane
+		// (e.g. climbing onto cellar roofs or hugging walls): near-clipped triangles can fill the entire
+		// MOC buffer at z = near and cull the whole world behind them.
+		const float minW = _min(w0, _min(w1, w2));
+		if (minW <= m_near + 0.55f)
+		{
+			Fvector e1, e2, nrm, d0;
+			e1.sub(verts[1], verts[0]);
+			e2.sub(verts[2], verts[0]);
+			nrm.crossproduct(e1, e2);
+			const float nSq = nrm.square_magnitude();
+			if (nSq > 1e-8f)
+			{
+				d0.sub(m_cop, verts[0]);
+				const float planeDistSq = (d0.dotproduct(nrm) * d0.dotproduct(nrm)) / nSq;
+				if (planeDistSq < 0.50f * 0.50f)
+					return false;
+			}
+		}
+
 		m_batch.push_back(verts[0]);
 		m_batch.push_back(verts[1]);
 		m_batch.push_back(verts[2]);
