@@ -1,6 +1,6 @@
 #pragma once
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 
 #include <vector>
 #include <string>
@@ -71,4 +71,4 @@ namespace xrShaderCompiler
 	void RunValidationSuite();
 }
 
-#endif // USE_DX11
+#endif // USE_DX11 || USE_DX12

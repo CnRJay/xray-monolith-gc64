@@ -7,6 +7,7 @@
 #include "../xrRenderPC_R4/r4_texture_streamer.h"
 #include "../xrRenderPC_R4/r4_gpu_grass_cull.h"
 #include "../xrRenderPC_R4/r4_meshlet_culler.h"
+#include "../xrRenderPC_R4/r4_dxc_compiler.h"
 #endif
 
 
@@ -17,6 +18,7 @@ void CResourceManager::OnDeviceDestroy(BOOL)
 	CTextureStreamer::Instance().DrainAndShutdown();
 	CGpuGrassCuller::Instance().Destroy();
 	CMeshletManager::Instance().Destroy();
+	xrShaderCompiler::ShutdownDXC();
 #endif
 	m_textures_description.UnLoad();
 

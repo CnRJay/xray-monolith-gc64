@@ -1,7 +1,7 @@
 #include "stdafx.h"
 #include "r4_dxc_compiler.h"
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 
 #include <dxcapi.h>
 #include <wrl/client.h>
@@ -489,4 +489,4 @@ void main(
 	}
 }
 
-#endif // USE_DX11
+#endif // USE_DX11 || USE_DX12
