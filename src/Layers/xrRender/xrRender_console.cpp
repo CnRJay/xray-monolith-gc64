@@ -9,6 +9,7 @@
 #include "Debug/renderdoc_app.h" // r__rdc_capture
 #if RENDER == R_R4
 #include "../xrRenderPC_R4/r4_shader_cache.h"
+#include "../xrRenderPC_R4/r4_texture_streamer.h"
 #endif
 
 u32 ps_Preset = 2;
@@ -370,6 +371,7 @@ int ps_r4_native_bloom = 1;
 float ps_r4_native_bloom_intensity = 1.0f;
 float ps_r4_native_bloom_threshold = 1.05f;
 int ps_r4_reflex = 1;
+int ps_r4_low_latency = 1;
 int ps_r4_native_preset = 0;
 int ps_r4_native_sky = 1;
 float ps_r4_native_sky_blend = 0.65f;
@@ -407,6 +409,11 @@ int ps_r4_dlss_preset = 0;
 int ps_r4_upscaler_automipmap = 1;
 int ps_r4_shader_cache = 1;
 int ps_r4_shader_prewarm = 1;
+int ps_r4_tex_stream = 1;
+int ps_r4_tex_stream_budget_mb = 0; // 0 = auto via DXGI 1.4 QueryVideoMemoryInfo
+int ps_r4_tex_stream_upload_mb = 12;
+int ps_r4_tex_stream_tail_res = 128;
+int ps_r4_tex_stream_stats = 0;
 Fvector4 ps_ssfx_cascades_resolution = { 1.0f, 1.0f, 1.0f, 0.0f };
 Fvector4 ps_ssfx_cascades_delay = { 0.0f, 0.0f, 0.0f, 0.0f };
 Fvector4 ps_ssfx_ice = { 0.1f, 0.5f, 0.4f, 2.5f };
@@ -1868,6 +1875,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_dlss_preset", &ps_r4_dlss_preset, 0, 13);
 	CMD4(CCC_Integer, "r4_upscaler_automipmap", &ps_r4_upscaler_automipmap, 0, 1);
 	CMD4(CCC_Integer, "r4_reflex", &ps_r4_reflex, 0, 2);
+	CMD4(CCC_Integer, "r4_low_latency", &ps_r4_low_latency, 0, 2);
 	CMD4(CCC_Integer, "r4_shader_cache", &ps_r4_shader_cache, 0, 1);
 	CMD4(CCC_Integer, "r4_shader_prewarm", &ps_r4_shader_prewarm, 0, 1);
 #if RENDER == R_R4
@@ -1883,6 +1891,24 @@ void xrRender_initconsole()
 			virtual void Save(IWriter*) override {}
 		};
 		CMD1(CCC_ShaderCacheClear, "r4_shader_cache_clear");
+	}
+	CMD4(CCC_Integer, "r4_tex_stream", &ps_r4_tex_stream, 0, 1);
+	CMD4(CCC_Integer, "r4_tex_stream_budget_mb", &ps_r4_tex_stream_budget_mb, 0, 24576);
+	CMD4(CCC_Integer, "r4_tex_stream_upload_mb", &ps_r4_tex_stream_upload_mb, 1, 64);
+	CMD4(CCC_Integer, "r4_tex_stream_tail_res", &ps_r4_tex_stream_tail_res, 64, 256);
+	CMD4(CCC_Integer, "r4_tex_stream_stats", &ps_r4_tex_stream_stats, 0, 1);
+	{
+		class CCC_TexStreamDump : public IConsole_Command
+		{
+		public:
+			CCC_TexStreamDump(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+			virtual void Execute(LPCSTR) override
+			{
+				CTextureStreamer::Instance().DumpStats();
+			}
+			virtual void Save(IWriter*) override {}
+		};
+		CMD1(CCC_TexStreamDump, "r4_tex_stream_dump");
 	}
 #endif
 	{

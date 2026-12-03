@@ -59,10 +59,14 @@ public:
 
 	bool GetOptimalSettings(u32 displayW, u32 displayH, int qualityMode, u32& outRenderW, u32& outRenderH);
 
-	// Frame token + Streamline Reflex / PCL latency pacing
-	void BeginFrame(u32 frameIndex, int reflexMode);
+	// Frame token + Streamline Reflex / PCL latency pacing (decoupled Main/Render thread safe)
+	void BeginSimulationFrame(u32 frameIndex, int reflexMode, u32 frameLimitUs);
+	void OnSimulationEnd();
+	void OnRenderSubmitBegin();
 	void OnPrePresent();
 	void OnPostPresent();
+	bool IsReflexActive() const { return m_initialized && m_reflexSupported && m_appliedReflexMode > 0; }
+	bool IsReflexFrameLimitActive() const { return IsReflexActive() && m_appliedReflexLimitUs > 0; }
 
 	// Evaluate DLSS Super Resolution / DLAA for the given viewport
 	bool EvaluateDLSS(ID3D11DeviceContext* ctx, const SStreamlineDlssInputs& in);
@@ -80,8 +84,12 @@ private:
 	bool m_pclSupported = false;
 
 	int m_appliedReflexMode = -1;
-	u32 m_lastFrameIndex = 0;
-	void* m_currentFrameToken = nullptr; // sl::FrameToken*
+	u32 m_appliedReflexLimitUs = 0;
+	u32 m_simFrameIndex = 0;
+	u32 m_renderFrameIndex = 0;
+	void* m_simFrameToken = nullptr;    // sl::FrameToken* owned by Main Thread (Simulation stage)
+	void* m_renderFrameToken = nullptr; // sl::FrameToken* latched for Render Thread (Submit/DLSS/Present stage)
+	bool m_renderTokenFresh = false;    // True once latched for current render frame; cleared after Present
 
 	// Cached per-viewport DLSS config to avoid redundant slDLSSSetOptions calls
 	struct SVpCache

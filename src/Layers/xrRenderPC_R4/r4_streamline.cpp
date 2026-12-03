@@ -291,7 +291,12 @@ void CStreamlineManager::Shutdown()
 	m_reflexSupported = false;
 	m_pclSupported = false;
 	m_appliedReflexMode = -1;
-	m_currentFrameToken = nullptr;
+	m_appliedReflexLimitUs = 0;
+	m_simFrameIndex = 0;
+	m_renderFrameIndex = 0;
+	m_simFrameToken = nullptr;
+	m_renderFrameToken = nullptr;
+	m_renderTokenFresh = false;
 	m_vpCache[0] = {};
 	m_vpCache[1] = {};
 
@@ -322,72 +327,129 @@ bool CStreamlineManager::GetOptimalSettings(u32 displayW, u32 displayH, int qual
 	return true;
 }
 
-void CStreamlineManager::BeginFrame(u32 frameIndex, int reflexMode)
+void CStreamlineManager::BeginSimulationFrame(u32 frameIndex, int reflexMode, u32 frameLimitUs)
 {
 	if (!m_initialized || !m_fnGetNewFrameToken)
 		return;
 
-	m_lastFrameIndex = frameIndex;
+	m_simFrameIndex = (frameIndex > m_simFrameIndex) ? frameIndex : (m_simFrameIndex + 1u);
+	if (m_simFrameIndex <= m_renderFrameIndex)
+		m_simFrameIndex = m_renderFrameIndex + 1u;
 	sl::FrameToken* token = nullptr;
 	auto fnToken = reinterpret_cast<PFun_slGetNewFrameToken*>(m_fnGetNewFrameToken);
-	if (fnToken(token, &m_lastFrameIndex) == sl::Result::eOk && token)
-		m_currentFrameToken = token;
+	if (fnToken(token, &m_simFrameIndex) == sl::Result::eOk && token)
+		m_simFrameToken = token;
 
 	if (m_reflexSupported && m_fnReflexSetOptions)
 	{
 		const int mode = clampr(reflexMode, 0, 2);
-		if (mode != m_appliedReflexMode)
+		const u32 targetLimitUs = (mode > 0) ? frameLimitUs : 0u;
+		if (mode != m_appliedReflexMode || targetLimitUs != m_appliedReflexLimitUs)
 		{
 			sl::ReflexOptions ropts{};
 			ropts.mode = (mode == 2) ? sl::ReflexMode::eLowLatencyWithBoost :
 				((mode == 1) ? sl::ReflexMode::eLowLatency : sl::ReflexMode::eOff);
-			ropts.frameLimitUs = 0;
+			ropts.frameLimitUs = targetLimitUs;
 			ropts.useMarkersToOptimize = (mode > 0 && m_pclSupported);
 			auto fnSetReflex = reinterpret_cast<PFun_slReflexSetOptions*>(m_fnReflexSetOptions);
 			if (fnSetReflex(ropts) == sl::Result::eOk)
 			{
+				const bool modeChanged = (mode != m_appliedReflexMode);
 				m_appliedReflexMode = mode;
-				static const char* kNames[3] = { "Off", "On", "On + Boost" };
-				Msg("* [SL] Streamline Reflex set to %s.", kNames[mode]);
+				m_appliedReflexLimitUs = targetLimitUs;
+				if (modeChanged)
+				{
+					static const char* kNames[3] = { "Off", "On", "On + Boost" };
+					Msg("* [SL] Streamline Reflex set to %s.", kNames[mode]);
+				}
 			}
 		}
 
-		if (m_appliedReflexMode > 0 && m_fnReflexSleep && m_currentFrameToken)
+		if (m_appliedReflexMode > 0 && m_fnReflexSleep && m_simFrameToken)
 		{
+			PROF_EVENT("Streamline Reflex Sleep", PROF_CAT(Wait));
 			auto fnSleep = reinterpret_cast<PFun_slReflexSleep*>(m_fnReflexSleep);
-			fnSleep(*reinterpret_cast<sl::FrameToken*>(m_currentFrameToken));
+			fnSleep(*reinterpret_cast<sl::FrameToken*>(m_simFrameToken));
 		}
 	}
 
-	if (m_pclSupported && m_appliedReflexMode > 0 && m_fnPclSetMarker && m_currentFrameToken)
+	if (m_pclSupported && m_appliedReflexMode > 0 && m_fnPclSetMarker && m_simFrameToken)
 	{
 		auto fnMarker = reinterpret_cast<PFun_slPCLSetMarker*>(m_fnPclSetMarker);
-		const auto& tok = *reinterpret_cast<sl::FrameToken*>(m_currentFrameToken);
+		const auto& tok = *reinterpret_cast<sl::FrameToken*>(m_simFrameToken);
 		fnMarker(sl::PCLMarker::eSimulationStart, tok);
+	}
+}
+
+void CStreamlineManager::OnSimulationEnd()
+{
+	if (!m_initialized)
+		return;
+
+	if (m_pclSupported && m_appliedReflexMode > 0 && m_fnPclSetMarker && m_simFrameToken)
+	{
+		auto fnMarker = reinterpret_cast<PFun_slPCLSetMarker*>(m_fnPclSetMarker);
+		const auto& tok = *reinterpret_cast<sl::FrameToken*>(m_simFrameToken);
+		fnMarker(sl::PCLMarker::eSimulationEnd, tok);
+	}
+
+	// Latch simulation frame token for the Render Thread at the quiescent sync boundary
+	if (m_simFrameToken)
+	{
+		m_renderFrameToken = m_simFrameToken;
+		m_renderFrameIndex = m_simFrameIndex;
+		m_simFrameToken = nullptr;
+		m_renderTokenFresh = true;
+	}
+}
+
+void CStreamlineManager::OnRenderSubmitBegin()
+{
+	if (!m_initialized)
+		return;
+
+	// If BeginSimulationFrame was skipped on this frame (e.g. dwPrecacheFrame > 0 or loading screen),
+	// allocate a fresh FrameToken so Streamline never receives new constants on a stale frame token.
+	if (!m_renderTokenFresh && m_fnGetNewFrameToken)
+	{
+		m_renderFrameIndex = std::max(m_renderFrameIndex, m_simFrameIndex) + 1u;
+		sl::FrameToken* token = nullptr;
+		auto fnToken = reinterpret_cast<PFun_slGetNewFrameToken*>(m_fnGetNewFrameToken);
+		if (fnToken(token, &m_renderFrameIndex) == sl::Result::eOk && token)
+		{
+			m_renderFrameToken = token;
+			m_renderTokenFresh = true;
+		}
+	}
+
+	if (m_pclSupported && m_appliedReflexMode > 0 && m_fnPclSetMarker && m_renderFrameToken)
+	{
+		auto fnMarker = reinterpret_cast<PFun_slPCLSetMarker*>(m_fnPclSetMarker);
+		const auto& tok = *reinterpret_cast<sl::FrameToken*>(m_renderFrameToken);
 		fnMarker(sl::PCLMarker::eRenderSubmitStart, tok);
 	}
 }
 
 void CStreamlineManager::OnPrePresent()
 {
-	if (!m_initialized || !m_pclSupported || m_appliedReflexMode <= 0 || !m_fnPclSetMarker || !m_currentFrameToken)
+	if (!m_initialized || !m_pclSupported || m_appliedReflexMode <= 0 || !m_fnPclSetMarker || !m_renderFrameToken)
 		return;
 
 	auto fnMarker = reinterpret_cast<PFun_slPCLSetMarker*>(m_fnPclSetMarker);
-	const auto& tok = *reinterpret_cast<sl::FrameToken*>(m_currentFrameToken);
+	const auto& tok = *reinterpret_cast<sl::FrameToken*>(m_renderFrameToken);
 	fnMarker(sl::PCLMarker::eRenderSubmitEnd, tok);
 	fnMarker(sl::PCLMarker::ePresentStart, tok);
 }
 
 void CStreamlineManager::OnPostPresent()
 {
-	if (!m_initialized || !m_pclSupported || m_appliedReflexMode <= 0 || !m_fnPclSetMarker || !m_currentFrameToken)
-		return;
-
-	auto fnMarker = reinterpret_cast<PFun_slPCLSetMarker*>(m_fnPclSetMarker);
-	const auto& tok = *reinterpret_cast<sl::FrameToken*>(m_currentFrameToken);
-	fnMarker(sl::PCLMarker::ePresentEnd, tok);
-	fnMarker(sl::PCLMarker::eSimulationEnd, tok);
+	if (m_initialized && m_pclSupported && m_appliedReflexMode > 0 && m_fnPclSetMarker && m_renderFrameToken)
+	{
+		auto fnMarker = reinterpret_cast<PFun_slPCLSetMarker*>(m_fnPclSetMarker);
+		const auto& tok = *reinterpret_cast<sl::FrameToken*>(m_renderFrameToken);
+		fnMarker(sl::PCLMarker::ePresentEnd, tok);
+	}
+	m_renderTokenFresh = false;
 }
 
 void CStreamlineManager::FreeViewportResources(u32 viewportId)
@@ -411,18 +473,18 @@ bool CStreamlineManager::EvaluateDLSS(ID3D11DeviceContext* ctx, const SStreamlin
 		in.renderWidth == 0 || in.renderHeight == 0 || in.displayWidth == 0 || in.displayHeight == 0)
 		return false;
 
-	// Ensure we have a valid FrameToken for this frame
-	if (!m_currentFrameToken || m_lastFrameIndex != in.frameIndex)
+	// Ensure we have a valid Render FrameToken for this frame
+	if (!m_renderFrameToken)
 	{
-		m_lastFrameIndex = in.frameIndex;
+		m_renderFrameIndex = in.frameIndex;
 		sl::FrameToken* token = nullptr;
 		auto fnToken = reinterpret_cast<PFun_slGetNewFrameToken*>(m_fnGetNewFrameToken);
-		if (fnToken(token, &m_lastFrameIndex) != sl::Result::eOk || !token)
+		if (fnToken(token, &m_renderFrameIndex) != sl::Result::eOk || !token)
 			return false;
-		m_currentFrameToken = token;
+		m_renderFrameToken = token;
 	}
 
-	const sl::FrameToken& frameToken = *reinterpret_cast<sl::FrameToken*>(m_currentFrameToken);
+	const sl::FrameToken& frameToken = *reinterpret_cast<sl::FrameToken*>(m_renderFrameToken);
 	sl::ViewportHandle viewport(in.viewportId);
 	const u32 slot = (in.viewportId == 0) ? 0u : 1u;
 

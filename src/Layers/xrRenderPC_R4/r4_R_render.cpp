@@ -21,6 +21,7 @@
 #include "r4_upscaler.h"
 #include "r4_streamline.h"
 #include "r4_fsr3.h"
+#include "r4_texture_streamer.h"
 
 // set all per-viewport camera globals from an explicit view/proj/proj_hud
 // called by SetActive, the main path still uses on_idle
@@ -539,6 +540,8 @@ void CRender::RenderSubmit()
 	svp_stats::frame_begin();
 	svp_stats::section_begin(svp_stats::SEC_FRAME);
 
+	CTextureStreamer::Instance().Update(HW.pContext, Device.m_rt_view.dwFrame);
+
 	const bool svp = m_rt_svp;
 	const BOOL bSUN = m_rt_bSUN;
 
@@ -673,6 +676,8 @@ void CRender::Render()
 
 	if ((Device.dwFrame % (u32)ps_r__tex_evict_interval) == 0)
 		dxRenderDeviceRender::Instance().Resources->EvictStalledTextures();
+
+	CTextureStreamer::Instance().Update(HW.pContext, Device.dwFrame);
 
 	//.	VERIFY					(g_pGameLevel && g_pGameLevel->pHUD);
 

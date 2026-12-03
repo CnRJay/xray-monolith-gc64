@@ -441,6 +441,50 @@ u32 dxRenderDeviceRender::GetCacheStatPolys()
 #include "../xrRenderPC_R4/r4_reflex.h"
 #endif
 
+void dxRenderDeviceRender::LowLatencyFrameBegin(u32 frameIndex, u32 frameLimitFps)
+{
+#if defined(USE_DX11)
+	if (!HW.pDevice)
+		return;
+
+	const u32 frameLimitUs = (frameLimitFps > 0) ? (1000000u / frameLimitFps) : 0u;
+	const bool reflexActive = CNvReflex::Instance().OnSimulationBegin(
+		HW.pDevice, frameIndex, ps_r4_reflex, frameLimitUs, HW.Caps.id_vendor);
+
+	// Never double-wait when NVIDIA Reflex is pacing the frame.
+	// On AMD / Intel / non-Reflex setups, wait on the DXGI 1.3 waitable swapchain
+	// right before input polling to cut 1-2 frames of driver-queued mouse latency.
+	if (!reflexActive && ps_r4_low_latency > 0)
+	{
+		const UINT desiredLatency = (ps_r__max_frame_latency > 0)
+			? (UINT)clampr(ps_r__max_frame_latency, 1, 4)
+			: ((ps_r4_low_latency >= 2) ? 1u : 2u);
+		HW.ApplyFrameLatency(desiredLatency);
+		HW.WaitForFrameLatencyObject();
+	}
+#else
+	(void)frameIndex;
+	(void)frameLimitFps;
+#endif
+}
+
+void dxRenderDeviceRender::LowLatencySimulationEnd()
+{
+#if defined(USE_DX11)
+	if (HW.pDevice)
+		CNvReflex::Instance().OnSimulationEnd(HW.pDevice);
+#endif
+}
+
+bool dxRenderDeviceRender::IsLowLatencyFrameLimitActive() const
+{
+#if defined(USE_DX11)
+	return CNvReflex::Instance().IsReflexFrameLimitActive();
+#else
+	return false;
+#endif
+}
+
 void dxRenderDeviceRender::Begin()
 {
 #if !defined(USE_DX10) && !defined(USE_DX11)
@@ -448,7 +492,7 @@ void dxRenderDeviceRender::Begin()
 #endif	//	USE_DX10
 
 #if defined(USE_DX11)
-	CNvReflex::Instance().OnFrameBegin(HW.pDevice, ps_r4_reflex, HW.Caps.id_vendor);
+	CNvReflex::Instance().OnRenderSubmitBegin(HW.pDevice);
 	if (ps_r__gpu_timeline)
 		gpu_timeline::frame_start();
 #endif
@@ -536,6 +580,7 @@ void dxRenderDeviceRender::End()
 # endif
 		const HRESULT hr = HW.m_pSwapChain->Present(present_interval, present_flags);
 # if defined(USE_DX11)
+		HW.NotifySwapChainPresented();
 		CNvReflex::Instance().OnPostPresent(HW.pDevice);
 # endif
 		svp_stats_present_ms = present_timer.GetElapsed_ms_f();

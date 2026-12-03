@@ -67,6 +67,9 @@ public:
 #if defined(USE_DX10) || defined(USE_DX11)
 	ID3DShaderResourceView*				get_SRView() {return m_pSRView;}
 #endif	//	USE_DX10
+#if defined(USE_DX11)
+	void								SwapStreamedSurface(ID3DBaseTexture* newSurf, ID3D11ShaderResourceView* newSrv, u32 newMemBytes);
+#endif
 
 private:
 	IC void wait_for_loading() const { while (flags.bLoading){SwitchToThread();} }
@@ -96,6 +99,7 @@ public: //	Public class members (must be encapsulated furthur)
     u32 dwLastUsedFrame = 0; // frame index of last Apply() call — used for eviction
     // Set by owners that copy the surface instead of applying it, eviction skips these
     bool bNoEvict = false;
+    bool bStreamed = false; // Managed by CTextureStreamer (mip-level streaming)
 
 	xr_delegate<void(u32)> bind;
 

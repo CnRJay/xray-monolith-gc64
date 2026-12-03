@@ -591,8 +591,42 @@ void CHW::CreateDevice(HWND hwnd, bool move_window)
         }
     }
 
-    // create swapchain
-    R_CHK(m_pFactory->CreateSwapChainForHwnd(pDevice, m_hWnd, &sd, &sd_fullscreen, NULL, &m_pSwapChain));
+    // create swapchain (prefer DXGI 1.3 waitable swapchain for low-latency pre-input pacing on all GPUs)
+    m_bWaitableSwapChain = false;
+    m_hFrameLatencyWaitable = nullptr;
+    m_appliedMaxFrameLatency = 0;
+    m_bWaitableTokenHeld.store(false, std::memory_order_release);
+
+    const bool tryWaitable = !Core.ParamsData.test(ECoreParams::dxgi_old);
+    if (tryWaitable)
+        sd.Flags |= DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+
+    HRESULT hrSC = m_pFactory->CreateSwapChainForHwnd(pDevice, m_hWnd, &sd, &sd_fullscreen, NULL, &m_pSwapChain);
+    if (FAILED(hrSC) && tryWaitable)
+    {
+        Msg("~ [DXGI] CreateSwapChainForHwnd with FRAME_LATENCY_WAITABLE_OBJECT failed (hr=0x%08x); retrying standard flip swapchain.", (u32)hrSC);
+        sd.Flags &= ~DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+        hrSC = m_pFactory->CreateSwapChainForHwnd(pDevice, m_hWnd, &sd, &sd_fullscreen, NULL, &m_pSwapChain);
+    }
+    R_CHK(hrSC);
+
+    if (sd.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT)
+    {
+        IDXGISwapChain2* sc2 = nullptr;
+        if (SUCCEEDED(m_pSwapChain->QueryInterface(__uuidof(IDXGISwapChain2), reinterpret_cast<void**>(&sc2))) && sc2)
+        {
+            m_bWaitableSwapChain = true;
+            const UINT initLatency = (ps_r__max_frame_latency > 0)
+                ? (UINT)clampr(ps_r__max_frame_latency, 1, 4)
+                : ((ps_r4_low_latency >= 2) ? 1u : 2u);
+            sc2->SetMaximumFrameLatency(initLatency);
+            m_appliedMaxFrameLatency = initLatency;
+            m_hFrameLatencyWaitable = sc2->GetFrameLatencyWaitableObject();
+            sc2->Release();
+            Msg("* [DXGI] Waitable low-latency swapchain enabled (max_latency=%u, buffers=%u).",
+                m_appliedMaxFrameLatency, sd.BufferCount);
+        }
+    }
 
     // setup colorspace
     // HDR10 (U10 output) -> DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
@@ -769,12 +803,22 @@ void CHW::DestroyDevice()
                 cd.Width,
                 cd.Height,
                 cd.Format,
-                DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH));
+                GetSwapChainFlags()));
 
             UpdateViews();
 #endif
 		}
     }
+#if defined(USE_DX11)
+    if (m_hFrameLatencyWaitable)
+    {
+        CloseHandle(m_hFrameLatencyWaitable);
+        m_hFrameLatencyWaitable = nullptr;
+    }
+    m_bWaitableSwapChain = false;
+    m_appliedMaxFrameLatency = 0;
+    m_bWaitableTokenHeld.store(false, std::memory_order_release);
+#endif
     _SHOW_REF("refCount:m_pSwapChain", m_pSwapChain);
     _RELEASE(m_pSwapChain);
 #if defined(USE_DX11)
@@ -801,6 +845,69 @@ void CHW::DestroyDevice()
     free_vid_mode_list();
 #endif
 }
+
+#if defined(USE_DX11)
+UINT CHW::GetSwapChainFlags() const
+{
+    UINT flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
+    if (m_SupportsVRR)
+        flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+    if (m_bWaitableSwapChain)
+        flags |= DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+    return flags;
+}
+
+void CHW::ApplyFrameLatency(UINT maxLatency)
+{
+    maxLatency = clampr(maxLatency, 1u, 4u);
+    if (maxLatency == m_appliedMaxFrameLatency)
+        return;
+
+    if (m_bWaitableSwapChain && m_pSwapChain)
+    {
+        IDXGISwapChain2* sc2 = nullptr;
+        if (SUCCEEDED(m_pSwapChain->QueryInterface(__uuidof(IDXGISwapChain2), reinterpret_cast<void**>(&sc2))) && sc2)
+        {
+            if (SUCCEEDED(sc2->SetMaximumFrameLatency(maxLatency)))
+                m_appliedMaxFrameLatency = maxLatency;
+            sc2->Release();
+            return;
+        }
+    }
+
+    if (pDevice)
+    {
+        IDXGIDevice1* dxgiDev1 = nullptr;
+        if (SUCCEEDED(pDevice->QueryInterface(__uuidof(IDXGIDevice1), reinterpret_cast<void**>(&dxgiDev1))) && dxgiDev1)
+        {
+            if (SUCCEEDED(dxgiDev1->SetMaximumFrameLatency(maxLatency)))
+                m_appliedMaxFrameLatency = maxLatency;
+            dxgiDev1->Release();
+        }
+    }
+}
+
+void CHW::WaitForFrameLatencyObject()
+{
+    if (!m_bWaitableSwapChain || !m_hFrameLatencyWaitable)
+        return;
+
+    // Pair every wait strictly 1:1 with an actual Present() so skipped frames
+    // (minimized, loading screen, legacy SVP) never leak waitable semaphore credits.
+    if (m_bWaitableTokenHeld.load(std::memory_order_acquire))
+        return;
+
+    PROF_EVENT("DXGI Waitable Frame Latency", PROF_CAT(Wait));
+    const DWORD res = WaitForSingleObjectEx(m_hFrameLatencyWaitable, 100, FALSE);
+    if (res == WAIT_OBJECT_0)
+        m_bWaitableTokenHeld.store(true, std::memory_order_release);
+}
+
+void CHW::NotifySwapChainPresented()
+{
+    m_bWaitableTokenHeld.store(false, std::memory_order_release);
+}
+#endif
 
 //////////////////////////////////////////////////////////////////////
 // Resetting device
@@ -889,10 +996,7 @@ void CHW::Reset(HWND hwnd)
 #endif
 
 #if defined(USE_DX11)
-    UINT flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
-    if (m_SupportsVRR) {
-        flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
-    }
+    const UINT flags = GetSwapChainFlags();
 
     // capture explicitly (the shipping CHK_DX does nothing) so a resize failure or a removed device (TDR)
     // is logged instead of silently corrupting the swapchain and faulting in the UpdateViews GetBuffer
@@ -902,6 +1006,7 @@ void CHW::Reset(HWND hwnd)
         cd.Height,
         cd.Format,
         flags);
+    m_bWaitableTokenHeld.store(false, std::memory_order_release);
     if (FAILED(_hr_resize) || pDevice->GetDeviceRemovedReason() != S_OK)
         Msg("! [CHW::Reset] ResizeBuffers hr=0x%08x removed=0x%08x", _hr_resize, pDevice->GetDeviceRemovedReason());
 #elif defined(USE_DX10)
@@ -1142,10 +1247,7 @@ void CHW::OnAppActivate()
 
         const auto& cd = m_ChainDesc;
 
-        UINT flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
-        if (m_SupportsVRR) {
-            flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
-        }
+        const UINT flags = GetSwapChainFlags();
 
         m_pSwapChain->ResizeBuffers(
             cd.BufferCount,
@@ -1153,6 +1255,7 @@ void CHW::OnAppActivate()
             cd.Height,
             cd.Format,
             flags);
+        m_bWaitableTokenHeld.store(false, std::memory_order_release);
 
         UpdateViews();
 #endif
@@ -1188,10 +1291,7 @@ void CHW::OnAppDeactivate()
 
         const auto& cd = m_ChainDesc;
 
-        UINT flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
-        if (m_SupportsVRR) {
-            flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
-        }
+        const UINT flags = GetSwapChainFlags();
 
         m_pSwapChain->ResizeBuffers(
             cd.BufferCount,
@@ -1199,6 +1299,7 @@ void CHW::OnAppDeactivate()
             cd.Height,
             cd.Format,
             flags);
+        m_bWaitableTokenHeld.store(false, std::memory_order_release);
 
         UpdateViews();
 #endif

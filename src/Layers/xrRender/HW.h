@@ -9,6 +9,7 @@
 #if defined(USE_DX11)
 #include <d3d11_4.h>
 #include <dxgi1_4.h>
+#include <atomic>
 #endif
 
 #include "hwcaps.h"
@@ -102,6 +103,15 @@ public:
 	bool							m_bUsePerfhud;
 	D3D_FEATURE_LEVEL				FeatureLevel;
 	bool 							m_SupportsVRR; // whether we can use DXGI_PRESENT_ALLOW_TEARING etc.
+	HANDLE							m_hFrameLatencyWaitable = nullptr;
+	bool							m_bWaitableSwapChain = false;
+	UINT							m_appliedMaxFrameLatency = 0;
+	std::atomic<bool>				m_bWaitableTokenHeld{ false };
+
+	UINT GetSwapChainFlags() const;
+	void ApplyFrameLatency(UINT maxLatency);
+	void WaitForFrameLatencyObject();
+	void NotifySwapChainPresented();
 #elif defined(USE_DX10)
 public:
 	IDXGIAdapter*			m_pAdapter;	//	pD3D equivalent

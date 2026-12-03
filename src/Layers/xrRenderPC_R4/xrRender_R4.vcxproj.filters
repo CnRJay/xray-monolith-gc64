@@ -228,6 +228,9 @@
     <ClInclude Include="r4_shader_cache.h">
       <Filter>Core</Filter>
     </ClInclude>
+    <ClInclude Include="r4_texture_streamer.h">
+      <Filter>Core</Filter>
+    </ClInclude>
     <ClInclude Include="..\xrRender\r__dsgraph_types.h">
       <Filter>Core</Filter>
     </ClInclude>
@@ -1580,6 +1583,9 @@
       <Filter>Core</Filter>
     </ClCompile>
     <ClCompile Include="r4_shader_cache.cpp">
+      <Filter>Core</Filter>
+    </ClCompile>
+    <ClCompile Include="r4_texture_streamer.cpp">
       <Filter>Core</Filter>
     </ClCompile>
     <ClCompile Include="..\xrRender\light_vis.cpp">

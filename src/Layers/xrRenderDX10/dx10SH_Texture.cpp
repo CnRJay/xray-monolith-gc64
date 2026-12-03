@@ -16,6 +16,9 @@ void fix_texture_name(LPSTR fn);
 #include "../xrRender/dxRenderDeviceRender.h"
 
 #include "StateManager/dx10ShaderResourceStateCache.h"
+#if defined(USE_DX11)
+#include "../xrRenderPC_R4/r4_texture_streamer.h"
+#endif
 
 #define		PRIORITY_HIGH	12
 #define		PRIORITY_NORMAL	8
@@ -161,9 +164,43 @@ ID3DBaseTexture* CTexture::surface_get()
 	if (flags.bLoadedAsStaging)
 		ProcessStaging();
 
+#if defined(USE_DX11)
+	if (bStreamed)
+	{
+		bNoEvict = true;
+		CTextureStreamer::Instance().PinTexture(this);
+	}
+#endif
+
 	if (pSurface) pSurface->AddRef();
 	return pSurface;
 }
+
+#if defined(USE_DX11)
+void CTexture::SwapStreamedSurface(ID3DBaseTexture* newSurf, ID3D11ShaderResourceView* newSrv, u32 newMemBytes)
+{
+	if (!unsafe_set)
+	{
+		_RELEASE(pSurface);
+		_RELEASE(m_pSRView);
+	}
+
+	pSurface = newSurf;
+	m_pSRView = newSrv;
+	desc_cache = newSurf;
+	if (newSurf)
+	{
+		D3D_RESOURCE_DIMENSION type;
+		newSurf->GetType(&type);
+		if (D3D_RESOURCE_DIMENSION_TEXTURE2D == type)
+			static_cast<ID3DTexture2D*>(newSurf)->GetDesc(&desc);
+	}
+	flags.MemoryUsage = std::min<u32>(newMemBytes, 0x07FFFFFFu);
+	flags.bLoadedAsStaging = FALSE;
+	flags.bLoaded = TRUE;
+	flags.bLoading = FALSE;
+}
+#endif
 
 void CTexture::PostLoad()
 {
@@ -735,24 +772,48 @@ void CTexture::Load()
 	{
 		// Normal texture
 		u32 mem = 0;
-		//pSurface = ::RImplementation.texture_load	(*cName,mem);
-		pSurface = ::RImplementation.texture_load(*cName, mem, true);
-
-		if (GetUsage() == D3D_USAGE_STAGING)
+#if defined(USE_DX11)
+		ID3DBaseTexture* streamedSurf = nullptr;
+		ID3D11ShaderResourceView* streamedSrv = nullptr;
+		if (CTextureStreamer::Instance().TryLoadTexture(this, *cName, streamedSurf, streamedSrv, mem))
 		{
-			flags.bLoadedAsStaging = TRUE;
+			bStreamed = true;
+			pSurface = streamedSurf;
+			m_pSRView = streamedSrv;
+			desc_cache = streamedSurf;
+			if (streamedSurf)
+			{
+				D3D_RESOURCE_DIMENSION type;
+				streamedSurf->GetType(&type);
+				if (D3D_RESOURCE_DIMENSION_TEXTURE2D == type)
+					static_cast<ID3DTexture2D*>(streamedSurf)->GetDesc(&desc);
+			}
+			flags.MemoryUsage = std::min<u32>(mem, 0x07FFFFFFu);
+			flags.bLoadedAsStaging = FALSE;
 			bCreateView = false;
 		}
-
-		// Calc memory usage and preload into vid-mem
-		if (pSurface)
+		else
+#endif
 		{
-			// pSurface->SetPriority	(PRIORITY_NORMAL);
-			flags.MemoryUsage = mem;
+			//pSurface = ::RImplementation.texture_load	(*cName,mem);
+			pSurface = ::RImplementation.texture_load(*cName, mem, true);
+
+			if (GetUsage() == D3D_USAGE_STAGING)
+			{
+				flags.bLoadedAsStaging = TRUE;
+				bCreateView = false;
+			}
+
+			// Calc memory usage and preload into vid-mem
+			if (pSurface)
+			{
+				// pSurface->SetPriority	(PRIORITY_NORMAL);
+				flags.MemoryUsage = std::min<u32>(mem, 0x07FFFFFFu);
+			}
+			
+			if (pSurface && bCreateView)
+				CHK_DX(HW.pDevice->CreateShaderResourceView(pSurface, NULL, &m_pSRView));
 		}
-		
-		if (pSurface && bCreateView)
-			CHK_DX(HW.pDevice->CreateShaderResourceView(pSurface, NULL, &m_pSRView));
 	}
 	PostLoad();
 	flags.bLoading = false;
@@ -779,6 +840,13 @@ void CTexture::Unload()
 
 	flags.bLoaded = FALSE;
 	flags.bLoadedAsStaging = FALSE;
+#if defined(USE_DX11)
+	if (bStreamed)
+	{
+		CTextureStreamer::Instance().UnregisterTexture(this);
+		bStreamed = false;
+	}
+#endif
 	if (!seqDATA.empty())
 	{
 		for (u32 I = 0; I < seqDATA.size(); I++)

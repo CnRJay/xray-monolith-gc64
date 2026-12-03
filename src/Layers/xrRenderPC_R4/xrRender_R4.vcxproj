@@ -578,6 +578,7 @@
     <ClInclude Include="r4_native_world_gi.h" />
     <ClInclude Include="r4_native_graphics.h" />
     <ClInclude Include="r4_shader_cache.h" />
+    <ClInclude Include="r4_texture_streamer.h" />
     <ClInclude Include="r4_streamline.h" />
     <ClInclude Include="r4_fsr3.h" />
     <ClInclude Include="r4_upscaler.h" />
@@ -827,6 +828,7 @@
     <ClCompile Include="r4_native_world_gi.cpp" />
     <ClCompile Include="r4_native_graphics.cpp" />
     <ClCompile Include="r4_shader_cache.cpp" />
+    <ClCompile Include="r4_texture_streamer.cpp" />
     <ClCompile Include="r4_streamline.cpp" />
     <ClCompile Include="r4_fsr3.cpp">
       <AdditionalIncludeDirectories>$(SolutionDir)3rd party\ffx_fsr3_dx11\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>

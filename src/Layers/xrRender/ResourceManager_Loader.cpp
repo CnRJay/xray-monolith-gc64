@@ -3,11 +3,17 @@
 
 #include "ResourceManager.h"
 #include "blenders\blender.h"
+#if defined(USE_DX11)
+#include "../xrRenderPC_R4/r4_texture_streamer.h"
+#endif
 
 
 void CResourceManager::OnDeviceDestroy(BOOL)
 {
 	if (RDEVICE.b_is_Ready) return;
+#if defined(USE_DX11)
+	CTextureStreamer::Instance().DrainAndShutdown();
+#endif
 	m_textures_description.UnLoad();
 
 	// Matrices
