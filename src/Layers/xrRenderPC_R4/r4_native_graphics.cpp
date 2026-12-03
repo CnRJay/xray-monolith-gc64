@@ -2657,7 +2657,7 @@ void CNativeGraphics::PopulateSkyCloudCB(bool sunEnabled, bool isSVP)
 		// Weather mods like Atmospherics leave clouds_color at 0 and encode mood via weather cycles + skyboxes.
 		baseCov = weatherCov;
 	}
-	const float rawCov = clampr(_max(baseCov, 0.20f + rainClamped * 0.72f), 0.12f, 0.95f);
+	const float rawCov = clampr(_max(baseCov, 0.04f + rainClamped * 0.78f), 0.04f, 0.95f);
 	const float coverage = clampr(rawCov * covMult, 0.02f, 0.98f);
 	const float densityScale = 0.85f + rainClamped * 0.65f;
 

@@ -183,7 +183,7 @@ void main(uint3 id : SV_DispatchThreadID)
 
     bool isHud = (hudMask > 0.5f);
     float mtl = UnpackMtl(gpos.w);
-    bool isFlora = abs(mtl - 0.5f) <= 0.05f;
+    bool isFlora = IsFloraMtl(mtl);
 
     // Suppress mirror-like sky SSR on rough/porous wet dirt & soil while keeping puddles, wet asphalt, and metal crisp
     float worldSmoothGate = smoothstep(0.18f, 0.54f, gloss);

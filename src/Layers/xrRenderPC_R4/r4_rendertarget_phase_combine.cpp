@@ -888,14 +888,14 @@ void CRenderTarget::phase_combine()
 	// pip r__svp_skip_volumetric drops god rays on the scope pass (subtle at magnification)
 	if (!(svp_pass && ps_r__svp_skip_volumetric))
 	{
-		if (ps_r4_volumetric_froxels && !svp_pass && m_froxels)
+		if (ps_r4_native_graphics && ps_r4_volumetric_froxels && !svp_pass && m_froxels)
 		{
 			ID3D11RenderTargetView* targetRtv = RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT;
 			m_froxels->ApplyToScene(targetRtv, rt_Position->pTexture->get_SRView(),
 				rt_LUM_pool[0]->pTexture->get_SRView(),
 				Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, RImplementation.o.dx10_msaa != 0);
 		}
-		else if (ps_r4_volumetric_froxels && svp_pass && RImplementation.TargetMain && RImplementation.TargetMain->m_froxels)
+		else if (ps_r4_native_graphics && ps_r4_volumetric_froxels && svp_pass && RImplementation.TargetMain && RImplementation.TargetMain->m_froxels)
 		{
 			// Zero-cost True PIP scope volumetric fog & god rays via reprojection into TargetMain's solved 3D froxel volume
 			ID3D11RenderTargetView* targetRtv = RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT;

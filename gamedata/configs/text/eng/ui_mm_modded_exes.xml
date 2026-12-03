@@ -1818,7 +1818,7 @@
 		<text>Corner Shading Strength</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_gtao_intensity_desc">
-		<text>Controls how dark corner and crevice shadows appear. Lower values keep grass and foliage lighter near the ground.\nDefault: 0.65. (r4_native_gtao_intensity)</text>
+		<text>Controls how dark corner, crevice, and foliage shadows appear.\nDefault: 1.0. (r4_native_gtao_intensity)</text>
 	</string>
 
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_contact_shadows">
@@ -1856,7 +1856,7 @@
 		<text>Close Bounce Brightness</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssgi_intensity_desc">
-		<text>Adjusts how strong close-range bounced light looks.\nDefault: 1.25. (r4_native_ssgi_intensity)</text>
+		<text>Adjusts how strong close-range bounced light looks.\nDefault: 0.85. (r4_native_ssgi_intensity)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssgi_radius">
 		<text>Close Bounce Distance (m)</text>

@@ -82,40 +82,26 @@ float4 main(PSIn i) : SV_Target0
 
     // Ground indirect room bounce cleanly in dark corners via XeGTAO
     float ao = saturate(tGtao.SampleLevel(smpLinearClamp, i.uv, 0.0f).a);
-    float creviceWeight = lerp(0.14f, 1.0f, ao * ao);
+    float creviceWeight = lerp(0.10f, 1.0f, ao * ao);
 
-    // Subtle outdoor sky-dome hemisphere ambient fill (multiplied by true surface albedoLin below so dark
-    // green foliage, grass, and mud keep their rich natural hue instead of washing pale blue-grey).
-    float3 skyFill = float3(0.0f, 0.0f, 0.0f);
-    if (vSkyColor.w < 0.5f)
-    {
-        uint packed = asuint(cPos.w);
-        float hemi = float((packed >> 13u) & 255u) * (1.0f / 254.8f);
-        uint packedMtl = ((packed >> 21u) & 15u) + (((packed & 0x80000000u) == 0u) ? 0u : 16u);
-        float mtl = float(packedMtl) * (1.0f / 31.0f) * 1.333333333f;
-        bool isFoliage = (abs(mtl - 0.47451f) < 0.055f);
+    uint packed = asuint(cPos.w);
+    float hemi = float((packed >> 13u) & 255u) * (1.0f / 254.8f);
+    uint packedMtl = ((packed >> 21u) & 15u) + (((packed & 0x80000000u) == 0u) ? 0u : 16u);
+    float mtl = float(packedMtl) * (1.0f / 31.0f) * 1.333333333f;
+    bool isFoliage = (abs(mtl - 0.47451f) <= 0.055f) || (abs(mtl - 0.15f) <= 0.045f) || (abs(mtl - 1.161290f) <= 0.030f);
 
-        float3 worldN = normalize(mul(float4(centerN, 0.0f), mInvView).xyz);
-        float upFactor = isFoliage ? 0.58f : saturate(worldN.y * 0.50f + 0.50f);
-        // Gate by skyVis^2 so shaded bushes under eaves, sheds, or dense canopies stay deeply grounded
-        float openSky = smoothstep(0.22f, 0.70f, hemi) * lerp(0.15f, 1.0f, skyVis * skyVis);
-        // Only apply a subtle cool-sky bias under actual bright sunlight (never push blue on grey overcast days)
-        float sunLum = dot(max(vSunColor.rgb, 0.0f), float3(0.299f, 0.587f, 0.114f));
-        float sunnyAmt = (vSunDirWorld.w > 0.5f) ? saturate((sunLum - 0.18f) * 1.6f) : 0.0f;
-        float3 skyTint = lerp(float3(1.0f, 1.0f, 1.0f), float3(0.93f, 0.97f, 1.07f), sunnyAmt);
-        skyFill = max(vSkyColor.rgb, 0.0f) * skyTint * (openSky * upFactor * 0.065f);
-    }
-
-    // Physical Lambertian diffuse reflection (L_o = albedoLin * E): Enhanced Shaders / Atmospherics combine_1
-    // adds rt_Accumulator directly without multiplying by D.rgb, so multiplying by full linear albedo prevents
-    // untinted milky blue-grey wash on dark green foliage, grass, mud, and weathered wood while keeping
-    // interior plaster/concrete bounce rich and color-accurate.
-    float ssgiCoexistScale = (vParams.w > 0.5f) ? 1.15f : 1.75f;
+    // Physical Lambertian diffuse reflection (L_o = albedoLin * E):
+    // combine_1's hmodel() already provides full outdoor sky-dome hemisphere ambient, so do NOT add extra
+    // skyFill here. Keep World GI strongest indoors, under overhangs, and around campfires/doorways while
+    // attenuating gently on open high-hemi outdoor terrain and foliage so shadows stay deep and grounded.
+    float ssgiCoexistScale = (vParams.w > 0.5f) ? 0.45f : 0.85f;
+    float outdoorDamp = lerp(1.0f, 0.42f, smoothstep(0.32f, 0.78f, hemi));
+    float floraDamp = isFoliage ? 0.35f : 1.0f;
     float3 albedoLin = pow(saturate(albedoSrgb), 2.2f);
 
-    float3 outGi = (worldIrradiance * (vParams.x * ssgiCoexistScale) + skyFill) * albedoLin * creviceWeight;
+    float3 outGi = worldIrradiance * (vParams.x * ssgiCoexistScale * outdoorDamp * floraDamp) * albedoLin * creviceWeight;
     if (any(isnan(outGi)) || any(isinf(outGi)))
         outGi = float3(0.0f, 0.0f, 0.0f);
 
-    return float4(clamp(outGi, 0.0f, 1.85f), 0.0f);
+    return float4(clamp(outGi, 0.0f, 1.45f), 0.0f);
 }

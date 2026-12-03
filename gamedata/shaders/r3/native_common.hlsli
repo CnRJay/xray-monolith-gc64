@@ -77,8 +77,14 @@ float UnpackGBufHemi(float mtlHemi)
 float UnpackGBufMtl(float mtlHemi)
 {
     uint packed = asuint(mtlHemi);
-    uint packedMtl = ((packed >> 21u) & 15u) + (((packed & 0x8000u) == 0u) ? 0u : 16u);
+    uint packedMtl = ((packed >> 21u) & 15u) + (((packed & 0x80000000u) == 0u) ? 0u : 16u);
     return float(packedMtl) * (1.0f / 31.0f) * 1.333333333f;
+}
+
+bool IsFloraMtl(float mtl)
+{
+    // Supports vanilla Anomaly (0.4745 / 0.15), Enhanced Shaders, SSS, and Atmospherics v2.69 (1.16129)
+    return (abs(mtl - 0.47451f) <= 0.055f) || (abs(mtl - 0.15f) <= 0.045f) || (abs(mtl - 1.161290f) <= 0.030f);
 }
 
 float3 ReconstructViewPos(float2 uv, float viewZ)

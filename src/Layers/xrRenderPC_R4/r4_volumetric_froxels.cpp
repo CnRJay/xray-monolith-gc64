@@ -354,7 +354,7 @@ void CVolumetricFroxels::BeginFrame(bool sunEnabled)
 	m_volumeReadyThisFrame = false;
 	m_collectedLights.clear();
 
-	if (!ps_r4_volumetric_froxels || !HW.pDevice || !HW.pContext)
+	if (!ps_r4_native_graphics || !ps_r4_volumetric_froxels || !HW.pDevice || !HW.pContext)
 		return;
 	if (!EnsureShaders() || !EnsureVolumeResources(ps_r4_volumetric_quality))
 		return;
@@ -455,7 +455,10 @@ void CVolumetricFroxels::BeginFrame(bool sunEnabled)
 	m_cbData.vCascadeAndLights.set(0.f, zFar, 0.f, 0.f);
 	m_cbData.vScreenParams.set(float(RV.dwWidth), float(RV.dwHeight),
 		RV.dwWidth ? 1.0f / float(RV.dwWidth) : 0.f, RV.dwHeight ? 1.0f / float(RV.dwHeight) : 0.f);
-	m_cbData.vSunCascadeUVClip.set(1.0f / float(_max(RImplementation.o.smapsize, 512)), 0.0008f, 0.f, 0.28f);
+	// Keep clear blue skies crisp and deep (0.08) while letting foggy/rainy skies blend naturally (up to 0.26)
+	const float skyFogRate = clampr(fogDens / _max(fogFar, 50.0f), 0.0f, 0.015f);
+	const float skyVolScale = clampr(0.08f + skyFogRate * 14.0f + clampr(rainDens, 0.0f, 1.0f) * 0.14f, 0.08f, 0.26f);
+	m_cbData.vSunCascadeUVClip.set(1.0f / float(_max(RImplementation.o.smapsize, 512)), 0.0008f, 0.f, skyVolScale);
 	// Froxels v2: dual-octave multi-scattering, valley/swamp mist, and Atmospherics ssfx_* CVar hookup
 	const float ssfxVolMult = (ps_ssfx_volumetric.x > 0.01f) ? clampr(ps_ssfx_volumetric.x, 0.35f, 2.5f) : 1.0f;
 	const float ssfxFogMult = (ps_ssfx_fog_scattering > 0.01f) ? clampr(ps_ssfx_fog_scattering, 0.35f, 2.5f) : 1.0f;

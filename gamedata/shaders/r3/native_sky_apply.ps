@@ -135,16 +135,17 @@ float4 main(PSIn i) : SV_Target
         return float4(clamp(outRgb, 0.0f, 3.5f), saturate(outTrans));
     }
 
-    // Distant outdoor geometry: subtle Rayleigh + Mie aerial perspective haze
-    if (aerialStrength > 0.01f && viewZ > 45.0f)
+    // Distant outdoor geometry: subtle Rayleigh + Mie aerial perspective haze strictly on far silhouettes
+    // (> 85m) so mid-range hills, trees, and bushes preserve deep authored contrast without double-fogging.
+    if (aerialStrength > 0.01f && viewZ > 85.0f)
     {
-        float fogFar = max(vFogColorWorld.w, 120.0f);
-        float distNorm = saturate((viewZ - 45.0f) / max(fogFar * 1.45f, 180.0f));
-        float aerialAmt = distNorm * distNorm * 0.22f * aerialStrength;
+        float fogFar = max(vFogColorWorld.w, 160.0f);
+        float distNorm = saturate((viewZ - 85.0f) / max(fogFar * 1.65f, 240.0f));
+        float aerialAmt = distNorm * distNorm * 0.08f * aerialStrength;
 
         float cosTheta = dot(worldRay, vSunDirWorld.xyz);
-        float mie = pow(saturate(cosTheta), 6.0f) * vSunDirWorld.w * (1.0f - vCloudColor.w * 0.75f);
-        float3 aerialCol = lerp(vFogColorWorld.rgb, vSkyColor.rgb, 0.28f) + vCloudColor.rgb * (mie * 0.20f);
+        float mie = pow(saturate(cosTheta), 8.0f) * vSunDirWorld.w * (1.0f - vCloudColor.w * 0.75f);
+        float3 aerialCol = lerp(vFogColorWorld.rgb, vSkyColor.rgb, 0.28f) + vCloudColor.rgb * (mie * 0.14f);
         aerialCol *= tmScale;
 
         return float4(clamp(aerialCol * aerialAmt, 0.0f, 16.0f), saturate(1.0f - aerialAmt));

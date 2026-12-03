@@ -26,11 +26,11 @@ void main(uint3 id : SV_DispatchThreadID, uint gIdx : SV_GroupIndex)
         if (isfinite(lum) && lum > 1e-5f)
         {
             float2 uv = (float2(id.xy) + 0.5f) * (1.0f / 256.0f);
-            // Horizon-aware lower-center metering: prioritize playable ground, roads, buildings & NPCs
-            // and attenuate bright upper sky so clear morning/daylight skies never crush the ground into black.
-            float2 d = float2(uv.x * 2.0f - 1.0f, (uv.y - 0.58f) * 2.0f);
-            float skyDamp = lerp(0.32f, 1.0f, smoothstep(0.10f, 0.52f, uv.y));
-            float w = exp(-dot(d, d) * 1.10f) * skyDamp;
+            // Balanced center-weighted metering matching stock X-Ray luminance calibration while keeping
+            // enough sky contribution so bright mornings/daylight skies never overexpose hands, foliage, or terrain.
+            float2 d = float2(uv.x * 2.0f - 1.0f, (uv.y - 0.50f) * 2.0f);
+            float skyDamp = lerp(0.75f, 1.0f, smoothstep(0.05f, 0.30f, uv.y));
+            float w = exp(-dot(d, d) * 0.55f) * skyDamp;
             uint weightInt = max(1u, uint(w * 16.0f + 0.5f));
 
             float logLum = clamp((log2(lum) - HIST_MIN_LOG) * HIST_INV_RANGE, 0.0f, 1.0f);

@@ -89,7 +89,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
 
     float gloss = saturate(gcol.a);
     float mtl = NL_UnpackMtl(gpos.w);
-    bool isFoliage = (abs(mtl - NL_MAT_FLORA) < 0.055f);
+    bool isFoliage = NL_IsFloraMtl(mtl);
     float skinMask = SL_SkinMask(gcol.rgb, gloss, isFoliage);
 
     if (gloss <= 0.14f && skinMask <= 0.02f)

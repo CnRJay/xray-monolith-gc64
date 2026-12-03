@@ -105,7 +105,7 @@ local _full = filter_false(page {
 	}),
 	get_item_if_exists(track {
 		id = "r4_native_gtao_intensity",
-		def = 0.65,
+		def = 1.0,
 		step = 0.05,
 	}),
 
@@ -141,7 +141,7 @@ local _full = filter_false(page {
 	}),
 	get_item_if_exists(track {
 		id = "r4_native_ssgi_intensity",
-		def = 1.25,
+		def = 0.85,
 		step = 0.05,
 	}),
 	get_item_if_exists(track {
