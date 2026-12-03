@@ -5,6 +5,8 @@
 #include "blenders\blender.h"
 #if defined(USE_DX11)
 #include "../xrRenderPC_R4/r4_texture_streamer.h"
+#include "../xrRenderPC_R4/r4_gpu_grass_cull.h"
+#include "../xrRenderPC_R4/r4_meshlet_culler.h"
 #endif
 
 
@@ -13,6 +15,8 @@ void CResourceManager::OnDeviceDestroy(BOOL)
 	if (RDEVICE.b_is_Ready) return;
 #if defined(USE_DX11)
 	CTextureStreamer::Instance().DrainAndShutdown();
+	CGpuGrassCuller::Instance().Destroy();
+	CMeshletManager::Instance().Destroy();
 #endif
 	m_textures_description.UnLoad();
 

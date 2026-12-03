@@ -5,7 +5,9 @@
 #include "../xrRender/tga.h"
 #include "../../xrEngine/xrImage_Resampler.h"
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX11)
+#include "../xrRenderPC_R4/r4_image_io.h"
+#elif defined(USE_DX10)
 #include "d3dx10tex.h"
 #endif	//	USE_DX10
 
@@ -76,6 +78,25 @@ void CRender::ScreenshotImpl(ScreenshotMode mode, LPCSTR name, CMemoryWriter* me
 	{
 	case IRender_interface::SM_FOR_GAMESAVE:
 		{
+#ifdef USE_DX11
+			u32 srcW = 0, srcH = 0;
+			std::vector<u8> fullRGBA;
+			if (xrImageIO::ReadbackTextureToRGBA8(HW.pDevice, HW.pContext, pSrcTexture, srcW, srcH, fullRGBA))
+			{
+				std::vector<u8> smallRGBA(size_t(GAMESAVE_SIZE) * GAMESAVE_SIZE * 4u);
+				xrImageIO::ResizeRGBA8(fullRGBA.data(), srcW, srcH, smallRGBA.data(), GAMESAVE_SIZE, GAMESAVE_SIZE);
+				std::vector<u8> ddsBytes;
+				if (xrImageIO::EncodeRGBA8ToMemory(smallRGBA.data(), GAMESAVE_SIZE, GAMESAVE_SIZE, xrImageIO::EImageFormat::DDS_BC1, ddsBytes))
+				{
+					IWriter* fs = FS.w_open(name);
+					if (fs)
+					{
+						fs->w(ddsBytes.data(), (u32)ddsBytes.size());
+						FS.w_close(fs);
+					}
+				}
+			}
+#else
 			ID3DTexture2D* pSrcSmallTexture;
 
 			D3D_TEXTURE2D_DESC desc;
@@ -90,24 +111,12 @@ void CRender::ScreenshotImpl(ScreenshotMode mode, LPCSTR name, CMemoryWriter* me
 			desc.BindFlags = D3D10_BIND_SHADER_RESOURCE;
 			CHK_DX(HW.pDevice->CreateTexture2D( &desc, NULL, &pSrcSmallTexture ));
 
-			//	D3DX10_TEXTURE_LOAD_INFO *pLoadInfo
-
-#ifdef USE_DX11
-			CHK_DX(D3DX11LoadTextureFromTexture(HW.pContext, pSrcTexture,
-				NULL, pSrcSmallTexture ));
-#else
 			CHK_DX(D3DX10LoadTextureFromTexture( pSrcTexture,
 				NULL, pSrcSmallTexture ));
-#endif
 
 			// save (logical & physical)
 			ID3DBlob* saved = 0;
-#ifdef USE_DX11
-			HRESULT hr = D3DX11SaveTextureToMemory(HW.pContext, pSrcSmallTexture, D3DX11_IFF_DDS, &saved, 0);
-#else
 			HRESULT hr = D3DX10SaveTextureToMemory(pSrcSmallTexture, D3DX10_IFF_DDS, &saved, 0);
-			//HRESULT hr					= D3DXSaveTextureToFileInMemory (&saved,D3DXIFF_DDS,texture,0);
-#endif
 			if (hr == D3D_OK)
 			{
 				IWriter* fs = FS.w_open(name);
@@ -121,10 +130,37 @@ void CRender::ScreenshotImpl(ScreenshotMode mode, LPCSTR name, CMemoryWriter* me
 
 			// cleanup
 			_RELEASE(pSrcSmallTexture);
+#endif
 		}
 		break;
 	case IRender_interface::SM_FOR_MPSENDING:
 		{
+#ifdef USE_DX11
+			u32 srcW = 0, srcH = 0;
+			std::vector<u8> fullRGBA;
+			if (xrImageIO::ReadbackTextureToRGBA8(HW.pDevice, HW.pContext, pSrcTexture, srcW, srcH, fullRGBA))
+			{
+				std::vector<u8> smallRGBA(size_t(SM_FOR_SEND_WIDTH) * SM_FOR_SEND_HEIGHT * 4u);
+				xrImageIO::ResizeRGBA8(fullRGBA.data(), srcW, srcH, smallRGBA.data(), SM_FOR_SEND_WIDTH, SM_FOR_SEND_HEIGHT);
+				std::vector<u8> dds;
+				if (xrImageIO::EncodeRGBA8ToMemory(smallRGBA.data(), SM_FOR_SEND_WIDTH, SM_FOR_SEND_HEIGHT, xrImageIO::EImageFormat::DDS_BC1, dds))
+				{
+					if (!memory_writer)
+					{
+						IWriter* fs = FS.w_open(name);
+						if (fs)
+						{
+							fs->w(dds.data(), (u32)dds.size());
+							FS.w_close(fs);
+						}
+					}
+					else
+					{
+						memory_writer->w(dds.data(), (u32)dds.size());
+					}
+				}
+			}
+#else
 			ID3DTexture2D* pSrcSmallTexture;
 
 			D3D_TEXTURE2D_DESC desc;
@@ -139,23 +175,12 @@ void CRender::ScreenshotImpl(ScreenshotMode mode, LPCSTR name, CMemoryWriter* me
 			desc.BindFlags = D3D_BIND_SHADER_RESOURCE;
 			CHK_DX(HW.pDevice->CreateTexture2D( &desc, NULL, &pSrcSmallTexture ));
 
-			//	D3DX10_TEXTURE_LOAD_INFO *pLoadInfo
-
-#ifdef USE_DX11
-			CHK_DX(D3DX11LoadTextureFromTexture(HW.pContext, pSrcTexture,
-				NULL, pSrcSmallTexture ));
-#else
 			CHK_DX(D3DX10LoadTextureFromTexture( pSrcTexture,
 				NULL, pSrcSmallTexture ));
-#endif
+
 			// save (logical & physical)
 			ID3DBlob* saved = 0;
-#ifdef USE_DX11
-			HRESULT hr = D3DX11SaveTextureToMemory(HW.pContext, pSrcSmallTexture, D3DX11_IFF_DDS, &saved, 0);
-#else
 			HRESULT hr = D3DX10SaveTextureToMemory(pSrcSmallTexture, D3DX10_IFF_DDS, &saved, 0);
-			//HRESULT hr					= D3DXSaveTextureToFileInMemory (&saved,D3DXIFF_DDS,texture,0);
-#endif
 			if (hr == D3D_OK)
 			{
 				if (!memory_writer)
@@ -176,6 +201,7 @@ void CRender::ScreenshotImpl(ScreenshotMode mode, LPCSTR name, CMemoryWriter* me
 
 			// cleanup
 			_RELEASE(pSrcSmallTexture);
+#endif
 		}
 		break;
 	case IRender_interface::SM_NORMAL:
@@ -183,18 +209,34 @@ void CRender::ScreenshotImpl(ScreenshotMode mode, LPCSTR name, CMemoryWriter* me
 			string64 t_stemp;
 			string_path buf;
 			xr_sprintf(buf, sizeof(buf), "ss_%s_%s_(%s).%s", Core.UserName, timestamp(t_stemp),
-				(g_pGameLevel) ? g_pGameLevel->name().c_str() : "mainmenu", ps_r_screenshot_token == 0 ? "jpg" : (ps_r_screenshot_token == 1 ? "png" : "tga"));
-			ID3DBlob* saved = 0;
+				(g_pGameLevel) ? g_pGameLevel->name().c_str() : "mainmenu", ps_r_screenshot_token == 0 ? "jpg" : (ps_r_screenshot_token == 1 ? "png" : "bmp"));
 #ifdef USE_DX11
-			CHK_DX(D3DX11SaveTextureToMemory(HW.pContext, pSrcTexture, ps_r_screenshot_token == 0 ? D3DX11_IFF_JPG : (ps_r_screenshot_token == 1 ? D3DX11_IFF_PNG : D3DX11_IFF_BMP), &saved, 0));
+			u32 srcW = 0, srcH = 0;
+			std::vector<u8> fullRGBA;
+			if (xrImageIO::ReadbackTextureToRGBA8(HW.pDevice, HW.pContext, pSrcTexture, srcW, srcH, fullRGBA))
+			{
+				const xrImageIO::EImageFormat imgFmt =
+					(ps_r_screenshot_token == 0) ? xrImageIO::EImageFormat::JPG :
+					(ps_r_screenshot_token == 1) ? xrImageIO::EImageFormat::PNG :
+					xrImageIO::EImageFormat::BMP;
+				std::vector<u8> encoded;
+				if (xrImageIO::EncodeRGBA8ToMemory(fullRGBA.data(), srcW, srcH, imgFmt, encoded))
+				{
+					IWriter* fs = FS.w_open("$screenshots$", buf);
+					R_ASSERT(fs);
+					fs->w(encoded.data(), (u32)encoded.size());
+					FS.w_close(fs);
+				}
+			}
 #else
+			ID3DBlob* saved = 0;
 			CHK_DX(D3DX10SaveTextureToMemory( pSrcTexture, ps_r_screenshot_token == 0 ? D3DX10_IFF_JPG : (ps_r_screenshot_token == 1 ? D3DX10_IFF_PNG : D3DX10_IFF_BMP), &saved, 0));
-#endif
 			IWriter* fs = FS.w_open("$screenshots$", buf);
 			R_ASSERT(fs);
 			fs->w(saved->GetBufferPointer(), (u32)saved->GetBufferSize());
 			FS.w_close(fs);
 			_RELEASE(saved);
+#endif
 		}
 		break;
 	case IRender_interface::SM_FOR_LEVELMAP:
@@ -642,6 +684,31 @@ void CRender::TakeScreenshot(LPCSTR path, Fvector2 dimensions, DxEncoding encodi
 		break;
 	}
 
+#ifdef USE_DX11
+	{
+		u32 srcW = 0, srcH = 0;
+		std::vector<u8> fullRGBA;
+		if (xrImageIO::ReadbackTextureToRGBA8(HW.pDevice, HW.pContext, pSrcTexture, srcW, srcH, fullRGBA))
+		{
+			std::vector<u8> outRGBA(size_t(width) * height * 4u);
+			xrImageIO::ResizeRGBA8(fullRGBA.data(), srcW, srcH, outRGBA.data(), u32(width), u32(height));
+			const xrImageIO::EImageFormat encFmt =
+				(encoding == eDXE_A8R8G8B8) ? xrImageIO::EImageFormat::DDS_RGBA8 : xrImageIO::EImageFormat::DDS_BC1;
+			std::vector<u8> ddsBytes;
+			if (xrImageIO::EncodeRGBA8ToMemory(outRGBA.data(), u32(width), u32(height), encFmt, ddsBytes))
+			{
+				IWriter* fs = FS.w_open(fname);
+				if (fs)
+				{
+					fs->w(ddsBytes.data(), (u32)ddsBytes.size());
+					FS.w_close(fs);
+				}
+			}
+		}
+		_RELEASE(pSrcTexture);
+		return;
+	}
+#else
 	ID3DTexture2D* pSrcSmallTexture;
 
 	D3D_TEXTURE2D_DESC desc;
@@ -656,26 +723,12 @@ void CRender::TakeScreenshot(LPCSTR path, Fvector2 dimensions, DxEncoding encodi
 	desc.BindFlags = D3D10_BIND_SHADER_RESOURCE;
 	CHK_DX(HW.pDevice->CreateTexture2D(&desc, NULL, &pSrcSmallTexture));
 
-	//	D3DX10_TEXTURE_LOAD_INFO *pLoadInfo
-
-#ifdef USE_DX11
-	CHK_DX(D3DX11LoadTextureFromTexture(HW.pContext, pSrcTexture,
-		NULL, pSrcSmallTexture));
-#else
 	CHK_DX(D3DX10LoadTextureFromTexture(pSrcTexture,
 		NULL, pSrcSmallTexture));
-#endif
-
-	
 
 	// save (logical & physical)
 	ID3DBlob* saved = 0;
-#ifdef USE_DX11
-	HRESULT hr = D3DX11SaveTextureToMemory(HW.pContext, pSrcSmallTexture, D3DX11_IFF_DDS, &saved, 0);
-#else
 	HRESULT hr = D3DX10SaveTextureToMemory(pSrcSmallTexture, D3DX10_IFF_DDS, &saved, 0);
-	//HRESULT hr					= D3DXSaveTextureToFileInMemory (&saved,D3DXIFF_DDS,texture,0);
-#endif
 	if (hr == D3D_OK)
 	{
 		IWriter* fs = FS.w_open(fname);
@@ -690,6 +743,7 @@ void CRender::TakeScreenshot(LPCSTR path, Fvector2 dimensions, DxEncoding encodi
 	// cleanup
 	_RELEASE(pSrcSmallTexture);
 	_RELEASE(pSrcTexture);
+#endif
 }
 #else //DX
 // Antglobes: Export Screenshot Func + variable resolution & encoding

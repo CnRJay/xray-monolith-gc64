@@ -10,6 +10,8 @@
 #if RENDER == R_R4
 #include "../xrRenderPC_R4/r4_shader_cache.h"
 #include "../xrRenderPC_R4/r4_texture_streamer.h"
+#include "../xrRenderPC_R4/r4_meshlet_culler.h"
+#include "../xrRenderPC_R4/r4_dxc_compiler.h"
 #endif
 
 u32 ps_Preset = 2;
@@ -414,6 +416,12 @@ int ps_r4_tex_stream_budget_mb = 0; // 0 = auto via DXGI 1.4 QueryVideoMemoryInf
 int ps_r4_tex_stream_upload_mb = 12;
 int ps_r4_tex_stream_tail_res = 128;
 int ps_r4_tex_stream_stats = 0;
+int ps_r4_gpu_grass_cull = 1;
+int ps_r4_gpu_grass_hiz = 1;
+int ps_r4_dithered_lod = 1;
+int ps_r4_meshlets = 1;
+int ps_r4_meshlets_hiz = 1;
+int ps_r4_meshlets_cone = 1;
 Fvector4 ps_ssfx_cascades_resolution = { 1.0f, 1.0f, 1.0f, 0.0f };
 Fvector4 ps_ssfx_cascades_delay = { 0.0f, 0.0f, 0.0f, 0.0f };
 Fvector4 ps_ssfx_ice = { 0.1f, 0.5f, 0.4f, 2.5f };
@@ -1909,6 +1917,38 @@ void xrRender_initconsole()
 			virtual void Save(IWriter*) override {}
 		};
 		CMD1(CCC_TexStreamDump, "r4_tex_stream_dump");
+	}
+	CMD4(CCC_Integer, "r4_gpu_grass_cull", &ps_r4_gpu_grass_cull, 0, 1);
+	CMD4(CCC_Integer, "r4_gpu_grass_hiz", &ps_r4_gpu_grass_hiz, 0, 1);
+	CMD4(CCC_Integer, "r4_dithered_lod", &ps_r4_dithered_lod, 0, 1);
+	CMD4(CCC_Integer, "r4_meshlets", &ps_r4_meshlets, 0, 1);
+	CMD4(CCC_Integer, "r4_meshlets_hiz", &ps_r4_meshlets_hiz, 0, 1);
+	CMD4(CCC_Integer, "r4_meshlets_cone", &ps_r4_meshlets_cone, 0, 1);
+	{
+		class CCC_MeshletsDump : public IConsole_Command
+		{
+		public:
+			CCC_MeshletsDump(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+			virtual void Execute(LPCSTR) override
+			{
+				CMeshletManager::Instance().RequestDumpStats();
+			}
+			virtual void Save(IWriter*) override {}
+		};
+		CMD1(CCC_MeshletsDump, "r4_meshlets_dump");
+	}
+	{
+		class CCC_DxcTest : public IConsole_Command
+		{
+		public:
+			CCC_DxcTest(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+			virtual void Execute(LPCSTR) override
+			{
+				xrShaderCompiler::RunValidationSuite();
+			}
+			virtual void Save(IWriter*) override {}
+		};
+		CMD1(CCC_DxcTest, "r4_dxc_test");
 	}
 #endif
 	{

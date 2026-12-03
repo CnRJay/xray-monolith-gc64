@@ -8,6 +8,7 @@
 #include "../xrRenderPC_R4/r4_volumetric_froxels.h"
 #include "../xrRenderPC_R4/r4_native_graphics.h"
 #include "../xrRenderPC_R4/r4_native_lighting.h"
+#include "../xrRenderPC_R4/r4_meshlet_culler.h"
 #include <tbb/parallel_for.h>
 #include <tbb/blocked_range.h>
 #endif
@@ -703,6 +704,15 @@ void CRender::draw_sun_cascade_smap(u32 cascade_ind)
 			{
 				PIX_EVENT(SE_SUN_SMAP);
 				sun_sub_begin(SUN_SUB_SMAP);
+				bool smapMeshlets = false;
+				if (ps_r4_meshlets && CMeshletManager::Instance().IsReady() &&
+					cascade.GMCascade.RGraph.mapStaticPasses[0][0].size() > 0)
+				{
+					// Ortho frustum-only meshlet culling (cone cull disabled: SE_SUN_FAR renders reversed CULL_CW back-faces)
+					smapMeshlets = CMeshletManager::Instance().DispatchCull(
+						HW.pContext, cascade.cull_xform, Fvector{ 0.f, 0.f, 0.f }, true, fuckingsun->direction,
+						nullptr, Fidentity, Fidentity, Fidentity, 0, 0, 0, false, false);
+				}
 				Target->phase_smap_direct(fuckingsun, smap, SE_SUN_FAR);
 				RCache.set_xform_world(Fidentity);
 				RCache.set_xform_view(Fidentity);
@@ -710,6 +720,8 @@ void CRender::draw_sun_cascade_smap(u32 cascade_ind)
 				smap_null_arm(true);
 				cascade.GMCascade.r_dsgraph_render_graph(0);
 				smap_null_arm(false);
+				if (smapMeshlets)
+					CMeshletManager::Instance().EndCullPass();
 				sun_sub_end(SUN_SUB_SMAP);
 
 				if (psDeviceFlags2.test(rsGrassShadow) && cascade_ind <= ps_ssfx_grass_shadows.x)
@@ -858,6 +870,13 @@ void CRender::draw_far_vista_cascade_smap()
 	const bool hasStatic = m_far_vista_cascade.GMCascade.RGraph.mapStaticPasses[0][0].size() != 0;
 	if (hasStatic)
 	{
+		bool vistaMeshlets = false;
+		if (ps_r4_meshlets && CMeshletManager::Instance().IsReady())
+		{
+			vistaMeshlets = CMeshletManager::Instance().DispatchCull(
+				HW.pContext, m_far_vista_cascade.cull_xform, Fvector{ 0.f, 0.f, 0.f }, true, Fvector{ 0.f, -1.f, 0.f },
+				nullptr, Fidentity, Fidentity, Fidentity, 0, 0, 0, false, false);
+		}
 		Target->u_setrt(Target->rt_smap_surf, NULL, NULL, smap->pZRT);
 		D3D_VIEWPORT vp = { 0.0f, 0.0f, 1024.0f, 1024.0f, 0.0f, 1.0f };
 		HW.pContext->RSSetViewports(1, &vp);
@@ -871,6 +890,8 @@ void CRender::draw_far_vista_cascade_smap()
 		smap_null_arm(true);
 		m_far_vista_cascade.GMCascade.r_dsgraph_render_static(0, true);
 		smap_null_arm(false);
+		if (vistaMeshlets)
+			CMeshletManager::Instance().EndCullPass();
 	}
 	m_far_vista_cascade.GMCascade.RGraph.clear();
 
@@ -1196,6 +1217,16 @@ void CRender::render_sun_cascade(u32 cascade_ind)
                 PIX_EVENT(SE_SUN_SMAP);
 #endif
                 sun_sub_begin(SUN_SUB_SMAP);
+#if RENDER == R_R4
+                bool smapMeshlets = false;
+                if (ps_r4_meshlets && CMeshletManager::Instance().IsReady() &&
+                    cascade.GMCascade.RGraph.mapStaticPasses[0][0].size() > 0)
+                {
+                    smapMeshlets = CMeshletManager::Instance().DispatchCull(
+                        HW.pContext, fuckingsun->X.D.combine, Fvector{ 0.f, 0.f, 0.f }, true, fuckingsun->direction,
+                        nullptr, Fidentity, Fidentity, Fidentity, 0, 0, 0, false, false);
+                }
+#endif
                 Target->phase_smap_direct(fuckingsun, SE_SUN_FAR);
                 RCache.set_xform_world(Fidentity);
                 RCache.set_xform_view(Fidentity);
@@ -1203,6 +1234,10 @@ void CRender::render_sun_cascade(u32 cascade_ind)
                 smap_null_arm(ps_r__smap_null_ps != 0);
                 cascade.GMCascade.r_dsgraph_render_graph(0);
                 smap_null_arm(false);
+#if RENDER == R_R4
+                if (smapMeshlets)
+                    CMeshletManager::Instance().EndCullPass();
+#endif
                 sun_sub_end(SUN_SUB_SMAP);
 
                 if (psDeviceFlags2.test(rsGrassShadow) && cascade_ind <= ps_ssfx_grass_shadows.x)

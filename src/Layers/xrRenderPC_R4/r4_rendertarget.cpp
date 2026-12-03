@@ -1604,19 +1604,36 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 			t_noise[it]->surface_set(t_noise_surf[it]);
 
 
-			//	Create noise mipped
+			//	Create noise mipped (point-sampled mip chain without D3DX11FilterTexture)
 			{
-				//	Autogen mipmaps
-				desc.MipLevels = 0;
-				R_CHK(HW.pDevice->CreateTexture2D(&desc, 0, &t_noise_surf_mipped));
+				u32 mipCount = 1;
+				for (u32 s = TEX_jitter; s > 1; s >>= 1) ++mipCount;
+
+				std::vector<std::vector<u32>> mipStorage(mipCount);
+				std::vector<D3D_SUBRESOURCE_DATA> mipData(mipCount);
+
+				mipStorage[0].assign(tempData[0], tempData[0] + size_t(TEX_jitter) * TEX_jitter);
+				mipData[0].pSysMem = mipStorage[0].data();
+				mipData[0].SysMemPitch = TEX_jitter * sizeof(u32);
+				mipData[0].SysMemSlicePitch = 0;
+
+				for (u32 m = 1; m < mipCount; ++m)
+				{
+					const u32 pw = std::max(1u, TEX_jitter >> (m - 1));
+					const u32 w = std::max(1u, TEX_jitter >> m);
+					mipStorage[m].resize(size_t(w) * w);
+					for (u32 y = 0; y < w; ++y)
+						for (u32 x = 0; x < w; ++x)
+							mipStorage[m][size_t(y) * w + x] = mipStorage[m - 1][size_t(y * 2u) * pw + (x * 2u)];
+					mipData[m].pSysMem = mipStorage[m].data();
+					mipData[m].SysMemPitch = w * sizeof(u32);
+					mipData[m].SysMemSlicePitch = 0;
+				}
+
+				desc.MipLevels = mipCount;
+				R_CHK(HW.pDevice->CreateTexture2D(&desc, mipData.data(), &t_noise_surf_mipped));
 				t_noise_mipped = dxRenderDeviceRender::Instance().Resources->_CreateTexture(r2_jitter_mipped);
 				t_noise_mipped->surface_set(t_noise_surf_mipped);
-
-				//	Update texture. Generate mips.
-
-				HW.pContext->CopySubresourceRegion(t_noise_surf_mipped, 0, 0, 0, 0, t_noise_surf[0], 0, 0);
-
-				D3DX11FilterTexture(HW.pContext, t_noise_surf_mipped, 0, D3DX10_FILTER_POINT);
 			}
 		}
 	}

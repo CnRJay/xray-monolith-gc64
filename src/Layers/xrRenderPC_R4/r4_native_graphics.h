@@ -33,6 +33,10 @@ public:
 
 	// Tier 0 shared resources for downstream native compute passes (SSGI, SSR, Water, Froxels)
 	ID3D11ShaderResourceView* GetHiZSrv() const { return m_hizSrv; }
+	bool HasPrevHiZ() const { return m_prevViewProjValid && m_hizSrv != nullptr && m_width > 0 && m_height > 0 && m_hizMipCount > 0; }
+	const Fmatrix& GetPrevView() const { return m_prevView; }
+	const Fmatrix& GetPrevProj() const { return m_prevProj; }
+	const Fmatrix& GetPrevViewProj() const { return m_prevViewProj; }
 	ID3D11ShaderResourceView* GetSTBNBlueNoiseSrv() const { return m_stbnSrv; }
 	ID3D11ShaderResourceView* GetGtaoSrv() const { return m_gtaoResolvedSrv[m_gtaoCurrentIdx]; }
 	ID3D11ShaderResourceView* GetContactShadowSrv() const { return m_contactResolvedSrv; }
@@ -258,6 +262,8 @@ private:
 	float m_cloudWindAccumZ = 0.0f;
 	float m_cloudLastTime = -1.0f;
 
+	Fmatrix m_prevView = Fidentity;
+	Fmatrix m_prevProj = Fidentity;
 	Fmatrix m_prevViewProj = Fidentity;
 	Fmatrix m_rainOccViewProj = Fidentity;
 	Fvector m_prevCamPos{ 0.f, 0.f, 0.f };

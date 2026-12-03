@@ -22,6 +22,7 @@
 #include "r4_streamline.h"
 #include "r4_fsr3.h"
 #include "r4_texture_streamer.h"
+#include "r4_meshlet_culler.h"
 
 // set all per-viewport camera globals from an explicit view/proj/proj_hud
 // called by SetActive, the main path still uses on_idle
@@ -965,9 +966,46 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 	//******* Main render :: PART-0	-- first
 	{
 		PIX_EVENT(DEFER_PART0_SPLIT);
+		// GPU Meshlet Compute Cluster Culling (frustum + normal-cone + prev-frame Hi-Z occlusion)
+		bool meshletDispatched = false;
+		if (ps_r4_meshlets && CMeshletManager::Instance().IsReady())
+		{
+			Fmatrix cullVP;
+			cullVP.mul(RCache.get_xform_project(), RCache.get_xform_view());
+			const bool on_rt = CRenderThread::IsOnRenderThread();
+			Fvector camPos = on_rt ? Device.m_rt_view.vCameraPosition : Device.vCameraPosition;
+			if (svp_pass)
+			{
+				Fmatrix invSvpView;
+				invSvpView.invert(on_rt ? Device.m_rt_view.matrices[1].mView : Device.matrices[1].mView);
+				camPos.set(invSvpView.c);
+			}
+
+			CNativeGraphics* ng = (!svp_pass && ps_r4_meshlets_hiz && ps_r4_native_graphics && Target && Target->m_native_gfx)
+				? Target->m_native_gfx : nullptr;
+			const bool hasPrevHiZ = (ng != nullptr && ng->HasPrevHiZ());
+
+			meshletDispatched = CMeshletManager::Instance().DispatchCull(
+				HW.pContext,
+				cullVP,
+				camPos,
+				false,
+				Fvector{ 0.f, -1.f, 0.f },
+				hasPrevHiZ ? ng->GetHiZSrv() : nullptr,
+				hasPrevHiZ ? ng->GetPrevView() : Fidentity,
+				hasPrevHiZ ? ng->GetPrevProj() : Fidentity,
+				hasPrevHiZ ? ng->GetPrevViewProj() : Fidentity,
+				hasPrevHiZ ? ng->GetWidth() : 0u,
+				hasPrevHiZ ? ng->GetHeight() : 0u,
+				hasPrevHiZ ? ng->GetHiZMipCount() : 0u,
+				hasPrevHiZ,
+				ps_r4_meshlets_cone != 0);
+		}
 		// level, SPLIT
 		Target->phase_scene_begin();
 		GMBase.r_dsgraph_render_static(0, clearGraph);
+		if (meshletDispatched)
+			CMeshletManager::Instance().EndCullPass();
 		GMBase.r_dsgraph_render_dynamic(0, clearGraph);
 		Target->disable_aniso();
 	}

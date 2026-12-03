@@ -1390,6 +1390,8 @@ void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 widt
 	for (auto* rtv : oldRtvs) _RELEASE(rtv);
 	_RELEASE(oldDsv);
 
+	m_prevView = RV.mView;
+	m_prevProj = RV.mProject;
 	m_prevViewProj = viewProj;
 	m_prevViewProjValid = true;
 	m_frameCounter++;

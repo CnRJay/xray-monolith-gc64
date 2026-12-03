@@ -376,6 +376,12 @@ extern ECORE_API int ps_r4_tex_stream_budget_mb;
 extern ECORE_API int ps_r4_tex_stream_upload_mb;
 extern ECORE_API int ps_r4_tex_stream_tail_res;
 extern ECORE_API int ps_r4_tex_stream_stats;
+extern ECORE_API int ps_r4_gpu_grass_cull;
+extern ECORE_API int ps_r4_gpu_grass_hiz;
+extern ECORE_API int ps_r4_dithered_lod;
+extern ECORE_API int ps_r4_meshlets;
+extern ECORE_API int ps_r4_meshlets_hiz;
+extern ECORE_API int ps_r4_meshlets_cone;
 
 // Shared 16-phase Halton (2, 3) sub-pixel jitter sequence in [-0.5, +0.5] pixels.
 // Shared identically between ssfx_jitter vertex shader constant and DLSS / FSR / Native TAA.

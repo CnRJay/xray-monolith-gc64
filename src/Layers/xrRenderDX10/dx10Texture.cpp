@@ -12,6 +12,9 @@
 #include <D3DX10Tex.h>
 
 #include "../xrRender/dxRenderDeviceRender.h"
+#if defined(USE_DX11)
+#include "../xrRenderPC_R4/r4_image_io.h"
+#endif
 
 // #include "std_classes.h"
 // #include "xr_avi.h"
@@ -140,7 +143,19 @@ void TW_Save(ID3DTexture2D* T, LPCSTR name, LPCSTR prefix, LPCSTR postfix)
 	strconcat(sizeof(fn2), fn2, "debug\\", fn, ".dds");
 	Log("* debug texture save: ", fn2);
 #ifdef USE_DX11
-	R_CHK(D3DX11SaveTextureToFile(HW.pContext, T, D3DX11_IFF_DDS, fn2));
+	u32 w = 0, h = 0;
+	std::vector<u8> rgba;
+	std::vector<u8> dds;
+	if (xrImageIO::ReadbackTextureToRGBA8(HW.pDevice, HW.pContext, T, w, h, rgba) &&
+		xrImageIO::EncodeRGBA8ToMemory(rgba.data(), w, h, xrImageIO::EImageFormat::DDS_RGBA8, dds))
+	{
+		IWriter* fs = FS.w_open(fn2);
+		if (fs)
+		{
+			fs->w(dds.data(), (u32)dds.size());
+			FS.w_close(fs);
+		}
+	}
 #else
 	R_CHK(D3DX10SaveTextureToFile(T, D3DX10_IFF_DDS, fn2));
 #endif
@@ -399,8 +414,22 @@ _DDS:
 #endif // DEBUG
 		img_size = S->length();
 		R_ASSERT(S);
-		//R_CHK2					(D3DXGetImageInfoFromFileInMemory	(S->pointer(),S->length(),&IMG), fn);
 #ifdef USE_DX11
+		{
+			string_path fnLower;
+			xr_strcpy(fnLower, fn);
+			strlwr(fnLower);
+			const int skipLod = get_texture_load_lod(fnLower);
+			u32 nativeMips = 0;
+			u32 nativeBytes = 0;
+			if (ID3D11Texture2D* nativeTex = xrImageIO::CreateDdsTextureFromMemory(
+				HW.pDevice, S->pointer(), S->length(), skipLod, bStaging, nativeMips, nativeBytes))
+			{
+				FS.r_close(S);
+				ret_msize = nativeBytes;
+				return nativeTex;
+			}
+		}
 		R_CHK2(D3DX11GetImageInfoFromMemory(S->pointer(),S->length(), 0, &IMG, 0), fn);
 #else
 		R_CHK2(D3DX10GetImageInfoFromMemory(S->pointer(),S->length(), 0, &IMG, 0), fn);
