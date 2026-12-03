@@ -8,6 +8,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+**New:**
+- Bundled 32-byte GPU grass instancing and depth-only grass shadows directly into the engine so they activate automatically with vanilla, Enhanced Shaders, SSS 23/24, and Atmospherics without needing a separate patch mod.
+
+**Fixes:**
+- Fixed missing grass when Atmospherics / SSS 24's Experimental Grass Instancing FOMOD option is installed.
+- Fixed permanent freeze on save load on AMD Radeon RX 9000 (RDNA 4) GPUs caused by an AMD DX11 shader compiler hang in SSGI.
+- Fixed flashing psy and postprocess screen overlays (psy fields, radiation, concussion, alcohol) when decoupled rendering is enabled.
+- Fixed invisible Hideout Furniture placement indicators and debug wireframes when decoupled rendering is enabled.
+
 ---
 
 ## [1.0.0-beta.6] - 2026-12-02

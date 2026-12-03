@@ -134,95 +134,115 @@ void main(uint3 id : SV_DispatchThreadID)
         if (screenLen > maxScr)
             rayDelta *= (maxScr / screenLen);
 
-        if (length(rayDelta.xy) < vScreenParams.z * 2.0f)
-            continue;
-
-        float stepJitter = frac(noise.z + float(r) * 0.61803398875f);
-        float invSteps = 1.0f / float(stepCount);
-
-        [loop]
-        for (uint s = 0; s < stepCount; ++s)
+        if (length(rayDelta.xy) >= vScreenParams.z * 2.0f)
         {
-            // Quadratic step progression: fine detail near contact, wide reach into rooms/terrain
-            float tLin = (float(s) + 0.25f + stepJitter * 0.75f) * invSteps;
-            float t = tLin * tLin;
-            float3 cur = startScr + rayDelta * t;
+            float stepJitter = frac(noise.z + float(r) * 0.61803398875f);
+            float invSteps = 1.0f / float(stepCount);
 
-            if (any(cur.xy < 0.002f) || any(cur.xy > 0.998f) || cur.z <= 0.1f)
-                break;
+            bool hitFound = false;
+            float2 hitUv = float2(0.0f, 0.0f);
+            float hitSampleZ = 0.0f;
 
-            float stepPx = length(rayDelta.xy * vScreenParams.xy) * (2.0f * tLin * invSteps);
-            float mip = clamp(floor(log2(max(stepPx, 1.0f))) - 1.0f, 0.0f, min(maxMip, 3.0f));
-
-            float coarseZ = g_HiZ.SampleLevel(g_SmpPoint, cur.xy, mip).x;
-            if (coarseZ < cur.z)
+            [loop]
+            for (uint s = 0; s < stepCount; ++s)
             {
-                float sampleZ = g_HiZ.SampleLevel(g_SmpPoint, cur.xy, 0.0f).x;
-                if (sampleZ < HIZ_SKY_DEPTH - 1.0f)
+                // Quadratic step progression: fine detail near contact, wide reach into rooms/terrain
+                float tLin = (float(s) + 0.25f + stepJitter * 0.75f) * invSteps;
+                float t = tLin * tLin;
+                float3 cur = startScr + rayDelta * t;
+
+                if (any(cur.xy < 0.002f) || any(cur.xy > 0.998f) || cur.z <= 0.1f)
+                    break;
+
+                float stepPx = length(rayDelta.xy * vScreenParams.xy) * (2.0f * tLin * invSteps);
+                float mip = clamp(floor(log2(max(stepPx, 1.0f))) - 1.0f, 0.0f, min(maxMip, 3.0f));
+
+                float coarseZ = g_HiZ.SampleLevel(g_SmpPoint, cur.xy, mip).x;
+                if (coarseZ < cur.z)
                 {
-                    float thickness = 0.25f + sampleZ * 0.085f;
-                    float delta = cur.z - sampleZ;
-                    if (delta > 0.015f && delta < thickness)
+                    float sampleZ = g_HiZ.SampleLevel(g_SmpPoint, cur.xy, 0.0f).x;
+                    if (sampleZ < HIZ_SKY_DEPTH - 1.0f)
                     {
-                        uint2 hitPix = min(uint2(cur.xy * vScreenParams.xy), fullDims - 1u);
-#ifdef USE_MSAA
-                        float4 hitPosG = g_Position.Load(int2(hitPix), 0);
-                        float3 hitAccum = g_Accumulator.Load(int2(hitPix), 0).rgb;
-                        float3 hitDiff = g_Diffuse.Load(int2(hitPix), 0).rgb;
-                        float hitHud = g_MotionVectors.Load(int2(hitPix), 0).b;
-#else
-                        float4 hitPosG = g_Position.Load(int3(hitPix, 0));
-                        float3 hitAccum = g_Accumulator.Load(int3(hitPix, 0)).rgb;
-                        float3 hitDiff = g_Diffuse.Load(int3(hitPix, 0)).rgb;
-                        float hitHud = g_MotionVectors.Load(int3(hitPix, 0)).b;
-#endif
-                        if (isHud && hitHud > 0.5f)
-                            continue;
-                        // Reject hits on backfaces of thin walls so bright exteriors never leak indoors
-                        float3 hitN = UnpackGBufNormal(hitPosG.xy);
-                        float facing = smoothstep(-0.25f, 0.15f, dot(hitN, -rayDir));
-                        if (facing > 0.01f)
+                        float thickness = 0.25f + sampleZ * 0.085f;
+                        float delta = cur.z - sampleZ;
+                        if (delta > 0.015f && delta < thickness)
                         {
-                            float3 hitViewPos = ReconstructViewPos(cur.xy, sampleZ);
-                            float hitDist = length(hitViewPos - viewPos);
-                            float distAtten = (1.0f - smoothstep(maxWorldLen * 0.65f, maxWorldLen, hitDist))
-                                            / (1.0f + hitDist * 0.28f);
-
-                            float2 edge = min(cur.xy, 1.0f - cur.xy);
-                            float edgeFade = saturate(min(edge.x, edge.y) * 16.0f);
-
-                            // Physically attenuate bounced light by the hit surface's linear diffuse reflectance
-                            // so dark grimy bunker walls absorb light instead of bouncing 100% white radiance.
-                            float3 hitAlbedoLin = pow(saturate(hitDiff), 2.2f);
-                            float3 hitReflectance = lerp(hitAlbedoLin, saturate(hitDiff), 0.22f);
-                            float3 rad = max(hitAccum, 0.0f) * hitReflectance;
-
-                            // Strictly energy-conserving 2nd-bounce feedback (loop gain < 0.18 prevents bunker runaway)
-                            if (vSsgiExtra.w > 0.001f)
+                            bool skipHudSelf = false;
+                            if (isHud)
                             {
-                                float3 hitWorld = mul(float4(hitViewPos, 1.0f), mInvView).xyz;
-                                float4 prevClip = mul(float4(hitWorld, 1.0f), mPrevViewProj);
-                                if (prevClip.w > 0.05f)
-                                {
-                                    float2 prevNdc = prevClip.xy / prevClip.w;
-                                    float2 prevUv = float2(prevNdc.x * 0.5f + 0.5f, 0.5f - prevNdc.y * 0.5f);
-                                    if (all(prevUv > 0.01f) && all(prevUv < 0.99f))
-                                    {
-                                        float3 prevBounce = max(g_SsgiPrev.SampleLevel(g_SmpLinear, prevUv, 0.0f).rgb, 0.0f);
-                                        rad += prevBounce * (hitReflectance * 0.18f);
-                                    }
-                                }
+                                uint2 testPix = min(uint2(cur.xy * vScreenParams.xy), fullDims - 1u);
+#ifdef USE_MSAA
+                                skipHudSelf = (g_MotionVectors.Load(int2(testPix), 0).b > 0.5f);
+#else
+                                skipHudSelf = (g_MotionVectors.Load(int3(testPix, 0)).b > 0.5f);
+#endif
                             }
-
-                            // Energy-conserving soft highlight knee prevents fireflies & interior over-brightening
-                            float lum = dot(rad, float3(0.3f, 0.59f, 0.11f));
-                            rad *= 1.15f / (1.0f + lum * 0.65f);
-
-                            accumIrradiance += rad * (facing * distAtten * edgeFade);
-                            hitCount += 1.0f;
+                            if (!skipHudSelf)
+                            {
+                                hitFound = true;
+                                hitUv = cur.xy;
+                                hitSampleZ = sampleZ;
+                                break;
+                            }
                         }
-                        break;
                     }
+                }
+            }
+
+            if (hitFound)
+            {
+                uint2 hitPix = min(uint2(hitUv * vScreenParams.xy), fullDims - 1u);
+#ifdef USE_MSAA
+                float4 hitPosG = g_Position.Load(int2(hitPix), 0);
+                float3 hitAccum = g_Accumulator.Load(int2(hitPix), 0).rgb;
+                float3 hitDiff = g_Diffuse.Load(int2(hitPix), 0).rgb;
+#else
+                float4 hitPosG = g_Position.Load(int3(hitPix, 0));
+                float3 hitAccum = g_Accumulator.Load(int3(hitPix, 0)).rgb;
+                float3 hitDiff = g_Diffuse.Load(int3(hitPix, 0)).rgb;
+#endif
+                // Reject hits on backfaces of thin walls so bright exteriors never leak indoors
+                float3 hitN = UnpackGBufNormal(hitPosG.xy);
+                float facing = smoothstep(-0.25f, 0.15f, dot(hitN, -rayDir));
+                if (facing > 0.01f)
+                {
+                    float3 hitViewPos = ReconstructViewPos(hitUv, hitSampleZ);
+                    float hitDist = length(hitViewPos - viewPos);
+                    float distAtten = (1.0f - smoothstep(maxWorldLen * 0.65f, maxWorldLen, hitDist))
+                                    / (1.0f + hitDist * 0.28f);
+
+                    float2 edge = min(hitUv, 1.0f - hitUv);
+                    float edgeFade = saturate(min(edge.x, edge.y) * 16.0f);
+
+                    // Physically attenuate bounced light by the hit surface's linear diffuse reflectance
+                    // so dark grimy bunker walls absorb light instead of bouncing 100% white radiance.
+                    float3 hitAlbedoLin = pow(saturate(hitDiff), 2.2f);
+                    float3 hitReflectance = lerp(hitAlbedoLin, saturate(hitDiff), 0.22f);
+                    float3 rad = max(hitAccum, 0.0f) * hitReflectance;
+
+                    // Strictly energy-conserving 2nd-bounce feedback (loop gain < 0.18 prevents bunker runaway)
+                    if (vSsgiExtra.w > 0.001f)
+                    {
+                        float3 hitWorld = mul(float4(hitViewPos, 1.0f), mInvView).xyz;
+                        float4 prevClip = mul(float4(hitWorld, 1.0f), mPrevViewProj);
+                        if (prevClip.w > 0.05f)
+                        {
+                            float2 prevNdc = prevClip.xy / prevClip.w;
+                            float2 prevUv = float2(prevNdc.x * 0.5f + 0.5f, 0.5f - prevNdc.y * 0.5f);
+                            if (all(prevUv > 0.01f) && all(prevUv < 0.99f))
+                            {
+                                float3 prevBounce = max(g_SsgiPrev.SampleLevel(g_SmpLinear, prevUv, 0.0f).rgb, 0.0f);
+                                rad += prevBounce * (hitReflectance * 0.18f);
+                            }
+                        }
+                    }
+
+                    // Energy-conserving soft highlight knee prevents fireflies & interior over-brightening
+                    float lum = dot(rad, float3(0.3f, 0.59f, 0.11f));
+                    rad *= 1.15f / (1.0f + lum * 0.65f);
+
+                    accumIrradiance += rad * (facing * distAtten * edgeFade);
+                    hitCount += 1.0f;
                 }
             }
         }

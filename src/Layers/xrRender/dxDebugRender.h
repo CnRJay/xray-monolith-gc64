@@ -9,6 +9,7 @@ public:
 
 	virtual void Render();
 	virtual void add_lines(Fvector const *vertices, u32 const &vertex_count, u16 const *pairs, u32 const &pair_count, u32 const &color, bool bHud = false);
+	void CaptureForRenderThread();
 
 	// routed to RCache
 	virtual void NextSceneMode();
@@ -25,10 +26,16 @@ public:
 	virtual void dbg_DrawTRI(Fmatrix& T, Fvector& p1, Fvector& p2, Fvector& p3, u32 C);
 
 private:
+	xrCriticalSection m_cs;
 	xr_unordered_map<u32, xr_vector<FVF::L>> m_line_vertices;
 	xr_unordered_map<u32, xr_vector<u16>> m_line_indices;
 	xr_unordered_map<u32, xr_vector<FVF::L>> m_line_vertices_hud;
 	xr_unordered_map<u32, xr_vector<u16>> m_line_indices_hud;
+
+	xr_unordered_map<u32, xr_vector<FVF::L>> m_rt_line_vertices;
+	xr_unordered_map<u32, xr_vector<u16>> m_rt_line_indices;
+	xr_unordered_map<u32, xr_vector<FVF::L>> m_rt_line_vertices_hud;
+	xr_unordered_map<u32, xr_vector<u16>> m_rt_line_indices_hud;
 
 	ref_shader m_dbgShaders[dbgShaderCount];
 };

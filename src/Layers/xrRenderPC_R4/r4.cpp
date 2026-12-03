@@ -1918,6 +1918,34 @@ HRESULT CRender::shader_compile(
 		++len;
 	}
 
+	if (o.ssfx_core)
+	{
+		defines[def_it].Name = "DT_HAS_SSS_CORE";
+		defines[def_it].Definition = "1";
+		def_it++;
+		sh_name[len] = '1';
+		++len;
+	}
+	else
+	{
+		sh_name[len] = '0';
+		++len;
+	}
+
+	if (o.ssfx_motionvectors)
+	{
+		defines[def_it].Name = "DT_HAS_SSS_MV";
+		defines[def_it].Definition = "1";
+		def_it++;
+		sh_name[len] = '1';
+		++len;
+	}
+	else
+	{
+		sh_name[len] = '0';
+		++len;
+	}
+
 	//Be carefull!!!!! this should be at the end to correctly generate
 	//compiled shader name;
 	// add a #define for DX10_1 MSAA support

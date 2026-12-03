@@ -793,6 +793,7 @@ void CRenderDevice::on_idle()
 		}
 		UIRender->EndRecord();
 		m_decoupled_ui_recording = false;
+		::Render->CaptureDebugRender();
 
 		const bool pda_pending = m_decoupled_pda_pending;
 		m_rt_view.pda_3d_active = m_pda_3d_active || pda_pending;
@@ -848,6 +849,7 @@ void CRenderDevice::on_idle()
 				}
 
 				UIRender->Replay(1);
+				::Render->FlushDebugRender();
 				m_imgui.RenderCaptured();
 			}
 

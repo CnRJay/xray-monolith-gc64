@@ -472,6 +472,8 @@ public:
 	bool SupportsDecoupledRender() const override { return true; }
 	void ExtractFrame() override;
 	void RenderSubmit() override;
+	void CaptureDebugRender() override;
+	void FlushDebugRender() override;
 	virtual void RenderUI3DDirect();
 	bool GetUI3DIconAtlasInfo(u32& width, u32& height, float& resolution) override;
 	bool BeginUI3DIconAtlas() override;
