@@ -47,6 +47,7 @@ float4 main(PSIn i) : SV_Target0
 
     float invDepthSigma = 1.0f / max(centerZ * 0.045f, 0.03f);
     float3 sumRgb = float3(0.0f, 0.0f, 0.0f);
+    float sumSkyVis = 0.0f;
     float sumW = 0.0f;
 
     [unroll]
@@ -69,24 +70,47 @@ float4 main(PSIn i) : SV_Target0
             float wNorm = pow(saturate(dot(centerN, sN)), 6.0f);
 
             float w = max(wBil * wDepth * wNorm, 1e-5f);
-            sumRgb += tGiHalf.Load(int3(hp, 0)).rgb * w;
+            float4 giTap = tGiHalf.Load(int3(hp, 0));
+            sumRgb += giTap.rgb * w;
+            sumSkyVis += giTap.a * w;
             sumW += w;
         }
     }
 
     float3 worldIrradiance = sumRgb / max(sumW, 1e-4f);
+    float skyVis = saturate(sumSkyVis / max(sumW, 1e-4f));
 
     // Ground indirect room bounce cleanly in dark corners via XeGTAO
     float ao = saturate(tGtao.SampleLevel(smpLinearClamp, i.uv, 0.0f).a);
-    float creviceWeight = lerp(0.10f, 1.0f, ao * ao);
+    float creviceWeight = lerp(0.14f, 1.0f, ao * ao);
+
+    // Physical outdoor sky-dome hemisphere ambient fill: gives open-sky dirt, roofs & tree crowns
+    // cool sky-blue diffuse bounce against warm sunlight (zero underground, zero indoors, zero at night!)
+    float3 skyFill = float3(0.0f, 0.0f, 0.0f);
+    if (vSkyColor.w < 0.5f)
+    {
+        uint packed = asuint(cPos.w);
+        float hemi = float((packed >> 13u) & 255u) * (1.0f / 254.8f);
+        uint packedMtl = ((packed >> 21u) & 15u) + (((packed & 0x8000u) == 0u) ? 0u : 16u);
+        float mtl = float(packedMtl) * (1.0f / 31.0f) * 1.333333333f;
+        bool isFoliage = (abs(mtl - 0.47451f) < 0.055f);
+
+        float3 worldN = normalize(mul(float4(centerN, 0.0f), mInvView).xyz);
+        float upFactor = isFoliage ? 0.85f : saturate(worldN.y * 0.52f + 0.48f);
+        float openSky = smoothstep(0.12f, 0.58f, hemi) * lerp(0.45f, 1.0f, skyVis);
+        // Subtle cool sky-blue bias under active daylight/morning sun gives classic Metro Exodus warm-vs-cool contrast
+        float3 coolBias = (vSunDirWorld.w > 0.5f) ? float3(0.86f, 0.95f, 1.14f) : float3(0.95f, 0.98f, 1.04f);
+        float foliageLift = isFoliage ? 1.45f : 1.0f;
+        skyFill = max(vSkyColor.rgb, 0.0f) * coolBias * (openSky * upFactor * foliageLift * 0.16f);
+    }
 
     // When close-range SSGI is also active, balance World-Space GI gain so both complement each other
     // without washing out dark rooms or hallways
-    float ssgiCoexistScale = (vParams.w > 0.5f) ? 0.36f : 0.68f;
+    float ssgiCoexistScale = (vParams.w > 0.5f) ? 0.42f : 0.72f;
     float3 albedoLin = pow(saturate(albedoSrgb), 2.2f);
     float3 tint = lerp(float3(1.0f, 1.0f, 1.0f), albedoLin, 0.25f);
 
-    float3 outGi = worldIrradiance * tint * (vParams.x * ssgiCoexistScale * creviceWeight);
+    float3 outGi = (worldIrradiance * (vParams.x * ssgiCoexistScale) + skyFill) * tint * creviceWeight;
     if (any(isnan(outGi)) || any(isinf(outGi)))
         outGi = float3(0.0f, 0.0f, 0.0f);
 

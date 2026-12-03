@@ -36,9 +36,10 @@ void main(uint gIdx : SV_GroupIndex)
         float avgLum = 0.0f;
         if (totalWeight > 1.0f)
         {
-            // Trim darkest 12% and brightest 12% outliers
-            float loCut = totalWeight * 0.12f;
-            float hiCut = totalWeight * 0.88f;
+            // Trim darkest 10% black floor and brightest 22% sky/sun glare outliers so bright skies
+            // never clamp outdoor ground exposure down by 1.5+ stops
+            float loCut = totalWeight * 0.10f;
+            float hiCut = totalWeight * 0.78f;
             float accumW = 0.0f;
             float keptW = 0.0f;
             float keptLogSum = 0.0f;
@@ -74,10 +75,9 @@ void main(uint gIdx : SV_GroupIndex)
         float mgZ = lerp(1.0f, lowLum, tmAmount);
         float targetScale = mgX / max(avgLum * mgY + mgZ, 0.01f);
 
-        // Scotopic dark-scene ceiling: keep underground bunkers, tunnels, and nights genuinely dark
-        // and atmospheric rather than auto-lifting pitch-black rooms into washed-out daylight.
-        float darkDamp = lerp(0.76f, 1.0f, smoothstep(0.015f, 0.18f, avgLum));
-        targetScale = clamp(targetScale * darkDamp, 0.18f, 3.2f);
+        // Gentle scotopic ceiling ONLY in truly pitch-black bunkers/midnight (never darkens overcast or dawn)
+        float darkDamp = lerp(0.88f, 1.0f, smoothstep(0.008f, 0.08f, avgLum));
+        targetScale = clamp(targetScale * darkDamp, 0.20f, 3.4f);
 
         float prevScale = g_PrevLumTex.Load(int3(0, 0, 0)).x;
         if (!isfinite(prevScale) || prevScale < 0.02f || prevScale > 20.0f)
@@ -88,6 +88,6 @@ void main(uint gIdx : SV_GroupIndex)
         float alpha = saturate(1.0f - exp(-adaptDt * speedMult * 3.0f));
         float adapted = lerp(prevScale, targetScale, alpha);
 
-        g_ExposureOut[uint2(0, 0)] = clamp(adapted, 0.18f, 3.2f);
+        g_ExposureOut[uint2(0, 0)] = clamp(adapted, 0.20f, 3.4f);
     }
 }

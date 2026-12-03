@@ -82,7 +82,7 @@ float4 main(PSIn i) : SV_Target
     float ao = saturate(g_GtaoTex.SampleLevel(g_SmpLinear, i.uv, 0.0f).a);
     float creviceWeight = lerp(0.18f, 1.0f, ao * ao);
 
-    float3 indirectBounce = irradiance * bounceTint * (vSsgiConfig.x * 0.48f * creviceWeight);
+    float3 indirectBounce = irradiance * bounceTint * (vSsgiConfig.x * 0.62f * creviceWeight);
     if (any(isnan(indirectBounce)) || any(isinf(indirectBounce)))
         indirectBounce = float3(0.0f, 0.0f, 0.0f);
 

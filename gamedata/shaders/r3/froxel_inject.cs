@@ -107,11 +107,11 @@ void main(uint3 id : SV_DispatchThreadID)
                 if (radial > 0.01f)
                 {
                     float billow = Fbm3D(worldPos * 0.75f - float3(vWindAndJitter.x * 0.4f, tSec * 0.85f, vWindAndJitter.y * 0.4f));
-                    float vertEnv = smoothstep(0.0f, 0.22f, hNorm) * (1.0f - smoothstep(0.55f, 1.0f, hNorm));
-                    float plume = radial * radial * vertEnv * smoothstep(0.30f, 0.82f, billow);
-                    float addE = plume * 0.018f * clamp(vFogColor.w, 0.5f, 1.8f);
+                    float vertEnv = smoothstep(0.0f, 0.24f, hNorm) * (1.0f - smoothstep(0.42f, 1.0f, hNorm));
+                    float plume = radial * radial * vertEnv * smoothstep(0.32f, 0.84f, billow);
+                    float addE = plume * 0.013f * clamp(vFogColor.w, 0.5f, 1.8f);
                     localExt += addE;
-                    localTint += float3(0.72f, 0.68f, 0.65f) * addE;
+                    localTint += float3(0.86f, 0.87f, 0.90f) * addE;
                     tintWeight += addE;
                 }
             }

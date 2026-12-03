@@ -26,9 +26,11 @@ void main(uint3 id : SV_DispatchThreadID, uint gIdx : SV_GroupIndex)
         if (isfinite(lum) && lum > 1e-5f)
         {
             float2 uv = (float2(id.xy) + 0.5f) * (1.0f / 256.0f);
-            float2 d = uv * 2.0f - 1.0f;
-            // Center-weighted metering favors player aim area and ignores outer mask/vignette corners
-            float w = exp(-dot(d, d) * 1.15f);
+            // Horizon-aware lower-center metering: prioritize playable ground, roads, buildings & NPCs
+            // and attenuate bright upper sky so clear morning/daylight skies never crush the ground into black.
+            float2 d = float2(uv.x * 2.0f - 1.0f, (uv.y - 0.58f) * 2.0f);
+            float skyDamp = lerp(0.32f, 1.0f, smoothstep(0.10f, 0.52f, uv.y));
+            float w = exp(-dot(d, d) * 1.10f) * skyDamp;
             uint weightInt = max(1u, uint(w * 16.0f + 0.5f));
 
             float logLum = clamp((log2(lum) - HIST_MIN_LOG) * HIST_INV_RANGE, 0.0f, 1.0f);

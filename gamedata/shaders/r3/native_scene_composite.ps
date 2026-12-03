@@ -208,12 +208,13 @@ float4 main(PSIn i) : SV_Target0
 
             if (vPbrParams.y > 0.001f && isFoliage)
             {
-                float distFade = 1.0f - smoothstep(100.0f, 260.0f, viewZ);
-                float3 H_sss = normalize(Lsun + N * 0.32f);
-                float backScatter = pow(saturate(dot(V, -H_sss)), 4.0f) * smoothstep(0.15f, 0.65f, dot(V, -Lsun));
-                float3 leafTint = float3(1.05f, 1.08f, 0.55f);
-                float3 sss = albedoLin * leafTint * sunRad * backScatter * distFade;
-                addColor += min(sss, float3(0.45f, 0.45f, 0.45f)) * (vPbrParams.y * 0.18f);
+                float distFade = 1.0f - smoothstep(120.0f, 280.0f, viewZ);
+                float3 H_sss = normalize(Lsun + N * 0.36f);
+                float backScatter = pow(saturate(dot(V, -H_sss)), 3.2f) * smoothstep(-0.15f, 0.55f, dot(V, -Lsun));
+                float wrapDiff = saturate(dot(N, Lsun) * 0.5f + 0.5f) * 0.22f;
+                float3 leafTint = float3(1.12f, 1.10f, 0.56f);
+                float3 sss = albedoLin * leafTint * sunRad * (backScatter + wrapDiff) * distFade;
+                addColor += min(sss, float3(0.72f, 0.72f, 0.72f)) * (vPbrParams.y * 0.34f);
             }
         }
     }

@@ -93,24 +93,24 @@ float4 main(PSIn i) : SV_Target
         result = lerp(c, agxCol, blendW);
     }
 
-    // Filmic shadow grounding toe: removes washed-out gray haze in shadowed interiors & dusk
-    // while strictly protecting near-black readability (< 0.025 stays uncrushed).
+    // Readable shadow roll-off: gently opens up near-black texture detail (mud, bark, wood, cellar stairs)
+    // while keeping true 0.0 blacks anchored so dark interiors stay moody instead of milky gray.
     float outLuma = dot(result, float3(0.2126f, 0.7152f, 0.0722f));
-    float toeMask = smoothstep(0.025f, 0.14f, outLuma) * (1.0f - smoothstep(0.28f, 0.58f, outLuma));
-    float toeGamma = punchy ? 1.13f : 1.08f;
-    result = lerp(result, pow(max(result, 1e-5f), toeGamma), toeMask);
+    float shadowLiftMask = smoothstep(0.004f, 0.032f, outLuma) * (1.0f - smoothstep(0.12f, 0.34f, outLuma));
+    float shadowGamma = punchy ? 0.96f : 0.92f;
+    result = lerp(result, pow(max(result, 1e-5f), shadowGamma), shadowLiftMask);
 
-    // Subtle filmic midtone S-curve contrast gives wet concrete, rust, foliage & volumetric fog real weight
+    // Midtone-only filmic S-curve contrast (strictly above 0.22 so shadows are NEVER crushed!)
     outLuma = dot(result, float3(0.2126f, 0.7152f, 0.0722f));
-    float midMask = smoothstep(0.06f, 0.30f, outLuma) * (1.0f - smoothstep(0.76f, 0.98f, outLuma));
+    float midMask = smoothstep(0.22f, 0.45f, outLuma) * (1.0f - smoothstep(0.76f, 0.98f, outLuma));
     float3 sCurve = result * result * (3.0f - 2.0f * result);
-    result = saturate(lerp(result, sCurve, midMask * (punchy ? 0.26f : 0.14f)));
+    result = saturate(lerp(result, sCurve, midMask * (punchy ? 0.22f : 0.11f)));
 
-    // Controlled filmic saturation: keep deep shadows neutral & moody so dark areas never look muddy
+    // Preserve natural cool-sky & warm-bounce shadow color instead of stripping shadows into dead gray charcoal
     outLuma = dot(result, float3(0.2126f, 0.7152f, 0.0722f));
-    float satBoost = punchy ? 1.10f : 1.03f;
-    float satMask = smoothstep(0.06f, 0.30f, outLuma);
-    result = saturate(lerp(outLuma.xxx, result, lerp(0.92f, satBoost, satMask)));
+    float satBoost = punchy ? 1.12f : 1.05f;
+    float satMask = smoothstep(0.04f, 0.26f, outLuma);
+    result = saturate(lerp(outLuma.xxx, result, lerp(1.02f, satBoost, satMask)));
 
     return float4(result, src.a);
 }
