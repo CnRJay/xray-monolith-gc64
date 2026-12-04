@@ -86,6 +86,10 @@ private:
 	DEFINE_VECTOR(SMotionsSlot, MotionsSlotVec, MotionsSlotVecIt);
 	MotionsSlotVec m_Motions;
 
+	// Shared O(1) merged cycle lookup across all m_Motions slots (avoids per-slot red-black tree search & shared_str docking)
+	using CycleLookupMap = xr_unordered_flat_map<std::string_view, MotionID>;
+	std::shared_ptr<CycleLookupMap> m_cycle_lookup;
+
 	CPartition* m_Partition;
 
 	IBlendDestroyCallback* m_blend_destroy_callback;

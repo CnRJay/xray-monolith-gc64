@@ -39,10 +39,10 @@ bool CLevel::net_Start(const char* op_server, const char* op_client)
 
 	pApp->LoadBegin();
 
-	// Pause LuaJIT GC during save/level load so compiling thousands of scripts and loading ALife objects
-	// never triggers mid-load GCSatomic pauses.
-	if (g_ai_space && g_ai_space->m_script_engine && g_ai_space->m_script_engine->lua())
-		lua_gc(g_ai_space->m_script_engine->lua(), LUA_GCSTOP, 0);
+	// Pause LuaJIT GC during save/level load (persists across CScriptStorage::reinit in net_start2)
+	// so compiling thousands of scripts and loading ALife objects never triggers mid-load GC pauses.
+	if (g_ai_space && g_ai_space->m_script_engine)
+		g_ai_space->m_script_engine->set_load_gc_paused(true);
 
 	string64 player_name;
 	GetPlayerName_FromRegistry(player_name, sizeof(player_name));
@@ -274,8 +274,7 @@ bool CLevel::net_start6()
 	if (g_ai_space && g_ai_space->m_script_engine)
 	{
 		g_ai_space->m_script_engine->clear_script_preload_cache();
-		if (!psLua_ParallelGC && g_ai_space->m_script_engine->lua())
-			lua_gc(g_ai_space->m_script_engine->lua(), LUA_GCRESTART, -1);
+		g_ai_space->m_script_engine->set_load_gc_paused(false, !psLua_ParallelGC);
 	}
 
 	if (net_start_result_total)

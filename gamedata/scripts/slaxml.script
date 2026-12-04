@@ -65,16 +65,13 @@ function SLAXML()
 	-- demonized
 	-- Sanitize xml before parsing
 	local function sanitize(s)
-		-- Add spaces between attributes
-		s = s:gsub("<([%a_][%w_.-]*)( )(.-)(/?>)", function(a, b, c, d)
-			local new_c = c:gsub('([:%a_][:%w_.-]*)%s*=%s*"(.-)"', function(a, b)
-				return string.format('%s="%s" ', a, b)
-			end)
-			new_c = one_space(new_c)
-
+		-- Add spaces between attributes and quote unquoted attribute values
+		s = s:gsub("<([%a_][%w_.-]*) (.-)(/?>)", function(a, c, d)
+			local new_c = c:gsub('([:%a_][:%w_.-]*)%s*=%s*"(.-)"', '%1="%2" ')
+			new_c = new_c:gsub("%s+", " ")
 			-- Add quotes to attributes where they are absent
-			new_c = new_c:gsub("([:%a_][:%w_.-]*=)([%w_]+)([ />]?)", [[%1"%2"%3]])
-			return one_space("<" .. a .. b .. " " .. new_c .. d)
+			new_c = new_c:gsub("([:%a_][:%w_.-]*=)([%w_]+)([ />]?)", '%1"%2"%3')
+			return "<" .. a .. " " .. new_c .. d
 		end)
 
 		return s
@@ -654,84 +651,93 @@ function SLAXML()
 	end
 
 	function SLAXML:sanitize_attr_list(s)
-		local res
-		local t = str_explode_lim(s, " ", 1)
-		if not t[2] then
+		local sp = string.find(s, " ", 1, true)
+		if not sp then
 			return s
 		end
 
-		if trim(t[2]) == "" then
+		local rest = s:sub(sp + 1)
+		if not rest:find("%S") then
 			return s
 		end
 
-		res = t[1]
-		t = str_explode(t[2], " ")
-		for i, v in ipairs(t) do
-			local attr = str_explode(v, "=")
-			if attr[2] then
-				res = res .. " " .. attr[1] .. '="' .. attr[2] .. '"'
+		local parts = { s:sub(1, sp - 1) }
+		local pn = 1
+		for token in rest:gmatch("%S+") do
+			local eq = string.find(token, "=", 1, true)
+			if eq then
+				pn = pn + 1
+				parts[pn] = " " .. token:sub(1, eq - 1) .. '="' .. token:sub(eq + 1) .. '"'
 			end
 		end
-		return res
+		return table.concat(parts)
 	end
 
 	-- opts.indent: number of spaces, or string
 	function SLAXML:simple_xml(n, opts)
 		opts = opts or {}
 		local out = {}
-		local tab = opts.indent and (type(opts.indent) == "number" and string.rep(" ", opts.indent) or opts.indent)
-			or ""
+		local out_n = 0
+		local use_indent = opts.indent ~= nil and opts.indent ~= false and opts.indent ~= "" and opts.indent ~= 0
+		local tab = use_indent and (type(opts.indent) == "number" and string.rep(" ", opts.indent) or opts.indent) or ""
 		local ser = {}
-		local omit = {}
-		if opts.omit then
-			for _, s in ipairs(opts.omit) do
-				omit[s] = true
-			end
-		end
+		local sub = string.sub
+		local find = string.find
 
-		ser["!"] = function(n)
-			for _, kid in ipairs(n.kids) do
-				local t = kid.el:sub(1, 1)
-				if ser[t] then
-					ser[t](kid, 0)
+		ser["!"] = function(node)
+			local kids = node.kids
+			for i = 1, #kids do
+				local kid = kids[i]
+				local fn = ser[sub(kid.el, 1, 1)]
+				if fn then
+					fn(kid, 0)
 				end
 			end
 		end
 
-		ser["?"] = function(n, depth)
-			depth = depth or 0
-			local el = n.el:sub(2)
-			table.insert(out, tab:rep(depth) .. "<?" .. el .. "?>")
+		ser["?"] = function(node, depth)
+			local indent = use_indent and tab:rep(depth or 0) or ""
+			out_n = out_n + 1
+			out[out_n] = indent .. "<?" .. sub(node.el, 2) .. "?>"
 		end
 
-		ser["<"] = function(n, depth)
+		ser["<"] = function(node, depth)
 			depth = depth or 0
-			local indent = tab:rep(depth)
-			local el = self:sanitize_attr_list(n.el:sub(2))
-			local result = indent .. "<" .. el
-			result = result .. (n.kids and n.kids[1] and ">" or "/>")
-			table.insert(out, result)
-			if n.kids and n.kids[1] then
-				for _, kid in ipairs(n.kids) do
-					local t = kid.el:sub(1, 1)
-					if ser[t] then
-						ser[t](kid, depth + 1)
+			local indent = use_indent and tab:rep(depth) or ""
+			local raw = sub(node.el, 2)
+			local el = self:sanitize_attr_list(raw)
+			local kids = node.kids
+			local has_kids = kids and kids[1] ~= nil
+			out_n = out_n + 1
+			out[out_n] = indent .. "<" .. el .. (has_kids and ">" or "/>")
+			if has_kids then
+				local next_depth = depth + 1
+				for i = 1, #kids do
+					local kid = kids[i]
+					local fn = ser[sub(kid.el, 1, 1)]
+					if fn then
+						fn(kid, next_depth)
 					end
 				end
-				local tag = str_explode(el, " ")[1]
-				table.insert(out, indent .. "</" .. tag .. ">")
+				local sp = find(el, " ", 1, true)
+				local tag = sp and sub(el, 1, sp - 1) or el
+				out_n = out_n + 1
+				out[out_n] = indent .. "</" .. tag .. ">"
 			end
 		end
 
-		ser["#"] = function(n, depth)
-			local el = n.el:sub(2)
-			table.insert(out, tab:rep(depth) .. esc(el))
+		ser["#"] = function(node, depth)
+			local indent = use_indent and tab:rep(depth or 0) or ""
+			out_n = out_n + 1
+			out[out_n] = indent .. esc(sub(node.el, 2))
 		end
 
-		local t = n.el:sub(1, 1)
-		ser[t](n, 0)
+		local fn = ser[sub(n.el, 1, 1)]
+		if fn then
+			fn(n, 0)
+		end
 
-		return table.concat(out, opts.indent and "\n" or "")
+		return table.concat(out, use_indent and "\n" or "")
 	end
 
 	return SLAXML

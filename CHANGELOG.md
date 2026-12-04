@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Replaced legacy D3DX11 texture and screenshot I/O with native DDS and Windows WIC codecs for faster loading.
 - Major UI & inventory performance pass: off-screen scrollview culling, automatic UI quad and font draw-call batching, faster XML menu creation, and Lua inventory grid optimizations for large stashes, bags, and traders.
 - Major CPU optimization pass: pre-packed 32-byte grass instance records (eliminating per-frame quaternion/normal encoding on the Render Thread), `O(1)` direct-index A-Life object lookups (`alife_object`), and lower-overhead texture streamer updates.
+- Faster game startup and save loading: lazy DXML parsing, parallel particle loading with shader deduplication, paused LuaJIT GC across VM reinit during loads, buffered INI saves, fast OGG header reads, `O(1)` animation cycle lookup, async post-load memory stats, and reduced MO2 USVFS scan contention.
 
 **Fixes:**
 - Fixed missing grass when Atmospherics / SSS 24's Experimental Grass Instancing FOMOD option is installed.

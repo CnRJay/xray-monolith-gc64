@@ -167,6 +167,11 @@ public:
 #endif
 	virtual void on_error(lua_State* state);
 	void collect_all_garbage();
+	void set_load_gc_paused(bool paused, bool restart_now = false);
+	bool is_load_gc_paused() const { return m_bLoadGCPaused; }
+
+private:
+	bool m_bLoadGCPaused;
 
 DECLARE_SCRIPT_REGISTER_FUNCTION
 };

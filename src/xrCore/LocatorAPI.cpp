@@ -807,8 +807,10 @@ bool CLocatorAPI::Recurse(const char* path)
 
 	std::unique_ptr<SScanNode> root;
 	{
-		// Cap directory-scan concurrency to avoid thrashing MO2 USVFS internal locks on 32-thread CPUs.
-		tbb::task_arena usvfsArena(8);
+		// Under MO2 USVFS, >2 concurrent directory-scan threads contend heavily on USVFS's internal IPC lock
+		// (NtWaitForSingleObject). On native NTFS, 8 threads scale cleanly across NVMe queues.
+		static const int s_scanThreads = (GetModuleHandleA("usvfs_x64.dll") != nullptr) ? 2 : 8;
+		tbb::task_arena usvfsArena(s_scanThreads);
 		usvfsArena.execute([&]() {
 			root = ScanDirectoryTree(path, recurse, needCheck, 0);
 		});

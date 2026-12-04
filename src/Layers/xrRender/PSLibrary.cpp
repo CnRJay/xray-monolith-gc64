@@ -8,6 +8,11 @@
 #include "ParticleEffect.h"
 #include "ParticleGroup.h"
 
+#ifndef _EDITOR
+#	include <tbb/parallel_for.h>
+#	include <tbb/task_arena.h>
+#endif
+
 #ifdef _EDITOR
 #	include "ParticleEffectActions.h"
 #include "../ECore/Editor/ui_main.h"
@@ -201,50 +206,119 @@ bool CPSLibrary::Load2()
 bool CPSLibrary::Load(const char* nm)
 {
 	FS_FileSet files;
-	string_path _path;
+	string_path base_path;
 
-	FS.update_path(_path, "$game_particles$", "");
-	FS.file_list(files, _path, FS_ListFiles, "*.pe,*.pg");
+	FS.update_path(base_path, "$game_particles$", "");
+	FS.file_list(files, base_path, FS_ListFiles, "*.pe,*.pg");
 
-	FS_FileSet::iterator it = files.begin();
-	FS_FileSet::iterator it_e = files.end();
+	xr_unordered_flat_set<shared_str> existingPEDs;
+	xr_unordered_flat_set<shared_str> existingPGDs;
 
-	string_path p_path, p_name, p_ext;
-	for (; it != it_e; ++it)
+	if (!files.empty())
 	{
-		const FS_File& f = (*it);
-		_splitpath(f.name.c_str(), 0, p_path, p_name, p_ext);
-		FS.update_path(_path, "$game_particles$", f.name.c_str());
-		CInifile ini(_path, TRUE, TRUE, FALSE);
+		xr_vector<FS_File> fileVec;
+		fileVec.reserve(files.size());
+		for (const auto& f : files)
+			fileVec.push_back(f);
 
-		xr_sprintf(_path, sizeof(_path), "%s%s", p_path, p_name);
-		if (0 == stricmp(p_ext, ".pe"))
+		struct SParticleLoadResult
 		{
-			PS::CPEDef* def = xr_new<PS::CPEDef>();
-			def->m_Name = _path;
-			if (def->Load2(ini))
-            {
-                m_all_ps.push_back(def->m_Name);
-                m_PEDs.push_back(def);
-            }
-			else
-				xr_delete(def);
-		}
-		else if (0 == stricmp(p_ext, ".pg"))
+			PS::CPEDef* ped = nullptr;
+			PS::CPGDef* pgd = nullptr;
+			shared_str name;
+		};
+		xr_vector<SParticleLoadResult> results(fileVec.size());
+
+		auto loadOne = [&](size_t idx)
 		{
-			PS::CPGDef* def = xr_new<PS::CPGDef>();
-			def->m_Name = _path;
-			if (def->Load2(ini))
-            {
-                m_all_ps.push_back(def->m_Name);
-                m_PGDs.push_back(def);
-            }
+			const FS_File& f = fileVec[idx];
+			string_path p_path, p_name, p_ext, full_path, folder_path, ps_name;
+			_splitpath(f.name.c_str(), 0, p_path, p_name, p_ext);
+			FS.update_path(full_path, "$game_particles$", f.name.c_str());
+
+			IReader* R = FS.r_open(full_path);
+			if (!R)
+				return;
+
+			string_path drive, dir;
+			_splitpath_s(full_path, drive, sizeof(drive), dir, sizeof(dir), nullptr, 0, nullptr, 0);
+			xr_strcpy(folder_path, sizeof(folder_path), drive);
+			xr_strcat(folder_path, sizeof(folder_path), dir);
+
+			// Load from IReader directly (skips unnecessary DLTX mod_*.ltx directory scans and CachedData bloat)
+			CInifile ini(R, folder_path);
+			FS.r_close(R);
+
+			xr_sprintf(ps_name, sizeof(ps_name), "%s%s", p_path, p_name);
+			if (0 == stricmp(p_ext, ".pe"))
+			{
+				PS::CPEDef* def = xr_new<PS::CPEDef>();
+				def->m_Name = ps_name;
+				if (def->Load2(ini))
+				{
+					results[idx].ped = def;
+					results[idx].name = def->m_Name;
+				}
+				else
+					xr_delete(def);
+			}
+			else if (0 == stricmp(p_ext, ".pg"))
+			{
+				PS::CPGDef* def = xr_new<PS::CPGDef>();
+				def->m_Name = ps_name;
+				if (def->Load2(ini))
+				{
+					results[idx].pgd = def;
+					results[idx].name = def->m_Name;
+				}
+				else
+					xr_delete(def);
+			}
 			else
-				xr_delete(def);
+			{
+				R_ASSERT(0);
+			}
+		};
+
+#ifndef _EDITOR
+		if (fileVec.size() >= 32)
+		{
+			tbb::task_arena psArena(6);
+			psArena.execute([&]() {
+				tbb::parallel_for(tbb::blocked_range<size_t>(0, fileVec.size(), 16),
+					[&](const tbb::blocked_range<size_t>& r) {
+						for (size_t i = r.begin(); i < r.end(); ++i)
+							loadOne(i);
+					});
+			});
 		}
 		else
+#endif
 		{
-			R_ASSERT(0);
+			for (size_t i = 0; i < fileVec.size(); ++i)
+				loadOne(i);
+		}
+
+		m_PEDs.reserve(m_PEDs.size() + fileVec.size());
+		m_PGDs.reserve(m_PGDs.size() + fileVec.size() / 4);
+		m_all_ps.reserve(m_all_ps.size() + fileVec.size());
+		existingPEDs.reserve(fileVec.size());
+		existingPGDs.reserve(fileVec.size() / 4 + 16);
+
+		for (const auto& r : results)
+		{
+			if (r.ped)
+			{
+				m_all_ps.push_back(r.name);
+				m_PEDs.push_back(r.ped);
+				existingPEDs.insert(r.name);
+			}
+			else if (r.pgd)
+			{
+				m_all_ps.push_back(r.name);
+				m_PGDs.push_back(r.pgd);
+				existingPGDs.insert(r.name);
+			}
 		}
 	}
 
@@ -266,19 +340,15 @@ bool CPSLibrary::Load(const char* nm)
 				PS::CPEDef* def = xr_new<PS::CPEDef>();
 				if (def->Load(*O))
 				{
-					bool exist = false;
-					for (PS::CPEDef* pdef : m_PEDs)
+					if (existingPEDs.find(def->m_Name) != existingPEDs.end())
 					{
-						if (pdef->m_Name == def->m_Name)
-						{
-							exist = true;
-							xr_delete(def);
-							break;
-						}
+						xr_delete(def);
 					}
-
-					if (!exist)
+					else
+					{
+						existingPEDs.insert(def->m_Name);
 						m_PEDs.push_back(def);
+					}
 				}
 				else
 				{
@@ -301,19 +371,15 @@ bool CPSLibrary::Load(const char* nm)
 				PS::CPGDef* def = xr_new<PS::CPGDef>();
 				if (def->Load(*O))
 				{
-					bool exist = false;
-					for (PS::CPGDef* pdef : m_PGDs)
+					if (existingPGDs.find(def->m_Name) != existingPGDs.end())
 					{
-						if (pdef->m_Name == def->m_Name)
-						{
-							exist = true;
-							xr_delete(def);
-							break;
-						}
+						xr_delete(def);
 					}
-
-					if (!exist)
+					else
+					{
+						existingPGDs.insert(def->m_Name);
 						m_PGDs.push_back(def);
+					}
 				}
 				else
 				{
@@ -333,8 +399,44 @@ bool CPSLibrary::Load(const char* nm)
 	std::sort(m_PEDs.begin(), m_PEDs.end(), ped_sort_pred);
 	std::sort(m_PGDs.begin(), m_PGDs.end(), pgd_sort_pred);
 
+	// Deduplicate particle (shader, texture) pairs so CBlender_Particle::Compile + R_constant_table::merge
+	// only runs once per unique combo instead of thousands of times.
+	struct ShaderPairKey
+	{
+		const void* s;
+		const void* t;
+		bool operator==(const ShaderPairKey& o) const noexcept { return s == o.s && t == o.t; }
+	};
+	struct ShaderPairHash
+	{
+		size_t operator()(const ShaderPairKey& k) const noexcept
+		{
+			size_t h1 = std::hash<const void*>()(k.s);
+			size_t h2 = std::hash<const void*>()(k.t);
+			return h1 ^ (h2 + 0x9e3779b97f4a7c15ULL + (h1 << 6) + (h1 >> 2));
+		}
+	};
+	xr_unordered_flat_map<ShaderPairKey, ref_shader, ShaderPairHash> shaderCache;
+	shaderCache.reserve(512);
+
 	for (PS::PEDIt e_it = m_PEDs.begin(); e_it != m_PEDs.end(); ++e_it)
-		(*e_it)->CreateShader();
+	{
+		PS::CPEDef* def = *e_it;
+		if (*def->m_ShaderName && *def->m_TextureName)
+		{
+			ShaderPairKey key{ def->m_ShaderName._get(), def->m_TextureName._get() };
+			auto it = shaderCache.find(key);
+			if (it != shaderCache.end())
+			{
+				def->m_CachedShader = it->second;
+			}
+			else
+			{
+				def->CreateShader();
+				shaderCache.emplace(key, def->m_CachedShader);
+			}
+		}
+	}
 
 	return bRes;
 }

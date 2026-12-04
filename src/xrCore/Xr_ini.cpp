@@ -264,10 +264,10 @@ IC BOOL is_empty_line_now(IReader* F)
 	return (*a0 == 13) && (*a1 == 10) && (*a2 == 13) && (*a3 == 10);
 };
 
-// Regex pattern cache (added before Load function)
+// Regex pattern cache (thread_local so CInifile::Load is safe for parallel particle/config loading)
 static const std::regex& GetCachedRegex(const xr_string& pattern)
 {
-	static xr_unordered_flat_map<xr_string, std::regex> g_RegexCache;
+	thread_local xr_unordered_flat_map<xr_string, std::regex> g_RegexCache;
 	auto it = g_RegexCache.find(pattern);
 	if (it == g_RegexCache.end())
 	{
@@ -551,19 +551,30 @@ void CInifile::LTXLoad (
 			MezzStringBuffer split_drive;
 			MezzStringBuffer split_dir;
 			MezzStringBuffer split_name;
+			MezzStringBuffer split_ext;
 
-			_splitpath_s(m_file_name, split_drive, split_drive.GetSize(), split_dir, split_dir.GetSize(), split_name, split_name.GetSize(), NULL, 0);
+			_splitpath_s(m_file_name, split_drive, split_drive.GetSize(), split_dir, split_dir.GetSize(), split_name, split_name.GetSize(), split_ext, split_ext.GetSize());
+
+			// DLTX mod overrides only apply to .ltx files; skip expensive directory scans on .pe/.pg/etc.
+			if (split_ext[0] && _stricmp(split_ext, ".ltx") != 0)
+			{
+				continue;
+			}
 
 			xr_string FilePath = xr_string(split_drive) + xr_string(split_dir);
 			xr_string FileName = split_name;
 
+			// Collect matching mod files first; skip AmbiguousFiles scan when no mod overrides exist
+			FS_FileSet ModFiles;
+			FS.file_list(ModFiles, FilePath.c_str(), FS_ListFiles, ("mod_" + FileName + "_*.ltx").c_str());
+			if (ModFiles.empty())
+			{
+				continue;
+			}
+
 			// Collect all files that could potentially be confused as a root file by our mod files
 			FS_FileSet AmbiguousFiles;
 			FS.file_list(AmbiguousFiles, FilePath.c_str(), FS_ListFiles, (FileName + "_*.ltx").c_str());
-
-			// Collect all matching mod files
-			FS_FileSet ModFiles;
-			FS.file_list(ModFiles, FilePath.c_str(), FS_ListFiles, ("mod_" + FileName + "_*.ltx").c_str());
 
 			// Found mod files, set depth lower than base
 			int d = -200;
@@ -573,7 +584,7 @@ void CInifile::LTXLoad (
 				xr_string ModFileName = It->name.c_str();
 
 				// Determine if we should load this mod file, or if it's meant for a different root file
-				static auto bIsModfileMeantForMeFunc = [](FS_FileSet AmbiguousFiles, xr_string ModFileName)
+				static auto bIsModfileMeantForMeFunc = [](const FS_FileSet& AmbiguousFiles, const xr_string& ModFileName)
 				{
 					for (auto It2 = AmbiguousFiles.begin(); It2 != AmbiguousFiles.end(); ++It2)
 					{
@@ -1505,7 +1516,19 @@ void CInifile::save_as(IWriter& writer, bool bcheck) const
 	string4096 temp, val;
 	for (RootCIt r_it = DATA.begin(); r_it != DATA.end(); ++r_it)
 	{
-		xr_sprintf(temp, sizeof(temp), "[%s]", (*r_it).Name.c_str());
+		const char* sname = (*r_it).Name.c_str();
+		const size_t slen = xr_strlen(sname);
+		if (slen + 3 < sizeof(temp))
+		{
+			temp[0] = '[';
+			CopyMemory(temp + 1, sname, slen);
+			temp[1 + slen] = ']';
+			temp[2 + slen] = 0;
+		}
+		else
+		{
+			xr_sprintf(temp, sizeof(temp), "[%s]", sname);
+		}
 		writer.w_string(temp);
 		if (bcheck)
 		{
@@ -1517,16 +1540,48 @@ void CInifile::save_as(IWriter& writer, bool bcheck) const
 		{
 			if (*I.first)
 			{
+				const char* kstr = I.first.c_str();
+				const size_t klen = xr_strlen(kstr);
+				const char* vstr = nullptr;
+				size_t vlen = 0;
 				if (*I.second)
 				{
 					_decorate(val, *I.second);
-					// only name and value
-					xr_sprintf(temp, sizeof(temp), "%8s%-32s = %-32s", " ", I.first.c_str(), val);
+					vstr = val;
+					vlen = xr_strlen(val);
+				}
+
+				const size_t pad = (klen < 32) ? (32 - klen) : 0;
+				if (8 + klen + pad + 3 + vlen + 1 < sizeof(temp))
+				{
+					char* p = temp;
+					memset(p, ' ', 8);
+					p += 8;
+					CopyMemory(p, kstr, klen);
+					p += klen;
+					if (pad)
+					{
+						memset(p, ' ', pad);
+						p += pad;
+					}
+					p[0] = ' ';
+					p[1] = '=';
+					p[2] = ' ';
+					p += 3;
+					if (vlen)
+					{
+						CopyMemory(p, vstr, vlen);
+						p += vlen;
+					}
+					*p = 0;
+				}
+				else if (vstr)
+				{
+					xr_sprintf(temp, sizeof(temp), "%8s%-32s = %-32s", " ", kstr, vstr);
 				}
 				else
 				{
-					// only name
-					xr_sprintf(temp, sizeof(temp), "%8s%-32s = ", " ", I.first.c_str());
+					xr_sprintf(temp, sizeof(temp), "%8s%-32s = ", " ", kstr);
 				}
 			}
 			else
@@ -1555,7 +1610,13 @@ bool CInifile::save_as(LPCSTR new_fname)
 	xr_string FileName(m_file_name);
 	toLowerCase(FileName);
 	InvalidateCache(FileName.c_str());
-	save_as(*F);
+
+	// Buffer entire file in memory so CFileWriter performs one WriteFile syscall instead of one per line
+	CMemoryWriter mem;
+	save_as(mem);
+	if (mem.size())
+		F->w(mem.pointer(), mem.size());
+
 	FS.w_close(F);
 	return (true);
 }
@@ -1568,11 +1629,16 @@ BOOL CInifile::section_exist(LPCSTR S) const
 
 BOOL CInifile::line_exist(LPCSTR S, LPCSTR L) const
 {
-	if (!section_exist(S)) return FALSE;
+	if (!S || !S[0] || !L) return FALSE;
 
-	Sect& I = r_section(S);
-	auto A = std::lower_bound(I.Data.begin(), I.Data.end(), L, item_comparator());
-	return A != I.Data.end() && xr_strcmp(*A->first, L) == 0;
+	// Single binary search on DATA (avoiding double lookup via section_exist + r_section)
+	RootCIt I = std::lower_bound(DATA.begin(), DATA.end(), S, sect_pred);
+	if (I == DATA.end() || xr_strcmp(*(*I).Name, S) != 0)
+		return FALSE;
+
+	const Items& items = (*I).Data;
+	auto A = std::lower_bound(items.begin(), items.end(), L, item_comparator());
+	return A != items.end() && xr_strcmp(*A->first, L) == 0;
 }
 
 u32 CInifile::line_count(LPCSTR Sname) const
