@@ -245,11 +245,13 @@ void CRender::create()
 	PSLibrary.OnCreate();
 	HWOCC.occq_create(occq_size);
 	Models = xr_new<CModelPool>();
-	Details = xr_new<CDetailManager>();
-	Wallmarks = xr_new<CWallmarksEngine>();
 
 	initializeTargets();
 	init_cacades();
+
+	GMBase.initialize();
+	GMBaseSVP.initialize();
+	Device.ModelDefferClear = xr_make_delegate(Models, &CModelPool::DeleteQueuedDeffer);
 
 	Msg("* [DX12 R5] CRender::create complete (smap=%u, ssfx_core=%d)", u32(o.smapsize), int(o.ssfx_core));
 }
@@ -257,6 +259,9 @@ void CRender::create()
 void CRender::destroy()
 {
 	Device.seqFrame.Remove(this);
+	Device.ModelDefferClear = nullptr;
+	GMBase.destroy();
+	GMBaseSVP.destroy();
 	deleteTargets();
 	xr_delete(Wallmarks);
 	xr_delete(Details);

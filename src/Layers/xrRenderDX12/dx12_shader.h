@@ -122,6 +122,12 @@ namespace xrDX12
 		const std::vector<SShaderBindingInfo>& GetSamplers() const { return m_samplers; }
 		const std::vector<SShaderBindingInfo>& GetUavs() const { return m_uavs; }
 
+		// Exact reflected register-slot bounds (0 means stage uses none of that resource type)
+		uint32_t GetRequiredCbvSlots() const { return m_requiredCbvSlots; }
+		uint32_t GetRequiredSrvSlots() const { return m_requiredSrvSlots; }
+		uint32_t GetRequiredSamplerSlots() const { return m_requiredSamplerSlots; }
+		uint32_t GetRequiredUavSlots() const { return m_requiredUavSlots; }
+
 	private:
 		bool ReflectDXBC();
 
@@ -137,5 +143,9 @@ namespace xrDX12
 		std::vector<SShaderBindingInfo> m_textures;
 		std::vector<SShaderBindingInfo> m_samplers;
 		std::vector<SShaderBindingInfo> m_uavs;
+		uint32_t                        m_requiredCbvSlots = 0;
+		uint32_t                        m_requiredSrvSlots = 0;
+		uint32_t                        m_requiredSamplerSlots = 0;
+		uint32_t                        m_requiredUavSlots = 0;
 	};
 }

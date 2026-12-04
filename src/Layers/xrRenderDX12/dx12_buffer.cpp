@@ -97,7 +97,8 @@ namespace xrDX12
 			memcpy(mapped, initialData, static_cast<size_t>(sizeBytes));
 			staging.resource->Unmap(0, nullptr);
 
-			ID3D12GraphicsCommandList* cmd = dev.BeginImmediateCommands(EQueueType::Direct);
+			bool inlineOnFrame = false;
+			ID3D12GraphicsCommandList* cmd = dev.BeginUploadCommands(inlineOnFrame);
 			cmd->CopyBufferRegion(m_alloc.resource, 0, staging.resource, 0, sizeBytes);
 
 			D3D12_RESOURCE_BARRIER barrier{};
@@ -108,8 +109,10 @@ namespace xrDX12
 			barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_GENERIC_READ;
 			cmd->ResourceBarrier(1, &barrier);
 
-			dev.EndImmediateCommands(EQueueType::Direct, true);
-			staging.Reset();
+			const uint64_t retireFence = dev.EndUploadCommands(inlineOnFrame);
+			alloc.DeferRelease(staging, retireFence);
+			if (!inlineOnFrame)
+				alloc.ReclaimCompleted(dev.GetCompletedFence(EQueueType::Direct));
 		}
 
 		m_gpuAddr = m_alloc.resource->GetGPUVirtualAddress();
@@ -191,7 +194,8 @@ namespace xrDX12
 			memcpy(mapped, initialData, static_cast<size_t>(totalBytes));
 			staging.resource->Unmap(0, nullptr);
 
-			ID3D12GraphicsCommandList* cmd = dev.BeginImmediateCommands(EQueueType::Direct);
+			bool inlineOnFrame = false;
+			ID3D12GraphicsCommandList* cmd = dev.BeginUploadCommands(inlineOnFrame);
 			cmd->CopyBufferRegion(m_alloc.resource, 0, staging.resource, 0, totalBytes);
 
 			D3D12_RESOURCE_BARRIER barrier{};
@@ -202,8 +206,10 @@ namespace xrDX12
 			barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_GENERIC_READ;
 			cmd->ResourceBarrier(1, &barrier);
 
-			dev.EndImmediateCommands(EQueueType::Direct, true);
-			staging.Reset();
+			const uint64_t retireFence = dev.EndUploadCommands(inlineOnFrame);
+			alloc.DeferRelease(staging, retireFence);
+			if (!inlineOnFrame)
+				alloc.ReclaimCompleted(dev.GetCompletedFence(EQueueType::Direct));
 		}
 
 		m_srvIndex = dev.GetSrvUavHeap().Allocate();

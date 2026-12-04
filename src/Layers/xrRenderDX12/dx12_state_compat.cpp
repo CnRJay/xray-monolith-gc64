@@ -279,6 +279,8 @@ void dx10State::InitSamplers(xr_vector<xrDX12::SDescriptorIndex>& outSamplers,
 				{
 					sd.BorderColor[0] = sd.BorderColor[1] = sd.BorderColor[2] = sd.BorderColor[3] = 0.0f;
 				}
+				if ((sd.Filter & 0x80) == 0)
+					sd.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
 				outSamplers.push_back(smpCache.GetOrCreate(sd));
 			}
 			else
@@ -306,10 +308,14 @@ HRESULT dx10State::Apply()
 	auto& backend = xrDX12::CDx12Backend::Instance();
 	auto applyStage = [&](const xr_vector<xrDX12::SDescriptorIndex>& arr, xrDX12::EShaderStage stage)
 	{
-		for (u32 i = 0; i < arr.size() && i < xrDX12::CDx12Backend::kMaxSamplers; ++i)
+		// Canonicalize all 16 slots so sampler table hashes depend ONLY on this dx10State,
+		// never on stale slots inherited from earlier draws (prevents exhausting the 2048 sampler heap!).
+		for (u32 i = 0; i < xrDX12::CDx12Backend::kMaxSamplers; ++i)
 		{
-			if (arr[i].IsValid())
-				backend.SetStageSampler(stage, i, arr[i]);
+			const xrDX12::SDescriptorIndex idx = (i < arr.size() && arr[i].IsValid())
+				? arr[i]
+				: xrDX12::SDescriptorIndex{ xrDX12::kSamplerAnisoWrap };
+			backend.SetStageSampler(stage, i, idx);
 		}
 	};
 

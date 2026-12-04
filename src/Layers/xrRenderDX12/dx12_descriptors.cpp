@@ -14,7 +14,10 @@ namespace xrDX12
 		m_persistentCapacity = persistentCapacity;
 		m_isSamplerHeap = isSamplerHeap;
 		const uint32_t ringTotal = totalCapacity - persistentCapacity;
-		m_ringPerFrame = ringTotal / kMaxFramesInFlight;
+		// Reserve a 32-slot safety tail so compact descriptor table slices bound to 32-slot
+		// DESCRIPTORS_VOLATILE root ranges never overhang the physical end of the heap.
+		const uint32_t safeRingTotal = (!isSamplerHeap && ringTotal > 64) ? (ringTotal - 64) : ringTotal;
+		m_ringPerFrame = safeRingTotal / kMaxFramesInFlight;
 
 		D3D12_DESCRIPTOR_HEAP_DESC desc{};
 		desc.Type = isSamplerHeap ? D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER : D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
@@ -147,8 +150,13 @@ namespace xrDX12
 
 		if (m_frameRingCursor[frameSlot] + count > m_ringPerFrame)
 		{
-			Msg("! [DX12] Per-frame descriptor ring overflow (frame=%u, req=%u, cap=%u)",
-				frameSlot, count, m_ringPerFrame);
+			static uint32_t s_ringWarnCount = 0;
+			if (s_ringWarnCount < 8)
+			{
+				++s_ringWarnCount;
+				Msg("! [DX12] Per-frame descriptor ring overflow (frame=%u, req=%u, used=%u/%u)",
+					frameSlot, count, m_frameRingCursor[frameSlot], m_ringPerFrame);
+			}
 			return slice;
 		}
 
@@ -169,8 +177,13 @@ namespace xrDX12
 		const uint32_t upperCap = m_capacity - m_persistentCapacity;
 		if (count == 0 || m_persistentTableCursor + count > upperCap)
 		{
-			Msg("! [DX12] Persistent table region exhausted (%s, req=%u, used=%u/%u)",
-				m_isSamplerHeap ? "Sampler" : "CBV/SRV/UAV", count, m_persistentTableCursor, upperCap);
+			static uint32_t s_tblWarnCount = 0;
+			if (s_tblWarnCount < 8)
+			{
+				++s_tblWarnCount;
+				Msg("! [DX12] Persistent table region exhausted (%s, req=%u, used=%u/%u)",
+					m_isSamplerHeap ? "Sampler" : "CBV/SRV/UAV", count, m_persistentTableCursor, upperCap);
+			}
 			return slice;
 		}
 		const uint32_t base = m_persistentCapacity + m_persistentTableCursor;

@@ -106,12 +106,23 @@ namespace xrDX12
 
 		// ---------------------------------------------------------------------
 		// 2. Root Signature A — Mod-Compatibility Graphics (FXC SM 5.0 DXBC)
-		//    Per-stage CBV/SRV/Sampler tables matching X-Ray DX11 1:1.
-		//    Param 0..4  : VS, PS, GS, HS, DS CBVs (b0..b13)
-		//    Param 5..8  : PS (t0..t31), VS (t0..t15), GS (t0..t15), DS (t0..t15) SRVs
-		//    Param 9..12 : PS, VS, GS, DS Samplers (s0..s15)
+		//    Direct Root CBVs for hot VS/PS b0 & b1 (ZERO descriptor heap cost!)
+		//    plus descriptor tables for secondary CBVs, SRVs, and Samplers.
+		//    Param 0, 1   : VS Root CBV b0, b1
+		//    Param 2      : VS CBV table (b2..b13, 12 descriptors)
+		//    Param 3, 4   : PS Root CBV b0, b1
+		//    Param 5      : PS CBV table (b2..b13, 12 descriptors)
+		//    Param 6..8   : GS, HS, DS CBV tables (b0..b13)
+		//    Param 9..12  : PS (t0..t31), VS (t0..t15), GS (t0..t15), DS (t0..t15) SRVs
+		//    Param 13..16 : PS, VS, GS, DS Samplers (s0..s15)
 		// ---------------------------------------------------------------------
 		{
+			D3D12_DESCRIPTOR_RANGE1 cbvHiRange{};
+			cbvHiRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_CBV;
+			cbvHiRange.NumDescriptors = 12; // b2..b13
+			cbvHiRange.BaseShaderRegister = 2;
+			cbvHiRange.Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE | D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE;
+
 			D3D12_DESCRIPTOR_RANGE1 cbvRange{};
 			cbvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_CBV;
 			cbvRange.NumDescriptors = 14; // b0..b13
@@ -136,7 +147,15 @@ namespace xrDX12
 			smpRange.BaseShaderRegister = 0;
 			smpRange.Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE;
 
-			D3D12_ROOT_PARAMETER1 params[13]{};
+			D3D12_ROOT_PARAMETER1 params[17]{};
+			auto setRootCbv = [&](int idx, UINT reg, D3D12_SHADER_VISIBILITY vis)
+			{
+				params[idx].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+				params[idx].Descriptor.ShaderRegister = reg;
+				params[idx].Descriptor.RegisterSpace = 0;
+				params[idx].Descriptor.Flags = D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE;
+				params[idx].ShaderVisibility = vis;
+			};
 			auto setTable = [&](int idx, const D3D12_DESCRIPTOR_RANGE1* range, D3D12_SHADER_VISIBILITY vis)
 			{
 				params[idx].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
@@ -144,23 +163,27 @@ namespace xrDX12
 				params[idx].ShaderVisibility = vis;
 			};
 
-			setTable(0,  &cbvRange,      D3D12_SHADER_VISIBILITY_VERTEX);
-			setTable(1,  &cbvRange,      D3D12_SHADER_VISIBILITY_PIXEL);
-			setTable(2,  &cbvRange,      D3D12_SHADER_VISIBILITY_GEOMETRY);
-			setTable(3,  &cbvRange,      D3D12_SHADER_VISIBILITY_HULL);
-			setTable(4,  &cbvRange,      D3D12_SHADER_VISIBILITY_DOMAIN);
-			setTable(5,  &psSrvRange,    D3D12_SHADER_VISIBILITY_PIXEL);
-			setTable(6,  &stageSrvRange, D3D12_SHADER_VISIBILITY_VERTEX);
-			setTable(7,  &stageSrvRange, D3D12_SHADER_VISIBILITY_GEOMETRY);
-			setTable(8,  &stageSrvRange, D3D12_SHADER_VISIBILITY_DOMAIN);
-			setTable(9,  &smpRange,      D3D12_SHADER_VISIBILITY_PIXEL);
-			setTable(10, &smpRange,      D3D12_SHADER_VISIBILITY_VERTEX);
-			setTable(11, &smpRange,      D3D12_SHADER_VISIBILITY_GEOMETRY);
-			setTable(12, &smpRange,      D3D12_SHADER_VISIBILITY_DOMAIN);
+			setRootCbv(0, 0, D3D12_SHADER_VISIBILITY_VERTEX);
+			setRootCbv(1, 1, D3D12_SHADER_VISIBILITY_VERTEX);
+			setTable(2,  &cbvHiRange,    D3D12_SHADER_VISIBILITY_VERTEX);
+			setRootCbv(3, 0, D3D12_SHADER_VISIBILITY_PIXEL);
+			setRootCbv(4, 1, D3D12_SHADER_VISIBILITY_PIXEL);
+			setTable(5,  &cbvHiRange,    D3D12_SHADER_VISIBILITY_PIXEL);
+			setTable(6,  &cbvRange,      D3D12_SHADER_VISIBILITY_GEOMETRY);
+			setTable(7,  &cbvRange,      D3D12_SHADER_VISIBILITY_HULL);
+			setTable(8,  &cbvRange,      D3D12_SHADER_VISIBILITY_DOMAIN);
+			setTable(9,  &psSrvRange,    D3D12_SHADER_VISIBILITY_PIXEL);
+			setTable(10, &stageSrvRange, D3D12_SHADER_VISIBILITY_VERTEX);
+			setTable(11, &stageSrvRange, D3D12_SHADER_VISIBILITY_GEOMETRY);
+			setTable(12, &stageSrvRange, D3D12_SHADER_VISIBILITY_DOMAIN);
+			setTable(13, &smpRange,      D3D12_SHADER_VISIBILITY_PIXEL);
+			setTable(14, &smpRange,      D3D12_SHADER_VISIBILITY_VERTEX);
+			setTable(15, &smpRange,      D3D12_SHADER_VISIBILITY_GEOMETRY);
+			setTable(16, &smpRange,      D3D12_SHADER_VISIBILITY_DOMAIN);
 
 			D3D12_VERSIONED_ROOT_SIGNATURE_DESC rsDesc{};
 			rsDesc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
-			rsDesc.Desc_1_1.NumParameters = 13;
+			rsDesc.Desc_1_1.NumParameters = 17;
 			rsDesc.Desc_1_1.pParameters = params;
 			rsDesc.Desc_1_1.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
 

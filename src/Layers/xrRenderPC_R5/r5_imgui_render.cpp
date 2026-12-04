@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "r5_imgui_render.h"
 #include "../xrRenderDX12/dx12_device.h"
+#include "../xrRenderDX12/dx12_backend.h"
 
 #include <backends/imgui_impl_dx12.h>
 
@@ -72,6 +73,7 @@ void dxImGuiRenderR5::Render(ImDrawData* data)
 	cmd->SetDescriptorHeaps(2, heaps);
 
 	ImGui_ImplDX12_RenderDrawData(data, cmd);
+	xrDX12::CDx12Backend::Instance().InvalidateBoundPipeline();
 }
 
 void dxImGuiRenderR5::ClearCaptured()

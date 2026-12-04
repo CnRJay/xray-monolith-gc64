@@ -171,6 +171,24 @@ namespace xrDX12
 
 		ID3D12PipelineState* m_boundPso = nullptr;
 		ID3D12RootSignature* m_boundRootSig = nullptr;
+		D3D12_PRIMITIVE_TOPOLOGY_TYPE m_boundTopoType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_UNDEFINED;
+
+		D3D12_VIEWPORT m_viewport{ 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f };
+		D3D12_RECT     m_scissor{ 0, 0, 1, 1 };
+		bool           m_viewportDirty = true;
+		bool           m_scissorDirty = true;
+
+		D3D12_VERTEX_BUFFER_VIEW m_cachedVbv{};
+		D3D12_INDEX_BUFFER_VIEW  m_cachedIbv{};
+		bool                     m_hasCachedVbv = false;
+		bool                     m_hasCachedIbv = false;
+		bool                     m_iaDirty = false;
+
+		uint32_t m_boundCbvCount[kNumStages]{};
+		uint32_t m_boundPsSrvCount = 0;
+		uint32_t m_boundVsSrvCount = 0;
+		uint32_t m_boundGsSrvCount = 0;
+		uint32_t m_boundDsSrvCount = 0;
 
 		bool m_psoDirty = true;
 		bool m_cbvDirty[kNumStages]{ true, true, true, true, true, true };

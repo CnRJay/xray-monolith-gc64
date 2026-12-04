@@ -49,6 +49,8 @@ void CRender::level_Load(IReader* fs)
 	}
 
 	// 2. Components
+	xr_delete(Wallmarks);
+	xr_delete(Details);
 	Wallmarks = xr_new<CWallmarksEngine>();
 	Details = xr_new<CDetailManager>();
 

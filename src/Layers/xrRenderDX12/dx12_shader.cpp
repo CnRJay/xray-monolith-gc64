@@ -234,6 +234,10 @@ namespace xrDX12
 		m_textures.clear();
 		m_samplers.clear();
 		m_uavs.clear();
+		m_requiredCbvSlots = 0;
+		m_requiredSrvSlots = 0;
+		m_requiredSamplerSlots = 0;
+		m_requiredUavSlots = 0;
 
 		ComPtr<ID3D12ShaderReflection> refl;
 		HRESULT hr = D3DReflect(m_bytecode.data(), m_bytecode.size(), IID_PPV_ARGS(&refl));
@@ -290,20 +294,24 @@ namespace xrDX12
 					}
 				}
 				m_cbuffers.push_back(std::move(cb));
+				m_requiredCbvSlots = std::max(m_requiredCbvSlots, bd.BindPoint + std::max(bd.BindCount, 1u));
 				break;
 			}
 			case D3D_SIT_TEXTURE:
 			case D3D_SIT_STRUCTURED:
 			case D3D_SIT_BYTEADDRESS:
 				m_textures.push_back({ bd.Name ? bd.Name : "", bd.BindPoint, bd.BindCount });
+				m_requiredSrvSlots = std::max(m_requiredSrvSlots, bd.BindPoint + std::max(bd.BindCount, 1u));
 				break;
 			case D3D_SIT_SAMPLER:
 				m_samplers.push_back({ bd.Name ? bd.Name : "", bd.BindPoint, bd.BindCount });
+				m_requiredSamplerSlots = std::max(m_requiredSamplerSlots, bd.BindPoint + std::max(bd.BindCount, 1u));
 				break;
 			case D3D_SIT_UAV_RWTYPED:
 			case D3D_SIT_UAV_RWSTRUCTURED:
 			case D3D_SIT_UAV_RWBYTEADDRESS:
 				m_uavs.push_back({ bd.Name ? bd.Name : "", bd.BindPoint, bd.BindCount });
+				m_requiredUavSlots = std::max(m_requiredUavSlots, bd.BindPoint + std::max(bd.BindCount, 1u));
 				break;
 			default:
 				break;

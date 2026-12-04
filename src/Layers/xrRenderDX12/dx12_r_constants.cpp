@@ -117,6 +117,7 @@ BOOL R_constant_table::parseConstants(ID3DShaderReflectionConstantBuffer* pTable
 			}
 			break;
 		case D3D_SVC_MATRIX_ROWS:
+		case D3D_SVC_MATRIX_COLUMNS:
 			if (TypeDesc.Columns == 4)
 			{
 				switch (TypeDesc.Rows)

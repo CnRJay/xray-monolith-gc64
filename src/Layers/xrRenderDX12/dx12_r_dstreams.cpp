@@ -12,8 +12,8 @@
 
 namespace
 {
-	constexpr u32 kVbPerFrameBytes = 4 * 1024 * 1024; // 4 MB per frame in flight
-	constexpr u32 kIbPerFrameBytes = 1 * 1024 * 1024; // 1 MB per frame in flight
+	constexpr u32 kVbPerFrameBytes = 16 * 1024 * 1024; // 16 MB per frame in flight (48 MB total)
+	constexpr u32 kIbPerFrameBytes = 4 * 1024 * 1024;  // 4 MB per frame in flight (12 MB total)
 	constexpr u32 kFramesInFlight  = xrDX12::kMaxFramesInFlight;
 }
 
@@ -88,12 +88,9 @@ void* _VertexStream::Lock(u32 vl_Count, u32 Stride, u32& vOffset)
 	const u32 frameSlot = xrDX12::CDx12Device::Instance().GetFrameIndex() % kFramesInFlight;
 	const u32 frameBaseBytes = frameSlot * kVbPerFrameBytes;
 
-	// Reset cursor at the start of each new frame
-	static uint64_t s_lastVbFrame = 0xFFFFFFFFFFFFFFFFull;
-	const uint64_t curFrame = xrDX12::CDx12Device::Instance().GetGlobalFrameNumber();
-	if (curFrame != s_lastVbFrame)
+	// Flush() at OnFrameBegin() sets mPosition = mSize; reset cleanly without shared statics.
+	if (mPosition >= kVbPerFrameBytes)
 	{
-		s_lastVbFrame = curFrame;
 		mPosition = 0;
 		++mDiscardID;
 	}
@@ -106,7 +103,13 @@ void* _VertexStream::Lock(u32 vl_Count, u32 Stride, u32& vOffset)
 
 	if (mPosition + pad + bytesNeeded > kVbPerFrameBytes)
 	{
-		// Wrap safely within current frame slice
+		static uint32_t s_vbWrapWarn = 0;
+		if (s_vbWrapWarn < 4)
+		{
+			++s_vbWrapWarn;
+			Msg("~ [DX12] Dynamic VB slice exceeded %u MB in a single frame (req=%u B)",
+				kVbPerFrameBytes / (1024 * 1024), bytesNeeded);
+		}
 		mPosition = 0;
 		++mDiscardID;
 	}
@@ -183,17 +186,21 @@ u16* _IndexStream::Lock(u32 Count, u32& vOffset)
 	const u32 frameSlot = xrDX12::CDx12Device::Instance().GetFrameIndex() % kFramesInFlight;
 	const u32 frameBaseIndices = frameSlot * mSize;
 
-	static uint64_t s_lastIbFrame = 0xFFFFFFFFFFFFFFFFull;
-	const uint64_t curFrame = xrDX12::CDx12Device::Instance().GetGlobalFrameNumber();
-	if (curFrame != s_lastIbFrame)
+	if (mPosition >= mSize)
 	{
-		s_lastIbFrame = curFrame;
 		mPosition = 0;
 		++mDiscardID;
 	}
 
 	if (mPosition + Count > mSize)
 	{
+		static uint32_t s_ibWrapWarn = 0;
+		if (s_ibWrapWarn < 4)
+		{
+			++s_ibWrapWarn;
+			Msg("~ [DX12] Dynamic IB slice exceeded %u MB in a single frame (req=%u indices)",
+				kIbPerFrameBytes / (1024 * 1024), Count);
+		}
 		mPosition = 0;
 		++mDiscardID;
 	}

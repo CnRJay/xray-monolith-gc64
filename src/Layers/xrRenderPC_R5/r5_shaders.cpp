@@ -150,14 +150,14 @@ namespace
 		}
 	}
 
-	static HRESULT PopulateShaderResult(LPCSTR pTarget, const void* bytecode, size_t size, void*& result)
+	static HRESULT PopulateShaderResult(LPCSTR name, LPCSTR pTarget, const void* bytecode, size_t size, void*& result)
 	{
 		if (!bytecode || size == 0 || !result)
 			return E_FAIL;
 
 		const xrDX12::EShaderStage stage = TargetToStage(pTarget);
 		auto* mod = new xrDX12::CDx12ShaderModule();
-		if (!mod->LoadFromBytecode(bytecode, size, stage, xrDX12::EShaderFormat::FXC_DXBC_SM50))
+		if (!mod->LoadFromBytecode(bytecode, size, stage, xrDX12::EShaderFormat::FXC_DXBC_SM50, name))
 		{
 			mod->Release();
 			return E_FAIL;
@@ -412,7 +412,7 @@ HRESULT CRender::shader_compile(
 	std::vector<uint8_t> cachedBytes;
 	if (ps_r4_shader_cache && TryLoadCachedDxbc(keyHash, cachedBytes))
 	{
-		const HRESULT hr = PopulateShaderResult(pTarget, cachedBytes.data(), cachedBytes.size(), result);
+		const HRESULT hr = PopulateShaderResult(name, pTarget, cachedBytes.data(), cachedBytes.size(), result);
 		if (SUCCEEDED(hr))
 			return S_OK;
 	}
@@ -472,5 +472,5 @@ HRESULT CRender::shader_compile(
 	if (ps_r4_shader_cache)
 		SaveCachedDxbc(keyHash, codeBlob->GetBufferPointer(), codeBlob->GetBufferSize());
 
-	return PopulateShaderResult(pTarget, codeBlob->GetBufferPointer(), codeBlob->GetBufferSize(), result);
+	return PopulateShaderResult(name, pTarget, codeBlob->GetBufferPointer(), codeBlob->GetBufferSize(), result);
 }

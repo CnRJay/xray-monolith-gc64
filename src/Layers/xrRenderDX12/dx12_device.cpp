@@ -270,6 +270,7 @@ namespace xrDX12
 		};
 		for (int i = 0; i < 3; ++i)
 		{
+			m_immFenceValues[i] = 0;
 			if (FAILED(m_device->CreateCommandAllocator(types[i], IID_PPV_ARGS(&m_immAllocators[i]))))
 				return false;
 			if (FAILED(m_device->CreateCommandList(0, types[i], m_immAllocators[i].Get(), nullptr, IID_PPV_ARGS(&m_immCmdLists[i]))))
@@ -521,6 +522,7 @@ namespace xrDX12
 
 		for (int i = 0; i < 3; ++i)
 		{
+			m_immFenceValues[i] = 0;
 			m_immCmdLists[i].Reset();
 			m_immAllocators[i].Reset();
 			m_queues[i].queue.Reset();
@@ -697,6 +699,7 @@ namespace xrDX12
 			EResourceState::Present, EResourceState::RenderTarget);
 
 		BindBackBuffer();
+		m_frameThreadId = GetCurrentThreadId();
 		m_frameActive = true;
 		return true;
 	}
@@ -765,6 +768,7 @@ namespace xrDX12
 		m_frameFenceValues[m_frameIndex] = SignalQueue(EQueueType::Direct);
 		m_frameIndex = (m_frameIndex + 1) % kMaxFramesInFlight;
 		m_frameActive = false;
+		m_frameThreadId = 0;
 
 		if (m_debugLayerEnabled)
 			DrainDebugInfoQueue();
@@ -856,6 +860,8 @@ namespace xrDX12
 	{
 		m_immMutex.lock();
 		const int qi = int(queue);
+		if (m_immFenceValues[qi] > 0)
+			WaitForCpu(queue, m_immFenceValues[qi]);
 		m_immAllocators[qi]->Reset();
 		m_immCmdLists[qi]->Reset(m_immAllocators[qi].Get(), nullptr);
 		return m_immCmdLists[qi].Get();
@@ -868,10 +874,29 @@ namespace xrDX12
 		ID3D12CommandList* lists[1] = { m_immCmdLists[qi].Get() };
 		m_queues[qi].queue->ExecuteCommandLists(1, lists);
 		const uint64_t fenceVal = SignalQueue(queue);
+		m_immFenceValues[qi] = fenceVal;
 		if (waitForCpu)
 			WaitForCpu(queue, fenceVal);
 		m_immMutex.unlock();
 		return fenceVal;
+	}
+
+	ID3D12GraphicsCommandList* CDx12Device::BeginUploadCommands(bool& outInlineOnFrame)
+	{
+		if (m_frameActive && m_directCmdList && m_frameThreadId == GetCurrentThreadId())
+		{
+			outInlineOnFrame = true;
+			return m_directCmdList.Get();
+		}
+		outInlineOnFrame = false;
+		return BeginImmediateCommands(EQueueType::Direct);
+	}
+
+	uint64_t CDx12Device::EndUploadCommands(bool inlineOnFrame)
+	{
+		if (inlineOnFrame)
+			return m_currentFrameFenceTarget;
+		return EndImmediateCommands(EQueueType::Direct, false);
 	}
 
 	ID3D12CommandQueue* CDx12Device::GetQueue(EQueueType q) const

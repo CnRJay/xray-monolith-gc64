@@ -331,7 +331,8 @@ namespace xrDX12
 			memcpy(dst + size_t(y) * fp.Footprint.RowPitch, src + size_t(y) * rowPitch, copyBytes);
 		staging.resource->Unmap(0, nullptr);
 
-		ID3D12GraphicsCommandList* cmd = dev.BeginImmediateCommands(EQueueType::Direct);
+		bool inlineOnFrame = false;
+		ID3D12GraphicsCommandList* cmd = dev.BeginUploadCommands(inlineOnFrame);
 		D3D12_TEXTURE_COPY_LOCATION dstLoc{};
 		dstLoc.pResource = m_gpuAlloc.resource;
 		dstLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
@@ -344,9 +345,11 @@ namespace xrDX12
 
 		cmd->CopyTextureRegion(&dstLoc, 0, 0, 0, &srcLoc, nullptr);
 		dev.TransitionTexture(cmd, m_gpuAlloc.resource, EResourceState::CopyDst, EResourceState::ShaderResourceAll);
-		dev.EndImmediateCommands(EQueueType::Direct, true);
+		const uint64_t retireFence = dev.EndUploadCommands(inlineOnFrame);
 
-		staging.Reset();
+		alloc.DeferRelease(staging, retireFence);
+		if (!inlineOnFrame)
+			alloc.ReclaimCompleted(dev.GetCompletedFence(EQueueType::Direct));
 
 		m_srvIndex = dev.GetSrvUavHeap().Allocate();
 		if (!m_srvIndex.IsValid())
@@ -423,7 +426,8 @@ namespace xrDX12
 		}
 		staging.resource->Unmap(0, nullptr);
 
-		ID3D12GraphicsCommandList* cmd = dev.BeginImmediateCommands(EQueueType::Direct);
+		bool inlineOnFrame = false;
+		ID3D12GraphicsCommandList* cmd = dev.BeginUploadCommands(inlineOnFrame);
 		D3D12_TEXTURE_COPY_LOCATION dstLoc{};
 		dstLoc.pResource = m_gpuAlloc.resource;
 		dstLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
@@ -436,9 +440,11 @@ namespace xrDX12
 
 		cmd->CopyTextureRegion(&dstLoc, 0, 0, 0, &srcLoc, nullptr);
 		dev.TransitionTexture(cmd, m_gpuAlloc.resource, EResourceState::CopyDst, EResourceState::ShaderResourceAll);
-		dev.EndImmediateCommands(EQueueType::Direct, true);
+		const uint64_t retireFence = dev.EndUploadCommands(inlineOnFrame);
 
-		staging.Reset();
+		alloc.DeferRelease(staging, retireFence);
+		if (!inlineOnFrame)
+			alloc.ReclaimCompleted(dev.GetCompletedFence(EQueueType::Direct));
 
 		m_srvIndex = dev.GetSrvUavHeap().Allocate();
 		if (!m_srvIndex.IsValid())
@@ -735,7 +741,8 @@ namespace xrDX12
 			return false;
 		}
 
-		ID3D12GraphicsCommandList* cmd = dev.BeginImmediateCommands(EQueueType::Direct);
+		bool inlineOnFrame = false;
+		ID3D12GraphicsCommandList* cmd = dev.BeginUploadCommands(inlineOnFrame);
 		for (uint32_t subIdx = 0; subIdx < totalSubresources; ++subIdx)
 		{
 			D3D12_TEXTURE_COPY_LOCATION dstLoc{};
@@ -751,9 +758,11 @@ namespace xrDX12
 			cmd->CopyTextureRegion(&dstLoc, 0, 0, 0, &srcLoc, nullptr);
 		}
 		dev.TransitionTexture(cmd, m_gpuAlloc.resource, EResourceState::CopyDst, EResourceState::ShaderResourceAll);
-		dev.EndImmediateCommands(EQueueType::Direct, true);
+		const uint64_t retireFence = dev.EndUploadCommands(inlineOnFrame);
 
-		staging.Reset();
+		alloc.DeferRelease(staging, retireFence);
+		if (!inlineOnFrame)
+			alloc.ReclaimCompleted(dev.GetCompletedFence(EQueueType::Direct));
 
 		m_srvIndex = dev.GetSrvUavHeap().Allocate();
 		if (!m_srvIndex.IsValid())

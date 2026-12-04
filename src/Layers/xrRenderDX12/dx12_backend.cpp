@@ -98,7 +98,16 @@ namespace xrDX12
 		m_dispatches = 0;
 		m_boundPso = nullptr;
 		m_boundRootSig = nullptr;
+		m_boundTopoType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_UNDEFINED;
 		m_psoDirty = true;
+		m_viewportDirty = true;
+		m_scissorDirty = true;
+		m_hasCachedVbv = false;
+		m_hasCachedIbv = false;
+		m_iaDirty = false;
+		for (uint32_t s = 0; s < kNumStages; ++s)
+			m_boundCbvCount[s] = 0;
+		m_boundPsSrvCount = m_boundVsSrvCount = m_boundGsSrvCount = m_boundDsSrvCount = 0;
 		ClearResourceBindings();
 		SetBackBufferAsTarget();
 	}
@@ -107,9 +116,15 @@ namespace xrDX12
 	{
 		m_boundPso = nullptr;
 		m_boundRootSig = nullptr;
+		m_boundTopoType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_UNDEFINED;
 		m_psoDirty = true;
+		m_viewportDirty = true;
+		m_scissorDirty = true;
+		m_iaDirty = true;
+		m_boundPsSrvCount = m_boundVsSrvCount = m_boundGsSrvCount = m_boundDsSrvCount = 0;
 		for (uint32_t s = 0; s < kNumStages; ++s)
 		{
+			m_boundCbvCount[s] = 0;
 			m_cbvDirty[s] = true;
 			m_smpDirty[s] = true;
 		}
@@ -150,6 +165,10 @@ namespace xrDX12
 		m_dsvFormat = dev.GetDepthFormat();
 		m_rtWidth = dev.GetWidth();
 		m_rtHeight = dev.GetHeight();
+		m_viewport = { 0.0f, 0.0f, float(m_rtWidth), float(m_rtHeight), 0.0f, 1.0f };
+		m_scissor = { 0, 0, static_cast<LONG>(m_rtWidth), static_cast<LONG>(m_rtHeight) };
+		m_viewportDirty = true;
+		m_scissorDirty = true;
 		m_psoDirty = true;
 
 		if (dev.IsFrameActive())
@@ -263,27 +282,33 @@ namespace xrDX12
 		{
 			m_rtWidth = targetW;
 			m_rtHeight = targetH;
-			SetViewport(0.0f, 0.0f, float(targetW), float(targetH), 0.0f, 1.0f);
-			SetScissor(0, 0, int(targetW), int(targetH));
+			// Do NOT clobber m_viewport / m_scissor here: callers (u_setrt, phase_smap_spot,
+			// rmNear/rmFar, RCache.set_Scissor) set the desired viewport/scissor before deferred ApplyRTandZB().
+			m_viewportDirty = true;
+			m_scissorDirty = true;
 		}
 	}
 
 	void CDx12Backend::SetViewport(float x, float y, float w, float h, float minZ, float maxZ)
 	{
+		m_viewport = { x, y, w, h, minZ, maxZ };
+		m_viewportDirty = false;
 		ID3D12GraphicsCommandList* cmd = CDx12Device::Instance().GetCommandList();
-		if (!cmd || !CDx12Device::Instance().IsFrameActive())
-			return;
-		D3D12_VIEWPORT vp{ x, y, w, h, minZ, maxZ };
-		cmd->RSSetViewports(1, &vp);
+		if (cmd && CDx12Device::Instance().IsFrameActive())
+			cmd->RSSetViewports(1, &m_viewport);
+		else
+			m_viewportDirty = true;
 	}
 
 	void CDx12Backend::SetScissor(int left, int top, int right, int bottom)
 	{
+		m_scissor = { left, top, right, bottom };
+		m_scissorDirty = false;
 		ID3D12GraphicsCommandList* cmd = CDx12Device::Instance().GetCommandList();
-		if (!cmd || !CDx12Device::Instance().IsFrameActive())
-			return;
-		D3D12_RECT rc{ left, top, right, bottom };
-		cmd->RSSetScissorRects(1, &rc);
+		if (cmd && CDx12Device::Instance().IsFrameActive())
+			cmd->RSSetScissorRects(1, &m_scissor);
+		else
+			m_scissorDirty = true;
 	}
 
 	void CDx12Backend::ResetScissor()
@@ -400,13 +425,21 @@ namespace xrDX12
 
 	void CDx12Backend::SetVertexBuffer(uint32_t slot, D3D12_GPU_VIRTUAL_ADDRESS gpuAddr, uint32_t sizeBytes, uint32_t strideBytes)
 	{
-		ID3D12GraphicsCommandList* cmd = CDx12Device::Instance().GetCommandList();
-		if (!cmd || !CDx12Device::Instance().IsFrameActive())
-			return;
 		D3D12_VERTEX_BUFFER_VIEW vbv{};
 		vbv.BufferLocation = gpuAddr;
 		vbv.SizeInBytes = sizeBytes;
 		vbv.StrideInBytes = strideBytes;
+		if (slot == 0)
+		{
+			m_cachedVbv = vbv;
+			m_hasCachedVbv = (gpuAddr != 0 && sizeBytes > 0);
+		}
+		ID3D12GraphicsCommandList* cmd = CDx12Device::Instance().GetCommandList();
+		if (!cmd || !CDx12Device::Instance().IsFrameActive())
+		{
+			m_iaDirty = true;
+			return;
+		}
 		cmd->IASetVertexBuffers(slot, 1, &vbv);
 	}
 
@@ -419,13 +452,18 @@ namespace xrDX12
 
 	void CDx12Backend::SetIndexBuffer(D3D12_GPU_VIRTUAL_ADDRESS gpuAddr, uint32_t sizeBytes, DXGI_FORMAT format)
 	{
-		ID3D12GraphicsCommandList* cmd = CDx12Device::Instance().GetCommandList();
-		if (!cmd || !CDx12Device::Instance().IsFrameActive())
-			return;
 		D3D12_INDEX_BUFFER_VIEW ibv{};
 		ibv.BufferLocation = gpuAddr;
 		ibv.SizeInBytes = sizeBytes;
 		ibv.Format = format;
+		m_cachedIbv = ibv;
+		m_hasCachedIbv = (gpuAddr != 0 && sizeBytes > 0);
+		ID3D12GraphicsCommandList* cmd = CDx12Device::Instance().GetCommandList();
+		if (!cmd || !CDx12Device::Instance().IsFrameActive())
+		{
+			m_iaDirty = true;
+			return;
+		}
 		cmd->IASetIndexBuffer(&ibv);
 	}
 
@@ -673,17 +711,39 @@ namespace xrDX12
 		{
 			cmd->SetGraphicsRootSignature(rs);
 			m_boundRootSig = rs;
+			m_boundPsSrvCount = m_boundVsSrvCount = m_boundGsSrvCount = m_boundDsSrvCount = 0;
 			for (uint32_t s = 0; s < kNumStages; ++s)
 			{
+				m_boundCbvCount[s] = 0;
 				m_cbvDirty[s] = true;
 				m_smpDirty[s] = true;
 			}
 			m_psSrvDirty = m_vsSrvDirty = m_gsSrvDirty = m_dsSrvDirty = true;
 		}
 
+		// Restore cached IA VB/IB and viewport/scissor if UI/ImGui/Compute touched the command list
+		if (m_iaDirty)
+		{
+			if (m_hasCachedVbv)
+				cmd->IASetVertexBuffers(0, 1, &m_cachedVbv);
+			if (m_hasCachedIbv)
+				cmd->IASetIndexBuffer(&m_cachedIbv);
+			m_iaDirty = false;
+		}
+		if (m_viewportDirty)
+		{
+			cmd->RSSetViewports(1, &m_viewport);
+			m_viewportDirty = false;
+		}
+		if (m_scissorDirty)
+		{
+			cmd->RSSetScissorRects(1, &m_scissor);
+			m_scissorDirty = false;
+		}
+
 		// 3. Resolve & bind Graphics PSO from CDx12PsoCache
 		const D3D12_PRIMITIVE_TOPOLOGY_TYPE topoType = TopologyToType(topo);
-		if (m_psoDirty || !m_boundPso)
+		if (m_psoDirty || !m_boundPso || m_boundTopoType != topoType)
 		{
 			SGraphicsPsoKey key{};
 			key.vsHash = m_vs->GetHash();
@@ -734,22 +794,88 @@ namespace xrDX12
 				cmd->SetPipelineState(pso);
 				m_boundPso = pso;
 			}
+			m_boundTopoType = topoType;
 			cmd->OMSetStencilRef(m_state.stencilRef);
 			m_psoDirty = false;
 		}
 
 		auto& srvHeap = dev.GetSrvUavHeap();
 		const uint32_t srvInc = srvHeap.GetDescriptorSize();
+		const D3D12_GPU_VIRTUAL_ADDRESS nullCbvAddr = m_nullCbv.GetGpuAddress();
 
-		auto stageCbvTable = [&](EShaderStage stage, UINT rootParamIdx, bool active)
+		const bool hasPs = (m_ps && m_ps->IsValid());
+		const bool hasGs = (m_gs && m_gs->IsValid());
+		const bool hasHs = (m_hs && m_hs->IsValid());
+		const bool hasDs = (m_ds && m_ds->IsValid());
+
+		// 4. Per-stage CBVs:
+		//    VS/PS b0 & b1 use direct Root CBVs (0 descriptor heap slots, 0 CreateConstantBufferView calls!).
+		//    Secondary b2..b13 tables are only allocated if the shader actually declares >= 3 CBVs.
+		auto bindHotStageCbvs = [&](EShaderStage stage, UINT rootB0, UINT rootB1, UINT rootHiTable, const CDx12ShaderModule* mod)
 		{
 			const uint32_t s = static_cast<uint32_t>(stage);
-			if (!active || !m_cbvDirty[s])
+			if (!mod)
 				return;
-			SDescriptorSlice slice = srvHeap.AllocateFrameTable(frameSlot, kMaxCbvs);
+			const uint32_t req = mod->GetRequiredCbvSlots();
+			if (req == 0)
+				return;
+			if (!m_cbvDirty[s] && m_boundCbvCount[s] >= req)
+				return;
+			if (req >= 1)
+			{
+				const D3D12_GPU_VIRTUAL_ADDRESS a0 = (m_cbvs[s][0].addr != 0 && m_cbvs[s][0].size > 0) ? m_cbvs[s][0].addr : nullCbvAddr;
+				cmd->SetGraphicsRootConstantBufferView(rootB0, a0);
+			}
+			if (req >= 2)
+			{
+				const D3D12_GPU_VIRTUAL_ADDRESS a1 = (m_cbvs[s][1].addr != 0 && m_cbvs[s][1].size > 0) ? m_cbvs[s][1].addr : nullCbvAddr;
+				cmd->SetGraphicsRootConstantBufferView(rootB1, a1);
+			}
+			if (req > 2)
+			{
+				const uint32_t hiCount = std::min<uint32_t>(req - 2, kMaxCbvs - 2);
+				SDescriptorSlice slice = srvHeap.AllocateFrameTable(frameSlot, hiCount);
+				if (slice.IsValid())
+				{
+					for (uint32_t i = 0; i < hiCount; ++i)
+					{
+						const uint32_t slot = i + 2;
+						D3D12_CONSTANT_BUFFER_VIEW_DESC cv{};
+						if (m_cbvs[s][slot].addr != 0 && m_cbvs[s][slot].size > 0)
+						{
+							cv.BufferLocation = m_cbvs[s][slot].addr;
+							cv.SizeInBytes = m_cbvs[s][slot].size;
+						}
+						else
+						{
+							cv.BufferLocation = nullCbvAddr;
+							cv.SizeInBytes = 256;
+						}
+						D3D12_CPU_DESCRIPTOR_HANDLE dst = slice.cpuStart;
+						dst.ptr += SIZE_T(i) * srvInc;
+						d3d->CreateConstantBufferView(&cv, dst);
+					}
+					cmd->SetGraphicsRootDescriptorTable(rootHiTable, slice.gpuStart);
+				}
+			}
+			m_boundCbvCount[s] = req;
+			m_cbvDirty[s] = false;
+		};
+
+		auto bindFullStageCbvTable = [&](EShaderStage stage, UINT rootParamIdx, const CDx12ShaderModule* mod)
+		{
+			const uint32_t s = static_cast<uint32_t>(stage);
+			if (!mod)
+				return;
+			const uint32_t req = std::min<uint32_t>(mod->GetRequiredCbvSlots(), kMaxCbvs);
+			if (req == 0)
+				return;
+			if (!m_cbvDirty[s] && m_boundCbvCount[s] >= req)
+				return;
+			SDescriptorSlice slice = srvHeap.AllocateFrameTable(frameSlot, req);
 			if (slice.IsValid())
 			{
-				for (uint32_t i = 0; i < kMaxCbvs; ++i)
+				for (uint32_t i = 0; i < req; ++i)
 				{
 					D3D12_CONSTANT_BUFFER_VIEW_DESC cv{};
 					if (m_cbvs[s][i].addr != 0 && m_cbvs[s][i].size > 0)
@@ -759,7 +885,7 @@ namespace xrDX12
 					}
 					else
 					{
-						cv.BufferLocation = m_nullCbv.GetGpuAddress();
+						cv.BufferLocation = nullCbvAddr;
 						cv.SizeInBytes = 256;
 					}
 					D3D12_CPU_DESCRIPTOR_HANDLE dst = slice.cpuStart;
@@ -767,74 +893,69 @@ namespace xrDX12
 					d3d->CreateConstantBufferView(&cv, dst);
 				}
 				cmd->SetGraphicsRootDescriptorTable(rootParamIdx, slice.gpuStart);
+				m_boundCbvCount[s] = req;
+				m_cbvDirty[s] = false;
 			}
-			else
-			{
-				static bool s_loggedCbvOverflow = false;
-				if (!s_loggedCbvOverflow)
-				{
-					s_loggedCbvOverflow = true;
-					Msg("! [DX12] Frame CBV/SRV descriptor ring overflowed (cap=%u/frame)!", kFrameRingSrvUavPerFrame);
-				}
-			}
-			m_cbvDirty[s] = false;
 		};
 
-		const bool hasPs = (m_ps && m_ps->IsValid());
-		const bool hasGs = (m_gs && m_gs->IsValid());
-		const bool hasHs = (m_hs && m_hs->IsValid());
-		const bool hasDs = (m_ds && m_ds->IsValid());
+		bindHotStageCbvs(EShaderStage::Vertex, 0, 1, 2, m_vs);
+		bindHotStageCbvs(EShaderStage::Pixel,  3, 4, 5, hasPs ? m_ps : nullptr);
+		bindFullStageCbvTable(EShaderStage::Geometry, 6, hasGs ? m_gs : nullptr);
+		bindFullStageCbvTable(EShaderStage::Hull,     7, hasHs ? m_hs : nullptr);
+		bindFullStageCbvTable(EShaderStage::Domain,   8, hasDs ? m_ds : nullptr);
 
-		// 4. Per-stage CBV tables (Root Params 0..4)
-		stageCbvTable(EShaderStage::Vertex,   0, true);
-		stageCbvTable(EShaderStage::Pixel,    1, hasPs);
-		stageCbvTable(EShaderStage::Geometry, 2, hasGs);
-		stageCbvTable(EShaderStage::Hull,     3, hasHs);
-		stageCbvTable(EShaderStage::Domain,   4, hasDs);
-
-		// 5. Per-stage SRV tables (Root Params 5..8) — single batched CopyDescriptors call per stage!
-		auto stageSrvTable = [&](const SDescriptorIndex* srvs, uint32_t count, UINT rootParamIdx, bool& dirty, bool active)
+		// 5. Compact per-stage SRV tables (Root Params 9..12):
+		//    Allocates & copies ONLY the exact register span statically referenced by the shader!
+		auto stageSrvTable = [&](const SDescriptorIndex* srvs, uint32_t maxCap, UINT rootParamIdx,
+			bool& dirty, uint32_t& boundCount, const CDx12ShaderModule* mod)
 		{
-			if (!active || !dirty)
+			if (!mod)
 				return;
-			SDescriptorSlice slice = srvHeap.AllocateFrameTable(frameSlot, count);
+			const uint32_t req = std::min<uint32_t>(mod->GetRequiredSrvSlots(), maxCap);
+			if (req == 0)
+				return;
+			if (!dirty && boundCount >= req)
+				return;
+
+			SDescriptorSlice slice = srvHeap.AllocateFrameTable(frameSlot, req);
 			if (slice.IsValid())
 			{
 				D3D12_CPU_DESCRIPTOR_HANDLE srcHandles[kMaxPsSrvs];
 				UINT srcSizes[kMaxPsSrvs];
-				for (uint32_t i = 0; i < count; ++i)
+				for (uint32_t i = 0; i < req; ++i)
 				{
 					const uint32_t srcIdx = srvs[i].IsValid() ? srvs[i].index : m_nullSrv.index;
 					srcHandles[i] = srvHeap.GetCpuMirrorHandle(srcIdx);
 					srcSizes[i] = 1;
 				}
-				UINT dstSize = count;
-				d3d->CopyDescriptors(1, &slice.cpuStart, &dstSize, count, srcHandles, srcSizes, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+				UINT dstSize = req;
+				d3d->CopyDescriptors(1, &slice.cpuStart, &dstSize, req, srcHandles, srcSizes, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 				cmd->SetGraphicsRootDescriptorTable(rootParamIdx, slice.gpuStart);
+				boundCount = req;
+				dirty = false;
 			}
-			dirty = false;
 		};
 
-		stageSrvTable(m_psSrvs, kMaxPsSrvs,    5, m_psSrvDirty, hasPs);
-		stageSrvTable(m_vsSrvs, kMaxStageSrvs, 6, m_vsSrvDirty, true);
-		stageSrvTable(m_gsSrvs, kMaxStageSrvs, 7, m_gsSrvDirty, hasGs);
-		stageSrvTable(m_dsSrvs, kMaxStageSrvs, 8, m_dsSrvDirty, hasDs);
+		stageSrvTable(m_psSrvs, kMaxPsSrvs,    9,  m_psSrvDirty, m_boundPsSrvCount, hasPs ? m_ps : nullptr);
+		stageSrvTable(m_vsSrvs, kMaxStageSrvs, 10, m_vsSrvDirty, m_boundVsSrvCount, m_vs);
+		stageSrvTable(m_gsSrvs, kMaxStageSrvs, 11, m_gsSrvDirty, m_boundGsSrvCount, hasGs ? m_gs : nullptr);
+		stageSrvTable(m_dsSrvs, kMaxStageSrvs, 12, m_dsSrvDirty, m_boundDsSrvCount, hasDs ? m_ds : nullptr);
 
-		// 6. Persistent hash-cached per-stage Sampler tables (Root Params 9..12)
-		auto stageSmpTable = [&](EShaderStage stage, UINT rootParamIdx, bool active)
+		// 6. Persistent hash-cached per-stage Sampler tables (Root Params 13..16)
+		auto stageSmpTable = [&](EShaderStage stage, UINT rootParamIdx, const CDx12ShaderModule* mod)
 		{
 			const uint32_t s = static_cast<uint32_t>(stage);
-			if (!active || !m_smpDirty[s])
+			if (!mod || !m_smpDirty[s] || mod->GetRequiredSamplerSlots() == 0)
 				return;
 			const D3D12_GPU_DESCRIPTOR_HANDLE gpu = GetOrCreateSamplerTable(m_samplers[s]);
 			cmd->SetGraphicsRootDescriptorTable(rootParamIdx, gpu);
 			m_smpDirty[s] = false;
 		};
 
-		stageSmpTable(EShaderStage::Pixel,    9,  hasPs);
-		stageSmpTable(EShaderStage::Vertex,   10, true);
-		stageSmpTable(EShaderStage::Geometry, 11, hasGs);
-		stageSmpTable(EShaderStage::Domain,   12, hasDs);
+		stageSmpTable(EShaderStage::Pixel,    13, hasPs ? m_ps : nullptr);
+		stageSmpTable(EShaderStage::Vertex,   14, m_vs);
+		stageSmpTable(EShaderStage::Geometry, 15, hasGs ? m_gs : nullptr);
+		stageSmpTable(EShaderStage::Domain,   16, hasDs ? m_ds : nullptr);
 
 		cmd->IASetPrimitiveTopology(topo);
 		return true;
@@ -978,6 +1099,9 @@ namespace xrDX12
 
 		cmd->Dispatch(groupX, groupY, groupZ);
 		++m_dispatches;
+		// Compute PSO overwrote the command list's bound pipeline state; force graphics PSO rebind.
+		m_boundPso = nullptr;
+		m_psoDirty = true;
 	}
 
 	void CDx12Backend::DispatchBindless(const CDx12ShaderModule* cs,
@@ -1018,5 +1142,8 @@ namespace xrDX12
 
 		cmd->Dispatch(groupX, groupY, groupZ);
 		++m_dispatches;
+		// Compute PSO overwrote the command list's bound pipeline state; force graphics PSO rebind.
+		m_boundPso = nullptr;
+		m_psoDirty = true;
 	}
 }

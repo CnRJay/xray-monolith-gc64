@@ -113,7 +113,7 @@ void dxRenderDeviceRender::Create(HWND hWnd, u32& dwWidth, u32& dwHeight, float&
 
 	string_path psoLibPath{};
 	if (FS.path_exist("$app_data_root$"))
-		FS.update_path(psoLibPath, "$app_data_root$", "shaders_cache_dx12\\pso_lib_v2.bin");
+		FS.update_path(psoLibPath, "$app_data_root$", "shaders_cache_dx12\\pso_lib_v3.bin");
 
 	const bool psoOk = xrDX12::CDx12PsoCache::Instance().Init(
 		dev.GetDevice(), dev.GetCaps().supportsShaderModel66, psoLibPath[0] ? psoLibPath : nullptr);

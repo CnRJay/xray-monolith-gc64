@@ -51,6 +51,11 @@ namespace xrDX12
 		ID3D12GraphicsCommandList* BeginImmediateCommands(EQueueType queue = EQueueType::Direct);
 		uint64_t                   EndImmediateCommands(EQueueType queue = EQueueType::Direct, bool waitForCpu = true);
 
+		// Zero-stall upload helper: records directly onto the active frame command list when called
+		// on the frame thread during a frame (zero GPU wait!), or uses pipelined immediate submit otherwise.
+		ID3D12GraphicsCommandList* BeginUploadCommands(bool& outInlineOnFrame);
+		uint64_t                   EndUploadCommands(bool inlineOnFrame);
+
 		// Video mode list population for X-Ray's vid_mode_token
 		void FillVidModeList();
 		void FreeVidModeList();
@@ -135,7 +140,9 @@ namespace xrDX12
 		// One-shot immediate command contexts (Direct & Copy)
 		Microsoft::WRL::ComPtr<ID3D12CommandAllocator>      m_immAllocators[3];
 		Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList>   m_immCmdLists[3];
+		uint64_t                                            m_immFenceValues[3]{};
 		std::mutex                                          m_immMutex;
+		uint32_t                                            m_frameThreadId = 0;
 
 		// Swapchain backbuffers & main DSV
 		Microsoft::WRL::ComPtr<ID3D12Resource>              m_backBuffers[kMaxFramesInFlight];

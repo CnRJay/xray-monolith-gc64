@@ -95,7 +95,7 @@ namespace xrDX12
 		case EResourceState::Undefined:         return D3D12_RESOURCE_STATE_COMMON;
 		case EResourceState::RenderTarget:      return D3D12_RESOURCE_STATE_RENDER_TARGET;
 		case EResourceState::DepthWrite:        return D3D12_RESOURCE_STATE_DEPTH_WRITE;
-		case EResourceState::DepthRead:         return D3D12_RESOURCE_STATE_DEPTH_READ;
+		case EResourceState::DepthRead:         return D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 		case EResourceState::ShaderResourcePS:  return D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 		case EResourceState::ShaderResourceCS:  return D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 		case EResourceState::ShaderResourceAll: return D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;

@@ -54,7 +54,7 @@ namespace xrDX12
 	public:
 		static CDx12Allocator& Instance();
 
-		bool Init(ID3D12Device* device, IDXGIAdapter* adapter, uint64_t uploadRingBytesPerFrame = 16ull * 1024ull * 1024ull);
+		bool Init(ID3D12Device* device, IDXGIAdapter* adapter, uint64_t uploadRingBytesPerFrame = 64ull * 1024ull * 1024ull);
 		void Shutdown();
 
 		// Allocate GPU-local (DEFAULT) or CPU-visible (UPLOAD / READBACK) resources via D3D12MA
@@ -96,6 +96,7 @@ namespace xrDX12
 			D3D12_GPU_VIRTUAL_ADDRESS gpuBase = 0;
 			uint64_t                  capacity = 0;
 			uint64_t                  cursor = 0;
+			std::vector<SFrameRing>   overflowSlabs;
 		};
 
 		D3D12MA::Allocator*           m_allocator = nullptr;

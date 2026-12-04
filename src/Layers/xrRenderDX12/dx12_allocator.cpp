@@ -84,6 +84,13 @@ namespace xrDX12
 
 		for (uint32_t i = 0; i < kMaxFramesInFlight; ++i)
 		{
+			for (auto& slab : m_rings[i].overflowSlabs)
+			{
+				if (slab.buffer.resource && slab.mappedBase)
+					slab.buffer.resource->Unmap(0, nullptr);
+				slab.buffer.Reset();
+			}
+			m_rings[i].overflowSlabs.clear();
 			if (m_rings[i].buffer.resource && m_rings[i].mappedBase)
 				m_rings[i].buffer.resource->Unmap(0, nullptr);
 			m_rings[i].mappedBase = nullptr;
@@ -184,7 +191,17 @@ namespace xrDX12
 	void CDx12Allocator::ResetFrameUploadRing(uint32_t frameSlot)
 	{
 		if (frameSlot < kMaxFramesInFlight)
-			m_rings[frameSlot].cursor = 0;
+		{
+			auto& ring = m_rings[frameSlot];
+			ring.cursor = 0;
+			for (auto& slab : ring.overflowSlabs)
+			{
+				if (slab.buffer.resource && slab.mappedBase)
+					slab.buffer.resource->Unmap(0, nullptr);
+				slab.buffer.Reset();
+			}
+			ring.overflowSlabs.clear();
+		}
 	}
 
 	SUploadSlice CDx12Allocator::AllocateUpload(uint32_t frameSlot, uint64_t sizeBytes, uint64_t alignment)
@@ -199,19 +216,68 @@ namespace xrDX12
 
 		const uint64_t alignMask = (alignment > 1) ? (alignment - 1) : 0;
 		const uint64_t alignedOffset = (ring.cursor + alignMask) & ~alignMask;
-		if (alignedOffset + sizeBytes > ring.capacity)
+		if (alignedOffset + sizeBytes <= ring.capacity)
 		{
-			Msg("! [DX12] Upload ring overflow (frame=%u, req=%llu, cap=%llu)",
-				frameSlot, sizeBytes, ring.capacity);
+			ring.cursor = alignedOffset + sizeBytes;
+			slice.cpuPtr = ring.mappedBase + alignedOffset;
+			slice.gpuAddr = ring.gpuBase + alignedOffset;
+			slice.resource = ring.buffer.resource;
+			slice.offset = alignedOffset;
+			slice.size = sizeBytes;
 			return slice;
 		}
 
-		ring.cursor = alignedOffset + sizeBytes;
-		slice.cpuPtr = ring.mappedBase + alignedOffset;
-		slice.gpuAddr = ring.gpuBase + alignedOffset;
-		slice.resource = ring.buffer.resource;
-		slice.offset = alignedOffset;
+		// Overflow path: try the most recent overflow slab, or allocate a new 16 MB+ slab
+		if (!ring.overflowSlabs.empty())
+		{
+			auto& slab = ring.overflowSlabs.back();
+			const uint64_t slabOff = (slab.cursor + alignMask) & ~alignMask;
+			if (slabOff + sizeBytes <= slab.capacity)
+			{
+				slab.cursor = slabOff + sizeBytes;
+				slice.cpuPtr = slab.mappedBase + slabOff;
+				slice.gpuAddr = slab.gpuBase + slabOff;
+				slice.resource = slab.buffer.resource;
+				slice.offset = slabOff;
+				slice.size = sizeBytes;
+				return slice;
+			}
+		}
+
+		const uint64_t slabCap = std::max<uint64_t>(16ull * 1024ull * 1024ull, (sizeBytes + alignMask + 255ull) & ~255ull);
+		SFrameRing newSlab{};
+		D3D12_RESOURCE_DESC slabDesc{};
+		slabDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+		slabDesc.Width = slabCap;
+		slabDesc.Height = 1;
+		slabDesc.DepthOrArraySize = 1;
+		slabDesc.MipLevels = 1;
+		slabDesc.Format = DXGI_FORMAT_UNKNOWN;
+		slabDesc.SampleDesc.Count = 1;
+		slabDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+		if (!CreateResource(slabDesc, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, newSlab.buffer, L"xrDX12_UploadOverflowSlab"))
+			return slice;
+
+		D3D12_RANGE readRange{ 0, 0 };
+		void* mapped = nullptr;
+		if (FAILED(newSlab.buffer.resource->Map(0, &readRange, &mapped)) || !mapped)
+		{
+			newSlab.buffer.Reset();
+			return slice;
+		}
+
+		newSlab.mappedBase = static_cast<uint8_t*>(mapped);
+		newSlab.gpuBase = newSlab.buffer.resource->GetGPUVirtualAddress();
+		newSlab.capacity = slabCap;
+		newSlab.cursor = sizeBytes;
+
+		slice.cpuPtr = newSlab.mappedBase;
+		slice.gpuAddr = newSlab.gpuBase;
+		slice.resource = newSlab.buffer.resource;
+		slice.offset = 0;
 		slice.size = sizeBytes;
+		ring.overflowSlabs.push_back(std::move(newSlab));
 		return slice;
 	}
 
