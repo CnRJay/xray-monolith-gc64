@@ -246,6 +246,8 @@ void CTextureStreamer::DrainAndShutdown()
 			xr_delete(e);
 		}
 		m_entries.clear();
+		m_entryList.clear();
+		m_rampingEntries.clear();
 		m_totalTailBytes = 0;
 		m_totalHiBytes = 0;
 	}
@@ -683,14 +685,40 @@ bool CTextureStreamer::TryLoadTexture(
 			m_totalTailBytes = (m_totalTailBytes >= old->tailBytes) ? (m_totalTailBytes - old->tailBytes) : 0;
 			m_totalHiBytes = (m_totalHiBytes >= old->hiBytes) ? (m_totalHiBytes - old->hiBytes) : 0;
 			old->alive = false;
+			if (old->ramping)
+			{
+				auto rit = std::find(m_rampingEntries.begin(), m_rampingEntries.end(), old);
+				if (rit != m_rampingEntries.end())
+				{
+					*rit = m_rampingEntries.back();
+					m_rampingEntries.pop_back();
+				}
+				old->ramping = false;
+			}
+			const u32 oldIdx = old->listIdx;
+			entry->generation = m_nextGeneration++;
+			entry->listIdx = oldIdx;
+			if (oldIdx < m_entryList.size())
+				m_entryList[oldIdx] = entry;
+			else
+			{
+				entry->listIdx = static_cast<u32>(m_entryList.size());
+				m_entryList.push_back(entry);
+			}
+			it->second = entry;
 			_RELEASE(old->tailSrv);
 			_RELEASE(old->tailTex);
 			_RELEASE(old->hiSrv);
 			_RELEASE(old->hiTex);
 			xr_delete(old);
 		}
-		entry->generation = m_nextGeneration++;
-		m_entries[tex] = entry;
+		else
+		{
+			entry->generation = m_nextGeneration++;
+			entry->listIdx = static_cast<u32>(m_entryList.size());
+			m_entryList.push_back(entry);
+			m_entries[tex] = entry;
+		}
 		m_totalTailBytes += tailBytes;
 	}
 
@@ -714,6 +742,23 @@ void CTextureStreamer::UnregisterTexture(CTexture* tex)
 	m_entries.erase(it);
 	if (e)
 	{
+		if (e->listIdx < m_entryList.size() && m_entryList[e->listIdx] == e)
+		{
+			SStreamEntry* back = m_entryList.back();
+			m_entryList[e->listIdx] = back;
+			back->listIdx = e->listIdx;
+			m_entryList.pop_back();
+		}
+		if (e->ramping)
+		{
+			auto rit = std::find(m_rampingEntries.begin(), m_rampingEntries.end(), e);
+			if (rit != m_rampingEntries.end())
+			{
+				*rit = m_rampingEntries.back();
+				m_rampingEntries.pop_back();
+			}
+			e->ramping = false;
+		}
 		m_totalTailBytes = (m_totalTailBytes >= e->tailBytes) ? (m_totalTailBytes - e->tailBytes) : 0;
 		m_totalHiBytes = (m_totalHiBytes >= e->hiBytes) ? (m_totalHiBytes - e->hiBytes) : 0;
 		e->alive = false;
@@ -872,6 +917,8 @@ void CTextureStreamer::Update(ID3D11DeviceContext* ctx, u32 curFrame)
 	}
 
 	u32 actualSwaps = 0;
+	const bool doFullScan = m_vramEmergency || (curFrame < m_lastScanFrame) || ((curFrame - m_lastScanFrame) >= 4u);
+	if (!deferredResults.empty() || !m_rampingEntries.empty() || doFullScan)
 	{
 		std::lock_guard<std::mutex> lock(m_mutex);
 		for (auto& res : deferredResults)
@@ -898,7 +945,14 @@ void CTextureStreamer::Update(ID3D11DeviceContext* ctx, u32 curFrame)
 			const float initialMinLod = float(e->tailMip > res.targetMip ? (e->tailMip - res.targetMip) : 0u);
 			e->currentMinLod = initialMinLod;
 			if (initialMinLod > 0.0f)
+			{
 				ctx->SetResourceMinLOD(res.newTex, initialMinLod);
+				if (!e->ramping)
+				{
+					e->ramping = true;
+					m_rampingEntries.push_back(e);
+				}
+			}
 
 			m_totalHiBytes = (m_totalHiBytes >= e->hiBytes) ? (m_totalHiBytes - e->hiBytes) : 0;
 			if (e->hiSrv) { m_deferredRelease.push_back(e->hiSrv); e->hiSrv = nullptr; }
@@ -919,149 +973,175 @@ void CTextureStreamer::Update(ID3D11DeviceContext* ctx, u32 curFrame)
 			++actualSwaps;
 		}
 
-		// 2. Smoothly ramp active SetResourceMinLOD transitions down to 0.0 (zero pop-in!)
-		//    and collect promotion & demotion candidates in one clean pass.
-		struct SCandidate
+		// 2a. Smoothly ramp ONLY active MinLOD transitions down to 0.0 (zero pop-in, O(active_ramps))
+		for (size_t i = 0; i < m_rampingEntries.size(); )
 		{
-			SStreamEntry* entry;
-			int score;
-			u32 age;
-		};
-		std::vector<SCandidate> promoCandidates;
-		std::vector<SCandidate> demoCandidates;
-
-		const bool overBudget = (m_totalHiBytes + m_totalTailBytes) > m_effectivePoolBudgetBytes || m_vramEmergency;
-		const bool softTrim = (m_totalHiBytes + m_totalTailBytes) > ((m_effectivePoolBudgetBytes * 85ull) / 100ull);
-
-		for (auto& kv : m_entries)
-		{
-			SStreamEntry* e = kv.second;
-			if (!e || !e->alive || !e->tex)
+			SStreamEntry* e = m_rampingEntries[i];
+			if (!e || !e->alive || !e->hiTex || e->currentMinLod <= 0.0f)
+			{
+				if (e) e->ramping = false;
+				m_rampingEntries[i] = m_rampingEntries.back();
+				m_rampingEntries.pop_back();
 				continue;
-
-			// Smooth LOD ramp for recently promoted textures
-			if (e->hiTex && e->currentMinLod > 0.0f)
-			{
-				e->currentMinLod = std::max(0.0f, e->currentMinLod - 0.5f);
-				ctx->SetResourceMinLOD(e->hiTex, e->currentMinLod);
 			}
-
-			const u32 usedFrame = e->tex->dwLastUsedFrame;
-			if (usedFrame > e->lastUsedFrame)
-				e->lastUsedFrame = usedFrame;
-
-			const u32 age = (curFrame >= e->lastUsedFrame) ? (curFrame - e->lastUsedFrame) : 0u;
-
-			// Promotion candidate: recently bound (or pinned) and currently below desired resolution
-			if (!e->inFlight && e->currentMip > e->minAllowedMip && (e->pinned || (e->lastUsedFrame > 0 && age <= 24u)))
+			e->currentMinLod = std::max(0.0f, e->currentMinLod - 0.5f);
+			ctx->SetResourceMinLOD(e->hiTex, e->currentMinLod);
+			if (e->currentMinLod <= 0.0f)
 			{
-				const int score = e->priorityBoost + (24 - int(std::min(age, 24u))) * 32 + int(e->currentMip - e->minAllowedMip) * 16;
-				promoCandidates.push_back({ e, score, age });
+				e->ramping = false;
+				m_rampingEntries[i] = m_rampingEntries.back();
+				m_rampingEntries.pop_back();
 			}
-
-			// Demotion candidate: currently promoted, not pinned, and stale
-			if (!e->inFlight && !e->pinned && e->hiTex && e->currentMip < e->tailMip)
+			else
 			{
-				const u32 minStaleFrames = m_vramEmergency ? 60u : (overBudget ? 180u : 1800u);
-				if (age >= minStaleFrames && (curFrame - e->lastPromotedFrame) >= 90u)
-				{
-					if (overBudget || softTrim)
-						demoCandidates.push_back({ e, 0, age });
-				}
+				++i;
 			}
 		}
 
-		// 3. Instant zero-IO LRU demotion back to resident mip tail under VRAM pressure
-		if (!demoCandidates.empty())
+		// 2b. Collect promotion & demotion candidates over contiguous flat vector (4-frame cadence)
+		if (doFullScan || actualSwaps > 0)
 		{
-			std::sort(demoCandidates.begin(), demoCandidates.end(), [](const SCandidate& a, const SCandidate& b)
+			m_lastScanFrame = curFrame;
+
+			struct SCandidate
 			{
-				return a.age > b.age; // Oldest unused first
-			});
+				SStreamEntry* entry;
+				int score;
+				u32 age;
+			};
+			static std::vector<SCandidate> promoCandidates;
+			static std::vector<SCandidate> demoCandidates;
+			promoCandidates.clear();
+			demoCandidates.clear();
 
-			u32 demotedThisFrame = 0;
-			const u32 maxDemotesPerFrame = m_vramEmergency ? 32u : 8u;
-			const u64 targetPoolBytes = (m_effectivePoolBudgetBytes * 85ull) / 100ull;
+			const bool overBudget = (m_totalHiBytes + m_totalTailBytes) > m_effectivePoolBudgetBytes || m_vramEmergency;
+			const bool softTrim = (m_totalHiBytes + m_totalTailBytes) > ((m_effectivePoolBudgetBytes * 85ull) / 100ull);
+			const bool checkDemo = overBudget || softTrim;
+			const u32 minStaleFrames = m_vramEmergency ? 60u : (overBudget ? 180u : 1800u);
 
-			for (const auto& c : demoCandidates)
+			SStreamEntry* const* const entriesData = m_entryList.data();
+			const size_t entriesCount = m_entryList.size();
+			for (size_t i = 0; i < entriesCount; ++i)
 			{
-				if (demotedThisFrame >= maxDemotesPerFrame)
-					break;
-				if (!m_vramEmergency && (m_totalHiBytes + m_totalTailBytes) <= targetPoolBytes)
-					break;
-
-				SStreamEntry* e = c.entry;
-				if (!e->tailTex || !e->tailSrv)
+				SStreamEntry* e = entriesData[i];
+				if (!e || !e->alive || !e->tex)
 					continue;
 
-				m_totalHiBytes = (m_totalHiBytes >= e->hiBytes) ? (m_totalHiBytes - e->hiBytes) : 0;
-				if (e->hiSrv) { m_deferredRelease.push_back(e->hiSrv); e->hiSrv = nullptr; }
-				if (e->hiTex) { m_deferredRelease.push_back(e->hiTex); e->hiTex = nullptr; }
-				e->hiBytes = 0;
-				e->currentMip = e->tailMip;
-				e->currentMinLod = 0.0f;
+				const u32 usedFrame = e->tex->dwLastUsedFrame;
+				if (usedFrame > e->lastUsedFrame)
+					e->lastUsedFrame = usedFrame;
 
-				e->tailTex->AddRef();
-				e->tailSrv->AddRef();
-				e->tex->SwapStreamedSurface(e->tailTex, e->tailSrv, e->tailBytes);
+				const u32 age = (curFrame >= e->lastUsedFrame) ? (curFrame - e->lastUsedFrame) : 0u;
 
-				++m_totalDemotions;
-				++demotedThisFrame;
-				++actualSwaps;
-			}
-		}
-
-		// 4. Enqueue highest-priority promotions for background IO worker
-		constexpr u32 kMaxInFlight = 4;
-		if (!promoCandidates.empty() && !m_vramEmergency)
-		{
-			u32 slotsFree = 0;
-			{
-				std::lock_guard<std::mutex> qlock(m_queueMutex);
-				if (m_inFlightCount < kMaxInFlight)
-					slotsFree = kMaxInFlight - m_inFlightCount;
-			}
-
-			if (slotsFree > 0)
-			{
-				std::partial_sort(
-					promoCandidates.begin(),
-					promoCandidates.begin() + std::min<size_t>(slotsFree, promoCandidates.size()),
-					promoCandidates.end(),
-					[](const SCandidate& a, const SCandidate& b) { return a.score > b.score; });
-
-				bool pushedAny = false;
+				// Promotion candidate: recently bound (or pinned) and currently below desired resolution
+				if (!e->inFlight && e->currentMip > e->minAllowedMip && (e->pinned || (e->lastUsedFrame > 0 && age <= 24u)))
 				{
-					std::lock_guard<std::mutex> qlock(m_queueMutex);
-					for (size_t i = 0; i < promoCandidates.size() && i < slotsFree; ++i)
+					const int score = e->priorityBoost + (24 - int(std::min(age, 24u))) * 32 + int(e->currentMip - e->minAllowedMip) * 16;
+					promoCandidates.push_back({ e, score, age });
+				}
+
+				// Demotion candidate: currently promoted, not pinned, and stale
+				if (checkDemo && !e->inFlight && !e->pinned && e->hiTex && e->currentMip < e->tailMip)
+				{
+					if (age >= minStaleFrames && (curFrame - e->lastPromotedFrame) >= 90u)
 					{
-						SStreamEntry* e = promoCandidates[i].entry;
-						// If over budget, only promote high-priority (weapons/actors/pinned) textures
-						if (overBudget && !e->pinned && e->priorityBoost < 4000)
-							continue;
-
-						// If tightly constrained, step to minAllowedMip + 1 first; otherwise full sharp mip
-						const u32 targetMip = (overBudget && !e->pinned && (e->minAllowedMip + 1u) < e->tailMip)
-							? (e->minAllowedMip + 1u)
-							: e->minAllowedMip;
-						if (targetMip >= e->currentMip)
-							continue;
-
-						SPromoteRequest req{};
-						req.tex = e->tex;
-						req.generation = e->generation;
-						req.resolvedPath = e->resolvedPath;
-						req.dds = e->dds;
-						req.targetMip = targetMip;
-
-						e->inFlight = true;
-						m_pendingJobs.push_back(std::move(req));
-						++m_inFlightCount;
-						pushedAny = true;
+						demoCandidates.push_back({ e, 0, age });
 					}
 				}
-				if (pushedAny)
-					m_queueCv.notify_one();
+			}
+
+			// 3. Instant zero-IO LRU demotion back to resident mip tail under VRAM pressure
+			if (!demoCandidates.empty())
+			{
+				std::sort(demoCandidates.begin(), demoCandidates.end(), [](const SCandidate& a, const SCandidate& b)
+				{
+					return a.age > b.age; // Oldest unused first
+				});
+
+				u32 demotedThisFrame = 0;
+				const u32 maxDemotesPerFrame = m_vramEmergency ? 32u : 8u;
+				const u64 targetPoolBytes = (m_effectivePoolBudgetBytes * 85ull) / 100ull;
+
+				for (const auto& c : demoCandidates)
+				{
+					if (demotedThisFrame >= maxDemotesPerFrame)
+						break;
+					if (!m_vramEmergency && (m_totalHiBytes + m_totalTailBytes) <= targetPoolBytes)
+						break;
+
+					SStreamEntry* e = c.entry;
+					if (!e->tailTex || !e->tailSrv)
+						continue;
+
+					m_totalHiBytes = (m_totalHiBytes >= e->hiBytes) ? (m_totalHiBytes - e->hiBytes) : 0;
+					if (e->hiSrv) { m_deferredRelease.push_back(e->hiSrv); e->hiSrv = nullptr; }
+					if (e->hiTex) { m_deferredRelease.push_back(e->hiTex); e->hiTex = nullptr; }
+					e->hiBytes = 0;
+					e->currentMip = e->tailMip;
+					e->currentMinLod = 0.0f;
+
+					e->tailTex->AddRef();
+					e->tailSrv->AddRef();
+					e->tex->SwapStreamedSurface(e->tailTex, e->tailSrv, e->tailBytes);
+
+					++m_totalDemotions;
+					++demotedThisFrame;
+					++actualSwaps;
+				}
+			}
+
+			// 4. Enqueue highest-priority promotions for background IO worker
+			constexpr u32 kMaxInFlight = 4;
+			if (!promoCandidates.empty() && !m_vramEmergency)
+			{
+				u32 slotsFree = 0;
+				{
+					std::lock_guard<std::mutex> qlock(m_queueMutex);
+					if (m_inFlightCount < kMaxInFlight)
+						slotsFree = kMaxInFlight - m_inFlightCount;
+				}
+
+				if (slotsFree > 0)
+				{
+					std::partial_sort(
+						promoCandidates.begin(),
+						promoCandidates.begin() + std::min<size_t>(slotsFree, promoCandidates.size()),
+						promoCandidates.end(),
+						[](const SCandidate& a, const SCandidate& b) { return a.score > b.score; });
+
+					bool pushedAny = false;
+					{
+						std::lock_guard<std::mutex> qlock(m_queueMutex);
+						for (size_t i = 0; i < promoCandidates.size() && i < slotsFree; ++i)
+						{
+							SStreamEntry* e = promoCandidates[i].entry;
+							// If over budget, only promote high-priority (weapons/actors/pinned) textures
+							if (overBudget && !e->pinned && e->priorityBoost < 4000)
+								continue;
+
+							// If tightly constrained, step to minAllowedMip + 1 first; otherwise full sharp mip
+							const u32 targetMip = (overBudget && !e->pinned && (e->minAllowedMip + 1u) < e->tailMip)
+								? (e->minAllowedMip + 1u)
+								: e->minAllowedMip;
+							if (targetMip >= e->currentMip)
+								continue;
+
+							SPromoteRequest req{};
+							req.tex = e->tex;
+							req.generation = e->generation;
+							req.resolvedPath = e->resolvedPath;
+							req.dds = e->dds;
+							req.targetMip = targetMip;
+
+							e->inFlight = true;
+							m_pendingJobs.push_back(std::move(req));
+							++m_inFlightCount;
+							pushedAny = true;
+						}
+					}
+					if (pushedAny)
+						m_queueCv.notify_one();
+				}
 			}
 		}
 	}

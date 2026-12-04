@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - GPU-driven Hi-Z grass culling (`r4_gpu_grass_cull`), smooth impostor LOD crossfades (`r4_dithered_lod`), and 128-triangle static level meshlet culling (`r4_meshlets`) across the main view and all sun shadow cascades.
 - Replaced legacy D3DX11 texture and screenshot I/O with native DDS and Windows WIC codecs for faster loading.
 - Major UI & inventory performance pass: off-screen scrollview culling, automatic UI quad and font draw-call batching, faster XML menu creation, and Lua inventory grid optimizations for large stashes, bags, and traders.
+- Major CPU optimization pass: pre-packed 32-byte grass instance records (eliminating per-frame quaternion/normal encoding on the Render Thread), `O(1)` direct-index A-Life object lookups (`alife_object`), and lower-overhead texture streamer updates.
 
 **Fixes:**
 - Fixed missing grass when Atmospherics / SSS 24's Experimental Grass Instancing FOMOD option is installed.

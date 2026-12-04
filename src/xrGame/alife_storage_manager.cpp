@@ -147,6 +147,7 @@ void CALifeStorageManager::load(void* buffer, const u32& buffer_size, LPCSTR fil
 		objects().load(source);
 	}
 	spawns().remap_legacy(objects().objects());
+	objects().rebuild_fast_lookup();
 
 	VERIFY(can_register_objects());
 	can_register_objects(false);

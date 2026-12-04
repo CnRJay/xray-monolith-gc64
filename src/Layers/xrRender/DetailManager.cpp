@@ -550,12 +550,18 @@ void CDetailManager::UpdateVisibleM()
 							if (ssa > r_ssaCHEAP) vis_id = Item.vis_ID;
 
 							Item.scale_calculated = scale;
+#ifdef USE_DX11
+							Item.hw_packed.scale = scale;
+#endif
 
 							sp.r_items[vis_id].push_back(*siIT);
 
 							if (S.hidden)
 							{
 								Item.alpha = 0;
+#ifdef USE_DX11
+								Item.hw_packed.alpha = 0;
+#endif
 								S.hidden = false;
 							}
 							Item.alpha_target = 1;

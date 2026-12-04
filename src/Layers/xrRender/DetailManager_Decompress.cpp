@@ -327,6 +327,20 @@ RDEVICE.Statistic->TEST0.End		();
 #endif
 			Item.c_hemi = DS.r_qclr(DS.c_hemi, 15);
 			Item.c_sun = DS.r_qclr(DS.c_dir, 15);
+#ifdef USE_DX11
+			Item.alpha = 0.0f;
+			Item.alpha_target = 0.0f;
+			Item.scale_calculated = Item.scale;
+			Item.hw_packed.px = Item.mRotY._41;
+			Item.hw_packed.py = Item.mRotY._42;
+			Item.hw_packed.pz = Item.mRotY._43;
+			dm_quat_encode(Item.mRotY, Item.hw_packed.q, Item.hw_packed.qidx);
+			dm_oct_encode(Item.normal, Item.hw_packed.nx, Item.hw_packed.ny);
+			Item.hw_packed.alpha = 0;
+			Item.hw_packed.c_sun = dm_unorm8(Item.c_sun);
+			Item.hw_packed.c_hemi = dm_unorm8(Item.c_hemi);
+			Item.hw_packed.scale = Item.scale;
+#endif
 
 			//? hack: RGB = hemi
 			//? Item.c_rgb.add					(ps_r__Detail_rainbow_hemi*Item.c_hemi);

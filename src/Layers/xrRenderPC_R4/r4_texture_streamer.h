@@ -110,8 +110,10 @@ private:
 		u32 lastUsedFrame = 0;
 		u32 lastPromotedFrame = 0;
 		int priorityBoost = 0;  // Higher for weapons, hands, actors
+		u32 listIdx = u32(-1);  // Index in m_entryList for O(1) swap-and-pop removal
 		bool pinned = false;
 		bool inFlight = false;
+		bool ramping = false;
 		bool alive = true;
 	};
 
@@ -153,7 +155,10 @@ private:
 
 	std::mutex m_mutex;
 	std::unordered_map<CTexture*, SStreamEntry*> m_entries;
+	std::vector<SStreamEntry*> m_entryList;
+	std::vector<SStreamEntry*> m_rampingEntries;
 	u64 m_nextGeneration = 1;
+	u32 m_lastScanFrame = 0;
 
 	// Background IO & D3D11 resource-creation worker
 	std::mutex m_queueMutex;

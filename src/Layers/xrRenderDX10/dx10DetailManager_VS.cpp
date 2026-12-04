@@ -61,94 +61,7 @@ float GoToValue(float& current, float go_to)
 enum { DETAIL_INSTANCE_SRV_SLOT = 3 };
 static xr_vector<SGrassBucketMetaGPU> s_gpuGrassBuckets;
 static xr_vector<u32> s_gpuGrassBucketMap;
-
-ICF u16 dm_unorm16(float v) { return u16(iFloor(clampr(v, 0.f, 1.f) * 65535.f + .5f)); }
-ICF u8 dm_unorm8(float v) { return u8(iFloor(clampr(v, 0.f, 1.f) * 255.f + .5f)); }
-
-// unit vector to an octahedral unorm16 pair
-ICF void dm_oct_encode(const Fvector& n, u16& ox, u16& oy)
-{
-	const float inv = 1.f / (_abs(n.x) + _abs(n.y) + _abs(n.z));
-	float px = n.x * inv;
-	float py = n.y * inv;
-	if (n.z <= 0.f)
-	{
-		const float fx = 1.f - _abs(py);
-		const float fy = 1.f - _abs(px);
-		px = px >= 0.f ? fx : -fx;
-		py = py >= 0.f ? fy : -fy;
-	}
-	ox = dm_unorm16(px * .5f + .5f);
-	oy = dm_unorm16(py * .5f + .5f);
-}
-
-// orthonormal basis to a smallest three quaternion, three snorm16 plus the dropped index
-ICF void dm_quat_encode(const Fmatrix& M, s16* qs, u16& qidx)
-{
-	float t, q[4];
-	if (M._33 < 0.f)
-	{
-		if (M._11 > M._22)
-		{
-			t = 1.f + M._11 - M._22 - M._33;
-			q[0] = t; q[1] = M._12 + M._21; q[2] = M._31 + M._13; q[3] = M._23 - M._32;
-		}
-		else
-		{
-			t = 1.f - M._11 + M._22 - M._33;
-			q[0] = M._12 + M._21; q[1] = t; q[2] = M._23 + M._32; q[3] = M._31 - M._13;
-		}
-	}
-	else
-	{
-		if (M._11 < -M._22)
-		{
-			t = 1.f - M._11 - M._22 + M._33;
-			q[0] = M._31 + M._13; q[1] = M._23 + M._32; q[2] = t; q[3] = M._12 - M._21;
-		}
-		else
-		{
-			t = 1.f + M._11 + M._22 + M._33;
-			q[0] = M._23 - M._32; q[1] = M._31 - M._13; q[2] = M._12 - M._21; q[3] = t;
-		}
-	}
-
-	const float mag = _sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
-	const float inv = mag > 0.f ? 1.f / mag : 0.f;
-
-	u32 idx = 0;
-	float best = _abs(q[0]);
-	for (u32 c = 1; c < 4; c++)
-	{
-		const float a = _abs(q[c]);
-		if (a > best) { best = a; idx = c; }
-	}
-
-	// the dropped component is forced positive so the shader can rebuild it from a square root
-	const float enc = (q[idx] < 0.f ? -inv : inv) * 46340.95f;
-	u32 w = 0;
-	for (u32 c = 0; c < 4; c++)
-	{
-		if (c == idx) continue;
-		qs[w++] = s16(clampr(iFloor(q[c] * enc + .5f), -32767, 32767));
-	}
-	qidx = u16(idx);
-}
-
-#pragma pack(push, 1)
-struct InstanceHW
-{
-	float px, py, pz; // world position
-	s16 q[3];         // rotation, smallest three
-	u16 qidx;         // dropped rotation component
-	u16 nx, ny;       // terrain normal, octahedral
-	u16 alpha;        // unorm
-	u8 c_sun;         // unorm
-	u8 c_hemi;        // unorm
-	float scale;      // uniform draw scale
-};
-#pragma pack(pop)
-static_assert(sizeof(InstanceHW) == CDetailManager::hw_InstanceStride, "InstanceHW must match hw_InstanceStride");
+static_assert(sizeof(CDetailManager::InstanceHW) == CDetailManager::hw_InstanceStride, "InstanceHW must match hw_InstanceStride");
 #endif
 
 void CDetailManager::hw_Load_Shaders()
@@ -353,6 +266,8 @@ void CDetailManager::hw_Fill_Instances()
 	const u32 nObj = (u32)objects.size();
 	u32 instTotal = 0;
 	BOOL bOverflow = FALSE;
+	const bool on_rt = CRenderThread::IsOnRenderThread();
+	const float r_value = on_rt ? Device.m_rt_view.fTimeDelta : Device.fTimeDelta;
 	const bool runs = (ps_r__sun_grass_runs || ps_r__sun_grass_cull || ps_r__svp_grass_cull);
 	if (runs)
 		hw_run_slots.clear();
@@ -383,16 +298,27 @@ void CDetailManager::hw_Fill_Instances()
 					slot_entry = (u32)hw_run_slots.size();
 					hw_run_slots.push_back(sph);
 				}
-				SlotItemVecIt _iI = items->begin();
-				SlotItemVecIt _iE = items->end();
-				for (; _iI != _iE; _iI++)
+				SlotItem** _iI = items->data();
+				SlotItem** _iE = _iI + items->size();
+				for (; _iI != _iE; ++_iI)
 				{
+					if (_iI + 2 < _iE)
+						_mm_prefetch(reinterpret_cast<const char*>(_iI[2]), _MM_HINT_T0);
+
 					SlotItem& Instance = **_iI;
 
-					// alpha smoothing advances once per frame now
-					Instance.alpha += GoToValue(Instance.alpha, Instance.alpha_target);
+					// Alpha smoothing advances once per frame (fast-skip when already converged)
+					if (Instance.alpha != Instance.alpha_target)
+					{
+						const float diff = Instance.alpha_target - Instance.alpha;
+						if (_abs(diff) <= r_value)
+							Instance.alpha = Instance.alpha_target;
+						else
+							Instance.alpha += (diff > 0.f) ? r_value : -r_value;
+						Instance.hw_packed.alpha = dm_unorm16(Instance.alpha);
+					}
 
-					if (Instance.alpha <= 0)
+					if (Instance.alpha <= 0.f)
 						break;
 
 					if (instTotal >= hw_instance_cap)
@@ -401,19 +327,8 @@ void CDetailManager::hw_Fill_Instances()
 						break;
 					}
 
-					// position and scale stay exact, the vs rebuilds the rows from the quaternion
-					const Fmatrix& M = Instance.mRotY;
-					InstanceHW& R = pInst[instTotal];
-					R.px = M._41;
-					R.py = M._42;
-					R.pz = M._43;
-					dm_quat_encode(M, R.q, R.qidx);
-					dm_oct_encode(Instance.normal, R.nx, R.ny);
-					R.alpha = dm_unorm16(Instance.alpha);
-					R.c_sun = dm_unorm8(Instance.c_sun);
-					R.c_hemi = dm_unorm8(Instance.c_hemi);
-					R.scale = Instance.scale_calculated;
-					instTotal++;
+					// Single contiguous 32-byte store of pre-packed static+dynamic record to WC mapped buffer
+					pInst[instTotal++] = Instance.hw_packed;
 				}
 				// the item loop can leave early so the range length comes from the packed delta
 				if (slot_entry != u32(-1))
@@ -439,7 +354,7 @@ void CDetailManager::hw_Fill_Instances()
 		Msg("! [DETAILS] instance buffer overflow, cap(%d) - some grass dropped", hw_instance_cap);
 	}
 
-	hw_frame_filled = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
+	hw_frame_filled = on_rt ? Device.m_rt_view.dwFrame : Device.dwFrame;
 }
 
 void CDetailManager::hw_Run_Begin(const CFrustum* F, u32 cascade)
