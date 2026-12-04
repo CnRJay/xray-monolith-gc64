@@ -2,7 +2,9 @@
 #pragma		hdrstop
 
 #include	"xrRender_console.h"
+#if !defined(USE_DX12)
 #include	"dxRenderDeviceRender.h"
+#endif
 #include	"../../xrCore/xrSIMD.h"
 
 #include "../../build_config_defines.h"
@@ -11,6 +13,8 @@
 #include "../xrRenderPC_R4/r4_shader_cache.h"
 #include "../xrRenderPC_R4/r4_texture_streamer.h"
 #include "../xrRenderPC_R4/r4_meshlet_culler.h"
+#include "../xrRenderPC_R4/r4_dxc_compiler.h"
+#elif RENDER == R_R5
 #include "../xrRenderPC_R4/r4_dxc_compiler.h"
 #endif
 
@@ -777,6 +781,9 @@ class CCC_tf_Aniso : public CCC_Integer
 public:
 	void apply()
 	{
+#if defined(USE_DX12)
+		return;
+#else
 		if (0 == HW.pDevice) return;
 		int val = *value;
 		clamp(val, 1, 16);
@@ -786,6 +793,7 @@ public:
 		for (u32 i = 0; i < HW.Caps.raster.dwStages; i++)
 			CHK_DX(HW.pDevice->SetSamplerState( i, D3DSAMP_MAXANISOTROPY, val ));
 #endif	//	USE_DX10
+#endif
 	}
 
 	CCC_tf_Aniso(LPCSTR N, int* v) : CCC_Integer(N, v, 1, 16)
@@ -810,6 +818,9 @@ class CCC_tf_MipBias : public CCC_Float
 public:
 	void apply()
 	{
+#if defined(USE_DX12)
+		return;
+#else
 		if (0 == HW.pDevice) return;
 
 #if defined(USE_DX10) || defined(USE_DX11)
@@ -821,6 +832,7 @@ public:
 		for (u32 i = 0; i < HW.Caps.raster.dwStages; i++)
 			CHK_DX(HW.pDevice->SetSamplerState( i, D3DSAMP_MIPMAPLODBIAS, *((LPDWORD) value)));
 #endif	//	USE_DX10
+#endif
 	}
 
 	CCC_tf_MipBias(LPCSTR N, float* v) : CCC_Float(N, v, -3.0f, +3.0f)
@@ -940,7 +952,9 @@ public:
 
 	virtual void Execute(LPCSTR args)
 	{
+#if !defined(USE_DX12)
 		RCache.RestoreQuadIBData();
+#endif
 	}
 };
 
@@ -951,7 +965,9 @@ public:
 
 	virtual void Execute(LPCSTR args)
 	{
+#if !defined(USE_DX12)
 		RImplementation.Models->dump();
+#endif
 	}
 };
 
@@ -1057,6 +1073,9 @@ public :
 
 	virtual void Execute(LPCSTR args)
 	{
+#if defined(USE_DX12)
+		Msg("* Use r5_info for DirectX 12 VRAM and allocator statistics.");
+#else
 		u32 m_base = 0;
 		u32 c_base = 0;
 		u32 m_lmaps = 0;
@@ -1096,11 +1115,12 @@ public :
 		Msg("\nTotal             \t \t %f \t %f \t %f ", vb_video + ib_video + rt_video,
 		    textures_managed + vb_managed + ib_managed + rt_managed,
 		    vb_system + ib_system + rt_system);
+#endif
 	}
 };
 
 
-#if RENDER!=R_R1
+#if RENDER!=R_R1 && !defined(USE_DX12)
 #include "r__pixel_calculator.h"
 
 class CCC_BuildSSA : public IConsole_Command
@@ -1266,8 +1286,10 @@ public:
 
 	virtual void Execute(LPCSTR args)
 	{
+#if !defined(USE_DX12)
 		RImplementation.Models->dump();
 		dxRenderDeviceRender::Instance().Resources->Dump(false);
+#endif
 	}
 };
 
@@ -1552,7 +1574,7 @@ void xrRender_initconsole()
 	//	Igor: just to test bug with rain/particles corruption
 	CMD1(CCC_RestoreQuadIBData, "r_restore_quad_ib_data");
 #ifdef DEBUG
-#if RENDER!=R_R1
+#if RENDER!=R_R1 && !defined(USE_DX12)
 	CMD1(CCC_BuildSSA,	"build_ssa"				);
 #endif
 	CMD4(CCC_Integer,	"r__lsleep_frames",		&ps_r__LightSleepFrames,	4,		30		);
@@ -1886,6 +1908,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_low_latency", &ps_r4_low_latency, 0, 2);
 	CMD4(CCC_Integer, "r4_shader_cache", &ps_r4_shader_cache, 0, 1);
 	CMD4(CCC_Integer, "r4_shader_prewarm", &ps_r4_shader_prewarm, 0, 1);
+#if RENDER == R_R4 || RENDER == R_R5
 #if RENDER == R_R4
 	{
 		class CCC_ShaderCacheClear : public IConsole_Command
@@ -1900,11 +1923,13 @@ void xrRender_initconsole()
 		};
 		CMD1(CCC_ShaderCacheClear, "r4_shader_cache_clear");
 	}
+#endif
 	CMD4(CCC_Integer, "r4_tex_stream", &ps_r4_tex_stream, 0, 1);
 	CMD4(CCC_Integer, "r4_tex_stream_budget_mb", &ps_r4_tex_stream_budget_mb, 0, 24576);
 	CMD4(CCC_Integer, "r4_tex_stream_upload_mb", &ps_r4_tex_stream_upload_mb, 1, 64);
 	CMD4(CCC_Integer, "r4_tex_stream_tail_res", &ps_r4_tex_stream_tail_res, 64, 256);
 	CMD4(CCC_Integer, "r4_tex_stream_stats", &ps_r4_tex_stream_stats, 0, 1);
+#if RENDER == R_R4
 	{
 		class CCC_TexStreamDump : public IConsole_Command
 		{
@@ -1918,12 +1943,14 @@ void xrRender_initconsole()
 		};
 		CMD1(CCC_TexStreamDump, "r4_tex_stream_dump");
 	}
+#endif
 	CMD4(CCC_Integer, "r4_gpu_grass_cull", &ps_r4_gpu_grass_cull, 0, 1);
 	CMD4(CCC_Integer, "r4_gpu_grass_hiz", &ps_r4_gpu_grass_hiz, 0, 1);
 	CMD4(CCC_Integer, "r4_dithered_lod", &ps_r4_dithered_lod, 0, 1);
 	CMD4(CCC_Integer, "r4_meshlets", &ps_r4_meshlets, 0, 1);
 	CMD4(CCC_Integer, "r4_meshlets_hiz", &ps_r4_meshlets_hiz, 0, 1);
 	CMD4(CCC_Integer, "r4_meshlets_cone", &ps_r4_meshlets_cone, 0, 1);
+#if RENDER == R_R4
 	{
 		class CCC_MeshletsDump : public IConsole_Command
 		{
@@ -1937,6 +1964,7 @@ void xrRender_initconsole()
 		};
 		CMD1(CCC_MeshletsDump, "r4_meshlets_dump");
 	}
+#endif
 	{
 		class CCC_DxcTest : public IConsole_Command
 		{

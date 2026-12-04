@@ -4,7 +4,9 @@
 
 #include "r_constants.h"
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX12)
+#include "../xrRenderDX12/dx12_constants_cache.h"
+#elif defined(USE_DX10) || defined(USE_DX11)
 #include "../xrRenderDX10/dx10r_constants_cache.h"
 #else	//	USE_DX10
 #include "../xrRenderDX9/dx9r_constants_cache.h"

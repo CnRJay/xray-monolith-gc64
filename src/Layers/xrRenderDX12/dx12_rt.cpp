@@ -1,0 +1,438 @@
+#include "stdafx.h"
+#include "dx12_rt.h"
+#include "dx12_device.h"
+
+#include <algorithm>
+#include <cstring>
+
+namespace xrDX12
+{
+	CDx12RenderTarget::~CDx12RenderTarget()
+	{
+		Destroy(0);
+	}
+
+	uint32_t CDx12RenderTarget::Release()
+	{
+		const uint32_t remaining = m_refCount.fetch_sub(1, std::memory_order_acq_rel) - 1;
+		if (remaining == 0)
+		{
+			auto& dev = CDx12Device::Instance();
+			Destroy(dev.IsCreated() ? dev.GetCurrentFrameFenceTarget() : 0);
+			xr_delete(this);
+		}
+		return remaining;
+	}
+
+	void CDx12RenderTarget::Destroy(uint64_t retireFenceValue)
+	{
+		auto& dev = CDx12Device::Instance();
+		if (m_rtvSlot != kInvalidDescriptor)
+		{
+			dev.GetRtvHeap().Free(m_rtvSlot);
+			m_rtvSlot = kInvalidDescriptor;
+		}
+		if (m_dsvSlot != kInvalidDescriptor)
+		{
+			dev.GetDsvHeap().Free(m_dsvSlot);
+			m_dsvSlot = kInvalidDescriptor;
+		}
+		if (m_srvIndex.IsValid())
+		{
+			dev.GetSrvUavHeap().FreeDeferred(m_srvIndex, retireFenceValue);
+			m_srvIndex = {};
+		}
+		if (m_stencilSrvIndex.IsValid())
+		{
+			dev.GetSrvUavHeap().FreeDeferred(m_stencilSrvIndex, retireFenceValue);
+			m_stencilSrvIndex = {};
+		}
+		if (m_uavIndex.IsValid())
+		{
+			dev.GetSrvUavHeap().FreeDeferred(m_uavIndex, retireFenceValue);
+			m_uavIndex = {};
+		}
+		if (m_alloc.IsValid())
+		{
+			if (retireFenceValue > 0)
+				CDx12Allocator::Instance().DeferRelease(m_alloc, retireFenceValue);
+			else
+				m_alloc.Reset();
+		}
+
+		m_width = 0;
+		m_height = 0;
+		m_mipLevels = 1;
+		m_format = DXGI_FORMAT_UNKNOWN;
+		m_srvFormat = DXGI_FORMAT_UNKNOWN;
+		m_isDepth = false;
+		m_state = EResourceState::Undefined;
+	}
+
+	bool CDx12RenderTarget::CreateColor(const char* name, uint32_t width, uint32_t height, DXGI_FORMAT format,
+		bool allowUav, uint32_t mipLevels, const float clearColor[4])
+	{
+		if (width == 0 || height == 0 || format == DXGI_FORMAT_UNKNOWN)
+			return false;
+
+		Destroy(0);
+		m_name = name ? name : "RT_Color";
+
+		auto& dev = CDx12Device::Instance();
+		ID3D12Device* d3d = dev.GetDevice();
+		if (!d3d)
+			return false;
+
+		D3D12_RESOURCE_DESC desc{};
+		desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+		desc.Width = width;
+		desc.Height = height;
+		desc.DepthOrArraySize = 1;
+		desc.MipLevels = static_cast<UINT16>(std::max(mipLevels, 1u));
+		desc.Format = format;
+		desc.SampleDesc.Count = 1;
+		desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+		desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+		if (allowUav)
+			desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+
+		D3D12_CLEAR_VALUE cv{};
+		cv.Format = format;
+		if (clearColor)
+		{
+			memcpy(cv.Color, clearColor, sizeof(cv.Color));
+		}
+		else
+		{
+			cv.Color[0] = 0.0f; cv.Color[1] = 0.0f; cv.Color[2] = 0.0f; cv.Color[3] = 0.0f;
+		}
+
+		wchar_t wname[128]{};
+		MultiByteToWideChar(CP_UTF8, 0, m_name.c_str(), -1, wname, 128);
+
+		if (!CDx12Allocator::Instance().CreateResource(
+			desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_RENDER_TARGET, &cv, m_alloc, wname))
+		{
+			return false;
+		}
+
+		m_rtvSlot = dev.GetRtvHeap().Allocate();
+		D3D12_RENDER_TARGET_VIEW_DESC rtvDesc{};
+		rtvDesc.Format = format;
+		rtvDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+		d3d->CreateRenderTargetView(m_alloc.resource, &rtvDesc, dev.GetRtvHeap().GetCpuHandle(m_rtvSlot));
+
+		m_srvIndex = dev.GetSrvUavHeap().Allocate();
+		D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+		srvDesc.Format = format;
+		srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+		srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+		srvDesc.Texture2D.MipLevels = desc.MipLevels;
+		dev.GetSrvUavHeap().WriteSrv(d3d, m_srvIndex.index, m_alloc.resource, &srvDesc);
+
+		if (allowUav)
+		{
+			m_uavIndex = dev.GetSrvUavHeap().Allocate();
+			D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
+			uavDesc.Format = format;
+			uavDesc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+			dev.GetSrvUavHeap().WriteUav(d3d, m_uavIndex.index, m_alloc.resource, nullptr, &uavDesc);
+		}
+
+		m_width = width;
+		m_height = height;
+		m_mipLevels = desc.MipLevels;
+		m_format = format;
+		m_srvFormat = format;
+		m_isDepth = false;
+		m_state = EResourceState::RenderTarget;
+		return true;
+	}
+
+	bool CDx12RenderTarget::CreateDepthStencil(const char* name, uint32_t width, uint32_t height, DXGI_FORMAT dsvFormat,
+		float clearDepth, uint8_t clearStencil)
+	{
+		if (width == 0 || height == 0)
+			return false;
+
+		Destroy(0);
+		m_name = name ? name : "RT_Depth";
+
+		auto& dev = CDx12Device::Instance();
+		ID3D12Device* d3d = dev.GetDevice();
+		if (!d3d)
+			return false;
+
+		DXGI_FORMAT resFormat = DXGI_FORMAT_R24G8_TYPELESS;
+		DXGI_FORMAT depthSrvFormat = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+		DXGI_FORMAT stencilSrvFormat = DXGI_FORMAT_X24_TYPELESS_G8_UINT;
+		bool hasStencil = true;
+
+		if (dsvFormat == DXGI_FORMAT_D32_FLOAT)
+		{
+			resFormat = DXGI_FORMAT_R32_TYPELESS;
+			depthSrvFormat = DXGI_FORMAT_R32_FLOAT;
+			stencilSrvFormat = DXGI_FORMAT_UNKNOWN;
+			hasStencil = false;
+		}
+		else if (dsvFormat == DXGI_FORMAT_D32_FLOAT_S8X24_UINT)
+		{
+			resFormat = DXGI_FORMAT_R32G8X24_TYPELESS;
+			depthSrvFormat = DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS;
+			stencilSrvFormat = DXGI_FORMAT_X32_TYPELESS_G8X24_UINT;
+		}
+		else if (dsvFormat == DXGI_FORMAT_D16_UNORM)
+		{
+			resFormat = DXGI_FORMAT_R16_TYPELESS;
+			depthSrvFormat = DXGI_FORMAT_R16_UNORM;
+			stencilSrvFormat = DXGI_FORMAT_UNKNOWN;
+			hasStencil = false;
+		}
+		else
+		{
+			dsvFormat = DXGI_FORMAT_D24_UNORM_S8_UINT;
+		}
+
+		D3D12_RESOURCE_DESC desc{};
+		desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+		desc.Width = width;
+		desc.Height = height;
+		desc.DepthOrArraySize = 1;
+		desc.MipLevels = 1;
+		desc.Format = resFormat;
+		desc.SampleDesc.Count = 1;
+		desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+		desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+
+		D3D12_CLEAR_VALUE cv{};
+		cv.Format = dsvFormat;
+		cv.DepthStencil.Depth = clearDepth;
+		cv.DepthStencil.Stencil = clearStencil;
+
+		wchar_t wname[128]{};
+		MultiByteToWideChar(CP_UTF8, 0, m_name.c_str(), -1, wname, 128);
+
+		if (!CDx12Allocator::Instance().CreateResource(
+			desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_DEPTH_WRITE, &cv, m_alloc, wname))
+		{
+			return false;
+		}
+
+		m_dsvSlot = dev.GetDsvHeap().Allocate();
+		D3D12_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
+		dsvDesc.Format = dsvFormat;
+		dsvDesc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+		d3d->CreateDepthStencilView(m_alloc.resource, &dsvDesc, dev.GetDsvHeap().GetCpuHandle(m_dsvSlot));
+
+		m_srvIndex = dev.GetSrvUavHeap().Allocate();
+		D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+		srvDesc.Format = depthSrvFormat;
+		srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+		srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+		srvDesc.Texture2D.MipLevels = 1;
+		srvDesc.Texture2D.PlaneSlice = 0;
+		dev.GetSrvUavHeap().WriteSrv(d3d, m_srvIndex.index, m_alloc.resource, &srvDesc);
+
+		if (hasStencil && stencilSrvFormat != DXGI_FORMAT_UNKNOWN)
+		{
+			m_stencilSrvIndex = dev.GetSrvUavHeap().Allocate();
+			D3D12_SHADER_RESOURCE_VIEW_DESC stSrv{};
+			stSrv.Format = stencilSrvFormat;
+			stSrv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+			stSrv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+			stSrv.Texture2D.MipLevels = 1;
+			stSrv.Texture2D.PlaneSlice = 1;
+			dev.GetSrvUavHeap().WriteSrv(d3d, m_stencilSrvIndex.index, m_alloc.resource, &stSrv);
+		}
+
+		m_width = width;
+		m_height = height;
+		m_mipLevels = 1;
+		m_format = dsvFormat;
+		m_srvFormat = depthSrvFormat;
+		m_isDepth = true;
+		m_state = EResourceState::DepthWrite;
+		return true;
+	}
+
+	void CDx12RenderTarget::TransitionTo(ID3D12GraphicsCommandList* cmdList, EResourceState targetState)
+	{
+		if (!cmdList || !m_alloc.resource || m_state == targetState)
+			return;
+		CDx12Device::Instance().TransitionTexture(cmdList, m_alloc.resource, m_state, targetState);
+		m_state = targetState;
+	}
+
+	void CDx12RenderTarget::ClearColor(ID3D12GraphicsCommandList* cmdList, const float rgba[4])
+	{
+		if (!cmdList || m_isDepth || m_rtvSlot == kInvalidDescriptor)
+			return;
+		TransitionTo(cmdList, EResourceState::RenderTarget);
+		cmdList->ClearRenderTargetView(GetRtvHandle(), rgba, 0, nullptr);
+	}
+
+	void CDx12RenderTarget::ClearDepthStencil(ID3D12GraphicsCommandList* cmdList, D3D12_CLEAR_FLAGS flags, float depth, uint8_t stencil)
+	{
+		if (!cmdList || !m_isDepth || m_dsvSlot == kInvalidDescriptor)
+			return;
+		TransitionTo(cmdList, EResourceState::DepthWrite);
+		cmdList->ClearDepthStencilView(GetDsvHandle(), flags, depth, stencil, 0, nullptr);
+	}
+
+	void CDx12RenderTarget::CopyFrom(ID3D12GraphicsCommandList* cmdList, CDx12RenderTarget& src)
+	{
+		if (!cmdList || !m_alloc.resource || !src.m_alloc.resource)
+			return;
+		src.TransitionTo(cmdList, EResourceState::CopySrc);
+		TransitionTo(cmdList, EResourceState::CopyDst);
+		cmdList->CopyResource(m_alloc.resource, src.m_alloc.resource);
+	}
+
+	D3D12_CPU_DESCRIPTOR_HANDLE CDx12RenderTarget::GetRtvHandle() const
+	{
+		return (m_rtvSlot != kInvalidDescriptor)
+			? CDx12Device::Instance().GetRtvHeap().GetCpuHandle(m_rtvSlot)
+			: D3D12_CPU_DESCRIPTOR_HANDLE{};
+	}
+
+	D3D12_CPU_DESCRIPTOR_HANDLE CDx12RenderTarget::GetDsvHandle() const
+	{
+		return (m_dsvSlot != kInvalidDescriptor)
+			? CDx12Device::Instance().GetDsvHeap().GetCpuHandle(m_dsvSlot)
+			: D3D12_CPU_DESCRIPTOR_HANDLE{};
+	}
+
+	bool CDx12RenderTarget::ReadbackResourceToRGBA8(ID3D12Resource* srcRes, EResourceState srcCurrentState,
+		uint32_t& outW, uint32_t& outH, std::vector<uint8_t>& outRGBA)
+	{
+		if (!srcRes)
+			return false;
+
+		auto& dev = CDx12Device::Instance();
+		ID3D12Device* d3d = dev.GetDevice();
+		if (!d3d)
+			return false;
+
+		D3D12_RESOURCE_DESC desc = srcRes->GetDesc();
+		outW = static_cast<uint32_t>(desc.Width);
+		outH = desc.Height;
+		if (outW == 0 || outH == 0)
+			return false;
+
+		D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
+		UINT numRows = 0;
+		UINT64 rowSize = 0;
+		UINT64 totalBytes = 0;
+		d3d->GetCopyableFootprints(&desc, 0, 1, 0, &fp, &numRows, &rowSize, &totalBytes);
+
+		D3D12_RESOURCE_DESC rbDesc{};
+		rbDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+		rbDesc.Width = totalBytes;
+		rbDesc.Height = 1;
+		rbDesc.DepthOrArraySize = 1;
+		rbDesc.MipLevels = 1;
+		rbDesc.Format = DXGI_FORMAT_UNKNOWN;
+		rbDesc.SampleDesc.Count = 1;
+		rbDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+		SGpuAllocation readback;
+		if (!CDx12Allocator::Instance().CreateResource(
+			rbDesc, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, readback, L"xrDX12_Readback"))
+		{
+			return false;
+		}
+
+		dev.FlushAllQueues();
+		ID3D12GraphicsCommandList* cmd = dev.BeginImmediateCommands(EQueueType::Direct);
+		dev.TransitionTexture(cmd, srcRes, srcCurrentState, EResourceState::CopySrc);
+
+		D3D12_TEXTURE_COPY_LOCATION dstLoc{};
+		dstLoc.pResource = readback.resource;
+		dstLoc.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+		dstLoc.PlacedFootprint = fp;
+
+		D3D12_TEXTURE_COPY_LOCATION srcLoc{};
+		srcLoc.pResource = srcRes;
+		srcLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+		srcLoc.SubresourceIndex = 0;
+
+		cmd->CopyTextureRegion(&dstLoc, 0, 0, 0, &srcLoc, nullptr);
+		dev.TransitionTexture(cmd, srcRes, EResourceState::CopySrc, srcCurrentState);
+		dev.EndImmediateCommands(EQueueType::Direct, true);
+
+		D3D12_RANGE range{ 0, static_cast<SIZE_T>(totalBytes) };
+		void* mapped = nullptr;
+		if (FAILED(readback.resource->Map(0, &range, &mapped)) || !mapped)
+		{
+			readback.Reset();
+			return false;
+		}
+
+		outRGBA.resize(size_t(outW) * outH * 4);
+		const uint8_t* srcBase = static_cast<const uint8_t*>(mapped) + fp.Offset;
+		const bool isBGRA = (desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM || desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ||
+			desc.Format == DXGI_FORMAT_B8G8R8X8_UNORM);
+		const bool isFP16 = (desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT);
+
+		auto halfToFloat = [](uint16_t h) -> float
+		{
+			const uint32_t s = (h & 0x8000u) << 16;
+			uint32_t e = (h & 0x7C00u) >> 10;
+			uint32_t m = (h & 0x03FFu);
+			uint32_t f = 0;
+			if (e == 0)
+			{
+				if (m == 0) f = s;
+				else { while ((m & 0x0400u) == 0) { m <<= 1; e--; } m &= 0x03FFu; f = s | ((e + 112 + 1) << 23) | (m << 13); }
+			}
+			else if (e == 31) f = s | 0x7F800000u | (m << 13);
+			else f = s | ((e + 112) << 23) | (m << 13);
+			float out = 0.0f;
+			memcpy(&out, &f, sizeof(out));
+			return out;
+		};
+
+		for (uint32_t y = 0; y < outH; ++y)
+		{
+			const uint8_t* sRow = srcBase + size_t(y) * fp.Footprint.RowPitch;
+			uint8_t* dRow = outRGBA.data() + size_t(y) * outW * 4;
+			if (isFP16)
+			{
+				const uint16_t* hRow = reinterpret_cast<const uint16_t*>(sRow);
+				for (uint32_t x = 0; x < outW; ++x)
+				{
+					auto toU8 = [&](uint16_t h) -> uint8_t
+					{
+						float v = halfToFloat(h);
+						if (!(v > 0.0f)) v = 0.0f;
+						if (v > 1.0f) v = 1.0f;
+						return static_cast<uint8_t>(v * 255.0f + 0.5f);
+					};
+					dRow[x * 4 + 0] = toU8(hRow[x * 4 + 0]);
+					dRow[x * 4 + 1] = toU8(hRow[x * 4 + 1]);
+					dRow[x * 4 + 2] = toU8(hRow[x * 4 + 2]);
+					dRow[x * 4 + 3] = 255;
+				}
+			}
+			else if (!isBGRA)
+			{
+				memcpy(dRow, sRow, size_t(outW) * 4);
+			}
+			else
+			{
+				for (uint32_t x = 0; x < outW; ++x)
+				{
+					dRow[x * 4 + 0] = sRow[x * 4 + 2];
+					dRow[x * 4 + 1] = sRow[x * 4 + 1];
+					dRow[x * 4 + 2] = sRow[x * 4 + 0];
+					dRow[x * 4 + 3] = 255;
+				}
+			}
+		}
+
+		D3D12_RANGE emptyWrite{ 0, 0 };
+		readback.resource->Unmap(0, &emptyWrite);
+		readback.Reset();
+		return true;
+	}
+}

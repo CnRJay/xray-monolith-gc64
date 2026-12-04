@@ -314,13 +314,13 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 		PROF_EVENT("r_dsgraph_submit", PROF_CAT(Rendering));
 		vs_type pVS = nullptr;
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 		gs_type pGS = nullptr;
 #endif
 
 		ps_type pPS = nullptr;
 
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 		hs_type pHS = nullptr;
 		ds_type pDS = nullptr;
 #endif
@@ -341,7 +341,7 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
                 RCache.set_States(pState);
             }
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
             if (packet.pGS != pGS)
             {
                 pGS = packet.pGS;
@@ -349,7 +349,7 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
             }
 #endif
 
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
             if (packet.pHS != pHS)
             {
                 pHS = packet.pHS;
@@ -399,7 +399,7 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 			}
 
 			float LOD = calcLOD(svp_ssa(item.ssa), item.pVisual->vis.sphere.R);
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 			RCache.LOD.set_LOD(LOD);
 #endif
 			item.pVisual->Render(LOD);
@@ -432,7 +432,7 @@ void CDSGraphManager::r_dsgraph_render_hud(bool _clear)
 	}
 	RImplementation.rmNormal();
 
-#if defined(USE_DX11) // Redotix99: for 3D Shader Based Scopes — restore world depth inside the scope opening so grass/LODs pass Z-test
+#if defined(USE_DX11) || defined(USE_DX12) // Redotix99: for 3D Shader Based Scopes — restore world depth inside the scope opening so grass/LODs pass Z-test
 	if (scope_3D_fake_enabled && !(Device.true_pip_on && Device.IsRenderSVPActive())
 		&& (!RGraph.mapScopeHUD.empty() || !RGraph.mapScopeCamAttached.empty()))
 	{
@@ -526,7 +526,7 @@ void CDSGraphManager::r_dsgraph_capture_hud()
 	}
 }
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 //////////////////////////////////////////////////////////////////////////
 // strict-sorted render
 void CDSGraphManager::r_dsgraph_render_ScopeSorted()  //  Redotix99: for 3D Shader Based Scopes

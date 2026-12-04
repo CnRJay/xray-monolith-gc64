@@ -1,0 +1,341 @@
+#pragma once
+
+// ============================================================================
+// xrRenderPC_R5 — Native DX12 Deferred Render Target Pipeline
+// ============================================================================
+
+#include "../xrRender/ColorMapManager.h"
+#include "../xrRender/light_db.h"
+#include "../xrRender/r__dsgraph_types.h"
+#include "../xrRenderPC_R4/r2_types.h"
+
+class light;
+
+u32 svp_render_extent();
+
+#define VOLUMETRIC_SLICES 100
+
+class CRenderTarget : public IRender_Target
+{
+private:
+	u32 dwWidth = 0;
+	u32 dwHeight = 0;
+	u32 dwAccumulatorClearMark = 0;
+
+public:
+	enum eStencilOptimizeMode
+	{
+		SO_Light = 0,
+		SO_Combine,
+	};
+
+	u32 dwLightMarkerID = 5;
+
+	// Core deferred blenders
+	IBlender* b_occq = nullptr;
+	IBlender* b_accum_mask = nullptr;
+	IBlender* b_accum_direct = nullptr;
+	IBlender* b_accum_point = nullptr;
+	IBlender* b_accum_spot = nullptr;
+	IBlender* b_accum_reflected = nullptr;
+	IBlender* b_bloom = nullptr;
+	IBlender* b_luminance = nullptr;
+	IBlender* b_combine = nullptr;
+	IBlender* b_sunshafts = nullptr;
+	IBlender* b_ssao = nullptr;
+	IBlender* b_blur = nullptr;
+	IBlender* b_dof = nullptr;
+	IBlender* b_pp_bloom = nullptr;
+	IBlender* b_gasmask_drops = nullptr;
+	IBlender* b_gasmask_dudv = nullptr;
+	IBlender* b_nightvision = nullptr;
+	IBlender* b_fakescope = nullptr;
+	IBlender* b_heatvision = nullptr;
+	IBlender* b_lut = nullptr;
+	IBlender* b_smaa = nullptr;
+
+	// MSAA stub slots (always nullptr in DX12, kept for shared light.cpp compatibility)
+	IBlender* b_accum_spot_msaa[8]{};
+	IBlender* b_accum_volumetric_msaa[8]{};
+
+#ifdef DEBUG
+	struct dbg_line_t { Fvector P0, P1; u32 color; };
+	xr_vector<std::pair<Fsphere, Fcolor>> dbg_spheres;
+	xr_vector<dbg_line_t>                 dbg_lines;
+	xr_vector<Fplane>                     dbg_planes;
+#endif
+
+	ID3DRenderTargetView* baseRT = nullptr;
+	ID3DDepthStencilView* baseZB = nullptr;
+	ref_rt rt_baseRT;
+	ref_rt rt_baseZB;
+	xr_vector<std::pair<ref_texture, ref_rt>> RenderTargetRemaps;
+
+	// Core G-Buffer & Lighting RTs
+	ref_rt rt_Depth;
+	ref_rt rt_Position;
+	ref_rt rt_Color;
+	ref_rt rt_Heat;
+	ref_rt rt_Accumulator;
+	ref_rt rt_Accumulator_temp;
+	ref_rt rt_Generic_0;
+	ref_rt rt_Generic_1;
+	ref_rt rt_Generic;
+	ref_rt rt_Generic_2;
+	ref_rt rt_Generic_temp;
+	ref_rt rt_Generic_0_r;
+	ref_rt rt_Generic_1_r;
+	ref_rt rt_secondVP;
+	ref_rt rt_fakescope;
+	ref_rt rt_dof;
+	ref_rt rt_ui_pda;
+	ref_rt rt_ui_3d_icons;
+	ref_rt rt_ui_3d_icons_raw;
+	ref_rt rt_ui_3d_icons_depth;
+	ref_rt rt_blur_h_2, rt_blur_2;
+	ref_rt rt_blur_h_4, rt_blur_4;
+	ref_rt rt_blur_h_8, rt_blur_8;
+	ref_rt rt_pp_bloom;
+	ref_rt rt_sunshafts_0, rt_sunshafts_1;
+	ref_rt rt_smaa_edgetex, rt_smaa_blendtex;
+	ref_rt rt_Bloom_1, rt_Bloom_2;
+	ref_rt rt_LUM_64, rt_LUM_8;
+	ref_rt rt_LUM_pool[2];
+	ref_texture t_LUM_src;
+	ref_texture t_LUM_dest;
+	ref_texture t_envmap_0;
+	ref_texture t_envmap_1;
+	ref_texture t_reticle;
+
+	// Shadow Maps
+	ref_rt rt_smap_surf;
+	ref_rt rt_smap_depth;
+	ref_rt rt_smap_depth_far;
+	ref_rt rt_smap_depth_vista;
+	ref_rt rt_smap_depth_minmax;
+
+	// Neutral-cleared named mod/SSFX compatibility RTs
+	ref_rt rt_tempzb;
+	ref_rt rt_ssao_temp;
+	ref_rt rt_half_depth;
+	ref_rt rt_ssfx;
+	ref_rt rt_ssfx_temp;
+	ref_rt rt_ssfx_temp2;
+	ref_rt rt_ssfx_temp3;
+	ref_rt rt_ssfx_accum;
+	ref_rt rt_ssfx_ssr;
+	ref_rt rt_ssfx_water;
+	ref_rt rt_ssfx_water_waves;
+	ref_rt rt_ssfx_ao;
+	ref_rt rt_ssfx_il;
+	ref_rt rt_ssfx_sss;
+	ref_rt rt_ssfx_sss_tmp;
+	ref_rt rt_ssfx_bloom1;
+	ref_rt rt_ssfx_motion_vectors;
+	ref_rt rt_ssfx_taa;
+	ref_rt rt_ssfx_prev_frame;
+
+	// Shaders & Geometries
+	ref_shader s_occq;
+	ref_shader s_accum_mask;
+	ref_shader s_accum_direct;
+	ref_shader s_accum_direct_volumetric;
+	ref_shader s_accum_point;
+	ref_shader s_accum_spot;
+	ref_shader s_accum_reflected;
+	ref_shader s_accum_volume;
+	ref_shader s_bloom;
+	ref_shader s_luminance;
+	ref_shader s_combine;
+	ref_shader s_combine_volumetric;
+	ref_shader s_sunshafts;
+	ref_shader s_blur;
+	ref_shader s_dof;
+	ref_shader s_pp_bloom;
+	ref_shader s_gasmask_drops;
+	ref_shader s_gasmask_dudv;
+	ref_shader s_nightvision;
+	ref_shader s_fakescope;
+	ref_shader s_heatvision;
+	ref_shader s_lut;
+	ref_shader s_smaa;
+	ref_shader s_bloom_dbg_1;
+	ref_shader s_bloom_dbg_2;
+	ref_shader s_bloom_dbg_3;
+	ref_shader s_menu;
+	ref_shader s_postprocess;
+	ref_shader s_ui_icons[6];
+
+	ref_geom g_combine;
+	ref_geom g_combine_VP;
+	ref_geom g_combine_2UV;
+	ref_geom g_combine_cuboid;
+	ref_geom g_bloom_build;
+	ref_geom g_bloom_filter;
+	ref_geom g_aa_blur;
+	ref_geom g_aa_AA;
+	ref_geom g_accum_point;
+	ref_geom g_accum_spot;
+	ref_geom g_accum_omnipart;
+	ref_geom g_accum_volumetric;
+	ref_geom g_KD;
+
+	ID3DVertexBuffer* g_accum_point_vb = nullptr;
+	ID3DIndexBuffer*  g_accum_point_ib = nullptr;
+	ID3DVertexBuffer* g_accum_omnip_vb = nullptr;
+	ID3DIndexBuffer*  g_accum_omnip_ib = nullptr;
+	ID3DVertexBuffer* g_accum_spot_vb = nullptr;
+	ID3DIndexBuffer*  g_accum_spot_ib = nullptr;
+	ID3DVertexBuffer* g_accum_volumetric_vb = nullptr;
+	ID3DIndexBuffer*  g_accum_volumetric_ib = nullptr;
+
+	// Textures (material & jitter)
+	ref_texture t_material;
+	ref_texture t_noise[TEX_jitter_count];
+	ref_texture t_noise_mipped;
+
+	// Post-process & luminance state
+	float f_bloom_factor = 0.5f;
+	float param_blur = 0.0f;
+	float param_gray = 0.0f;
+	float param_duality_h = 0.0f;
+	float param_duality_v = 0.0f;
+	float param_noise = 0.0f;
+	float param_noise_scale = 1.0f;
+	float param_noise_fps = 1.0f;
+	u32   param_color_base = 0;
+	u32   param_color_gray = 0;
+	Fvector param_color_add{ 0, 0, 0 };
+	u32   param_color_map_influence_dummy = 0;
+	float param_color_map_influence = 0.0f;
+	float param_color_map_interpolate = 0.0f;
+	ColorMapManager color_map_manager;
+
+	// Dimensions (display & render)
+	u32 Width = 0;
+	u32 Height = 0;
+	u32 DisplayWidth = 0;
+	u32 DisplayHeight = 0;
+	bool isMain = true;
+	bool m_isScaled = false;
+	bool b_menu_pp = false;
+
+	// HUD / TAA jitter (consumed by Blender_Recorder_StandartBinding)
+	Fvector2 m_taa_jitter{ 0.0f, 0.0f };
+	Fvector2 m_taa_jitter_prev{ 0.0f, 0.0f };
+
+	// Deferred frame state
+	bool     m_bHasActiveVolumetric = false;
+	bool     m_neutralRTsCleared = false;
+	Fmatrix  Matrix_previous = Fidentity;
+	Fmatrix  Matrix_current = Fidentity;
+	Fvector3 Position_previous{ 0.0f, 0.0f, 0.0f };
+	float    f_luminance_adapt = 0.5f;
+
+public:
+	CRenderTarget(u32 w, u32 h, bool mainTarget);
+	~CRenderTarget() override;
+
+	void SetActive();
+	bool IsScaled() const { return m_isScaled; }
+	void SwitchToDisplayResolution();
+	void SwitchToRenderResolution();
+
+	// RT Binding helpers
+	void u_setrt(const ref_rt& _1, const ref_rt& _2, const ref_rt& _3, const ref_rt& _4, ID3DDepthStencilView* zb);
+	void u_setrt(const ref_rt& _1, const ref_rt& _2, const ref_rt& _3, ID3DDepthStencilView* zb);
+	void u_setrt(const ref_rt& _1, const ref_rt& _2, ID3DDepthStencilView* zb);
+	void u_setrt(u32 W, u32 H, ID3DRenderTargetView* _1, ID3DRenderTargetView* _2, ID3DRenderTargetView* _3, ID3DDepthStencilView* zb);
+	void clear_dsv(ID3DDepthStencilView* dsv, D3D12_CLEAR_FLAGS flags, float depth = 1.0f, u8 stencil = 0);
+	void copy_rt(const ref_rt& dst, const ref_rt& src);
+	void ensure_neutral_rts_cleared();
+	void u_stencil_optimize(eStencilOptimizeMode eSOM = SO_Light);
+	void u_compute_texgen_screen(Fmatrix& dest);
+	void u_compute_texgen_jitter(Fmatrix& dest);
+	void u_calc_tc_noise(Fvector2& p0, Fvector2& p1);
+	void u_calc_tc_duality_ss(Fvector2& r0, Fvector2& r1, Fvector2& l0, Fvector2& l1);
+	BOOL u_need_PP();
+	bool u_need_CM();
+	void set_viewport_size(ID3DDeviceContext* /*dev*/, float w, float h);
+
+	void increment_light_marker();
+	void reset_light_marker(bool bResetStencil = false);
+
+	// Scene & Lighting Phases
+	void phase_scene_prepare();
+	void phase_scene_begin();
+	void phase_scene_end();
+	void phase_occq();
+	void phase_wallmarks();
+	void phase_smap_direct(light* L, u32 sub_phase);
+	void phase_smap_direct(light* L, ref_rt& smap, u32 sub_phase);
+	void phase_smap_direct_tsh(light* L, u32 sub_phase);
+	void phase_smap_spot_clear();
+	void phase_smap_spot_clear(ref_rt& smap);
+	void phase_smap_spot(light* L);
+	void phase_smap_spot_tsh(light* L);
+	void phase_accumulator();
+	void phase_accumulator_init();
+	void phase_vol_accumulator();
+
+	void accum_direct_cascade(u32 sub_phase, Fmatrix& xform, Fmatrix& xform_prev, float fBias);
+	void accum_direct_blend();
+	void accum_direct_volumetric(u32 sub_phase, const u32 Offset, const Fmatrix& mShadow);
+	void accum_point_geom_create();
+	void accum_point_geom_destroy();
+	void accum_omnip_geom_create();
+	void accum_omnip_geom_destroy();
+	void accum_spot_geom_create();
+	void accum_spot_geom_destroy();
+	void accum_volumetric_geom_create();
+	void accum_volumetric_geom_destroy();
+	void accum_point(light* L);
+	void accum_spot(light* L);
+	void accum_reflected(light* L);
+	void accum_volumetric(light* L);
+
+	void draw_volume(light* L);
+	void draw_occq_volume(light* L);
+	void enable_dbt_bounds(light* /*L*/) {}
+	void disable_aniso() {}
+
+	// Post-processing & Combine
+	void phase_bloom();
+	void phase_luminance();
+	void phase_combine();
+	void phase_combine_volumetric();
+	void phase_menu_pp();
+	void phase_copy_to_backbuffer(const ref_rt& src);
+
+	// Queries / compatibility helpers
+	bool need_to_render_sunshafts();
+	bool use_minmax_sm_this_frame() { return false; }
+	void create_minmax_SM() {}
+	void build_textures();
+	void clear_rt_neutral(const ref_rt& rt, float r = 0.0f, float g = 0.0f, float b = 0.0f, float a = 0.0f);
+
+	// IRender_Target overrides
+	void set_blur(float f) override { param_blur = f; }
+	void set_gray(float f) override { param_gray = f; }
+	void set_duality_h(float f) override { param_duality_h = _abs(f); }
+	void set_duality_v(float f) override { param_duality_v = _abs(f); }
+	void set_noise(float f) override { param_noise = f; }
+	void set_noise_scale(float f) override { param_noise_scale = f; }
+	void set_noise_fps(float f) override { param_noise_fps = _abs(f) + EPS_S; }
+	void set_color_base(u32 f) override { param_color_base = f; }
+	void set_color_gray(u32 f) override { param_color_gray = f; }
+	void set_color_add(const Fvector& f) override { param_color_add = f; }
+	u32  get_width() override { return dwWidth; }
+	u32  get_height() override { return dwHeight; }
+	void set_cm_imfluence(float f) override { param_color_map_influence = f; }
+	void set_cm_interpolate(float f) override { param_color_map_interpolate = f; }
+	void set_cm_textures(const shared_str& tex0, const shared_str& tex1) override { color_map_manager.SetTextures(tex0, tex1); }
+
+#ifdef DEBUG
+	void dbg_addline(Fvector& P0, Fvector& P1, u32 c) { dbg_lines.push_back({ P0, P1, c }); }
+	void dbg_addplane(Fplane& P0, u32) { dbg_planes.push_back(P0); }
+#else
+	void dbg_addline(Fvector&, Fvector&, u32) {}
+	void dbg_addplane(Fplane&, u32) {}
+#endif
+};

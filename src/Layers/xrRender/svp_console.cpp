@@ -277,9 +277,9 @@ public:
 
 void svp_console_init()
 {
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	// Keep the shared default off for other renderers
-	// DX11 starts in objective true PiP unless user config disables it
+	// DX11/DX12 start in objective true PiP unless user config disables it
 	scope_svp_enabled = 2;
 	Device.m_SecondViewport.SetOpticScopeMode(2);
 	CMD4(CCC_SvpScopeMode, "r__svpscope", &scope_svp_enabled, 0, 2);

@@ -6,7 +6,7 @@
 IDirect3DStateBlock9* SimulatorStates::record()
 {
 	//	TODO: DX10: Implement equivalent for SimulatorStates::record for DX10
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	//VERIFY(!"SimulatorStates::record not implemented!");
 	return 0;
 #else	//	USE_DX10
@@ -104,9 +104,13 @@ void SimulatorStates::clear()
 	States.clear();
 }
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 
+#if defined(USE_DX12)
+#include "../xrRenderDX12/dx12_state_compat.h"
+#else
 #include "../xrRenderDX10/dx10StateUtils.h"
+#endif
 
 void SimulatorStates::UpdateState(dx10State& state) const
 {
@@ -187,7 +191,9 @@ void SimulatorStates::UpdateDesc(D3D_RASTERIZER_DESC& desc) const
 				//	desc.DepthClipEnable = TRUE;
 
 			case D3DRS_SCISSORTESTENABLE:
+#if !defined(USE_DX12)
 				desc.ScissorEnable = S.v2;
+#endif
 				break;
 
 				//desc.MultisampleEnable = FALSE;
@@ -273,7 +279,7 @@ void SimulatorStates::UpdateDesc(D3D_DEPTH_STENCIL_DESC& desc) const
 	}
 }
 
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 void SimulatorStates::UpdateDesc(D3D_BLEND_DESC& desc) const
 {
 	for (u32 it = 0; it < States.size(); it++)

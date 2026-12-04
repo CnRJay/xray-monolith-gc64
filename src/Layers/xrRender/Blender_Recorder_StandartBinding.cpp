@@ -1,10 +1,12 @@
 #include "stdafx.h"
 #pragma hdrstop
 
+#if !defined(USE_DX12)
 #pragma warning(push)
 #pragma warning(disable:4995)
 #include <d3dx9.h>
 #pragma warning(pop)
+#endif
 
 #include "ResourceManager.h"
 #include "blenders\Blender_Recorder.h"
@@ -76,7 +78,7 @@ class cl_texgen : public R_constant_setup
 	{
 		Fmatrix mTexgen;
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 		Fmatrix mTexelAdjust =
 		{
 			0.5f, 0.0f, 0.0f, 0.0f,
@@ -112,7 +114,7 @@ class cl_VPtexgen : public R_constant_setup
 	{
 		Fmatrix mTexgen;
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 		Fmatrix mTexelAdjust =
 		{
 			0.5f, 0.0f, 0.0f, 0.0f,
@@ -1634,7 +1636,7 @@ public:
 
 static xr_vector<bus_object_binder*> bus_object_binders;
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 // copies every bound row, the setter zeroes declared rows past the last one set
 class bus_row_binder : public R_constant_setup
 {
@@ -1900,7 +1902,7 @@ void CBlender_Compile::SetMapping()
 			ShaderBus::refuse(cname, "is past the 16 object lanes one pass binds");
 			continue;
 		}
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 		if (rows > ShaderBus::max_rows)
 		{
 			ShaderBus::refuse(cname, "is larger than the 4096 rows a lane allows");
@@ -1931,7 +1933,7 @@ void CBlender_Compile::SetMapping()
 			continue;
 		}
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 		if (!fits)
 		{
 			if (bus_row_binders.size() <= lane->index)

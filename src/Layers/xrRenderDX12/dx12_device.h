@@ -1,10 +1,11 @@
 #pragma once
 
 // ============================================================================
-// xrRenderDX12 — Device, Multi-Queue Scheduler & SM 6.6 Bindless Heap Seam
+// xrRenderDX12 — Device, Multi-Queue Scheduler & Waitable Swapchain Host
 // ============================================================================
 
 #include "dx12_rhi_types.h"
+#include "dx12_descriptors.h"
 
 #if defined(USE_DX12)
 #include <d3d12.h>
@@ -13,74 +14,157 @@
 #endif
 
 #include <atomic>
+#include <cstdint>
 #include <mutex>
-#include <vector>
 
 namespace xrDX12
 {
-	// Lock-free / mutex-guarded free-list allocator for shader-visible descriptors.
-	// Backs SM 6.6 ResourceDescriptorHeap[] (CBV/SRV/UAV) and SamplerDescriptorHeap[].
-	class CBindlessDescriptorHeap
-	{
-	public:
-		bool Init(uint32_t capacity, bool isSamplerHeap);
-		void Shutdown();
-
-		SDescriptorIndex Allocate();
-		void FreeDeferred(SDescriptorIndex idx, uint64_t retireFenceValue);
-		void ReclaimCompleted(uint64_t completedFenceValue);
-
-		uint32_t GetCapacity() const { return m_capacity; }
-		uint32_t GetAllocatedCount() const { return m_allocatedCount.load(std::memory_order_relaxed); }
-
-	private:
-		struct SPendingFree
-		{
-			uint32_t index;
-			uint64_t fenceValue;
-		};
-
-		uint32_t                  m_capacity = 0;
-		bool                      m_isSamplerHeap = false;
-		std::atomic<uint32_t>     m_allocatedCount{0};
-		std::mutex                m_mutex;
-		std::vector<uint32_t>     m_freeList;
-		std::vector<SPendingFree> m_deferredFrees;
-	};
-
-	// Core DX12 Device & Multi-Queue Host (Direct + AsyncCompute + Copy)
-	// with DXGI 1.6 waitable swapchain and DXGI VRAM budget queries.
 	class CDx12Device
 	{
 	public:
 		static CDx12Device& Instance();
 
+		// Static DX12 support probe (called by SupportsDX12Rendering() before device creation).
+		static bool ProbeSupport();
+
 		bool Create(void* hwnd, uint32_t width, uint32_t height, bool windowed, bool enableDebugLayer);
 		void Destroy();
 
-		// Waitable swapchain low-latency pacing (matches Milestone 9 contract).
+		bool Resize(uint32_t width, uint32_t height, bool windowed);
+		bool SwitchMonitor(void* hTargetMonitor, void* hwnd, uint32_t screenMode, uint32_t& outW, uint32_t& outH);
+
+		// Waitable swapchain low-latency pacing (Milestone 9 contract).
 		void WaitForFrameLatencyObject();
-		void BeginFrame();
-		void Present(uint32_t syncInterval, uint32_t presentFlags);
+		bool BeginFrame();
+		void ClearBackBuffer(const float rgba[4], float depth = 1.0f, uint8_t stencil = 0);
+		void BindBackBuffer();
+		void EndFrameAndPresent(uint32_t syncInterval, uint32_t presentFlags);
 
 		// Multi-queue timeline fence signaling & cross-queue synchronization.
 		uint64_t SignalQueue(EQueueType queue);
+		uint64_t GetCompletedFence(EQueueType queue) const;
 		void     WaitQueueOnFence(EQueueType waitingQueue, EQueueType signaledQueue, uint64_t fenceValue);
 		void     WaitForCpu(EQueueType queue, uint64_t fenceValue);
 		void     FlushAllQueues();
 
+		// Immediate one-shot command execution on Direct or Copy queue (startup/texture uploads)
+		ID3D12GraphicsCommandList* BeginImmediateCommands(EQueueType queue = EQueueType::Direct);
+		uint64_t                   EndImmediateCommands(EQueueType queue = EQueueType::Direct, bool waitForCpu = true);
+
+		// Video mode list population for X-Ray's vid_mode_token
+		void FillVidModeList();
+		void FreeVidModeList();
+
+		// Hardware & state getters
+		bool IsCreated() const { return m_device != nullptr; }
+		bool IsFrameActive() const { return m_frameActive; }
+		bool IsDeviceRemoved() const { return m_deviceRemoved; }
+		bool IsFullscreen() const { return !m_windowed; }
+
+		ID3D12Device*               GetDevice() const { return m_device.Get(); }
+		ID3D12Device8*              GetDevice8() const { return m_device8.Get(); }
+		ID3D12Device10*             GetDevice10() const { return m_device10.Get(); }
+		IDXGIAdapter4*              GetAdapter() const { return m_adapter.Get(); }
+		IDXGIFactory6*              GetFactory() const { return m_factory.Get(); }
+		IDXGISwapChain4*            GetSwapChain() const { return m_swapChain.Get(); }
+		ID3D12CommandQueue*         GetQueue(EQueueType q) const;
+		ID3D12GraphicsCommandList*  GetCommandList() const { return m_directCmdList.Get(); }
+		ID3D12GraphicsCommandList7* GetCommandList7() const { return m_directCmdList7.Get(); }
+
+		ID3D12Resource*             GetCurrentBackBuffer() const;
+		D3D12_CPU_DESCRIPTOR_HANDLE GetCurrentBackBufferRtv() const;
+		D3D12_CPU_DESCRIPTOR_HANDLE GetMainDepthDsv() const;
+		D3D12_CPU_DESCRIPTOR_HANDLE GetDepthDsv() const { return GetMainDepthDsv(); }
+		DXGI_FORMAT                 GetBackBufferFormat() const { return m_backBufferFormat; }
+		DXGI_FORMAT                 GetDepthFormat() const { return m_depthFormat; }
+
+		uint32_t                   GetWidth() const { return m_width; }
+		uint32_t                   GetHeight() const { return m_height; }
 		uint32_t                   GetFrameIndex() const { return m_frameIndex; }
+		uint32_t                   GetBackBufferIndex() const { return m_backBufferIndex; }
+		uint64_t                   GetGlobalFrameNumber() const { return m_globalFrameNumber; }
+		uint64_t                   GetCurrentFrameFenceTarget() const { return m_currentFrameFenceTarget; }
 		const SDeviceCapabilities& GetCaps() const { return m_caps; }
+
 		CBindlessDescriptorHeap&   GetSrvUavHeap() { return m_srvUavHeap; }
 		CBindlessDescriptorHeap&   GetSamplerHeap() { return m_samplerHeap; }
+		CCpuDescriptorHeap&        GetRtvHeap() { return m_rtvHeap; }
+		CCpuDescriptorHeap&        GetDsvHeap() { return m_dsvHeap; }
+
+		// Transition helper (auto-selects Enhanced Barrier or Legacy ResourceBarrier)
+		void TransitionTexture(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* res,
+			EResourceState beforeState, EResourceState afterState);
+
+		// DXGI 1.4 live VRAM query
+		void QueryVramBudget(uint64_t& outUsageBytes, uint64_t& outBudgetBytes) const;
 
 	private:
 		CDx12Device() = default;
 
-		SDeviceCapabilities     m_caps{};
-		uint32_t                m_frameIndex = 0;
-		uint64_t                m_frameFenceValues[kMaxFramesInFlight]{};
-		CBindlessDescriptorHeap m_srvUavHeap;
-		CBindlessDescriptorHeap m_samplerHeap;
+		struct SQueueContext
+		{
+			Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue;
+			Microsoft::WRL::ComPtr<ID3D12Fence>        fence;
+			HANDLE                                     fenceEvent = nullptr;
+			std::atomic<uint64_t>                      nextFenceValue{1};
+		};
+
+		bool SelectAdapterAndOutput(void* hTargetMonitor);
+		void DetectCapabilities();
+		bool CreateQueues();
+		bool CreateDescriptorHeaps();
+		void PopulateDefaultSamplers();
+		bool CreateSwapChainResources();
+		void ReleaseSwapChainResources();
+		bool CreateCommandContexts();
+		void DrainDebugInfoQueue();
+
+		Microsoft::WRL::ComPtr<IDXGIFactory6>               m_factory;
+		Microsoft::WRL::ComPtr<IDXGIAdapter4>               m_adapter;
+		Microsoft::WRL::ComPtr<IDXGIOutput>                 m_output;
+		Microsoft::WRL::ComPtr<ID3D12Device>                m_device;
+		Microsoft::WRL::ComPtr<ID3D12Device8>               m_device8;
+		Microsoft::WRL::ComPtr<ID3D12Device10>              m_device10;
+		Microsoft::WRL::ComPtr<IDXGISwapChain4>             m_swapChain;
+
+		SQueueContext                                       m_queues[3];
+		Microsoft::WRL::ComPtr<ID3D12CommandAllocator>      m_directAllocators[kMaxFramesInFlight];
+		Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList>   m_directCmdList;
+		Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList7>  m_directCmdList7;
+
+		// One-shot immediate command contexts (Direct & Copy)
+		Microsoft::WRL::ComPtr<ID3D12CommandAllocator>      m_immAllocators[3];
+		Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList>   m_immCmdLists[3];
+		std::mutex                                          m_immMutex;
+
+		// Swapchain backbuffers & main DSV
+		Microsoft::WRL::ComPtr<ID3D12Resource>              m_backBuffers[kMaxFramesInFlight];
+		uint32_t                                            m_backBufferRtvSlots[kMaxFramesInFlight] = { kInvalidDescriptor, kInvalidDescriptor, kInvalidDescriptor };
+		Microsoft::WRL::ComPtr<ID3D12Resource>              m_depthBuffer;
+		uint32_t                                            m_depthDsvSlot = kInvalidDescriptor;
+
+		HANDLE                                              m_frameLatencyWaitable = nullptr;
+		std::atomic<bool>                                   m_waitableTokenHeld{ false };
+		void*                                               m_hwnd = nullptr;
+		uint32_t                                            m_width = 0;
+		uint32_t                                            m_height = 0;
+		bool                                                m_windowed = true;
+		bool                                                m_debugLayerEnabled = false;
+		bool                                                m_frameActive = false;
+		bool                                                m_deviceRemoved = false;
+		DXGI_FORMAT                                         m_backBufferFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+		DXGI_FORMAT                                         m_depthFormat = DXGI_FORMAT_D24_UNORM_S8_UINT;
+
+		SDeviceCapabilities                                 m_caps{};
+		uint32_t                                            m_frameIndex = 0;
+		uint32_t                                            m_backBufferIndex = 0;
+		uint64_t                                            m_globalFrameNumber = 0;
+		uint64_t                                            m_frameFenceValues[kMaxFramesInFlight]{};
+		uint64_t                                            m_currentFrameFenceTarget = 0;
+
+		CBindlessDescriptorHeap                             m_srvUavHeap;
+		CBindlessDescriptorHeap                             m_samplerHeap;
+		CCpuDescriptorHeap                                  m_rtvHeap;
+		CCpuDescriptorHeap                                  m_dsvHeap;
 	};
 }

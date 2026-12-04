@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="DX12 Core">
+      <UniqueIdentifier>{A12D0001-1200-4000-8000-000000000001}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="R5 Renderer">
+      <UniqueIdentifier>{A12D0002-1200-4000-8000-000000000002}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="3rd Party">
+      <UniqueIdentifier>{A12D0003-1200-4000-8000-000000000003}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\xrRenderDX12\dx12_allocator.h"><Filter>DX12 Core</Filter></ClInclude>
+    <ClInclude Include="..\xrRenderDX12\dx12_descriptors.h"><Filter>DX12 Core</Filter></ClInclude>
+    <ClInclude Include="..\xrRenderDX12\dx12_device.h"><Filter>DX12 Core</Filter></ClInclude>
+    <ClInclude Include="..\xrRenderDX12\dx12_pso_cache.h"><Filter>DX12 Core</Filter></ClInclude>
+    <ClInclude Include="..\xrRenderDX12\dx12_render_graph.h"><Filter>DX12 Core</Filter></ClInclude>
+    <ClInclude Include="..\xrRenderDX12\dx12_rhi_types.h"><Filter>DX12 Core</Filter></ClInclude>
+    <ClInclude Include="..\xrRenderDX12\dx12_texture.h"><Filter>DX12 Core</Filter></ClInclude>
+    <ClInclude Include="..\xrRenderPC_R4\r4_dxc_compiler.h"><Filter>DX12 Core</Filter></ClInclude>
+    <ClInclude Include="stdafx.h"><Filter>R5 Renderer</Filter></ClInclude>
+    <ClInclude Include="r5_architecture.h"><Filter>R5 Renderer</Filter></ClInclude>
+    <ClInclude Include="r5_console.h"><Filter>R5 Renderer</Filter></ClInclude>
+    <ClInclude Include="r5_device_render.h"><Filter>R5 Renderer</Filter></ClInclude>
+    <ClInclude Include="r5_imgui_render.h"><Filter>R5 Renderer</Filter></ClInclude>
+    <ClInclude Include="r5_render.h"><Filter>R5 Renderer</Filter></ClInclude>
+    <ClInclude Include="r5_ui_render.h"><Filter>R5 Renderer</Filter></ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\xrRenderDX12\dx12_allocator.cpp"><Filter>DX12 Core</Filter></ClCompile>
+    <ClCompile Include="..\xrRenderDX12\dx12_descriptors.cpp"><Filter>DX12 Core</Filter></ClCompile>
+    <ClCompile Include="..\xrRenderDX12\dx12_device.cpp"><Filter>DX12 Core</Filter></ClCompile>
+    <ClCompile Include="..\xrRenderDX12\dx12_pso_cache.cpp"><Filter>DX12 Core</Filter></ClCompile>
+    <ClCompile Include="..\xrRenderDX12\dx12_render_graph.cpp"><Filter>DX12 Core</Filter></ClCompile>
+    <ClCompile Include="..\xrRenderDX12\dx12_texture.cpp"><Filter>DX12 Core</Filter></ClCompile>
+    <ClCompile Include="..\xrRenderPC_R4\r4_dxc_compiler.cpp"><Filter>DX12 Core</Filter></ClCompile>
+    <ClCompile Include="stdafx.cpp"><Filter>R5 Renderer</Filter></ClCompile>
+    <ClCompile Include="xrRender_R5.cpp"><Filter>R5 Renderer</Filter></ClCompile>
+    <ClCompile Include="r5_console.cpp"><Filter>R5 Renderer</Filter></ClCompile>
+    <ClCompile Include="r5_debug_render.cpp"><Filter>R5 Renderer</Filter></ClCompile>
+    <ClCompile Include="r5_device_render.cpp"><Filter>R5 Renderer</Filter></ClCompile>
+    <ClCompile Include="r5_factory.cpp"><Filter>R5 Renderer</Filter></ClCompile>
+    <ClCompile Include="r5_imgui_render.cpp"><Filter>R5 Renderer</Filter></ClCompile>
+    <ClCompile Include="r5_render.cpp"><Filter>R5 Renderer</Filter></ClCompile>
+    <ClCompile Include="r5_ui_render.cpp"><Filter>R5 Renderer</Filter></ClCompile>
+    <ClCompile Include="..\..\3rd party\D3D12MA\D3D12MemAlloc.cpp"><Filter>3rd Party</Filter></ClCompile>
+    <ClCompile Include="..\..\3rd party\imgui\backends\imgui_impl_dx12.cpp"><Filter>3rd Party</Filter></ClCompile>
+  </ItemGroup>
+</Project>

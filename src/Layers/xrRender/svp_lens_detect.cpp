@@ -63,7 +63,7 @@ bool svp_lens_fit(const std::vector<svp_v3>& candidates, const svp_v3& axis_seed
 	return out.ok;
 }
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 
 // lens naming the modeler committed, case-insensitive substring of lens or glass
 static bool svp_name_is_lens(LPCSTR n)
@@ -146,7 +146,7 @@ bool CKinematics::GetLensDetection(SLensDetection& out)
 	out.obj_center.set(0.f, 0.f, 0.f);
 	out.obj_radius = 0.f;
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	// process-lifetime cache keyed by visual path, negatives cached too, deterministic per mesh
 	static xr_map<shared_str, SLensDetection> s_cache;
 	static xrCriticalSection s_cache_cs;

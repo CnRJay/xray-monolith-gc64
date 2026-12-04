@@ -1,0 +1,256 @@
+#include "stdafx.h"
+#include "dx12_allocator.h"
+
+namespace xrDX12
+{
+	CDx12Allocator& CDx12Allocator::Instance()
+	{
+		static CDx12Allocator s_instance;
+		return s_instance;
+	}
+
+	bool CDx12Allocator::Init(ID3D12Device* device, IDXGIAdapter* adapter, uint64_t uploadRingBytesPerFrame)
+	{
+		if (!device || !adapter)
+			return false;
+
+		Shutdown();
+
+		D3D12MA::ALLOCATOR_DESC desc{};
+		desc.Flags = D3D12MA::ALLOCATOR_FLAG_DEFAULT_POOLS_NOT_ZEROED;
+		desc.pDevice = device;
+		desc.pAdapter = adapter;
+
+		HRESULT hr = D3D12MA::CreateAllocator(&desc, &m_allocator);
+		if (FAILED(hr) || !m_allocator)
+		{
+			Msg("! [DX12] D3D12MA::CreateAllocator failed: hr=0x%08X", hr);
+			return false;
+		}
+
+		// Create persistently mapped per-frame linear upload rings
+		D3D12_RESOURCE_DESC ringDesc{};
+		ringDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+		ringDesc.Width = uploadRingBytesPerFrame;
+		ringDesc.Height = 1;
+		ringDesc.DepthOrArraySize = 1;
+		ringDesc.MipLevels = 1;
+		ringDesc.Format = DXGI_FORMAT_UNKNOWN;
+		ringDesc.SampleDesc.Count = 1;
+		ringDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+		for (uint32_t i = 0; i < kMaxFramesInFlight; ++i)
+		{
+			wchar_t name[64];
+			swprintf_s(name, L"xrDX12_UploadRing_%u", i);
+
+			if (!CreateResource(ringDesc, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, m_rings[i].buffer, name))
+			{
+				Shutdown();
+				return false;
+			}
+
+			D3D12_RANGE readRange{ 0, 0 };
+			void* mapped = nullptr;
+			hr = m_rings[i].buffer.resource->Map(0, &readRange, &mapped);
+			if (FAILED(hr))
+			{
+				Shutdown();
+				return false;
+			}
+
+			m_rings[i].mappedBase = static_cast<uint8_t*>(mapped);
+			m_rings[i].gpuBase = m_rings[i].buffer.resource->GetGPUVirtualAddress();
+			m_rings[i].capacity = uploadRingBytesPerFrame;
+			m_rings[i].cursor = 0;
+		}
+
+		Msg("* [DX12] D3D12MA v3.3.0 initialized (upload ring: %llu MB x %u frames)",
+			uploadRingBytesPerFrame / (1024ull * 1024ull), kMaxFramesInFlight);
+		return true;
+	}
+
+	void CDx12Allocator::Shutdown()
+	{
+		{
+			std::lock_guard<std::mutex> lock(m_mutex);
+			for (auto& d : m_deferredReleases)
+			{
+				if (d.allocation)
+					d.allocation->Release();
+			}
+			m_deferredReleases.clear();
+		}
+
+		for (uint32_t i = 0; i < kMaxFramesInFlight; ++i)
+		{
+			if (m_rings[i].buffer.resource && m_rings[i].mappedBase)
+				m_rings[i].buffer.resource->Unmap(0, nullptr);
+			m_rings[i].mappedBase = nullptr;
+			m_rings[i].gpuBase = 0;
+			m_rings[i].capacity = 0;
+			m_rings[i].cursor = 0;
+			m_rings[i].buffer.Reset();
+		}
+
+		if (m_allocator)
+		{
+			m_allocator->Release();
+			m_allocator = nullptr;
+		}
+	}
+
+	bool CDx12Allocator::CreateResource(
+		const D3D12_RESOURCE_DESC& resDesc,
+		D3D12_HEAP_TYPE heapType,
+		D3D12_RESOURCE_STATES initialState,
+		const D3D12_CLEAR_VALUE* clearValue,
+		SGpuAllocation& outAlloc,
+		const wchar_t* debugName)
+	{
+		outAlloc.Reset();
+		if (!m_allocator)
+			return false;
+
+		D3D12MA::ALLOCATION_DESC allocDesc{};
+		allocDesc.HeapType = heapType;
+
+		D3D12MA::Allocation* alloc = nullptr;
+		ID3D12Resource* res = nullptr;
+		HRESULT hr = m_allocator->CreateResource(
+			&allocDesc, &resDesc, initialState, clearValue, &alloc, IID_PPV_ARGS(&res));
+		if (FAILED(hr) || !alloc || !res)
+		{
+			if (alloc) alloc->Release();
+			if (res) res->Release();
+			return false;
+		}
+
+		// D3D12MA::Allocation already holds a reference to res; release our extra ref
+		res->Release();
+
+		outAlloc.allocation = alloc;
+		outAlloc.resource = alloc->GetResource();
+		outAlloc.sizeBytes = alloc->GetSize();
+
+		if (debugName && outAlloc.resource)
+			outAlloc.resource->SetName(debugName);
+
+		return true;
+	}
+
+	void CDx12Allocator::DeferRelease(SGpuAllocation& alloc, uint64_t retireFenceValue)
+	{
+		if (!alloc.allocation)
+		{
+			alloc.Reset();
+			return;
+		}
+
+		if (retireFenceValue == 0)
+		{
+			alloc.Reset();
+			return;
+		}
+
+		std::lock_guard<std::mutex> lock(m_mutex);
+		m_deferredReleases.push_back({ alloc.allocation, retireFenceValue });
+		alloc.allocation = nullptr;
+		alloc.resource = nullptr;
+		alloc.sizeBytes = 0;
+	}
+
+	void CDx12Allocator::ReclaimCompleted(uint64_t completedFenceValue)
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		size_t writePos = 0;
+		for (size_t i = 0; i < m_deferredReleases.size(); ++i)
+		{
+			if (m_deferredReleases[i].fenceValue <= completedFenceValue)
+			{
+				if (m_deferredReleases[i].allocation)
+					m_deferredReleases[i].allocation->Release();
+			}
+			else
+			{
+				if (writePos != i)
+					m_deferredReleases[writePos] = m_deferredReleases[i];
+				++writePos;
+			}
+		}
+		m_deferredReleases.resize(writePos);
+	}
+
+	void CDx12Allocator::ResetFrameUploadRing(uint32_t frameSlot)
+	{
+		if (frameSlot < kMaxFramesInFlight)
+			m_rings[frameSlot].cursor = 0;
+	}
+
+	SUploadSlice CDx12Allocator::AllocateUpload(uint32_t frameSlot, uint64_t sizeBytes, uint64_t alignment)
+	{
+		SUploadSlice slice{};
+		if (frameSlot >= kMaxFramesInFlight || sizeBytes == 0)
+			return slice;
+
+		auto& ring = m_rings[frameSlot];
+		if (!ring.mappedBase || !ring.buffer.resource)
+			return slice;
+
+		const uint64_t alignMask = (alignment > 1) ? (alignment - 1) : 0;
+		const uint64_t alignedOffset = (ring.cursor + alignMask) & ~alignMask;
+		if (alignedOffset + sizeBytes > ring.capacity)
+		{
+			Msg("! [DX12] Upload ring overflow (frame=%u, req=%llu, cap=%llu)",
+				frameSlot, sizeBytes, ring.capacity);
+			return slice;
+		}
+
+		ring.cursor = alignedOffset + sizeBytes;
+		slice.cpuPtr = ring.mappedBase + alignedOffset;
+		slice.gpuAddr = ring.gpuBase + alignedOffset;
+		slice.resource = ring.buffer.resource;
+		slice.offset = alignedOffset;
+		slice.size = sizeBytes;
+		return slice;
+	}
+
+	bool CDx12Allocator::CreateStagingBuffer(uint64_t sizeBytes, SGpuAllocation& outAlloc, void** outMappedPtr)
+	{
+		D3D12_RESOURCE_DESC desc{};
+		desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+		desc.Width = (sizeBytes + 255ull) & ~255ull;
+		desc.Height = 1;
+		desc.DepthOrArraySize = 1;
+		desc.MipLevels = 1;
+		desc.Format = DXGI_FORMAT_UNKNOWN;
+		desc.SampleDesc.Count = 1;
+		desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+		if (!CreateResource(desc, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, outAlloc, L"xrDX12_StagingUpload"))
+			return false;
+
+		if (outMappedPtr)
+		{
+			D3D12_RANGE readRange{ 0, 0 };
+			if (FAILED(outAlloc.resource->Map(0, &readRange, outMappedPtr)))
+			{
+				outAlloc.Reset();
+				return false;
+			}
+		}
+		return true;
+	}
+
+	void CDx12Allocator::GetStats(uint64_t& outAllocatedBytes, uint64_t& outBudgetBytes) const
+	{
+		outAllocatedBytes = 0;
+		outBudgetBytes = 0;
+		if (!m_allocator)
+			return;
+		D3D12MA::Budget localBudget{};
+		m_allocator->GetBudget(&localBudget, nullptr);
+		outAllocatedBytes = localBudget.UsageBytes;
+		outBudgetBytes = localBudget.BudgetBytes;
+	}
+}

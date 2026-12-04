@@ -5,14 +5,22 @@
 #include "stdafx.h"
 #pragma hdrstop
 
+#if !defined(USE_DX12)
+#if !defined(USE_DX12)
 #pragma warning(disable:4995)
 #include <d3dx9.h>
 #pragma warning(default:4995)
+#endif
+#endif
 
 #include "../../xrEngine/fmesh.h"
 #include "fvisual.h"
 
+#if defined(USE_DX12)
+#include "../xrRenderDX12/dx12_buffer_utils.h"
+#else
 #include "../xrRenderDX10/dx10BufferUtils.h"
+#endif
 #if defined(USE_DX11)
 #include "../xrRenderPC_R4/r4_meshlet_culler.h"
 #endif
@@ -72,7 +80,7 @@ void Fvisual::Load(const char* N, IReader* data, u32 dwFlags)
 		p_rm_Indices = RImplementation.getIB(ID);
 		p_rm_Indices->AddRef();
 #endif
-#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
+#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4) || (RENDER==R_R5)
 		// check for fast-vertices
 		if (data->find_chunk(OGF_FASTPATH))
 		{
@@ -135,7 +143,7 @@ void Fvisual::Load(const char* N, IReader* data, u32 dwFlags)
 			vCount = data->r_u32();
 			u32 vStride = D3DXGetFVFVertexSize(fvf);
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 			VERIFY(NULL==p_rm_Vertices);
 			R_CHK(dx10BufferUtils::CreateVertexBuffer(&p_rm_Vertices, data->pointer(), vCount*vStride));
 			HW.stats_manager.increment_stats_vb(p_rm_Vertices);
@@ -177,7 +185,7 @@ void Fvisual::Load(const char* N, IReader* data, u32 dwFlags)
 			iCount = data->r_u32();
 			dwPrimitives = iCount / 3;
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 			//BOOL	bSoft		= HW.Caps.geometry.bSoftware || (dwFlags&VLOAD_FORCESOFTWARE);
 			//u32		dwUsage		= /*D3DUSAGE_WRITEONLY |*/ (bSoft?D3DUSAGE_SOFTWAREPROCESSING:0);	// indices are read in model-wallmarks code
 			//BYTE*	bytes		= 0;
@@ -214,7 +222,7 @@ void Fvisual::Load(const char* N, IReader* data, u32 dwFlags)
 
 void Fvisual::Render(float)
 {
-#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
+#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4) || (RENDER==R_R5)
 #if RENDER == R_R4
 	if (ps_r4_meshlets && m_meshletVisualId != u32(-1) &&
 		(RImplementation.phase == CRender::PHASE_NORMAL || RImplementation.phase == CRender::PHASE_SMAP) &&

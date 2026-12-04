@@ -5,14 +5,17 @@
 // ============================================================================
 // Direct evolution of src/Layers/xrRenderPC_R4/r4_render_graph.h for DX12:
 //   - Compiles per-frame pass read/write declarations into minimal batched
-//     D3D12_BARRIER_GROUP Enhanced Barriers (zero redundant resource splits).
-//   - Schedules AsyncCompute passes (Hi-Z, Froxel Lighting, World GI, GPU
-//     Grass/Meshlet Culling) concurrently with Direct Queue geometry via
-//     automatic cross-queue timeline fence insertion.
-//   - Aliases non-overlapping transient render targets inside a single shared
-//     placed-resource ID3D12Heap to cut intermediate RT VRAM usage by 40-60%.
+//     D3D12_BARRIER_GROUP Enhanced Barriers (with automatic legacy fallback).
+//   - Schedules AsyncCompute passes concurrently with Direct Queue geometry
+//     via cross-queue timeline fence insertion.
+//   - Tracks external & transient resources for placed-resource aliasing.
 
 #include "dx12_rhi_types.h"
+
+#if defined(USE_DX12)
+#include <d3d12.h>
+#endif
+
 #include <cstdint>
 #include <functional>
 #include <vector>
@@ -47,39 +50,45 @@ namespace xrDX12
 			EQueueType                   queue = EQueueType::Direct;
 			std::vector<SResourceAccess> reads;
 			std::vector<SResourceAccess> writes;
-			std::function<void()>        execute;
+			std::function<void(ID3D12GraphicsCommandList*)> execute;
 		};
 
-		void Reset()
-		{
-			m_passes.clear();
-			m_transients.clear();
-		}
+		void Reset();
 
-		uint32_t DeclareTransientTexture(const STransientTexDesc& desc)
-		{
-			const uint32_t id = static_cast<uint32_t>(m_transients.size());
-			m_transients.push_back(desc);
-			return id;
-		}
+		uint32_t ImportExternalTexture(const char* name, ID3D12Resource* resource, EResourceState initialState);
+		uint32_t DeclareTransientTexture(const STransientTexDesc& desc);
+		SPassNode& AddPass(const char* name, EQueueType queue = EQueueType::Direct);
 
-		SPassNode& AddPass(const char* name, EQueueType queue = EQueueType::Direct)
-		{
-			SPassNode node;
-			node.name = name;
-			node.queue = queue;
-			m_passes.push_back(std::move(node));
-			return m_passes.back();
-		}
-
-		// Compiles barrier batches, transient heap aliasing offsets, and cross-queue fences.
+		// Compiles barrier batches and pass lifetimes; executes passes on cmdList
 		void Compile();
-		void Execute();
+		void Execute(ID3D12GraphicsCommandList* cmdList, bool useEnhancedBarriers = false);
 
 		uint32_t GetPassCount() const { return static_cast<uint32_t>(m_passes.size()); }
+		uint32_t GetCompiledBarrierCount() const { return m_totalBarriersCompiled; }
 
 	private:
-		std::vector<STransientTexDesc> m_transients;
-		std::vector<SPassNode>         m_passes;
+		struct STrackedResource
+		{
+			const char*     name = nullptr;
+			ID3D12Resource* resource = nullptr;
+			EResourceState  currentState = EResourceState::Undefined;
+			bool            isExternal = false;
+			uint32_t        firstPass = 0xFFFFFFFFu;
+			uint32_t        lastPass = 0;
+		};
+
+		struct SBarrierTransition
+		{
+			uint32_t       resourceId = 0;
+			EResourceState before = EResourceState::Undefined;
+			EResourceState after = EResourceState::Undefined;
+		};
+
+		std::vector<STransientTexDesc>               m_transients;
+		std::vector<STrackedResource>                m_resources;
+		std::vector<SPassNode>                       m_passes;
+		std::vector<std::vector<SBarrierTransition>> m_passPreBarriers;
+		uint32_t                                     m_totalBarriersCompiled = 0;
+		bool                                         m_compiled = false;
 	};
 }

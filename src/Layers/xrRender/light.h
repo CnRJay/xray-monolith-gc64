@@ -5,11 +5,11 @@
 
 //#include "../../xrEngine/xr_object.h"
 
-#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
+#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4) || (RENDER==R_R5)
 #	include "light_package.h"
 #	include "light_GI.h"
 #include "../xrRender/r__dsgraph_manager.h"
-#endif //(RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
+#endif //(RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4) || (RENDER==R_R5)
 
 extern Fvector4 ps_ssfx_volumetric;
 class CObject;
@@ -78,7 +78,7 @@ public:
 
 	float virtual_size;
 
-#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
+#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4) || (RENDER==R_R5)
 	float			falloff;			// precalc to make light equal to zero at light range
 	float	        attenuation0;		// Constant attenuation		
 	float	        attenuation1;		// Linear attenuation		
@@ -92,11 +92,11 @@ public:
 	ref_shader		s_point;
 	ref_shader		s_volumetric;
 
-#if (RENDER==R_R3) || (RENDER==R_R4)
+#if (RENDER==R_R3) || (RENDER==R_R4) || (RENDER==R_R5)
 	ref_shader		s_spot_msaa[8];
 	ref_shader		s_point_msaa[8];
 	ref_shader		s_volumetric_msaa[8];
-#endif	//	(RENDER==R_R3) || (RENDER==R_R4)
+#endif	//	(RENDER==R_R3) || (RENDER==R_R4) || (RENDER==R_R5)
 
 	u32				m_xform_frame, m_parent_p_frame, m_parent_u_frame;
 	Fmatrix			m_xform;
@@ -212,7 +212,7 @@ public:
 	virtual IRender_Light* dcast_Light() { return this; }
 
 	virtual vis_data& get_homdata();
-#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
+#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4) || (RENDER==R_R5)
 	void			gi_generate				();
 	void			xform_calc				();
 	void			vis_prepare				();
@@ -220,7 +220,7 @@ public:
 	void			export_					();
 	void			set_attenuation_params	(float a0, float a1, float a2, float fo);
 	void			optimize_smap_size		();
-#endif // (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
+#endif // (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4) || (RENDER==R_R5)
 
 	float get_LOD();
 

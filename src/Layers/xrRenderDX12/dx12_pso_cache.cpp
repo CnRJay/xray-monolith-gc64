@@ -1,0 +1,500 @@
+#include "stdafx.h"
+#include "dx12_pso_cache.h"
+
+#include <cstdio>
+
+using Microsoft::WRL::ComPtr;
+
+namespace xrDX12
+{
+	CDx12PsoCache& CDx12PsoCache::Instance()
+	{
+		static CDx12PsoCache s_instance;
+		return s_instance;
+	}
+
+	uint64_t CDx12PsoCache::HashBytes(const void* data, size_t size)
+	{
+		const uint8_t* p = static_cast<const uint8_t*>(data);
+		uint64_t h = 14695981039346656037ull;
+		for (size_t i = 0; i < size; ++i)
+		{
+			h ^= p[i];
+			h *= 1099511628211ull;
+		}
+		return h;
+	}
+
+	size_t CDx12PsoCache::SGraphicsKeyHash::operator()(const SGraphicsPsoKey& k) const
+	{
+		uint64_t h = 14695981039346656037ull;
+		auto mix = [&](uint64_t v) { h ^= v; h *= 1099511628211ull; };
+		mix(k.vsHash);
+		mix(k.psHash);
+		mix(k.gsHash);
+		mix(k.hsHash);
+		mix(k.dsHash);
+		mix(k.inputLayoutHash);
+		mix(k.renderStateHash);
+		mix(k.rootSigKind);
+		return static_cast<size_t>(h);
+	}
+
+	size_t CDx12PsoCache::SComputeKeyHash::operator()(const SComputePsoKey& k) const
+	{
+		return static_cast<size_t>(k.csHash ^ (k.usesBindlessRootSig ? 0x9E3779B97F4A7C15ull : 0ull));
+	}
+
+	bool CDx12PsoCache::CreateRootSignatures(bool supportsSm66Bindless)
+	{
+		// ---------------------------------------------------------------------
+		// 1. UI / 2D Root Signature (b0 Root CBV + 1 SRV t0 + 1 Sampler s0)
+		// ---------------------------------------------------------------------
+		{
+			D3D12_DESCRIPTOR_RANGE1 srvRange{};
+			srvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+			srvRange.NumDescriptors = 1;
+			srvRange.BaseShaderRegister = 0;
+			srvRange.RegisterSpace = 0;
+			srvRange.Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE;
+			srvRange.OffsetInDescriptorsFromTableStart = 0;
+
+			D3D12_DESCRIPTOR_RANGE1 smpRange{};
+			smpRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER;
+			smpRange.NumDescriptors = 1;
+			smpRange.BaseShaderRegister = 0;
+			smpRange.RegisterSpace = 0;
+			smpRange.Flags = D3D12_DESCRIPTOR_RANGE_FLAG_NONE;
+			smpRange.OffsetInDescriptorsFromTableStart = 0;
+
+			D3D12_ROOT_PARAMETER1 params[3]{};
+			params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+			params[0].Descriptor.ShaderRegister = 0;
+			params[0].Descriptor.RegisterSpace = 0;
+			params[0].Descriptor.Flags = D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE;
+			params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+			params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+			params[1].DescriptorTable.NumDescriptorRanges = 1;
+			params[1].DescriptorTable.pDescriptorRanges = &srvRange;
+			params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+
+			params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+			params[2].DescriptorTable.NumDescriptorRanges = 1;
+			params[2].DescriptorTable.pDescriptorRanges = &smpRange;
+			params[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+
+			D3D12_VERSIONED_ROOT_SIGNATURE_DESC rsDesc{};
+			rsDesc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
+			rsDesc.Desc_1_1.NumParameters = 3;
+			rsDesc.Desc_1_1.pParameters = params;
+			rsDesc.Desc_1_1.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+
+			ComPtr<ID3DBlob> sigBlob, errBlob;
+			HRESULT hr = D3D12SerializeVersionedRootSignature(&rsDesc, &sigBlob, &errBlob);
+			if (FAILED(hr))
+			{
+				Msg("! [DX12] Failed to serialize UI RootSignature: %s",
+					errBlob ? static_cast<const char*>(errBlob->GetBufferPointer()) : "unknown");
+				return false;
+			}
+			hr = m_device->CreateRootSignature(0, sigBlob->GetBufferPointer(), sigBlob->GetBufferSize(), IID_PPV_ARGS(&m_uiRootSig));
+			if (FAILED(hr))
+				return false;
+			m_uiRootSig->SetName(L"xrDX12_RootSig_UI");
+		}
+
+		// ---------------------------------------------------------------------
+		// 2. Root Signature A — Mod-Compatibility Graphics (FXC SM 5.0 DXBC)
+		//    Per-stage CBV/SRV/Sampler tables matching X-Ray DX11 1:1.
+		//    Param 0..4  : VS, PS, GS, HS, DS CBVs (b0..b13)
+		//    Param 5..8  : PS (t0..t31), VS (t0..t15), GS (t0..t15), DS (t0..t15) SRVs
+		//    Param 9..12 : PS, VS, GS, DS Samplers (s0..s15)
+		// ---------------------------------------------------------------------
+		{
+			D3D12_DESCRIPTOR_RANGE1 cbvRange{};
+			cbvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_CBV;
+			cbvRange.NumDescriptors = 14; // b0..b13
+			cbvRange.BaseShaderRegister = 0;
+			cbvRange.Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE | D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE;
+
+			D3D12_DESCRIPTOR_RANGE1 psSrvRange{};
+			psSrvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+			psSrvRange.NumDescriptors = 32; // t0..t31
+			psSrvRange.BaseShaderRegister = 0;
+			psSrvRange.Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE | D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE;
+
+			D3D12_DESCRIPTOR_RANGE1 stageSrvRange{};
+			stageSrvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+			stageSrvRange.NumDescriptors = 16; // t0..t15
+			stageSrvRange.BaseShaderRegister = 0;
+			stageSrvRange.Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE | D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE;
+
+			D3D12_DESCRIPTOR_RANGE1 smpRange{};
+			smpRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER;
+			smpRange.NumDescriptors = 16; // s0..s15
+			smpRange.BaseShaderRegister = 0;
+			smpRange.Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE;
+
+			D3D12_ROOT_PARAMETER1 params[13]{};
+			auto setTable = [&](int idx, const D3D12_DESCRIPTOR_RANGE1* range, D3D12_SHADER_VISIBILITY vis)
+			{
+				params[idx].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+				params[idx].DescriptorTable = { 1, range };
+				params[idx].ShaderVisibility = vis;
+			};
+
+			setTable(0,  &cbvRange,      D3D12_SHADER_VISIBILITY_VERTEX);
+			setTable(1,  &cbvRange,      D3D12_SHADER_VISIBILITY_PIXEL);
+			setTable(2,  &cbvRange,      D3D12_SHADER_VISIBILITY_GEOMETRY);
+			setTable(3,  &cbvRange,      D3D12_SHADER_VISIBILITY_HULL);
+			setTable(4,  &cbvRange,      D3D12_SHADER_VISIBILITY_DOMAIN);
+			setTable(5,  &psSrvRange,    D3D12_SHADER_VISIBILITY_PIXEL);
+			setTable(6,  &stageSrvRange, D3D12_SHADER_VISIBILITY_VERTEX);
+			setTable(7,  &stageSrvRange, D3D12_SHADER_VISIBILITY_GEOMETRY);
+			setTable(8,  &stageSrvRange, D3D12_SHADER_VISIBILITY_DOMAIN);
+			setTable(9,  &smpRange,      D3D12_SHADER_VISIBILITY_PIXEL);
+			setTable(10, &smpRange,      D3D12_SHADER_VISIBILITY_VERTEX);
+			setTable(11, &smpRange,      D3D12_SHADER_VISIBILITY_GEOMETRY);
+			setTable(12, &smpRange,      D3D12_SHADER_VISIBILITY_DOMAIN);
+
+			D3D12_VERSIONED_ROOT_SIGNATURE_DESC rsDesc{};
+			rsDesc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
+			rsDesc.Desc_1_1.NumParameters = 13;
+			rsDesc.Desc_1_1.pParameters = params;
+			rsDesc.Desc_1_1.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+
+			ComPtr<ID3DBlob> sigBlob, errBlob;
+			HRESULT hr = D3D12SerializeVersionedRootSignature(&rsDesc, &sigBlob, &errBlob);
+			if (FAILED(hr))
+			{
+				Msg("! [DX12] Failed to serialize ModCompat RootSignature: %s",
+					errBlob ? static_cast<const char*>(errBlob->GetBufferPointer()) : "unknown");
+				return false;
+			}
+			hr = m_device->CreateRootSignature(0, sigBlob->GetBufferPointer(), sigBlob->GetBufferSize(), IID_PPV_ARGS(&m_modCompatRootSig));
+			if (FAILED(hr))
+				return false;
+			m_modCompatRootSig->SetName(L"xrDX12_RootSig_ModCompat");
+		}
+
+		// ---------------------------------------------------------------------
+		// 2b. Root Signature A-Compute — Mod-Compatibility Compute (FXC SM 5.0)
+		//     Param 0: CBV (b0..b13), Param 1: SRV (t0..t31),
+		//     Param 2: Sampler (s0..s15), Param 3: UAV (u0..u7)
+		// ---------------------------------------------------------------------
+		{
+			D3D12_DESCRIPTOR_RANGE1 cbvRange{};
+			cbvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_CBV;
+			cbvRange.NumDescriptors = 14;
+			cbvRange.BaseShaderRegister = 0;
+			cbvRange.Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE | D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE;
+
+			D3D12_DESCRIPTOR_RANGE1 srvRange{};
+			srvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+			srvRange.NumDescriptors = 32;
+			srvRange.BaseShaderRegister = 0;
+			srvRange.Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE | D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE;
+
+			D3D12_DESCRIPTOR_RANGE1 smpRange{};
+			smpRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER;
+			smpRange.NumDescriptors = 16;
+			smpRange.BaseShaderRegister = 0;
+			smpRange.Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE;
+
+			D3D12_DESCRIPTOR_RANGE1 uavRange{};
+			uavRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+			uavRange.NumDescriptors = 8;
+			uavRange.BaseShaderRegister = 0;
+			uavRange.Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE | D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE;
+
+			D3D12_ROOT_PARAMETER1 params[4]{};
+			params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+			params[0].DescriptorTable = { 1, &cbvRange };
+			params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+			params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+			params[1].DescriptorTable = { 1, &srvRange };
+			params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+			params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+			params[2].DescriptorTable = { 1, &smpRange };
+			params[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+			params[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+			params[3].DescriptorTable = { 1, &uavRange };
+			params[3].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+			D3D12_VERSIONED_ROOT_SIGNATURE_DESC rsDesc{};
+			rsDesc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
+			rsDesc.Desc_1_1.NumParameters = 4;
+			rsDesc.Desc_1_1.pParameters = params;
+			rsDesc.Desc_1_1.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
+
+			ComPtr<ID3DBlob> sigBlob, errBlob;
+			HRESULT hr = D3D12SerializeVersionedRootSignature(&rsDesc, &sigBlob, &errBlob);
+			if (FAILED(hr))
+			{
+				Msg("! [DX12] Failed to serialize ModCompatCompute RootSignature: %s",
+					errBlob ? static_cast<const char*>(errBlob->GetBufferPointer()) : "unknown");
+				return false;
+			}
+			hr = m_device->CreateRootSignature(0, sigBlob->GetBufferPointer(), sigBlob->GetBufferSize(), IID_PPV_ARGS(&m_modCompatComputeRootSig));
+			if (FAILED(hr))
+				return false;
+			m_modCompatComputeRootSig->SetName(L"xrDX12_RootSig_ModCompatCompute");
+		}
+
+		// ---------------------------------------------------------------------
+		// 3. Root Signature B — Native SM 6.6 Bindless & Mesh-Shader (DXC DXIL)
+		// ---------------------------------------------------------------------
+		if (supportsSm66Bindless)
+		{
+			D3D12_ROOT_PARAMETER1 params[3]{};
+			params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+			params[0].Constants.ShaderRegister = 0; // b0: 16 bindless descriptor indices
+			params[0].Constants.RegisterSpace = 0;
+			params[0].Constants.Num32BitValues = 16;
+			params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+			params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+			params[1].Descriptor.ShaderRegister = 1; // b1: per-frame/view CB
+			params[1].Descriptor.RegisterSpace = 0;
+			params[1].Descriptor.Flags = D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE;
+			params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+			params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+			params[2].Descriptor.ShaderRegister = 2; // b2: per-pass CB
+			params[2].Descriptor.RegisterSpace = 0;
+			params[2].Descriptor.Flags = D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE;
+			params[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+			D3D12_VERSIONED_ROOT_SIGNATURE_DESC rsDesc{};
+			rsDesc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
+			rsDesc.Desc_1_1.NumParameters = 3;
+			rsDesc.Desc_1_1.pParameters = params;
+			rsDesc.Desc_1_1.Flags =
+				D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED |
+				D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED;
+
+			ComPtr<ID3DBlob> sigBlob, errBlob;
+			HRESULT hr = D3D12SerializeVersionedRootSignature(&rsDesc, &sigBlob, &errBlob);
+			if (SUCCEEDED(hr))
+			{
+				hr = m_device->CreateRootSignature(0, sigBlob->GetBufferPointer(), sigBlob->GetBufferSize(), IID_PPV_ARGS(&m_bindlessRootSig));
+				if (SUCCEEDED(hr))
+					m_bindlessRootSig->SetName(L"xrDX12_RootSig_BindlessSM66");
+			}
+			else
+			{
+				Msg("! [DX12] Failed to serialize Bindless RootSignature: %s",
+					errBlob ? static_cast<const char*>(errBlob->GetBufferPointer()) : "unknown");
+			}
+		}
+
+		return true;
+	}
+
+	bool CDx12PsoCache::Init(ID3D12Device* device, bool supportsSm66Bindless, const char* pipelineLibraryCachePath)
+	{
+		if (!device)
+			return false;
+
+		Shutdown();
+		m_device = device;
+		m_cachePath = pipelineLibraryCachePath ? pipelineLibraryCachePath : "";
+
+		if (!CreateRootSignatures(supportsSm66Bindless))
+			return false;
+
+		// Load optional ID3D12PipelineLibrary1 disk blob
+		ComPtr<ID3D12Device1> device1;
+		if (SUCCEEDED(m_device->QueryInterface(IID_PPV_ARGS(&device1))))
+		{
+			if (!m_cachePath.empty())
+			{
+				FILE* f = nullptr;
+				if (fopen_s(&f, m_cachePath.c_str(), "rb") == 0 && f)
+				{
+					fseek(f, 0, SEEK_END);
+					const long sz = ftell(f);
+					fseek(f, 0, SEEK_SET);
+					if (sz > 0 && sz < (128 * 1024 * 1024))
+					{
+						m_loadedLibBlob.resize(static_cast<size_t>(sz));
+						if (fread(m_loadedLibBlob.data(), 1, m_loadedLibBlob.size(), f) != m_loadedLibBlob.size())
+							m_loadedLibBlob.clear();
+					}
+					fclose(f);
+				}
+			}
+
+			HRESULT hr = E_FAIL;
+			if (!m_loadedLibBlob.empty())
+			{
+				hr = device1->CreatePipelineLibrary(m_loadedLibBlob.data(), m_loadedLibBlob.size(), IID_PPV_ARGS(&m_pipelineLib));
+				if (FAILED(hr))
+				{
+					// Driver/GPU version changed -> discard stale disk blob and create fresh library
+					m_loadedLibBlob.clear();
+				}
+			}
+
+			if (!m_pipelineLib)
+				device1->CreatePipelineLibrary(nullptr, 0, IID_PPV_ARGS(&m_pipelineLib));
+		}
+
+		Msg("* [DX12] PSO Cache initialized (UI + ModCompat + BindlessSM66=%d, PipelineLibrary=%d)",
+			m_bindlessRootSig ? 1 : 0, m_pipelineLib ? 1 : 0);
+		return true;
+	}
+
+	void CDx12PsoCache::SaveLibraryToDisk()
+	{
+		if (!m_pipelineLib || !m_libDirty || m_cachePath.empty())
+			return;
+
+		const SIZE_T sz = m_pipelineLib->GetSerializedSize();
+		if (sz == 0)
+			return;
+
+		std::vector<uint8_t> blob(sz);
+		if (FAILED(m_pipelineLib->Serialize(blob.data(), blob.size())))
+			return;
+
+		// Ensure parent directory exists
+		const size_t slash = m_cachePath.find_last_of("\\/");
+		if (slash != std::string::npos)
+		{
+			std::string dir = m_cachePath.substr(0, slash);
+			CreateDirectoryA(dir.c_str(), nullptr);
+		}
+
+		FILE* f = nullptr;
+		if (fopen_s(&f, m_cachePath.c_str(), "wb") == 0 && f)
+		{
+			fwrite(blob.data(), 1, blob.size(), f);
+			fclose(f);
+			m_libDirty = false;
+		}
+	}
+
+	void CDx12PsoCache::Shutdown()
+	{
+		SaveLibraryToDisk();
+
+		std::lock_guard<std::mutex> lock(m_mutex);
+		m_graphicsPsos.clear();
+		m_computePsos.clear();
+		m_pipelineLib.Reset();
+		m_loadedLibBlob.clear();
+		m_uiRootSig.Reset();
+		m_bindlessRootSig.Reset();
+		m_modCompatComputeRootSig.Reset();
+		m_modCompatRootSig.Reset();
+		m_device = nullptr;
+		m_graphicsPsoCount = 0;
+		m_computePsoCount = 0;
+		m_meshPsoCount = 0;
+		m_libDirty = false;
+	}
+
+	ID3D12PipelineState* CDx12PsoCache::GetOrCreateGraphicsPso(const SGraphicsPsoKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc)
+	{
+		if (!m_device)
+			return nullptr;
+
+		std::lock_guard<std::mutex> lock(m_mutex);
+		auto it = m_graphicsPsos.find(key);
+		if (it != m_graphicsPsos.end())
+			return it->second.Get();
+
+		ComPtr<ID3D12PipelineState> pso;
+		wchar_t libName[64];
+		swprintf_s(libName, L"G_%016llX", static_cast<unsigned long long>(SGraphicsKeyHash{}(key)));
+
+		if (m_pipelineLib)
+			m_pipelineLib->LoadGraphicsPipeline(libName, &desc, IID_PPV_ARGS(&pso));
+
+		if (!pso)
+		{
+			HRESULT hr = m_device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&pso));
+			if (FAILED(hr) || !pso)
+			{
+				std::string layoutStr;
+				for (UINT i = 0; i < desc.InputLayout.NumElements; ++i)
+				{
+					const auto& e = desc.InputLayout.pInputElementDescs[i];
+					char buf[64];
+					snprintf(buf, sizeof(buf), "%s%s%u(fmt=%u,off=%u)",
+						i ? "," : "", e.SemanticName ? e.SemanticName : "?", e.SemanticIndex,
+						unsigned(e.Format), unsigned(e.AlignedByteOffset));
+					layoutStr += buf;
+				}
+				const auto& b0 = desc.BlendState.RenderTarget[0];
+				Msg("! [DX12] CreateGraphicsPipelineState failed: hr=0x%08X vs=%016llX ps=%016llX gs=%d hs=%d ds=%d topo=%u rtvs=%u rtv0=%u dsv=%u blend=(en=%d,s=%u,d=%u,sA=%u,dA=%u,ind=%d) ds=(z=%d,zw=%d,zf=%u,st=%d) layout=[%s]",
+					hr,
+					static_cast<unsigned long long>(key.vsHash),
+					static_cast<unsigned long long>(key.psHash),
+					desc.GS.BytecodeLength ? 1 : 0,
+					desc.HS.BytecodeLength ? 1 : 0,
+					desc.DS.BytecodeLength ? 1 : 0,
+					unsigned(desc.PrimitiveTopologyType),
+					desc.NumRenderTargets,
+					unsigned(desc.RTVFormats[0]),
+					unsigned(desc.DSVFormat),
+					int(b0.BlendEnable), unsigned(b0.SrcBlend), unsigned(b0.DestBlend),
+					unsigned(b0.SrcBlendAlpha), unsigned(b0.DestBlendAlpha),
+					int(desc.BlendState.IndependentBlendEnable),
+					int(desc.DepthStencilState.DepthEnable), int(desc.DepthStencilState.DepthWriteMask),
+					unsigned(desc.DepthStencilState.DepthFunc), int(desc.DepthStencilState.StencilEnable),
+					layoutStr.c_str());
+				// Cache nullptr so we don't re-attempt a failing PSO every draw
+				m_graphicsPsos.emplace(key, nullptr);
+				return nullptr;
+			}
+			if (m_pipelineLib && SUCCEEDED(m_pipelineLib->StorePipeline(libName, pso.Get())))
+				m_libDirty = true;
+		}
+
+		ID3D12PipelineState* raw = pso.Get();
+		m_graphicsPsos.emplace(key, std::move(pso));
+		++m_graphicsPsoCount;
+		return raw;
+	}
+
+	ID3D12PipelineState* CDx12PsoCache::GetOrCreateComputePso(const SComputePsoKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC& desc)
+	{
+		if (!m_device)
+			return nullptr;
+
+		std::lock_guard<std::mutex> lock(m_mutex);
+		auto it = m_computePsos.find(key);
+		if (it != m_computePsos.end())
+			return it->second.Get();
+
+		ComPtr<ID3D12PipelineState> pso;
+		wchar_t libName[64];
+		swprintf_s(libName, L"C_%016llX", static_cast<unsigned long long>(SComputeKeyHash{}(key)));
+
+		if (m_pipelineLib)
+			m_pipelineLib->LoadComputePipeline(libName, &desc, IID_PPV_ARGS(&pso));
+
+		if (!pso)
+		{
+			HRESULT hr = m_device->CreateComputePipelineState(&desc, IID_PPV_ARGS(&pso));
+			if (FAILED(hr) || !pso)
+			{
+				Msg("! [DX12] CreateComputePipelineState failed: hr=0x%08X", hr);
+				return nullptr;
+			}
+			if (m_pipelineLib && SUCCEEDED(m_pipelineLib->StorePipeline(libName, pso.Get())))
+				m_libDirty = true;
+		}
+
+		ID3D12PipelineState* raw = pso.Get();
+		m_computePsos.emplace(key, std::move(pso));
+		++m_computePsoCount;
+		return raw;
+	}
+}

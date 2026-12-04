@@ -7,7 +7,10 @@
 #include "sh_constant.h"
 #include "sh_rt.h"
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX12)
+#include "../xrRenderDX12/dx12_r_backend_runtime.h"
+#include "../xrRenderDX12/dx12_state_compat.h"
+#elif defined(USE_DX10) || defined(USE_DX11)
 #include "../xrRenderDX10/dx10R_Backend_Runtime.h"
 #include "../xrRenderDX10/StateManager/dx10State.h"
 #else	//	USE_DX10
@@ -134,8 +137,8 @@ IC ID3DDepthStencilView* CBackend::get_ZB()
 
 ICF void CBackend::set_States(ID3DState* _state)
  {
-	//	DX10 Manages states using it's own algorithm. Don't mess with it.
-#if !defined(USE_DX10) && !defined(USE_DX11)
+	//	DX10/11/12 manage states using their own algorithm. Always apply so dynamic overrides don't stick.
+#if !defined(USE_DX10) && !defined(USE_DX11) && !defined(USE_DX12)
 	if (state != _state)
 #endif	//	USE_DX10
 	{
@@ -177,7 +180,7 @@ IC void CBackend::set_Element(ShaderElement* S, u32 pass)
 		return;
 	SPass& P = *(S->passes[pass]);
 	set_States(P.state);
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	// the shadow raster writes no colour so the shared return zero shader can go away entirely
 	if (m_smap_null_ps && P.ps && P.ps->cName.equal(m_smap_null_ps_name))
 		set_PS((ID3DPixelShader*)nullptr, "dumb");
@@ -185,9 +188,9 @@ IC void CBackend::set_Element(ShaderElement* S, u32 pass)
 #endif
 		set_PS(P.ps);
 	set_VS(P.vs);
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	set_GS(P.gs);
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 	set_HS(P.hs);
 	set_DS(P.ds);
 	set_CS(P.cs);

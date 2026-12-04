@@ -1,14 +1,19 @@
 #include "stdafx.h"
 #pragma hdrstop
 
+#if !defined(USE_DX12)
 #pragma warning(push)
 #pragma warning(disable:4995)
 #include <d3dx9.h>
 #pragma warning(pop)
+#endif
 
 #include "../../xrCDB/frustum.h"
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX12)
+#include "../xrRenderDX12/dx12_state_compat.h"
+#include "../xrRenderDX12/dx12_r_backend_runtime.h"
+#elif defined(USE_DX10) || defined(USE_DX11)
 #include "../xrRenderDX10/StateManager/dx10StateManager.h"
 #include "../xrRenderDX10/StateManager/dx10ShaderResourceStateCache.h"
 #endif	USE_DX10
@@ -20,11 +25,14 @@ void CBackend::OnFrameEnd()
 	if (!g_dedicated_server)
 #endif
 	{	
-#if defined(USE_DX11)
-		RImplementation.TargetMain->SetActive();
+#if defined(USE_DX11) || defined(USE_DX12)
+		if (RImplementation.TargetMain)
+			RImplementation.TargetMain->SetActive();
 #endif
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX12)
+		Invalidate();
+#elif defined(USE_DX10) || defined(USE_DX11)
 
 		HW.pContext->ClearState();
 		Invalidate();
@@ -50,18 +58,21 @@ void CBackend::OnFrameBegin()
 #endif
 	{
 		PGO(Msg("PGO:*****frame[%d]*****",RDEVICE.dwFrame));
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 		Invalidate();
 		//	DX9 sets base rt nd base zb by default
 		RImplementation.rmNormal();
-#if defined(USE_DX11)
-		RImplementation.TargetMain->SetActive();
-		if (RImplementation.TargetMain->IsScaled())
+#if defined(USE_DX11) || defined(USE_DX12)
+		if (RImplementation.TargetMain)
 		{
-			// Keep frame-start base RT/ZB + viewport at native display resolution so pre-scene
-			// swapchain UI passes (3D PDA render-to-target) have matching RTV/DSV dimensions.
-			// CRender::RenderSubmit / CRender::Render switches to scaled resolution via SetActive(true).
-			RImplementation.TargetMain->SwitchToDisplayResolution();
+			RImplementation.TargetMain->SetActive();
+			if (RImplementation.TargetMain->IsScaled())
+				RImplementation.TargetMain->SwitchToDisplayResolution();
+			else
+			{
+				set_RT(HW.pBaseRT);
+				set_ZB(HW.pBaseZB);
+			}
 		}
 		else
 		{
@@ -97,11 +108,11 @@ void CBackend::Invalidate(bool clearTextureOverrides)
 	state = NULL;
 	ps = NULL;
 	vs = NULL;
-#if defined(USE_DX10) || defined(USE_DX11)	
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)	
 	gs = NULL;
 #endif
 	
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 	hs = 0;
 	ds = 0;
 	cs = 0;
@@ -133,7 +144,7 @@ void CBackend::Invalidate(bool clearTextureOverrides)
 	//	transform setting handlers should be unmapped too.
 	xforms.unmap();
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	m_pInputLayout = NULL;
 	m_PrimitiveTopology = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
 	m_bChangedRTorZB = false;
@@ -150,7 +161,7 @@ void CBackend::Invalidate(bool clearTextureOverrides)
 		m_aPixelConstants[i] = 0;
 		m_aVertexConstants[i] = 0;
 		m_aGeometryConstants[i] = 0;
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 		m_aHullConstants[i] = 0;
 		m_aDomainConstants[i] = 0;
 		m_aComputeConstants[i] = 0;
@@ -163,11 +174,13 @@ void CBackend::Invalidate(bool clearTextureOverrides)
 	//	Redundant call. Just no note that we need to unmap const
 	//	if we create dedicated class.
 	StateManager.UnmapConstants();
+#if !defined(USE_DX12)
 	SSManager.ResetDeviceState();
+#endif
 	SRVSManager.ResetDeviceState();
 
 	for (u32 gs_it = 0; gs_it < mtMaxGeometryShaderTextures;) textures_gs[gs_it++] = 0;
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 	for (u32 hs_it = 0; hs_it < mtMaxHullShaderTextures;) textures_hs[hs_it++] = 0;
 	for (u32 ds_it = 0; ds_it < mtMaxDomainShaderTextures;) textures_ds[ds_it++] = 0;
 	for (u32 cs_it = 0; cs_it < mtMaxComputeShaderTextures;) textures_cs[cs_it++] = 0;
@@ -184,7 +197,7 @@ void CBackend::Invalidate(bool clearTextureOverrides)
 #endif
 }
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 void CBackend::InvalidatePSResources(u32 count)
 {
 	if (count > mtMaxPixelShaderTextures)
@@ -215,7 +228,7 @@ void CBackend::MarkRTDirty()
 	if (pRT[0] || pRT[1] || pRT[2] || pRT[3] || pZB)
 		m_bChangedRTorZB = true;
 }
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 void CBackend::InvalidateCSResources(u32 count)
 {
 	if (count > mtMaxComputeShaderTextures)
@@ -230,7 +243,7 @@ void CBackend::InvalidateCSResources(u32 count)
 
 void CBackend::set_ClipPlanes(u32 _enable, Fplane* _planes /*=NULL */, u32 count/* =0*/)
 {
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	//	TODO: DX10: Implement in the corresponding vertex shaders
 	//	Use this to set up location, were shader setup code will get data
 	//VERIFY(!"CBackend::set_ClipPlanes not implemented!");
@@ -271,7 +284,7 @@ void CBackend::set_ClipPlanes(u32 _enable, Fmatrix* _xform /*=NULL */, u32 fmask
 	if (0 == HW.Caps.geometry.dwClipPlanes) return;
 	if (!_enable)
 	{
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 		//	TODO: DX10: Implement in the corresponding vertex shaders
 		//	Use this to set up location, were shader setup code will get data
 		//VERIFY(!"CBackend::set_ClipPlanes not implemented!");
@@ -286,7 +299,7 @@ void CBackend::set_ClipPlanes(u32 _enable, Fmatrix* _xform /*=NULL */, u32 fmask
 	set_ClipPlanes(_enable, F.planes, F.p_count);
 }
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 void CBackend::override_Texture(shared_str name, ref_texture texture) {
 	textureOverrides[name] = texture;
 	T = NULL; // Make sure to clear the current cached textures to force a rebind
@@ -304,9 +317,9 @@ void CBackend::set_Textures(STextureList* _T)
 	//	If resources weren't set at all we should clear from resource #0.
 	int _last_ps = -1;
 	int _last_vs = -1;
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	int _last_gs = -1;
-#	ifdef USE_DX11
+#	if defined(USE_DX11) || defined(USE_DX12)
 	int _last_hs = -1;
 	int _last_ds = -1;
 	int _last_cs = -1;
@@ -320,7 +333,7 @@ void CBackend::set_Textures(STextureList* _T)
 		std::pair<u32, ref_texture>& loader = *_it;
 		u32 load_id = loader.first;
 		CTexture* load_surf = &*loader.second;
-#if defined(USE_DX11) 
+#if defined(USE_DX11) || defined(USE_DX12)
 		if (nullptr != load_surf && textureOverrides.count(load_surf->cName))
 			load_surf = textureOverrides[load_surf->cName]._get();
 #endif
@@ -347,7 +360,7 @@ void CBackend::set_Textures(STextureList* _T)
 			}
 		}
 		else
-#if	defined(USE_DX10) || defined(USE_DX11)
+#if	defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 			if (load_id < CTexture::rstGeometry)
 #endif	//	UDE_DX10
 		{
@@ -371,7 +384,7 @@ void CBackend::set_Textures(STextureList* _T)
 				}
 			}
 		}
-#if	defined(USE_DX10) || defined(USE_DX11)
+#if	defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 			else if (load_id < CTexture::rstHull)
 			{
 				//	Set up pixel shader resources
@@ -394,7 +407,7 @@ void CBackend::set_Textures(STextureList* _T)
 					}
 				}
 			}
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 			else if (load_id < CTexture::rstDomain)
 			{
 				//	Set up pixel shader resources
@@ -475,7 +488,7 @@ void CBackend::set_Textures(STextureList* _T)
 			continue;
 
 		textures_ps[_last_ps] = 0;
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 		//	TODO: DX10: Optimise: set all resources at once
 		ID3DShaderResourceView* pRes = 0;
 		//HW.pDevice->PSSetShaderResources(_last_ps, 1, &pRes);
@@ -491,7 +504,7 @@ void CBackend::set_Textures(STextureList* _T)
 			continue;
 
 		textures_vs[_last_vs] = 0;
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 		//	TODO: DX10: Optimise: set all resources at once
 		ID3DShaderResourceView* pRes = 0;
 		//HW.pDevice->VSSetShaderResources(_last_vs, 1, &pRes);
@@ -501,7 +514,7 @@ void CBackend::set_Textures(STextureList* _T)
 #endif	//	USE_DX10
 	}
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	// clear remaining stages (VS)
 	for (++_last_gs; _last_gs < mtMaxGeometryShaderTextures; _last_gs++)
 	{
@@ -515,7 +528,7 @@ void CBackend::set_Textures(STextureList* _T)
 		//HW.pDevice->GSSetShaderResources(_last_gs, 1, &pRes);
 		SRVSManager.SetGSResource(_last_gs, pRes);
 	}
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 	for (++_last_hs; _last_hs < mtMaxHullShaderTextures; _last_hs++)
 	{
 		if (!textures_hs[_last_hs])

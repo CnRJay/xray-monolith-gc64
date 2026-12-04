@@ -43,7 +43,7 @@ SPS::~SPS()
 	DEV->_DeletePS(this);
 }
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 ///////////////////////////////////////////////////////////////////////
 //	SGS
 SGS::~SGS()
@@ -52,7 +52,7 @@ SGS::~SGS()
 	DEV->_DeleteGS(this);
 }
 
-#	ifdef USE_DX11
+#	if defined(USE_DX11) || defined(USE_DX12)
 SHS::~SHS()
 {
 	_RELEASE(sh);
@@ -101,7 +101,7 @@ SState::~SState()
 SDeclaration::~SDeclaration()
 {
 	DEV->_DeleteDecl(this);
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	xr_map<ID3DBlob*, ID3DInputLayout*>::iterator iLayout;
 	iLayout = vs_to_layout.begin();
 	for (; iLayout != vs_to_layout.end(); ++iLayout)

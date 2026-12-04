@@ -1,6 +1,6 @@
 #pragma once
 
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 
 #	include "ResourceManager.h"
 
@@ -18,9 +18,15 @@ struct ShaderTypeTraits<SHS>
 
 	static inline DXIface* CreateHWShader(DWORD const* buffer, size_t size)
 	{
+#ifdef USE_DX12
+		auto* m = new xrDX12::CDx12ShaderModule();
+		m->LoadFromBytecode(buffer, size, xrDX12::EShaderStage::Hull, xrDX12::EShaderFormat::FXC_DXBC_SM50);
+		return m;
+#else
 		DXIface* hs = 0;
 		R_CHK(HW.pDevice->CreateHullShader(buffer, size, NULL, &hs));
 		return hs;
+#endif
 	}
 
 	static inline u32 GetShaderDest() { return RC_dest_hull; }
@@ -37,9 +43,15 @@ struct ShaderTypeTraits<SDS>
 
 	static inline DXIface* CreateHWShader(DWORD const* buffer, size_t size)
 	{
+#ifdef USE_DX12
+		auto* m = new xrDX12::CDx12ShaderModule();
+		m->LoadFromBytecode(buffer, size, xrDX12::EShaderStage::Domain, xrDX12::EShaderFormat::FXC_DXBC_SM50);
+		return m;
+#else
 		DXIface* hs = 0;
 		R_CHK(HW.pDevice->CreateDomainShader(buffer, size, NULL, &hs));
 		return hs;
+#endif
 	}
 
 	static inline u32 GetShaderDest() { return RC_dest_domain; }
@@ -56,9 +68,15 @@ struct ShaderTypeTraits<SCS>
 
 	static inline DXIface* CreateHWShader(DWORD const* buffer, size_t size)
 	{
+#ifdef USE_DX12
+		auto* m = new xrDX12::CDx12ShaderModule();
+		m->LoadFromBytecode(buffer, size, xrDX12::EShaderStage::Compute, xrDX12::EShaderFormat::FXC_DXBC_SM50);
+		return m;
+#else
 		DXIface* cs = 0;
 		R_CHK(HW.pDevice->CreateComputeShader(buffer, size, NULL, &cs));
 		return cs;
+#endif
 	}
 
 	static inline u32 GetShaderDest() { return RC_dest_compute; }

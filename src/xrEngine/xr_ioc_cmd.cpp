@@ -822,6 +822,12 @@ public:
 		// vid_quality_token must be already created!
 		tokens = vid_quality_token;
 
+#ifdef STATIC_RENDERER_R5
+		// Accept legacy user.ltx configs that specify renderer_r4 without warning/reset
+		if (args && strcmp(args, "renderer_r4") == 0)
+			args = "renderer_r5";
+#endif
+
 		inherited::Execute(args);
 		// 0 - r1
 		// 1..3 - r2
@@ -834,16 +840,17 @@ public:
 		bool isR2 = strcmp("renderer_r2a", renderer_name) == 0;
 		isR2 |= strcmp("renderer_r2", renderer_name) == 0;
 		isR2 |= strcmp("renderer_r2.5", renderer_name) == 0;
+		bool isR4OrR5 = strcmp("renderer_r4", renderer_name) == 0 || strcmp("renderer_r5", renderer_name) == 0;
 		psDeviceFlags.set(rsR2, isR2);
 		psDeviceFlags.set(rsR3, strcmp("renderer_r3", renderer_name) == 0);
-		psDeviceFlags.set(rsR4, strcmp("renderer_r4", renderer_name) == 0);
+		psDeviceFlags.set(rsR4, isR4OrR5);
 
 		r2_sun_static = strcmp("renderer_r1", renderer_name) == 0;
 		r2_sun_static |= strcmp("renderer_r2a", renderer_name) == 0;
 
 		r2_advanced_pp = strcmp("renderer_r2.5", renderer_name) == 0;
 		r2_advanced_pp |= strcmp("renderer_r3", renderer_name) == 0;
-		r2_advanced_pp |= strcmp("renderer_r4", renderer_name) == 0;
+		r2_advanced_pp = (r2_advanced_pp || isR4OrR5) ? TRUE : FALSE;
 	}
 
 	virtual void Status(TStatus& S)

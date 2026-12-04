@@ -1,0 +1,164 @@
+#include "stdafx.h"
+#include "r5_imgui_render.h"
+#include "../xrRenderDX12/dx12_device.h"
+
+#include <backends/imgui_impl_dx12.h>
+
+namespace
+{
+	void ImGuiSrvAlloc(ImGui_ImplDX12_InitInfo* /*info*/,
+		D3D12_CPU_DESCRIPTOR_HANDLE* outCpu,
+		D3D12_GPU_DESCRIPTOR_HANDLE* outGpu)
+	{
+		auto& heap = xrDX12::CDx12Device::Instance().GetSrvUavHeap();
+		const xrDX12::SDescriptorIndex idx = heap.Allocate();
+		if (idx.IsValid())
+		{
+			*outCpu = heap.GetCpuHandle(idx.index);
+			*outGpu = heap.GetGpuHandle(idx.index);
+		}
+		else
+		{
+			outCpu->ptr = 0;
+			outGpu->ptr = 0;
+		}
+	}
+
+	void ImGuiSrvFree(ImGui_ImplDX12_InitInfo* /*info*/,
+		D3D12_CPU_DESCRIPTOR_HANDLE cpuHandle,
+		D3D12_GPU_DESCRIPTOR_HANDLE /*gpuHandle*/)
+	{
+		auto& dev = xrDX12::CDx12Device::Instance();
+		auto& heap = dev.GetSrvUavHeap();
+		const uint32_t idx = heap.IndexFromCpuHandle(cpuHandle);
+		if (idx != xrDX12::kInvalidDescriptor)
+			heap.FreeDeferred({ idx }, dev.GetCurrentFrameFenceTarget());
+	}
+}
+
+dxImGuiRenderR5::~dxImGuiRenderR5()
+{
+	ClearCaptured();
+}
+
+void dxImGuiRenderR5::Copy(IImGuiRender& _in)
+{
+	ClearCaptured();
+	(void)_in;
+}
+
+void dxImGuiRenderR5::Frame()
+{
+	if (m_initialized)
+		ImGui_ImplDX12_NewFrame();
+}
+
+void dxImGuiRenderR5::Render(ImDrawData* data)
+{
+	if (!m_initialized || !data)
+		return;
+
+	auto& dev = xrDX12::CDx12Device::Instance();
+	if (!dev.IsFrameActive())
+		return;
+
+	ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
+	if (!cmd)
+		return;
+
+	// Ensure backbuffer RTV and shader-visible descriptor heaps are bound
+	dev.BindBackBuffer();
+	ID3D12DescriptorHeap* heaps[2] = { dev.GetSrvUavHeap().GetHeap(), dev.GetSamplerHeap().GetHeap() };
+	cmd->SetDescriptorHeaps(2, heaps);
+
+	ImGui_ImplDX12_RenderDrawData(data, cmd);
+}
+
+void dxImGuiRenderR5::ClearCaptured()
+{
+	for (ImDrawList* list : m_capturedLists)
+		IM_DELETE(list);
+	m_capturedLists.clear();
+	m_capturedData.Clear();
+}
+
+void dxImGuiRenderR5::CaptureDrawData(ImDrawData* data)
+{
+	ClearCaptured();
+	if (!data || !data->Valid || data->CmdListsCount <= 0)
+		return;
+
+	m_capturedData.Valid = true;
+	m_capturedData.DisplayPos = data->DisplayPos;
+	m_capturedData.DisplaySize = data->DisplaySize;
+	m_capturedData.FramebufferScale = data->FramebufferScale;
+
+	m_capturedLists.reserve(data->CmdListsCount);
+	for (int i = 0; i < data->CmdListsCount; ++i)
+	{
+		if (ImDrawList* src = data->CmdLists[i])
+		{
+			ImDrawList* cloned = src->CloneOutput();
+			m_capturedLists.push_back(cloned);
+			m_capturedData.AddDrawList(cloned);
+		}
+	}
+}
+
+void dxImGuiRenderR5::RenderCaptured()
+{
+	if (!m_capturedData.Valid || m_capturedData.CmdListsCount <= 0)
+		return;
+	Render(&m_capturedData);
+}
+
+void dxImGuiRenderR5::OnDeviceCreate(ImGuiContext* context)
+{
+	ImGui::SetAllocatorFunctions(
+		[](size_t size, void* /*user_data*/) { return xr_malloc(size); },
+		[](void* ptr, void* /*user_data*/) { xr_free(ptr); });
+	ImGui::SetCurrentContext(context);
+
+	auto& dev = xrDX12::CDx12Device::Instance();
+	if (!dev.IsCreated())
+		return;
+
+	ImGui_ImplDX12_InitInfo initInfo{};
+	initInfo.Device = dev.GetDevice();
+	initInfo.CommandQueue = dev.GetQueue(xrDX12::EQueueType::Direct);
+	initInfo.NumFramesInFlight = static_cast<int>(xrDX12::kMaxFramesInFlight);
+	initInfo.RTVFormat = dev.GetBackBufferFormat();
+	initInfo.DSVFormat = dev.GetDepthFormat();
+	initInfo.SrvDescriptorHeap = dev.GetSrvUavHeap().GetHeap();
+	initInfo.SrvDescriptorAllocFn = ImGuiSrvAlloc;
+	initInfo.SrvDescriptorFreeFn = ImGuiSrvFree;
+
+	m_initialized = ImGui_ImplDX12_Init(&initInfo);
+}
+
+void dxImGuiRenderR5::OnDeviceDestroy()
+{
+	ClearCaptured();
+	if (m_initialized)
+	{
+		xrDX12::CDx12Device::Instance().FlushAllQueues();
+		ImGui_ImplDX12_Shutdown();
+		m_initialized = false;
+	}
+}
+
+void dxImGuiRenderR5::OnDeviceResetBegin()
+{
+	ClearCaptured();
+	if (m_initialized)
+	{
+		xrDX12::CDx12Device::Instance().FlushAllQueues();
+		ImGui_ImplDX12_InvalidateDeviceObjects();
+	}
+}
+
+void dxImGuiRenderR5::OnDeviceResetEnd()
+{
+	if (m_initialized)
+		ImGui_ImplDX12_CreateDeviceObjects();
+}

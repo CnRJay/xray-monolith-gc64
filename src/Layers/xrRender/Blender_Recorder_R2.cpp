@@ -25,14 +25,20 @@ void CBlender_Compile::r_Pass(LPCSTR _vs, LPCSTR _ps, bool bFog, BOOL bZtest, BO
 	PassSET_LightFog(FALSE, bFog);
 
 	// Create shaders
+#if defined(USE_DX12)
+	// DX12 strict stage linkage compatibility: legacy mod l_special passes pair
+	// shadow_direct_model (SV_Position only) with accum_emissive* (expects p_flat TEXCOORD0).
+	if (_vs && _ps && 0 == strnicmp(_vs, "shadow_direct_model", 19) && 0 == strnicmp(_ps, "accum_emissive", 14))
+		_vs = "deffer_model_flat";
+#endif
 	SPS* ps = DEV->_CreatePS(_ps);
 	SVS* vs = DEV->_CreateVS(_vs);
 	dest.ps = ps;
 	dest.vs = vs;
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	SGS* gs = DEV->_CreateGS("null");
 	dest.gs = gs;
-#	ifdef USE_DX11
+#	if defined(USE_DX11) || defined(USE_DX12)
 	dest.hs = DEV->_CreateHS("null");
 	dest.ds = DEV->_CreateDS("null");
 	dest.cs = DEV->_CreateCS("null");
@@ -70,7 +76,7 @@ void CBlender_Compile::r_ColorWriteEnable(bool cR, bool cG, bool cB, bool cA)
 	RS.SetRS(D3DRS_COLORWRITEENABLE3, Mask);
 }
 
-#if !defined(USE_DX10) && !defined(USE_DX11)
+#if !defined(USE_DX10) && !defined(USE_DX11) && !defined(USE_DX12)
 u32 CBlender_Compile::i_Sampler(LPCSTR _name)
 {
 	//

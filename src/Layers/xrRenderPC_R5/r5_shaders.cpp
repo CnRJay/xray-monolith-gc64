@@ -1,0 +1,476 @@
+#include "stdafx.h"
+#include "r5.h"
+#include "../xrRenderDX12/dx12_shader.h"
+#include "../xrRenderDX12/dx12_pso_cache.h"
+#include "../xrRender/ResourceManager.h"
+#include "../xrRender/dxRenderDeviceRender.h"
+#include "../../xrEngine/shader_bus.h"
+
+#include <cstdio>
+#include <vector>
+
+namespace
+{
+	class CR5ShaderIncluder final : public ID3DInclude
+	{
+	public:
+		HRESULT __stdcall Open(D3D_INCLUDE_TYPE /*IncludeType*/, LPCSTR pFileName, LPCVOID /*pParentData*/, LPCVOID* ppData, UINT* pBytes) override
+		{
+			string_path pname;
+			strconcat(sizeof(pname), pname, ::Render->getShaderPath(), pFileName);
+			IReader* R = FS.r_open("$game_shaders$", pname);
+			if (!R)
+			{
+				R = FS.r_open("$game_shaders$", pFileName);
+				if (!R)
+					return E_FAIL;
+			}
+			const UINT sz = static_cast<UINT>(R->length());
+			void* buf = xr_malloc(sz + 1);
+			CopyMemory(buf, R->pointer(), sz);
+			static_cast<char*>(buf)[sz] = '\0';
+			FS.r_close(R);
+
+			*ppData = buf;
+			*pBytes = sz;
+			return S_OK;
+		}
+
+		HRESULT __stdcall Close(LPCVOID pData) override
+		{
+			if (pData)
+			{
+				void* p = const_cast<void*>(pData);
+				xr_free(p);
+			}
+			return S_OK;
+		}
+	};
+
+	static xrDX12::EShaderStage TargetToStage(LPCSTR pTarget)
+	{
+		if (!pTarget) return xrDX12::EShaderStage::Pixel;
+		switch (pTarget[0])
+		{
+		case 'v': return xrDX12::EShaderStage::Vertex;
+		case 'p': return xrDX12::EShaderStage::Pixel;
+		case 'g': return xrDX12::EShaderStage::Geometry;
+		case 'h': return xrDX12::EShaderStage::Hull;
+		case 'd': return xrDX12::EShaderStage::Domain;
+		case 'c': return xrDX12::EShaderStage::Compute;
+		default:  return xrDX12::EShaderStage::Pixel;
+		}
+	}
+
+	static u32 TargetToDest(LPCSTR pTarget)
+	{
+		if (!pTarget) return RC_dest_pixel;
+		switch (pTarget[0])
+		{
+		case 'v': return RC_dest_vertex;
+		case 'p': return RC_dest_pixel;
+		case 'g': return RC_dest_geometry;
+		case 'h': return RC_dest_hull;
+		case 'd': return RC_dest_domain;
+		case 'c': return RC_dest_compute;
+		default:  return RC_dest_pixel;
+		}
+	}
+
+	static uint64_t HashShaderKey(LPCSTR name, LPCSTR target, LPCSTR entry,
+	                              const void* src, UINT srcLen, const D3D_SHADER_MACRO* defines)
+	{
+		uint64_t h = 14695981039346656037ull;
+		auto mixStr = [&](const char* s)
+		{
+			if (!s) return;
+			while (*s) { h ^= static_cast<uint8_t>(*s++); h *= 1099511628211ull; }
+			h ^= 0xFFu; h *= 1099511628211ull;
+		};
+		mixStr("DX12_R5_V2");
+		mixStr(name);
+		mixStr(target);
+		mixStr(entry);
+		if (src && srcLen > 0)
+			h ^= xrDX12::CDx12PsoCache::HashBytes(src, srcLen) * 0x9E3779B97F4A7C15ull;
+		if (defines)
+		{
+			for (int i = 0; defines[i].Name != nullptr; ++i)
+			{
+				mixStr(defines[i].Name);
+				mixStr(defines[i].Definition);
+			}
+		}
+		return h;
+	}
+
+	static bool TryLoadCachedDxbc(uint64_t keyHash, std::vector<uint8_t>& outBytes)
+	{
+		string_path cachePath;
+		char fname[64];
+		xr_sprintf(fname, "shaders_cache_dx12\\fxbc_%016llx.bin", static_cast<unsigned long long>(keyHash));
+		FS.update_path(cachePath, "$app_data_root$", fname);
+
+		FILE* f = nullptr;
+		if (fopen_s(&f, cachePath, "rb") != 0 || !f)
+			return false;
+		fseek(f, 0, SEEK_END);
+		const long sz = ftell(f);
+		fseek(f, 0, SEEK_SET);
+		if (sz <= 0 || sz > 16 * 1024 * 1024)
+		{
+			fclose(f);
+			return false;
+		}
+		outBytes.resize(static_cast<size_t>(sz));
+		const bool ok = (fread(outBytes.data(), 1, outBytes.size(), f) == outBytes.size());
+		fclose(f);
+		if (!ok) outBytes.clear();
+		return ok;
+	}
+
+	static void SaveCachedDxbc(uint64_t keyHash, const void* data, size_t size)
+	{
+		if (!data || size == 0)
+			return;
+		string_path dirPath;
+		FS.update_path(dirPath, "$app_data_root$", "shaders_cache_dx12");
+		CreateDirectoryA(dirPath, nullptr);
+
+		string_path cachePath;
+		char fname[64];
+		xr_sprintf(fname, "shaders_cache_dx12\\fxbc_%016llx.bin", static_cast<unsigned long long>(keyHash));
+		FS.update_path(cachePath, "$app_data_root$", fname);
+
+		FILE* f = nullptr;
+		if (fopen_s(&f, cachePath, "wb") == 0 && f)
+		{
+			fwrite(data, 1, size, f);
+			fclose(f);
+		}
+	}
+
+	static HRESULT PopulateShaderResult(LPCSTR pTarget, const void* bytecode, size_t size, void*& result)
+	{
+		if (!bytecode || size == 0 || !result)
+			return E_FAIL;
+
+		const xrDX12::EShaderStage stage = TargetToStage(pTarget);
+		auto* mod = new xrDX12::CDx12ShaderModule();
+		if (!mod->LoadFromBytecode(bytecode, size, stage, xrDX12::EShaderFormat::FXC_DXBC_SM50))
+		{
+			mod->Release();
+			return E_FAIL;
+		}
+
+		// Reflect constant buffers, textures, samplers, UAVs via ID3D12ShaderReflection
+		Microsoft::WRL::ComPtr<ID3D12ShaderReflection> refl;
+		const HRESULT hrRefl = D3DReflect(bytecode, size, IID_PPV_ARGS(&refl));
+
+		const u32 dest = TargetToDest(pTarget);
+
+		switch (stage)
+		{
+		case xrDX12::EShaderStage::Vertex:
+		{
+			SVS* sh = static_cast<SVS*>(result);
+			sh->vs = mod;
+			if (SUCCEEDED(hrRefl) && refl)
+				sh->constants.parse(refl.Get(), dest);
+
+			// Create input signature blob for compatibility with SDeclaration
+			Microsoft::WRL::ComPtr<ID3DBlob> sigBlob;
+			if (SUCCEEDED(D3DGetInputSignatureBlob(bytecode, size, &sigBlob)) && sigBlob && DEV)
+				sh->signature = DEV->_CreateInputSignature(sigBlob.Get());
+			break;
+		}
+		case xrDX12::EShaderStage::Pixel:
+		{
+			SPS* sh = static_cast<SPS*>(result);
+			sh->ps = mod;
+			if (SUCCEEDED(hrRefl) && refl)
+				sh->constants.parse(refl.Get(), dest);
+			break;
+		}
+		case xrDX12::EShaderStage::Geometry:
+		{
+			SGS* sh = static_cast<SGS*>(result);
+			sh->gs = mod;
+			if (SUCCEEDED(hrRefl) && refl)
+				sh->constants.parse(refl.Get(), dest);
+			break;
+		}
+		case xrDX12::EShaderStage::Hull:
+		{
+			SHS* sh = static_cast<SHS*>(result);
+			sh->sh = mod;
+			if (SUCCEEDED(hrRefl) && refl)
+				sh->constants.parse(refl.Get(), dest);
+			break;
+		}
+		case xrDX12::EShaderStage::Domain:
+		{
+			SDS* sh = static_cast<SDS*>(result);
+			sh->sh = mod;
+			if (SUCCEEDED(hrRefl) && refl)
+				sh->constants.parse(refl.Get(), dest);
+			break;
+		}
+		case xrDX12::EShaderStage::Compute:
+		{
+			SCS* sh = static_cast<SCS*>(result);
+			sh->sh = mod;
+			if (SUCCEEDED(hrRefl) && refl)
+				sh->constants.parse(refl.Get(), dest);
+			break;
+		}
+		}
+
+		return S_OK;
+	}
+}
+
+void CRender::addShaderOption(const char* name, const char* value)
+{
+	D3D_SHADER_MACRO macro = { name, value };
+	m_ShaderOptions.push_back(macro);
+}
+
+void CRender::shader_option_skinning(s32 mode)
+{
+	m_skinning = mode;
+	Engine.External.SetSkinningMode(mode);
+}
+
+HRESULT CRender::shader_compile(
+	LPCSTR name,
+	DWORD const* pSrcData,
+	UINT SrcDataLen,
+	LPCSTR pFunctionName,
+	LPCSTR pTarget,
+	DWORD Flags,
+	void*& result)
+{
+	D3D_SHADER_MACRO defines[128]{};
+	int def_it = 0;
+
+	char c_smapsize[32];
+	char c_sun_shafts[32];
+	char c_ssao[32];
+	char c_sun_quality[32];
+	char c_smaa_quality[32];
+	char c_rain_quality[32];
+	char c_inter_grass[32];
+	char c_ssr_quality[32];
+	char c_ssfx_water[32];
+	char c_ssfx_water_parallax[32];
+	char c_ssfx_il[32];
+	char c_ssfx_ao[32];
+	char c_ssfx_pom_refine[32];
+	char c_ssfx_terrain_pom_refine[32];
+	char c_ssfx_sss_dir_quality[32];
+	char c_ssfx_sss_omni_quality[32];
+	char c_shader_bus[32];
+
+	auto pushDef = [&](const char* k, const char* v)
+	{
+		if (def_it < 126)
+		{
+			defines[def_it].Name = k;
+			defines[def_it].Definition = v;
+			++def_it;
+		}
+	};
+
+	for (u32 i = 0; i < m_ShaderOptions.size(); ++i)
+		pushDef(m_ShaderOptions[i].Name, m_ShaderOptions[i].Definition);
+
+	const int skinning = Engine.External.GetSkinningMode();
+
+	xr_sprintf(c_smapsize, "%04d", u32(o.smapsize ? o.smapsize : 2048));
+	pushDef("SMAP_size", c_smapsize);
+
+	if (o.fp16_filter) pushDef("FP16_FILTER", "1");
+	if (o.fp16_blend)  pushDef("FP16_BLEND", "1");
+	if (o.HW_smap)     pushDef("USE_HWSMAP", "1");
+	if (o.HW_smap_PCF) pushDef("USE_HWSMAP_PCF", "1");
+	if (o.HW_smap_FETCH4) pushDef("USE_FETCH4", "1");
+	if (o.sjitter)     pushDef("USE_SJITTER", "1");
+
+	pushDef("USE_BRANCHING", "1");
+	pushDef("USE_VTF", "1");
+	if (HW.Caps.id_vendor == 0x1002) pushDef("INT_RENDER_AMD", "1");
+	if (HW.Caps.id_vendor == 0x10DE) pushDef("INT_RENDER_NVIDIA", "1");
+	if (o.dx10_sm4_1) pushDef("SM_4_1", "1");
+	pushDef("SM_5", "1");
+	pushDef("SSFX_MODEXE", "1");
+
+	if (o.Tshadows) pushDef("USE_TSHADOWS", "1");
+	if (ps_r2_anomaly_flags.test(R2_AN_FLAG_MBLUR)) pushDef("USE_MBLUR", "1");
+	if (o.sunfilter) pushDef("USE_SUNFILTER", "1");
+	if (o.sunstatic) pushDef("USE_R2_STATIC_SUN", "1");
+	if (o.forceskinw) pushDef("SKIN_COLOR", "1");
+	if (o.ssao_blur_on) pushDef("USE_SSAO_BLUR", "1");
+
+	if (skinning < 0)      pushDef("SKIN_NONE", "1");
+	else if (skinning == 0) pushDef("SKIN_0", "1");
+	else if (skinning == 1) pushDef("SKIN_1", "1");
+	else if (skinning == 2) pushDef("SKIN_2", "1");
+	else if (skinning == 3) pushDef("SKIN_3", "1");
+	else if (skinning == 4) pushDef("SKIN_4", "1");
+
+	if (o.advancedpp && ps_r2_ls_flags.test(R2FLAG_SOFT_WATER)) pushDef("USE_SOFT_WATER", "1");
+	if (o.advancedpp && ps_r2_ls_flags.test(R2FLAG_SOFT_PARTICLES)) pushDef("USE_SOFT_PARTICLES", "1");
+	if (o.advancedpp && ps_r2_ls_flags.test(R2FLAG_DOF)) pushDef("USE_DOF", "1");
+	if (o.advancedpp && ps_sunshafts_mode)
+	{
+		xr_sprintf(c_sun_shafts, "%d", ps_r_sun_shafts);
+		pushDef("SUN_SHAFTS_QUALITY", c_sun_shafts);
+	}
+	if (o.advancedpp && ps_r_ssao)
+	{
+		xr_sprintf(c_ssao, "%d", ps_r_ssao);
+		pushDef("SSAO_QUALITY", c_ssao);
+	}
+	if (o.advancedpp && ps_r_sun_quality)
+	{
+		xr_sprintf(c_sun_quality, "%d", ps_r_sun_quality);
+		pushDef("SUN_QUALITY", c_sun_quality);
+	}
+	if (o.advancedpp && ps_r2_ls_flags.test(R2FLAG_STEEP_PARALLAX)) pushDef("ALLOW_STEEPPARALLAX", "1");
+	if (ps_r2_anomaly_flags.test(R2_AN_FLAG_WATER_REFLECTIONS)) pushDef("USE_REFLECTIONS", "1");
+	if (ps_smaa_quality)
+	{
+		xr_sprintf(c_smaa_quality, "%d", ps_smaa_quality);
+		pushDef("SMAA_QUALITY", c_smaa_quality);
+	}
+
+	if (ps_ssfx_rain_1.w > 0)
+	{
+		xr_sprintf(c_rain_quality, "%d", u8(ps_ssfx_rain_1.w));
+		pushDef("SSFX_RAIN_QUALITY", c_rain_quality);
+	}
+	if (ps_ssfx_grass_interactive.y > 0)
+	{
+		xr_sprintf(c_inter_grass, "%d", u8(ps_ssfx_grass_interactive.y));
+		pushDef("SSFX_INT_GRASS", c_inter_grass);
+	}
+
+	xr_sprintf(c_ssr_quality, "%d", u8(std::min(std::max(ps_ssfx_ssr_quality, 0), 5)));
+	pushDef("SSFX_SSR_QUALITY", c_ssr_quality);
+
+	xr_sprintf(c_ssfx_water, "%d", u8(std::min(std::max(ps_ssfx_water_quality.x, 0.0f), 4.0f)));
+	pushDef("SSFX_WATER_QUALITY", c_ssfx_water);
+
+	xr_sprintf(c_ssfx_water_parallax, "%d", u8(std::min(std::max(ps_ssfx_water_quality.y, 0.0f), 3.0f)));
+	pushDef("SSFX_WATER_PARALLAX", c_ssfx_water_parallax);
+
+	xr_sprintf(c_ssfx_il, "%d", u8(std::min(std::max(ps_ssfx_il_quality, 0), 64)));
+	pushDef("SSFX_IL_QUALITY", c_ssfx_il);
+
+	xr_sprintf(c_ssfx_ao, "%d", u8(std::min(std::max(ps_ssfx_ao_quality, 2), 8)));
+	pushDef("SSFX_AO_QUALITY", c_ssfx_ao);
+
+	xr_sprintf(c_ssfx_pom_refine, "%d", u8(std::min(std::max(ps_ssfx_pom_refine, 0), 1)));
+	pushDef("SSFX_POM_REFINE", c_ssfx_pom_refine);
+
+	xr_sprintf(c_ssfx_terrain_pom_refine, "%d", u8(std::min(std::max(ps_ssfx_terrain_pom_refine, 0), 1)));
+	pushDef("SSFX_TERRA_POM_REFINE", c_ssfx_terrain_pom_refine);
+
+	xr_sprintf(c_ssfx_sss_dir_quality, "%d", u8(std::min(std::max(int(ps_ssfx_sss_quality.x), 1), 24)));
+	pushDef("SSFX_SSS_DIR_QUALITY", c_ssfx_sss_dir_quality);
+
+	xr_sprintf(c_ssfx_sss_omni_quality, "%d", u8(std::min(std::max(int(ps_ssfx_sss_quality.y), 1), 12)));
+	pushDef("SSFX_SSS_OMNI_QUALITY", c_ssfx_sss_omni_quality);
+
+	if (o.ssfx_core) pushDef("DT_HAS_SSS_CORE", "1");
+	if (o.ssfx_motionvectors) pushDef("DT_HAS_SSS_MV", "1");
+
+	xr_sprintf(c_shader_bus, "%d", ShaderBus::version());
+	pushDef("SHADER_BUS", c_shader_bus);
+
+	// Terminate defines array
+	defines[def_it] = { nullptr, nullptr };
+
+	// Upgrade legacy targets to SM 5.0
+	if (pTarget && 0 == xr_strcmp(pFunctionName, "main"))
+	{
+		switch (pTarget[0])
+		{
+		case 'v': pTarget = "vs_5_0"; break;
+		case 'p': pTarget = "ps_5_0"; break;
+		case 'g': pTarget = "gs_5_0"; break;
+		case 'h': pTarget = "hs_5_0"; break;
+		case 'd': pTarget = "ds_5_0"; break;
+		case 'c': pTarget = "cs_5_0"; break;
+		default: break;
+		}
+	}
+
+	// Check DX12 disk shader cache first
+	const uint64_t keyHash = HashShaderKey(name, pTarget, pFunctionName, pSrcData, SrcDataLen, defines);
+	std::vector<uint8_t> cachedBytes;
+	if (ps_r4_shader_cache && TryLoadCachedDxbc(keyHash, cachedBytes))
+	{
+		const HRESULT hr = PopulateShaderResult(pTarget, cachedBytes.data(), cachedBytes.size(), result);
+		if (SUCCEEDED(hr))
+			return S_OK;
+	}
+
+	CR5ShaderIncluder includer;
+	Microsoft::WRL::ComPtr<ID3DBlob> codeBlob;
+	Microsoft::WRL::ComPtr<ID3DBlob> errBlob;
+
+	// Compile strict SM 5.0 first (avoids DX9 semantic aliasing like POSITION0 vs SV_Position in 3DSS scopes);
+	// fall back to D3DCOMPILE_ENABLE_BACKWARDS_COMPATIBILITY only for legacy DX9-syntax shaders.
+	const DWORD strictFlags = Flags | D3DCOMPILE_PACK_MATRIX_ROW_MAJOR;
+	HRESULT hr = D3DCompile(
+		pSrcData,
+		SrcDataLen,
+		name,
+		defines,
+		&includer,
+		pFunctionName,
+		pTarget,
+		strictFlags,
+		0,
+		&codeBlob,
+		&errBlob);
+
+	if (FAILED(hr) || !codeBlob)
+	{
+		Microsoft::WRL::ComPtr<ID3DBlob> compatCode, compatErr;
+		const HRESULT hrCompat = D3DCompile(
+			pSrcData,
+			SrcDataLen,
+			name,
+			defines,
+			&includer,
+			pFunctionName,
+			pTarget,
+			strictFlags | D3DCOMPILE_ENABLE_BACKWARDS_COMPATIBILITY,
+			0,
+			&compatCode,
+			&compatErr);
+		if (SUCCEEDED(hrCompat) && compatCode)
+		{
+			hr = hrCompat;
+			codeBlob = compatCode;
+			errBlob = compatErr;
+		}
+	}
+
+	if (FAILED(hr) || !codeBlob)
+	{
+		Msg("! [DX12] FXC compile FAILED for '%s' (%s/%s): hr=0x%08X",
+			name ? name : "?", pTarget ? pTarget : "?", pFunctionName ? pFunctionName : "?", hr);
+		if (errBlob && errBlob->GetBufferSize() > 0)
+			Msg("! [DX12]   %s", static_cast<const char*>(errBlob->GetBufferPointer()));
+		return hr;
+	}
+
+	if (ps_r4_shader_cache)
+		SaveCachedDxbc(keyHash, codeBlob->GetBufferPointer(), codeBlob->GetBufferSize());
+
+	return PopulateShaderResult(pTarget, codeBlob->GetBufferPointer(), codeBlob->GetBufferSize(), result);
+}

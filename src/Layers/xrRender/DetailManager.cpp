@@ -346,7 +346,7 @@ void CDetailManager::UpdateVisibleM()
 	bool bSVP = false;
 	CFrustum ViewSVP;
 	float svp_ssa_boost = 1.0f;
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	if (RDEVICE.true_pip_on && RDEVICE.m_SecondViewport.IsSVPActive() && RDEVICE.matrices[1].mProject._22 > EPS && RDEVICE.matrices[0].mProject._22 > EPS)
 	{
 		Fmatrix mSVP;

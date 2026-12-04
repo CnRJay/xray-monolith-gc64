@@ -16,7 +16,7 @@ void CRender::Calculate()
 	// once per frame, gates the hybrid IsSVPFrame and the legacy SVP paths. true PiP is DX11-only, so it
 	// stays off on the DX10/9/8 renderers even if r__svpscope is set, otherwise the shared scope capture
 	// would divert the lens meshes into PiP maps those renderers never render or clear
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	Device.true_pip_on = (scope_svp_enabled != 0);
 #else
 	Device.true_pip_on = false;
@@ -27,7 +27,7 @@ void CRender::Calculate()
 	float fov_factor = _sqr(90.f / Device.fFOV);
 	u32 screen_w = T->get_width();
 	u32 screen_h = T->get_height();
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	// Under hardware upscaling (DLSS/FSR), compute SSA/LOD thresholds against display resolution
 	// rather than the downscaled internal buffer so mid/far grass and LODs are not prematurely culled.
 	if (TargetMain && TargetMain->IsScaled() && TargetMain->DisplayWidth > 0 && TargetMain->DisplayHeight > 0)

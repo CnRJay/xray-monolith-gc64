@@ -4,7 +4,36 @@
 
 //	Implementation
 
-#if defined(USE_DX11)
+#if defined(USE_DX12)
+
+IC HRESULT CreateQuery(ID3DQuery** ppQuery, D3DQUERYTYPE /*Type*/)
+{
+	if (!ppQuery) return E_INVALIDARG;
+	*ppQuery = new xrDX12::SDx12Query();
+	return S_OK;
+}
+
+IC HRESULT GetData(ID3DQuery* pQuery, void* pData, UINT DataSize, UINT /*Flags*/ = 0)
+{
+	if (pData && DataSize >= sizeof(u64))
+		*static_cast<u64*>(pData) = pQuery ? pQuery->result : 1;
+	else if (pData && DataSize >= sizeof(u32))
+		*static_cast<u32*>(pData) = pQuery ? static_cast<u32>(pQuery->result) : 1;
+	return S_OK;
+}
+
+IC HRESULT BeginQuery(ID3DQuery* /*pQuery*/)
+{
+	return S_OK;
+}
+
+IC HRESULT EndQuery(ID3DQuery* pQuery)
+{
+	if (pQuery) pQuery->result = 1;
+	return S_OK;
+}
+
+#elif defined(USE_DX11)
 
 IC HRESULT CreateQuery ( ID3DQuery **ppQuery, D3DQUERYTYPE Type)
 {
