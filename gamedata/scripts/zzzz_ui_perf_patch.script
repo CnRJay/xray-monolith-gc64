@@ -1,0 +1,141 @@
+-- Late-loading UI inventory performance patches (runs after GAMMA/SortingPlus/Mags Redux/Inventory Antifreeze)
+-- 1. Dirty-flag guard on UIInventory:UnHighlight_All() so idle frames don't re-scan every bag/cell + persistent highlight hooks.
+-- 2. Section-index pre-filter on UICellContainer:FindSimilar() turning O(N^2) stacking scans into O(1)/O(k) while preserving all custom rules.
+
+local function patch_inventory_unhighlight()
+	if not (ui_inventory and ui_inventory.UIInventory) then
+		return
+	end
+
+	local UII = ui_inventory.UIInventory
+
+	if UII.Highlight then
+		local base_Highlight = UII.Highlight
+		function UII:Highlight(sec, bag_id, ...)
+			self._ui_perf_hl_dirty = true
+			return base_Highlight(self, sec, bag_id, ...)
+		end
+	end
+
+	if UII.On_CC_Hover then
+		local base_Hover = UII.On_CC_Hover
+		function UII:On_CC_Hover(bag, idx, ...)
+			local res = base_Hover(self, bag, idx, ...)
+			if bag and idx then
+				self._ui_perf_hl_dirty = true
+			end
+			return res
+		end
+	end
+
+	if UII.Reset then
+		local base_Reset = UII.Reset
+		function UII:Reset(...)
+			self._ui_perf_hl_dirty = true
+			return base_Reset(self, ...)
+		end
+	end
+
+	if UII.UnHighlight_All then
+		local base_UnHighlight_All = UII.UnHighlight_All
+		function UII:UnHighlight_All(...)
+			if self._ui_perf_hl_dirty == false then
+				return
+			end
+			self._ui_perf_hl_dirty = false
+			return base_UnHighlight_All(self, ...)
+		end
+	end
+end
+
+local function patch_uicellcontainer_find_similar()
+	if not (utils_ui and utils_ui.UICellContainer) then
+		return
+	end
+
+	local UCC = utils_ui.UICellContainer
+
+	if UCC.Reinit then
+		local base_Reinit = UCC.Reinit
+		function UCC:Reinit(...)
+			if self.owner and self.owner._ui_perf_hl_dirty ~= nil then
+				self.owner._ui_perf_hl_dirty = true
+			end
+			return base_Reinit(self, ...)
+		end
+	end
+
+	if UCC.InvalidateDeferredDisplay then
+		local base_InvDef = UCC.InvalidateDeferredDisplay
+		function UCC:InvalidateDeferredDisplay(...)
+			if self.owner and self.owner._ui_perf_hl_dirty ~= nil then
+				self.owner._ui_perf_hl_dirty = true
+			end
+			return base_InvDef(self, ...)
+		end
+	end
+
+	if UCC.FindSimilar then
+		local base_FindSimilar = UCC.FindSimilar
+		local cand = {}
+
+		function UCC:FindSimilar(obj, sec, ...)
+			if not (obj or sec) then
+				return base_FindSimilar(self, obj, sec, ...)
+			end
+
+			if self.disable_stack then
+				return false
+			end
+
+			local sec_key = sec or (obj and obj:section())
+			if not sec_key then
+				return base_FindSimilar(self, obj, sec, ...)
+			end
+
+			local indxes = self.indx_sec and self.indx_sec[sec_key]
+			if not indxes then
+				return false
+			end
+
+			-- Showcase / stack_all already use O(1) GetCell_SEC
+			if self.showcase or self.stack_all then
+				return base_FindSimilar(self, obj, sec, ...)
+			end
+
+			-- Restrict linear self.cell scan inside vanilla utils_ui / rax_stacking_control to only cells of sec_key
+			local orig_cell = self.cell
+			local has_any = false
+			for _, idx in pairs(indxes) do
+				local ci = orig_cell[idx]
+				if ci then
+					cand[idx] = ci
+					has_any = true
+				end
+			end
+
+			if not has_any then
+				return false
+			end
+
+			self.cell = cand
+			local ok, res = pcall(base_FindSimilar, self, obj, sec, ...)
+			self.cell = orig_cell
+
+			-- Clear reusable scratch table without allocating garbage
+			for k in pairs(cand) do
+				cand[k] = nil
+			end
+
+			if not ok then
+				error(res)
+			end
+			return res
+		end
+	end
+end
+
+function on_game_start()
+	patch_inventory_unhighlight()
+	patch_uicellcontainer_find_similar()
+end

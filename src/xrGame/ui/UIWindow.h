@@ -272,6 +272,23 @@ public:
 	//обновление окна передпрорисовкой
 	virtual void Update();
 
+	// Lightweight per-traversal parent-origin & scroll-clip scopes for O(1) GetAbsoluteRect during Draw/Update
+	struct SScopedDrawOrigin
+	{
+		CUIWindow* prev_parent;
+		Fvector2 prev_origin;
+		SScopedDrawOrigin(CUIWindow* parent, const Fvector2& origin);
+		~SScopedDrawOrigin();
+	};
+	struct SScopedUpdateScrollClip
+	{
+		CUIWindow* prev_pad;
+		Frect prev_rect;
+		bool prev_active;
+		SScopedUpdateScrollClip(CUIWindow* pad, const Frect& visible_rect);
+		~SScopedUpdateScrollClip();
+	};
+
 
 	void SetPPMode();
 	void ResetPPMode();

@@ -36,6 +36,7 @@ public:
 	void Init(LPCSTR tex, LPCSTR sh, float left, float top);
 	void Render();
 	void Render(float angle);
+	void RenderClipped(const Frect& clip_client_rect);
 
 	IC void SetPos(float left, float top) { vPos.set(left, top); }
 	IC float GetPosX() { return vPos.x; }

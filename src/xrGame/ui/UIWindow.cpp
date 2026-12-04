@@ -229,16 +229,82 @@ CUIWindow::~CUIWindow()
 }
 
 
+namespace
+{
+	struct SUIDrawCtx
+	{
+		CUIWindow* parent = nullptr;
+		Fvector2 origin{0.f, 0.f};
+	};
+
+	struct SUIUpdateCtx
+	{
+		int depth = 0;
+		CUIWindow* parent = nullptr;
+		Fvector2 origin{0.f, 0.f};
+		bool check_cursor = false;
+		Fvector2 cursor_pos{0.f, 0.f};
+		// Optional scrollview clip active inside a CUIScrollView::m_pad subtree
+		bool in_scroll_clip = false;
+		bool cursor_in_scroll_clip = true;
+		Frect scroll_clip{0.f, 0.f, 0.f, 0.f};
+		// Pending pad registered by CUIScrollView::Update()
+		CUIWindow* pending_scroll_pad = nullptr;
+		Frect pending_scroll_rect{0.f, 0.f, 0.f, 0.f};
+		bool has_pending_scroll = false;
+	};
+
+	thread_local SUIDrawCtx s_draw_ctx;
+	thread_local SUIUpdateCtx s_update_ctx;
+}
+
+CUIWindow::SScopedDrawOrigin::SScopedDrawOrigin(CUIWindow* parent, const Fvector2& origin)
+	: prev_parent(s_draw_ctx.parent), prev_origin(s_draw_ctx.origin)
+{
+	s_draw_ctx.parent = parent;
+	s_draw_ctx.origin = origin;
+}
+
+CUIWindow::SScopedDrawOrigin::~SScopedDrawOrigin()
+{
+	s_draw_ctx.parent = prev_parent;
+	s_draw_ctx.origin = prev_origin;
+}
+
+CUIWindow::SScopedUpdateScrollClip::SScopedUpdateScrollClip(CUIWindow* pad, const Frect& visible_rect)
+	: prev_pad(s_update_ctx.pending_scroll_pad),
+	  prev_rect(s_update_ctx.pending_scroll_rect),
+	  prev_active(s_update_ctx.has_pending_scroll)
+{
+	s_update_ctx.pending_scroll_pad = pad;
+	s_update_ctx.pending_scroll_rect = visible_rect;
+	s_update_ctx.has_pending_scroll = (pad != nullptr);
+}
+
+CUIWindow::SScopedUpdateScrollClip::~SScopedUpdateScrollClip()
+{
+	s_update_ctx.pending_scroll_pad = prev_pad;
+	s_update_ctx.pending_scroll_rect = prev_rect;
+	s_update_ctx.has_pending_scroll = prev_active;
+}
+
 void CUIWindow::Draw()
 {
 	PROF_EVENT("CUIWindow::Draw", PROF_CAT(UI));
-	xrCriticalSectionGuard guard(csUi);
-	for (CUIWindow* W : m_ChildWndList)
+	if (!m_ChildWndList.empty())
 	{
-		if (!W)		continue;
-		if (!W->IsShown())		continue;
-		if (W->GetCustomDraw())	continue;
-		W->Draw();
+		Frect my_abs;
+		GetAbsoluteRect(my_abs);
+		SScopedDrawOrigin scope(this, my_abs.lt);
+
+		xrCriticalSectionGuard guard(csUi);
+		for (CUIWindow* W : m_ChildWndList)
+		{
+			if (!W)		continue;
+			if (!W->IsShown())		continue;
+			if (W->GetCustomDraw())	continue;
+			W->Draw();
+		}
 	}
 #ifdef DEBUG
 	if (g_show_wnd_rect2) {
@@ -259,16 +325,63 @@ void CUIWindow::Draw(float x, float y)
 void CUIWindow::Update()
 {
 	PROF_EVENT("CUIWindow::Update", PROF_CAT(UI));
-	CUIDialogWnd* TIR = CurrentGameUI() ? CurrentGameUI()->TopInputReceiver() : nullptr;
 
-	if (GetUICursor().IsVisible() || (TIR && !TIR->NeedCursor()))
+	const bool is_root_call = (s_update_ctx.depth == 0);
+	if (is_root_call)
 	{
-		bool cursor_on_window;
+		CUIDialogWnd* TIR = CurrentGameUI() ? CurrentGameUI()->TopInputReceiver() : nullptr;
+		s_update_ctx.check_cursor = GetUICursor().IsVisible() || (TIR && !TIR->NeedCursor());
+		if (s_update_ctx.check_cursor)
+			s_update_ctx.cursor_pos = GetUICursor().GetCursorPosition();
+	}
 
-		Fvector2 temp = GetUICursor().GetCursorPosition();
-		Frect r;
-		GetAbsoluteRect(r);
-		cursor_on_window = !!r.in(temp) && HitClipPass(temp);
+	const bool prev_in_scroll = s_update_ctx.in_scroll_clip;
+	const bool prev_cursor_in_scroll = s_update_ctx.cursor_in_scroll_clip;
+	const Frect prev_scroll_clip = s_update_ctx.scroll_clip;
+
+	if (s_update_ctx.has_pending_scroll && this == s_update_ctx.pending_scroll_pad)
+	{
+		s_update_ctx.in_scroll_clip = true;
+		if (prev_in_scroll)
+		{
+			if (!s_update_ctx.scroll_clip.intersection(prev_scroll_clip, s_update_ctx.pending_scroll_rect))
+				s_update_ctx.scroll_clip.set(0.f, 0.f, 0.f, 0.f);
+		}
+		else
+		{
+			s_update_ctx.scroll_clip = s_update_ctx.pending_scroll_rect;
+		}
+		s_update_ctx.cursor_in_scroll_clip =
+			s_update_ctx.check_cursor && !!s_update_ctx.scroll_clip.in(s_update_ctx.cursor_pos);
+	}
+
+	Frect r;
+	const bool have_children = !m_ChildWndList.empty();
+	const bool need_abs_rect = have_children || (s_update_ctx.check_cursor && s_update_ctx.cursor_in_scroll_clip);
+	if (need_abs_rect)
+	{
+		if (m_pParentWnd == nullptr)
+		{
+			GetWndRect(r);
+		}
+		else if (s_update_ctx.parent == m_pParentWnd)
+		{
+			GetWndRect(r);
+			r.add(s_update_ctx.origin.x, s_update_ctx.origin.y);
+		}
+		else
+		{
+			GetAbsoluteRect(r);
+		}
+	}
+
+	if (s_update_ctx.check_cursor)
+	{
+		bool cursor_on_window = false;
+		if (s_update_ctx.cursor_in_scroll_clip)
+		{
+			cursor_on_window = !!r.in(s_update_ctx.cursor_pos) && HitClipPass(s_update_ctx.cursor_pos);
+		}
 		// RECEIVE and LOST focus
 		if (m_bCursorOverWindow != cursor_on_window)
 		{
@@ -279,16 +392,34 @@ void CUIWindow::Update()
 		}
 	}
 
-    {
-        xrCriticalSectionGuard guard(csUi);
-        for (WINDOW_LIST_it it = m_ChildWndList.begin(); m_ChildWndList.end() != it; ++it)
-        {
-            if (!(*it)->IsShown()) continue;
-            (*it)->Update();
-        }
-    }
+	if (have_children)
+	{
+		CUIWindow* const prev_parent = s_update_ctx.parent;
+		const Fvector2 prev_origin = s_update_ctx.origin;
+		s_update_ctx.parent = this;
+		s_update_ctx.origin = r.lt;
+		++s_update_ctx.depth;
 
-    CollectGarbage();
+		{
+			xrCriticalSectionGuard guard(csUi);
+			for (WINDOW_LIST_it it = m_ChildWndList.begin(); m_ChildWndList.end() != it; ++it)
+			{
+				if (!(*it)->IsShown()) continue;
+				(*it)->Update();
+			}
+		}
+
+		--s_update_ctx.depth;
+		s_update_ctx.parent = prev_parent;
+		s_update_ctx.origin = prev_origin;
+	}
+
+	s_update_ctx.in_scroll_clip = prev_in_scroll;
+	s_update_ctx.cursor_in_scroll_clip = prev_cursor_in_scroll;
+	s_update_ctx.scroll_clip = prev_scroll_clip;
+
+	if (!m_ChildWndToDelete.empty())
+		CollectGarbage();
 }
 
 void CUIWindow::CollectGarbage()
@@ -310,8 +441,8 @@ void CUIWindow::AttachChild(CUIWindow* pChild)
 	R_ASSERT(pChild);
 	if (!pChild) return;
 
-	// Ncenka: Print in console instead of crash
-	if (IsChild(pChild)) {
+	// Ncenka: Print in console instead of crash (O(1) fast check avoids O(N^2) AttachChild on large grids)
+	if (pChild->GetParent() == this && IsChild(pChild)) {
 		Msg("!CUIWindow::AttachChild, %s child element is already attached to %s", pChild->WindowName_script(), WindowName_script());
 		return;
 	}
@@ -367,19 +498,32 @@ void CUIWindow::DetachAll()
 
 void CUIWindow::GetAbsoluteRect(Frect& r)
 {
-	if (GetParent() == NULL)
+	GetWndRect(r);
+	if (m_pParentWnd == NULL)
+		return;
+
+	if (s_draw_ctx.parent == m_pParentWnd)
 	{
-		GetWndRect(r);
+		r.add(s_draw_ctx.origin.x, s_draw_ctx.origin.y);
 		return;
 	}
-	GetParent()->GetAbsoluteRect(r);
 
-	Frect rr;
-	GetWndRect(rr);
-	r.left += rr.left;
-	r.top += rr.top;
-	r.right = r.left + GetWidth();
-	r.bottom = r.top + GetHeight();
+	if (s_update_ctx.depth > 0 && s_update_ctx.parent == m_pParentWnd)
+	{
+		r.add(s_update_ctx.origin.x, s_update_ctx.origin.y);
+		return;
+	}
+
+	float ox = 0.0f;
+	float oy = 0.0f;
+	for (CUIWindow* p = m_pParentWnd; p != NULL; p = p->m_pParentWnd)
+	{
+		Frect pr;
+		p->GetWndRect(pr);
+		ox += pr.left;
+		oy += pr.top;
+	}
+	r.add(ox, oy);
 }
 
 //реакция на мышь

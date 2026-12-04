@@ -120,11 +120,28 @@ void CUIProgressBar::Draw()
 	Frect rect;
 	GetAbsoluteRect(rect);
 
+	// Scissor-cull off-screen progress bars before touching scissor state or drawing
+	const bool is_2d = (UI().m_currentPointType != IUIRender::pttLIT);
+	if (is_2d && !UI().m_Scissors.empty() && !rect.intersected(UI().m_Scissors.top()))
+	{
+		m_last_render_frame = Device.dwFrame;
+		return;
+	}
+
+	const bool can_clip_uv = is_2d && !CUIWindow::AnyClipEnabled();
+
 	if (m_bBackgroundPresent)
 	{
-		UI().PushScissor(rect);
-		m_UIBackgroundItem.Draw();
-		UI().PopScissor();
+		if (can_clip_uv && m_UIBackgroundItem.CanDrawClipped())
+		{
+			m_UIBackgroundItem.DrawTextureClipped(rect);
+		}
+		else
+		{
+			UI().PushScissor(rect);
+			m_UIBackgroundItem.Draw();
+			UI().PopScissor();
+		}
 	}
 
 	Frect progress_rect;
@@ -153,9 +170,16 @@ void CUIProgressBar::Draw()
 		Fvector2 pos = m_UIProgressItem.GetWndPos();
 		progress_rect.add(rect.left + pos.x, rect.top + pos.y);
 
-		UI().PushScissor(progress_rect);
-		m_UIProgressItem.Draw();
-		UI().PopScissor();
+		if (can_clip_uv && m_UIProgressItem.CanDrawClipped())
+		{
+			m_UIProgressItem.DrawTextureClipped(progress_rect);
+		}
+		else
+		{
+			UI().PushScissor(progress_rect);
+			m_UIProgressItem.Draw();
+			UI().PopScissor();
+		}
 	}
 	m_last_render_frame = Device.dwFrame;
 }

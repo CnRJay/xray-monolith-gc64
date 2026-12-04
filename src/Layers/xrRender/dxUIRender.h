@@ -94,6 +94,16 @@ private:
 	ref_shader m_recorded_shader;
 	u32 m_rec_vert_start = 0;
 
+	// Per-recording state deduplication cache (reset on BeginRecord/EndRecord)
+	bool m_rec_has_shader = false;
+	bool m_rec_has_scissor = false;
+	bool m_rec_scissor_enabled = false;
+	Irect m_rec_scissor{};
+	bool m_rec_has_aref = false;
+	int m_rec_aref = 0;
+	bool m_rec_has_cull = false;
+	int m_rec_cull = 0;
+
 	ref_geom hGeom_TL;
 	ref_geom hGeom_LIT;
 	ref_geom hGeom_Font;

@@ -100,14 +100,41 @@ void CUIStaticItem::RenderInternal(const Fvector2& in_pos)
 	if (UI().m_currentPointType == IUIRender::pttLIT)
 		offset = 0.0f;
 
-	// clip poly
-	sPoly2D S;
-	S.resize(4);
-
 	LTp.x += offset;
 	LTp.y += offset;
 	RBp.x += offset;
 	RBp.y += offset;
+
+	// Fast axis-aligned clip path for standard 2D UI quads (avoids sPoly2D + 4-plane Sutherland-Hodgman)
+	if (UI().m_currentPointType != IUIRender::pttLIT && !UI().HasCustomClip())
+	{
+		const Frect fr = { 0.0f, 0.0f, UI().ClientToScreenScaledX(UI_BASE_WIDTH), UI().ClientToScreenScaledY(UI_BASE_HEIGHT) };
+		if (RBp.x <= fr.x1 || LTp.x >= fr.x2 || RBp.y <= fr.y1 || LTp.y >= fr.y2)
+			return;
+
+		const float invW = (RBp.x > LTp.x) ? (1.0f / (RBp.x - LTp.x)) : 0.0f;
+		const float invH = (RBp.y > LTp.y) ? (1.0f / (RBp.y - LTp.y)) : 0.0f;
+		const float du = RBt.x - LTt.x;
+		const float dv = RBt.y - LTt.y;
+
+		if (LTp.x < fr.x1) { LTt.x += (fr.x1 - LTp.x) * invW * du; LTp.x = fr.x1; }
+		if (RBp.x > fr.x2) { RBt.x -= (RBp.x - fr.x2) * invW * du; RBp.x = fr.x2; }
+		if (LTp.y < fr.y1) { LTt.y += (fr.y1 - LTp.y) * invH * dv; LTp.y = fr.y1; }
+		if (RBp.y > fr.y2) { RBt.y -= (RBp.y - fr.y2) * invH * dv; RBp.y = fr.y2; }
+
+		UIRender->PushPoint(LTp.x, LTp.y, 0, dwColor, LTt.x, LTt.y);
+		UIRender->PushPoint(RBp.x, LTp.y, 0, dwColor, RBt.x, LTt.y);
+		UIRender->PushPoint(RBp.x, RBp.y, 0, dwColor, RBt.x, RBt.y);
+
+		UIRender->PushPoint(LTp.x, LTp.y, 0, dwColor, LTt.x, LTt.y);
+		UIRender->PushPoint(RBp.x, RBp.y, 0, dwColor, RBt.x, RBt.y);
+		UIRender->PushPoint(LTp.x, RBp.y, 0, dwColor, LTt.x, RBt.y);
+		return;
+	}
+
+	// clip poly
+	sPoly2D S;
+	S.resize(4);
 
 	S[0].set(LTp.x, LTp.y, LTt.x, LTt.y); // LT
 	S[1].set(RBp.x, LTp.y, RBt.x, LTt.y); // RT
@@ -218,6 +245,31 @@ void CUIStaticItem::RenderInternal(float angle)
 void CUIStaticItem::Render()
 {
 	VERIFY(g_bRendering);
+
+	// Early scissor & viewport reject before emitting shader/primitive commands
+	if (UI().m_currentPointType != IUIRender::pttLIT && uFlags.test(flValidSize))
+	{
+		if (vSize.x <= 0.0f || vSize.y <= 0.0f)
+			return;
+
+		const float x1 = vPos.x;
+		const float y1 = vPos.y;
+		const float x2 = x1 + vSize.x;
+		const float y2 = y1 + vSize.y;
+
+		if (!UI().m_Scissors.empty())
+		{
+			const Frect& sc = UI().m_Scissors.top();
+			if (x2 <= sc.x1 || x1 >= sc.x2 || y2 <= sc.y1 || y1 >= sc.y2)
+				return;
+		}
+		else if (!UI().HasCustomClip())
+		{
+			if (x2 <= 0.0f || x1 >= UI_BASE_WIDTH || y2 <= 0.0f || y1 >= UI_BASE_HEIGHT)
+				return;
+		}
+	}
+
 	UIRender->SetShader(*hShader);
 
 	// the world space pass clips twice, so a clipped quad can have up to eight vertices
@@ -230,9 +282,122 @@ void CUIStaticItem::Render()
 	UIRender->FlushPrimitive();
 }
 
+void CUIStaticItem::RenderClipped(const Frect& clip_client_rect)
+{
+	VERIFY(g_bRendering);
+	if (!uFlags.test(flValidSize) || vSize.x <= 0.0f || vSize.y <= 0.0f)
+		return;
+
+	const float x0 = vPos.x;
+	const float y0 = vPos.y;
+	const float x1 = x0 + vSize.x;
+	const float y1 = y0 + vSize.y;
+
+	const float cx0 = _max(x0, clip_client_rect.x1);
+	const float cy0 = _max(y0, clip_client_rect.y1);
+	const float cx1 = _min(x1, clip_client_rect.x2);
+	const float cy1 = _min(y1, clip_client_rect.y2);
+	if (cx0 >= cx1 || cy0 >= cy1)
+		return;
+
+	if (!UI().m_Scissors.empty())
+	{
+		const Frect& sc = UI().m_Scissors.top();
+		if (cx1 <= sc.x1 || cx0 >= sc.x2 || cy1 <= sc.y1 || cy0 >= sc.y2)
+			return;
+	}
+
+	UIRender->SetShader(*hShader);
+
+	Fvector2 ts;
+	UIRender->GetActiveTextureResolution(ts);
+	if (!uFlags.test(flValidTextureRect))
+		SetTextureRect(Frect().set(0, 0, ts.x, ts.y));
+
+	Fvector2 pos;
+	UI().ClientToScreenScaled(pos, x0, y0);
+	UI().AlignPixel(pos.x);
+	UI().AlignPixel(pos.y);
+
+	Fvector2 fullSz;
+	UI().ClientToScreenScaled(fullSz, vSize.x, vSize.y);
+
+	const float fx0 = (cx0 - x0) / vSize.x;
+	const float fx1 = (cx1 - x0) / vSize.x;
+	const float fy0 = (cy0 - y0) / vSize.y;
+	const float fy1 = (cy1 - y0) / vSize.y;
+
+	Fvector2 LTp, RBp;
+	LTp.set(pos.x + fullSz.x * fx0 - 0.5f, pos.y + fullSz.y * fy0 - 0.5f);
+	RBp.set(pos.x + fullSz.x * fx1 - 0.5f, pos.y + fullSz.y * fy1 - 0.5f);
+
+	const Frect fr = { 0.0f, 0.0f, UI().ClientToScreenScaledX(UI_BASE_WIDTH), UI().ClientToScreenScaledY(UI_BASE_HEIGHT) };
+	if (RBp.x <= fr.x1 || LTp.x >= fr.x2 || RBp.y <= fr.y1 || LTp.y >= fr.y2)
+		return;
+
+	Frect uv;
+	ComputeRenderUV(uv);
+	Fvector2 LTt, RBt;
+	LTt.set((uv.x1 + (uv.x2 - uv.x1) * fx0) / ts.x, (uv.y1 + (uv.y2 - uv.y1) * fy0) / ts.y);
+	RBt.set((uv.x1 + (uv.x2 - uv.x1) * fx1) / ts.x, (uv.y1 + (uv.y2 - uv.y1) * fy1) / ts.y);
+
+	const float invW = (RBp.x > LTp.x) ? (1.0f / (RBp.x - LTp.x)) : 0.0f;
+	const float invH = (RBp.y > LTp.y) ? (1.0f / (RBp.y - LTp.y)) : 0.0f;
+	const float du = RBt.x - LTt.x;
+	const float dv = RBt.y - LTt.y;
+
+	if (LTp.x < fr.x1) { LTt.x += (fr.x1 - LTp.x) * invW * du; LTp.x = fr.x1; }
+	if (RBp.x > fr.x2) { RBt.x -= (RBp.x - fr.x2) * invW * du; RBp.x = fr.x2; }
+	if (LTp.y < fr.y1) { LTt.y += (fr.y1 - LTp.y) * invH * dv; LTp.y = fr.y1; }
+	if (RBp.y > fr.y2) { RBt.y -= (RBp.y - fr.y2) * invH * dv; RBp.y = fr.y2; }
+
+	UIRender->StartPrimitive(6, IUIRender::ptTriList, UI().m_currentPointType);
+	UIRender->PushPoint(LTp.x, LTp.y, 0, dwColor, LTt.x, LTt.y);
+	UIRender->PushPoint(RBp.x, LTp.y, 0, dwColor, RBt.x, LTt.y);
+	UIRender->PushPoint(RBp.x, RBp.y, 0, dwColor, RBt.x, RBt.y);
+	UIRender->PushPoint(LTp.x, LTp.y, 0, dwColor, LTt.x, LTt.y);
+	UIRender->PushPoint(RBp.x, RBp.y, 0, dwColor, RBt.x, RBt.y);
+	UIRender->PushPoint(LTp.x, RBp.y, 0, dwColor, LTt.x, RBt.y);
+	UIRender->FlushPrimitive();
+}
+
 void CUIStaticItem::Render(float angle)
 {
 	VERIFY(g_bRendering);
+
+	// Early scissor reject for off-screen rotated icons (e.g., rotated weapons inside scrollviews)
+	if (UI().m_currentPointType != IUIRender::pttLIT && uFlags.test(flValidSize) && !UI().m_Scissors.empty())
+	{
+		const float cosA = _cos(angle);
+		const float sinA = _sin(angle);
+		const float kx = UI().get_current_kx();
+		Fvector2 pivot;
+		if (!uFlags.test(flValidHeadingPivot))
+			pivot.set(vSize.x * 0.5f, vSize.y * 0.5f);
+		else
+			pivot.set(vHeadingPivot.x, vHeadingPivot.y);
+
+		Fvector2 offset;
+		offset.add(vPos, vHeadingOffset);
+
+		const float cx[4] = { 0.f, vSize.x, vSize.x, 0.f };
+		const float cy[4] = { 0.f, 0.f, vSize.y, vSize.y };
+		float minX = flt_max, minY = flt_max, maxX = -flt_max, maxY = -flt_max;
+		for (int i = 0; i < 4; ++i)
+		{
+			const float tx = cx[i] - pivot.x;
+			const float ty = cy[i] - pivot.y;
+			const float px = (tx * cosA + ty * sinA) * kx + pivot.x + offset.x;
+			const float py = (ty * cosA - tx * sinA) + pivot.y + offset.y;
+			if (px < minX) minX = px;
+			if (px > maxX) maxX = px;
+			if (py < minY) minY = py;
+			if (py > maxY) maxY = py;
+		}
+		const Frect& sc = UI().m_Scissors.top();
+		if (maxX <= sc.x1 || minX >= sc.x2 || maxY <= sc.y1 || minY >= sc.y2)
+			return;
+	}
 
 	UIRender->SetShader(*hShader);
 	UIRender->StartPrimitive(32, IUIRender::ptTriList, UI().m_currentPointType);

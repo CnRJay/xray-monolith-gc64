@@ -393,7 +393,8 @@ void CUILines::Draw(float x, float y)
 		return;
 
 	R_ASSERT(m_pFont);
-	m_pFont->SetColor(m_dwTextColor);
+	const bool has_scissor = (UI().m_currentPointType != IUIRender::pttLIT) && !UI().m_Scissors.empty();
+	const Frect sc = has_scissor ? UI().m_Scissors.top() : Frect().set(0, 0, 0, 0);
 
 	if (!uFlags.is(flComplexMode))
 	{
@@ -402,6 +403,16 @@ void CUILines::Draw(float x, float y)
 
 		text_pos.x = x + GetIndentByAlign();
 		text_pos.y = y + GetVIndentByAlign();
+
+		if (has_scissor)
+		{
+			float line_h = m_pFont->GetHeight();
+			UI().ClientToScreenScaledHeight(line_h);
+			if (text_pos.y > sc.y2 + line_h || (text_pos.y + line_h * 2.0f) < sc.y1)
+				return;
+		}
+
+		m_pFont->SetColor(m_dwTextColor);
 		UI().ClientToScreenScaled(text_pos);
 
 		if (uFlags.test(flPasswordMode))
@@ -440,14 +451,24 @@ void CUILines::Draw(float x, float y)
 		UI().ClientToScreenScaledHeight(height);
 
 		u32 size = m_lines.size();
+		if (has_scissor && (pos.y > sc.y2 + height || (pos.y + height * float(size)) < sc.y1 - height))
+			return;
 
+		m_pFont->SetColor(m_dwTextColor);
 		m_pFont->SetAligment((CGameFont::EAligment)m_eTextAlign);
+		bool emitted_any = false;
 		for (int i = 0; i < (int)size; i++)
 		{
-			pos.x = x + GetIndentByAlign();
-			m_lines[i].Draw(m_pFont, pos.x, pos.y);
+			if (!has_scissor || (pos.y <= sc.y2 + height && (pos.y + height) >= sc.y1 - height))
+			{
+				pos.x = x + GetIndentByAlign();
+				m_lines[i].Draw(m_pFont, pos.x, pos.y);
+				emitted_any = true;
+			}
 			pos.y += height;
 		}
+		if (!emitted_any)
+			return;
 	}
 	m_pFont->OnRender();
 }
