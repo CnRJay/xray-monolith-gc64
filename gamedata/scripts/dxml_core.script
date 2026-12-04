@@ -196,767 +196,716 @@ end
 local parser = slaxml.SLAXML()
 local parser_options = {stripWhitespace = true}
 
-function xml_object(xml_file_name, xml_string, xml_table)
-	local t = {
-		xml_string = xml_string,
-		xml_table = xml_table,
-	}
+local function setParent(node, parent)
+	node.parent = parent
+	if node.kids then
+		for _, child in ipairs(node.kids) do
+			setParent(child, node)
+		end
+	end
+end
 
-	local function setParent(node, parent)
-		node.parent = parent
-		if node.kids then
-			for _, child in ipairs(node.kids) do
-				setParent(child, node)
+local function concat_attr(attr, sep)
+	if is_empty(attr) then
+		return ""
+	end
+
+	sep = sep or " "
+	local parts = {}
+	local n = 0
+	for k, v in pairs(attr) do
+		n = n + 1
+		parts[n] = k .. '=' .. v
+	end
+	return table.concat(parts, sep)
+end
+
+-- Find element by CSS-like selector (cached per query string)
+local css_query_cache = {}
+local function cssQuery(query)
+	local cached = css_query_cache[query]
+	if cached then
+		return cached
+	end
+
+	-- Parse query
+	local query_table = {}
+	local function add_element(type, value)
+		table_insert(query_table, {
+			type = type,
+			value = value,
+			attr = {},
+		})
+	end
+	local current_element = ""
+	local current_selector = ""
+	local current_attr_key = ""
+	local current_attr_value = ""
+	local q_state = ""
+	local norm = trim(one_space(query))
+	for i = 1, norm:len() + 1 do
+		local c = norm:sub(i, i)
+		if q_state == "" then
+			if c:find("[%a_]") then
+				q_state = "element"
+				current_element = current_element .. c
 			end
-		end
-	end
-
-	-- Check if node is Processing Instruction
-	t.isPi = function(self, el)
-		return el.el:sub(1, 1) == "?"
-	end
-
-	-- Check if node is DOM element
-	t.isElement = function(self, el)
-		return el.el:sub(1, 1) == "<"
-	end
-
-	-- Check if node is text
-	t.isText = function(self, el)
-		return el.el:sub(1, 1) == "#"
-	end
-
-	-- Get element name
-	t.getElementName = function(self, el)
-		if self:isElement(el) then
-			local name = str_explode(el.el:sub(2), " ")
-			return name[1]
-		end
-	end
-
-	-- Get element name and attributes
-	-- If attribute has value - it will be string type, convert to number in your scripts if you need to
-	t.getElement = function(self, el)
-		if self:isElement(el) then
-			local res = {}
-			local e = str_explode_lim(el.el:sub(2), " ", 1)
-			res.name = e[1]
-			res.attr = {}
-			if e[2] then
-				local attrs = str_explode(e[2], " ")
-				for i, attr in ipairs(attrs) do
-					local a = str_explode(attr, "=")
-					if not a[2] then
-						res.attr[a[1]] = true
-					else
-						res.attr[a[1]] = a[2]
-					end
+		elseif q_state == "element" then
+			if c:find("[%w_]") then
+				-- Still reading element
+				current_element = current_element .. c
+			elseif c:find("[%s>+~]") then
+				q_state = "selector"
+				add_element("element", current_element)
+				current_selector = c
+				current_element = ""
+			elseif c == "[" then
+				q_state = "attr"
+				add_element("element", current_element)
+				current_element = ""
+			elseif c == "" then
+				add_element("element", current_element)
+			end
+		elseif q_state == "attr" then
+			if c == "]" then
+				q_state = "attr_end"
+			elseif c:find("[%a_]") then
+				q_state = "attr_key"
+				current_attr_key = current_attr_key .. c
+			end
+		elseif q_state == "attr_key" then
+			if c == "=" then
+				q_state = "attr_value"
+			elseif c:find("[%w_]") then
+				-- Still reading attribute key
+				current_attr_key = current_attr_key .. c
+			end
+		elseif q_state == "attr_value" then
+			if c == "]" then
+				q_state = "attr_end"
+				current_attr_value = trim(current_attr_value)
+				if current_attr_value:sub(1,1):find("['\"]") then
+					current_attr_value = current_attr_value:sub(2)
 				end
+				if current_attr_value:sub(-1):find("['\"]") then
+					current_attr_value = current_attr_value:sub(1, -2)
+				end
+				query_table[#query_table].attr[current_attr_key] = current_attr_value
+				current_attr_key = ""
+				current_attr_value = ""
+			else
+				current_attr_value = current_attr_value .. c
 			end
-			return res
+		elseif q_state == "attr_end" then
+			if c:find("[%s>+~]") then
+				q_state = "selector"
+				current_selector = c
+			elseif c == "[" then
+				q_state = "attr"
+			end
+		elseif q_state == "selector" then
+			if c:find("[>+~]") then
+				current_selector = c
+			elseif c == "[" then
+				q_state = "attr"
+			elseif c:find("[%a_]") then
+				add_element("selector", current_selector)
+				q_state = "element"
+				current_element = current_element .. c
+			end
 		end
 	end
+	css_query_cache[query] = query_table
+	return query_table
+end
 
-	-- Get xml root
-	-- If xml has single child element of !doc node (for example <w> tag in ui_options.xml), this child will be considered the root
-	-- Otherwise the root will be !doc node
-	t.getRoot = function(self)
-		local root_pos = 1
-		if is_empty(self.xml_table.kids) then
-			return self.xml_table
+local xml_object_methods = {}
+
+-- Check if node is Processing Instruction
+function xml_object_methods:isPi(el)
+	return el.el:sub(1, 1) == "?"
+end
+
+-- Check if node is DOM element
+function xml_object_methods:isElement(el)
+	return el.el:sub(1, 1) == "<"
+end
+
+-- Check if node is text
+function xml_object_methods:isText(el)
+	return el.el:sub(1, 1) == "#"
+end
+
+-- Get element name
+function xml_object_methods:getElementName(el)
+	if self:isElement(el) then
+		local sp = string_find(el.el, " ", 2, true)
+		if sp then
+			return el.el:sub(2, sp - 1)
 		end
-
-		if is_empty(self.xml_table.kids[root_pos]) then
-			return self.xml_table
-		end
-
-		if self:isPi(self.xml_table.kids[root_pos]) then
-			root_pos = 2
-		end
-
-		if self.xml_table.kids[root_pos] and self.xml_table.kids[root_pos].el then
-			if self.xml_table.kids[root_pos + 1] then
-				return self.xml_table
-			end
-			return self.xml_table.kids[root_pos]
-		end
-
-		return self.xml_table
+		return el.el:sub(2)
 	end
+end
 
-	-- Find element by information in args table
-	-- args table may have structures:
-	--[[
-		args = {
-			name = "element_name",
-			attr = {
-				attr1 = 32,
-				attr2 = "myattr",
-			}
-		}
-
-		OR (for multiple query search)
-
-		args = {
-			{
-				name = "element_name",
-				attr = {
-					attr1 = 32,
-					attr2 = "myattr",
-				},
-			},
-			{
-				name = "element_name2",
-				attr = {
-					attr1 = 544,
-				},
-			},
-			...
-		}
-	--]]
-	-- one of <name, attr> fields must exist in args table
-	-- where argument is optional and specifies sub-table in self.xml_table to search
-	-- returns table that contains elements sub-tables from self.xml_table that matches args
-	t.findElement = function(self, args, where)
-		if is_empty(args) then
-			print_parser_error(xml_file_name, "args query table is empty")
-			return
-		end
-
-		-- Convert to multiple args table
-		if args.name or args.attr then
-			args = {args}
-		end
-
-		where = where and where.kids or self:getRoot().kids		
+-- Get element name and attributes
+-- If attribute has value - it will be string type, convert to number in your scripts if you need to
+function xml_object_methods:getElement(el)
+	if self:isElement(el) then
 		local res = {}
-
-		xml_walk(where, function(v)
-			local el = self:getElement(v)
-			if not el then
-				return
-			end
-
-			for i = 1, #args do
-				local arg = args[i]
-				if self:checkElement(v, arg) then
-					res[#res + 1] = v
-					break
-				end
-			end
-		end)
-
-		if is_empty(res) then
-			if xml_string_debug_enabled then
-				print_parser_error(xml_file_name, "no elements were found with supplied query")
-				print_r_xml(args)
-			end
-			return
-		end
-		return res
-	end
-
-	-- Check if element is fulfilling the args table query
-	-- Args structure is similar to findElement function
-	t.checkElement = function(self, el, args)
-		-- Filter element to match query
-		local check_table = {}
-		local arg = args
-		local v = el
-		local el = self:getElement(v)
-		if not el then return end
-
-		for key, value in pairs(el) do
-			if arg[key] then
-				check_table[key] = value
-			end
-		end
-
-		-- If arg table and filtered element is equal - found element
-		local found = true
-		if arg.name and arg.name ~= check_table.name then
-			found = false
-		elseif check_table.attr then
-			for arg_key, arg_value in pairs(arg.attr) do
-				if arg_value ~= check_table.attr[arg_key] then
-					found = false
+		local e = str_explode_lim(el.el:sub(2), " ", 1)
+		res.name = e[1]
+		res.attr = {}
+		if e[2] then
+			local attrs = str_explode(e[2], " ")
+			for i, attr in ipairs(attrs) do
+				local a = str_explode(attr, "=")
+				if not a[2] then
+					res.attr[a[1]] = true
+				else
+					res.attr[a[1]] = a[2]
 				end
 			end
 		end
-		if found then
-			return el
-		end
-	end
-
-	-- Iterate children elements of element
-	-- callback is function(v, i), v is current child element, i - child number
-	-- return true in callback function will stop iteration
-	t.iterateChildren = function(self, el, callback)
-		if not callback then
-			print_parser_error(xml_file_name, "callback not specified for iterateChildren")
-			return
-		end
-		for i, v in ipairs(el.kids) do
-			if callback(v, i) then
-				return
-			end
-		end
-	end
-
-	-- Find siblinds of the element by information in args table
-	-- Args structure is similar to findElement function
-	t.findSiblings = function(self, el, args, first)
-		if not el.parent then return end
-
-		-- Convert to multiple args table
-		if args.name or args.attr then
-			args = {args}
-		end
-
-		local res = {}
-		local el_pos
-		self:iterateChildren(el.parent, function(v, i)
-			if v == el then
-				el_pos = i
-				return
-			end
-			if el_pos and i > el_pos then
-				for i = 1, #args do
-					local arg = args[i]
-					if self:checkElement(v, arg) then
-						res[#res + 1] = v
-						return first
-					end
-				end
-			end
-		end)
-
-		if is_empty(res) then
-			print_parser_error(xml_file_name, "no siblings were found with supplied query")
-			print_r_xml(args)
-			return
-		end
-
 		return res
 	end
+end
 
-	-- Find closest sibling of the element by information in args table
-	-- Args structure is similar to findElement function
-	t.findFirstSibling = function(self, el, args)
-		return self:findSiblings(el, args, true)
+-- Get xml root
+-- If xml has single child element of !doc node (for example <w> tag in ui_options.xml), this child will be considered the root
+-- Otherwise the root will be !doc node
+function xml_object_methods:getRoot()
+	local xml_table = self.xml_table
+	local root_pos = 1
+	if is_empty(xml_table.kids) then
+		return xml_table
 	end
 
-	local function concat_attr(attr, sep)
-		if is_empty(attr) then
-			return ""
-		end
-
-		sep = sep or " "
-		local res = ""
-		for k, v in pairs(attr) do
-			res = res .. sep .. k .. '=' .. v
-		end
-		return res:sub(sep:len() + 1)
+	if is_empty(xml_table.kids[root_pos]) then
+		return xml_table
 	end
 
-	-- Get position of element relative to others
-	t.getElementPosition = function(self, el)
-		local pos
-		self:iterateChildren(el.parent, function(v, i)
-			if v == el then
-				pos = i
-				return true
-			end
-		end)
-		return pos
+	if self:isPi(xml_table.kids[root_pos]) then
+		root_pos = 2
 	end
 
-	-- Convert table structure of element to suitable for xml_table
-	-- Args structure is similar to 
-	t.convertElement = function(self, args)
-		if is_empty(args) or not args.name then
-			print_parser_error(xml_file_name, "you trying to convert empty table")
-			return
+	if xml_table.kids[root_pos] and xml_table.kids[root_pos].el then
+		if xml_table.kids[root_pos + 1] then
+			return xml_table
 		end
-
-		args.attr = args.attr or {}
-		local attr_string = concat_attr(args.attr)
-		local res = {
-			el = "<" .. args.name .. (attr_string:len() > 0 and (" " .. attr_string) or ""),
-			kids = args.kids or {},
-		}
-		return res
+		return xml_table.kids[root_pos]
 	end
 
-	-- Gets attributes of element
-	t.getElementAttr = function(self, el)
-		return self:getElement(el).attr
-	end
+	return xml_table
+end
 
-	t.setElementAttr = function(self, el, args)
-		if is_empty(args) then
-			print_parser_error(xml_file_name, "you trying to set empty arguments to element")
-			return
-		end
-
-		local data = self:getElement(el)
-		if not data.attr then
-			data.attr = {}
-		end
-		for k, v in pairs(args) do
-			data.attr[k] = v
-		end
-		local convertedData = self:convertElement(data)
-		el.el = convertedData.el
-	end
-
-	-- Removes attributes of element
-	-- Args is a list of attributes to remove {"attr1", "attr2"}
-	t.removeElementAttr = function(self, el, args)
-		if is_empty(args) then
-			print_parser_error(xml_file_name, "you trying to remove arguments to element")
-			return
-		end
-
-		for i, v in ipairs(args) do
-			args[v] = true
-			args[i] = nil
-		end
-
-		local data = self:getElement(el)
-		if not data.attr then
-			return
-		end
-		for k, v in pairs(args) do
-			if v then
-				data.attr[k] = nil
-			end
-		end
-		local convertedData = self:convertElement(data)
-		el.el = convertedData.el
-	end
-
-	-- Insert element into xml table
-	-- where argument is optional and specifies an element subtable of self.xml_table to insert (default - root element)
-	-- pos argument is optional and specifies position to insert (default - in the end of node)
-	t.insertElement = function(self, args, where, pos)
-		if is_empty(args) then
-			print_parser_error(xml_file_name, "you are trying to insert empty table")
-			return
-		end
-
-		if not (args.name or args.el) then
-			print_parser_error(xml_file_name, "you are trying to insert non-element node")
-			print_r_xml(args)
-			return
-		end
-
-		where = where or self:getRoot()
-		if not where.kids then
-			where.kids = {}
-		end
-		if args.name then
-			args = self:convertElement(args)
-		end
-		pos = pos and clamp(pos, 1, #where.kids + 1) or #where.kids + 1
-		setParent(args, where)
-		table_insert(where.kids, pos, args)
-		return where.kids[pos], pos
-	end
-
-	-- Insert new element before element into xml table
-	t.insertElementBefore = function(self, args, el, after)
-		if is_empty(args) then
-			print_parser_error(xml_file_name, "you are trying to insert empty table")
-			return
-		end
-
-		if not (args.name or args.el) then
-			print_parser_error(xml_file_name, "you are trying to insert non-element node")
-			print_r_xml(args)
-			return
-		end
-
-		local parent = el and el.parent
-		if not parent or not parent.kids then
-			print_parser_error(xml_file_name, "target element has no parent")
-			print_r_xml(el)
-			return
-		end
-
-		local pos = self:getElementPosition(el)
-		if not pos then
-			print_parser_error(xml_file_name, "failed to insert element " .. (after and "after" or "before") .. "specified element")
-			print_parser_error(xml_file_name, "input element")
-			print_r_xml(args)
-			print_parser_error(xml_file_name, "target element")
-			print_r_xml(el)
-			return
-		end
-
-		if args.name then
-			args = self:convertElement(args)
-		end
-		pos = after and pos + 1 or pos
-		setParent(args, parent)
-		table_insert(parent.kids, pos, args)
-		return parent.kids[pos], pos
-	end
-
-	-- Insert new element after element into xml table
-	t.insertElementAfter = function(self, args, el)
-		return self:insertElementBefore(args, el, true)
-	end
-
-	-- Parse xml from string into table similar to xml_table
-	t.parseXMLString = function(self, xml_string)
-		local dom = parser:simple_dom(xml_string, {stripWhitespace = true, parseIncludes = true})
-		return xml_object("parseXMLString", xml_string, dom)
-	end
-
-	-- Insert from XML string into xml_table
-	-- where argument is optional and specifies an element subtable of self.xml_table to insert (default - root element)
-	-- pos argument is optional and specifies position to insert (default - to the end)
-	-- useRootNode argument is optional and will hint DXML to insert contents inside the root node if it has one instead of whole string
-	-- Returns the position of first inserted element in "where"
-	-- This function is identical to #include directive in xml files
-	t.insertFromXMLString = function(self, xml_string, where, pos, useRootNode)
-		if xml_string == "" then
-			return
-		end
-
-		where = where or self:getRoot()
-		if not where.kids then
-			where.kids = {}
-		end
-		local xml_obj = self:parseXMLString(xml_string)
-		local xml_obj_root = useRootNode and xml_obj:getRoot() or xml_obj.xml_table
-		if not xml_obj_root.kids or #xml_obj_root.kids == 0 then
-			return
-		end
-
-		local first_pos = pos and clamp(pos, 1, #where.kids + 1) or #where.kids + 1
-		for i, v in ipairs(xml_obj_root.kids) do
-			setParent(v, where)
-			table_insert(where.kids, first_pos + i - 1, v)
-		end
-		return first_pos
-	end
-
-	-- Insert from XML file
-	-- path argument should be a path to the file WITH EXTENSION (example: "gameplay\\npc_profiles.xml")
-	-- This function opens XML file inside gamedata/configs/<path> folder and inserts the contents through insertFromXMLString function
-	t.insertFromXMLFile = function(self, path, where, pos, useRootNode)
-		local p = getFS():update_path('$game_config$', '') .. path
-		local f, status, code = io.open(p, "r")
-		assert(f, ("\n\nDXML ERROR: insertFromXMLFile\nCan't read file by path %s %s"):format(p, status and status:gsub(p, "") or "nil"))
-		local contents = f:read('*all')
-		f:close()
-		return self:insertFromXMLString(contents, where, pos, useRootNode)
-	end
-
-	-- Merge from XML string, doesn't do anything for now
-	t.mergeFromXMLString = function(self, xml_string)
-
-		-- Read the override file
-		local override_xml_obj = self:parseXMLString(xml_string)
-		
-		-- Get root elements from both files
-		local current_root = self:getRoot()
-		local override_root = override_xml_obj:getRoot()
-		
-		-- If override file has no kids, nothing to do
-		if not override_root.kids or #override_root.kids == 0 then
-			return
-		end
-		
+function xml_object_methods:findElement(args, where)
+	local xml_file_name = self._xml_file_name
+	if is_empty(args) then
+		print_parser_error(xml_file_name, "args query table is empty")
 		return
 	end
 
-	t.mergeFromXMLFile = function(self, path)
-		local p = getFS():update_path('$game_config$', '') .. path
-		local f, status, code = io.open(p, "r")
-		assert(f, ("\n\nDXML ERROR: mergeFromXMLFile\nCan't read file by path %s %s"):format(p, status and status:gsub(p, "") or "nil"))
-		local contents = f:read('*all')
-		f:close()
-		return self:mergeFromXMLString(contents)
+	-- Convert to multiple args table
+	if args.name or args.attr then
+		args = {args}
 	end
 
-	-- Get text inside of element
-	-- Returns text if element contains only #text node and prints errors otherwise
-	t.getText = function(self, el)
-		if is_empty(el.kids) then
-			print_parser_error(xml_file_name, "element %s doesnt have children", el.el)
-			print_r_xml(el)
+	where = where and where.kids or self:getRoot().kids
+	local res = {}
+
+	xml_walk(where, function(v)
+		if not self:isElement(v) then
 			return
 		end
 
-		if #el.kids > 1 then
-			print_parser_error(xml_file_name, "element %s is not text only", el.el)
-			print_r_xml(el)
-			return
-		end
-
-		if not self:isText(el.kids[1]) then
-			print_parser_error(xml_file_name, "element %s child is not text node", el.el)
-			print_r_xml(el)
-			return
-		end
-
-		return el.kids[1].el:sub(2)
-	end
-
-	-- Set text inside of element
-	t.setText = function(self, el, text)
-		if not self:isElement(el) then
-			print_parser_error(xml_file_name, "you are trying to insert text into non-element node")
-			print_r_xml(el)
-			return
-		end
-
-		if not el.kids then
-			el.kids = {}
-		end
-		if is_empty(el.kids) then
-			el.kids[1] = {
-				el = "#",
-				parent = el,
-			}
-		end
-		if self:getText(el) then
-			el.kids[1].parent = el
-			el.kids[1].el = "#" .. text
-		end
-	end
-
-	-- Removes element from xml_table
-	-- the el argument is a sub-table from xml_table which is received by findElement function
-	-- in other words, the pointers should be same, otherwise it wont do anything
-	t.removeElement = function(self, el)
-		if not el or not el.parent or not el.parent.kids then
-			print_parser_error(xml_file_name, "target element has no parent")
-			print_r_xml(el)
-			return
-		end
-
-		local res, pos
-		self:iterateChildren(el.parent, function(v, i)
-			if v == el then
-				res = table_remove(el.parent.kids, i)
-				res.parent = nil
-				pos = i
-				return true
-			end
-		end)
-		return res, pos
-	end
-
-	-- Find element by CSS-like selector
-	local function cssQuery(query)
-		-- Parse query
-		local query_table = {}
-		local function add_element(type, value)
-			table_insert(query_table, {
-				type = type,
-				value = value,
-				attr = {},
-			})
-		end
-		local current_element = ""
-		local current_selector = ""
-		local current_attr_key = ""
-		local current_attr_value = ""
-		local q_state = ""
-		query = trim(one_space(query))
-		for i = 1, query:len() + 1 do
-			local c = query:sub(i, i)
-			if q_state == "" then
-				if c:find("[%a_]") then
-					q_state = "element"
-					current_element = current_element .. c
-				end
-			elseif q_state == "element" then
-				if c:find("[%w_]") then
-					-- Still reading element
-					current_element = current_element .. c
-				elseif c:find("[%s>+~]") then
-					q_state = "selector"
-					add_element("element", current_element)
-					current_selector = c
-					current_element = ""
-				elseif c == "[" then
-					q_state = "attr"
-					add_element("element", current_element)
-					current_element = ""
-				elseif c == "" then
-				    add_element("element", current_element)  
-				end
-			elseif q_state == "attr" then
-				if c == "]" then
-					q_state = "attr_end"
-				elseif c:find("[%a_]") then
-					q_state = "attr_key"
-					current_attr_key = current_attr_key .. c
-				end
-			elseif q_state == "attr_key" then
-				if c == "=" then
-					q_state = "attr_value"
-				elseif c:find("[%w_]") then
-					-- Still reading attribute key
-					current_attr_key = current_attr_key .. c
-				end
-			elseif q_state == "attr_value" then
-				if c == "]" then
-					q_state = "attr_end"
-					current_attr_value = trim(current_attr_value)
-					if current_attr_value:sub(1,1):find("['\"]") then
-						current_attr_value = current_attr_value:sub(2)
-					end
-					if current_attr_value:sub(-1):find("['\"]") then
-						current_attr_value = current_attr_value:sub(1, -2)
-					end
-					query_table[#query_table].attr[current_attr_key] = current_attr_value
-					current_attr_key = ""
-					current_attr_value = ""
-				else
-					current_attr_value = current_attr_value .. c
-				end
-			elseif q_state == "attr_end" then
-				if c:find("[%s>+~]") then
-					q_state = "selector"
-					current_selector = c
-				elseif c == "[" then
-					q_state = "attr"
-				end
-			elseif q_state == "selector" then
-				if c:find("[>+~]") then
-					current_selector = c
-				elseif c == "[" then
-					q_state = "attr"
-				elseif c:find("[%a_]") then
-					add_element("selector", current_selector)
-					q_state = "element"
-					current_element = current_element .. c
-				end
+		for i = 1, #args do
+			local arg = args[i]
+			if self:checkElement(v, arg) then
+				res[#res + 1] = v
+				break
 			end
 		end
-		return query_table
-	end
+	end)
 
-	t.selector_functions = {
-		[" "] = function(xml_obj, args, where)
-			local res = xml_obj:findElement(args, where)
-			return is_not_empty(res) and res or {}
-		end,
-		[">"] = function(xml_obj, args, where)
-			local res = {}
-			xml_obj:iterateChildren(where, function(v, i)
-				if xml_obj:checkElement(v, args) then
-					table_insert(res, v)
-				end
-			end)
-			return res
-		end,
-		["+"] = function(xml_obj, args, where)
-			local res = {}
-			local r = xml_obj:findFirstSibling(where, args)
-			if r and r[1] then
-				res[1] = r[1]
-			end
-			return res
-		end,
-		["~"] = function(xml_obj, args, where)
-			local res = xml_obj:findSiblings(where, args)
-			return is_not_empty(res) and res or {}
-		end,
-	}
-
-	t.query = function(self, query, where)
-		local query_table = cssQuery(query)
-		if is_empty(query_table) then
-			callstack()
-			print_parser_error(xml_file_name, "invalid query %s", query)
-			assert(false, ("\n\n!DXML ERROR invalid query %s"):format(query))
-			return {}
+	if is_empty(res) then
+		if xml_string_debug_enabled then
+			print_parser_error(xml_file_name, "no elements were found with supplied query")
+			print_r_xml(args)
 		end
-
-		local stack = {where or self:getRoot()}
-		local selector = self.selector_functions[" "]
-		for i, v in ipairs(query_table) do
-			if v.type == "element" then
-				local new_stack = {}
-				for _, el in ipairs(stack) do
-					local res = selector(self, {
-						name = v.value,
-						attr = v.attr
-					}, el)
-					if is_empty(res) then
-						break
-					end
-					for i, v in ipairs(res) do
-						table_insert(new_stack, v)
-					end
-				end
-				stack = new_stack
-				if is_empty(stack) then
-					if xml_string_debug_enabled then
-						print_parser_error(xml_file_name, "no elements were found matching query %s", query)
-					end
-					return {}
-				end
-			elseif v.type == "selector" then
-				selector = self.selector_functions[v.value]
-				if not selector then
-					print_parser_error(xml_file_name, "encountered unknown selector %s in query %s, abort", v.value, query)
-					return {}
-				end
-			end
-		end
-		return stack
+		return
 	end
+	return res
+end
 
-	-- Some convenient functions targeting specific XMLs
-	-- Add unique actor_dialog line for specific_character element in character_desc
-	-- pos is optional and defines where to insert the line (default - before <actor_break_dialog> line)
-	t.insertActorDialog = function(self, character_id, dialog_line, pos)
-		if not string_find(xml_file_name, "character_desc_") then
+function xml_object_methods:checkElement(el, args)
+	if not self:isElement(el) then return end
+	-- Fast-reject by element name before exploding attributes
+	if args.name then
+		local sp = string_find(el.el, " ", 2, true)
+		local ename = sp and el.el:sub(2, sp - 1) or el.el:sub(2)
+		if args.name ~= ename then
 			return
 		end
-		local el = self:query(string_format("specific_character[id=%s]", character_id))
-		el = el[1]
-		if xml_string_debug_enabled then print_parser_msg(xml_file_name, "found specific_character by id %s", character_id) end
-		local already_has_dialog
-		local actor_break_dialog_pos
-		self:iterateChildren(el, function(v, i)
-			if self:getElementName(v) == "actor_dialog" then
-				local d = self:getText(v)
-				if d == dialog_line then
-					print_parser_error(xml_file_name, "character_id %s already has actor_dialog %s", character_id, dialog_line)
-					already_has_dialog = true
-					return true
-				end
-				if d:find("break_dialog") then
-					if xml_string_debug_enabled then print_parser_msg(xml_file_name, "character_id %s found actor_break_dialog at %s", character_id, i) end
-					actor_break_dialog_pos = i
-				end
-			end 
-		end)
-		if not already_has_dialog then
-			pos = pos and clamp(pos, 1, #el.kids + 1) or actor_break_dialog_pos
-			if xml_string_debug_enabled then print_parser_msg(xml_file_name, "character_id %s inserting actor_dialog %s, pos %s", character_id, dialog_line, pos) end
-			local n_el, n_pos = self:insertElement({name = "actor_dialog"}, el, pos)
-			if n_el then
-				if xml_string_debug_enabled then print_parser_msg(xml_file_name, "character_id %s success inserted actor_dialog %s, pos %s", character_id, dialog_line, n_pos) end
-				self:setText(n_el, dialog_line)
-				return n_el, n_pos
-			else
-				print_parser_error(xml_file_name, "character_id %s failed to insert actor_dialog %s, pos %s", character_id, dialog_line, pos)
+	end
+
+	local parsed = self:getElement(el)
+	if not parsed then return end
+
+	if args.attr then
+		for arg_key, arg_value in pairs(args.attr) do
+			if arg_value ~= parsed.attr[arg_key] then
 				return
 			end
 		end
 	end
+	return parsed
+end
 
-	return t
+function xml_object_methods:iterateChildren(el, callback)
+	if not callback then
+		print_parser_error(self._xml_file_name, "callback not specified for iterateChildren")
+		return
+	end
+	for i, v in ipairs(el.kids) do
+		if callback(v, i) then
+			return
+		end
+	end
+end
+
+function xml_object_methods:findSiblings(el, args, first)
+	if not el.parent then return end
+
+	-- Convert to multiple args table
+	if args.name or args.attr then
+		args = {args}
+	end
+
+	local res = {}
+	local el_pos
+	self:iterateChildren(el.parent, function(v, i)
+		if v == el then
+			el_pos = i
+			return
+		end
+		if el_pos and i > el_pos then
+			for j = 1, #args do
+				local arg = args[j]
+				if self:checkElement(v, arg) then
+					res[#res + 1] = v
+					return first
+				end
+			end
+		end
+	end)
+
+	if is_empty(res) then
+		print_parser_error(self._xml_file_name, "no siblings were found with supplied query")
+		print_r_xml(args)
+		return
+	end
+
+	return res
+end
+
+function xml_object_methods:findFirstSibling(el, args)
+	return self:findSiblings(el, args, true)
+end
+
+function xml_object_methods:getElementPosition(el)
+	local pos
+	self:iterateChildren(el.parent, function(v, i)
+		if v == el then
+			pos = i
+			return true
+		end
+	end)
+	return pos
+end
+
+function xml_object_methods:convertElement(args)
+	if is_empty(args) or not args.name then
+		print_parser_error(self._xml_file_name, "you trying to convert empty table")
+		return
+	end
+
+	args.attr = args.attr or {}
+	local attr_string = concat_attr(args.attr)
+	local res = {
+		el = "<" .. args.name .. (attr_string:len() > 0 and (" " .. attr_string) or ""),
+		kids = args.kids or {},
+	}
+	return res
+end
+
+function xml_object_methods:getElementAttr(el)
+	return self:getElement(el).attr
+end
+
+function xml_object_methods:setElementAttr(el, args)
+	if is_empty(args) then
+		print_parser_error(self._xml_file_name, "you trying to set empty arguments to element")
+		return
+	end
+
+	local data = self:getElement(el)
+	if not data.attr then
+		data.attr = {}
+	end
+	for k, v in pairs(args) do
+		data.attr[k] = v
+	end
+	local convertedData = self:convertElement(data)
+	el.el = convertedData.el
+end
+
+function xml_object_methods:removeElementAttr(el, args)
+	if is_empty(args) then
+		print_parser_error(self._xml_file_name, "you trying to remove arguments to element")
+		return
+	end
+
+	for i, v in ipairs(args) do
+		args[v] = true
+		args[i] = nil
+	end
+
+	local data = self:getElement(el)
+	if not data.attr then
+		return
+	end
+	for k, v in pairs(args) do
+		if v then
+			data.attr[k] = nil
+		end
+	end
+	local convertedData = self:convertElement(data)
+	el.el = convertedData.el
+end
+
+function xml_object_methods:insertElement(args, where, pos)
+	local xml_file_name = self._xml_file_name
+	if is_empty(args) then
+		print_parser_error(xml_file_name, "you are trying to insert empty table")
+		return
+	end
+
+	if not (args.name or args.el) then
+		print_parser_error(xml_file_name, "you are trying to insert non-element node")
+		print_r_xml(args)
+		return
+	end
+
+	where = where or self:getRoot()
+	if not where.kids then
+		where.kids = {}
+	end
+	if args.name then
+		args = self:convertElement(args)
+	end
+	pos = pos and clamp(pos, 1, #where.kids + 1) or #where.kids + 1
+	setParent(args, where)
+	table_insert(where.kids, pos, args)
+	return where.kids[pos], pos
+end
+
+function xml_object_methods:insertElementBefore(args, el, after)
+	local xml_file_name = self._xml_file_name
+	if is_empty(args) then
+		print_parser_error(xml_file_name, "you are trying to insert empty table")
+		return
+	end
+
+	if not (args.name or args.el) then
+		print_parser_error(xml_file_name, "you are trying to insert non-element node")
+		print_r_xml(args)
+		return
+	end
+
+	local parent = el and el.parent
+	if not parent or not parent.kids then
+		print_parser_error(xml_file_name, "target element has no parent")
+		print_r_xml(el)
+		return
+	end
+
+	local pos = self:getElementPosition(el)
+	if not pos then
+		print_parser_error(xml_file_name, "failed to insert element " .. (after and "after" or "before") .. "specified element")
+		print_parser_error(xml_file_name, "input element")
+		print_r_xml(args)
+		print_parser_error(xml_file_name, "target element")
+		print_r_xml(el)
+		return
+	end
+
+	if args.name then
+		args = self:convertElement(args)
+	end
+	pos = after and pos + 1 or pos
+	setParent(args, parent)
+	table_insert(parent.kids, pos, args)
+	return parent.kids[pos], pos
+end
+
+function xml_object_methods:insertElementAfter(args, el)
+	return self:insertElementBefore(args, el, true)
+end
+
+function xml_object_methods:parseXMLString(xml_string)
+	local dom = parser:simple_dom(xml_string, {stripWhitespace = true, parseIncludes = true})
+	return xml_object("parseXMLString", xml_string, dom)
+end
+
+function xml_object_methods:insertFromXMLString(xml_string, where, pos, useRootNode)
+	if xml_string == "" then
+		return
+	end
+
+	where = where or self:getRoot()
+	if not where.kids then
+		where.kids = {}
+	end
+	local xml_obj = self:parseXMLString(xml_string)
+	local xml_obj_root = useRootNode and xml_obj:getRoot() or xml_obj.xml_table
+	if not xml_obj_root.kids or #xml_obj_root.kids == 0 then
+		return
+	end
+
+	local first_pos = pos and clamp(pos, 1, #where.kids + 1) or #where.kids + 1
+	for i, v in ipairs(xml_obj_root.kids) do
+		setParent(v, where)
+		table_insert(where.kids, first_pos + i - 1, v)
+	end
+	return first_pos
+end
+
+function xml_object_methods:insertFromXMLFile(path, where, pos, useRootNode)
+	local p = getFS():update_path('$game_config$', '') .. path
+	local f, status, code = io.open(p, "r")
+	assert(f, ("\n\nDXML ERROR: insertFromXMLFile\nCan't read file by path %s %s"):format(p, status and status:gsub(p, "") or "nil"))
+	local contents = f:read('*all')
+	f:close()
+	return self:insertFromXMLString(contents, where, pos, useRootNode)
+end
+
+function xml_object_methods:mergeFromXMLString(xml_string)
+	local override_xml_obj = self:parseXMLString(xml_string)
+	local current_root = self:getRoot()
+	local override_root = override_xml_obj:getRoot()
+	if not override_root.kids or #override_root.kids == 0 then
+		return
+	end
+	return
+end
+
+function xml_object_methods:mergeFromXMLFile(path)
+	local p = getFS():update_path('$game_config$', '') .. path
+	local f, status, code = io.open(p, "r")
+	assert(f, ("\n\nDXML ERROR: mergeFromXMLFile\nCan't read file by path %s %s"):format(p, status and status:gsub(p, "") or "nil"))
+	local contents = f:read('*all')
+	f:close()
+	return self:mergeFromXMLString(contents)
+end
+
+function xml_object_methods:getText(el)
+	local xml_file_name = self._xml_file_name
+	if is_empty(el.kids) then
+		print_parser_error(xml_file_name, "element %s doesnt have children", el.el)
+		print_r_xml(el)
+		return
+	end
+
+	if #el.kids > 1 then
+		print_parser_error(xml_file_name, "element %s is not text only", el.el)
+		print_r_xml(el)
+		return
+	end
+
+	if not self:isText(el.kids[1]) then
+		print_parser_error(xml_file_name, "element %s child is not text node", el.el)
+		print_r_xml(el)
+		return
+	end
+
+	return el.kids[1].el:sub(2)
+end
+
+function xml_object_methods:setText(el, text)
+	if not self:isElement(el) then
+		print_parser_error(self._xml_file_name, "you are trying to insert text into non-element node")
+		print_r_xml(el)
+		return
+	end
+
+	if not el.kids then
+		el.kids = {}
+	end
+	if is_empty(el.kids) then
+		el.kids[1] = {
+			el = "#",
+			parent = el,
+		}
+	end
+	if self:getText(el) then
+		el.kids[1].parent = el
+		el.kids[1].el = "#" .. text
+	end
+end
+
+function xml_object_methods:removeElement(el)
+	if not el or not el.parent or not el.parent.kids then
+		print_parser_error(self._xml_file_name, "target element has no parent")
+		print_r_xml(el)
+		return
+	end
+
+	local res, pos
+	self:iterateChildren(el.parent, function(v, i)
+		if v == el then
+			res = table_remove(el.parent.kids, i)
+			res.parent = nil
+			pos = i
+			return true
+		end
+	end)
+	return res, pos
+end
+
+xml_object_methods.selector_functions = {
+	[" "] = function(xml_obj, args, where)
+		local res = xml_obj:findElement(args, where)
+		return is_not_empty(res) and res or {}
+	end,
+	[">"] = function(xml_obj, args, where)
+		local res = {}
+		xml_obj:iterateChildren(where, function(v, i)
+			if xml_obj:checkElement(v, args) then
+				table_insert(res, v)
+			end
+		end)
+		return res
+	end,
+	["+"] = function(xml_obj, args, where)
+		local res = {}
+		local r = xml_obj:findFirstSibling(where, args)
+		if r and r[1] then
+			res[1] = r[1]
+		end
+		return res
+	end,
+	["~"] = function(xml_obj, args, where)
+		local res = xml_obj:findSiblings(where, args)
+		return is_not_empty(res) and res or {}
+	end,
+}
+
+function xml_object_methods:query(query, where)
+	local xml_file_name = self._xml_file_name
+	local query_table = cssQuery(query)
+	if is_empty(query_table) then
+		callstack()
+		print_parser_error(xml_file_name, "invalid query %s", query)
+		assert(false, ("\n\n!DXML ERROR invalid query %s"):format(query))
+		return {}
+	end
+
+	local stack = {where or self:getRoot()}
+	local selector = self.selector_functions[" "]
+	for i, v in ipairs(query_table) do
+		if v.type == "element" then
+			local new_stack = {}
+			for _, el in ipairs(stack) do
+				local res = selector(self, {
+					name = v.value,
+					attr = v.attr
+				}, el)
+				if is_empty(res) then
+					break
+				end
+				for j, rv in ipairs(res) do
+					table_insert(new_stack, rv)
+				end
+			end
+			stack = new_stack
+			if is_empty(stack) then
+				if xml_string_debug_enabled then
+					print_parser_error(xml_file_name, "no elements were found matching query %s", query)
+				end
+				return {}
+			end
+		elseif v.type == "selector" then
+			selector = self.selector_functions[v.value]
+			if not selector then
+				print_parser_error(xml_file_name, "encountered unknown selector %s in query %s, abort", v.value, query)
+				return {}
+			end
+		end
+	end
+	return stack
+end
+
+function xml_object_methods:insertActorDialog(character_id, dialog_line, pos)
+	local xml_file_name = self._xml_file_name
+	if not string_find(xml_file_name, "character_desc_") then
+		return
+	end
+	local el = self:query(string_format("specific_character[id=%s]", character_id))
+	el = el[1]
+	if xml_string_debug_enabled then print_parser_msg(xml_file_name, "found specific_character by id %s", character_id) end
+	local already_has_dialog
+	local actor_break_dialog_pos
+	self:iterateChildren(el, function(v, i)
+		if self:getElementName(v) == "actor_dialog" then
+			local d = self:getText(v)
+			if d == dialog_line then
+				print_parser_error(xml_file_name, "character_id %s already has actor_dialog %s", character_id, dialog_line)
+				already_has_dialog = true
+				return true
+			end
+			if d:find("break_dialog") then
+				if xml_string_debug_enabled then print_parser_msg(xml_file_name, "character_id %s found actor_break_dialog at %s", character_id, i) end
+				actor_break_dialog_pos = i
+			end
+		end
+	end)
+	if not already_has_dialog then
+		pos = pos and clamp(pos, 1, #el.kids + 1) or actor_break_dialog_pos
+		if xml_string_debug_enabled then print_parser_msg(xml_file_name, "character_id %s inserting actor_dialog %s, pos %s", character_id, dialog_line, pos) end
+		local n_el, n_pos = self:insertElement({name = "actor_dialog"}, el, pos)
+		if n_el then
+			if xml_string_debug_enabled then print_parser_msg(xml_file_name, "character_id %s success inserted actor_dialog %s, pos %s", character_id, dialog_line, n_pos) end
+			self:setText(n_el, dialog_line)
+			return n_el, n_pos
+		else
+			print_parser_error(xml_file_name, "character_id %s failed to insert actor_dialog %s, pos %s", character_id, dialog_line, pos)
+			return
+		end
+	end
+end
+
+local xml_object_mt = {
+	__index = function(self, k)
+		if k == "xml_table" then
+			local dom = try(parser.simple_dom, parser, self.xml_string, parser_options)
+			if not dom then
+				print_parser_error(self._xml_file_name or "", "error parsing")
+				return nil
+			end
+			rawset(self, "xml_table", dom)
+			return dom
+		end
+		return xml_object_methods[k]
+	end
+}
+
+function xml_object(xml_file_name, xml_string, xml_table)
+	local t = {
+		_xml_file_name = xml_file_name,
+		xml_string = xml_string,
+		xml_table = xml_table,
+	}
+	return setmetatable(t, xml_object_mt)
 end
 
 -- Called from ScriptXMLInit.cpp
@@ -967,12 +916,12 @@ _G.COnXmlRead = function(xml_file_name, xml_string)
 	if xml_file_name:find([[^text\]]) 
 	and	not ( xml_file_name:match([[^text\(eng)\]]) or xml_file_name:match([[^text\(rus)\]]) )
 	then
-		return xml_string
+		return nil
 	end
 	
 	-- Special case for character_desc_general.xml files since it can be huge
 	if xml_file_name == [[gameplay\character_desc_general.xml]] then
-		return xml_string
+		return nil
 	end
 
 	if xml_string_cache[xml_file_name] then
@@ -982,18 +931,8 @@ _G.COnXmlRead = function(xml_file_name, xml_string)
 
 	if xml_string_debug_enabled then print_parser_msg(xml_file_name, "loaded") end
 
-	local xml_table = try(parser.simple_dom, parser, xml_string, parser_options)
-	if not xml_table then
-		print_parser_error(xml_file_name, "error parsing")
-		return xml_string
-	end
-
-	local xml_obj = try(xml_object, xml_file_name, xml_string, xml_table)
-	if not xml_obj then
-		print_parser_error(xml_file_name, "error creating xml_obj")
-		return xml_string
-	end
-	if xml_string_debug_enabled then print_parser_msg(xml_file_name, "parsed") end
+	-- Lazy XML proxy: skip SLAXML parsing & serialization unless an on_xml_read listener actually accesses xml_obj
+	local xml_obj = xml_object(xml_file_name, xml_string, nil)
 
 	-- Flags for DXML scripts to change
 	local flags = {
@@ -1002,7 +941,13 @@ _G.COnXmlRead = function(xml_file_name, xml_string)
 	SendScriptCallback("on_xml_read", xml_file_name, xml_obj, flags)
 	if xml_string_debug_enabled then print_parser_msg(xml_file_name, "callback") end
 
-	xml_string = parser:simple_xml(xml_table)
+	local parsed_table = rawget(xml_obj, "xml_table")
+	if parsed_table == nil then
+		-- Untouched by all callbacks: let C++ parse its original buffer directly (zero Lua DOM/serialize overhead)
+		return nil
+	end
+
+	xml_string = parser:simple_xml(parsed_table)
 
 	-- Cache parsed file
 	if flags.cache then

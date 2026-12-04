@@ -307,7 +307,7 @@ void CUIActorMenu::TakeAllFromPartner(CUIWindow* w, void* d)
 
 void CUIActorMenu::TakeAllFromInventoryBox()
 {
-	u16 actor_id = m_pActorInvOwner->object_id();
+	ALife::_OBJECT_ID actor_id = m_pActorInvOwner->object_id();
 
 	u32 const cnt = m_pDeadBodyBagList->ItemsCount();
 	for (u32 i = 0; i < cnt; ++i)
@@ -358,7 +358,7 @@ void CUIActorMenu::PutAllToPartner(CUIWindow* w, void* d)
 
 void CUIActorMenu::PutAllToInventoryBox()
 {
-	u16 actor_id = m_pActorInvOwner->object_id();
+	ALife::_OBJECT_ID actor_id = m_pActorInvOwner->object_id();
 
 	u32 const cnt = m_pInventoryBagList->ItemsCount();
 	for (u32 i = 0; i < cnt; ++i)

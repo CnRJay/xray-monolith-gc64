@@ -132,6 +132,10 @@ void CUIScrollView::Update()
 	if (m_flags.test(eNeedRecalc))
 		RecalcSize();
 
+	Frect visible_rect;
+	GetVisibleRect(visible_rect);
+	SScopedUpdateScrollClip scroll_clip_scope(m_pad, visible_rect);
+
 	inherited::Update();
 }
 
@@ -221,6 +225,10 @@ void CUIScrollView::Draw()
 	UI().PushScissor(visible_rect);
 
 	xrCriticalSectionGuard guard(m_pad->csUi);
+	Frect pad_abs;
+	m_pad->GetAbsoluteRect(pad_abs);
+	SScopedDrawOrigin pad_draw_scope(m_pad, pad_abs.lt);
+
 	WINDOW_LIST_it it = m_pad->GetChildWndList().begin();
 	//	WINDOW_LIST_it it_e					= m_pad->GetChildWndList().end();
 

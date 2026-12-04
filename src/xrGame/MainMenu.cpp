@@ -15,6 +15,8 @@
 #include "UICursor.h"
 #include "gamespy/CdkeyDecode/cdkeydecode.h"
 #include "string_table.h"
+#include "ai_space.h"
+#include "script_engine.h"
 #include "../xrCore/os_clipboard.h"
 
 #include "DemoInfo.h"
@@ -228,8 +230,12 @@ void CMainMenu::Activate(bool bActivate)
 			Device.seqRender.Remove(g_pGameLevel);
 			CCameraManager::ResetPP();
 		}
-        else
-            Console->Execute("stat_memory");
+		else
+		{
+			Console->Execute("stat_memory_async");
+			if (g_ai_space && ai().script_engine().is_load_gc_paused())
+				ai().script_engine().set_load_gc_paused(false, true);
+		}
 
 		Device.seqRender.Add(this, 4); // 1-console 2-cursor 3-tutorial
 

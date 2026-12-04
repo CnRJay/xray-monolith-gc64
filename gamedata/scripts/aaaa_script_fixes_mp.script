@@ -1345,7 +1345,7 @@ local function fix_stale_stash_ids()
 		-- alife_object callstacks on a nil or out-of-range id, so screen it
 		-- first. IsInvbox is what on_game_load builds the pool with.
 		if not dbg then
-			local usable = (type(id) == "number") and (id >= 0) and (id < 65535)
+			local usable = (type(id) == "number") and (id >= 0) and (id ~= 65535) and (id <= 1048575)
 			local se_obj = usable and alife_object(id) or nil
 			if not (se_obj and IsInvbox(nil, se_obj:clsid())) then
 				printf("![treasure_manager] refused to place a stash on a non-box: id %s", id)
@@ -1651,13 +1651,9 @@ do
 	guard_escort_target("jup_b6_scientist_tech_task_target", "sim_default_ecolog_trader_task_1", "ecolog_companion_task_2")
 end
 
--- Perform luagc cleanup
+-- Flush one-shot load JIT traces on loading screen completion (incremental GC64 handles collection without a ~700ms freeze)
 function luagc_cleanup()
-	printf("~[luagc_cleanup] collectgarbage before=%sKb",collectgarbage("count")*1024)
-	collectgarbage("collect")
-	collectgarbage("collect")
 	if jit and jit.flush then jit.flush() end
-	printf("~[luagc_cleanup] collectgarbage after=%sKb",collectgarbage("count")*1024)
 end
 
 -- Bump scheduler batch size on first update for flushing, then reduce it after some time
@@ -1680,7 +1676,94 @@ function on_loading_screen_dismissed_scheduler_flush_stop()
 	end)
 end
 
+-- Optimize UICellContainer:Update hover scan (O(1) cached hover + pure-Lua scroll-Y pre-filter)
+-- Installed early in on_game_start() so late mods (Inventory Antifreeze, Mags Reloaded, etc.) wrap cleanly on top.
+local function patch_uicellcontainer_update()
+	if not (utils_ui and utils_ui.UICellContainer and utils_ui.UICellContainer.Update) then
+		return
+	end
+
+	local get_time = utils_ui.get_time
+
+	local function handle_hovered_cell(self, idx, ci, item_info, no_info)
+		if no_info or (self.hold and self.hold.ico and self.hold.ico:IsShown()) then
+			if item_info then
+				item_info:Update()
+			end
+		elseif item_info and (not self.disable_info) and ci:IsShown() then
+			local obj = ci.ID and level.object_by_id(ci.ID)
+			item_info:Update(obj, ci.section, ci.flags)
+		end
+
+		self:On_Hover(idx)
+		return true
+	end
+
+	function utils_ui.UICellContainer:Update(item_info, no_info, hide)
+		self:On_Drag(false, get_time())
+		self:On_Select()
+		self:On_Scroll()
+		if hide then
+			self:On_Hover(false)
+			return false
+		end
+
+		if self:IsCursorOverWindow() then
+			local cells = self.cell
+			local is_manual = self.manual
+
+			-- Fast path 1: check previously hovered cell first (O(1) on steady hover)
+			local prev_idx = self.hover and self.hover.idx
+			if prev_idx then
+				local ci = cells[prev_idx]
+				if ci and (ci.manual or (ci.section ~= nil and ci:IsShown())) and ci:IsCursorOverWindow() and self:IsCellVisible(ci) then
+					return handle_hovered_cell(self, prev_idx, ci, item_info, no_info)
+				end
+			end
+
+			-- Fast path 2: pure-Lua scroll Y pre-filter skips off-screen & hidden cells without Luabind calls
+			if not is_manual and self.scroll then
+				local step = (self.grid_size or 41) + (self.grid_line or 0)
+				local spos = self.scroll_pos or 0
+				local vis_y1 = spos - step
+				local vis_y2 = spos + self.scroll:GetHeight() + step
+
+				for i = 1, #cells do
+					if i ~= prev_idx then
+						local ci = cells[i]
+						if ci and (ci.section ~= nil or ci.manual) then
+							local area = ci.area
+							local in_range = true
+							if area and not ci.manual then
+								local cy1 = (area.y - 1) * step
+								local cy2 = cy1 + area.h * step
+								in_range = (cy2 >= vis_y1) and (cy1 <= vis_y2)
+							end
+							if in_range and ci:IsCursorOverWindow() and (ci.manual or ci:IsShown()) and self:IsCellVisible(ci) then
+								return handle_hovered_cell(self, i, ci, item_info, no_info)
+							end
+						end
+					end
+				end
+			else
+				for i = 1, #cells do
+					if i ~= prev_idx then
+						local ci = cells[i]
+						if ci and ci:IsCursorOverWindow() and (ci.manual or ci:IsShown()) and self:IsCellVisible(ci) then
+							return handle_hovered_cell(self, i, ci, item_info, no_info)
+						end
+					end
+				end
+			end
+		end
+
+		self:On_Hover(false)
+		return false
+	end
+end
+
 function on_game_start()
+	patch_uicellcontainer_update()
 	RegisterScriptCallback("actor_on_first_update", actor_on_first_update_calculate_rankings)
 	RegisterScriptCallback("actor_on_first_update", actor_on_first_update_register_callbacks)
 

@@ -12,6 +12,27 @@
 
 CALifeObjectRegistry::CALifeObjectRegistry(LPCSTR section)
 {
+	m_fast_lookup.resize(65536, nullptr);
+}
+
+void CALifeObjectRegistry::rebuild_fast_lookup()
+{
+	std::fill(m_fast_lookup.begin(), m_fast_lookup.end(), nullptr);
+	for (const auto& kv : m_objects)
+	{
+		const ALife::_OBJECT_ID id = kv.first;
+		if (id <= ALife::MAX_OBJECT_ID)
+		{
+			if (id >= m_fast_lookup.size())
+			{
+				size_t new_sz = m_fast_lookup.empty() ? 65536 : m_fast_lookup.size();
+				while (new_sz <= id)
+					new_sz = _min<size_t>(new_sz * 2, size_t(ALife::MAX_OBJECT_ID) + 1);
+				m_fast_lookup.resize(new_sz, nullptr);
+			}
+			m_fast_lookup[id] = kv.second;
+		}
+	}
 }
 
 CALifeObjectRegistry::~CALifeObjectRegistry()
@@ -139,6 +160,7 @@ void CALifeObjectRegistry::load(IReader& file_stream)
 	R_ASSERT2(file_stream.find_chunk(OBJECT_CHUNK_DATA), "Can't find chunk OBJECT_CHUNK_DATA!");
 
 	m_objects.clear();
+	std::fill(m_fast_lookup.begin(), m_fast_lookup.end(), nullptr);
 
 	u32 count = file_stream.r_u32();
 	for (u32 I = 0; I < count; ++I)

@@ -36,12 +36,22 @@ void dxUIRender::BeginRecord(int bucket, bool clear)
 		m_buckets[bucket].clear();
 	m_recording_bucket = bucket;
 	m_recorded_shader = nullptr;
+	m_rec_has_shader = false;
+	m_rec_has_scissor = false;
+	m_rec_scissor_enabled = false;
+	m_rec_has_aref = false;
+	m_rec_has_cull = false;
 }
 
 void dxUIRender::EndRecord()
 {
 	m_recording_bucket = -1;
 	m_recorded_shader = nullptr;
+	m_rec_has_shader = false;
+	m_rec_has_scissor = false;
+	m_rec_scissor_enabled = false;
+	m_rec_has_aref = false;
+	m_rec_has_cull = false;
 }
 
 void dxUIRender::RecordFontQuads(const ref_shader& shader, const FVF::TL* verts, u32 count)
@@ -49,15 +59,34 @@ void dxUIRender::RecordFontQuads(const ref_shader& shader, const FVF::TL* verts,
 	if (m_recording_bucket < 0 || !verts || count == 0)
 		return;
 
+	constexpr u32 kMaxFontBatchVerts = 16384; // 4096 quads, well within 16-bit QuadIB
 	UICmdBucket& b = m_buckets[m_recording_bucket];
+	const u32 offset = static_cast<u32>(b.tl_verts.size());
+	b.tl_verts.insert(b.tl_verts.end(), verts, verts + count);
+
+	// Coalesce consecutive font draws that share the same font shader and state
+	if (!b.cmds.empty() && b.cmds.back().type == UICmd::cmdDrawFontQuads)
+	{
+		UICmd& prev = b.cmds.back();
+		const bool same_shader =
+			(!shader && prev.shader_idx == u32(-1)) ||
+			(shader && prev.shader_idx < b.shaders.size() && b.shaders[prev.shader_idx] == shader);
+		if (same_shader && (prev.vert_offset + prev.vert_count == offset) &&
+			(prev.vert_count + count <= kMaxFontBatchVerts))
+		{
+			prev.vert_count += count;
+			m_recorded_shader = shader;
+			m_rec_has_shader = (shader != nullptr);
+			return;
+		}
+	}
+
 	u32 sh_idx = u32(-1);
 	if (shader)
 	{
 		sh_idx = static_cast<u32>(b.shaders.size());
 		b.shaders.push_back(shader);
 	}
-	const u32 offset = static_cast<u32>(b.tl_verts.size());
-	b.tl_verts.insert(b.tl_verts.end(), verts, verts + count);
 
 	UICmd cmd{};
 	cmd.type = UICmd::cmdDrawFontQuads;
@@ -65,6 +94,9 @@ void dxUIRender::RecordFontQuads(const ref_shader& shader, const FVF::TL* verts,
 	cmd.vert_offset = offset;
 	cmd.vert_count = count;
 	b.cmds.push_back(cmd);
+
+	m_recorded_shader = shader;
+	m_rec_has_shader = (shader != nullptr);
 }
 
 void dxUIRender::Replay(int bucket)
@@ -191,13 +223,25 @@ void dxUIRender::SetShader(IUIShader& shader)
 	VERIFY(pShader->hShader);
 	if (m_recording_bucket >= 0)
 	{
+		if (m_rec_has_shader && m_recorded_shader == pShader->hShader)
+			return;
+
 		UICmdBucket& b = m_buckets[m_recording_bucket];
-		UICmd cmd{};
-		cmd.type = UICmd::cmdSetShader;
-		cmd.shader_idx = static_cast<u32>(b.shaders.size());
-		b.shaders.push_back(pShader->hShader);
-		b.cmds.push_back(cmd);
+		if (!b.cmds.empty() && b.cmds.back().type == UICmd::cmdSetShader)
+		{
+			// Previous SetShader drew nothing — replace it in place.
+			b.shaders[b.cmds.back().shader_idx] = pShader->hShader;
+		}
+		else
+		{
+			UICmd cmd{};
+			cmd.type = UICmd::cmdSetShader;
+			cmd.shader_idx = static_cast<u32>(b.shaders.size());
+			b.shaders.push_back(pShader->hShader);
+			b.cmds.push_back(cmd);
+		}
 		m_recorded_shader = pShader->hShader;
+		m_rec_has_shader = true;
 		return;
 	}
 	RCache.set_Shader(pShader->hShader);
@@ -207,10 +251,23 @@ void dxUIRender::SetAlphaRef(int aref)
 {
 	if (m_recording_bucket >= 0)
 	{
-		UICmd cmd{};
-		cmd.type = UICmd::cmdSetAlphaRef;
-		cmd.int_arg = aref;
-		m_buckets[m_recording_bucket].cmds.push_back(cmd);
+		if (m_rec_has_aref && m_rec_aref == aref)
+			return;
+
+		UICmdBucket& b = m_buckets[m_recording_bucket];
+		if (!b.cmds.empty() && b.cmds.back().type == UICmd::cmdSetAlphaRef)
+		{
+			b.cmds.back().int_arg = aref;
+		}
+		else
+		{
+			UICmd cmd{};
+			cmd.type = UICmd::cmdSetAlphaRef;
+			cmd.int_arg = aref;
+			b.cmds.push_back(cmd);
+		}
+		m_rec_has_aref = true;
+		m_rec_aref = aref;
 		return;
 	}
 	//CHK_DX(HW.pDevice->SetRenderState(D3DRS_ALPHAREF,aref));
@@ -328,12 +385,35 @@ void dxUIRender::SetScissor(Irect* rect)
 {
 	if (m_recording_bucket >= 0)
 	{
-		UICmd cmd{};
-		cmd.type = UICmd::cmdSetScissor;
-		cmd.has_scissor = (rect != nullptr);
+		const bool want_enabled = (rect != nullptr);
+		if (m_rec_has_scissor && m_rec_scissor_enabled == want_enabled &&
+			(!want_enabled ||
+			 (m_rec_scissor.x1 == rect->x1 && m_rec_scissor.y1 == rect->y1 &&
+			  m_rec_scissor.x2 == rect->x2 && m_rec_scissor.y2 == rect->y2)))
+		{
+			return;
+		}
+
+		UICmdBucket& b = m_buckets[m_recording_bucket];
+		if (!b.cmds.empty() && b.cmds.back().type == UICmd::cmdSetScissor)
+		{
+			b.cmds.back().has_scissor = want_enabled;
+			if (rect)
+				b.cmds.back().scissor = *rect;
+		}
+		else
+		{
+			UICmd cmd{};
+			cmd.type = UICmd::cmdSetScissor;
+			cmd.has_scissor = want_enabled;
+			if (rect)
+				cmd.scissor = *rect;
+			b.cmds.push_back(cmd);
+		}
+		m_rec_has_scissor = true;
+		m_rec_scissor_enabled = want_enabled;
 		if (rect)
-			cmd.scissor = *rect;
-		m_buckets[m_recording_bucket].cmds.push_back(cmd);
+			m_rec_scissor = *rect;
 		return;
 	}
 #if (RENDER == R_R3) || (RENDER == R_R4)
@@ -484,12 +564,30 @@ void dxUIRender::FlushPrimitive()
 		const u32 count = end_sz - m_rec_vert_start;
 		if (count > 0)
 		{
-			UICmd cmd{};
-			cmd.type = (m_PointType == pttLIT) ? UICmd::cmdDrawLIT : UICmd::cmdDrawTL;
-			cmd.prim_type = static_cast<u8>(PrimitiveType);
-			cmd.vert_offset = m_rec_vert_start;
-			cmd.vert_count = count;
-			b.cmds.push_back(cmd);
+			constexpr u32 kMaxBatchVerts = 30000; // divisible by 2 & 3, fits comfortably inside DVB
+			const UICmd::Type draw_type = (m_PointType == pttLIT) ? UICmd::cmdDrawLIT : UICmd::cmdDrawTL;
+			bool merged = false;
+			if ((PrimitiveType == ptTriList || PrimitiveType == ptLineList) && !b.cmds.empty())
+			{
+				UICmd& prev = b.cmds.back();
+				if (prev.type == draw_type &&
+					prev.prim_type == static_cast<u8>(PrimitiveType) &&
+					(prev.vert_offset + prev.vert_count == m_rec_vert_start) &&
+					(prev.vert_count + count <= kMaxBatchVerts))
+				{
+					prev.vert_count += count;
+					merged = true;
+				}
+			}
+			if (!merged)
+			{
+				UICmd cmd{};
+				cmd.type = draw_type;
+				cmd.prim_type = static_cast<u8>(PrimitiveType);
+				cmd.vert_offset = m_rec_vert_start;
+				cmd.vert_count = count;
+				b.cmds.push_back(cmd);
+			}
 		}
 		PrimitiveType = ptNone;
 		m_PointType = pttNone;
@@ -567,10 +665,24 @@ void dxUIRender::CacheSetCullMode(CullMode m)
 {
 	if (m_recording_bucket >= 0)
 	{
-		UICmd cmd{};
-		cmd.type = UICmd::cmdSetCullMode;
-		cmd.int_arg = static_cast<int>(m);
-		m_buckets[m_recording_bucket].cmds.push_back(cmd);
+		const int arg = static_cast<int>(m);
+		if (m_rec_has_cull && m_rec_cull == arg)
+			return;
+
+		UICmdBucket& b = m_buckets[m_recording_bucket];
+		if (!b.cmds.empty() && b.cmds.back().type == UICmd::cmdSetCullMode)
+		{
+			b.cmds.back().int_arg = arg;
+		}
+		else
+		{
+			UICmd cmd{};
+			cmd.type = UICmd::cmdSetCullMode;
+			cmd.int_arg = arg;
+			b.cmds.push_back(cmd);
+		}
+		m_rec_has_cull = true;
+		m_rec_cull = arg;
 		return;
 	}
 	RCache.set_CullMode(CULL_NONE + m);

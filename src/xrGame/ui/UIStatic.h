@@ -87,6 +87,8 @@ public:
 	void ResetXformAnimation();
 
 	virtual void DrawTexture();
+	bool CanDrawClipped() const;
+	void DrawTextureClipped(const Frect& clip_client_rect);
 	virtual void DrawText();
 
 	void AdjustHeightToText();

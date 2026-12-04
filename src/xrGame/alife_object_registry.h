@@ -24,6 +24,7 @@ public:
 
 protected:
 	OBJECT_REGISTRY m_objects;
+	xr_vector<CSE_ALifeDynamicObject*> m_fast_lookup;
 
 private:
 	void save(IWriter& memory_stream, CSE_ALifeDynamicObject* object, u32& object_count);
@@ -36,6 +37,7 @@ public:
 	virtual ~CALifeObjectRegistry();
 	virtual void save(IWriter& memory_stream);
 	void load(IReader& file_stream);
+	void rebuild_fast_lookup();
 	IC void add(CSE_ALifeDynamicObject* object);
 	IC void remove(const ALife::_OBJECT_ID& id, bool no_assert = false);
 	IC CSE_ALifeDynamicObject* object(const ALife::_OBJECT_ID& id, bool no_assert = false) const;

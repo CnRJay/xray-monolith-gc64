@@ -802,7 +802,7 @@ void CWeaponStatMgun::SpawnAmmo(u32 boxCurr, LPCSTR ammoSect, u32 ParentID)
 		D->set_name_replace("");
 		D->s_RP = 0xff;
 		D->ID = 0xffff;
-		D->ID_Parent = (u16)ParentID;
+		D->ID_Parent = ParentID;
 		D->ID_Phantom = 0xffff;
 		D->s_flags.assign(M_SPAWN_OBJECT_LOCAL);
 		D->RespawnTime = 0;

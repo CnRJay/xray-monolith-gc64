@@ -69,10 +69,9 @@ CScriptGameObject::CScriptGameObject(CGameObject* game_object) :
 
 CScriptGameObject::~CScriptGameObject()
 {
-	if (!m_door)
-		return;
-
-	unregister_door();
+	if (m_door)
+		unregister_door();
+	m_game_object = nullptr;
 }
 
 CScriptGameObject* CScriptGameObject::Parent() const
@@ -92,16 +91,19 @@ int CScriptGameObject::clsid() const
 
 LPCSTR CScriptGameObject::Name() const
 {
+	if (!is_valid()) return "";
 	return (*object().cName());
 }
 
 shared_str CScriptGameObject::cName() const
 {
+	if (!is_valid()) return shared_str();
 	return (object().cName());
 }
 
 LPCSTR CScriptGameObject::Section() const
 {
+	if (!is_valid()) return "";
 	return (*object().cNameSect());
 }
 

@@ -72,6 +72,93 @@ public:
 
 	void details_clear();
 
+#ifdef USE_DX11
+#pragma pack(push, 1)
+	struct InstanceHW
+	{
+		float px, py, pz; // world position
+		s16 q[3];         // rotation, smallest three
+		u16 qidx;         // dropped rotation component
+		u16 nx, ny;       // terrain normal, octahedral
+		u16 alpha;        // unorm
+		u8 c_sun;         // unorm
+		u8 c_hemi;        // unorm
+		float scale;      // uniform draw scale
+	};
+#pragma pack(pop)
+	static_assert(sizeof(InstanceHW) == 32, "InstanceHW must be 32 bytes");
+
+	static ICF u16 dm_unorm16(float v) { return u16(iFloor(clampr(v, 0.f, 1.f) * 65535.f + .5f)); }
+	static ICF u8 dm_unorm8(float v) { return u8(iFloor(clampr(v, 0.f, 1.f) * 255.f + .5f)); }
+
+	static ICF void dm_oct_encode(const Fvector& n, u16& ox, u16& oy)
+	{
+		const float inv = 1.f / (_abs(n.x) + _abs(n.y) + _abs(n.z));
+		float px = n.x * inv;
+		float py = n.y * inv;
+		if (n.z <= 0.f)
+		{
+			const float fx = 1.f - _abs(py);
+			const float fy = 1.f - _abs(px);
+			px = px >= 0.f ? fx : -fx;
+			py = py >= 0.f ? fy : -fy;
+		}
+		ox = dm_unorm16(px * .5f + .5f);
+		oy = dm_unorm16(py * .5f + .5f);
+	}
+
+	static ICF void dm_quat_encode(const Fmatrix& M, s16* qs, u16& qidx)
+	{
+		float t, q[4];
+		if (M._33 < 0.f)
+		{
+			if (M._11 > M._22)
+			{
+				t = 1.f + M._11 - M._22 - M._33;
+				q[0] = t; q[1] = M._12 + M._21; q[2] = M._31 + M._13; q[3] = M._23 - M._32;
+			}
+			else
+			{
+				t = 1.f - M._11 + M._22 - M._33;
+				q[0] = M._12 + M._21; q[1] = t; q[2] = M._23 + M._32; q[3] = M._31 - M._13;
+			}
+		}
+		else
+		{
+			if (M._11 < -M._22)
+			{
+				t = 1.f - M._11 - M._22 + M._33;
+				q[0] = M._31 + M._13; q[1] = M._23 + M._32; q[2] = t; q[3] = M._12 - M._21;
+			}
+			else
+			{
+				t = 1.f + M._11 + M._22 + M._33;
+				q[0] = M._23 - M._32; q[1] = M._31 - M._13; q[2] = M._12 - M._21; q[3] = t;
+			}
+		}
+
+		const float mag = _sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+		const float inv = mag > 0.f ? 1.f / mag : 0.f;
+
+		u32 idx = 0;
+		float best = _abs(q[0]);
+		for (u32 c = 1; c < 4; c++)
+		{
+			const float a = _abs(q[c]);
+			if (a > best) { best = a; idx = c; }
+		}
+
+		const float enc = (q[idx] < 0.f ? -inv : inv) * 46340.95f;
+		u32 w = 0;
+		for (u32 c = 0; c < 4; c++)
+		{
+			if (c == idx) continue;
+			qs[w++] = s16(clampr(iFloor(q[c] * enc + .5f), -32767, 32767));
+		}
+		qidx = u16(idx);
+	}
+#endif
+
 	struct SlotItem
 	{
 		// один кустик
@@ -87,6 +174,9 @@ public:
 		Fvector normal;
 		float alpha;
 		float alpha_target;
+#ifdef USE_DX11
+		InstanceHW hw_packed; // pre-packed static grass instance (pos/quat/oct-normal/sun/hemi); only alpha/scale update dynamically
+#endif
 #if RENDER==R_R1
 		Fvector c_rgb;
 #endif

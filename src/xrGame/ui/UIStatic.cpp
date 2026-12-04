@@ -211,6 +211,35 @@ void CUIStatic::DrawTexture()
 	}
 }
 
+bool CUIStatic::CanDrawClipped() const
+{
+	return !m_bHeading && !m_pTextControl && m_ChildWndList.empty() && m_eTextureMode != tmCover &&
+		(!g_statHint || g_statHint->Owner() != this);
+}
+
+void CUIStatic::DrawTextureClipped(const Frect& clip_client_rect)
+{
+	if (m_bTextureEnable && GetShader() && GetShader()->inited())
+	{
+		Frect rect;
+		GetAbsoluteRect(rect);
+		m_UIStaticItem.SetPos(rect.left + m_TextureOffset.x, rect.top + m_TextureOffset.y);
+
+		if (m_eTextureMode == tmNative)
+		{
+			m_UIStaticItem.SetSize(Fvector2().set(
+				m_UIStaticItem.GetTextureRect().width(),
+				m_UIStaticItem.GetTextureRect().height()));
+		}
+		else
+		{
+			m_UIStaticItem.SetSize(Fvector2().set(rect.width(), rect.height()));
+		}
+
+		m_UIStaticItem.RenderClipped(clip_client_rect);
+	}
+}
+
 void CUIStatic::Update()
 {
 	inherited::Update();

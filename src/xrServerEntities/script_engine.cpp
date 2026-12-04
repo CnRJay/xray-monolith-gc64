@@ -139,6 +139,7 @@ CScriptEngine::CScriptEngine()
 {
 	m_stack_level = 0;
 	m_reload_modules = false;
+	m_bLoadGCPaused = true;
 	m_last_no_file_length = 0;
 	*m_last_no_file = 0;
 
@@ -262,6 +263,8 @@ void CScriptEngine::lua_error_not_crash(lua_State* L)
             break;
         }
     }
+
+    Msg("! [BusyHandsDebug] Runtime Error at: %s", lua_error_line.empty() ? "<unknown>" : lua_error_line.c_str());
 
     ::luabind::functor<void> funct;
     if (ai().script_engine().functor("_G.COnLuaBindFatalError", funct))
@@ -392,6 +395,10 @@ void CScriptEngine::init()
 #endif
 
 	CScriptStorage::reinit();
+
+	// Keep incremental GC paused across VM reinitialization during startup or level/save loading
+	if (m_bLoadGCPaused && lua())
+		lua_gc(lua(), LUA_GCSTOP, 0);
 
 #ifdef USE_LUA_STUDIO
     if (m_lua_studio_world || Core.ParamsData.test(ECoreParams::lua_studio) {
@@ -650,6 +657,17 @@ void CScriptEngine::collect_all_garbage()
 {
 	lua_gc(lua(), LUA_GCCOLLECT, 0);
 	lua_gc(lua(), LUA_GCCOLLECT, 0);
+}
+
+void CScriptEngine::set_load_gc_paused(bool paused, bool restart_now)
+{
+	m_bLoadGCPaused = paused;
+	if (!lua())
+		return;
+	if (paused)
+		lua_gc(lua(), LUA_GCSTOP, 0);
+	else if (restart_now)
+		lua_gc(lua(), LUA_GCRESTART, -1);
 }
 
 void CScriptEngine::on_error(lua_State* state)

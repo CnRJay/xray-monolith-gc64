@@ -92,6 +92,11 @@ public:
 private:
 	string_path m_file_name;
 	Root DATA;
+	// Lock-free O(1) section lookup index built once on load for INIs with >= 32 sections
+	// (cleared on DATA.insert/erase so const lookups never mutate it and stay 100% thread-safe).
+	xr_unordered_flat_map<std::string_view, u32> m_section_index;
+	void RebuildSectionIndex();
+	int FindSectionIndex(LPCSTR S) const;
 	void Load(IReader* F, LPCSTR path
 #ifndef _EDITOR
 	          , allow_include_func_t allow_include_func = NULL

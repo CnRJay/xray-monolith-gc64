@@ -765,7 +765,7 @@ void CLevel::ProcessSpawnEvents()
         {
             if (spawn_data_it->second.hasAlifeObject)
             {
-                auto obj = ai().alife().objects().object(obj_id);
+                auto obj = ai().alife().objects().object(obj_id, true);
                 if (!obj || !obj->m_bOnline)
                 {
                     if (spawn_antifreeze_debug) Msg("![ProcessSpawnEvents] object absent or offline, do not spawn, section %s, obj_id %d, parent_id %d, event_id %d", section.c_str(), obj_id, parent_id, dest);
@@ -777,7 +777,7 @@ void CLevel::ProcessSpawnEvents()
 		// If there is a parent of this object, check if its still in alife
 		if (parent_id != 0xffff)
 		{
-			auto parent_obj = ai().alife().objects().object(parent_id);
+			auto parent_obj = ai().alife().objects().object(parent_id, true);
 			if (!parent_obj || !parent_obj->m_bOnline)
 			{
 				if (spawn_antifreeze_debug) Msg("![ProcessSpawnEvents] parent object is not in alife, do not spawn, section %s, obj_id %d, parent_id %d, event_id %d", section.c_str(), obj_id, parent_id, dest);
@@ -900,7 +900,7 @@ void CLevel::ProcessGameEvents()
 							safe_insert(models, pSettings->r_string(section, "Predator_Visual"));
 						}*/
 
-						auto obj = ai().alife().objects().object(obj_id);
+						auto obj = ai().alife().objects().object(obj_id, true);
 
 						// Actual visual from alife object
 						if (obj && obj->visual())

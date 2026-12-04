@@ -532,8 +532,8 @@ bool CInventory::Ruck(PIItem pIItem, bool strict_placement)
 
 		if (!IsGameTypeSingle())
 		{
-			u16 item_parent_id = pIItem->object().H_Parent() ? pIItem->object().H_Parent()->ID() : u16(-1);
-			u16 inventory_owner_id = GetOwner()->object_id();
+			ALife::_OBJECT_ID item_parent_id = pIItem->object().H_Parent() ? pIItem->object().H_Parent()->ID() : ALife::INVALID_OBJECT_ID;
+			ALife::_OBJECT_ID inventory_owner_id = GetOwner()->object_id();
 			R_ASSERT2(item_parent_id == inventory_owner_id,
 			          make_string(
 				          "! ERROR: CL: Actor[%d] tries to place to ruck not own item [%d], real item owner is [%d]",

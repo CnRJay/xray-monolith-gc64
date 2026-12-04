@@ -6,20 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
-## [Unreleased]
+## [1.0.0-beta.7] - 2026-12-04
 
 **New:**
-- Bundled 32-byte GPU grass instancing and depth-only grass shadows directly into the engine so they activate automatically with vanilla, Enhanced Shaders, SSS 23/24, and Atmospherics without needing a separate patch mod.
-- Low-latency waitable swapchain (`r4_low_latency`) and drift-free high-resolution frame pacer (`r__framelimit`) for snappier mouse response and flat frametimes on all GPUs.
-- Native mip-level texture streaming (`r4_tex_stream`) with automatic DXGI VRAM budgeting, faster level loads, and smooth LOD transitions.
-- GPU-driven Hi-Z grass culling (`r4_gpu_grass_cull`), smooth impostor LOD crossfades (`r4_dithered_lod`), and 128-triangle static level meshlet culling (`r4_meshlets`) across the main view and all sun shadow cascades.
-- Replaced legacy D3DX11 texture and screenshot I/O with native DDS and Windows WIC codecs for faster loading.
+- Much faster startup and save loading across the board (binary particle cache, faster config/script/XML/audio loading, and less MO2 overhead — cuts total launch + save load time by ~35–40% on heavy modpacks).
+- Built-in GPU grass instancing and grass shadows that work out of the box with vanilla, Enhanced Shaders, SSS 23/24, and Atmospherics without needing a separate patch mod.
+- GPU grass culling (`r4_gpu_grass_cull`), static level meshlet culling (`r4_meshlets`), and smooth dithered LOD transitions (`r4_dithered_lod`).
+- Low-latency waitable swapchain (`r4_low_latency`) and high-precision frame pacer (`r__framelimit`) for snappier mouse feel and smoother frametimes.
+- Mip-level texture streaming (`r4_tex_stream`) with automatic VRAM budgeting and smoother texture loading.
+- Big UI, inventory, and CPU optimization pass for smoother FPS around big stashes, bags, traders, and dense grass.
 
 **Fixes:**
-- Fixed missing grass when Atmospherics / SSS 24's Experimental Grass Instancing FOMOD option is installed.
-- Fixed permanent freeze on save load on AMD Radeon RX 9000 (RDNA 4) GPUs caused by an AMD DX11 shader compiler hang in SSGI.
-- Fixed flashing psy and postprocess screen overlays (psy fields, radiation, concussion, alcohol) when decoupled rendering is enabled.
-- Fixed invisible Hideout Furniture placement indicators and debug wireframes when decoupled rendering is enabled.
+- Fixed LuaJIT 2.1 GC64 memory allocation stalls on Windows x64 that caused multi-second load freezes and mid-gameplay hitches.
+- Fixed infinite weapon/ammo disassembly duping, items dropping to the ground when stacking, workbench repair crashes, and traders piling up duplicate stock across restocks or past 65,535 object IDs.
+- Fixed crash when opening trade menus while a trader mod refreshes items mid-frame.
+- Fixed permanent freeze on save load on AMD Radeon RX 9000 (RDNA 4) GPUs.
+- Fixed missing grass when Atmospherics / SSS 24's Experimental Grass Instancing option is installed.
+- Fixed flashing psy/radiation/alcohol screen effects and invisible Hideout Furniture placement indicators when decoupled rendering is enabled.
 
 ---
 

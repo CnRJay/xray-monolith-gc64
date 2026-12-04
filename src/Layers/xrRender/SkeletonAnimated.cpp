@@ -209,11 +209,21 @@ u16 CKinematicsAnimated::LL_PartID(LPCSTR B)
 // cycles
 MotionID CKinematicsAnimated::ID_Cycle_Safe(LPCSTR N)
 {
+	if (!N || !N[0])
+		return MotionID();
+	if (m_cycle_lookup)
+	{
+		auto it = m_cycle_lookup->find(std::string_view(N));
+		if (it != m_cycle_lookup->end())
+			return it->second;
+		return MotionID();
+	}
 	MotionID motion_ID;
+	shared_str key(N);
 	for (int k = int(m_Motions.size()) - 1; k >= 0; --k)
 	{
 		shared_motions* s_mots = &m_Motions[k].motions;
-		accel_map::const_iterator I = s_mots->cycle()->find(LPSTR(N));
+		accel_map::const_iterator I = s_mots->cycle()->find(key);
 		if (I != s_mots->cycle()->end())
 		{
 			motion_ID.set(u16(k), I->second);
@@ -234,6 +244,15 @@ MotionID CKinematicsAnimated::ID_Cycle(shared_str N)
 
 MotionID CKinematicsAnimated::ID_Cycle_Safe(shared_str N)
 {
+	if (!N.size())
+		return MotionID();
+	if (m_cycle_lookup)
+	{
+		auto it = m_cycle_lookup->find(std::string_view(N.c_str(), N.size()));
+		if (it != m_cycle_lookup->end())
+			return it->second;
+		return MotionID();
+	}
 	MotionID motion_ID;
 	for (int k = int(m_Motions.size()) - 1; k >= 0; --k)
 	{
@@ -722,6 +741,7 @@ void CKinematicsAnimated::Copy(dxRender_Visual* P)
 
 	CKinematicsAnimated* pFrom = (CKinematicsAnimated*)P;
 	PCOPY(m_Motions);
+	PCOPY(m_cycle_lookup);
 	PCOPY(m_Partition);
 
 	IBlend_Startup();
@@ -952,6 +972,25 @@ void CKinematicsAnimated::Load(const char* N, IReader* data, u32 dwFlags)
 		}
 	}
 
+
+	// Build shared O(1) merged cycle lookup table (iterate ascending k so higher slot index wins identically to reverse scan)
+	{
+		size_t totalCycles = 0;
+		for (auto& ms : m_Motions)
+			totalCycles += ms.motions.cycle()->size();
+		auto lookup = std::make_shared<CycleLookupMap>();
+		lookup->reserve(totalCycles);
+		for (u16 k = 0; k < u16(m_Motions.size()); ++k)
+		{
+			const accel_map* cyc = m_Motions[k].motions.cycle();
+			for (const auto& kv : *cyc)
+			{
+				if (kv.first.size())
+					(*lookup)[std::string_view(kv.first.c_str(), kv.first.size())] = MotionID(k, kv.second);
+			}
+		}
+		m_cycle_lookup = std::move(lookup);
+	}
 
 	// Init blend pool
 	IBlend_Startup();

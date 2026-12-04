@@ -933,21 +933,31 @@ end
 -- Generic server object on register
 AddScriptCallback("server_object_on_register")
 _G.CSE_ALifeDynamicObject_on_register = function(id)
-	SendScriptCallback("server_object_on_register", alife_object(id))
+	local se_obj = id and alife():object(id)
+	if se_obj then
+		SendScriptCallback("server_object_on_register", se_obj)
+	end
 end
 
 -- Generic server object on unregister
 AddScriptCallback("server_object_on_unregister")
 _G.CSE_ALifeDynamicObject_on_unregister = function(id)
-	SendScriptCallback("server_object_on_unregister", alife_object(id))
+	local se_obj = id and (server_objects_registry[id] or alife():object(id))
+	if se_obj then
+		SendScriptCallback("server_object_on_unregister", se_obj)
+	end
 end
 
 _G.server_objects_registry = {}
 function server_object_on_register(obj)
-	server_objects_registry[obj.id] = obj
+	if obj then
+		server_objects_registry[obj.id] = obj
+	end
 end
 function server_object_on_unregister(obj)
-	server_objects_registry[obj.id] = nil
+	if obj then
+		server_objects_registry[obj.id] = nil
+	end
 end
 
 -- If this is called, Lua called an exported LuaBind method that will result in engine getting a fatal error, leading to semibroken Lua state, ie. "Busy Hands" 

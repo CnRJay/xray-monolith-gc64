@@ -175,7 +175,7 @@ constexpr SFieldDescriptor s_optic_fields[] =
 	SVP_INT(field_context_token, "context_token", true, false, false, 1, u32(-1)),
 	SVP_STR(field_context, "context", true, sizeof(string256)),
 	SVP_STR(field_weapon, "weapon", true, sizeof(string128)),
-	SVP_INT(field_weapon_id, "weapon_id", true, false, false, 0, u16(-1)),
+	SVP_INT(field_weapon_id, "weapon_id", true, false, false, 0, 1048575u),
 	SVP_STR(field_scope, "scope", false, sizeof(string128)),
 	SVP_STR(field_diagnostic_scope, "diagnostic_scope", false, sizeof(string128)),
 	SVP_STR(field_identity_source, "identity_source", true, sizeof(string64)),

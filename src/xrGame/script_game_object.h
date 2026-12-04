@@ -1345,15 +1345,22 @@ struct SafeWrapBase
     template <typename Ret>
     static Ret handle_invalid()
     {
-        // This part is never reached because we crash the game,
-        // but we need to satisfy the compiler.
-        if constexpr (std::is_reference_v<Ret>)
+        if constexpr (std::is_void_v<Ret>)
         {
-            return *static_cast<std::remove_reference_t<Ret>*>(nullptr);
+            return;
+        }
+        else if constexpr (std::is_same_v<std::decay_t<Ret>, LPCSTR>)
+        {
+            return "";
+        }
+        else if constexpr (std::is_reference_v<Ret>)
+        {
+            static std::decay_t<Ret> dummy{};
+            return dummy;
         }
         else
         {
-            return Ret();
+            return Ret{};
         }
     }
 
@@ -1374,26 +1381,28 @@ struct SafeWrapBase
     static auto execute(InstanceT instance, FuncT memFunc, Args&&... args)
         -> decltype((instance->*memFunc)(std::forward<Args>(args)...))
     {
-        if (lua_busy_hands_debug)
+        using Ret = decltype((instance->*memFunc)(std::forward<Args>(args)...));
+        bool is_valid = false;
+
+        if (instance != nullptr)
         {
-            bool is_valid = false;
-
-            if (instance != nullptr)
-            {
-                if constexpr (has_is_valid<InstanceT>::value)
-                    // The class has is_valid(), so we use it
-                    is_valid = instance->is_valid();
-                else
-                    // The class does NOT have is_valid(), so being non-null is good enough
-                    is_valid = true;
-            }
-
-            // Send one last call to Lua to warn users that Lua is about to die
-            if (!is_valid)
-                log_and_callback("Accessing destroyed object");
+            if constexpr (has_is_valid<InstanceT>::value)
+                // The class has is_valid(), so we use it
+                is_valid = instance->is_valid();
+            else
+                // The class does NOT have is_valid(), so being non-null is good enough
+                is_valid = true;
         }
 
-        // Sayonara
+        if (!is_valid)
+        {
+            // Warn Lua (which saves tempsave and shows LuaFatalErrorUI), then return a safe
+            // fallback instead of dereferencing the destroyed object and hard-crashing.
+            if (lua_busy_hands_debug)
+                log_and_callback("Accessing destroyed object");
+            return handle_invalid<Ret>();
+        }
+
         return (instance->*memFunc)(std::forward<Args>(args)...);
     }
 };
