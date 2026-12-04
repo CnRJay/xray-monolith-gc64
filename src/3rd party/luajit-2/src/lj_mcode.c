@@ -195,6 +195,80 @@ static void mcode_protect(jit_State *J, int prot)
 
 #ifdef LJ_TARGET_JUMPRANGE
 
+#if LJ_TARGET_WINDOWS && LJ_64
+typedef PVOID (WINAPI *LJ_PFN_VirtualAlloc2)(
+  HANDLE Process, PVOID BaseAddress, SIZE_T Size,
+  ULONG AllocationType, ULONG PageProtection,
+  PVOID ExtendedParameters, ULONG ParameterCount);
+
+typedef struct _LJ_MEM_ADDRESS_REQUIREMENTS {
+  PVOID LowestStartingAddress;
+  PVOID HighestEndingAddress;
+  SIZE_T Alignment;
+} LJ_MEM_ADDRESS_REQUIREMENTS;
+
+typedef struct _LJ_MEM_EXTENDED_PARAMETER {
+  DWORD64 TypeAndReserved; /* bits 0..7 = Type (1 = MemExtendedParameterAddressRequirements) */
+  PVOID Pointer;
+} LJ_MEM_EXTENDED_PARAMETER;
+
+static void *mcode_alloc_win64_range(uintptr_t lo, uintptr_t hi, size_t sz, DWORD prot)
+{
+  /* 1. Fast path: VirtualAlloc2 (Windows 10 1803+) asks the kernel VAD tree directly in 1 syscall. */
+  static LJ_PFN_VirtualAlloc2 s_pfnVirtualAlloc2 = NULL;
+  static int s_resolved = 0;
+  if (!s_resolved) {
+    HMODULE hKb = GetModuleHandleA("kernelbase.dll");
+    if (hKb)
+      s_pfnVirtualAlloc2 = (LJ_PFN_VirtualAlloc2)GetProcAddress(hKb, "VirtualAlloc2");
+    s_resolved = 1;
+  }
+
+  /* Align lo up to 64KB, hi down to 64KB-1 (exact VirtualAlloc2 requirement). */
+  lo = (lo + 0xFFFFu) & ~(uintptr_t)0xFFFFu;
+  hi = (hi & ~(uintptr_t)0xFFFFu) - 1u;
+  if (lo < 0x10000u) lo = 0x10000u;
+  if (hi <= lo || (hi - lo + 1u) < sz)
+    return NULL;
+
+  if (s_pfnVirtualAlloc2) {
+    LJ_MEM_ADDRESS_REQUIREMENTS req;
+    LJ_MEM_EXTENDED_PARAMETER ext;
+    req.LowestStartingAddress = (PVOID)lo;
+    req.HighestEndingAddress = (PVOID)hi;
+    req.Alignment = 0x10000u;
+    ext.TypeAndReserved = 1u; /* MemExtendedParameterAddressRequirements */
+    ext.Pointer = &req;
+    void *p = s_pfnVirtualAlloc2(GetCurrentProcess(), NULL, sz,
+                                 MEM_RESERVE | MEM_COMMIT, prot, &ext, 1);
+    if (p)
+      return p;
+  }
+
+  /* 2. Fallback: VirtualQuery walk finds the first actual MEM_FREE hole instead of blind probing. */
+  uintptr_t cur = lo;
+  while (cur + sz <= hi + 1u) {
+    MEMORY_BASIC_INFORMATION mbi;
+    if (!VirtualQuery((LPCVOID)cur, &mbi, sizeof(mbi)))
+      break;
+    uintptr_t regBase = (uintptr_t)mbi.BaseAddress;
+    uintptr_t regEnd = regBase + mbi.RegionSize;
+    if (mbi.State == MEM_FREE) {
+      uintptr_t cand = (cur + 0xFFFFu) & ~(uintptr_t)0xFFFFu;
+      if (cand >= regBase && cand + sz <= regEnd && cand + sz <= hi + 1u) {
+        void *p = LJ_WIN_VALLOC((void *)cand, sz, MEM_RESERVE | MEM_COMMIT, prot);
+        if (p)
+          return p;
+      }
+    }
+    if (regEnd <= cur)
+      break;
+    cur = (regEnd + 0xFFFFu) & ~(uintptr_t)0xFFFFu;
+  }
+  return NULL;
+}
+#endif
+
 /* Get memory within relative jump distance of our code in 64 bit mode. */
 static void *mcode_alloc(jit_State *J, size_t sz)
 {
@@ -212,6 +286,25 @@ static void *mcode_alloc(jit_State *J, size_t sz)
   const uintptr_t range = (1u << (LJ_TARGET_JUMPRANGE-1)) - (1u << 21);
   /* First try a contiguous area below the last one. */
   uintptr_t hint = J->mcarea ? (uintptr_t)J->mcarea - sz : 0;
+#if LJ_TARGET_WINDOWS && LJ_64
+  if (mcode_validptr(hint)) {
+    void *p = mcode_alloc_at(J, hint, sz, MCPROT_GEN);
+    if (mcode_validptr(p) &&
+	((uintptr_t)p + sz - target < range || target - (uintptr_t)p < range))
+      return p;
+    if (p) mcode_free(J, p, sz);
+  }
+  {
+    uintptr_t safeRange = range - 0x10000u;
+    uintptr_t lo = (target > safeRange) ? (target - safeRange) : 0x10000u;
+    uintptr_t hi = target + safeRange;
+    void *p = mcode_alloc_win64_range(lo, hi, sz, MCPROT_GEN);
+    if (mcode_validptr(p) &&
+	((uintptr_t)p + sz - target < range || target - (uintptr_t)p < range))
+      return p;
+    if (p) mcode_free(J, p, sz);
+  }
+#else
   int i;
   /* Limit probing iterations, depending on the available pool size. */
   for (i = 0; i < LJ_TARGET_JUMPRANGE; i++) {
@@ -229,6 +322,7 @@ static void *mcode_alloc(jit_State *J, size_t sz)
     } while (!(hint + sz < range+range));
     hint = target + hint - range;
   }
+#endif
   lj_trace_err(J, LJ_TRERR_MCODEAL);  /* Give up. OS probably ignores hints? */
   return NULL;
 }

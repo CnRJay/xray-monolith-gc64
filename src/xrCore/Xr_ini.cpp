@@ -141,6 +141,35 @@ void CInifile::InsertIntoDATA(xr_unordered_flat_map<shared_str, Items>& FinalDat
 	{
 		return xr_strcmp(a.Name, b.Name) < 0;
 	});
+	RebuildSectionIndex();
+}
+
+void CInifile::RebuildSectionIndex()
+{
+	m_section_index.clear();
+	if (DATA.size() < 32)
+		return;
+	m_section_index.reserve(DATA.size());
+	for (u32 i = 0; i < u32(DATA.size()); ++i)
+	{
+		if (DATA[i].Name.size())
+			m_section_index.emplace(std::string_view(DATA[i].Name.c_str(), DATA[i].Name.size()), i);
+	}
+}
+
+int CInifile::FindSectionIndex(LPCSTR S) const
+{
+	if (!S || !S[0])
+		return -1;
+	if (!m_section_index.empty())
+	{
+		auto it = m_section_index.find(std::string_view(S));
+		return (it != m_section_index.end()) ? int(it->second) : -1;
+	}
+	RootCIt I = std::lower_bound(DATA.begin(), DATA.end(), S, sect_pred);
+	if (I != DATA.end() && xr_strcmp(*(*I).Name, S) == 0)
+		return int(I - DATA.begin());
+	return -1;
 }
 
 CInifile::CInifile(IReader* F, LPCSTR path
@@ -200,6 +229,7 @@ CInifile::CInifile(LPCSTR szFileName,
 				if (print_dltx_warnings)
 					Msg("[DLTX] [%s] Found data in cache", m_file_name);
                 DATA = CachedDataIt->second;
+				RebuildSectionIndex();
 				return;
 			}
 		}
@@ -584,15 +614,25 @@ void CInifile::LTXLoad (
 				xr_string ModFileName = It->name.c_str();
 
 				// Determine if we should load this mod file, or if it's meant for a different root file
+				// Fast exact prefix/suffix check matching "mod_<stem>_.+.ltx" without std::regex compilation overhead
 				static auto bIsModfileMeantForMeFunc = [](const FS_FileSet& AmbiguousFiles, const xr_string& ModFileName)
 				{
+					const size_t modLen = ModFileName.size();
+					if (modLen < 10 || strncmp(ModFileName.c_str(), "mod_", 4) != 0 ||
+						_stricmp(ModFileName.c_str() + modLen - 4, ".ltx") != 0)
+						return true;
+
 					for (auto It2 = AmbiguousFiles.begin(); It2 != AmbiguousFiles.end(); ++It2)
 					{
-						xr_string name = It2->name.c_str();
-						xr_string AmbiguousFileName = xr_string(GetRegexMatch(name, "^.+(?=.ltx$)").c_str());
-						xr_string AmbiguousFileMatchPattern = xr_string("mod_") + AmbiguousFileName + xr_string("_.+.ltx");
-
-						if (IsFullRegexMatch(ModFileName, AmbiguousFileMatchPattern.c_str()))
+						const char* amb = It2->name.c_str();
+						const size_t ambLen = It2->name.size();
+						if (ambLen <= 4 || _stricmp(amb + ambLen - 4, ".ltx") != 0)
+							continue;
+						const size_t stemLen = ambLen - 4;
+						// Need "mod_" (4) + stem (stemLen) + "_" (1) + at least 1 char + ".ltx" (4)
+						if (modLen >= 4 + stemLen + 1 + 1 + 4 &&
+							memcmp(ModFileName.c_str() + 4, amb, stemLen) == 0 &&
+							ModFileName[4 + stemLen] == '_')
 						{
 							return false;
 						}
@@ -1623,20 +1663,18 @@ bool CInifile::save_as(LPCSTR new_fname)
 
 BOOL CInifile::section_exist(LPCSTR S) const
 {
-	RootCIt I = std::lower_bound(DATA.begin(), DATA.end(), S, sect_pred);
-	return (I != DATA.end() && xr_strcmp(*(*I).Name, S) == 0);
+	return FindSectionIndex(S) >= 0;
 }
 
 BOOL CInifile::line_exist(LPCSTR S, LPCSTR L) const
 {
 	if (!S || !S[0] || !L) return FALSE;
 
-	// Single binary search on DATA (avoiding double lookup via section_exist + r_section)
-	RootCIt I = std::lower_bound(DATA.begin(), DATA.end(), S, sect_pred);
-	if (I == DATA.end() || xr_strcmp(*(*I).Name, S) != 0)
+	const int idx = FindSectionIndex(S);
+	if (idx < 0)
 		return FALSE;
 
-	const Items& items = (*I).Data;
+	const Items& items = DATA[idx].Data;
 	auto A = std::lower_bound(items.begin(), items.end(), L, item_comparator());
 	return A != items.end() && xr_strcmp(*A->first, L) == 0;
 }
@@ -1684,15 +1722,25 @@ CInifile::Sect& CInifile::r_section(LPCSTR S) const
 	         "Empty section (null\\'') passed into CInifile::r_section(). See info above ^, check your configs and 'call stack'.")
 	; //--#SM+#--
 
+	// Fast path: avoid strcpy + strlwr when section name is already lowercase (99.9% of calls)
 	char section[256];
-	xr_strcpy(section, sizeof(section), S);
-	strlwr(section);
-	RootCIt I = std::lower_bound(DATA.begin(), DATA.end(), section, sect_pred);
-	if (!(I != DATA.end() && xr_strcmp(*(*I).Name, section) == 0))
+	LPCSTR lookup = S;
+	for (const char* p = S; *p; ++p)
+	{
+		if (static_cast<unsigned char>(*p - 'A') <= ('Z' - 'A'))
+		{
+			xr_strcpy(section, sizeof(section), S);
+			strlwr(section);
+			lookup = section;
+			break;
+		}
+	}
+	const int idx = FindSectionIndex(lookup);
+	if (idx < 0)
 	{
 		Debug.fatal(DEBUG_INFO, "Can't open section '%s'. Please attach [*.ini_log] file to your bug report", S);
 	}
-    const CInifile::Sect& res = *I;
+	const CInifile::Sect& res = DATA[idx];
 	return const_cast<CInifile::Sect&>(res);
 }
 
@@ -1923,6 +1971,7 @@ void CInifile::w_string(LPCSTR S, LPCSTR L, LPCSTR V, LPCSTR comment)
 		// create _new_ section
 		RootIt I = std::lower_bound(DATA.begin(), DATA.end(), sect, sect_pred);
 		DATA.insert(I, Sect{ sect });
+		m_section_index.clear();
 	}
 
 	// parse line/value
@@ -2125,5 +2174,6 @@ bool CInifile::remove_section(LPCSTR S)
 		return false;
 
 	DATA.erase(I);
+	m_section_index.clear();
 	return true;
 }

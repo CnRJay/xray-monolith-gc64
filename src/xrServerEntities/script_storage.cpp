@@ -290,6 +290,7 @@ static void put_function(lua_State* state, u8 const* buffer, u32 const buffer_si
 
 #include <tbb/parallel_for.h>
 #include <tbb/blocked_range.h>
+#include <tbb/task_arena.h>
 #include <unordered_map>
 
 namespace
@@ -321,23 +322,27 @@ void CScriptStorage::preload_scripts()
 	}
 
 	xr_vector<xr_vector<u8>> buffers(paths.size());
-	tbb::parallel_for(tbb::blocked_range<size_t>(0, paths.size(), 16),
-		[&](const tbb::blocked_range<size_t>& r)
-		{
-			for (size_t i = r.begin(); i < r.end(); ++i)
+	static const int s_preloadThreads = (GetModuleHandleA("usvfs_x64.dll") != nullptr) ? 4 : 8;
+	tbb::task_arena preloadArena(s_preloadThreads);
+	preloadArena.execute([&]() {
+		tbb::parallel_for(tbb::blocked_range<size_t>(0, paths.size(), 16),
+			[&](const tbb::blocked_range<size_t>& r)
 			{
-				IReader* rd = FS.r_open(paths[i].c_str());
-				if (!rd)
-					continue;
-				const int len = rd->length();
-				if (len > 0)
+				for (size_t i = r.begin(); i < r.end(); ++i)
 				{
-					buffers[i].resize(static_cast<size_t>(len));
-					CopyMemory(buffers[i].data(), rd->pointer(), static_cast<size_t>(len));
+					IReader* rd = FS.r_open(paths[i].c_str());
+					if (!rd)
+						continue;
+					const int len = rd->length();
+					if (len > 0)
+					{
+						buffers[i].resize(static_cast<size_t>(len));
+						CopyMemory(buffers[i].data(), rd->pointer(), static_cast<size_t>(len));
+					}
+					FS.r_close(rd);
 				}
-				FS.r_close(rd);
-			}
-		});
+			});
+	});
 
 	s_script_preload_cache.reserve(paths.size());
 	for (size_t i = 0; i < paths.size(); ++i)
@@ -490,6 +495,10 @@ void CScriptStorage::reinit()
 {
 	if (m_virtual_machine)
 		lua_close(m_virtual_machine);
+
+	// Preload all .script files into RAM once per session (eliminates repeated USVFS opens on save loads/quickloads)
+	if (s_script_preload_cache.empty())
+		preload_scripts();
 	
 #ifdef USE_GSC_MEM_ALLOC
     m_virtual_machine = lua_newstate(lua_alloc, NULL);
@@ -1047,7 +1056,6 @@ bool CScriptStorage::do_file(LPCSTR caScriptName, LPCSTR caNameSpaceName)
 	int start = lua_gettop(lua());
 	string_path l_caLuaFileName;
 	IReader* l_tpFileReader = nullptr;
-	xr_vector<u8> cachedScriptData;
 	IReader cachedReader(nullptr, 0);
 	bool fromPreloadCache = false;
 	if (!s_script_preload_cache.empty())
@@ -1058,9 +1066,8 @@ bool CScriptStorage::do_file(LPCSTR caScriptName, LPCSTR caNameSpaceName)
 		auto it = s_script_preload_cache.find(lowerScript);
 		if (it != s_script_preload_cache.end())
 		{
-			cachedScriptData = std::move(it->second);
-			s_script_preload_cache.erase(it);
-			cachedReader = IReader(cachedScriptData.data(), static_cast<int>(cachedScriptData.size()));
+			// Keep script bytes resident across VM reinits (save loads / quickloads) without copying or erasing
+			cachedReader = IReader(it->second.data(), static_cast<int>(it->second.size()));
 			l_tpFileReader = &cachedReader;
 			fromPreloadCache = true;
 		}
@@ -1079,10 +1086,17 @@ bool CScriptStorage::do_file(LPCSTR caScriptName, LPCSTR caNameSpaceName)
 	auto scriptLength = (size_t)l_tpFileReader->length();
 	bool unlocalPerformed = false;
 	bool Lua65534LoopReplaced = false;
-	xr_string rewriteResult(scriptContents, scriptLength);
 	xr_string loweredNameSpaceName = caNameSpaceName;
 	loweredNameSpaceName = loweredNameSpaceName.ToLowerCase();
-	if (unlocalizers.find(loweredNameSpaceName) != unlocalizers.end()) {
+	const bool needsUnlocal = (unlocalizers.find(loweredNameSpaceName) != unlocalizers.end());
+	const bool mayHave65534 = lua_65534_loop_replacement &&
+		(std::string_view(scriptContents, scriptLength).find("6553") != std::string_view::npos);
+
+	xr_string rewriteResult;
+	if (needsUnlocal || mayHave65534)
+		rewriteResult.assign(scriptContents, scriptLength);
+
+	if (needsUnlocal) {
 		Msg("found script %s in unlocalizers data", caNameSpaceName);
 
 		// Get contents of the script file and split by lines
@@ -1097,24 +1111,20 @@ bool CScriptStorage::do_file(LPCSTR caScriptName, LPCSTR caNameSpaceName)
 		// Iterate lines and unlocalize variables
 		auto& unlocals = unlocalizers[loweredNameSpaceName];
 
-		/*for (auto& u : unlocals) {
-			Msg("%s", u);
-		}*/
+		static const std::regex s_localFuncPattern(R"((^local)([\t ]+)(function)([\t ]+)([_a-zA-Z].*)([\t ]*)(\(.*$))");
+		static const std::regex s_localVarPattern(R"((^local)([\t ]+)(.*))");
+		static const std::regex s_stripCommentPattern(R"((.*)--.*)");
+		static const std::regex s_splitCommentPattern(R"((.*)(--.*))");
 
 		for (auto& s : tokens) {
-
-			//Msg("%s", s.c_str());
-
 			trim(s, "\n\r");
-			if (s.empty()) {
+			// Fast reject: unlocalizer only ever transforms top-level lines starting with "local"
+			if (s.size() < 6 || strncmp(s.c_str(), "local", 5) != 0 || (s[5] != ' ' && s[5] != '\t')) {
 				continue;
 			}
 
-			std::regex pattern;
-
 			//local function x(a,b,c)
-			pattern = std::regex(R"((^local)([\t ]+)(function)([\t ]+)([_a-zA-Z].*)([\t ]*)(\(.*$))");
-			if (unlocalRegex(unlocals, s, pattern, 5, "$3$4$5$6$7")) {
+			if (unlocalRegex(unlocals, s, s_localFuncPattern, 5, "$3$4$5$6$7")) {
 				unlocalPerformed = true;
 				continue;
 			}
@@ -1123,18 +1133,15 @@ bool CScriptStorage::do_file(LPCSTR caScriptName, LPCSTR caNameSpaceName)
 			//local a
 			//local a,b,c = ... (if one of a,b,c is in unlocalizers list - all of them will be unlocalized)
 			//local x; local y; - unsupported yet
-			pattern = std::regex(R"((^local)([\t ]+)(.*))");
-			if (std::regex_match(s, pattern)) {
+			if (std::regex_match(s, s_localVarPattern)) {
 				std::smatch match;
-				std::regex_search(s, match, pattern);
+				std::regex_search(s, match, s_localVarPattern);
 				xr_string m = std::string(match[3]).c_str();
 
 				// strip comments
-				std::regex r = std::regex(R"((.*)--.*)");
-				if (std::regex_match(m, r)) {
-					//Msg("found comments\n");
+				if (std::regex_match(m, s_stripCommentPattern)) {
 					std::smatch noncomments;
-					std::regex_search(m, noncomments, r);
+					std::regex_search(m, noncomments, s_stripCommentPattern);
 					m = std::string(noncomments[1]).c_str();
 				}
 
@@ -1143,19 +1150,15 @@ bool CScriptStorage::do_file(LPCSTR caScriptName, LPCSTR caNameSpaceName)
 				auto variables = variablesAndValues[0].SplitStringMulti(",");
 				for (auto v : variables) {
 					trim(v);
-					//Msg("%s\n", v.c_str());
 					if (unlocals.find(v) != unlocals.end()) {
 						unlocalPerformed = true;
 						Msg("found variable %s to unlocal", v.c_str());
-						s = std::regex_replace(s, pattern, "$3");
+						s = std::regex_replace(s, s_localVarPattern, "$3");
 						if (!hasValue) {
-
 							// strip comments
-							std::regex r = std::regex(R"((.*)(--.*))");
-							if (std::regex_match(s, r)) {
-								//Msg("found comments\n");
+							if (std::regex_match(s, s_splitCommentPattern)) {
 								std::smatch noncomments;
-								std::regex_search(s, noncomments, r);
+								std::regex_search(s, noncomments, s_splitCommentPattern);
 								s = xr_string((std::string(noncomments[1]) + "= nil " + std::string(noncomments[2])).c_str());
 							} else {
 								s += " = nil";
@@ -1168,15 +1171,11 @@ bool CScriptStorage::do_file(LPCSTR caScriptName, LPCSTR caNameSpaceName)
 		}
 
 		// Store result back
-		/*for (auto& s : tokens) {
-			Msg("%s", s.c_str());
-		}*/
-
 		rewriteResult = join_list(tokens);
 	}
 
 	// Replace legacy 65534/65535 loops with server_objects_registry iteration
-	if (lua_65534_loop_replacement)
+	if (mayHave65534)
 	{
 		Lua65534LoopReplaced = LuaReplace65534Loop(rewriteResult);
 		if (Lua65534LoopReplaced)

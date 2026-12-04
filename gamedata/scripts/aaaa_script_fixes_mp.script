@@ -1651,13 +1651,9 @@ do
 	guard_escort_target("jup_b6_scientist_tech_task_target", "sim_default_ecolog_trader_task_1", "ecolog_companion_task_2")
 end
 
--- Perform luagc cleanup
+-- Flush one-shot load JIT traces on loading screen completion (incremental GC64 handles collection without a ~700ms freeze)
 function luagc_cleanup()
-	printf("~[luagc_cleanup] collectgarbage before=%sKb",collectgarbage("count")*1024)
-	collectgarbage("collect")
-	collectgarbage("collect")
 	if jit and jit.flush then jit.flush() end
-	printf("~[luagc_cleanup] collectgarbage after=%sKb",collectgarbage("count")*1024)
 end
 
 -- Bump scheduler batch size on first update for flushing, then reduce it after some time

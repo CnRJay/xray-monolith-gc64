@@ -273,7 +273,6 @@ bool CLevel::net_start6()
 
 	if (g_ai_space && g_ai_space->m_script_engine)
 	{
-		g_ai_space->m_script_engine->clear_script_preload_cache();
 		g_ai_space->m_script_engine->set_load_gc_paused(false, !psLua_ParallelGC);
 	}
 
