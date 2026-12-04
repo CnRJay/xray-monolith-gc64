@@ -1345,7 +1345,7 @@ local function fix_stale_stash_ids()
 		-- alife_object callstacks on a nil or out-of-range id, so screen it
 		-- first. IsInvbox is what on_game_load builds the pool with.
 		if not dbg then
-			local usable = (type(id) == "number") and (id >= 0) and (id < 65535)
+			local usable = (type(id) == "number") and (id >= 0) and (id ~= 65535) and (id <= 1048575)
 			local se_obj = usable and alife_object(id) or nil
 			if not (se_obj and IsInvbox(nil, se_obj:clsid())) then
 				printf("![treasure_manager] refused to place a stash on a non-box: id %s", id)

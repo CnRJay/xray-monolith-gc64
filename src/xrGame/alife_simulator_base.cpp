@@ -252,7 +252,7 @@ void CALifeSimulatorBase::create(CSE_ALifeObject* object)
 
 	if (0xffff != dynamic_object->ID_Parent)
 	{
-		u16 id = dynamic_object->ID_Parent;
+		ALife::_OBJECT_ID id = dynamic_object->ID_Parent;
 		CSE_ALifeDynamicObject* parent = objects().object(id);
 		VERIFY(parent);
 		dynamic_object->m_tGraphID = parent->m_tGraphID;

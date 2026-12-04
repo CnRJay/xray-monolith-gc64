@@ -42,6 +42,9 @@ private:
 	enum
 	{
 		m_tBlockCount = u32(tMaxValue - tMinValue) / tBlockSize + 1,
+		m_tLegacyBlockCount = (u32(tMaxValue) > 0xFFFFu && u32(tMinValue) <= 0xFFFFu)
+			? ((0xFFFFu - u32(tMinValue)) / tBlockSize + 1)
+			: m_tBlockCount,
 	};
 
 private:
@@ -127,8 +130,16 @@ public:
 			return (tfGetFromBlock(m_tppBlocks[tfGetBlockByValue(tValueID)], tValueID));
 
 		R_ASSERT2(m_available_count, "Not enough IDs");
-		SID_Block* I = std::min_element(m_tppBlocks.data(), m_tppBlocks.data() + m_tBlockCount);
-		VERIFY(I != m_tppBlocks.data() + m_tBlockCount);
+		SID_Block* begin = m_tppBlocks.data();
+		SID_Block* legacy_end = begin + m_tLegacyBlockCount;
+		SID_Block* end = begin + m_tBlockCount;
+
+		// Prefer recycling legacy 16-bit IDs (0..65534) first so saves stay compatible with
+		// legacy scripts; only spill into extended IDs (>= 65536) when legacy IDs are full.
+		SID_Block* I = std::min_element(begin, legacy_end);
+		if (I == legacy_end || I->m_tCount == 0)
+			I = std::min_element(legacy_end, end);
+		VERIFY(I != end && I->m_tCount > 0);
 		return (tfGetFromBlock(*I, tValueID));
 	}
 

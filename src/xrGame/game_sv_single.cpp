@@ -146,7 +146,7 @@ void game_sv_Single::OnDetach(ALife::_OBJECT_ID eid_who, ALife::_OBJECT_ID eid_w
 		{
 			if (!ai().alife().objects().object(e_what->ID, true))
 			{
-				u16 id = l_tpALifeInventoryItem->base()->ID_Parent;
+				ALife::_OBJECT_ID id = l_tpALifeInventoryItem->base()->ID_Parent;
 				l_tpALifeInventoryItem->base()->ID_Parent = 0xffff;
 
 				CSE_ALifeDynamicObject* dynamic_object = smart_cast<CSE_ALifeDynamicObject*>(e_what);

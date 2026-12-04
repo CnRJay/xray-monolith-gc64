@@ -263,6 +263,8 @@ void CScriptEngine::lua_error_not_crash(lua_State* L)
         }
     }
 
+    Msg("! [BusyHandsDebug] Runtime Error at: %s", lua_error_line.empty() ? "<unknown>" : lua_error_line.c_str());
+
     ::luabind::functor<void> funct;
     if (ai().script_engine().functor("_G.COnLuaBindFatalError", funct))
         funct(lua_error_line.c_str());

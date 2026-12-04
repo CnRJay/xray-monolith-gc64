@@ -1210,7 +1210,7 @@ end
 
 -- get_object_by_id that uses gameobjects_registry, more reliable than db.storage
 _G.get_object_by_id = function(id)
-	if (id == nil or id > 65535) then
+	if (id == nil or type(id) ~= "number" or id < 0 or id > 1048575) then
 		callstack()
 		printe("!ERROR get_object_by_id | id (%s) is invalid", id)
 		return
@@ -1233,16 +1233,15 @@ _G.get_object_by_id = function(id)
 	return obj
 end
 
--- alife_object that uses server_objects_registry, less calls to engine unless necessary
--- Disabled since i have paranoia and cant check if it doesn't lead to errors
--- _G.alife_object = function(id)
--- 	if (id == nil or id >= 65535) then
--- 		callstack()
--- 		printe("!ALIFE OBJECT ID IS %s!",id)
--- 		return
--- 	end
--- 	return server_objects_registry[id] or alife():object(id)
--- end
+-- alife_object supporting expanded 32-bit object IDs (0..1048575; 65535 reserved as invalid sentinel)
+_G.alife_object = function(id)
+	if (id == nil or type(id) ~= "number" or id < 0 or id == 65535 or id > 1048575) then
+		callstack()
+		printe("!ALIFE OBJECT ID IS %s!", id)
+		return
+	end
+	return alife():object(id)
+end
 
 -- alife_on_limit more accurate and prints more information
 _G.alife_on_limit = function()

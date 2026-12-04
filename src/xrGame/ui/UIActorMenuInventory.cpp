@@ -1032,7 +1032,7 @@ bool CUIActorMenu::TryUseItem(CUICellItem* cell_itm)
 
 	cell_itm->UpdateConditionProgressBar(); //Alundaio
 
-	u16 recipient = m_pActorInvOwner->object_id();
+	ALife::_OBJECT_ID recipient = m_pActorInvOwner->object_id();
 	if (item->parent_id() != recipient)
 	{
 		//move_item_from_to	(itm->parent_id(), recipient, itm->object_id());
