@@ -599,6 +599,7 @@ void CInventoryOwner::buy_supplies(CInifile& ini_file, LPCSTR section)
 void CInventoryOwner::sell_useless_items()
 {
 	CGameObject* object = smart_cast<CGameObject*>(this);
+	xr_vector<ALife::_OBJECT_ID> kept_ids;
 
 	TIItemContainer::iterator I = inventory().m_all.begin();
 	TIItemContainer::iterator E = inventory().m_all.end();
@@ -606,22 +607,69 @@ void CInventoryOwner::sell_useless_items()
 	{
 		if (smart_cast<CBolt*>(*I))
 		{
+			kept_ids.push_back((*I)->object().ID());
 			continue;
 		}
 		CInventoryItem* item = smart_cast<CInventoryItem*>(*I);
 		if (item->CurrSlot() && item->cast_weapon())
+		{
+			kept_ids.push_back((*I)->object().ID());
 			continue;
+		}
 
 		CPda* pda = smart_cast<CPda*>(*I);
 		if (pda)
 		{
 			if (pda->GetOriginalOwnerID() == object->ID())
 			{
+				kept_ids.push_back((*I)->object().ID());
 				continue;
 			}
 		}
 		(*I)->SetDropManual(FALSE);
 		(*I)->object().DestroyObject();
+	}
+
+	// Also destroy any server-owned child items not yet spawned on the client
+	// (e.g. still deferred in spawn_antifreeze prefetch/spawn queues), otherwise
+	// restocking before all existing items finish spawning stacks old + new stock.
+	if (Level().Server && object)
+	{
+		CSE_Abstract* e_owner = Level().Server->ID_to_entity(object->ID());
+		if (e_owner && !e_owner->children.empty())
+		{
+			// Snapshot children because GE_DESTROY mutates e_owner->children synchronously in SP
+			xr_vector<ALife::_OBJECT_ID> pending_children = e_owner->children;
+			for (ALife::_OBJECT_ID child_id : pending_children)
+			{
+				if (std::find(kept_ids.begin(), kept_ids.end(), child_id) != kept_ids.end())
+					continue;
+
+				CSE_Abstract* e_child = Level().Server->ID_to_entity(child_id);
+				if (!e_child)
+					continue;
+
+				if (smart_cast<CSE_ALifeItemBolt*>(e_child))
+					continue;
+
+				if (CSE_ALifeItemPDA* se_pda = smart_cast<CSE_ALifeItemPDA*>(e_child))
+				{
+					if (se_pda->m_original_owner == object->ID())
+						continue;
+				}
+
+				// Preserve a pending personal weapon that this trader does not sell
+				if (smart_cast<CSE_ALifeItemWeapon*>(e_child) &&
+					!trade_parameters().enabled(CTradeParameters::action_sell(0), e_child->s_name))
+				{
+					continue;
+				}
+
+				NET_Packet P;
+				object->u_EventGen(P, GE_DESTROY, child_id);
+				object->u_EventSend(P);
+			}
+		}
 	}
 }
 
