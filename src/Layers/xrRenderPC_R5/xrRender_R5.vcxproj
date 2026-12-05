@@ -188,6 +188,7 @@
     <ClCompile Include="..\xrRenderPC_R4\blender_bloom_build.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\blender_luminance.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\blender_combine.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\blender_smaa.cpp" />
 
     <!-- Shared Scene / Visuals / Kinematics / Particles / Grass / HOM / Lights / DSGraph -->
     <ClCompile Include="..\xrRender\Animation.cpp" />

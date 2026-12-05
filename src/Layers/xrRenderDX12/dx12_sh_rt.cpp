@@ -44,7 +44,31 @@ void CRT::create(LPCSTR Name, u32 w, u32 h, D3DFORMAT f, u32 /*SampleCount*/, bo
 	if (isDepth)
 		ok = rt->CreateDepthStencil(Name, w, h, dxgiFmt, 1.0f, 0);
 	else
-		ok = rt->CreateColor(Name, w, h, dxgiFmt, useUAV, 1, nullptr);
+	{
+		float clearCol[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		if (0 == _stricmp(Name, "$user$generic1"))
+		{
+			clearCol[0] = 127.0f / 255.0f; clearCol[1] = 127.0f / 255.0f;
+			clearCol[2] = 0.0f;            clearCol[3] = 127.0f / 255.0f;
+		}
+		else if (0 == _stricmp(Name, "$user$lum_pool_0") || 0 == _stricmp(Name, "$user$lum_pool_1"))
+		{
+			clearCol[0] = clearCol[1] = clearCol[2] = clearCol[3] = 1.5f;
+		}
+		else if (0 == _stricmp(Name, "$user$ssao_temp") ||
+			0 == _stricmp(Name, "$user$ssfx_temp") ||
+			0 == _stricmp(Name, "$user$ssfx_ao") ||
+			0 == _stricmp(Name, "$user$ssfx_sss") ||
+			0 == _stricmp(Name, "$user$ssfx_sss_tmp"))
+		{
+			clearCol[0] = clearCol[1] = clearCol[2] = clearCol[3] = 1.0f;
+		}
+		else if (0 == _stricmp(Name, "$user$ssfx"))
+		{
+			clearCol[3] = 1.0f;
+		}
+		ok = rt->CreateColor(Name, w, h, dxgiFmt, useUAV, 1, clearCol);
+	}
 
 	if (!ok)
 	{

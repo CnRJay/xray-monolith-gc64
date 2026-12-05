@@ -309,12 +309,13 @@ HRESULT dx10State::Apply()
 	auto applyStage = [&](const xr_vector<xrDX12::SDescriptorIndex>& arr, xrDX12::EShaderStage stage)
 	{
 		// Canonicalize all 16 slots so sampler table hashes depend ONLY on this dx10State,
-		// never on stale slots inherited from earlier draws (prevents exhausting the 2048 sampler heap!).
+		// never on stale slots inherited from earlier draws. Unconfigured slots remain invalid
+		// so CDx12Backend resolves them by shader reflection name (e.g. smp_nofilter -> PointClamp).
 		for (u32 i = 0; i < xrDX12::CDx12Backend::kMaxSamplers; ++i)
 		{
 			const xrDX12::SDescriptorIndex idx = (i < arr.size() && arr[i].IsValid())
 				? arr[i]
-				: xrDX12::SDescriptorIndex{ xrDX12::kSamplerAnisoWrap };
+				: xrDX12::SDescriptorIndex{};
 			backend.SetStageSampler(stage, i, idx);
 		}
 	};

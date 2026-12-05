@@ -2,7 +2,10 @@
 #include "r5_rendertarget.h"
 #include "r5.h"
 #include "../xrRenderDX12/dx12_device.h"
+#include "../xrRenderDX12/dx12_allocator.h"
 #include "../xrRenderDX12/dx12_backend.h"
+#include "../xrRenderDX12/dx12_shader.h"
+#include "../xrRenderDX12/dx12_state.h"
 #include "../xrRenderDX12/dx12_texture.h"
 #include "../xrRenderDX12/dx12_buffer_utils.h"
 #include "../xrRender/dxRenderDeviceRender.h"
@@ -623,14 +626,21 @@ void CRenderTarget::accum_direct_cascade(u32 sub_phase, Fmatrix& xform, Fmatrix&
 		CopyMemory(pib, s_sunFaceTable, 12 * 3 * sizeof(u16));
 		RCache.Index.Unlock(12 * 3);
 
+		// Tight light-NDC Z receiver slice so the cuboid never extends 320m past low-visibility far_plane
+		const u32 cIdx = (sub_phase == SE_SUN_NEAR) ? 0u : 1u;
+		const float z0 = RImplementation.m_sun_cascade_zrecv[cIdx].x;
+		const float z1 = RImplementation.m_sun_cascade_zrecv[cIdx].y;
+
 		Fvector4* pv = static_cast<Fvector4*>(RCache.Vertex.Lock(8, g_combine_cuboid.stride(), Offset));
 		Fmatrix inv_XDcombine;
 		inv_XDcombine.invert(xform);
 
 		for (u32 i = 0; i < 8; ++i)
 		{
+			Fvector3 corner = s_sunCorners[i];
+			corner.z = (corner.z < 0.5f) ? z0 : z1;
 			Fvector3 tmp_vec;
-			inv_XDcombine.transform(tmp_vec, s_sunCorners[i]);
+			inv_XDcombine.transform(tmp_vec, corner);
 			pv->set(tmp_vec.x, tmp_vec.y, tmp_vec.z, 1.0f);
 			++pv;
 		}
@@ -642,12 +652,17 @@ void CRenderTarget::accum_direct_cascade(u32 sub_phase, Fmatrix& xform, Fmatrix&
 
 	RCache.set_Geometry(g_combine_cuboid);
 	RCache.set_Element(s_accum_direct->E[sub_phase]);
-	RCache.set_CullMode(CULL_NONE);
+	// s_sunFaceTable is inward-facing CW: CULL_CCW renders only interior back faces for near/middle cuboids
+	RCache.set_CullMode((sub_phase == SE_SUN_FAR) ? CULL_NONE : CULL_CCW);
 	RCache.set_c("m_texgen", m_Texgen);
 	RCache.set_c("Ldynamic_dir", L_dir.x, L_dir.y, L_dir.z, 0.0f);
 	RCache.set_c("Ldynamic_color", L_clr.x, L_clr.y, L_clr.z, L_spec);
 	RCache.set_c("m_shadow", m_shadow);
 	RCache.set_c("m_sunmask", m_clouds_shadow);
+	{
+		const float cascadeId = (sub_phase == SE_SUN_NEAR) ? 0.0f : ((sub_phase == SE_SUN_MIDDLE) ? 1.0f : 2.0f);
+		RCache.set_c("m_cascade_id", cascadeId, 0.0f, 0.0f, 0.0f);
+	}
 
 	if (sub_phase == SE_SUN_FAR)
 	{
@@ -675,8 +690,99 @@ void CRenderTarget::accum_direct_blend() {}
 void CRenderTarget::accum_direct_volumetric(u32 /*sub_phase*/, const u32 /*Offset*/, const Fmatrix& /*mShadow*/) {}
 
 // ----------------------------------------------------------------------------
-// Dynamic Point & Spot Light Accumulation
+// Dynamic Point & Spot Light Scissor + Accumulation
 // ----------------------------------------------------------------------------
+namespace
+{
+	static Fbox BuildLightVolumeBox(const Fvector* v, u32 n)
+	{
+		Fbox b;
+		b.invalidate();
+		for (u32 i = 0; i < n; ++i)
+			b.modify(v[i]);
+		return b;
+	}
+
+	static const Fbox* GetLightVolumeBox(light* L)
+	{
+		static const Fbox s_sphere = BuildLightVolumeBox(du_sphere_vertices, DU_SPHERE_NUMVERTEX);
+		static const Fbox s_cone = BuildLightVolumeBox(du_cone_vertices, DU_CONE_NUMVERTEX);
+		static const Fbox s_part = BuildLightVolumeBox(du_sphere_part_vertices, DU_SPHERE_PART_NUMVERTEX);
+
+		switch (L->flags.type)
+		{
+		case IRender_Light::REFLECTED:
+		case IRender_Light::POINT:    return &s_sphere;
+		case IRender_Light::SPOT:     return &s_cone;
+		case IRender_Light::OMNIPART: return &s_part;
+		default:                      return nullptr;
+		}
+	}
+
+	static bool ComputeLightScissorRect(light* L, const Fmatrix& FT, u32 w, u32 h, Irect& outR)
+	{
+		if (!L || !L->SpatialComponent)
+			return false;
+
+		// Near-plane intersection check
+		Fvector4 plane;
+		plane.x = -(FT._14 + FT._13);
+		plane.y = -(FT._24 + FT._23);
+		plane.z = -(FT._34 + FT._33);
+		plane.w = -(FT._44 + FT._43);
+		const float lenSq = _sqr(plane.x) + _sqr(plane.y) + _sqr(plane.z);
+		if (lenSq > EPS_S)
+		{
+			plane.mul(-1.0f / _sqrt(lenSq));
+			Fplane P;
+			P.n.set(plane.x, plane.y, plane.z);
+			P.d = plane.w;
+			if (P.classify(L->SpatialComponent->spatial.sphere.P) - L->SpatialComponent->spatial.sphere.R <= 0.0f)
+				return false;
+		}
+
+		const Fbox* lb = GetLightVolumeBox(L);
+		if (!lb)
+			return false;
+
+		const float fw = float(w);
+		const float fh = float(h);
+		float x0 = flt_max, y0 = flt_max, x1 = -flt_max, y1 = -flt_max;
+		for (u32 c = 0; c < 8; ++c)
+		{
+			Fvector lp, p;
+			lp.set((c & 1) ? lb->max.x : lb->min.x,
+			       (c & 2) ? lb->max.y : lb->min.y,
+			       (c & 4) ? lb->max.z : lb->min.z);
+			L->m_xform.transform_tiny(p, lp);
+
+			const float cw = p.x * FT._14 + p.y * FT._24 + p.z * FT._34 + FT._44;
+			if (cw < 0.001f)
+				return false;
+			const float inv = 1.0f / cw;
+			const float cx = (p.x * FT._11 + p.y * FT._21 + p.z * FT._31 + FT._41) * inv;
+			const float cy = (p.x * FT._12 + p.y * FT._22 + p.z * FT._32 + FT._42) * inv;
+			const float sx = (cx * 0.5f + 0.5f) * fw;
+			const float sy = (0.5f - cy * 0.5f) * fh;
+			x0 = _min(x0, sx);
+			x1 = _max(x1, sx);
+			y0 = _min(y0, sy);
+			y1 = _max(y1, sy);
+		}
+
+		outR.x1 = clampr(iFloor(clampr(x0, 0.0f, fw)), 0, int(w));
+		outR.x2 = clampr(iCeil(clampr(x1, 0.0f, fw)), 0, int(w));
+		outR.y1 = clampr(iFloor(clampr(y0, 0.0f, fh)), 0, int(h));
+		outR.y2 = clampr(iCeil(clampr(y1, 0.0f, fh)), 0, int(h));
+
+		if (outR.x1 <= 0 && outR.y1 <= 0 && outR.x2 >= int(w) && outR.y2 >= int(h))
+			return false;
+		if (outR.x2 <= outR.x1 || outR.y2 <= outR.y1)
+			return false;
+		return true;
+	}
+}
+
 void CRenderTarget::accum_point(light* L)
 {
 	if (!L || !s_accum_point || !s_accum_mask)
@@ -698,6 +804,11 @@ void CRenderTarget::accum_point(light* L)
 	RCache.set_xform_world(L->m_xform);
 	RCache.set_xform_view(mView);
 	RCache.set_xform_project(mProject);
+
+	Irect scissor_rect;
+	const bool scissored = (ps_r__light_scissor != 0) && ComputeLightScissorRect(L, GetActiveFullTransform(), Width, Height, scissor_rect);
+	if (scissored)
+		RCache.set_Scissor(&scissor_rect);
 
 	// Stencil volume mask (Carmack's reverse)
 	RCache.set_Element(s_accum_mask->E[SE_MASK_POINT]);
@@ -722,7 +833,11 @@ void CRenderTarget::accum_point(light* L)
 		else if (L->X.S.size == u32(RImplementation.o.smapsize)) _id = SE_L_FULLSIZE;
 		else _id = SE_L_NORMAL;
 	}
-	if (!shader->E[_id]) return;
+	if (!shader->E[_id])
+	{
+		if (scissored) RCache.set_Scissor(nullptr);
+		return;
+	}
 
 	RCache.set_Element(shader->E[_id]);
 	RCache.set_ColorWriteEnable();
@@ -734,6 +849,9 @@ void CRenderTarget::accum_point(light* L)
 
 	RCache.set_Stencil(TRUE, D3DCMP_EQUAL, dwLightMarkerID, 0xff, 0x00);
 	draw_volume(L);
+
+	if (scissored)
+		RCache.set_Scissor(nullptr);
 
 	increment_light_marker();
 }
@@ -758,6 +876,11 @@ void CRenderTarget::accum_spot(light* L)
 	RCache.set_xform_world(L->m_xform);
 	RCache.set_xform_view(mView);
 	RCache.set_xform_project(mProject);
+
+	Irect scissor_rect;
+	const bool scissored = (ps_r__light_scissor != 0) && ComputeLightScissorRect(L, GetActiveFullTransform(), Width, Height, scissor_rect);
+	if (scissored)
+		RCache.set_Scissor(&scissor_rect);
 
 	// Stencil mask
 	RCache.set_Element(s_accum_mask->E[SE_MASK_SPOT]);
@@ -825,7 +948,11 @@ void CRenderTarget::accum_spot(light* L)
 	{
 		m_Shadow = m_Lmap;
 	}
-	if (!shader->E[_id]) return;
+	if (!shader->E[_id])
+	{
+		if (scissored) RCache.set_Scissor(nullptr);
+		return;
+	}
 
 	RCache.set_Element(shader->E[_id]);
 	RCache.set_ColorWriteEnable();
@@ -837,7 +964,8 @@ void CRenderTarget::accum_spot(light* L)
 	RCache.set_c("m_texgen", m_Texgen);
 	RCache.set_c("m_texgen_J", m_Texgen_J);
 	RCache.set_c("m_shadow", m_Shadow);
-	RCache.set_c("m_lmap", m_Lmap);
+	RCache.set_ca("m_lmap", 0, m_Lmap._11, m_Lmap._21, m_Lmap._31, m_Lmap._41);
+	RCache.set_ca("m_lmap", 1, m_Lmap._12, m_Lmap._22, m_Lmap._32, m_Lmap._42);
 	RCache.set_c("sss_id", -1);
 
 	const float fBiasSmap = 1.0f / float(RImplementation.o.smapsize);
@@ -845,6 +973,9 @@ void CRenderTarget::accum_spot(light* L)
 
 	RCache.set_Stencil(TRUE, D3DCMP_EQUAL, dwLightMarkerID, 0xff, 0x00);
 	draw_volume(L);
+
+	if (scissored)
+		RCache.set_Scissor(nullptr);
 
 	increment_light_marker();
 }
@@ -927,14 +1058,9 @@ void CRenderTarget::phase_bloom()
 	// 2. Eye adaptation luminance downsample (256x256 -> 64x64 -> 8x8 -> 1x1)
 	phase_luminance();
 
-	if (RImplementation.o.ssfx_bloom)
-	{
-		clear_rt_neutral(rt_Bloom_1, 0.0f, 0.0f, 0.0f, 0.0f);
-		RCache.set_Z(TRUE);
-		return;
-	}
-
 	// 3. Fast bloom blur (rt_Bloom_1 -> rt_Bloom_2 -> rt_Bloom_1)
+	// Always run even when o.ssfx_bloom is set so combine_2 / heat distortion sampling s_ssfx_bloom
+	// receives valid blurred bloom instead of pitch-black (0,0,0,0) on campfires and heat haze.
 	if (s_bloom->E[3])
 	{
 		const float _w = float(BLOOM_size_X);
@@ -964,6 +1090,8 @@ void CRenderTarget::phase_bloom()
 			RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 		}
 	}
+	// Keep rt_ssfx_bloom1 at neutral (0,0,0,0) when SSFX physical bloom isn't active:
+	// legacy rt_Bloom_1 encodes luminance in .a which darkens bright pixels via lin*(1-bloom.a)
 	RCache.set_Z(TRUE);
 }
 
@@ -1106,9 +1234,9 @@ void CRenderTarget::phase_combine()
 		m_blur_scale.set(scale, -scale).div(12.0f);
 	}
 
-	// Clear HDR scene targets & bind
+	// Clear HDR scene target & bind (rt_Generic_1 matches its optimized distortion neutral clear value)
 	clear_rt_neutral(rt_Generic_0, 0.0f, 0.0f, 0.0f, 0.0f);
-	clear_rt_neutral(rt_Generic_1, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_Generic_1, 127.0f / 255.0f, 127.0f / 255.0f, 0.0f, 127.0f / 255.0f);
 	u_setrt(rt_Generic_0, rt_Generic_1, rt_Heat, baseZB);
 	RCache.set_CullMode(CULL_NONE);
 	RCache.set_Stencil(FALSE);
@@ -1161,11 +1289,20 @@ void CRenderTarget::phase_combine()
 			sundir.set(L_dir.x, L_dir.y, L_dir.z, 0.0f);
 		}
 
-		// Bind live environment cubemaps
+		// Bind live environment cubemaps (force lazy-load if deferred during level_Load)
 		if (envdesc.m_pDescriptorMixer)
 		{
 			auto& envdescren = *reinterpret_cast<dxEnvDescriptorMixerRender*>(&*envdesc.m_pDescriptorMixer);
+			const STextureList& sky_textures = envdescren.sky_r_textures;
+			if (sky_textures.size() >= 1 && sky_textures[0].second && !sky_textures[0].second->flags.bLoaded)
+				sky_textures[0].second->Load();
+			if (sky_textures.size() >= 2 && sky_textures[1].second && !sky_textures[1].second->flags.bLoaded)
+				sky_textures[1].second->Load();
 			const STextureList& env_textures = envdescren.sky_r_textures_env;
+			if (env_textures.size() >= 1 && env_textures[0].second && !env_textures[0].second->flags.bLoaded)
+				env_textures[0].second->Load();
+			if (env_textures.size() >= 2 && env_textures[1].second && !env_textures[1].second->flags.bLoaded)
+				env_textures[1].second->Load();
 			ID3DBaseTexture* e0 = (env_textures.size() >= 1 && env_textures[0].second) ? env_textures[0].second->surface_get() : nullptr;
 			ID3DBaseTexture* e1 = (env_textures.size() >= 2 && env_textures[1].second) ? env_textures[1].second->surface_get() : nullptr;
 			if (t_envmap_0) t_envmap_0->surface_set(e0);
@@ -1201,6 +1338,8 @@ void CRenderTarget::phase_combine()
 
 	// Copy scene snapshot to rt_Generic_temp for refraction/water/scope shaders
 	copy_rt(rt_Generic_temp, rt_Generic_0);
+	if (isMain)
+		xrDX12::CDx12Device::Instance().WriteGpuTimestamp(5); // TS_Comb1End
 
 	// 3. Forward Rendering (Alpha-blended geometry, Particles, Rain, HUD, True PIP Reticle)
 	u_setrt(rt_Generic_0, rt_Heat, rt_ssfx_motion_vectors, baseZB);
@@ -1208,6 +1347,8 @@ void CRenderTarget::phase_combine()
 	RCache.set_Stencil(FALSE);
 	RCache.set_ColorWriteEnable();
 	RImplementation.render_forward();
+	if (isMain)
+		xrDX12::CDx12Device::Instance().WriteGpuTimestamp(6); // TS_FwdEnd
 
 	// 4. Bloom & Eye-Adaptation Luminance (phase_bloom calls phase_luminance internally)
 	RCache.set_Stencil(FALSE);
@@ -1233,6 +1374,28 @@ void CRenderTarget::phase_combine()
 		RImplementation.GMBase.r_dsgraph_render_distort();
 		if (g_pGamePersistent)
 			g_pGamePersistent->OnRenderPPUI_PP();
+		// Populate s_blur_2 with live scene color so combine_2 distortion blur doesn't lerp flames to black
+		if (isMain && rt_blur_2 && rt_Generic_0)
+			copy_rt(rt_blur_2, rt_Generic_0);
+	}
+	if (isMain)
+		xrDX12::CDx12Device::Instance().WriteGpuTimestamp(7); // TS_BloomEnd
+
+	// 4c. Anti-Aliasing (strict mutual exclusion: Native DX12 TAA+RCAS supersedes SMAA)
+	if (isMain)
+	{
+		if (ps_r4_native_graphics && ps_r4_native_taa)
+		{
+			phase_native_taa();
+		}
+		else if (ps_smaa_quality > 0 && s_smaa)
+		{
+			phase_smaa();
+		}
+		else
+		{
+			m_taaHistoryValid = false;
+		}
 	}
 
 	// 5. Final Combine 2 + Tonemapping directly to Target's baseRT
@@ -1310,6 +1473,240 @@ void CRenderTarget::phase_combine()
 		g_pGamePersistent->Environment().RenderFlares();
 
 	RCache.set_Stencil(FALSE);
+}
+
+void CRenderTarget::phase_native_taa()
+{
+	if (!isMain || !rt_Generic_0 || !rt_Position || !rt_ssfx_motion_vectors ||
+		!rt_taa_history[0] || !rt_taa_history[1])
+		return;
+
+	if (!m_taaShadersInit)
+	{
+		m_taaShadersInit = true;
+		auto cs = std::make_unique<xrDX12::CDx12ShaderModule>();
+		auto vs = std::make_unique<xrDX12::CDx12ShaderModule>();
+		auto ps = std::make_unique<xrDX12::CDx12ShaderModule>();
+		if (cs->CompileFileFXC("native_taa.cs", "main", xrDX12::EShaderStage::Compute) &&
+			vs->CompileFileFXC("native_apply.vs", "main", xrDX12::EShaderStage::Vertex) &&
+			ps->CompileFileFXC("native_rcas_apply.ps", "main", xrDX12::EShaderStage::Pixel))
+		{
+			m_csNativeTaa = std::move(cs);
+			m_vsNativeApply = std::move(vs);
+			m_psNativeRcasApply = std::move(ps);
+			Msg("* [DX12 TAA] Compiled native_taa.cs + native_apply.vs + native_rcas_apply.ps");
+		}
+		else
+		{
+			Msg("! [DX12 TAA] Failed to compile native TAA/RCAS shaders; TAA disabled");
+		}
+	}
+
+	if (!m_csNativeTaa || !m_vsNativeApply || !m_psNativeRcasApply)
+		return;
+
+	auto* gen0Rt = rt_Generic_0->pRT ? rt_Generic_0->pRT->ownerRT : nullptr;
+	auto* posRt  = rt_Position->pRT ? rt_Position->pRT->ownerRT : nullptr;
+	auto* mvRt   = rt_ssfx_motion_vectors->pRT ? rt_ssfx_motion_vectors->pRT->ownerRT : nullptr;
+	auto* hist0  = rt_taa_history[0]->pRT ? rt_taa_history[0]->pRT->ownerRT : nullptr;
+	auto* hist1  = rt_taa_history[1]->pRT ? rt_taa_history[1]->pRT->ownerRT : nullptr;
+	if (!gen0Rt || !posRt || !mvRt || !hist0 || !hist1)
+		return;
+
+	// Byte-exact layout of cbuffer NativeFrameCB in gamedata/shaders/r3/native_common.hlsli
+	struct alignas(16) NativeTaaCB
+	{
+		Fmatrix  mView;
+		Fmatrix  mInvView;
+		Fmatrix  mProj;
+		Fmatrix  mPrevViewProj;
+		Fmatrix  mRainOccViewProj;
+		Fmatrix  mWaterWorld;
+		Fvector4 vScreenParams;
+		Fvector4 vProjParams;
+		Fvector4 vSunDirView;
+		Fvector4 vGtaoParams;
+		Fvector4 vGtaoExtra;
+		Fvector4 vContactParams;
+		Fvector4 vHiZParams;
+		Fvector4 vMisc;
+		Fvector4 vSsgiParams;
+		Fvector4 vSsgiConfig;
+		Fvector4 vSsgiExtra;
+		Fvector4 vSsrParams;
+		Fvector4 vSsrConfig;
+		Fvector4 vSsrEnv;
+		Fvector4 vSsrFog;
+		Fvector4 vWetParams;
+		Fvector4 vRainWind;
+		Fvector4 vRainColor;
+		Fvector4 vTaaParams;
+		Fvector4 vBloomParams;
+		Fvector4 vBloomPass;
+		Fvector4 vSkyParams;
+		Fvector4 vSkyColor;
+		Fvector4 vCloudParams;
+		Fvector4 vCloudColor;
+		Fvector4 vCloudWind;
+		Fvector4 vCloudShadowParams;
+		Fvector4 vSunDirWorld;
+		Fvector4 vFogColorWorld;
+		Fvector4 vExposureParams;
+		Fvector4 vTonemapParams;
+		Fvector4 vWaterParams1;
+		Fvector4 vWaterParams2;
+		Fvector4 vWaterAmbient;
+		Fvector4 vWaterFog;
+	};
+
+	const Fmatrix& mView = GetActiveView();
+	const Fmatrix& mInvView = GetActiveInvView();
+	const Fmatrix& mProj = GetActiveProject();
+	Fmatrix curViewProj;
+	curViewProj.mul(mProj, mView);
+
+	const u32 prevIdx = m_taaCurrentIdx;
+	const u32 curIdx  = 1u - prevIdx;
+	auto* prevHistRt = (prevIdx == 0u) ? hist0 : hist1;
+	auto* curHistRt  = (curIdx  == 0u) ? hist0 : hist1;
+
+	if (!m_taaHistoryValid)
+	{
+		clear_rt_neutral(rt_taa_history[0], 0.0f, 0.0f, 0.0f, 1.0f);
+		clear_rt_neutral(rt_taa_history[1], 0.0f, 0.0f, 0.0f, 1.0f);
+		m_taaPrevViewProj = curViewProj;
+	}
+
+	const u32 f = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
+	float jx = 0.0f, jy = 0.0f;
+	GetUpscalerHalton16Px(f, jx, jy);
+	const float jitterU = jx / float(_max(Width, 1u));
+	const float jitterV = -jy / float(_max(Height, 1u));
+	const float sharp = clampr(ps_r4_native_rcas_sharpness, 0.0f, 1.0f);
+
+	NativeTaaCB cb{};
+	cb.mView = mView;
+	cb.mInvView = mInvView;
+	cb.mProj = mProj;
+	cb.mPrevViewProj = m_taaPrevViewProj;
+	cb.mRainOccViewProj = Fidentity;
+	cb.mWaterWorld = Fidentity;
+	cb.vScreenParams.set(float(Width), float(Height), 1.0f / float(_max(Width, 1u)), 1.0f / float(_max(Height, 1u)));
+	cb.vProjParams.set(mProj._11, mProj._22, mProj._31, mProj._32);
+	cb.vMisc.set(0.0f, 0.0f, 0.0f, Device.m_rt_view.pda_3d_active ? 1.0f : 0.0f);
+	cb.vTaaParams.set(m_taaHistoryValid ? 1.0f : 0.0f, sharp, jitterU, jitterV);
+
+	auto& dev = xrDX12::CDx12Device::Instance();
+	auto& be  = xrDX12::CDx12Backend::Instance();
+	const uint32_t cbAligned = static_cast<uint32_t>((sizeof(cb) + 255u) & ~255u);
+	const auto cbAlloc = xrDX12::CDx12Allocator::Instance().AllocateUpload(dev.GetFrameIndex(), cbAligned, 256u);
+	if (!cbAlloc.IsValid())
+		return;
+	CopyMemory(cbAlloc.cpuPtr, &cb, sizeof(cb));
+
+	// Pass 1: Compute TAA (3x3 closest-depth velocity dilation + 5-tap Catmull-Rom + Karis YCoCg clip)
+	be.SetRenderTargets(0, nullptr, nullptr);
+	be.SetStageCBV(xrDX12::EShaderStage::Compute, 0, cbAlloc.gpuAddr, cbAligned);
+	be.SetCsSRV(0, gen0Rt->GetSrvIndex(), gen0Rt);
+	be.SetCsSRV(1, prevHistRt->GetSrvIndex(), prevHistRt);
+	be.SetCsSRV(2, posRt->GetSrvIndex(), posRt);
+	be.SetCsSRV(3, mvRt->GetSrvIndex(), mvRt);
+	be.SetStageSampler(xrDX12::EShaderStage::Compute, 0,
+		xrDX12::CDx12SamplerCache::Instance().GetNamedSampler("smp_rtlinear"));
+	be.SetUAV(0, curHistRt->GetUavIndex(), curHistRt);
+
+	const u32 gx = (Width + 7u) / 8u;
+	const u32 gy = (Height + 7u) / 8u;
+	be.DispatchModCompat(m_csNativeTaa.get(), gx, gy, 1u);
+
+	// Unbind CS bindings before transitioning curHistRt to PS SRV
+	for (u32 i = 0; i < 4u; ++i)
+		be.SetCsSRV(i, {});
+	be.SetUAV(0, {});
+
+	// Pass 2: AMD FidelityFX RCAS sharpening & write back into rt_Generic_0
+	xrDX12::CDx12RenderTarget* rts[1] = { gen0Rt };
+	be.SetRenderTargets(1, rts, nullptr);
+	be.SetViewport(0.0f, 0.0f, float(Width), float(Height), 0.0f, 1.0f);
+	be.ResetScissor();
+	be.SetVS(m_vsNativeApply.get());
+	be.SetPS(m_psNativeRcasApply.get());
+	be.SetGS(nullptr);
+	be.SetHS(nullptr);
+	be.SetDS(nullptr);
+	be.SetInputLayout(nullptr, 0, 0);
+	be.SetCullMode(D3D12_CULL_MODE_NONE);
+	be.SetDepthState(false, false);
+	be.SetStencilState(false);
+	be.SetBlendState(false);
+	be.SetColorWriteMask(D3D12_COLOR_WRITE_ENABLE_ALL);
+	be.SetStageCBV(xrDX12::EShaderStage::Pixel, 0, cbAlloc.gpuAddr, cbAligned);
+	be.SetPsSRV(0, curHistRt->GetSrvIndex(), curHistRt);
+	be.SetPsSRV(1, mvRt->GetSrvIndex(), mvRt);
+	be.Draw(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, 3, 0);
+
+	// Clean up direct backend state so subsequent RCache passes (combine_2) rebind cleanly
+	be.SetPsSRV(0, {});
+	be.SetPsSRV(1, {});
+	RCache.set_VS(static_cast<SVS*>(nullptr));
+	RCache.set_PS(static_cast<ID3DPixelShader*>(nullptr));
+	RCache.set_Format(nullptr);
+	RCache.InvalidatePSResources(4);
+	RCache.InvalidateCSResources(4);
+	RCache.MarkRTDirty();
+
+	m_taaCurrentIdx = curIdx;
+	m_taaPrevViewProj = curViewProj;
+	m_taaHistoryValid = true;
+}
+
+void CRenderTarget::phase_smaa()
+{
+	if (!isMain || !s_smaa || !rt_smaa_edgetex || !rt_smaa_blendtex || !rt_Generic_0 || !rt_Generic)
+		return;
+	if (!s_smaa->E[0] || !s_smaa->E[1] || !s_smaa->E[2])
+		return;
+
+	u32 Offset = 0;
+	const u32 C = color_rgba(0, 0, 0, 255);
+	const float d_Z = EPS_S;
+	const float d_W = 1.0f;
+	const float w = float(Width);
+	const float h = float(Height);
+
+	auto drawQuad = [&](ShaderElement* elem)
+	{
+		FVF::TL* pv = static_cast<FVF::TL*>(RCache.Vertex.Lock(4, g_combine->vb_stride, Offset));
+		pv->set(0.0f, h,    d_Z, d_W, C, 0.0f, 1.0f); ++pv;
+		pv->set(0.0f, 0.0f, d_Z, d_W, C, 0.0f, 0.0f); ++pv;
+		pv->set(w,    h,    d_Z, d_W, C, 1.0f, 1.0f); ++pv;
+		pv->set(w,    0.0f, d_Z, d_W, C, 1.0f, 0.0f); ++pv;
+		RCache.Vertex.Unlock(4, g_combine->vb_stride);
+		RCache.set_Element(elem);
+		RCache.set_Geometry(g_combine);
+		RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+	};
+
+	// Pass 1: Edge detection
+	u_setrt(rt_smaa_edgetex, nullptr, nullptr, nullptr);
+	clear_rt_neutral(rt_smaa_edgetex, 0.0f, 0.0f, 0.0f, 0.0f);
+	RCache.set_CullMode(CULL_NONE);
+	RCache.set_Stencil(FALSE);
+	drawQuad(&*s_smaa->E[0]);
+
+	// Pass 2: Blending weight calculation
+	u_setrt(rt_smaa_blendtex, nullptr, nullptr, nullptr);
+	clear_rt_neutral(rt_smaa_blendtex, 0.0f, 0.0f, 0.0f, 0.0f);
+	RCache.set_CullMode(CULL_NONE);
+	RCache.set_Stencil(FALSE);
+	drawQuad(&*s_smaa->E[1]);
+
+	// Pass 3: Neighborhood blending -> rt_Generic, then copy back to rt_Generic_0
+	u_setrt(rt_Generic, nullptr, nullptr, nullptr);
+	RCache.set_CullMode(CULL_NONE);
+	RCache.set_Stencil(FALSE);
+	drawQuad(&*s_smaa->E[2]);
+	copy_rt(rt_Generic_0, rt_Generic);
 }
 
 void CRenderTarget::phase_combine_volumetric() {}

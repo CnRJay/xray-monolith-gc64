@@ -106,7 +106,10 @@ namespace xrDX12
 		m_hasCachedIbv = false;
 		m_iaDirty = false;
 		for (uint32_t s = 0; s < kNumStages; ++s)
+		{
 			m_boundCbvCount[s] = 0;
+			m_boundSmpMod[s] = nullptr;
+		}
 		m_boundPsSrvCount = m_boundVsSrvCount = m_boundGsSrvCount = m_boundDsSrvCount = 0;
 		ClearResourceBindings();
 		SetBackBufferAsTarget();
@@ -125,6 +128,7 @@ namespace xrDX12
 		for (uint32_t s = 0; s < kNumStages; ++s)
 		{
 			m_boundCbvCount[s] = 0;
+			m_boundSmpMod[s] = nullptr;
 			m_cbvDirty[s] = true;
 			m_smpDirty[s] = true;
 		}
@@ -138,7 +142,8 @@ namespace xrDX12
 			for (uint32_t i = 0; i < kMaxCbvs; ++i)
 				m_cbvs[s][i] = {};
 			for (uint32_t i = 0; i < kMaxSamplers; ++i)
-				m_samplers[s][i] = { kSamplerAnisoWrap };
+				m_samplers[s][i] = {};
+			m_boundSmpMod[s] = nullptr;
 			m_cbvDirty[s] = true;
 			m_smpDirty[s] = true;
 		}
@@ -639,6 +644,10 @@ namespace xrDX12
 		if (!dev.IsFrameActive() || !m_vs || !m_vs->IsValid())
 			return false;
 
+		// Skip zero-area scissor draws cleanly (avoids wasted GPU work & D3D12 WARN ID=695)
+		if (m_scissor.left >= m_scissor.right || m_scissor.top >= m_scissor.bottom)
+			return false;
+
 		ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
 		ID3D12Device* d3d = dev.GetDevice();
 		ID3D12RootSignature* rs = CDx12PsoCache::Instance().GetModCompatRootSig();
@@ -715,6 +724,7 @@ namespace xrDX12
 			for (uint32_t s = 0; s < kNumStages; ++s)
 			{
 				m_boundCbvCount[s] = 0;
+				m_boundSmpMod[s] = nullptr;
 				m_cbvDirty[s] = true;
 				m_smpDirty[s] = true;
 			}
@@ -753,7 +763,15 @@ namespace xrDX12
 			key.dsHash = (m_ds && m_ds->IsValid()) ? m_ds->GetHash() : 0;
 			key.inputLayoutHash = m_inputLayoutHash;
 
-			uint64_t rsHash = m_state.ComputeHash();
+			SPipelineStateDesc effState = m_state;
+			if (m_dsvFormat == DXGI_FORMAT_UNKNOWN)
+			{
+				effState.depthStencil.DepthEnable = FALSE;
+				effState.depthStencil.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+				effState.depthStencil.StencilEnable = FALSE;
+			}
+
+			uint64_t rsHash = effState.ComputeHash();
 			rsHash ^= (uint64_t(topoType) << 56) ^ (uint64_t(m_numRtvs) << 48) ^ (uint64_t(m_dsvFormat) << 32);
 			for (uint32_t i = 0; i < m_numRtvs; ++i)
 				rsHash ^= uint64_t(m_rtvFormats[i]) * (0x9E3779B97F4A7C15ull + i * 31ull);
@@ -767,10 +785,10 @@ namespace xrDX12
 			if (m_gs && m_gs->IsValid()) desc.GS = m_gs->GetBytecode();
 			if (m_hs && m_hs->IsValid()) desc.HS = m_hs->GetBytecode();
 			if (m_ds && m_ds->IsValid()) desc.DS = m_ds->GetBytecode();
-			desc.BlendState = m_state.blend;
+			desc.BlendState = effState.blend;
 			desc.SampleMask = UINT_MAX;
-			desc.RasterizerState = m_state.rasterizer;
-			desc.DepthStencilState = m_state.depthStencil;
+			desc.RasterizerState = effState.rasterizer;
+			desc.DepthStencilState = effState.depthStencil;
 			desc.InputLayout.pInputElementDescs = m_inputElems.empty() ? nullptr : m_inputElems.data();
 			desc.InputLayout.NumElements = static_cast<UINT>(m_inputElems.size());
 			desc.PrimitiveTopologyType = topoType;
@@ -942,13 +960,42 @@ namespace xrDX12
 		stageSrvTable(m_dsSrvs, kMaxStageSrvs, 12, m_dsSrvDirty, m_boundDsSrvCount, hasDs ? m_ds : nullptr);
 
 		// 6. Persistent hash-cached per-stage Sampler tables (Root Params 13..16)
+		//    Unconfigured sampler slots resolve by reflected HLSL sampler name (matching X-Ray's
+		//    smp_nofilter / smp_rtlinear / smp_jitter / smp_smap / smp_linear conventions).
 		auto stageSmpTable = [&](EShaderStage stage, UINT rootParamIdx, const CDx12ShaderModule* mod)
 		{
 			const uint32_t s = static_cast<uint32_t>(stage);
-			if (!mod || !m_smpDirty[s] || mod->GetRequiredSamplerSlots() == 0)
+			if (!mod || mod->GetRequiredSamplerSlots() == 0)
 				return;
-			const D3D12_GPU_DESCRIPTOR_HANDLE gpu = GetOrCreateSamplerTable(m_samplers[s]);
+			if (!m_smpDirty[s] && m_boundSmpMod[s] == mod)
+				return;
+
+			SDescriptorIndex resolved[kMaxSamplers];
+			for (uint32_t i = 0; i < kMaxSamplers; ++i)
+				resolved[i] = m_samplers[s][i];
+
+			for (const auto& smp : mod->GetSamplers())
+			{
+				if (smp.bindPoint < kMaxSamplers && !resolved[smp.bindPoint].IsValid())
+				{
+					uint32_t fallback = kSamplerAnisoWrap;
+					if (0 == _stricmp(smp.name.c_str(), "smp_nofilter"))
+						fallback = kSamplerPointClamp;
+					else if (0 == _stricmp(smp.name.c_str(), "smp_rtlinear"))
+						fallback = kSamplerLinearClamp;
+					else if (0 == _stricmp(smp.name.c_str(), "smp_jitter"))
+						fallback = kSamplerPointWrap;
+					else if (0 == _stricmp(smp.name.c_str(), "smp_smap"))
+						fallback = kSamplerShadowCmp;
+					else if (0 == _stricmp(smp.name.c_str(), "smp_linear") || 0 == _stricmp(smp.name.c_str(), "smp_linear2"))
+						fallback = kSamplerLinearWrap;
+					resolved[smp.bindPoint] = { fallback };
+				}
+			}
+
+			const D3D12_GPU_DESCRIPTOR_HANDLE gpu = GetOrCreateSamplerTable(resolved);
 			cmd->SetGraphicsRootDescriptorTable(rootParamIdx, gpu);
+			m_boundSmpMod[s] = mod;
 			m_smpDirty[s] = false;
 		};
 

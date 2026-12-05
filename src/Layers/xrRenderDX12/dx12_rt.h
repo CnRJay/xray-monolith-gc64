@@ -47,6 +47,10 @@ namespace xrDX12
 		static bool ReadbackResourceToRGBA8(ID3D12Resource* srcRes, EResourceState srcCurrentState,
 			uint32_t& outW, uint32_t& outH, std::vector<uint8_t>& outRGBA);
 
+		// Synchronous CPU readback to raw float32 RGBA (preserves FP16 G-Buffer & alpha channels)
+		static bool ReadbackResourceToFloatRGBA(ID3D12Resource* srcRes, EResourceState srcCurrentState,
+			uint32_t& outW, uint32_t& outH, std::vector<float>& outRGBA);
+
 		bool                        IsValid() const { return m_alloc.IsValid(); }
 		bool                        IsDepth() const { return m_isDepth; }
 		ID3D12Resource*             GetResource() const { return m_alloc.resource; }

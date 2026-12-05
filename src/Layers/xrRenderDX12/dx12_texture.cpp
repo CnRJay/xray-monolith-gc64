@@ -7,6 +7,7 @@
 #include <wincodec.h>
 #include <wrl/client.h>
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstring>
 
@@ -550,12 +551,12 @@ namespace xrDX12
 		if (fmt == DXGI_FORMAT_UNKNOWN || !GetFormatMetrics(fmt, isBC, bpb))
 			return false;
 
-		uint32_t mipCount = std::max(hdr.dwMipMapCount, 1u);
+		uint32_t origMipCount = std::max(hdr.dwMipMapCount, 1u);
 		// Validate max legal mip count for dimensions
 		uint32_t maxDim = std::max(hdr.dwWidth, hdr.dwHeight);
 		uint32_t maxLegalMips = 1;
 		while (maxDim > 1) { maxDim >>= 1; ++maxLegalMips; }
-		mipCount = std::min(mipCount, maxLegalMips);
+		origMipCount = std::min(origMipCount, maxLegalMips);
 
 		Destroy(0);
 
@@ -565,10 +566,59 @@ namespace xrDX12
 		if (!d3d)
 			return false;
 
+		// VRAM-budget automatic mip-cap guard for huge 4K/8K mod textures (prevents WDDM PCIe eviction)
+		uint32_t skipMips = 0;
+		if (!isCube && origMipCount > 1 && std::max(hdr.dwWidth, hdr.dwHeight) >= 1024u)
+		{
+			extern int psTextureLOD;
+			uint32_t maxDimCap = 4096u; // Always step 8K atlases down to 4K (-75% VRAM per texture)
+			uint64_t vramUsed = 0, vramBudget = 0;
+			dev.QueryVramBudget(vramUsed, vramBudget);
+			if (vramBudget > 0)
+			{
+				const double pct = double(vramUsed) / double(vramBudget);
+				if (pct >= 0.72)
+					maxDimCap = 1024u;
+				else if (pct >= 0.52)
+					maxDimCap = 2048u;
+			}
+
+			uint32_t desiredSkip = static_cast<uint32_t>(std::clamp(psTextureLOD, 0, 4));
+			uint32_t curW = hdr.dwWidth;
+			uint32_t curH = hdr.dwHeight;
+			while (skipMips < origMipCount - 1 && (curW >> 1) >= 4u && (curH >> 1) >= 4u)
+			{
+				const bool needForLod = (skipMips < desiredSkip) && std::max(curW, curH) > 512u;
+				const bool needForCap = (curW > maxDimCap || curH > maxDimCap);
+				if (!needForLod && !needForCap)
+					break;
+				curW >>= 1;
+				curH >>= 1;
+				++skipMips;
+			}
+
+			if (skipMips > 0)
+			{
+				static std::atomic<uint32_t> s_mipCapLogs{ 0 };
+				const uint32_t n = s_mipCapLogs.fetch_add(1, std::memory_order_relaxed) + 1;
+				if (n <= 12 || (n % 250u) == 0u)
+				{
+					Msg("* [DX12 VRAM] Mip-capped #%u (%ux%u -> %ux%u, skip=%u, vram=%llu/%lluMB)",
+						n, hdr.dwWidth, hdr.dwHeight, curW, curH, skipMips,
+						static_cast<unsigned long long>(vramUsed >> 20),
+						static_cast<unsigned long long>(vramBudget >> 20));
+				}
+			}
+		}
+
+		const uint32_t effWidth = std::max(hdr.dwWidth >> skipMips, 1u);
+		const uint32_t effHeight = std::max(hdr.dwHeight >> skipMips, 1u);
+		const uint32_t mipCount = origMipCount - skipMips;
+
 		D3D12_RESOURCE_DESC texDesc{};
 		texDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-		texDesc.Width = hdr.dwWidth;
-		texDesc.Height = hdr.dwHeight;
+		texDesc.Width = effWidth;
+		texDesc.Height = effHeight;
 		texDesc.DepthOrArraySize = static_cast<UINT16>(arraySize);
 		texDesc.MipLevels = static_cast<UINT16>(mipCount);
 		texDesc.Format = fmt;
@@ -601,6 +651,38 @@ namespace xrDX12
 		{
 			uint32_t mw = hdr.dwWidth;
 			uint32_t mh = hdr.dwHeight;
+
+			// Skip top mip levels in DDS payload if VRAM/LOD mip-cap is active
+			for (uint32_t sk = 0; sk < skipMips; ++sk)
+			{
+				size_t skipBytes = 0;
+				if (expand == ELegacyExpand::None)
+				{
+					const uint32_t srcRowPitch = isBC
+						? (std::max(1u, (mw + 3u) / 4u) * bpb)
+						: (mw * bpb);
+					const uint32_t srcRows = isBC ? std::max(1u, (mh + 3u) / 4u) : mh;
+					skipBytes = size_t(srcRowPitch) * srcRows;
+				}
+				else if (expand == ELegacyExpand::BGR24_To_RGBA8 || expand == ELegacyExpand::RGB24_To_RGBA8)
+					skipBytes = size_t(mw) * 3u * mh;
+				else if (expand == ELegacyExpand::L8A8_To_RGBA8)
+					skipBytes = size_t(mw) * 2u * mh;
+				else
+					skipBytes = size_t(mw) * mh;
+
+				if (srcCursor + skipBytes > ddsSize)
+				{
+					ok = false;
+					break;
+				}
+				srcCursor += skipBytes;
+				mw = std::max(mw >> 1, 1u);
+				mh = std::max(mh >> 1, 1u);
+			}
+			if (!ok)
+				break;
+
 			for (uint32_t mip = 0; mip < mipCount; ++mip)
 			{
 				const uint32_t subIdx = slice * mipCount + mip;
@@ -703,30 +785,6 @@ namespace xrDX12
 					}
 					srcCursor += srcRowBytes * mh;
 				}
-				else if (expand == ELegacyExpand::A4L4_To_RGBA8)
-				{
-					const size_t srcRowBytes = size_t(mw);
-					if (srcCursor + srcRowBytes * mh > ddsSize)
-					{
-						ok = false;
-						break;
-					}
-					for (uint32_t y = 0; y < mh; ++y)
-					{
-						const uint8_t* sRow = bytes + srcCursor + size_t(y) * srcRowBytes;
-						uint8_t* dRow = dstSub + size_t(y) * fp.Footprint.RowPitch;
-						for (uint32_t x = 0; x < mw; ++x)
-						{
-							const uint8_t lum = static_cast<uint8_t>((sRow[x] & 0x0Fu) * 17u);
-							const uint8_t a   = static_cast<uint8_t>(((sRow[x] >> 4u) & 0x0Fu) * 17u);
-							dRow[x * 4 + 0] = lum;
-							dRow[x * 4 + 1] = lum;
-							dRow[x * 4 + 2] = lum;
-							dRow[x * 4 + 3] = a;
-						}
-					}
-					srcCursor += srcRowBytes * mh;
-				}
 
 				mw = std::max(mw >> 1, 1u);
 				mh = std::max(mh >> 1, 1u);
@@ -807,8 +865,8 @@ namespace xrDX12
 		}
 		dev.GetSrvUavHeap().WriteSrv(d3d, m_srvIndex.index, m_gpuAlloc.resource, &srvDesc);
 
-		m_width = hdr.dwWidth;
-		m_height = hdr.dwHeight;
+		m_width = effWidth;
+		m_height = effHeight;
 		m_mipLevels = mipCount;
 		m_format = fmt;
 		m_state = EResourceState::ShaderResourceAll;
@@ -1026,7 +1084,47 @@ namespace xrDX12
 		Shutdown();
 		m_whiteTex = std::make_shared<CDx12Texture>();
 		const uint32_t whitePixel = 0xFFFFFFFFu;
-		return m_whiteTex->CreateFromMemoryRGBA8(1, 1, &whitePixel, L"xrDX12_White1x1");
+		if (!m_whiteTex->CreateFromMemoryRGBA8(1, 1, &whitePixel, L"xrDX12_White1x1"))
+			return false;
+
+		m_greyTex = std::make_shared<CDx12Texture>();
+		const uint32_t greyPixel = 0x80808080u;
+		return m_greyTex->CreateFromMemoryRGBA8(1, 1, &greyPixel, L"xrDX12_Grey1x1");
+	}
+
+	std::shared_ptr<CDx12Texture> CDx12TextureManager::GetFallbackForKey(const std::string& key) const
+	{
+		auto endsWith = [&](const char* suffix) -> bool
+		{
+			const size_t slen = strlen(suffix);
+			return key.size() >= slen && key.compare(key.size() - slen, slen, suffix) == 0;
+		};
+		if (m_greyTex && (endsWith("_bump#") || endsWith("_bump") || endsWith("_height")))
+		{
+			static std::atomic<uint32_t> s_bumpFallbackCount{ 0 };
+			const uint32_t n = s_bumpFallbackCount.fetch_add(1, std::memory_order_relaxed) + 1;
+			if (n <= 25)
+				Msg("! [DX12] Missing/fallback bump texture #%u: '%s' -> 1x1 grey", n, key.c_str());
+			return m_greyTex;
+		}
+		return m_whiteTex;
+	}
+
+	void CDx12TextureManager::UnloadLevelTextures()
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		const uint64_t retireFence = CDx12Device::Instance().GetCurrentFrameFenceTarget();
+		for (const std::string& key : m_levelKeys)
+		{
+			auto it = m_cache.find(key);
+			if (it != m_cache.end())
+			{
+				if (it->second && it->second != m_whiteTex && it->second != m_greyTex)
+					it->second->Destroy(retireFence);
+				m_cache.erase(it);
+			}
+		}
+		m_levelKeys.clear();
 	}
 
 	void CDx12TextureManager::Shutdown()
@@ -1038,10 +1136,16 @@ namespace xrDX12
 				kv.second->Destroy(0);
 		}
 		m_cache.clear();
+		m_levelKeys.clear();
 		if (m_whiteTex)
 		{
 			m_whiteTex->Destroy(0);
 			m_whiteTex.reset();
+		}
+		if (m_greyTex)
+		{
+			m_greyTex->Destroy(0);
+			m_greyTex.reset();
 		}
 	}
 
@@ -1098,9 +1202,13 @@ namespace xrDX12
 
 			std::shared_ptr<CDx12Texture> ddsTex;
 			string_path ddsFn{};
+			bool fromLevel = false;
 			bool found = FS.exist(ddsFn, "$game_textures$", ddsKey.c_str(), ".dds") != nullptr;
 			if (!found)
+			{
 				found = FS.exist(ddsFn, "$level$", ddsKey.c_str(), ".dds") != nullptr;
+				fromLevel = found;
+			}
 
 			if (found)
 			{
@@ -1113,18 +1221,20 @@ namespace xrDX12
 					if (t->CreateFromDDSMemory(ddsReader->pointer(), ddsReader->length(), wname))
 						ddsTex = std::move(t);
 					else
-						Msg("! [DX12] Failed to decode DDS '%s' (bytes=%u) — falling back to white1x1", ddsKey.c_str(), ddsReader->length());
+						Msg("! [DX12] Failed to decode DDS '%s' (bytes=%u) — falling back to neutral 1x1", ddsKey.c_str(), ddsReader->length());
 					FS.r_close(ddsReader);
 				}
 			}
 
 			if (!ddsTex)
-				ddsTex = m_whiteTex;
+				ddsTex = GetFallbackForKey(ddsKey);
 
 			if (canUseCache)
 			{
 				std::lock_guard<std::mutex> lock(m_mutex);
 				m_cache[ddsKey] = ddsTex;
+				if (fromLevel)
+					m_levelKeys.insert(ddsKey);
 			}
 			return ddsTex;
 		};

@@ -4,6 +4,7 @@
 #include "../xrRender/FBasicVisual.h"
 #include "../xrRender/dxRenderDeviceRender.h"
 #include "../xrRenderDX12/dx12_buffer_utils.h"
+#include "../xrRenderDX12/dx12_texture.h"
 #include "../../xrEngine/fmesh.h"
 #include "../../xrEngine/xrLevel.h"
 #include "../../xrEngine/x_ray.h"
@@ -185,6 +186,7 @@ void CRender::level_Unload()
 		}
 	}
 
+	xrDX12::CDx12TextureManager::Instance().UnloadLevelTextures();
 	b_loaded = FALSE;
 }
 

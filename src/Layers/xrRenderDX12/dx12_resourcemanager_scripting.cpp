@@ -83,8 +83,9 @@ namespace
 		{
 			TryEndPass();
 			// DX12 strict stage linkage compatibility: legacy mod l_special scripts pair
-			// shadow_direct_model (SV_Position only) with accum_emissive* (expects p_flat TEXCOORD0).
-			if (vs && ps && 0 == strnicmp(vs, "shadow_direct_model", 19) && 0 == strnicmp(ps, "accum_emissive", 14))
+			// shadow_direct_model or models_selflight with accum_emissive* (expects p_flat TEXCOORD0).
+			if (vs && ps && 0 == strnicmp(ps, "accum_emissive", 14) &&
+				(0 == strnicmp(vs, "shadow_direct_model", 19) || 0 == stricmp(vs, "models_selflight")))
 				vs = "deffer_model_flat";
 			C->r_Pass(vs, ps, true);
 			return *this;

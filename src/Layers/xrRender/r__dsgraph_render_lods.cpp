@@ -64,7 +64,7 @@ void CDSGraphManager::r_dsgraph_render_lods(bool _setup_zb, bool _clear)
 			// calculate alpha (smooth Hermite S-curve crossfade when r4_dithered_lod is active)
 			float ssaDiff = P.ssa - r_ssaLOD_B;
 			float scale = clampr(ssaDiff / ssaRange, 0.f, 1.f);
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 			if (ps_r4_dithered_lod)
 				scale = scale * scale * (3.f - 2.f * scale);
 #endif

@@ -1291,11 +1291,15 @@ static class ssfx_jitter : public R_constant_setup
 		float JitterY = 0.0f;
 		float activeFlag = ps_ssfx_taa.x;
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 		// SVP renders unjittered; skip main jitter on SVP pass so its gbuffer decode stays exact.
 		const bool isSvpPass = (Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp);
+#if defined(USE_DX12)
+		const bool engineTemporalActive = (ps_r4_native_graphics != 0) && (ps_r4_native_taa != 0);
+#else
 		const bool engineTemporalActive = (ps_r4_native_graphics != 0) &&
 			((ps_r4_upscaler >= 2) || (ps_r4_upscaler == 1 && ps_r4_native_taa != 0));
+#endif
 		if (!isSvpPass)
 		{
 			const u32 f = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
@@ -1369,13 +1373,18 @@ static class cl_ssfx_upscaling_setup : public R_constant_setup
 		// x: Upscaler [0 = Off/TAA, 1 = FSR, 2 = DLSS], y: Quality, z: TAA active, w: Sharpness
 		float upscalerCode = 0.0f;
 		float taaActive = 0.0f;
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 		if (ps_r4_native_graphics != 0)
 		{
+#if defined(USE_DX12)
+			if (ps_r4_native_taa != 0)
+				taaActive = 1.0f;
+#else
 			if (ps_r4_upscaler == 2) upscalerCode = 2.0f;
 			else if (ps_r4_upscaler == 3) upscalerCode = 1.0f;
 			if (ps_r4_upscaler >= 2 || (ps_r4_upscaler == 1 && ps_r4_native_taa != 0))
 				taaActive = 1.0f;
+#endif
 		}
 		else if (ps_ssfx_taa.x > 0 && RImplementation.o.ssfx_taa)
 		{

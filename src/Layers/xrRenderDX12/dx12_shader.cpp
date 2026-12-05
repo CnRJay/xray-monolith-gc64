@@ -121,7 +121,9 @@ namespace xrDX12
 
 		CXrFxcIncludeHandler inc;
 		ComPtr<ID3DBlob> code, err;
-		UINT flags = D3DCOMPILE_PACK_MATRIX_ROW_MAJOR | D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_ENABLE_BACKWARDS_COMPATIBILITY;
+		UINT flags = D3DCOMPILE_PACK_MATRIX_ROW_MAJOR | D3DCOMPILE_OPTIMIZATION_LEVEL3;
+		if (stage != EShaderStage::Compute)
+			flags |= D3DCOMPILE_ENABLE_BACKWARDS_COMPATIBILITY;
 
 		HRESULT hr = D3DCompile(
 			sourceCode, sourceLen, m_name.c_str(),

@@ -79,6 +79,7 @@ namespace xrDX12
 
 		D3D12MA::Allocator* GetMaAllocator() const { return m_allocator; }
 		void GetStats(uint64_t& outAllocatedBytes, uint64_t& outBudgetBytes) const;
+		void GetFrameUploadUsage(uint32_t frameSlot, uint64_t& outBytes, uint32_t& outOverflowSlabs) const;
 
 	private:
 		CDx12Allocator() = default;

@@ -435,4 +435,163 @@ namespace xrDX12
 		readback.Reset();
 		return true;
 	}
+
+	bool CDx12RenderTarget::ReadbackResourceToFloatRGBA(ID3D12Resource* srcRes, EResourceState srcCurrentState,
+		uint32_t& outW, uint32_t& outH, std::vector<float>& outRGBA)
+	{
+		if (!srcRes)
+			return false;
+
+		auto& dev = CDx12Device::Instance();
+		ID3D12Device* d3d = dev.GetDevice();
+		if (!d3d)
+			return false;
+
+		D3D12_RESOURCE_DESC desc = srcRes->GetDesc();
+		outW = static_cast<uint32_t>(desc.Width);
+		outH = desc.Height;
+		if (outW == 0 || outH == 0)
+			return false;
+
+		D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
+		UINT numRows = 0;
+		UINT64 rowSize = 0;
+		UINT64 totalBytes = 0;
+		d3d->GetCopyableFootprints(&desc, 0, 1, 0, &fp, &numRows, &rowSize, &totalBytes);
+
+		D3D12_RESOURCE_DESC rbDesc{};
+		rbDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+		rbDesc.Width = totalBytes;
+		rbDesc.Height = 1;
+		rbDesc.DepthOrArraySize = 1;
+		rbDesc.MipLevels = 1;
+		rbDesc.Format = DXGI_FORMAT_UNKNOWN;
+		rbDesc.SampleDesc.Count = 1;
+		rbDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+		SGpuAllocation readback;
+		if (!CDx12Allocator::Instance().CreateResource(
+			rbDesc, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, readback, L"xrDX12_ReadbackF32"))
+		{
+			return false;
+		}
+
+		dev.FlushAllQueues();
+		ID3D12GraphicsCommandList* cmd = dev.BeginImmediateCommands(EQueueType::Direct);
+		dev.TransitionTexture(cmd, srcRes, srcCurrentState, EResourceState::CopySrc);
+
+		D3D12_TEXTURE_COPY_LOCATION dstLoc{};
+		dstLoc.pResource = readback.resource;
+		dstLoc.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+		dstLoc.PlacedFootprint = fp;
+
+		D3D12_TEXTURE_COPY_LOCATION srcLoc{};
+		srcLoc.pResource = srcRes;
+		srcLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+		srcLoc.SubresourceIndex = 0;
+
+		cmd->CopyTextureRegion(&dstLoc, 0, 0, 0, &srcLoc, nullptr);
+		dev.TransitionTexture(cmd, srcRes, EResourceState::CopySrc, srcCurrentState);
+		dev.EndImmediateCommands(EQueueType::Direct, true);
+
+		D3D12_RANGE range{ 0, static_cast<SIZE_T>(totalBytes) };
+		void* mapped = nullptr;
+		if (FAILED(readback.resource->Map(0, &range, &mapped)) || !mapped)
+		{
+			readback.Reset();
+			return false;
+		}
+
+		outRGBA.resize(size_t(outW) * outH * 4u);
+		const uint8_t* srcBase = static_cast<const uint8_t*>(mapped) + fp.Offset;
+		const bool isBGRA = (desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM || desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ||
+			desc.Format == DXGI_FORMAT_B8G8R8X8_UNORM);
+		const bool isFP16 = (desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT);
+		const bool isR32F = (desc.Format == DXGI_FORMAT_R32_FLOAT || desc.Format == DXGI_FORMAT_R32_TYPELESS);
+		const bool isD24S8 = (desc.Format == DXGI_FORMAT_R24G8_TYPELESS || desc.Format == DXGI_FORMAT_D24_UNORM_S8_UINT);
+
+		auto halfToFloat = [](uint16_t h) -> float
+		{
+			const uint32_t s = (h & 0x8000u) << 16;
+			uint32_t e = (h & 0x7C00u) >> 10;
+			uint32_t m = (h & 0x03FFu);
+			uint32_t f = 0;
+			if (e == 0)
+			{
+				if (m == 0) f = s;
+				else { while ((m & 0x0400u) == 0) { m <<= 1; e--; } m &= 0x03FFu; f = s | ((e + 112 + 1) << 23) | (m << 13); }
+			}
+			else if (e == 31) f = s | 0x7F800000u | (m << 13);
+			else f = s | ((e + 112) << 23) | (m << 13);
+			float out = 0.0f;
+			memcpy(&out, &f, sizeof(out));
+			return out;
+		};
+
+		for (uint32_t y = 0; y < outH; ++y)
+		{
+			const uint8_t* sRow = srcBase + size_t(y) * fp.Footprint.RowPitch;
+			float* dRow = outRGBA.data() + size_t(y) * outW * 4u;
+			if (isFP16)
+			{
+				const uint16_t* hRow = reinterpret_cast<const uint16_t*>(sRow);
+				for (uint32_t x = 0; x < outW; ++x)
+				{
+					dRow[x * 4 + 0] = halfToFloat(hRow[x * 4 + 0]);
+					dRow[x * 4 + 1] = halfToFloat(hRow[x * 4 + 1]);
+					dRow[x * 4 + 2] = halfToFloat(hRow[x * 4 + 2]);
+					dRow[x * 4 + 3] = halfToFloat(hRow[x * 4 + 3]);
+				}
+			}
+			else if (isR32F)
+			{
+				const float* fRow = reinterpret_cast<const float*>(sRow);
+				for (uint32_t x = 0; x < outW; ++x)
+				{
+					const float v = fRow[x];
+					dRow[x * 4 + 0] = v;
+					dRow[x * 4 + 1] = v;
+					dRow[x * 4 + 2] = v;
+					dRow[x * 4 + 3] = 1.0f;
+				}
+			}
+			else if (isD24S8)
+			{
+				const uint32_t* uRow = reinterpret_cast<const uint32_t*>(sRow);
+				for (uint32_t x = 0; x < outW; ++x)
+				{
+					const float d = float(uRow[x] & 0x00FFFFFFu) * (1.0f / 16777215.0f);
+					dRow[x * 4 + 0] = d;
+					dRow[x * 4 + 1] = d;
+					dRow[x * 4 + 2] = d;
+					dRow[x * 4 + 3] = 1.0f;
+				}
+			}
+			else if (isBGRA)
+			{
+				for (uint32_t x = 0; x < outW; ++x)
+				{
+					dRow[x * 4 + 0] = sRow[x * 4 + 2] * (1.0f / 255.0f);
+					dRow[x * 4 + 1] = sRow[x * 4 + 1] * (1.0f / 255.0f);
+					dRow[x * 4 + 2] = sRow[x * 4 + 0] * (1.0f / 255.0f);
+					dRow[x * 4 + 3] = sRow[x * 4 + 3] * (1.0f / 255.0f);
+				}
+			}
+			else
+			{
+				for (uint32_t x = 0; x < outW; ++x)
+				{
+					dRow[x * 4 + 0] = sRow[x * 4 + 0] * (1.0f / 255.0f);
+					dRow[x * 4 + 1] = sRow[x * 4 + 1] * (1.0f / 255.0f);
+					dRow[x * 4 + 2] = sRow[x * 4 + 2] * (1.0f / 255.0f);
+					dRow[x * 4 + 3] = sRow[x * 4 + 3] * (1.0f / 255.0f);
+				}
+			}
+		}
+
+		D3D12_RANGE emptyWrite{ 0, 0 };
+		readback.resource->Unmap(0, &emptyWrite);
+		readback.Reset();
+		return true;
+	}
 }

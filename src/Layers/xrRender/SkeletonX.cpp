@@ -235,7 +235,7 @@ void CSkeletonX::_Render(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount)
 		return arena_bones ? arena_bones[idx] : render_bones[idx].mRenderTransform;
 	};
 
-#ifdef USE_DX11 //
+#if defined(USE_DX11) || defined(USE_DX12)
 	if (RImplementation.o.ssfx_motionvectors)
 	{
 		const bool svp = Device.m_SecondViewport.IsSVPFrame(); // pip this viewport's prev-matrix slot
@@ -381,7 +381,7 @@ void CSkeletonX::_Render(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount)
 					RCache.set_ca(&*array, id + 1, M._12, M._22, M._32, M._42);
 					RCache.set_ca(&*array, id + 2, M._13, M._23, M._33, M._43);
 
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 					if (RImplementation.phase == RImplementation.PHASE_NORMAL)
 					{
 						if (RImplementation.o.ssfx_motionvectors)

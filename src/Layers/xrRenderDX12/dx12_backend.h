@@ -189,6 +189,7 @@ namespace xrDX12
 		uint32_t m_boundVsSrvCount = 0;
 		uint32_t m_boundGsSrvCount = 0;
 		uint32_t m_boundDsSrvCount = 0;
+		const CDx12ShaderModule* m_boundSmpMod[kNumStages]{};
 
 		bool m_psoDirty = true;
 		bool m_cbvDirty[kNumStages]{ true, true, true, true, true, true };

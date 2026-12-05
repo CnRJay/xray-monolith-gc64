@@ -8,8 +8,10 @@
 #include "../xrRender/light_db.h"
 #include "../xrRender/r__dsgraph_types.h"
 #include "../xrRenderPC_R4/r2_types.h"
+#include <memory>
 
 class light;
+namespace xrDX12 { class CDx12ShaderModule; }
 
 u32 svp_render_extent();
 
@@ -98,6 +100,7 @@ public:
 	ref_rt rt_pp_bloom;
 	ref_rt rt_sunshafts_0, rt_sunshafts_1;
 	ref_rt rt_smaa_edgetex, rt_smaa_blendtex;
+	ref_rt rt_taa_history[2];
 	ref_rt rt_Bloom_1, rt_Bloom_2;
 	ref_rt rt_LUM_64, rt_LUM_8;
 	ref_rt rt_LUM_pool[2];
@@ -224,6 +227,15 @@ public:
 	Fvector2 m_taa_jitter{ 0.0f, 0.0f };
 	Fvector2 m_taa_jitter_prev{ 0.0f, 0.0f };
 
+	// Native DX12 TAA + RCAS temporal state
+	bool     m_taaShadersInit = false;
+	bool     m_taaHistoryValid = false;
+	u32      m_taaCurrentIdx = 0;
+	Fmatrix  m_taaPrevViewProj = Fidentity;
+	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csNativeTaa;
+	std::unique_ptr<xrDX12::CDx12ShaderModule> m_vsNativeApply;
+	std::unique_ptr<xrDX12::CDx12ShaderModule> m_psNativeRcasApply;
+
 	// Deferred frame state
 	bool     m_bHasActiveVolumetric = false;
 	bool     m_neutralRTsCleared = false;
@@ -303,6 +315,8 @@ public:
 	void phase_bloom();
 	void phase_luminance();
 	void phase_combine();
+	void phase_native_taa();
+	void phase_smaa();
 	void phase_combine_volumetric();
 	void phase_menu_pp();
 	void phase_copy_to_backbuffer(const ref_rt& src);

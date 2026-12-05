@@ -14,6 +14,8 @@
 #include "../xrRenderPC_R4/blender_bloom_build.h"
 #include "../xrRenderPC_R4/blender_luminance.h"
 #include "../xrRenderPC_R4/blender_combine.h"
+#include "../xrRenderPC_R4/blender_smaa.h"
+#include "../xrRenderDX12/dx12_shader.h"
 
 u32 svp_render_extent()
 {
@@ -107,7 +109,7 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 		rt_ssao_temp.create(r2_RT_ssao_temp, 4, 4, D3DFMT_R16F);
 		rt_half_depth.create(r2_RT_half_depth, 4, 4, D3DFMT_R32F);
 		rt_pp_bloom.create(r2_RT_pp_bloom, 4, 4, D3DFMT_A8R8G8B8);
-		rt_blur_2.create(r2_RT_blur_2, 4, 4, D3DFMT_A8R8G8B8);
+		rt_blur_2.create(r2_RT_blur_2, dwWidth, dwHeight, ldrFmt);
 		rt_blur_4.create(r2_RT_blur_4, 4, 4, D3DFMT_A8R8G8B8);
 		rt_blur_8.create(r2_RT_blur_8, 4, 4, D3DFMT_A8R8G8B8);
 		rt_ssfx.create("$user$ssfx", dwWidth, dwHeight, D3DFMT_A8R8G8B8);
@@ -120,7 +122,13 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 		rt_ssfx_water.create("$user$ssfx_water", dwWidth, dwHeight, D3DFMT_A8R8G8B8);
 		rt_ssfx_sss.create(r2_RT_ssfx_sss, 4, 4, D3DFMT_A8R8G8B8);
 		rt_ssfx_sss_tmp.create(r2_RT_ssfx_sss_tmp, 4, 4, D3DFMT_A8R8G8B8);
-		rt_ssfx_bloom1.create(r2_RT_ssfx_bloom1, 4, 4, D3DFMT_A16B16G16R16F);
+		rt_ssfx_bloom1.create(r2_RT_ssfx_bloom1, BLOOM_size_X, BLOOM_size_Y, D3DFMT_A8R8G8B8);
+
+		// Anti-Aliasing RTs: SMAA scratch + Native DX12 TAA ping-pong history (UAV+SRV)
+		rt_smaa_edgetex.create(r2_RT_smaa_edgetex, dwWidth, dwHeight, D3DFMT_A8R8G8B8);
+		rt_smaa_blendtex.create(r2_RT_smaa_blendtex, dwWidth, dwHeight, D3DFMT_A8R8G8B8);
+		rt_taa_history[0].create("$user$dx12_taa_hist0", dwWidth, dwHeight, D3DFMT_A16B16G16R16F, 1, true);
+		rt_taa_history[1].create("$user$dx12_taa_hist1", dwWidth, dwHeight, D3DFMT_A16B16G16R16F, 1, true);
 	}
 
 	// Standard blenders
@@ -133,6 +141,7 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 	b_bloom           = xr_new<CBlender_bloom_build>();
 	b_luminance       = xr_new<CBlender_luminance>();
 	b_combine         = xr_new<CBlender_combine>();
+	b_smaa            = xr_new<CBlender_smaa>();
 
 	// Procedural material 3D LUT + jitter noise textures (must exist before shader creation)
 	if (isMain)
@@ -190,6 +199,8 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 	s_bloom.create(b_bloom, "r2\\bloom");
 	s_luminance.create(b_luminance, "r2\\luminance");
 	s_combine.create(b_combine, "r2\\combine");
+	if (isMain && b_smaa)
+		s_smaa.create(b_smaa, "r3\\smaa");
 	s_postprocess.create("postprocess");
 }
 
@@ -200,6 +211,7 @@ CRenderTarget::~CRenderTarget()
 	accum_spot_geom_destroy();
 	accum_volumetric_geom_destroy();
 
+	xr_delete(b_smaa);
 	xr_delete(b_combine);
 	xr_delete(b_luminance);
 	xr_delete(b_bloom);
@@ -399,6 +411,7 @@ void CRenderTarget::ensure_neutral_rts_cleared()
 	clear_rt_neutral(rt_LUM_pool[1], 1.5f, 1.5f, 1.5f, 1.5f);
 	clear_rt_neutral(rt_Bloom_1, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_Bloom_2, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_Generic, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_Generic_2, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_Generic_temp, 0.0f, 0.0f, 0.0f, 0.0f);
 

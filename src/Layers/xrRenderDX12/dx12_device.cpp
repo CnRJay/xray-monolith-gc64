@@ -217,18 +217,20 @@ namespace xrDX12
 			D3D12_FILTER               filter;
 			D3D12_TEXTURE_ADDRESS_MODE address;
 			UINT                       aniso;
+			D3D12_COMPARISON_FUNC      cmp;
 		};
 
-		const SDefaultSamplerSpec specs[6] = {
-			{ D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_WRAP,  1  }, // kSamplerLinearWrap (0)
-			{ D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 1  }, // kSamplerLinearClamp (1)
-			{ D3D12_FILTER_MIN_MAG_MIP_POINT,  D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 1  }, // kSamplerPointClamp (2)
-			{ D3D12_FILTER_MIN_MAG_MIP_POINT,  D3D12_TEXTURE_ADDRESS_MODE_WRAP,  1  }, // kSamplerPointWrap (3)
-			{ D3D12_FILTER_ANISOTROPIC,        D3D12_TEXTURE_ADDRESS_MODE_WRAP,  16 }, // kSamplerAnisoWrap (4)
-			{ D3D12_FILTER_ANISOTROPIC,        D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 16 }, // kSamplerAnisoClamp (5)
+		const SDefaultSamplerSpec specs[7] = {
+			{ D3D12_FILTER_MIN_MAG_MIP_LINEAR,                 D3D12_TEXTURE_ADDRESS_MODE_WRAP,  1,  D3D12_COMPARISON_FUNC_NEVER      }, // kSamplerLinearWrap (0)
+			{ D3D12_FILTER_MIN_MAG_MIP_LINEAR,                 D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 1,  D3D12_COMPARISON_FUNC_NEVER      }, // kSamplerLinearClamp (1)
+			{ D3D12_FILTER_MIN_MAG_MIP_POINT,                  D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 1,  D3D12_COMPARISON_FUNC_NEVER      }, // kSamplerPointClamp (2)
+			{ D3D12_FILTER_MIN_MAG_MIP_POINT,                  D3D12_TEXTURE_ADDRESS_MODE_WRAP,  1,  D3D12_COMPARISON_FUNC_NEVER      }, // kSamplerPointWrap (3)
+			{ D3D12_FILTER_ANISOTROPIC,                        D3D12_TEXTURE_ADDRESS_MODE_WRAP,  16, D3D12_COMPARISON_FUNC_NEVER      }, // kSamplerAnisoWrap (4)
+			{ D3D12_FILTER_ANISOTROPIC,                        D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 16, D3D12_COMPARISON_FUNC_NEVER      }, // kSamplerAnisoClamp (5)
+			{ D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 1,  D3D12_COMPARISON_FUNC_LESS_EQUAL }, // kSamplerShadowCmp (6)
 		};
 
-		for (int i = 0; i < 6; ++i)
+		for (int i = 0; i < 7; ++i)
 		{
 			const SDescriptorIndex idx = m_samplerHeap.Allocate();
 			D3D12_SAMPLER_DESC sd{};
@@ -238,7 +240,7 @@ namespace xrDX12
 			sd.AddressW = specs[i].address;
 			sd.MipLODBias = 0.0f;
 			sd.MaxAnisotropy = specs[i].aniso;
-			sd.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+			sd.ComparisonFunc = specs[i].cmp;
 			sd.MinLOD = 0.0f;
 			sd.MaxLOD = D3D12_FLOAT32_MAX;
 			m_samplerHeap.WriteSampler(m_device.Get(), idx.index, &sd);
@@ -404,6 +406,8 @@ namespace xrDX12
 
 				D3D12_MESSAGE_ID denyIds[] = {
 					D3D12_MESSAGE_ID_LOADPIPELINE_NAMENOTFOUND,
+					D3D12_MESSAGE_ID_CREATEGRAPHICSPIPELINESTATE_RENDERTARGETVIEW_NOT_SET,
+					D3D12_MESSAGE_ID_CREATERESOURCE_STATE_IGNORED,
 				};
 				D3D12_INFO_QUEUE_FILTER filter{};
 				filter.DenyList.NumIDs = _countof(denyIds);
@@ -420,6 +424,7 @@ namespace xrDX12
 			return false;
 		if (!CreateCommandContexts())
 			return false;
+		CreateTimestampProfiler();
 
 		DXGI_SWAP_CHAIN_DESC1 scDesc{};
 		scDesc.Width = m_width;
@@ -519,6 +524,22 @@ namespace xrDX12
 
 		m_directCmdList7.Reset();
 		m_directCmdList.Reset();
+
+		if (m_tsReadback)
+		{
+			if (m_tsMapped)
+			{
+				D3D12_RANGE written{ 0, 0 };
+				m_tsReadback->Unmap(0, &written);
+				m_tsMapped = nullptr;
+			}
+			m_tsReadback.Reset();
+		}
+		m_tsQueryHeap.Reset();
+		m_gpuTimestampFreq = 0;
+		m_lastCompletedTimestampCount = 0;
+		for (uint32_t i = 0; i < kMaxFramesInFlight; ++i)
+			m_frameTimestampWritten[i] = 0;
 
 		for (int i = 0; i < 3; ++i)
 		{
@@ -675,6 +696,15 @@ namespace xrDX12
 		if (waitVal > 0)
 			WaitForCpu(EQueueType::Direct, waitVal);
 
+		// Harvest GPU timestamps resolved by this now-completed frame slot (zero GPU stall)
+		if (m_tsMapped && m_frameTimestampWritten[m_frameIndex] > 0)
+		{
+			const uint32_t cnt = std::min(m_frameTimestampWritten[m_frameIndex], kMaxGpuTimestamps);
+			memcpy(m_lastCompletedTimestamps, m_tsMapped + size_t(m_frameIndex) * kMaxGpuTimestamps, cnt * sizeof(uint64_t));
+			m_lastCompletedTimestampCount = cnt;
+		}
+		m_frameTimestampWritten[m_frameIndex] = 0;
+
 		++m_globalFrameNumber;
 
 		// Reclaim descriptors deferred from completed frames & reset per-frame dynamic descriptor ring
@@ -742,6 +772,16 @@ namespace xrDX12
 		if (!m_frameActive || !m_directCmdList || !m_swapChain)
 			return;
 
+		// Resolve any GPU timestamps recorded this frame before closing the command list
+		if (m_tsQueryHeap && m_tsReadback && m_frameTimestampWritten[m_frameIndex] > 0)
+		{
+			const uint32_t cnt = std::min(m_frameTimestampWritten[m_frameIndex], kMaxGpuTimestamps);
+			const uint32_t startIdx = m_frameIndex * kMaxGpuTimestamps;
+			m_directCmdList->ResolveQueryData(
+				m_tsQueryHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP,
+				startIdx, cnt, m_tsReadback.Get(), uint64_t(startIdx) * sizeof(uint64_t));
+		}
+
 		// Transition current swapchain backbuffer RENDER_TARGET -> PRESENT
 		TransitionTexture(m_directCmdList.Get(), m_backBuffers[m_backBufferIndex].Get(),
 			EResourceState::RenderTarget, EResourceState::Present);
@@ -774,6 +814,67 @@ namespace xrDX12
 			DrainDebugInfoQueue();
 	}
 
+	void CDx12Device::CreateTimestampProfiler()
+	{
+		if (!m_device || !m_queues[int(EQueueType::Direct)].queue)
+			return;
+		m_queues[int(EQueueType::Direct)].queue->GetTimestampFrequency(&m_gpuTimestampFreq);
+		if (m_gpuTimestampFreq == 0)
+			return;
+
+		const uint32_t totalQueries = kMaxGpuTimestamps * kMaxFramesInFlight;
+		D3D12_QUERY_HEAP_DESC qhDesc{};
+		qhDesc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+		qhDesc.Count = totalQueries;
+		if (FAILED(m_device->CreateQueryHeap(&qhDesc, IID_PPV_ARGS(&m_tsQueryHeap))))
+			return;
+
+		D3D12_HEAP_PROPERTIES hp{};
+		hp.Type = D3D12_HEAP_TYPE_READBACK;
+		D3D12_RESOURCE_DESC rd{};
+		rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+		rd.Width = uint64_t(totalQueries) * sizeof(uint64_t);
+		rd.Height = 1;
+		rd.DepthOrArraySize = 1;
+		rd.MipLevels = 1;
+		rd.Format = DXGI_FORMAT_UNKNOWN;
+		rd.SampleDesc.Count = 1;
+		rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+		if (FAILED(m_device->CreateCommittedResource(
+			&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&m_tsReadback))))
+		{
+			m_tsQueryHeap.Reset();
+			return;
+		}
+
+		void* mapped = nullptr;
+		D3D12_RANGE readRange{ 0, SIZE_T(rd.Width) };
+		if (SUCCEEDED(m_tsReadback->Map(0, &readRange, &mapped)))
+			m_tsMapped = static_cast<const uint64_t*>(mapped);
+	}
+
+	void CDx12Device::WriteGpuTimestamp(uint32_t slot)
+	{
+		if (!m_frameActive || !m_directCmdList || !m_tsQueryHeap || slot >= kMaxGpuTimestamps)
+			return;
+		m_directCmdList->EndQuery(m_tsQueryHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP,
+			m_frameIndex * kMaxGpuTimestamps + slot);
+		if (slot + 1 > m_frameTimestampWritten[m_frameIndex])
+			m_frameTimestampWritten[m_frameIndex] = slot + 1;
+	}
+
+	bool CDx12Device::GetLastGpuTimestampMs(uint32_t startSlot, uint32_t endSlot, double& outMs) const
+	{
+		if (m_gpuTimestampFreq == 0 || startSlot >= m_lastCompletedTimestampCount || endSlot >= m_lastCompletedTimestampCount)
+			return false;
+		const uint64_t t0 = m_lastCompletedTimestamps[startSlot];
+		const uint64_t t1 = m_lastCompletedTimestamps[endSlot];
+		if (t1 < t0)
+			return false;
+		outMs = double(t1 - t0) * 1000.0 / double(m_gpuTimestampFreq);
+		return true;
+	}
+
 	void CDx12Device::DrainDebugInfoQueue()
 	{
 		if (!m_device)
@@ -784,6 +885,9 @@ namespace xrDX12
 		const UINT64 count = iq->GetNumStoredMessages();
 		if (count == 0)
 			return;
+		constexpr UINT64 kMaxLoggedPerFrame = 32;
+		UINT64 logged = 0;
+		UINT64 suppressed = 0;
 		for (UINT64 i = 0; i < count; ++i)
 		{
 			SIZE_T len = 0;
@@ -794,17 +898,27 @@ namespace xrDX12
 			auto* msg = reinterpret_cast<D3D12_MESSAGE*>(buf.data());
 			if (SUCCEEDED(iq->GetMessage(i, msg, &len)))
 			{
-				if (msg->Severity == D3D12_MESSAGE_SEVERITY_CORRUPTION ||
-					msg->Severity == D3D12_MESSAGE_SEVERITY_ERROR)
+				const bool isErr = (msg->Severity == D3D12_MESSAGE_SEVERITY_CORRUPTION ||
+					msg->Severity == D3D12_MESSAGE_SEVERITY_ERROR);
+				const bool isWarn = (msg->Severity == D3D12_MESSAGE_SEVERITY_WARNING);
+				if (!isErr && !isWarn)
+					continue;
+				if (logged < kMaxLoggedPerFrame)
 				{
-					Msg("! [DX12-DEBUG-ERROR] (ID=%d): %s", int(msg->ID), msg->pDescription);
+					if (isErr)
+						Msg("! [DX12-DEBUG-ERROR] (ID=%d): %s", int(msg->ID), msg->pDescription);
+					else
+						Msg("~ [DX12-DEBUG-WARN] (ID=%d): %s", int(msg->ID), msg->pDescription);
+					++logged;
 				}
-				else if (msg->Severity == D3D12_MESSAGE_SEVERITY_WARNING)
+				else
 				{
-					Msg("~ [DX12-DEBUG-WARN] (ID=%d): %s", int(msg->ID), msg->pDescription);
+					++suppressed;
 				}
 			}
 		}
+		if (suppressed > 0)
+			Msg("~ [DX12-DEBUG] suppressed %llu additional messages this frame", static_cast<unsigned long long>(suppressed));
 		iq->ClearStoredMessages();
 	}
 

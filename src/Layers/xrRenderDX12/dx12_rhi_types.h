@@ -32,6 +32,7 @@ namespace xrDX12
 	static constexpr uint32_t kSamplerPointWrap   = 3;
 	static constexpr uint32_t kSamplerAnisoWrap   = 4;
 	static constexpr uint32_t kSamplerAnisoClamp  = 5;
+	static constexpr uint32_t kSamplerShadowCmp   = 6;
 
 	enum class EQueueType : uint8_t
 	{

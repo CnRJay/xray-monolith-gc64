@@ -319,4 +319,17 @@ namespace xrDX12
 		outAllocatedBytes = localBudget.UsageBytes;
 		outBudgetBytes = localBudget.BudgetBytes;
 	}
+
+	void CDx12Allocator::GetFrameUploadUsage(uint32_t frameSlot, uint64_t& outBytes, uint32_t& outOverflowSlabs) const
+	{
+		outBytes = 0;
+		outOverflowSlabs = 0;
+		if (frameSlot >= kMaxFramesInFlight)
+			return;
+		const auto& ring = m_rings[frameSlot];
+		outBytes = ring.cursor;
+		outOverflowSlabs = static_cast<uint32_t>(ring.overflowSlabs.size());
+		for (const auto& slab : ring.overflowSlabs)
+			outBytes += slab.cursor;
+	}
 }

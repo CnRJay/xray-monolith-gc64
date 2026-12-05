@@ -147,7 +147,8 @@ ICF void CBackend::set_States(ID3DState* _state)
 		stat.states		++;
 #endif
 		state = _state;
-		state->Apply();
+		if (state)
+			state->Apply();
 	}
 }
 

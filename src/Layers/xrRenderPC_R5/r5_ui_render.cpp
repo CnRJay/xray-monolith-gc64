@@ -354,13 +354,38 @@ void dxUIRenderR5::SetShader(IUIShader& shader)
 
 	if (m_recordingBucket >= 0)
 	{
-		SUiCmd cmd{};
-		cmd.type = SUiCmd::SetShader;
-		cmd.tex = tex;
-		cmd.blend = sh.GetBlendMode();
-		cmd.invertAlpha = sh.IsInvertedAlpha();
-		cmd.clampSampler = sh.UseClampSampler();
-		m_buckets[m_recordingBucket].cmds.push_back(std::move(cmd));
+		const ER5UiBlendMode blend = sh.GetBlendMode();
+		const bool invAlpha = sh.IsInvertedAlpha();
+		const bool clampSmp = sh.UseClampSampler();
+		if (!m_recShaderSet || m_recTex != tex || m_recBlend != blend ||
+			m_recInvertAlpha != invAlpha || m_recClampSampler != clampSmp)
+		{
+			m_recShaderSet = true;
+			m_recTex = tex;
+			m_recBlend = blend;
+			m_recInvertAlpha = invAlpha;
+			m_recClampSampler = clampSmp;
+
+			auto& cmds = m_buckets[m_recordingBucket].cmds;
+			if (!cmds.empty() && cmds.back().type == SUiCmd::SetShader)
+			{
+				auto& back = cmds.back();
+				back.tex = tex;
+				back.blend = blend;
+				back.invertAlpha = invAlpha;
+				back.clampSampler = clampSmp;
+			}
+			else
+			{
+				SUiCmd cmd{};
+				cmd.type = SUiCmd::SetShader;
+				cmd.tex = tex;
+				cmd.blend = blend;
+				cmd.invertAlpha = invAlpha;
+				cmd.clampSampler = clampSmp;
+				cmds.push_back(std::move(cmd));
+			}
+		}
 	}
 
 	m_activeTex = std::move(tex);
@@ -374,10 +399,21 @@ void dxUIRenderR5::SetAlphaRef(int aref)
 	m_alphaRef = aref;
 	if (m_recordingBucket >= 0)
 	{
-		SUiCmd cmd{};
-		cmd.type = SUiCmd::SetAlphaRef;
-		cmd.intArg = aref;
-		m_buckets[m_recordingBucket].cmds.push_back(std::move(cmd));
+		if (m_recAlphaRef == aref)
+			return;
+		m_recAlphaRef = aref;
+		auto& cmds = m_buckets[m_recordingBucket].cmds;
+		if (!cmds.empty() && cmds.back().type == SUiCmd::SetAlphaRef)
+		{
+			cmds.back().intArg = aref;
+		}
+		else
+		{
+			SUiCmd cmd{};
+			cmd.type = SUiCmd::SetAlphaRef;
+			cmd.intArg = aref;
+			cmds.push_back(std::move(cmd));
+		}
 	}
 }
 
@@ -389,27 +425,45 @@ void dxUIRenderR5::SetScissor(Irect* rect)
 
 	if (m_recordingBucket >= 0)
 	{
-		SUiCmd cmd{};
-		cmd.type = SUiCmd::SetScissor;
-		cmd.hasScissor = m_hasScissor;
-		cmd.scissor = m_scissor;
-		m_buckets[m_recordingBucket].cmds.push_back(std::move(cmd));
+		if (m_recScissorSet && m_recHasScissor == m_hasScissor &&
+			(!m_hasScissor || (m_recScissor.x1 == m_scissor.x1 && m_recScissor.y1 == m_scissor.y1 &&
+				m_recScissor.x2 == m_scissor.x2 && m_recScissor.y2 == m_scissor.y2)))
+		{
+			return;
+		}
+		m_recScissorSet = true;
+		m_recHasScissor = m_hasScissor;
+		m_recScissor = m_scissor;
+
+		auto& cmds = m_buckets[m_recordingBucket].cmds;
+		if (!cmds.empty() && cmds.back().type == SUiCmd::SetScissor)
+		{
+			cmds.back().hasScissor = m_hasScissor;
+			cmds.back().scissor = m_scissor;
+		}
+		else
+		{
+			SUiCmd cmd{};
+			cmd.type = SUiCmd::SetScissor;
+			cmd.hasScissor = m_hasScissor;
+			cmd.scissor = m_scissor;
+			cmds.push_back(std::move(cmd));
+		}
 		return;
 	}
 
 	auto& dev = xrDX12::CDx12Device::Instance();
-	if (dev.IsFrameActive() && dev.GetCommandList())
+	D3D12_RECT r{ 0, 0, static_cast<LONG>(dev.GetWidth()), static_cast<LONG>(dev.GetHeight()) };
+	if (rect)
 	{
-		D3D12_RECT r{ 0, 0, static_cast<LONG>(dev.GetWidth()), static_cast<LONG>(dev.GetHeight()) };
-		if (rect)
-		{
-			r.left = std::clamp<LONG>(rect->x1, 0, static_cast<LONG>(dev.GetWidth()));
-			r.top = std::clamp<LONG>(rect->y1, 0, static_cast<LONG>(dev.GetHeight()));
-			r.right = std::clamp<LONG>(rect->x2, r.left, static_cast<LONG>(dev.GetWidth()));
-			r.bottom = std::clamp<LONG>(rect->y2, r.top, static_cast<LONG>(dev.GetHeight()));
-		}
-		dev.GetCommandList()->RSSetScissorRects(1, &r);
+		r.left = std::clamp<LONG>(rect->x1, 0, static_cast<LONG>(dev.GetWidth()));
+		r.top = std::clamp<LONG>(rect->y1, 0, static_cast<LONG>(dev.GetHeight()));
+		r.right = std::clamp<LONG>(rect->x2, r.left, static_cast<LONG>(dev.GetWidth()));
+		r.bottom = std::clamp<LONG>(rect->y2, r.top, static_cast<LONG>(dev.GetHeight()));
 	}
+	m_scissorEmpty = (r.right <= r.left || r.bottom <= r.top);
+	if (!m_scissorEmpty && dev.IsFrameActive() && dev.GetCommandList())
+		dev.GetCommandList()->RSSetScissorRects(1, &r);
 }
 
 void dxUIRenderR5::GetActiveTextureResolution(Fvector2& res)
@@ -455,10 +509,22 @@ void dxUIRenderR5::CacheSetCullMode(CullMode m)
 	m_cullMode = m;
 	if (m_recordingBucket >= 0)
 	{
-		SUiCmd cmd{};
-		cmd.type = SUiCmd::SetCullMode;
-		cmd.cullMode = static_cast<u8>(m);
-		m_buckets[m_recordingBucket].cmds.push_back(std::move(cmd));
+		if (m_recCullSet && m_recCullMode == m)
+			return;
+		m_recCullSet = true;
+		m_recCullMode = m;
+		auto& cmds = m_buckets[m_recordingBucket].cmds;
+		if (!cmds.empty() && cmds.back().type == SUiCmd::SetCullMode)
+		{
+			cmds.back().cullMode = static_cast<u8>(m);
+		}
+		else
+		{
+			SUiCmd cmd{};
+			cmd.type = SUiCmd::SetCullMode;
+			cmd.cullMode = static_cast<u8>(m);
+			cmds.push_back(std::move(cmd));
+		}
 	}
 }
 
@@ -514,12 +580,26 @@ void dxUIRenderR5::FlushPrimitive()
 		const u32 count = endSz - m_recVertStart;
 		if (count > 0)
 		{
-			SUiCmd cmd{};
-			cmd.type = (m_pointType == pttLIT) ? SUiCmd::DrawLIT : SUiCmd::DrawTL;
-			cmd.primType = static_cast<u8>(m_primType);
-			cmd.vertOffset = m_recVertStart;
-			cmd.vertCount = count;
-			b.cmds.push_back(std::move(cmd));
+			const SUiCmd::EType drawType = (m_pointType == pttLIT) ? SUiCmd::DrawLIT : SUiCmd::DrawTL;
+			const bool canCoalesce = (m_primType == ptTriList || m_primType == ptLineList) &&
+				!b.cmds.empty() &&
+				b.cmds.back().type == drawType &&
+				b.cmds.back().primType == static_cast<u8>(m_primType) &&
+				(b.cmds.back().vertOffset + b.cmds.back().vertCount == m_recVertStart) &&
+				(b.cmds.back().vertCount + count <= 30000u);
+			if (canCoalesce)
+			{
+				b.cmds.back().vertCount += count;
+			}
+			else
+			{
+				SUiCmd cmd{};
+				cmd.type = drawType;
+				cmd.primType = static_cast<u8>(m_primType);
+				cmd.vertOffset = m_recVertStart;
+				cmd.vertCount = count;
+				b.cmds.push_back(std::move(cmd));
+			}
 		}
 		m_primType = ptNone;
 		m_pointType = pttNone;
@@ -545,7 +625,7 @@ void dxUIRenderR5::DrawPrimTL(const std::shared_ptr<xrDX12::CDx12Texture>& texIn
 	ER5UiBlendMode blend, bool invertAlpha, bool clampSampler,
 	ePrimitiveType primType, const SR5UiVertexTL* verts, u32 vertCount)
 {
-	if (!verts || vertCount == 0)
+	if (!verts || vertCount == 0 || m_scissorEmpty)
 		return;
 
 	auto& dev = xrDX12::CDx12Device::Instance();
@@ -604,7 +684,7 @@ void dxUIRenderR5::DrawPrimLIT(const std::shared_ptr<xrDX12::CDx12Texture>& texI
 	ER5UiBlendMode blend, bool invertAlpha, bool clampSampler,
 	ePrimitiveType primType, const SR5UiVertexLIT* verts, u32 vertCount)
 {
-	if (!verts || vertCount == 0)
+	if (!verts || vertCount == 0 || m_scissorEmpty)
 		return;
 
 	auto& dev = xrDX12::CDx12Device::Instance();
@@ -677,16 +757,32 @@ void dxUIRenderR5::DrawQuadsTL(const std::shared_ptr<xrDX12::CDx12Texture>& tex,
 	{
 		auto& b = m_buckets[m_recordingBucket];
 		const u32 offset = static_cast<u32>(b.tlVerts.size());
-		b.tlVerts.insert(b.tlVerts.end(), verts, verts + quadCount * 4);
-		SUiCmd cmd{};
-		cmd.type = SUiCmd::DrawFontQuads;
-		cmd.tex = tex;
-		cmd.blend = blend;
-		cmd.invertAlpha = invertAlpha;
-		cmd.clampSampler = clampSampler;
-		cmd.vertOffset = offset;
-		cmd.vertCount = quadCount * 4;
-		b.cmds.push_back(std::move(cmd));
+		const u32 vCount = quadCount * 4;
+		b.tlVerts.insert(b.tlVerts.end(), verts, verts + vCount);
+		const bool canCoalesce = !b.cmds.empty() &&
+			b.cmds.back().type == SUiCmd::DrawFontQuads &&
+			b.cmds.back().tex == tex &&
+			b.cmds.back().blend == blend &&
+			b.cmds.back().invertAlpha == invertAlpha &&
+			b.cmds.back().clampSampler == clampSampler &&
+			(b.cmds.back().vertOffset + b.cmds.back().vertCount == offset) &&
+			(b.cmds.back().vertCount + vCount <= 16384u);
+		if (canCoalesce)
+		{
+			b.cmds.back().vertCount += vCount;
+		}
+		else
+		{
+			SUiCmd cmd{};
+			cmd.type = SUiCmd::DrawFontQuads;
+			cmd.tex = tex;
+			cmd.blend = blend;
+			cmd.invertAlpha = invertAlpha;
+			cmd.clampSampler = clampSampler;
+			cmd.vertOffset = offset;
+			cmd.vertCount = vCount;
+			b.cmds.push_back(std::move(cmd));
+		}
 		return;
 	}
 
@@ -718,6 +814,11 @@ void dxUIRenderR5::BeginRecord(int bucket, bool clear)
 	if (clear)
 		m_buckets[bucket].Clear();
 	m_recordingBucket = bucket;
+	m_recShaderSet = false;
+	m_recTex.reset();
+	m_recAlphaRef = -1;
+	m_recScissorSet = false;
+	m_recCullSet = false;
 }
 
 void dxUIRenderR5::EndRecord()

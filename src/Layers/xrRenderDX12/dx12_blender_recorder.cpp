@@ -177,8 +177,9 @@ void CBlender_Compile::r_Pass(LPCSTR _vs, LPCSTR _gs, LPCSTR _ps, bool bFog, BOO
 	PassSET_LightFog(FALSE, bFog);
 
 	// DX12 strict stage linkage compatibility: legacy mod l_special passes sometimes pair
-	// shadow_direct_model (outputs only SV_Position) with accum_emissivel (reads p_flat TEXCOORD0).
-	if (_vs && _ps && 0 == strnicmp(_vs, "shadow_direct_model", 19) && 0 == strnicmp(_ps, "accum_emissive", 14))
+	// shadow_direct_model or models_selflight with accum_emissive* (reads p_flat TEXCOORD0).
+	if (_vs && _ps && 0 == strnicmp(_ps, "accum_emissive", 14) &&
+		(0 == strnicmp(_vs, "shadow_direct_model", 19) || 0 == stricmp(_vs, "models_selflight")))
 		_vs = "deffer_model_flat";
 
 	SPS* ps = DEV->_CreatePS(_ps);

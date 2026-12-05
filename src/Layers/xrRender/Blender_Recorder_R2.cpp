@@ -27,8 +27,9 @@ void CBlender_Compile::r_Pass(LPCSTR _vs, LPCSTR _ps, bool bFog, BOOL bZtest, BO
 	// Create shaders
 #if defined(USE_DX12)
 	// DX12 strict stage linkage compatibility: legacy mod l_special passes pair
-	// shadow_direct_model (SV_Position only) with accum_emissive* (expects p_flat TEXCOORD0).
-	if (_vs && _ps && 0 == strnicmp(_vs, "shadow_direct_model", 19) && 0 == strnicmp(_ps, "accum_emissive", 14))
+	// shadow_direct_model or models_selflight (SV_Position / mismatched semantics) with accum_emissive* (expects p_flat TEXCOORD0).
+	if (_vs && _ps && 0 == strnicmp(_ps, "accum_emissive", 14) &&
+		(0 == strnicmp(_vs, "shadow_direct_model", 19) || 0 == stricmp(_vs, "models_selflight")))
 		_vs = "deffer_model_flat";
 #endif
 	SPS* ps = DEV->_CreatePS(_ps);

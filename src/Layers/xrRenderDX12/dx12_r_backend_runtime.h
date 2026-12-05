@@ -150,6 +150,11 @@ ICF void CBackend::set_Format(SDeclaration* _decl)
 {
 	if (decl != _decl)
 		decl = _decl;
+	if (!_decl)
+	{
+		m_layout_decl = nullptr;
+		m_layout_cached = false;
+	}
 }
 
 ICF void CBackend::set_PS(ID3DPixelShader* _ps, LPCSTR _n)
@@ -423,6 +428,8 @@ IC void CBackend::ApplyVertexLayout()
 	if (!decl)
 	{
 		xrDX12::CDx12Backend::Instance().SetInputLayout(nullptr, 0, 0);
+		m_layout_decl = nullptr;
+		m_layout_cached = false;
 		return;
 	}
 

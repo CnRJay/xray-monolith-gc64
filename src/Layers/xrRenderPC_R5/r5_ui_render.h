@@ -180,6 +180,7 @@ private:
 	bool                                  m_activeClampSampler = true;
 	int                                   m_alphaRef = 0;
 	bool                                  m_hasScissor = false;
+	bool                                  m_scissorEmpty = false;
 	Irect                                 m_scissor{};
 	CullMode                              m_cullMode = cmNONE;
 	Fmatrix                               m_xformWorld = Fidentity;
@@ -192,9 +193,20 @@ private:
 	std::vector<SR5UiVertexTL>            m_scratchTL;
 	std::vector<SR5UiVertexLIT>           m_scratchLIT;
 
-	// Recording buckets
+	// Recording buckets + state deduplication cache
 	int                                   m_recordingBucket = -1;
 	u32                                   m_recVertStart = 0;
+	bool                                  m_recShaderSet = false;
+	std::shared_ptr<xrDX12::CDx12Texture> m_recTex;
+	ER5UiBlendMode                        m_recBlend = ER5UiBlendMode::AlphaBlend;
+	bool                                  m_recInvertAlpha = false;
+	bool                                  m_recClampSampler = true;
+	int                                   m_recAlphaRef = -1;
+	bool                                  m_recScissorSet = false;
+	bool                                  m_recHasScissor = false;
+	Irect                                 m_recScissor{};
+	bool                                  m_recCullSet = false;
+	CullMode                              m_recCullMode = cmNONE;
 	SUiBucket                             m_buckets[kNumBuckets];
 };
 

@@ -185,8 +185,12 @@ public:
 		u32 last_frame = 0;
 		Fmatrix xform = Fidentity;
 		Fvector cam_pos{ 0, 0, 0 };
+		Fvector cam_dir{ 0, 0, 1 };
 		Fvector sun_dir{ 0, 0, 0 };
 	} m_cascade2_cache, m_far_vista_cache;
+
+	// Per-cascade light-NDC Z bounds [zNear, zFar] for tight receiver cuboid accumulation
+	Fvector2 m_sun_cascade_zrecv[3] = { { 0.0f, 1.0f }, { 0.0f, 1.0f }, { 0.0f, 1.0f } };
 
 	sun::cascade m_far_vista_cascade;
 	bool m_rt_sun_vista_needs_render = false;

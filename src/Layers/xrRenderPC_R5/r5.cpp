@@ -166,6 +166,11 @@ void CRender::create()
 {
 	Device.seqFrame.Add(this, REG_PRIORITY_HIGH + 0x12345678);
 
+	// Must assign shared_str names here (after Core._initialize() creates g_pStringContainer);
+	// assignments in CRender::CRender() run during static init when g_pStringContainer == nullptr!
+	c_sbase = "s_base";
+	c_lmaterial = "L_material";
+
 	ZeroMemory(&o, sizeof(o));
 	o.smapsize = 2048;
 	if (strstr(Core.Params, "-smap1536")) o.smapsize = 1536;

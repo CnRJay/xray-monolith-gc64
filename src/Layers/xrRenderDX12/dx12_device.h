@@ -103,6 +103,12 @@ namespace xrDX12
 		// DXGI 1.4 live VRAM query
 		void QueryVramBudget(uint64_t& outUsageBytes, uint64_t& outBudgetBytes) const;
 
+		// Zero-stall GPU pass timestamp profiler (3-frame ring readback)
+		static constexpr uint32_t kMaxGpuTimestamps = 32;
+		void WriteGpuTimestamp(uint32_t slot);
+		bool GetLastGpuTimestampMs(uint32_t startSlot, uint32_t endSlot, double& outMs) const;
+		bool IsDebugLayerEnabled() const { return m_debugLayerEnabled; }
+
 	private:
 		CDx12Device() = default;
 
@@ -122,6 +128,7 @@ namespace xrDX12
 		bool CreateSwapChainResources();
 		void ReleaseSwapChainResources();
 		bool CreateCommandContexts();
+		void CreateTimestampProfiler();
 		void DrainDebugInfoQueue();
 
 		Microsoft::WRL::ComPtr<IDXGIFactory6>               m_factory;
@@ -173,5 +180,14 @@ namespace xrDX12
 		CBindlessDescriptorHeap                             m_samplerHeap;
 		CCpuDescriptorHeap                                  m_rtvHeap;
 		CCpuDescriptorHeap                                  m_dsvHeap;
+
+		// Zero-stall GPU timestamp query ring
+		Microsoft::WRL::ComPtr<ID3D12QueryHeap>             m_tsQueryHeap;
+		Microsoft::WRL::ComPtr<ID3D12Resource>              m_tsReadback;
+		const uint64_t*                                     m_tsMapped = nullptr;
+		uint64_t                                            m_gpuTimestampFreq = 0;
+		uint32_t                                            m_frameTimestampWritten[kMaxFramesInFlight]{};
+		uint64_t                                            m_lastCompletedTimestamps[kMaxGpuTimestamps]{};
+		uint32_t                                            m_lastCompletedTimestampCount = 0;
 	};
 }

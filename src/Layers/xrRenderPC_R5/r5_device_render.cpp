@@ -113,7 +113,7 @@ void dxRenderDeviceRender::Create(HWND hWnd, u32& dwWidth, u32& dwHeight, float&
 
 	string_path psoLibPath{};
 	if (FS.path_exist("$app_data_root$"))
-		FS.update_path(psoLibPath, "$app_data_root$", "shaders_cache_dx12\\pso_lib_v3.bin");
+		FS.update_path(psoLibPath, "$app_data_root$", "shaders_cache_dx12\\pso_lib_v5.bin");
 
 	const bool psoOk = xrDX12::CDx12PsoCache::Instance().Init(
 		dev.GetDevice(), dev.GetCaps().supportsShaderModel66, psoLibPath[0] ? psoLibPath : nullptr);
@@ -252,6 +252,9 @@ void dxRenderDeviceRender::ClearTarget()
 bool g_dx12AutoShotArmed = false;
 bool g_dx12AutoShotCaptureCombine2 = false;
 extern void DX12_DiagDumpRT(xrDX12::CDx12RenderTarget* rt, LPCSTR fileName);
+extern void DX12_DiagDumpPosition(xrDX12::CDx12RenderTarget* rt);
+extern void DX12_DiagDumpAlpha(xrDX12::CDx12RenderTarget* rt, LPCSTR fileName);
+extern void DX12_DiagLogExposureAndSmap(xrDX12::CDx12RenderTarget* lumRt, xrDX12::CDx12RenderTarget* smapRt);
 
 void dxRenderDeviceRender::End()
 {
@@ -271,14 +274,22 @@ void dxRenderDeviceRender::End()
 		g_dx12AutoShotCaptureCombine2 = false;
 		if (CRenderTarget* T = RImplementation.TargetMain)
 		{
+			if (T->rt_Position && T->rt_Position->pSurface)
+				DX12_DiagDumpPosition(T->rt_Position->pSurface->renderTarget);
 			if (T->rt_Color && T->rt_Color->pSurface)
+			{
 				DX12_DiagDumpRT(T->rt_Color->pSurface->renderTarget, "dx12_diag_albedo.png");
+				DX12_DiagDumpAlpha(T->rt_Color->pSurface->renderTarget, "dx12_diag_gloss.png");
+			}
 			if (T->rt_Accumulator && T->rt_Accumulator->pSurface)
 				DX12_DiagDumpRT(T->rt_Accumulator->pSurface->renderTarget, "dx12_diag_accum.png");
 			if (T->rt_Generic_0 && T->rt_Generic_0->pSurface)
 				DX12_DiagDumpRT(T->rt_Generic_0->pSurface->renderTarget, "dx12_diag_gen0.png");
 			if (T->rt_Generic && T->rt_Generic->pSurface)
 				DX12_DiagDumpRT(T->rt_Generic->pSurface->renderTarget, "dx12_diag_combine2.png");
+			DX12_DiagLogExposureAndSmap(
+				(T->rt_LUM_pool[1] && T->rt_LUM_pool[1]->pSurface) ? T->rt_LUM_pool[1]->pSurface->renderTarget : nullptr,
+				(T->rt_smap_depth && T->rt_smap_depth->pSurface) ? T->rt_smap_depth->pSurface->renderTarget : nullptr);
 		}
 		RImplementation.Screenshot(IRender_interface::SM_NORMAL, "dx12_diag_backbuffer.png");
 	}

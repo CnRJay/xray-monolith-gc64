@@ -12,6 +12,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 class CTheoraSurface;
@@ -47,6 +48,7 @@ namespace xrDX12
 		uint32_t         GetHeight() const { return m_height; }
 		uint32_t         GetMipLevels() const { return m_mipLevels; }
 		DXGI_FORMAT      GetFormat() const { return m_format; }
+		uint64_t         GetGpuAllocBytes() const { return m_gpuAlloc.sizeBytes; }
 		SDescriptorIndex GetActiveSrvIndex() const;
 		ID3D12Resource*  GetResource() const { return m_gpuAlloc.resource; }
 		bool             IsValid() const { return GetActiveSrvIndex().IsValid(); }
@@ -86,15 +88,20 @@ namespace xrDX12
 		std::shared_ptr<CDx12Texture> Load(const char* name);
 		std::shared_ptr<CDx12Texture> Find(const char* name);
 		std::shared_ptr<CDx12Texture> GetWhiteTexture() const { return m_whiteTex; }
+		std::shared_ptr<CDx12Texture> GetGreyTexture() const { return m_greyTex; }
+		void UnloadLevelTextures();
 
 		uint32_t GetLoadedCount() const;
 
 	private:
 		CDx12TextureManager() = default;
 		static std::string NormalizeName(const char* name);
+		std::shared_ptr<CDx12Texture> GetFallbackForKey(const std::string& key) const;
 
 		std::mutex                                                  m_mutex;
 		std::unordered_map<std::string, std::shared_ptr<CDx12Texture>> m_cache;
+		std::unordered_set<std::string>                             m_levelKeys;
 		std::shared_ptr<CDx12Texture>                               m_whiteTex;
+		std::shared_ptr<CDx12Texture>                               m_greyTex;
 	};
 }

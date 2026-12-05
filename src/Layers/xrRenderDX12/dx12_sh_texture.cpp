@@ -34,6 +34,8 @@ CTexture::CTexture()
 	flags.seqCycles = false;
 	flags.bLoadedAsStaging = false;
 	m_material = 1.0f;
+	m_is_hot = false;
+	m_is_glowing = false;
 	m_pSRView = nullptr;
 	ZeroMemory(&desc, sizeof(desc));
 	bind = fastdelegate::MakeDelegate(this, &CTexture::apply_load);
@@ -133,7 +135,8 @@ void CTexture::Load()
 		auto* handle = xrDX12::SDx12ResourceHandle::FromTexture(tex);
 		surface_set(handle);
 		handle->Release();
-		const u64 estBytes = static_cast<u64>(tex->GetWidth()) * static_cast<u64>(tex->GetHeight()) * 4ull;
+		const u64 actualBytes = tex->GetGpuAllocBytes();
+		const u64 estBytes = actualBytes ? actualBytes : (static_cast<u64>(tex->GetWidth()) * static_cast<u64>(tex->GetHeight()));
 		flags.MemoryUsage = static_cast<u32>(std::min<u64>(estBytes, (1ull << 27) - 1ull));
 	}
 

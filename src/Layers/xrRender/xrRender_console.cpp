@@ -1619,8 +1619,10 @@ void xrRender_initconsole()
 	CMD4(CCC_Vector3,	"r__d_tree_wave",		&ps_r__Tree_Wave,			tw_min, tw_max	);
 #endif // DEBUG
 
-	//no ram textures should be enabled by default on r3/r4
-	if (RENDER == R_R3 || RENDER == R_R4) ps_r__common_flags.set(RFLAG_NO_RAM_TEXTURES, TRUE);
+	//no ram textures should be enabled by default on r3/r4/r5
+#if (RENDER == R_R3) || (RENDER == R_R4) || defined(USE_DX12)
+	ps_r__common_flags.set(RFLAG_NO_RAM_TEXTURES, TRUE);
+#endif
 
 	CMD4(CCC_Integer, "r__occq_debug", &occq_debug, 0, 1);
 

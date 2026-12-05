@@ -6,6 +6,7 @@
 #include <wincodec.h>
 #include <wrl/client.h>
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 #pragma comment(lib, "windowscodecs.lib")
@@ -191,6 +192,160 @@ void DX12_DiagDumpRT(xrDX12::CDx12RenderTarget* rt, LPCSTR fileName)
 			fs->w(encoded.data(), static_cast<u32>(encoded.size()));
 			FS.w_close(fs);
 			Msg("* [DX12 DIAG] Dumped RT %s (%ux%u)", fullPath, w, h);
+		}
+	}
+}
+
+void DX12_DiagDumpPosition(xrDX12::CDx12RenderTarget* rt)
+{
+	if (!rt || !rt->GetResource())
+		return;
+	uint32_t w = 0, h = 0;
+	std::vector<float> f32;
+	if (!xrDX12::CDx12RenderTarget::ReadbackResourceToFloatRGBA(rt->GetResource(), rt->GetState(), w, h, f32))
+		return;
+
+	const size_t pxCount = size_t(w) * h;
+	std::vector<u8> normImg(pxCount * 4u, 0);
+	std::vector<u8> hwImg(pxCount * 4u, 0);
+
+	u32 geomPx = 0, nanPx = 0, oobNormPx = 0, zeroHemiPx = 0;
+	auto toU8 = [](float v) -> u8
+	{
+		if (!(v > 0.0f)) return 0;
+		if (v >= 1.0f) return 255;
+		return static_cast<u8>(v * 255.0f + 0.5f);
+	};
+
+	for (size_t i = 0; i < pxCount; ++i)
+	{
+		const float nx = f32[i * 4 + 0];
+		const float ny = f32[i * 4 + 1];
+		const float pz = f32[i * 4 + 2];
+		const float pw = f32[i * 4 + 3];
+
+		const bool hasNan = !std::isfinite(nx) || !std::isfinite(ny) || !std::isfinite(pz) || !std::isfinite(pw);
+		if (hasNan)
+		{
+			++nanPx;
+			normImg[i * 4 + 0] = 255; normImg[i * 4 + 1] = 0; normImg[i * 4 + 2] = 255; normImg[i * 4 + 3] = 255;
+			hwImg[i * 4 + 0]   = 255; hwImg[i * 4 + 1]   = 0; hwImg[i * 4 + 2]   = 255; hwImg[i * 4 + 3]   = 255;
+			continue;
+		}
+
+		if (pz > 0.01f)
+		{
+			++geomPx;
+			if (std::fabs(ny) > 1.001f)
+				++oobNormPx;
+		}
+
+		// Unpack hemi/mtl matching gbuffer_stage.h
+		u32 packed = 0;
+		memcpy(&packed, &pw, sizeof(packed));
+		const float hemi = float((packed >> 13) & 255u) * (1.0f / 254.8f);
+		const u32 packedMtl = ((packed >> 21) & 15u) + ((packed & 0x80000000u) ? 16u : 0u);
+		const float mtl = float(packedMtl) * (1.0f / 31.0f);
+		if (pz > 0.01f && hemi < 0.005f)
+			++zeroHemiPx;
+
+		normImg[i * 4 + 0] = toU8(nx * 0.5f + 0.5f);
+		normImg[i * 4 + 1] = toU8(ny * 0.5f + 0.5f);
+		normImg[i * 4 + 2] = toU8(pz * 0.02f);
+		normImg[i * 4 + 3] = 255;
+
+		hwImg[i * 4 + 0] = toU8(pz * 0.02f);
+		hwImg[i * 4 + 1] = toU8(hemi);
+		hwImg[i * 4 + 2] = toU8(mtl);
+		hwImg[i * 4 + 3] = 255;
+	}
+
+	Msg("* [DX12 DIAG] rt_Position stats: geomPx=%u nanPx=%u oobNormPx=%u zeroHemiPx=%u",
+		geomPx, nanPx, oobNormPx, zeroHemiPx);
+
+	auto writePng = [&](const std::vector<u8>& img, LPCSTR fileName)
+	{
+		std::vector<u8> encoded;
+		if (EncodeWIC(img.data(), w, h, GUID_ContainerFormatPng, encoded))
+		{
+			string_path fullPath;
+			FS.update_path(fullPath, "$screenshots$", fileName);
+			IWriter* fs = FS.w_open(fullPath);
+			if (fs)
+			{
+				fs->w(encoded.data(), static_cast<u32>(encoded.size()));
+				FS.w_close(fs);
+				Msg("* [DX12 DIAG] Dumped RT %s (%ux%u)", fullPath, w, h);
+			}
+		}
+	};
+	writePng(normImg, "dx12_diag_pos_n.png");
+	writePng(hwImg, "dx12_diag_pos_hw.png");
+}
+
+void DX12_DiagDumpAlpha(xrDX12::CDx12RenderTarget* rt, LPCSTR fileName)
+{
+	if (!rt || !rt->GetResource() || !fileName)
+		return;
+	uint32_t w = 0, h = 0;
+	std::vector<float> f32;
+	if (!xrDX12::CDx12RenderTarget::ReadbackResourceToFloatRGBA(rt->GetResource(), rt->GetState(), w, h, f32))
+		return;
+	const size_t pxCount = size_t(w) * h;
+	std::vector<u8> img(pxCount * 4u, 255);
+	for (size_t i = 0; i < pxCount; ++i)
+	{
+		float a = f32[i * 4 + 3];
+		if (!(a > 0.0f)) a = 0.0f;
+		if (a > 1.0f) a = 1.0f;
+		const u8 v = static_cast<u8>(a * 255.0f + 0.5f);
+		img[i * 4 + 0] = v; img[i * 4 + 1] = v; img[i * 4 + 2] = v; img[i * 4 + 3] = 255;
+	}
+	std::vector<u8> encoded;
+	if (EncodeWIC(img.data(), w, h, GUID_ContainerFormatPng, encoded))
+	{
+		string_path fullPath;
+		FS.update_path(fullPath, "$screenshots$", fileName);
+		IWriter* fs = FS.w_open(fullPath);
+		if (fs)
+		{
+			fs->w(encoded.data(), static_cast<u32>(encoded.size()));
+			FS.w_close(fs);
+			Msg("* [DX12 DIAG] Dumped RT %s (%ux%u)", fullPath, w, h);
+		}
+	}
+}
+
+void DX12_DiagLogExposureAndSmap(xrDX12::CDx12RenderTarget* lumRt, xrDX12::CDx12RenderTarget* smapRt)
+{
+	if (lumRt && lumRt->GetResource())
+	{
+		uint32_t w = 0, h = 0;
+		std::vector<float> f32;
+		if (xrDX12::CDx12RenderTarget::ReadbackResourceToFloatRGBA(lumRt->GetResource(), lumRt->GetState(), w, h, f32) && !f32.empty())
+			Msg("* [DX12 DIAG] rt_LUM_pool[1] (%ux%u) tonemapScale=%.4f", w, h, f32[0]);
+	}
+	if (smapRt && smapRt->GetResource())
+	{
+		uint32_t w = 0, h = 0;
+		std::vector<float> f32;
+		if (xrDX12::CDx12RenderTarget::ReadbackResourceToFloatRGBA(smapRt->GetResource(), smapRt->GetState(), w, h, f32) && !f32.empty())
+		{
+			const size_t n = size_t(w) * h;
+			float minD = 1.0f, maxNonOne = 0.0f;
+			size_t litPx = 0;
+			for (size_t i = 0; i < n; ++i)
+			{
+				const float d = f32[i * 4 + 0];
+				if (d < 0.9999f)
+				{
+					++litPx;
+					if (d < minD) minD = d;
+					if (d > maxNonOne) maxNonOne = d;
+				}
+			}
+			Msg("* [DX12 DIAG] rt_smap_depth (%ux%u) casterPx=%u/%u (%.1f%%) depthRange=[%.4f..%.4f]",
+				w, h, u32(litPx), u32(n), n ? (100.0 * double(litPx) / double(n)) : 0.0, minD, maxNonOne);
 		}
 	}
 }

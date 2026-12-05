@@ -87,7 +87,7 @@ namespace
 			while (*s) { h ^= static_cast<uint8_t>(*s++); h *= 1099511628211ull; }
 			h ^= 0xFFu; h *= 1099511628211ull;
 		};
-		mixStr("DX12_R5_V2");
+		mixStr("DX12_R5_V3");
 		mixStr(name);
 		mixStr(target);
 		mixStr(entry);
@@ -423,7 +423,7 @@ HRESULT CRender::shader_compile(
 
 	// Compile strict SM 5.0 first (avoids DX9 semantic aliasing like POSITION0 vs SV_Position in 3DSS scopes);
 	// fall back to D3DCOMPILE_ENABLE_BACKWARDS_COMPATIBILITY only for legacy DX9-syntax shaders.
-	const DWORD strictFlags = Flags | D3DCOMPILE_PACK_MATRIX_ROW_MAJOR;
+	const DWORD strictFlags = Flags | D3DCOMPILE_PACK_MATRIX_ROW_MAJOR | D3DCOMPILE_OPTIMIZATION_LEVEL3;
 	HRESULT hr = D3DCompile(
 		pSrcData,
 		SrcDataLen,
