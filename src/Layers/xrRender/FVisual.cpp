@@ -239,7 +239,15 @@ void Fvisual::Render(float)
 		return;
 	}
 #endif
-	if (m_fast && RImplementation.phase == CRender::PHASE_SMAP && !RCache.is_TessEnabled())
+#if defined(USE_DX12)
+	// Fastpath shadow meshes contain POSITION0 only; alpha-tested shadow VS (e.g. shadow_direct_base_aref)
+	// reads TEXCOORD0 and requires the full rm_geom vertex layout in D3D12 PSO validation.
+	const auto* activeVs = xrDX12::CDx12Backend::Instance().GetVS();
+	const bool fastAllowed = !(activeVs && strstr(activeVs->GetName().c_str(), "aref"));
+#else
+	const bool fastAllowed = true;
+#endif
+	if (m_fast && fastAllowed && RImplementation.phase == CRender::PHASE_SMAP && !RCache.is_TessEnabled())
 	{
 		RCache.set_Geometry(m_fast->rm_geom);
 		RCache.Render(D3DPT_TRIANGLELIST, m_fast->vBase, 0, m_fast->vCount, m_fast->iBase, m_fast->dwPrimitives);

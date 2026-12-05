@@ -45,6 +45,7 @@ namespace xrDX12
 
 		// Shaders & Input Layout
 		void SetVS(const CDx12ShaderModule* vs);
+		const CDx12ShaderModule* GetVS() const { return m_vs; }
 		void SetPS(const CDx12ShaderModule* ps);
 		void SetGS(const CDx12ShaderModule* gs);
 		void SetHS(const CDx12ShaderModule* hs);
@@ -94,6 +95,7 @@ namespace xrDX12
 		// Draws & Compute Dispatches
 		void Draw(D3D12_PRIMITIVE_TOPOLOGY topo, uint32_t vertexCount, uint32_t startVertex = 0, uint32_t instanceCount = 1, uint32_t startInstance = 0);
 		void DrawIndexed(D3D12_PRIMITIVE_TOPOLOGY topo, uint32_t indexCount, uint32_t startIndex = 0, int32_t baseVertex = 0, uint32_t instanceCount = 1, uint32_t startInstance = 0);
+		void DrawIndexedIndirect(D3D12_PRIMITIVE_TOPOLOGY topo, ID3D12Resource* argsBuf, uint64_t byteOffset);
 		void DrawFullscreenTriangle();
 
 		// Legacy FXC SM 5.0 Compute Dispatch (Root Signature A-Compute)
@@ -125,6 +127,7 @@ namespace xrDX12
 		CDx12Buffer      m_quadIb;
 		SDescriptorIndex m_nullSrv;
 		SDescriptorIndex m_nullUav;
+		Microsoft::WRL::ComPtr<ID3D12CommandSignature> m_drawIndexedIndirectSig;
 
 		// Persistent hash-cached 16-slot sampler tables (never overflows 2048 hardware cap)
 		std::unordered_map<uint64_t, D3D12_GPU_DESCRIPTOR_HANDLE> m_samplerTableCache;

@@ -13,9 +13,288 @@
 
 #include <malloc.h>
 
+#include "../../3rd party/meshoptimizer/meshoptimizer.h"
+#include <tbb/parallel_for.h>
+#include <tbb/blocked_range.h>
+
 // ============================================================================
-// xrRenderPC_R5 — Native DX12 Level Loader (Sprint 13.2)
+// xrRenderPC_R5 — Native DX12 Level Loader (Sprint 13.2 + Meshoptimizer Tree IB)
 // ============================================================================
+
+namespace
+{
+	struct tree_ib_range
+	{
+		u32 vb_id, v_base, v_count;
+		u32 ib_id, i_base, i_count;
+		u32 pos_offset;
+	};
+
+	struct tree_vb_span
+	{
+		u32 vb_id, v_base, v_end, pos_offset;
+	};
+
+	xr_vector<tree_ib_range> tree_ranges;
+	xr_vector<tree_vb_span> tree_spans;
+	xr_vector<u32> tree_range_span;
+	xr_vector<u8> tree_span_ok;
+	xr_vector<Fvector> tree_positions;
+	u32 tree_stat_cache = 0;
+	u32 tree_stat_overdraw = 0;
+	u32 tree_stat_skipped = 0;
+	u32 tree_stat_dup = 0;
+	u64 tree_stat_ticks = 0;
+
+	bool tree_range_by_ib(const tree_ib_range& a, const tree_ib_range& b)
+	{
+		if (a.ib_id != b.ib_id) return a.ib_id < b.ib_id;
+		return a.i_base < b.i_base;
+	}
+
+	bool tree_range_by_vb(const u32 a, const u32 b)
+	{
+		const tree_ib_range& ra = tree_ranges[a];
+		const tree_ib_range& rb = tree_ranges[b];
+		if (ra.vb_id != rb.vb_id) return ra.vb_id < rb.vb_id;
+		return ra.v_base < rb.v_base;
+	}
+
+	void tree_ib_clear()
+	{
+		tree_ranges.clear_and_free();
+		tree_spans.clear_and_free();
+		tree_range_span.clear_and_free();
+		tree_span_ok.clear_and_free();
+		tree_positions.clear_and_free();
+		tree_stat_cache = 0;
+		tree_stat_overdraw = 0;
+		tree_stat_skipped = 0;
+		tree_stat_dup = 0;
+		tree_stat_ticks = 0;
+	}
+
+	bool tree_decl_pos_is_float3(const D3DVERTEXELEMENT9* dcl)
+	{
+		for (u32 i = 0; i <= MAXD3DDECLLENGTH; ++i)
+		{
+			if (0xFF == dcl[i].Stream) break;
+			if (D3DDECLUSAGE_POSITION == dcl[i].Usage && 0 == dcl[i].UsageIndex)
+				return (D3DDECLTYPE_FLOAT3 == dcl[i].Type) && (0 == dcl[i].Offset);
+		}
+		return false;
+	}
+
+	void tree_ib_prescan(IReader* fs)
+	{
+		tree_ib_clear();
+
+		CTimer t;
+		t.Start();
+
+		IReader* vis = fs->open_chunk(fsL_VISUALS);
+		if (0 == vis) return;
+
+		IReader* chunk = nullptr;
+		u32 index = 0;
+		while ((chunk = vis->open_chunk(index)) != nullptr)
+		{
+			ogf_header H = {};
+			chunk->r_chunk_safe(OGF_HEADER, &H, sizeof(H));
+			if (MT_TREE_ST == H.type && chunk->find_chunk(OGF_GCONTAINER))
+			{
+				tree_ib_range r;
+				r.vb_id = chunk->r_u32();
+				r.v_base = chunk->r_u32();
+				r.v_count = chunk->r_u32();
+				r.ib_id = chunk->r_u32();
+				r.i_base = chunk->r_u32();
+				r.i_count = chunk->r_u32();
+				r.pos_offset = u32(-1);
+				tree_ranges.push_back(r);
+			}
+			chunk->close();
+			++index;
+		}
+		vis->close();
+
+		std::sort(tree_ranges.begin(), tree_ranges.end(), tree_range_by_ib);
+		tree_stat_ticks += t.GetElapsed_ticks();
+	}
+
+	void tree_ib_prepare_spans()
+	{
+		tree_spans.clear();
+		tree_range_span.clear();
+		tree_span_ok.clear();
+		tree_positions.clear();
+		if (tree_ranges.empty()) return;
+
+		xr_vector<u32> order(tree_ranges.size());
+		for (u32 i = 0; i < order.size(); ++i) order[i] = i;
+		std::sort(order.begin(), order.end(), tree_range_by_vb);
+
+		tree_range_span.assign(tree_ranges.size(), u32(-1));
+		for (u32 k = 0; k < order.size(); ++k)
+		{
+			const u32 ri = order[k];
+			const tree_ib_range& r = tree_ranges[ri];
+			if (0 == r.v_count) continue;
+			if (!tree_spans.empty() && tree_spans.back().vb_id == r.vb_id && r.v_base <= tree_spans.back().v_end)
+			{
+				if (r.v_base + r.v_count > tree_spans.back().v_end)
+					tree_spans.back().v_end = r.v_base + r.v_count;
+			}
+			else
+			{
+				tree_vb_span s = { r.vb_id, r.v_base, r.v_base + r.v_count, 0 };
+				tree_spans.push_back(s);
+			}
+			tree_range_span[ri] = u32(tree_spans.size() - 1);
+		}
+
+		u32 total = 0;
+		for (u32 s = 0; s < tree_spans.size(); ++s)
+		{
+			tree_spans[s].pos_offset = total;
+			total += tree_spans[s].v_end - tree_spans[s].v_base;
+		}
+		if (0 == total) return;
+		tree_positions.resize(total);
+		tree_span_ok.assign(tree_spans.size(), 0);
+	}
+
+	void tree_ib_capture_vb(u32 vb_id, const D3DVERTEXELEMENT9* dcl, const BYTE* pData, u32 v_count, u32 v_size, u32& span_cursor)
+	{
+		if (tree_spans.empty()) return;
+		const bool pos_ok = tree_decl_pos_is_float3(dcl) && v_size >= sizeof(Fvector);
+		while (span_cursor < tree_spans.size() && tree_spans[span_cursor].vb_id < vb_id) ++span_cursor;
+
+		if (!pos_ok && span_cursor < tree_spans.size() && tree_spans[span_cursor].vb_id == vb_id)
+			Msg("! [TREE-IB] vb %d position is not float3 at offset 0, its tree ranges are skipped", vb_id);
+
+		while (span_cursor < tree_spans.size() && tree_spans[span_cursor].vb_id == vb_id)
+		{
+			const tree_vb_span& sp = tree_spans[span_cursor];
+			if (pos_ok && sp.v_end <= v_count)
+			{
+				const u32 n = sp.v_end - sp.v_base;
+				const BYTE* src = pData + sp.v_base * v_size;
+				Fvector* dst = &tree_positions[sp.pos_offset];
+				for (u32 v = 0; v < n; ++v) CopyMemory(&dst[v], src + v * v_size, sizeof(Fvector));
+				tree_span_ok[span_cursor] = 1;
+			}
+			++span_cursor;
+		}
+	}
+
+	void tree_ib_finalize_spans()
+	{
+		if (tree_spans.empty() || tree_positions.empty()) return;
+		for (u32 ri = 0; ri < tree_ranges.size(); ++ri)
+		{
+			const u32 s = tree_range_span[ri];
+			if (u32(-1) == s || 0 == tree_span_ok[s]) continue;
+			tree_ranges[ri].pos_offset = tree_spans[s].pos_offset + (tree_ranges[ri].v_base - tree_spans[s].v_base);
+		}
+	}
+
+	void tree_ib_reorder(u32 ib_id, u16* data, u32 ib_count, u32& cursor)
+	{
+		while (cursor < tree_ranges.size() && tree_ranges[cursor].ib_id < ib_id)
+		{
+			++tree_stat_skipped;
+			++cursor;
+		}
+
+		xr_vector<tree_ib_range> jobs;
+		u32 prev_base = 0, prev_count = 0;
+		bool have_prev = false;
+
+		while (cursor < tree_ranges.size() && tree_ranges[cursor].ib_id == ib_id)
+		{
+			const tree_ib_range& r = tree_ranges[cursor++];
+			if (have_prev && r.i_base == prev_base && r.i_count == prev_count)
+			{
+				++tree_stat_dup;
+				continue;
+			}
+			if (have_prev && r.i_base < prev_base + prev_count)
+			{
+				Msg("! [TREE-IB] range overlap, skipped");
+				++tree_stat_skipped;
+				continue;
+			}
+			prev_base = r.i_base;
+			prev_count = r.i_count;
+			have_prev = true;
+
+			if (u32(-1) == r.pos_offset || 0 == r.i_count || (r.i_count % 3) || 0 == r.v_count
+				|| r.i_base + r.i_count > ib_count)
+			{
+				++tree_stat_skipped;
+				continue;
+			}
+			jobs.push_back(r);
+		}
+
+		if (jobs.empty())
+			return;
+
+		xr_vector<u8> job_ok(jobs.size(), 0);
+		auto runJob = [&](size_t ji)
+		{
+			const tree_ib_range& r = jobs[ji];
+			xr_vector<u32> idx_a(r.i_count);
+			xr_vector<u32> idx_b(r.i_count);
+			u32 max_idx = 0;
+			for (u32 k = 0; k < r.i_count; ++k)
+			{
+				const u32 v = data[r.i_base + k];
+				idx_a[k] = v;
+				if (v > max_idx) max_idx = v;
+			}
+			if (max_idx >= r.v_count)
+				return;
+
+			meshopt_optimizeVertexCache(&idx_b[0], &idx_a[0], r.i_count, r.v_count);
+			meshopt_optimizeOverdraw(&idx_a[0], &idx_b[0], r.i_count, &tree_positions[r.pos_offset].x,
+			                         r.v_count, sizeof(Fvector), 1.05f);
+
+			for (u32 k = 0; k < r.i_count; ++k)
+				data[r.i_base + k] = u16(idx_a[k]);
+			job_ok[ji] = 1;
+		};
+
+		if (jobs.size() >= 4)
+		{
+			tbb::parallel_for(tbb::blocked_range<size_t>(0, jobs.size(), 4),
+				[&](const tbb::blocked_range<size_t>& r)
+				{
+					for (size_t ji = r.begin(); ji < r.end(); ++ji)
+						runJob(ji);
+				});
+		}
+		else
+		{
+			for (size_t ji = 0; ji < jobs.size(); ++ji)
+				runJob(ji);
+		}
+
+		for (size_t ji = 0; ji < jobs.size(); ++ji)
+		{
+			if (job_ok[ji])
+			{
+				++tree_stat_cache;
+				++tree_stat_overdraw;
+			}
+			else
+			{
+				++tree_stat_skipped;
+			}
+		}
+	}
+}
 
 void CRender::level_Load(IReader* fs)
 {
@@ -57,6 +336,10 @@ void CRender::level_Load(IReader* fs)
 
 	if (!g_dedicated_server)
 	{
+		// Pre-scan MT_TREE_ST visual ranges before building shared IBs
+		if (ps_r__tree_ib_reorder)
+			tree_ib_prescan(fs);
+
 		// 3. Static Level Geometry (VB, IB, SWI)
 		g_pGamePersistent->LoadTitle();
 		{
@@ -199,6 +482,17 @@ void CRender::LoadBuffers(CStreamReader* base_fs, BOOL _alternative)
 	xr_vector<ID3DVertexBuffer*>& _VB = _alternative ? xVB : nVB;
 	xr_vector<ID3DIndexBuffer*>& _IB = _alternative ? xIB : nIB;
 
+	const bool tree_reorder = !_alternative && !tree_ranges.empty();
+	CTimer tree_timer;
+	u32 tree_span_cursor = 0;
+	u32 tree_range_cursor = 0;
+	if (tree_reorder)
+	{
+		tree_timer.Start();
+		tree_ib_prepare_spans();
+		tree_stat_ticks += tree_timer.GetElapsed_ticks();
+	}
+
 	// Vertex buffers
 	{
 		CStreamReader* fs = base_fs->open_chunk(fsL_VB);
@@ -223,10 +517,23 @@ void CRender::LoadBuffers(CStreamReader* base_fs, BOOL _alternative)
 
 			BYTE* pData = xr_alloc<BYTE>(vCount * vSize);
 			fs->r(pData, vCount * vSize);
+			if (tree_reorder)
+			{
+				tree_timer.Start();
+				tree_ib_capture_vb(i, dcl, pData, vCount, vSize, tree_span_cursor);
+				tree_stat_ticks += tree_timer.GetElapsed_ticks();
+			}
 			dx10BufferUtils::CreateVertexBuffer(&_VB[i], pData, vCount * vSize, true);
 			xr_free(pData);
 		}
 		fs->close();
+	}
+
+	if (tree_reorder)
+	{
+		tree_timer.Start();
+		tree_ib_finalize_spans();
+		tree_stat_ticks += tree_timer.GetElapsed_ticks();
 	}
 
 	// Index buffers
@@ -242,11 +549,27 @@ void CRender::LoadBuffers(CStreamReader* base_fs, BOOL _alternative)
 
 			BYTE* pData = xr_alloc<BYTE>(iCount * 2);
 			fs->r(pData, iCount * 2);
+			if (tree_reorder)
+			{
+				tree_timer.Start();
+				tree_ib_reorder(i, reinterpret_cast<u16*>(pData), iCount, tree_range_cursor);
+				tree_stat_ticks += tree_timer.GetElapsed_ticks();
+			}
 			dx10BufferUtils::CreateIndexBuffer(&_IB[i], pData, iCount * 2, true);
 			xr_free(pData);
 		}
 		fs->close();
 	}
+
+	if (tree_reorder)
+	{
+		tree_stat_skipped += u32(tree_ranges.size()) - tree_range_cursor;
+		const u32 ms = u32(tree_stat_ticks * 1000ull / CPU::qpc_freq);
+		Msg("* [DX12 TREE-IB] ranges %u cache %u overdraw %u dup %u skipped %u ms %u", u32(tree_ranges.size()),
+			tree_stat_cache, tree_stat_overdraw, tree_stat_dup, tree_stat_skipped, ms);
+	}
+	if (!_alternative)
+		tree_ib_clear();
 }
 
 void CRender::LoadVisuals(IReader* fs)

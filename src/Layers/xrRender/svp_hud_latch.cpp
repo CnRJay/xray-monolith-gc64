@@ -188,7 +188,7 @@ void CDSGraphManager::svp_latch_hud_poses()
 		grab(n.pMatrix);
 	for (auto& n : RGraph.mapHUDSorted.Distort)
 		grab(n.pMatrix);
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	for (auto& n : RGraph.mapScopeHUDSorted)
 		grab(n.pMatrix);
 	for (auto& n : RGraph.mapScopeHUDObjective)
@@ -975,14 +975,14 @@ void CDSGraphManager::r_dsgraph_render_hud_svp()
 			RImplementation.apply_object(item.pObject);
 			RImplementation.apply_lmaterial();
 			V->Render(svp_drain_lod(item.ssa, V->vis.sphere.R));
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 			extern void svp_objective_hud_note_draw(u8);
 			svp_objective_hud_note_draw(item.hud_role);
 #endif
 		}
 		// reflex lenses project through matrices[1] too, they draw later in the frame from a map the
 		// main combine clears at its tail, so this walk still sees them
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 		if (cone_ok)
 		{
 			for (auto& n : RGraph.mapReflexHUDSorted)

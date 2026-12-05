@@ -103,6 +103,13 @@
     <ClCompile Include="r5_imgui_render.cpp" />
     <ClCompile Include="r5_rendertarget.cpp" />
     <ClCompile Include="r5_rendertarget_phases.cpp" />
+    <ClCompile Include="r5_native_graphics.cpp" />
+    <ClCompile Include="r5_native_lighting.cpp" />
+    <ClCompile Include="r5_native_world_gi.cpp" />
+    <ClCompile Include="r5_volumetric_froxels.cpp" />
+    <ClCompile Include="r5_native_post.cpp" />
+    <ClCompile Include="r5_native_wind.cpp" />
+    <ClCompile Include="r5_gpu_grass_cull.cpp" />
     <ClCompile Include="r5_shaders.cpp" />
     <ClCompile Include="r5_ui_render.cpp" />
 
@@ -119,6 +126,7 @@
     <ClCompile Include="..\xrRenderDX12\dx12_detail_manager_vs.cpp" />
     <ClCompile Include="..\xrRenderDX12\dx12_device.cpp" />
     <ClCompile Include="..\xrRenderDX12\dx12_hw_facade.cpp" />
+    <ClCompile Include="..\xrRenderDX12\dx12_native_rhi.cpp" />
     <ClCompile Include="..\xrRenderDX12\dx12_pso_cache.cpp" />
     <ClCompile Include="..\xrRenderDX12\dx12_r_constants.cpp" />
     <ClCompile Include="..\xrRenderDX12\dx12_r_dstreams.cpp" />
@@ -139,6 +147,22 @@
     <ClCompile Include="..\xrRender\svp_console.cpp" />
     <ClCompile Include="..\xrRender\svp_hud_latch.cpp" />
     <ClCompile Include="..\xrRender\svp_lens_detect.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\svp_target.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\svp_optics.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\svp_nearblur.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\svp_nvg.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\svp_camera.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\svp_physical_optics.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\xrRender\rendertarget_phase_blur.cpp" />
+    <ClCompile Include="..\xrRender\rendertarget_phase_dof.cpp" />
+    <ClCompile Include="..\xrRender\rendertarget_phase_gasmask_drops.cpp" />
+    <ClCompile Include="..\xrRender\rendertarget_phase_gasmask_dudv.cpp" />
+    <ClCompile Include="..\xrRender\rendertarget_phase_lut.cpp" />
+    <ClCompile Include="..\xrRender\rendertarget_phase_nightvision.cpp" />
+    <ClCompile Include="..\xrRender\rendertarget_phase_pp_bloom.cpp" />
+    <ClCompile Include="..\xrRender\rendertarget_phase_sunshafts.cpp" />
     <ClCompile Include="..\xrRender\R_Backend.cpp" />
     <ClCompile Include="..\xrRender\R_Backend_DBG.cpp" />
     <ClCompile Include="..\xrRender\R_Backend_hemi.cpp" />
@@ -186,6 +210,14 @@
     <ClCompile Include="..\xrRenderPC_R4\blender_light_spot.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\blender_light_reflected.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\blender_bloom_build.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\blender_blur.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\blender_dof.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\blender_gasmask_drops.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\blender_gasmask_dudv.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\blender_lut.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\blender_nightvision.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\blender_pp_bloom.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\blender_ss_sunshafts.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\blender_luminance.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\blender_combine.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\blender_smaa.cpp" />
@@ -202,6 +234,13 @@
     <ClCompile Include="..\xrRender\SkeletonAnimated.cpp" />
     <ClCompile Include="..\xrRender\SkeletonCustom.cpp" />
     <ClCompile Include="..\xrRender\SkeletonRigid.cpp" />
+    <ClCompile Include="..\xrRender\BonePaletteSIMD.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\xrRender\BonePaletteSIMD_AVX2.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet>
+    </ClCompile>
     <ClCompile Include="..\xrRender\SkeletonX.cpp" />
     <ClCompile Include="..\xrRender\ModelPool.cpp" />
     <ClCompile Include="..\xrRender\PSLibrary.cpp" />
@@ -263,6 +302,12 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="..\..\3rd party\imgui\backends\imgui_impl_dx12.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\..\3rd party\meshoptimizer\vcacheoptimizer.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\..\3rd party\meshoptimizer\overdrawoptimizer.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
   </ItemGroup>

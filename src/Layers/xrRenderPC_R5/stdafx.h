@@ -53,6 +53,13 @@
 
 #include "../../xrCore/profiler.h"
 
+#ifndef PIX_EVENT
+#define PIX_EVENT(Name) ((void)0)
+#endif
+#ifndef PIX_EVENT_F
+#define PIX_EVENT_F(...) ((void)0)
+#endif
+
 IC void jitter(CBlender_Compile& C)
 {
 	C.r_dx10Texture("jitter0", JITTER(0));

@@ -383,6 +383,7 @@ HRESULT CRender::shader_compile(
 	xr_sprintf(c_ssfx_sss_omni_quality, "%d", u8(std::min(std::max(int(ps_ssfx_sss_quality.y), 1), 12)));
 	pushDef("SSFX_SSS_OMNI_QUALITY", c_ssfx_sss_omni_quality);
 
+	if (ps_r__detail_instancing) pushDef("DETAILS_INSTANCING", "1");
 	if (o.ssfx_core) pushDef("DT_HAS_SSS_CORE", "1");
 	if (o.ssfx_motionvectors) pushDef("DT_HAS_SSS_MV", "1");
 

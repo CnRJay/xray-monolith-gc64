@@ -12,6 +12,7 @@
 float            OLES_SUN_LIMIT_27_01_07 = 180.0f;
 u32              svp_stats_pkt_hit = 0;
 u32              svp_stats_pkt_miss = 0;
+bool             g_svp_defer_detail_clear = false;
 
 // DX12-specific cvars
 int ps_r5_debug_layer = 0;

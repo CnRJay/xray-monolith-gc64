@@ -1,10 +1,13 @@
 #include "stdafx.h"
 #include "r5.h"
 #include "r5_ui_render.h"
+#include "r5_native_wind.h"
+#include "r5_gpu_grass_cull.h"
 #include "../xrRenderDX12/dx12_device.h"
 #include "../xrRenderDX12/dx12_rt.h"
 #include "../xrRenderDX12/dx12_backend.h"
 #include "../xrRender/dxRenderDeviceRender.h"
+#include "../xrRender/dxEnvironmentRender.h"
 #include "../xrRender/dxWallMarkArray.h"
 #include "../xrRender/dxUIShader.h"
 #include "../xrRender/SkeletonCustom.h"
@@ -268,6 +271,7 @@ void CRender::destroy()
 	GMBase.destroy();
 	GMBaseSVP.destroy();
 	deleteTargets();
+	CGpuGrassCuller::Instance().Destroy();
 	xr_delete(Wallmarks);
 	xr_delete(Details);
 	xr_delete(Models);
@@ -292,18 +296,10 @@ void CRender::deleteTargets()
 	xr_delete(TargetMain);
 }
 
-void CRender::EnsureTargetSVP()
-{
-	if (TargetSVP)
-		return;
-	const u32 ext = svp_render_extent();
-	TargetSVP = xr_new<CRenderTarget>(ext, ext, false);
-	Msg("* [DX12 R5] Allocated True PIP TargetSVP (%ux%u)", ext, ext);
-}
-
 void CRender::reset_begin()
 {
 	xrDX12::CDx12Device::Instance().FlushAllQueues();
+	CGpuGrassCuller::Instance().Destroy();
 	deleteTargets();
 	HWOCC.occq_destroy();
 	RCache.Vertex.reset_begin();
@@ -358,22 +354,182 @@ void CRender::OnFrame()
 {
 	if (Models)
 		Models->DeleteQueue();
-	for (IRenderVisual* v : m_deferredDeletes)
+	if (!Device.IsDecoupledRenderBusy())
 	{
-		if (Models && v)
-			Models->Delete(reinterpret_cast<dxRender_Visual*&>(v), FALSE);
+		for (IRenderVisual* v : m_deferredDeletes)
+		{
+			if (Models && v)
+				Models->Delete(reinterpret_cast<dxRender_Visual*&>(v), FALSE);
+		}
+		m_deferredDeletes.clear();
+		for (light* L : v_all_lights_dque)
+			xr_delete(L);
+		v_all_lights_dque.clear();
 	}
-	m_deferredDeletes.clear();
+	if (Details && g_pGamePersistent)
+		g_pGamePersistent->GrassBendersUpdateAnimations();
+}
+
+void CRender::CaptureDebugRender()
+{
+}
+
+void CRender::FlushDebugRender()
+{
+}
+
+namespace
+{
+	bool s_ui3dIconAtlasActive = false;
+	Fmatrix s_ui3dIconProjectSaved = Fidentity;
+	Fmatrix s_ui3dIconFullTransformSaved = Fidentity;
 }
 
 void CRender::RenderUI3DDirect()
 {
+	if (TargetMain && HW.pBaseZB)
+		TargetMain->clear_dsv(HW.pBaseZB, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0);
+
+	RCache.set_Z(FALSE);
+	RCache.set_RT(HW.pBaseRT, 0);
+	GMUI3D.r_dsgraph_render_ui_3d();
 }
 
-void CRender::SetMatrices(Fmatrix view, Fmatrix projection, Fmatrix /*projection_hud*/)
+bool CRender::GetUI3DIconAtlasInfo(u32& width, u32& height, float& resolution)
 {
-	RCache.set_xform_view(view);
-	RCache.set_xform_project(projection);
+	if (!ps_r4_atlas || !Target || !Target->rt_ui_3d_icons)
+		return false;
+	width = Target->rt_ui_3d_icons->dwWidth;
+	height = Target->rt_ui_3d_icons->dwHeight;
+	resolution = clampr(ps_r4_atlas_resolution, 0.1f, 1.f);
+	return true;
+}
+
+bool CRender::BeginUI3DIconAtlas()
+{
+	if (s_ui3dIconAtlasActive || !ps_r4_atlas || !Target || !Target->rt_ui_3d_icons ||
+		!Target->rt_ui_3d_icons_raw || !Target->rt_ui_3d_icons_depth)
+		return false;
+
+	s_ui3dIconAtlasActive = true;
+	s_ui3dIconProjectSaved = Device.mProject3DIcons;
+	s_ui3dIconFullTransformSaved = Device.mFullTransform3DIcons;
+
+	const u32 width = Target->rt_ui_3d_icons->dwWidth;
+	const u32 height = Target->rt_ui_3d_icons->dwHeight;
+	Device.mProject3DIcons.build_projection_ortho(UI_3D_ICON_ORTHO_HEIGHT * float(width) / float(height),
+		UI_3D_ICON_ORTHO_HEIGHT, UI_3D_ICON_NEAR_PLANE, UI_3D_ICON_FAR_PLANE);
+	Device.mFullTransform3DIcons.mul(Device.mProject3DIcons, Device.mView);
+
+	Target->u_setrt(Target->rt_ui_3d_icons_raw, nullptr, nullptr, Target->rt_ui_3d_icons_depth->pZRT);
+	Target->set_viewport_size(HW.pContext, float(width), float(height));
+	Target->clear_rt_neutral(Target->rt_ui_3d_icons_raw, 0.f, 0.f, 0.f, 0.f);
+	Target->clear_dsv(Target->rt_ui_3d_icons_depth->pZRT, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.f, 0);
+	return true;
+}
+
+void CRender::BeginUI3DIconAtlasItem()
+{
+}
+
+void CRender::EndUI3DIconAtlas()
+{
+	if (!s_ui3dIconAtlasActive)
+		return;
+
+	RCache.set_Z(FALSE);
+	GMUI3D.r_dsgraph_render_ui_3d();
+
+	Target->phase_ui_3d_icons_postprocess();
+
+	Device.mProject3DIcons = s_ui3dIconProjectSaved;
+	Device.mFullTransform3DIcons = s_ui3dIconFullTransformSaved;
+	Target->u_setrt(Device.dwWidth, Device.dwHeight, HW.pBaseRT, nullptr, nullptr, HW.pBaseZB);
+	Target->set_viewport_size(HW.pContext, float(Device.dwWidth), float(Device.dwHeight));
+	RCache.set_Z(FALSE);
+	s_ui3dIconAtlasActive = false;
+}
+
+void CRender::SetMatrices(Fmatrix view, Fmatrix projection, Fmatrix projection_hud)
+{
+	auto& RV = Device.m_rt_view;
+	RV.mView.set(view);
+	RV.mProject.set(projection);
+	RV.mProjectHud.set(projection_hud);
+	RV.mFullTransform.mul(RV.mProject, RV.mView);
+	RV.mFullTransformHud.mul(RV.mProjectHud, RV.mView);
+
+	RV.mInvView.invert(view);
+	RV.mInvProject.invert(projection);
+	RV.mInvProjectHud.invert(projection_hud);
+	RV.mInvFullTransform.invert(RV.mFullTransform);
+
+	RV.mInvView.transform(RV.vCameraPosition.set(0, 0, 0));
+	RV.mInvView.transform_dir(RV.vCameraDirection.set(0, 0, 1));
+	RV.mInvView.transform_dir(RV.vCameraTop.set(0, 1, 0));
+	RV.mInvView.transform_dir(RV.vCameraRight.set(1, 0, 0));
+
+	RV.vCameraPosition_saved.set(RV.vCameraPosition);
+	RV.mView_saved.set(RV.mView);
+	RV.mProject_saved.set(RV.mProject);
+	RV.mFullTransform_saved.set(RV.mFullTransform);
+
+	float fFov = 0.f, fAspect = 1.f, _n = 0.f, _f = 1.f;
+	projection.decompose_projection(fFov, fAspect, _n, _f);
+	RV.fFOV = rad2deg(fFov);
+	RV.fASPECT = fAspect;
+
+	if (!CRenderThread::IsOnRenderThread())
+	{
+		Device.mView.set(RV.mView);
+		Device.mProject.set(RV.mProject);
+		Device.mProjectHud.set(RV.mProjectHud);
+		Device.mFullTransform.set(RV.mFullTransform);
+		Device.mFullTransformHud.set(RV.mFullTransformHud);
+		Device.mInvView.set(RV.mInvView);
+		Device.mInvProject.set(RV.mInvProject);
+		Device.mInvProjectHud.set(RV.mInvProjectHud);
+		Device.mInvFullTransform.set(RV.mInvFullTransform);
+		Device.vCameraPosition.set(RV.vCameraPosition);
+		Device.vCameraDirection.set(RV.vCameraDirection);
+		Device.vCameraTop.set(RV.vCameraTop);
+		Device.vCameraRight.set(RV.vCameraRight);
+		Device.vCameraPosition_saved.set(RV.vCameraPosition_saved);
+		Device.mView_saved.set(RV.mView_saved);
+		Device.mProject_saved.set(RV.mProject_saved);
+		Device.mFullTransform_saved.set(RV.mFullTransform_saved);
+		Device.fFOV = RV.fFOV;
+		Device.fASPECT = RV.fASPECT;
+	}
+
+	if (Device.m_pRender)
+		Device.m_pRender->SetCacheXform(RV.mView, RV.mProject);
+	const bool is_svp = Device.m_SecondViewport.IsSVPFrame();
+	RV.mView_prev = RV.matrices_previous[is_svp].mView;
+	RV.mProject_prev = RV.matrices_previous[is_svp].mProject;
+	if (!CRenderThread::IsOnRenderThread())
+	{
+		Device.mView_prev = RV.mView_prev;
+		Device.mProject_prev = RV.mProject_prev;
+	}
+	if (Device.m_pRender)
+		Device.m_pRender->SetCacheXform_prev(RV.mView_prev, RV.mProject_prev);
+}
+
+void CRender::ResetSVPHistory()
+{
+	if (TargetMain && !ps_r4_native_graphics)
+		TargetMain->m_taa_seed_history = true;
+	if (TargetSVP)
+	{
+		TargetSVP->m_taa_seed_history = true;
+		TargetSVP->InvalidateNativeHistory();
+		Device.matrices_previous[1] = Device.matrices[1];
+		TargetSVP->Matrix_current.set(Device.matrices[1].mProject);
+		TargetSVP->Matrix_previous.set(Device.matrices[1].mProject);
+		TargetSVP->Position_previous.set(Device.m_SecondViewport.svp_cam_pos);
+	}
+	Device.m_SecondViewport.dlss_reset_next = true;
 }
 
 void CRender::rmNear()
@@ -400,7 +556,68 @@ void CRender::rmNormal()
 	xrDX12::CDx12Backend::Instance().SetViewport(0.0f, 0.0f, float(w), float(h), 0.0f, 1.0f);
 }
 
-void CRender::RenderToTarget(RRT /*target*/) {}
+void CRender::RenderToTarget(RRT target)
+{
+	ref_rt* RT = nullptr;
+	switch (target)
+	{
+	case rtPDA:
+		RT = TargetMain ? &TargetMain->rt_ui_pda : (Target ? &Target->rt_ui_pda : nullptr);
+		break;
+	case rtSVP:
+		RT = Target ? &Target->rt_secondVP : nullptr;
+		break;
+	default:
+		Debug.fatal(DEBUG_INFO, "None or wrong Target specified: %i", target);
+		return;
+	}
+
+	auto& dev = xrDX12::CDx12Device::Instance();
+	if (!dev.IsFrameActive() || !RT || !(*RT) || !(*RT)->pSurface || !(*RT)->pSurface->renderTarget)
+		return;
+
+	ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
+	ID3D12Resource* srcBackBuf = dev.GetCurrentBackBuffer();
+	auto* dstRt = (*RT)->pSurface->renderTarget;
+	ID3D12Resource* dstRes = dstRt->GetResource();
+	if (!cmd || !srcBackBuf || !dstRes)
+		return;
+
+	const D3D12_RESOURCE_DESC srcDesc = srcBackBuf->GetDesc();
+	const D3D12_RESOURCE_DESC dstDesc = dstRes->GetDesc();
+
+	dev.TransitionTexture(cmd, srcBackBuf, xrDX12::EResourceState::RenderTarget, xrDX12::EResourceState::CopySrc);
+	dstRt->TransitionTo(cmd, xrDX12::EResourceState::CopyDst);
+
+	if (srcDesc.Width == dstDesc.Width && srcDesc.Height == dstDesc.Height && srcDesc.Format == dstDesc.Format)
+	{
+		cmd->CopyResource(dstRes, srcBackBuf);
+	}
+	else if (srcDesc.Format == dstDesc.Format)
+	{
+		D3D12_TEXTURE_COPY_LOCATION dstLoc{};
+		dstLoc.pResource = dstRes;
+		dstLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+		dstLoc.SubresourceIndex = 0;
+
+		D3D12_TEXTURE_COPY_LOCATION srcLoc{};
+		srcLoc.pResource = srcBackBuf;
+		srcLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+		srcLoc.SubresourceIndex = 0;
+
+		D3D12_BOX srcBox{};
+		srcBox.left = 0;
+		srcBox.top = 0;
+		srcBox.front = 0;
+		srcBox.right = static_cast<UINT>(std::min<UINT64>(srcDesc.Width, dstDesc.Width));
+		srcBox.bottom = std::min<UINT>(srcDesc.Height, dstDesc.Height);
+		srcBox.back = 1;
+		cmd->CopyTextureRegion(&dstLoc, 0, 0, 0, &srcLoc, &srcBox);
+	}
+
+	dev.TransitionTexture(cmd, srcBackBuf, xrDX12::EResourceState::CopySrc, xrDX12::EResourceState::RenderTarget);
+	dstRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourcePS);
+}
 void CRender::Statistics(CGameFont* /*F*/) {}
 
 ref_shader CRender::getShader(int id)
@@ -521,7 +738,10 @@ void CRender::model_Delete(IRenderVisual*& V, BOOL bDiscard)
 	if (Models)
 	{
 		dxRender_Visual* pVisual = reinterpret_cast<dxRender_Visual*>(V);
-		Models->Delete(pVisual, bDiscard);
+		if (Device.IsDecoupledRenderBusy())
+			Models->DeleteDeffered(pVisual);
+		else
+			Models->Delete(pVisual, bDiscard);
 	}
 	V = nullptr;
 }
@@ -544,7 +764,15 @@ void CRender::model_Delete(IRender_DetailModel*& F)
 void CRender::model_Delete_Deffered(IRenderVisual*& V)
 {
 	if (!V) return;
-	m_deferredDeletes.push_back(V);
+	if (Models)
+	{
+		dxRender_Visual* pVisual = reinterpret_cast<dxRender_Visual*>(V);
+		Models->DeleteDeffered(pVisual);
+	}
+	else
+	{
+		m_deferredDeletes.push_back(V);
+	}
 	V = nullptr;
 }
 void CRender::model_Logging(BOOL bEnable) { if (Models) Models->Logging(bEnable); }
@@ -642,3 +870,16 @@ void CRender::glow_destroy(IRender_Glow* /*p_*/) {}
 BOOL CRender::occ_visible(vis_data& P) { return HOM.visible(P); }
 BOOL CRender::occ_visible(Fbox& P) { return HOM.visible(P); }
 BOOL CRender::occ_visible(sPoly& P) { return HOM.visible(P); }
+
+void CRender::PushWindShockwave(const Fvector& worldPos, float maxRadius, float strength)
+{
+	if (TargetMain && TargetMain->m_native_wind)
+		TargetMain->m_native_wind->PushShockwave(worldPos, maxRadius, strength);
+}
+
+float CRender::GetLiveWindGustFactor() const
+{
+	if (TargetMain && TargetMain->m_native_wind && TargetMain->m_native_wind->IsReady())
+		return TargetMain->m_native_wind->GetLiveGustFactor();
+	return 1.0f;
+}

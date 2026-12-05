@@ -196,6 +196,13 @@ public:
 	bool m_rt_sun_vista_needs_render = false;
 	bool m_rt_sun_need_shafts = false;
 
+	// Cached Top-Down Rain Occlusion Map (512x512 ortho depth for Native Wetness & Water ripples)
+	CDSGraphManager GMRainWet = CDSGraphManager(0, 0, { true, false, false, false, false, false, false });
+	Fmatrix m_rain_occ_vp = Fidentity;
+	Fvector m_rain_occ_cam_pos{ 0.f, 0.f, 0.f };
+	bool m_rain_occ_valid = false;
+	bool m_rain_occ_render_pending = false;
+
 	CFrustum ViewBase;
 
 	CDSGraphManager GMUI3D = CDSGraphManager(0, 0, { true, true, false, true, false, false, false });
@@ -234,17 +241,19 @@ private:
 
 public:
 	IRender_Sector* rimp_detectSector(Fvector& P, Fvector& D);
-	void renderGBuffer(bool clearGraph);
+	void renderGBuffer(bool clearGraph, bool preExtracted = false);
 	void render_forward();
 	void render_Reticle();
 	void render_smap_direct(Fmatrix& mCombined);
 	void render_indirect(light* L);
+	void extract_lights_shadowmaps(light_Package& LP);
 	void render_lights_shadowmaps(light_Package& LP);
 	void render_lights(light_Package& LP);
 	void render_menu();
 
 	void render_sun_cascade(u32 cascade_ind);
 	void init_cacades();
+	void extract_sun_cascades();
 	bool prepare_sun_cascade(u32 cascade_ind);
 	void draw_sun_cascade_smap(u32 cascade_ind);
 	bool prepare_far_vista_cascade();
@@ -252,6 +261,19 @@ public:
 	void shadowmap_sun_cascades();
 	void shadowmap_sun_cascade(u32 cascade_ind);
 	void render_sun_cascades();
+	void extract_rain_occlusion();
+	void render_rain_occlusion();
+
+	// Decoupled Render Thread handoff state (ExtractFrame -> RenderSubmit)
+	bool    m_rt_extracted = false;
+	bool    m_rt_skip_scene = false;
+	bool    m_rt_menu_pp = false;
+	BOOL    m_rt_bSUN = FALSE;
+	bool    m_rt_svp = false;
+	bool    m_rt_sun_cascade_reused[3]{};
+	Fmatrix m_rt_sun_light_view[3]{};
+	Fmatrix m_rt_sun_light_proj[3]{};
+	bool    m_rt_far_vista_render_pending = false;
 
 	ShaderElement* rimp_select_sh_static(dxRender_Visual* pVisual, float cdist_sq);
 	ShaderElement* rimp_select_sh_dynamic(dxRender_Visual* pVisual, float cdist_sq);
@@ -270,7 +292,8 @@ public:
 	void detectSectors_frustum(CSector* sector, FixedSet<IRender_Sector*>& m_sectors, CFrustum* _frustum);
 	int translateSector(IRender_Sector* pSector);
 
-	float GetLiveWindGustFactor() const { return 1.0f; }
+	float GetLiveWindGustFactor() const;
+	void PushWindShockwave(const Fvector& worldPos, float maxRadius, float strength) override;
 
 	// HW-occlusion culling
 	IC u32 occq_begin(u32& ID) { return HWOCC.occq_begin(ID); }
@@ -358,6 +381,8 @@ public:
 	virtual IRender_Target* getTarget() override;
 	void SetMatrices(Fmatrix view, Fmatrix projection, Fmatrix projection_hud);
 	void EnsureTargetSVP();
+	void deriveScopeLens();
+	void ResetSVPHistory();
 
 	// Loading / Unloading models
 	virtual IRenderVisual* model_CreateParticles(LPCSTR name) override;
@@ -403,7 +428,16 @@ public:
 
 	virtual void Calculate() override;
 	virtual void Render() override;
+	virtual bool SupportsDecoupledRender() const override { return true; }
+	virtual void ExtractFrame() override;
+	virtual void RenderSubmit() override;
+	virtual void CaptureDebugRender() override;
+	virtual void FlushDebugRender() override;
 	virtual void RenderUI3DDirect() override;
+	virtual bool GetUI3DIconAtlasInfo(u32& width, u32& height, float& resolution) override;
+	virtual bool BeginUI3DIconAtlas() override;
+	virtual void BeginUI3DIconAtlasItem() override;
+	virtual void EndUI3DIconAtlas() override;
 	virtual void OnFrame() override;
 
 	virtual void Screenshot(ScreenshotMode mode = SM_NORMAL, LPCSTR name = 0) override;

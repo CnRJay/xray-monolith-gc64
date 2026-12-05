@@ -34,7 +34,7 @@ ICF float CalcSSA(float& distSQ, Fvector& C, dxRender_Visual* V)
 
 ICF bool R4FullDetailRejectStatic(dxRender_Visual* pVisual, bool normalPhase)
 {
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	if (ps_r4_full_detail_distance_scale >= 1.f || !normalPhase ||
 		pVisual->flags.test(IRenderVisualFlags::eIgnoreOptimization) || !g_pGamePersistent ||
 		!g_pGamePersistent->Environment().CurrentEnv)
@@ -76,7 +76,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
     {
         VERIFY(pVisual->shader._get());
         const float distance_squared = Device.vCameraPosition.distance_to_sqr(Center);
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
         // Match main's DX11 icon classification and SSA test, outside world HOM culling.
         const float icon_ssa = pVisual->vis.sphere.R / (distance_squared + EPS);
         if (icon_ssa <= r_ssaDISCARD) return;
@@ -85,7 +85,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 #endif
         owned_transforms.push_back(*xform);
         Fmatrix* icon_transform = &owned_transforms.back();
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
         if (shader->flags.bStrictB2F)
             RGraph.mapUI3DSorted.emplace_back(distance_squared + EPS, icon_ssa, nullptr, pVisual, icon_transform, shader, false);
         else
@@ -181,7 +181,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 	// Create common node
 	// NOTE: Invisible elements exist only in R1
 
-#if defined(USE_DX11) //  Redotix99: for 3D Shader Based Scopes
+#if defined(USE_DX11) || defined(USE_DX12) //  Redotix99: for 3D Shader Based Scopes
 	if (Device.true_pip_on && sh->flags.iScopeLense > 0)
 	{
 		if (sh->flags.iScopeLense == 3)
@@ -512,7 +512,7 @@ void CDSGraphManager::r_dsgraph_insert_static(dxRender_Visual *pVisual)
 		return;
 
 	// Water rendering
-#if RENDER==R_R4
+#if (RENDER==R_R4) || (RENDER==R_R5)
 	if (sh->flags.isWater && (RImplementation.o.ssfx_water || (ps_r4_native_graphics && ps_r4_native_water)))
 	{
 		RGraph.mapWater.emplace_back(distSQ, SSA, nullptr, pVisual, &Fidentity, sh, false);

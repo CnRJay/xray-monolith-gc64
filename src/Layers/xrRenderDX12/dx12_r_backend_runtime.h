@@ -346,6 +346,25 @@ IC void CBackend::RenderInstanced(D3DPRIMITIVETYPE T, u32 instanceCount, u32 bas
 	xrDX12::CDx12Backend::Instance().DrawIndexed(Topology, iIndexCount, startI, static_cast<int32_t>(baseV), instanceCount, startInstance);
 }
 
+IC void CBackend::RenderInstancedIndirect(D3DPRIMITIVETYPE T, ID3D12Resource* argsBuf, u32 argsByteOffset)
+{
+	if (!argsBuf) return;
+	D3D_PRIMITIVE_TOPOLOGY Topology = TranslateTopology(T);
+	if (hs != nullptr || ds != nullptr)
+		Topology = D3D_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST;
+
+	stat.calls++;
+
+	ApplyPrimitieTopology(Topology);
+	SRVSManager.Apply();
+	ApplyRTandZB();
+	ApplyVertexLayout();
+	StateManager.Apply();
+	constants.flush();
+
+	xrDX12::CDx12Backend::Instance().DrawIndexedIndirect(Topology, argsBuf, argsByteOffset);
+}
+
 IC void CBackend::Render(D3DPRIMITIVETYPE T, u32 startV, u32 PC)
 {
 	if (T == D3DPT_TRIANGLEFAN || PC == 0)

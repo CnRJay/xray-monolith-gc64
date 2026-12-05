@@ -327,7 +327,7 @@ RDEVICE.Statistic->TEST0.End		();
 #endif
 			Item.c_hemi = DS.r_qclr(DS.c_hemi, 15);
 			Item.c_sun = DS.r_qclr(DS.c_dir, 15);
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 			Item.alpha = 0.0f;
 			Item.alpha_target = 0.0f;
 			Item.scale_calculated = Item.scale;

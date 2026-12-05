@@ -1,5 +1,9 @@
 #include "stdafx.h"
+#if RENDER == R_R5
+#include "../xrRenderPC_R5/r5.h"
+#else
 #include "r4.h"
+#endif
 #include "svp_target.h"
 
 // pip SVP scene render extent, EXACT svp_height at gate 0 (byte-identical to stock, no scale and no
@@ -147,7 +151,11 @@ void CRender::EnsureTargetSVP()
 	s_last_adaptive_res = ps_r__svp_adaptive_res;
 	s_last_adaptive_grow = ps_r__svp_adaptive_grow;
 	s_last_flat_window = ps_r__svp_flat_window;
+#if RENDER == R_R5
+	TargetSVP = xr_new<CRenderTarget>(svp_w, svp_h, false);
+#else
 	TargetSVP = xr_new<CRenderTarget>("svp", svp_w, svp_h);
+#endif
 	// CHK_DX is a no-op so a VRAM-exhausted creation fails silently, never keep a half-built target
 	const bool svp_rt_ok = TargetSVP->rt_secondVP && TargetSVP->rt_secondVP->pSurface
 		&& TargetSVP->rt_baseRT && TargetSVP->rt_baseRT->pRT

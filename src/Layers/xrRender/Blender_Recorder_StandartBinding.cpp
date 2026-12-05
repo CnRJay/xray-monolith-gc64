@@ -236,7 +236,7 @@ static class cl_wind_params : public R_constant_setup
 		if (RE.valid)
 		{
 			float gust = 1.0f;
-#if RENDER == R_R4
+#if (RENDER == R_R4) || (RENDER == R_R5)
 			if (ps_r4_native_graphics && ps_r4_native_wind)
 				gust = RImplementation.GetLiveWindGustFactor();
 #endif
@@ -246,7 +246,7 @@ static class cl_wind_params : public R_constant_setup
 		{
 			CEnvDescriptor& E = *g_pGamePersistent->Environment().CurrentEnv;
 			float gust = 1.0f;
-#if RENDER == R_R4
+#if (RENDER == R_R4) || (RENDER == R_R5)
 			if (ps_r4_native_graphics && ps_r4_native_wind)
 				gust = RImplementation.GetLiveWindGustFactor();
 #endif
@@ -1266,7 +1266,7 @@ static class ssfx_terrain_pom : public R_constant_setup
 	virtual void setup(R_constant* C)
 	{
 		Fvector4 v = ps_ssfx_terrain_pom;
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 		// Avoid double puddle/ripple/refraction layering on terrain when Native PBR Wetness is active
 		if (ps_r4_native_graphics && ps_r4_native_wetness)
 			v.w = 0.0f;

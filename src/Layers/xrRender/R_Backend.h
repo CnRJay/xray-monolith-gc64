@@ -500,6 +500,8 @@ public:
 #ifdef USE_DX11
 	ICF void RenderInstancedIndirect(D3DPRIMITIVETYPE T, ID3D11Buffer* argsBuf, u32 argsByteOffset);
 	ICF void RenderIndexedIndirectWithIB32(D3DPRIMITIVETYPE T, ID3D11Buffer* ib32, ID3D11Buffer* argsBuf, u32 argsByteOffset);
+#elif defined(USE_DX12)
+	ICF void RenderInstancedIndirect(D3DPRIMITIVETYPE T, ID3D12Resource* argsBuf, u32 argsByteOffset);
 #endif
 #if defined(USE_DX11) || defined(USE_DX12)
 	ICF void Compute(UINT ThreadGroupCountX, UINT ThreadGroupCountY, UINT ThreadGroupCountZ);

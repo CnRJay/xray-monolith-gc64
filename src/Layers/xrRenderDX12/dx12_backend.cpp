@@ -65,6 +65,17 @@ namespace xrDX12
 			dev.GetSrvUavHeap().WriteUav(d3d, m_nullUav.index, nullptr, nullptr, &uav);
 		}
 
+		// 4. Cached CommandSignature for DrawIndexedInstancedIndirect (20-byte D3D12_DRAW_INDEXED_ARGUMENTS)
+		{
+			D3D12_INDIRECT_ARGUMENT_DESC arg{};
+			arg.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
+			D3D12_COMMAND_SIGNATURE_DESC sigDesc{};
+			sigDesc.ByteStride = sizeof(D3D12_DRAW_INDEXED_ARGUMENTS);
+			sigDesc.NumArgumentDescs = 1;
+			sigDesc.pArgumentDescs = &arg;
+			d3d->CreateCommandSignature(&sigDesc, nullptr, IID_PPV_ARGS(&m_drawIndexedIndirectSig));
+		}
+
 		ClearResourceBindings();
 		m_state = SPipelineStateDesc::Default();
 		return true;
@@ -83,6 +94,7 @@ namespace xrDX12
 			dev.GetSrvUavHeap().FreeDeferred(m_nullUav, 0);
 			m_nullUav = {};
 		}
+		m_drawIndexedIndirectSig.Reset();
 		m_samplerTableCache.clear();
 		m_quadIb.Destroy(0);
 		m_nullCbv.Destroy(0);
@@ -801,10 +813,15 @@ namespace xrDX12
 			ID3D12PipelineState* pso = CDx12PsoCache::Instance().GetOrCreateGraphicsPso(key, desc);
 			if (!pso)
 			{
-				Msg("! [DX12] Failed PSO shaders: VS='%s' PS='%s' GS='%s'",
-					m_vs ? m_vs->GetName().c_str() : "null",
-					(m_ps && m_ps->IsValid()) ? m_ps->GetName().c_str() : "null",
-					(m_gs && m_gs->IsValid()) ? m_gs->GetName().c_str() : "null");
+				static std::unordered_map<uint64_t, bool> s_loggedFailedKeys;
+				const uint64_t failSig = CDx12PsoCache::HashBytes(&key, sizeof(key));
+				if (s_loggedFailedKeys.emplace(failSig, true).second)
+				{
+					Msg("! [DX12] Failed PSO shaders: VS='%s' PS='%s' GS='%s'",
+						m_vs ? m_vs->GetName().c_str() : "null",
+						(m_ps && m_ps->IsValid()) ? m_ps->GetName().c_str() : "null",
+						(m_gs && m_gs->IsValid()) ? m_gs->GetName().c_str() : "null");
+				}
 				return false;
 			}
 			if (m_boundPso != pso)
@@ -1028,6 +1045,17 @@ namespace xrDX12
 		CDx12Device::Instance().GetCommandList()->DrawIndexedInstanced(indexCount, instanceCount, startIndex, baseVertex, startInstance);
 		++m_drawCalls;
 		m_primitives += (indexCount / 3) * instanceCount;
+	}
+
+	void CDx12Backend::DrawIndexedIndirect(D3D12_PRIMITIVE_TOPOLOGY topo, ID3D12Resource* argsBuf, uint64_t byteOffset)
+	{
+		if (!argsBuf || !m_drawIndexedIndirectSig)
+			return;
+		if (!PrepareGraphicsDraw(topo))
+			return;
+		CDx12Device::Instance().GetCommandList()->ExecuteIndirect(
+			m_drawIndexedIndirectSig.Get(), 1, argsBuf, byteOffset, nullptr, 0);
+		++m_drawCalls;
 	}
 
 	void CDx12Backend::DrawFullscreenTriangle()

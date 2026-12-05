@@ -1,6 +1,11 @@
 #include "stdafx.h"
 #include "r5_rendertarget.h"
 #include "r5.h"
+#include "r5_native_graphics.h"
+#include "r5_native_lighting.h"
+#include "r5_native_world_gi.h"
+#include "r5_volumetric_froxels.h"
+#include "r5_native_post.h"
 #include "../xrRenderDX12/dx12_device.h"
 #include "../xrRenderDX12/dx12_allocator.h"
 #include "../xrRenderDX12/dx12_backend.h"
@@ -16,6 +21,7 @@
 #include "../xrRender/CHudInitializer.h"
 #include "../../xrEngine/igame_persistent.h"
 #include "../../xrEngine/environment.h"
+#include "../../xrEngine/svp_gameplay_cvars.h"
 
 #include <cmath>
 #include <random>
@@ -1055,8 +1061,17 @@ void CRenderTarget::phase_bloom()
 		RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 	}
 
-	// 2. Eye adaptation luminance downsample (256x256 -> 64x64 -> 8x8 -> 1x1)
+	// 2. Eye adaptation luminance downsample / Native 256-bin histogram exposure
 	phase_luminance();
+
+	// Mutual exclusion: when Native Karis Bloom is active, clear rt_Bloom_1 after phase_luminance
+	// so combine_2 doesn't double-add legacy unblurred bloom, and skip legacy bloom blur passes.
+	if (ps_r4_native_graphics && ps_r4_native_bloom && m_native_gfx && m_native_gfx->HasHiZThisFrame())
+	{
+		clear_rt_neutral(rt_Bloom_1, 0.0f, 0.0f, 0.0f, 0.0f);
+		RCache.set_Z(TRUE);
+		return;
+	}
 
 	// 3. Fast bloom blur (rt_Bloom_1 -> rt_Bloom_2 -> rt_Bloom_1)
 	// Always run even when o.ssfx_bloom is set so combine_2 / heat distortion sampling s_ssfx_bloom
@@ -1097,6 +1112,32 @@ void CRenderTarget::phase_bloom()
 
 void CRenderTarget::phase_luminance()
 {
+	// Native 256-Bin Compute Log-Luminance Histogram Auto-Exposure (center-weighted + outlier-trimmed)
+	if (ps_r4_native_graphics && ps_r4_native_exposure && m_native_gfx && m_native_gfx->HasHiZThisFrame() &&
+		rt_Bloom_1 && rt_Bloom_1->pSurface &&
+		rt_LUM_pool[0] && rt_LUM_pool[0]->pSurface &&
+		rt_LUM_pool[1] && rt_LUM_pool[1]->pSurface)
+	{
+		const bool svp_tm = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
+		const auto& optic_config = Device.m_SecondViewport.RenderOpticConfig();
+		const float optic_adapt = optic_config.typed_route ? optic_config.adapt_speed : ps_s3ds_adapt_speed;
+		const float optic_mgrey = optic_config.typed_route ? optic_config.middle_grey : ps_s3ds_middle_grey;
+		const float tm_adapt = (svp_tm && optic_adapt > 0.f) ? optic_adapt : ps_r2_tonemap_adaptation;
+		const float tm_mgrey = (svp_tm && optic_mgrey > 0.f) ? optic_mgrey : ps_r2_tonemap_middlegray;
+		const float adaptDt = GetActiveTimeDelta() * tm_adapt;
+		const float amount = ps_r2_ls_flags.test(R2FLAG_TONEMAP) ? ps_r2_tonemap_amount : 0.0f;
+
+		if (m_native_gfx->DispatchAndExportHistogramExposure(
+			rt_Bloom_1->pSurface->renderTarget,
+			rt_LUM_pool[0]->pSurface->renderTarget,
+			rt_LUM_pool[1]->pSurface->renderTarget,
+			tm_mgrey, ps_r2_tonemap_low_lum, adaptDt, amount))
+		{
+			RCache.set_Z(TRUE);
+			return;
+		}
+	}
+
 	if (!s_luminance || !s_luminance->E[0] || !s_luminance->E[1] || !s_luminance->E[2] ||
 		!rt_LUM_64 || !rt_LUM_8 || !rt_LUM_pool[0] || !rt_LUM_pool[1])
 		return;
@@ -1235,6 +1276,97 @@ void CRenderTarget::phase_combine()
 	}
 
 	// Clear HDR scene target & bind (rt_Generic_1 matches its optimized distortion neutral clear value)
+	const bool svp_pass = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
+	const bool hasHiZ = (m_native_gfx && m_native_gfx->HasHiZThisFrame());
+
+	auto rtPtr = [](const ref_rt& r) -> xrDX12::CDx12RenderTarget*
+	{
+		return (r && r->pSurface) ? r->pSurface->renderTarget : nullptr;
+	};
+	auto texSrvBind = [](const ref_texture& t) -> xrDX12::NativePass::SSrvBind
+	{
+		if (!t) return xrDX12::NativePass::SSrvBind::Null();
+		return xrDX12::NativePass::SSrvBind::FromSrvView(t->get_SRView());
+	};
+
+	auto* posRt   = rtPtr(rt_Position);
+	auto* colRt   = rtPtr(rt_Color);
+	auto* accRt   = rtPtr(rt_Accumulator);
+	auto* gen0Rt  = rtPtr(rt_Generic_0);
+	auto* genRt   = rtPtr(rt_Generic);
+	auto* genTmp  = rtPtr(rt_Generic_temp);
+	auto* mvRt    = rtPtr(rt_ssfx_motion_vectors);
+	auto* lum0Rt  = rtPtr(rt_LUM_pool[0]);
+
+	// 0. Native XeGTAO + Global Illumination (strict mutual exclusion: World GI supersedes SSGI)
+	const bool use_native_gtao = (ps_r4_native_graphics && ps_r4_native_gtao && hasHiZ && posRt != nullptr);
+	bool native_gtao_consumed_in_combine1 = false;
+	if (!_menu_pp && (Device.true_pip_on || !svp_pass))
+	{
+		if (use_native_gtao)
+		{
+			m_native_gfx->DispatchGTAO(posRt, mvRt, svp_pass);
+			if (m_native_gfx->HasGtaoThisFrame())
+			{
+				if (RImplementation.o.ssfx_ao)
+				{
+					if (auto* t = rtPtr(rt_ssfx_temp)) m_native_gfx->ExportGTAO(t, Width, Height);
+					if (auto* a = rtPtr(rt_ssfx_ao))   m_native_gfx->ExportGTAO(a, Width, Height);
+					native_gtao_consumed_in_combine1 = true;
+				}
+				else if (RImplementation.o.ssao_hdao && RImplementation.o.ssao_ultra && ps_r_ssao > 0)
+				{
+					if (auto* t = rtPtr(rt_ssao_temp))
+					{
+						m_native_gfx->ExportGTAO(t, Width, Height);
+						native_gtao_consumed_in_combine1 = true;
+					}
+				}
+			}
+		}
+
+		const bool use_native_world_gi = (!svp_pass && ps_r4_native_graphics && ps_r4_native_world_gi &&
+			ps_r4_native_world_gi_intensity > 0.001f && m_native_world_gi && hasHiZ &&
+			posRt && colRt && accRt && m_native_gfx->GetSTBNTex());
+		const bool use_native_ssgi = (!use_native_world_gi && ps_r4_native_graphics && ps_r4_native_ssgi &&
+			hasHiZ && posRt && colRt && accRt);
+
+		if (use_native_world_gi || use_native_ssgi)
+		{
+			if (rt_ssfx_il && !m_ssfx_il_cleared)
+			{
+				clear_rt_neutral(rt_ssfx_il, 0.0f, 0.0f, 0.0f, 0.0f);
+				m_ssfx_il_cleared = true;
+			}
+		}
+
+		if (use_native_world_gi)
+		{
+			const auto dynLightsSrv = (m_native_lighting && m_native_lighting->HasClustersThisFrame())
+				? m_native_lighting->GetClusterLightSrvBind()
+				: xrDX12::NativePass::SSrvBind::Null();
+			const u32 dynLightCount = (m_native_lighting && m_native_lighting->HasClustersThisFrame())
+				? m_native_lighting->GetClusterLightCount() : 0u;
+			m_native_world_gi->Dispatch(
+				m_native_gfx->GetViewContext(),
+				posRt, colRt, accRt, mvRt,
+				*m_native_gfx->GetSTBNTex(),
+				dynLightsSrv, dynLightCount,
+				Width, Height, false);
+			if (m_native_world_gi->HasGIThisFrame() && m_native_gfx->GetGtaoSrvBind().srv.IsValid())
+			{
+				m_native_world_gi->ApplyToAccumulator(
+					accRt, posRt, colRt, m_native_gfx->GetGtaoSrvBind(), Width, Height);
+			}
+		}
+		else if (use_native_ssgi)
+		{
+			m_native_gfx->DispatchSSGI(posRt, accRt, colRt, mvRt, svp_pass);
+			if (m_native_gfx->HasSsgiThisFrame())
+				m_native_gfx->ApplySSGIToAccumulator(accRt, posRt, colRt, Width, Height);
+		}
+	}
+
 	clear_rt_neutral(rt_Generic_0, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_Generic_1, 127.0f / 255.0f, 127.0f / 255.0f, 0.0f, 127.0f / 255.0f);
 	u_setrt(rt_Generic_0, rt_Generic_1, rt_Heat, baseZB);
@@ -1336,8 +1468,137 @@ void CRenderTarget::phase_combine()
 		RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 	}
 
-	// Copy scene snapshot to rt_Generic_temp for refraction/water/scope shaders
+	// 2b. Standalone Jimenez multi-bounce colored XeGTAO when combine_1 did not read an AO RT
+	if (use_native_gtao && !native_gtao_consumed_in_combine1 && !_menu_pp && m_native_gfx->HasGtaoThisFrame() && gen0Rt)
+	{
+		m_native_gfx->ApplyGTAOStandalone(gen0Rt, posRt, colRt, accRt, Width, Height);
+	}
+
+	// 2c. Native Physically-Based Sky Atmosphere + 3D Volumetric Clouds + Aerial Perspective
+	// Composited BEFORE rt_Generic_temp copy + SSR + Water so puddles & water reflect live 3D clouds
+	if (ps_r4_native_graphics && (ps_r4_native_sky || ps_r4_native_clouds) && !_menu_pp && hasHiZ && gen0Rt && posRt && lum0Rt)
+	{
+		if (ps_r4_native_clouds && !m_native_gfx->HasCloudsThisFrame())
+			m_native_gfx->DispatchCloudsAndShadows(false, svp_pass);
+		m_native_gfx->ApplySkyAndCloudsToScene(gen0Rt, posRt, lum0Rt, Width, Height, svp_pass);
+	}
+
+	// Copy scene snapshot to rt_Generic_temp for SSR / refraction / water / scope shaders
 	copy_rt(rt_Generic_temp, rt_Generic_0);
+	bool gen0_dirty = false;
+
+	// 2d. Stochastic Hi-Z GGX SSR + World-Space Local Specular IBL Fallback
+	const bool ssr_allowed = ps_r__ssfx_ssr_enable && (!svp_pass || ps_r__svp_skip_ssr < 2);
+	const bool use_native_ssr = (ps_r4_native_graphics && ps_r4_native_ssr && ssr_allowed && hasHiZ &&
+		posRt && colRt && genTmp && !_menu_pp);
+	bool native_ssr_pending = false;
+	if (use_native_ssr)
+	{
+		CNativeWorldGI* wgiSrc = (RImplementation.TargetMain && RImplementation.TargetMain->m_native_world_gi)
+			? RImplementation.TargetMain->m_native_world_gi : m_native_world_gi;
+		const bool hasWgiIbl = (!svp_pass && wgiSrc && wgiSrc->HasClipmapValid());
+		xrDX12::NativePass::SCbvSlice wgiCb{};
+		if (hasWgiIbl)
+			wgiCb = xrDX12::NativePass::UploadCB(&wgiSrc->GetSpecFallbackCB(), sizeof(CNativeWorldGI::SWgiSpecFallbackCB));
+
+		m_native_gfx->DispatchSSR(
+			posRt, colRt, genTmp, mvRt,
+			texSrvBind(t_envmap_0), texSrvBind(t_envmap_1), lum0Rt, svp_pass,
+			wgiCb,
+			hasWgiIbl ? wgiSrc->GetClipmapRadSrv(0) : xrDX12::NativePass::SSrvBind::Null(),
+			hasWgiIbl ? wgiSrc->GetClipmapRadSrv(1) : xrDX12::NativePass::SSrvBind::Null());
+		native_ssr_pending = m_native_gfx->HasSsrThisFrame();
+	}
+
+	// 2e. Fused 4-in-1 Native Scene Composite (SSR + Sun GGX/Foliage/Skin + Clustered GGX + POM/NightContact)
+	const bool want_pbr = (ps_r4_native_graphics && (ps_r4_native_pbr_lighting || ps_r4_native_foliage_sss > 0.001f));
+	const bool want_cluster = (ps_r4_native_graphics && ps_r4_clustered_lights && !svp_pass &&
+		m_native_lighting && m_native_lighting->HasClustersThisFrame());
+	const bool want_pom = (ps_r4_native_graphics && ps_r4_native_pom && ps_r4_native_pom_strength > 0.001f && !svp_pass);
+	const bool want_night_contact = (ps_r4_native_graphics && ps_r4_native_contact_shadows && !svp_pass &&
+		m_native_gfx && m_native_gfx->HasContactShadowsThisFrame());
+
+	if (!_menu_pp && (native_ssr_pending || want_pbr || want_cluster || want_pom || want_night_contact) &&
+		hasHiZ && gen0Rt && posRt && colRt)
+	{
+		const auto contactSrv = m_native_gfx->HasContactShadowsThisFrame()
+			? m_native_gfx->GetContactShadowSrvBind() : xrDX12::NativePass::SSrvBind::Null();
+		const auto ssrSrv = native_ssr_pending
+			? m_native_gfx->GetSsrSrvBind() : xrDX12::NativePass::SSrvBind::Null();
+		const auto gtaoSrv = m_native_gfx->HasGtaoThisFrame()
+			? m_native_gfx->GetGtaoSrvBind() : xrDX12::NativePass::SSrvBind::Null();
+
+		const bool fusedOk = (m_native_lighting != nullptr) && m_native_lighting->ApplyFusedSceneComposite(
+			m_native_gfx->GetViewContext(),
+			gen0Rt, posRt, colRt,
+			contactSrv, ssrSrv, gtaoSrv,
+			want_pbr, want_cluster, want_pom,
+			Width, Height);
+
+		if (fusedOk)
+		{
+			gen0_dirty = true;
+		}
+		else if (native_ssr_pending)
+		{
+			m_native_gfx->ApplySSRToScene(gen0Rt, Width, Height);
+			gen0_dirty = true;
+		}
+	}
+
+	// 2f. Native DX12 PBR Water (or classic water fallback when r4_native_graphics/r4_native_water is off)
+	const bool use_native_water = (ps_r4_native_graphics && ps_r4_native_water && hasHiZ && !_menu_pp && gen0Rt && posRt);
+	if (use_native_water)
+	{
+		if (!RImplementation.GMBase.RGraph.mapWater.empty())
+		{
+			CNativeGraphics* rainSrc = (RImplementation.TargetMain && RImplementation.TargetMain->m_native_gfx)
+				? RImplementation.TargetMain->m_native_gfx : m_native_gfx;
+			auto env0Bind = texSrvBind(t_envmap_0);
+			auto env1Bind = texSrvBind(t_envmap_1);
+			if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv &&
+				g_pGamePersistent->Environment().CurrentEnv->m_pDescriptorMixer)
+			{
+				CEnvDescriptorMixer& envdesc = *g_pGamePersistent->Environment().CurrentEnv;
+				auto& envdescren = *reinterpret_cast<dxEnvDescriptorMixerRender*>(&*envdesc.m_pDescriptorMixer);
+				const STextureList& sky_textures = envdescren.sky_r_textures;
+				if (sky_textures.size() >= 1 && sky_textures[0].second && sky_textures[0].second->get_SRView())
+					env0Bind = xrDX12::NativePass::SSrvBind::FromSrvView(sky_textures[0].second->get_SRView());
+				if (sky_textures.size() >= 2 && sky_textures[1].second && sky_textures[1].second->get_SRView())
+					env1Bind = xrDX12::NativePass::SSrvBind::FromSrvView(sky_textures[1].second->get_SRView());
+			}
+			const auto rainOccBind = (rainSrc && rainSrc->HasRainOcclusion())
+				? rainSrc->GetRainOccSrvBind() : xrDX12::NativePass::SSrvBind::Null();
+			const Fmatrix& rainOccVp = rainSrc ? rainSrc->GetRainOcclusionViewProj() : Fidentity;
+			const bool rainOccValid = (rainSrc && rainSrc->HasRainOcclusion());
+
+			if (m_native_gfx->RenderWater(gen0Rt, baseZB, posRt, env0Bind, env1Bind, lum0Rt,
+				rainOccBind, rainOccVp, rainOccValid, Width, Height, svp_pass, !svp_pass))
+			{
+				gen0_dirty = true;
+			}
+		}
+	}
+	else if (!RImplementation.GMBase.RGraph.mapWater.empty())
+	{
+		if (gen0_dirty)
+			copy_rt(rt_Generic_temp, rt_Generic_0);
+		u_setrt(rt_Generic_0, nullptr, nullptr, baseZB);
+		RCache.set_Stencil(FALSE);
+		RCache.set_ColorWriteEnable();
+		RCache.set_xform_world(Fidentity);
+		RImplementation.GMBase.r_dsgraph_render_water(!svp_pass);
+		gen0_dirty = true;
+	}
+
+	// Refresh rt_Generic_temp before forward rendering (for glass refraction & Forward+ particle lighting)
+	const bool want_fwd_particle_lights = (!svp_pass && !_menu_pp &&
+		ps_r4_native_graphics && ps_r4_clustered_lights && hasHiZ &&
+		m_native_lighting && m_native_lighting->HasClustersThisFrame() &&
+		posRt && genTmp && genRt && gen0Rt);
+	if (gen0_dirty || want_fwd_particle_lights)
+		copy_rt(rt_Generic_temp, rt_Generic_0);
+
 	if (isMain)
 		xrDX12::CDx12Device::Instance().WriteGpuTimestamp(5); // TS_Comb1End
 
@@ -1346,9 +1607,38 @@ void CRenderTarget::phase_combine()
 	RCache.set_CullMode(CULL_CCW);
 	RCache.set_Stencil(FALSE);
 	RCache.set_ColorWriteEnable();
+	const u32 fwd_calls0 = RCache.stat.calls;
 	RImplementation.render_forward();
+
+	// 3b. Forward+ Clustered Dynamic Lighting on World Smoke, Gunsmoke, Storm Rain & Campfire Plumes
+	if (want_fwd_particle_lights && RCache.stat.calls != fwd_calls0)
+	{
+		copy_rt(rt_Generic, rt_Generic_0);
+		m_native_lighting->ApplyForwardParticleLighting(
+			m_native_gfx->GetViewContext(), gen0Rt, posRt, genTmp, genRt, Width, Height);
+	}
 	if (isMain)
 		xrDX12::CDx12Device::Instance().WriteGpuTimestamp(6); // TS_FwdEnd
+
+	// 3c. 3D Froxel Volumetric Fog & God Rays Apply (Main + zero-cost SVP reprojection)
+	if (!_menu_pp && !(svp_pass && ps_r__svp_skip_volumetric) && ps_r4_native_graphics && ps_r4_volumetric_froxels && gen0Rt && posRt && lum0Rt)
+	{
+		if (!svp_pass && m_froxels)
+		{
+			m_froxels->ApplyToScene(gen0Rt, posRt, lum0Rt, Width, Height);
+		}
+		else if (svp_pass && RImplementation.TargetMain && RImplementation.TargetMain->m_froxels)
+		{
+			Fmatrix svpInvVP;
+			svpInvVP.invert(mFull);
+			auto* mainLum0 = rtPtr(RImplementation.TargetMain->rt_LUM_pool[0]);
+			const Fvector camPos = GetActiveCamPos();
+			const Fvector camDir = GetActiveCamDir();
+			RImplementation.TargetMain->m_froxels->ApplyToScene(
+				gen0Rt, posRt, mainLum0 ? mainLum0 : lum0Rt,
+				Width, Height, &svpInvVP, &camPos, &camDir);
+		}
+	}
 
 	// 4. Bloom & Eye-Adaptation Luminance (phase_bloom calls phase_luminance internally)
 	RCache.set_Stencil(FALSE);
@@ -1374,35 +1664,178 @@ void CRenderTarget::phase_combine()
 		RImplementation.GMBase.r_dsgraph_render_distort();
 		if (g_pGamePersistent)
 			g_pGamePersistent->OnRenderPPUI_PP();
-		// Populate s_blur_2 with live scene color so combine_2 distortion blur doesn't lerp flames to black
-		if (isMain && rt_blur_2 && rt_Generic_0)
-			copy_rt(rt_blur_2, rt_Generic_0);
+		// True PIP distort guard: keep the composited scope lens neutral so combine_2 never warps it
+		if (ps_r__svp_distort_guard && Device.true_pip_on && isMain &&
+			Device.IsRenderSVPActive() && !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty())
+		{
+			EnsureScopeShaders();
+			draw_scope(s_svp_distort_stamp, []() { RCache.set_c("scope_phase", 0); });
+		}
+	}
+
+	// Mutual exclusion flags (1:1 parity with R4: never double-run legacy & native passes)
+	const bool native_froxels_active = (ps_r4_native_graphics && ps_r4_volumetric_froxels &&
+		((!svp_pass && m_froxels) || (svp_pass && RImplementation.TargetMain && RImplementation.TargetMain->m_froxels)));
+	const bool native_post_ready = (isMain && ps_r4_native_graphics && !_menu_pp && !svp_pass &&
+		hasHiZ && m_native_post != nullptr);
+	const bool native_dof_active = (native_post_ready && ps_r4_native_dof != 0 && ps_r4_native_dof_strength > 0.01f);
+	const bool native_visor_active = (native_post_ready && ps_r4_native_visor_rain != 0 && ps_r4_native_visor_rain_strength > 0.01f);
+	const bool native_bloom_active = (ps_r4_native_graphics && ps_r4_native_bloom && hasHiZ && gen0Rt != nullptr);
+
+	// 4b0. Legacy screen-space sunshafts (skipped whenever Native 3D Froxel Volumetrics are active)
+	if (!_menu_pp && !native_froxels_active && s_sunshafts)
+	{
+		if (ps_sunshafts_mode == R2SS_SCREEN_SPACE || ps_sunshafts_mode == R2SS_COMBINE_SUNSHAFTS)
+			phase_sunshafts();
+	}
+
+	// 4b1. True PIP SVP TAA (runs on SVP pass before lens capture so scope interior is antialiased)
+	const bool native_taa_enabled = (ps_r4_native_graphics && ps_r4_native_taa && hasHiZ && gen0Rt && posRt);
+	if (svp_pass && native_taa_enabled)
+	{
+		m_native_gfx->DispatchAndApplyTAA(gen0Rt, posRt, mvRt, Width, Height, true, m_taa_seed_history);
+		m_taa_seed_history = false;
+	}
+
+	// 4b2. 3DSS / True PIP Scope Reticle & Lens Composite (Main viewport only)
+	// When True PIP is OFF and Native TAA is active, defer legacy 3DSS until AFTER TAA so the zoomed scope stays crisp.
+	const bool defer_legacy_3dss = (isMain && !Device.true_pip_on && scope_3D_fake_enabled && native_taa_enabled);
+	if (isMain && !defer_legacy_3dss &&
+		(scope_3D_fake_enabled ||
+			(Device.true_pip_on &&
+				(Device.IsRenderSVPActive() ||
+					!RImplementation.GMBase.RGraph.mapReflexHUDSorted.empty() ||
+					!RImplementation.GMBase.RGraph.mapTransparentHUDSorted.empty() ||
+					!RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty()))))
+	{
+		phase_3DSSReticle();
+	}
+
+	// 4b3. Blur Pyramid (runs only when an active consumer reads rt_blur_2/4/8: NVG, HeatVision, scopes, legacy DoF/PP bloom, gasmask)
+	extern Fvector4 ps_dev_param_8;
+	const bool nvg_or_hv = (ps_r2_nightvision > 0 || ps_r2_heatvision > 0 || floorf(ps_dev_param_8.x) >= 1.0f);
+	const bool run_legacy_dof = (!native_dof_active && ps_r2_ls_flags.test(R2FLAG_DOF) && !(svp_pass && ps_r__svp_skip_dof));
+	const bool run_legacy_pp_bloom = (!RImplementation.o.ssfx_bloom && !native_bloom_active);
+	const bool scope_needs_blur = (scope_fake_enabled || Device.IsRenderSVPActive() || !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty());
+	const bool need_phase_blur = (run_legacy_dof || run_legacy_pp_bloom || nvg_or_hv || scope_needs_blur || ps_r2_mask_control.x > 0.0f);
+	if (need_phase_blur && s_blur && rt_blur_2 && rt_blur_4 && rt_blur_8)
+		phase_blur();
+
+	// 4b4. Native Compute 6-Mip Karis Dual-Kawase Bloom (additive onto rt_Generic_0) OR legacy PP Bloom fallback
+	if (native_bloom_active && !_menu_pp && !nvg_or_hv)
+	{
+		if (rt_ssfx_bloom1)
+			clear_rt_neutral(rt_ssfx_bloom1, 0.0f, 0.0f, 0.0f, 0.0f);
+		if (!svp_pass || ps_r__svp_bloom)
+			m_native_gfx->DispatchAndExportBloom(gen0Rt, Width, Height, svp_pass);
+	}
+	else if (run_legacy_pp_bloom && s_pp_bloom)
+	{
+		phase_pp_bloom();
 	}
 	if (isMain)
 		xrDX12::CDx12Device::Instance().WriteGpuTimestamp(7); // TS_BloomEnd
 
+	// 4b5. Legacy DoF, Color LUT, Gasmask DuDv/Drops, NightVision (+ True PIP NVG Split), HeatVision & Fakescope
+	if (run_legacy_dof && s_dof)
+		phase_dof();
+
+	if (!(svp_pass && ps_r__svp_skip_lut) && s_lut)
+		phase_lut();
+
+	if (ps_r2_mask_control.x > 0.0f && !svp_pass)
+	{
+		if (s_gasmask_dudv)
+			phase_gasmask_dudv();
+		if (ps_r2_drops_control.x > 0.0f && !native_visor_active && s_gasmask_drops)
+			phase_gasmask_drops();
+	}
+
+	if (ps_r2_nightvision > 0 && !svp_pass && s_nightvision)
+	{
+		if (!svp_nvg_pass())
+			phase_nightvision();
+	}
+
+	if (ps_r2_heatvision > 0 && !svp_pass && s_heatvision)
+		phase_heatvision();
+
+	if (scope_fake_enabled && !(Device.true_pip_on && Device.IsRenderSVPActive()) && !svp_pass && s_fakescope)
+		phase_fakescope();
+
 	// 4c. Anti-Aliasing (strict mutual exclusion: Native DX12 TAA+RCAS supersedes SMAA)
 	if (isMain)
 	{
-		if (ps_r4_native_graphics && ps_r4_native_taa)
+		if (native_taa_enabled)
 		{
-			phase_native_taa();
+			// Stamp True PIP TAA hard-skip mask into rt_ssfx_motion_vectors.a over the composited scope lens
+			if (ps_r__svp_taa_mask && Device.true_pip_on && Device.IsRenderSVPActive() &&
+				!RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty() && rt_ssfx_motion_vectors)
+			{
+				EnsureScopeShaders();
+				u_setrt(rt_ssfx_motion_vectors, nullptr, nullptr, nullptr);
+				draw_scope(s_svp_taa_stamp, []()
+				{
+					RCache.set_c("scope_phase", 0);
+					RCache.set_ColorWriteEnable(D3DCOLORWRITEENABLE_ALPHA);
+				});
+				RCache.set_ColorWriteEnable();
+			}
+			m_native_gfx->DispatchAndApplyTAA(gen0Rt, posRt, mvRt, Width, Height, false, m_taa_seed_history);
+			m_taa_seed_history = false;
 		}
 		else if (ps_smaa_quality > 0 && s_smaa)
 		{
 			phase_smaa();
 		}
-		else
+		else if (m_native_gfx)
 		{
-			m_taaHistoryValid = false;
+			m_native_gfx->InvalidateHistory();
 		}
+
+		if (defer_legacy_3dss && !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty())
+			phase_3DSSReticle();
+
+		// Clear True PIP / 3DSS capture maps at main-pass tail after every consumer
+		RImplementation.GMBase.RGraph.mapScopeHUDSorted.clear();
+		RImplementation.GMBase.RGraph.mapScopeHUDObjective.clear();
+		RImplementation.GMBase.RGraph.mapReflexHUDSorted.clear();
+		RImplementation.GMBase.RGraph.mapTransparentHUDSorted.clear();
 	}
 
-	// 5. Final Combine 2 + Tonemapping directly to Target's baseRT
-	// (Swapchain Backbuffer on TargetMain; rt_secondVP on TargetSVP)
+	// 4d. Native AgX Filmic Tonemapping (SDR only; automatically defers to HDR10, NVG, HeatVision)
+	const bool native_agx_enabled = (ps_r4_native_graphics && ps_r4_native_tonemap > 0 &&
+		!RImplementation.o.dx11_hdr10 && !_menu_pp &&
+		ps_r2_nightvision == 0 && ps_r2_heatvision == 0 &&
+		hasHiZ && gen0Rt && genRt);
+	const bool use_native_agx = native_agx_enabled && !svp_pass;
+	if (use_native_agx)
+	{
+		copy_rt(rt_Generic, rt_Generic_0);
+		m_native_gfx->ApplyAgXTonemap(gen0Rt, genRt, Width, Height, ps_r4_native_tonemap, ps_r2_tnmp_exposure);
+	}
+
+	// 4e. Native Compute Post-Processing: Separable Bokeh ADS DoF, McGuire Motion Blur & Visor Raindrops
+	if (isMain && ps_r4_native_graphics && !_menu_pp && !svp_pass && hasHiZ && m_native_post &&
+		gen0Rt && posRt && m_native_gfx->GetSTBNTex())
+	{
+		const bool isPipOn = Device.true_pip_on && Device.IsRenderSVPActive();
+		const bool isIndoors = (Device.m_rt_env.valid && Device.m_rt_env.hemi_color.magnitude() < 0.04f);
+		m_native_post->ExecutePostPasses(
+			m_native_gfx->GetViewContext(),
+			gen0Rt, posRt, mvRt,
+			*m_native_gfx->GetSTBNTex(),
+			Width, Height, isPipOn, isIndoors);
+	}
+
+	// 5. Final Combine 2 + Tonemapping (routes through rt_Color -> phase_pp when radiation/psi/damage/colormaps active)
 	extern bool g_dx12AutoShotCaptureCombine2;
+	const bool run_engine_pp = (isMain && !_menu_pp && !g_dx12AutoShotCaptureCombine2 &&
+		s_postprocess && rt_Color && (u_need_PP() || RImplementation.m_bMakeAsyncSS));
 	if (isMain && g_dx12AutoShotCaptureCombine2 && rt_Generic)
 		u_setrt(rt_Generic, nullptr, nullptr, baseZB);
+	else if (run_engine_pp)
+		u_setrt(rt_Color, nullptr, nullptr, baseZB);
 	else
 		u_setrt(Width, Height, baseRT, nullptr, nullptr, baseZB);
 	RCache.set_CullMode(CULL_NONE);
@@ -1462,7 +1895,7 @@ void CRenderTarget::phase_combine()
 		RCache.set_c("tnmp_w", ps_r2_tnmp_w);
 		RCache.set_c("tnmp_exposure", ps_r2_tnmp_exposure);
 		RCache.set_c("tnmp_gamma", ps_r2_tnmp_gamma);
-		RCache.set_c("tnmp_onoff", ps_r2_tnmp_onoff);
+		RCache.set_c("tnmp_onoff", native_agx_enabled ? 0.0f : ps_r2_tnmp_onoff);
 
 		RCache.set_Geometry(g_aa_AA);
 		RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
@@ -1472,192 +1905,11 @@ void CRenderTarget::phase_combine()
 	if (isMain && g_pGamePersistent && ps_r2_anomaly_flags.test(R2_AN_FLAG_FLARES) && ps_r2_heatvision == 0)
 		g_pGamePersistent->Environment().RenderFlares();
 
+	// Engine Post-Process (radiation noise, psi/concussion duality, hit/bleed tint, blowout color maps) -> Backbuffer
+	if (run_engine_pp)
+		phase_pp();
+
 	RCache.set_Stencil(FALSE);
-}
-
-void CRenderTarget::phase_native_taa()
-{
-	if (!isMain || !rt_Generic_0 || !rt_Position || !rt_ssfx_motion_vectors ||
-		!rt_taa_history[0] || !rt_taa_history[1])
-		return;
-
-	if (!m_taaShadersInit)
-	{
-		m_taaShadersInit = true;
-		auto cs = std::make_unique<xrDX12::CDx12ShaderModule>();
-		auto vs = std::make_unique<xrDX12::CDx12ShaderModule>();
-		auto ps = std::make_unique<xrDX12::CDx12ShaderModule>();
-		if (cs->CompileFileFXC("native_taa.cs", "main", xrDX12::EShaderStage::Compute) &&
-			vs->CompileFileFXC("native_apply.vs", "main", xrDX12::EShaderStage::Vertex) &&
-			ps->CompileFileFXC("native_rcas_apply.ps", "main", xrDX12::EShaderStage::Pixel))
-		{
-			m_csNativeTaa = std::move(cs);
-			m_vsNativeApply = std::move(vs);
-			m_psNativeRcasApply = std::move(ps);
-			Msg("* [DX12 TAA] Compiled native_taa.cs + native_apply.vs + native_rcas_apply.ps");
-		}
-		else
-		{
-			Msg("! [DX12 TAA] Failed to compile native TAA/RCAS shaders; TAA disabled");
-		}
-	}
-
-	if (!m_csNativeTaa || !m_vsNativeApply || !m_psNativeRcasApply)
-		return;
-
-	auto* gen0Rt = rt_Generic_0->pRT ? rt_Generic_0->pRT->ownerRT : nullptr;
-	auto* posRt  = rt_Position->pRT ? rt_Position->pRT->ownerRT : nullptr;
-	auto* mvRt   = rt_ssfx_motion_vectors->pRT ? rt_ssfx_motion_vectors->pRT->ownerRT : nullptr;
-	auto* hist0  = rt_taa_history[0]->pRT ? rt_taa_history[0]->pRT->ownerRT : nullptr;
-	auto* hist1  = rt_taa_history[1]->pRT ? rt_taa_history[1]->pRT->ownerRT : nullptr;
-	if (!gen0Rt || !posRt || !mvRt || !hist0 || !hist1)
-		return;
-
-	// Byte-exact layout of cbuffer NativeFrameCB in gamedata/shaders/r3/native_common.hlsli
-	struct alignas(16) NativeTaaCB
-	{
-		Fmatrix  mView;
-		Fmatrix  mInvView;
-		Fmatrix  mProj;
-		Fmatrix  mPrevViewProj;
-		Fmatrix  mRainOccViewProj;
-		Fmatrix  mWaterWorld;
-		Fvector4 vScreenParams;
-		Fvector4 vProjParams;
-		Fvector4 vSunDirView;
-		Fvector4 vGtaoParams;
-		Fvector4 vGtaoExtra;
-		Fvector4 vContactParams;
-		Fvector4 vHiZParams;
-		Fvector4 vMisc;
-		Fvector4 vSsgiParams;
-		Fvector4 vSsgiConfig;
-		Fvector4 vSsgiExtra;
-		Fvector4 vSsrParams;
-		Fvector4 vSsrConfig;
-		Fvector4 vSsrEnv;
-		Fvector4 vSsrFog;
-		Fvector4 vWetParams;
-		Fvector4 vRainWind;
-		Fvector4 vRainColor;
-		Fvector4 vTaaParams;
-		Fvector4 vBloomParams;
-		Fvector4 vBloomPass;
-		Fvector4 vSkyParams;
-		Fvector4 vSkyColor;
-		Fvector4 vCloudParams;
-		Fvector4 vCloudColor;
-		Fvector4 vCloudWind;
-		Fvector4 vCloudShadowParams;
-		Fvector4 vSunDirWorld;
-		Fvector4 vFogColorWorld;
-		Fvector4 vExposureParams;
-		Fvector4 vTonemapParams;
-		Fvector4 vWaterParams1;
-		Fvector4 vWaterParams2;
-		Fvector4 vWaterAmbient;
-		Fvector4 vWaterFog;
-	};
-
-	const Fmatrix& mView = GetActiveView();
-	const Fmatrix& mInvView = GetActiveInvView();
-	const Fmatrix& mProj = GetActiveProject();
-	Fmatrix curViewProj;
-	curViewProj.mul(mProj, mView);
-
-	const u32 prevIdx = m_taaCurrentIdx;
-	const u32 curIdx  = 1u - prevIdx;
-	auto* prevHistRt = (prevIdx == 0u) ? hist0 : hist1;
-	auto* curHistRt  = (curIdx  == 0u) ? hist0 : hist1;
-
-	if (!m_taaHistoryValid)
-	{
-		clear_rt_neutral(rt_taa_history[0], 0.0f, 0.0f, 0.0f, 1.0f);
-		clear_rt_neutral(rt_taa_history[1], 0.0f, 0.0f, 0.0f, 1.0f);
-		m_taaPrevViewProj = curViewProj;
-	}
-
-	const u32 f = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
-	float jx = 0.0f, jy = 0.0f;
-	GetUpscalerHalton16Px(f, jx, jy);
-	const float jitterU = jx / float(_max(Width, 1u));
-	const float jitterV = -jy / float(_max(Height, 1u));
-	const float sharp = clampr(ps_r4_native_rcas_sharpness, 0.0f, 1.0f);
-
-	NativeTaaCB cb{};
-	cb.mView = mView;
-	cb.mInvView = mInvView;
-	cb.mProj = mProj;
-	cb.mPrevViewProj = m_taaPrevViewProj;
-	cb.mRainOccViewProj = Fidentity;
-	cb.mWaterWorld = Fidentity;
-	cb.vScreenParams.set(float(Width), float(Height), 1.0f / float(_max(Width, 1u)), 1.0f / float(_max(Height, 1u)));
-	cb.vProjParams.set(mProj._11, mProj._22, mProj._31, mProj._32);
-	cb.vMisc.set(0.0f, 0.0f, 0.0f, Device.m_rt_view.pda_3d_active ? 1.0f : 0.0f);
-	cb.vTaaParams.set(m_taaHistoryValid ? 1.0f : 0.0f, sharp, jitterU, jitterV);
-
-	auto& dev = xrDX12::CDx12Device::Instance();
-	auto& be  = xrDX12::CDx12Backend::Instance();
-	const uint32_t cbAligned = static_cast<uint32_t>((sizeof(cb) + 255u) & ~255u);
-	const auto cbAlloc = xrDX12::CDx12Allocator::Instance().AllocateUpload(dev.GetFrameIndex(), cbAligned, 256u);
-	if (!cbAlloc.IsValid())
-		return;
-	CopyMemory(cbAlloc.cpuPtr, &cb, sizeof(cb));
-
-	// Pass 1: Compute TAA (3x3 closest-depth velocity dilation + 5-tap Catmull-Rom + Karis YCoCg clip)
-	be.SetRenderTargets(0, nullptr, nullptr);
-	be.SetStageCBV(xrDX12::EShaderStage::Compute, 0, cbAlloc.gpuAddr, cbAligned);
-	be.SetCsSRV(0, gen0Rt->GetSrvIndex(), gen0Rt);
-	be.SetCsSRV(1, prevHistRt->GetSrvIndex(), prevHistRt);
-	be.SetCsSRV(2, posRt->GetSrvIndex(), posRt);
-	be.SetCsSRV(3, mvRt->GetSrvIndex(), mvRt);
-	be.SetStageSampler(xrDX12::EShaderStage::Compute, 0,
-		xrDX12::CDx12SamplerCache::Instance().GetNamedSampler("smp_rtlinear"));
-	be.SetUAV(0, curHistRt->GetUavIndex(), curHistRt);
-
-	const u32 gx = (Width + 7u) / 8u;
-	const u32 gy = (Height + 7u) / 8u;
-	be.DispatchModCompat(m_csNativeTaa.get(), gx, gy, 1u);
-
-	// Unbind CS bindings before transitioning curHistRt to PS SRV
-	for (u32 i = 0; i < 4u; ++i)
-		be.SetCsSRV(i, {});
-	be.SetUAV(0, {});
-
-	// Pass 2: AMD FidelityFX RCAS sharpening & write back into rt_Generic_0
-	xrDX12::CDx12RenderTarget* rts[1] = { gen0Rt };
-	be.SetRenderTargets(1, rts, nullptr);
-	be.SetViewport(0.0f, 0.0f, float(Width), float(Height), 0.0f, 1.0f);
-	be.ResetScissor();
-	be.SetVS(m_vsNativeApply.get());
-	be.SetPS(m_psNativeRcasApply.get());
-	be.SetGS(nullptr);
-	be.SetHS(nullptr);
-	be.SetDS(nullptr);
-	be.SetInputLayout(nullptr, 0, 0);
-	be.SetCullMode(D3D12_CULL_MODE_NONE);
-	be.SetDepthState(false, false);
-	be.SetStencilState(false);
-	be.SetBlendState(false);
-	be.SetColorWriteMask(D3D12_COLOR_WRITE_ENABLE_ALL);
-	be.SetStageCBV(xrDX12::EShaderStage::Pixel, 0, cbAlloc.gpuAddr, cbAligned);
-	be.SetPsSRV(0, curHistRt->GetSrvIndex(), curHistRt);
-	be.SetPsSRV(1, mvRt->GetSrvIndex(), mvRt);
-	be.Draw(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, 3, 0);
-
-	// Clean up direct backend state so subsequent RCache passes (combine_2) rebind cleanly
-	be.SetPsSRV(0, {});
-	be.SetPsSRV(1, {});
-	RCache.set_VS(static_cast<SVS*>(nullptr));
-	RCache.set_PS(static_cast<ID3DPixelShader*>(nullptr));
-	RCache.set_Format(nullptr);
-	RCache.InvalidatePSResources(4);
-	RCache.InvalidateCSResources(4);
-	RCache.MarkRTDirty();
-
-	m_taaCurrentIdx = curIdx;
-	m_taaPrevViewProj = curViewProj;
-	m_taaHistoryValid = true;
 }
 
 void CRenderTarget::phase_smaa()

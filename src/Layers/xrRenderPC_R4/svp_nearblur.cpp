@@ -3,12 +3,12 @@
 #include "../xrRender/SkeletonX.h" // pip lens bone latch compensation for the skinned lens draws
 #include "../../xrEngine/igame_persistent.h" // pip env-driven eye pupil for the exit-pupil twilight dimming
 #include "../../xrEngine/environment.h"
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 #include "../../../gamedata/shaders/r3/scope_defines.h" // SCOPE_PHASE_* (kept in sync with the shader)
 #include "svp_optics.h" // pip svp_optic_eye_coupled, the data driven eyepiece gate
 #endif
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 
 // per-scope objective diameter in mm, resolved by the optics bus (spec cvar then authored w), 0 = none
 static float svp_objective_mm()
@@ -30,6 +30,7 @@ bool CRenderTarget::svp_nearblur_pass()
 		if (s_svp_nearblur)
 		{
 			// pip prefilter the svp color into a mip chain so each sparse ring area-averages its cell
+#if defined(USE_DX11)
 			if (m_svp_nb_mip_surf)
 			{
 				HW.pContext->CopySubresourceRegion(m_svp_nb_mip_surf, 0, 0, 0, 0, rt_Generic_0->pSurface, 0, nullptr);
@@ -37,6 +38,10 @@ bool CRenderTarget::svp_nearblur_pass()
 			}
 			if (t_svp_nearblur_src)
 				t_svp_nearblur_src->surface_set(m_svp_nb_mip_surf ? m_svp_nb_mip_surf : rt_Generic_0->pSurface);
+#else
+			if (t_svp_nearblur_src)
+				t_svp_nearblur_src->surface_set(rt_Generic_0->pSurface);
+#endif
 			if (t_svp_nearblur_pos)
 				t_svp_nearblur_pos->surface_set(rt_Position->pSurface);
 			u_setrt(Width, Height, rt_secondVP->pRT, nullptr, nullptr, nullptr);
@@ -87,7 +92,9 @@ bool CRenderTarget::svp_nearblur_pass()
 					s_nb_ms = Device.dwTimeGlobal;
 					const float g_dbg = powf(_max(maxR, 1.f), 1.f / 150.f) - 1.f; // 150 mirrors the shader NB_TAP_BUDGET
 					u32 mips = 0;
+#if defined(USE_DX11)
 					if (m_svp_nb_mip_surf) { D3D_TEXTURE2D_DESC d; m_svp_nb_mip_surf->GetDesc(&d); mips = d.MipLevels; }
+#endif
 					PipMsg("[SVP-NB] maxR=%.0fpx g=%.4f lodk=%.4f scatter=%d mips=%u", maxR, g_dbg, g_dbg, ps_r__svp_nearblur_scatter, mips);
 				}
 			}

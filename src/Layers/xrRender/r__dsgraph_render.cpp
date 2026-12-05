@@ -29,7 +29,7 @@ extern float r_ssaGLOD_start, r_ssaGLOD_end;
 
 ICF bool R4FullDetailRejectSpatial(ISpatial* spatial, bool normalPhase)
 {
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	if (ps_r4_full_detail_distance_scale >= 1.f || !normalPhase || !spatial || !g_pGamePersistent ||
 		!g_pGamePersistent->Environment().CurrentEnv)
 		return false;
@@ -126,7 +126,7 @@ static LPCSTR s_svp_objective_hud_bucket = nullptr;
 
 static bool svp_exact_hud_pose_window()
 {
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	extern bool svp_objective_hud_current();
 	return svp_objective_hud_current() && Device.true_pip_on;
 #else
@@ -136,7 +136,7 @@ static bool svp_exact_hud_pose_window()
 
 static bool svp_mode2_hud_window()
 {
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	extern int scope_svp_enabled;
 	auto& vp = Device.m_SecondViewport;
 	return scope_svp_enabled >= 2 && Device.true_pip_on && vp.IsSVPFrame();
@@ -147,7 +147,7 @@ static bool svp_mode2_hud_window()
 
 static bool svp_objective_hud_window()
 {
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	auto& vp = Device.m_SecondViewport;
 	const bool on_rt = CRenderThread::IsOnRenderThread();
 	const u32 cam_frame = on_rt ? Device.m_rt_view.svp_camera_frame : vp.svp_camera_frame;
@@ -168,13 +168,13 @@ static bool svp_reject_hud_window()
 
 struct SSvpHudPosePass
 {
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	bool frozen;
 	bool history;
 #endif
 	SSvpHudPosePass(bool active, bool write_history)
 	{
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 		extern bool g_svp_hud_frozen_pass;
 		extern bool g_svp_hud_history_write;
 		frozen = g_svp_hud_frozen_pass;
@@ -188,7 +188,7 @@ struct SSvpHudPosePass
 	}
 	~SSvpHudPosePass()
 	{
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 		extern bool g_svp_hud_frozen_pass;
 		extern bool g_svp_hud_history_write;
 		g_svp_hud_frozen_pass = frozen;
@@ -268,7 +268,7 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 		//	//new feature
 		//}
 		V->Render(calcLOD(svp_ssa(item.ssa), V->vis.sphere.R));
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 		if (s_svp_objective_suppress_wpnfx)
 		{
 			extern void svp_objective_hud_note_draw(u8);
@@ -561,6 +561,8 @@ void CDSGraphManager::r_dsgraph_render_sorted_hud()
 		if (dd.Format == sd.Format && dd.SampleDesc.Count == sd.SampleDesc.Count && dd.Width == sd.Width && dd.Height == sd.Height)
 			HW.pContext->CopyResource(dst, src);
 	}
+#elif RENDER==R_R5
+	RImplementation.Target->copy_rt(RImplementation.Target->rt_Accumulator, RImplementation.Target->rt_Generic_0);
 #endif
 	const bool clear_hud = svp_clear_shared_list(true);
 	if (svp_reject_hud_window())
@@ -1114,7 +1116,7 @@ void CDSGraphManager::r_dsgraph_render_ui_3d()
             RCache.set_Shader(RImplementation.Target->s_ui_icons[visual->skinning + 1]);
             RCache.set_Textures(visual->shader->E[0]->passes[0]->T);
             RCache.set_xform_world(*item.pMatrix);
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
             RImplementation.apply_object(nullptr);
             RImplementation.apply_lmaterial();
 #endif
@@ -1126,7 +1128,7 @@ void CDSGraphManager::r_dsgraph_render_ui_3d()
 #if RENDER != R_R1
     render_icons(RGraph.mapUI3DEmissive);
 #endif
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
     render_icons(RGraph.mapUI3DSorted, true);
 #else
     render_icons(RGraph.mapUI3DSorted);

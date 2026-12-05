@@ -4,13 +4,13 @@
 #include "../../xrEngine/igame_persistent.h" // pip env-driven eye pupil for the exit-pupil twilight dimming
 #include "../../xrEngine/environment.h"
 #include "../../xrEngine/svp_gameplay_cvars.h"
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 #include "../../../gamedata/shaders/r3/scope_defines.h" // SCOPE_PHASE_* (kept in sync with the shader)
 #include "svp_physical_optics.h" // pip physical aperture math (exit pupil, virtual eye follower)
 #include "svp_optics.h"
 #endif
 
-#if defined(USE_DX11)	//  Redotix99: for 3D Shader Based Scopes 		(sorry for using the nightvision phase file)
+#if defined(USE_DX11) || defined(USE_DX12)	//  Redotix99: for 3D Shader Based Scopes 		(sorry for using the nightvision phase file)
 struct SSvpObjectiveHudState
 {
 	u32 frame = u32(-1);
@@ -447,7 +447,11 @@ void CRenderTarget::phase_scope_debug()
 		return;
 
 	// snapshot the finished main view so the overlay can sample it without reading the RT it draws into
+#if defined(USE_DX12)
+	copy_rt(rt_secondVP, rt_Generic_0);
+#else
 	HW.pContext->CopyResource(rt_secondVP->pSurface, rt_Generic_0->pSurface);
+#endif
 
 	auto M = RImplementation.TargetMain;
 	auto S = RImplementation.TargetSVP;
@@ -552,6 +556,7 @@ void CRenderTarget::stamp_svp_corner_mask()
 void CRenderTarget::phase_svp_capture()
 {
 	PIX_EVENT(PHASE_SCOPE_SVP_CAPTURE);
+#if defined(USE_DX11)
 	if (ps_r__svp_dlss != 0)
 	{
 		// pip DLSS seam: assemble SvpDlssInputs from the SVP target + cached consts, then EvalSVP_DLSS (stub for now)
@@ -581,13 +586,19 @@ void CRenderTarget::phase_svp_capture()
 		EvalSVP_DLSS(in);
 		return;
 	}
+#endif
 	// pip near-field defocus, thermal falls through to the plain copy
 	if (svp_nearblur_pass()) return;
 	// rt_secondVP alpha is garbage (nothing writes it) and must stay UNREAD, the scope shaders sample
 	// .rgb only and the lens composite blends srcalpha with its OWN forced o.a, never the source alpha
+#if defined(USE_DX12)
+	copy_rt(rt_secondVP, rt_Generic_0);
+#else
 	HW.pContext->CopyResource(rt_secondVP->pSurface, rt_Generic_0->pSurface);
+#endif
 }
 
+#if defined(USE_DX11)
 // pip DLSS-SR eval, a passthrough stub. TODO Ascii replaces the body with the Streamline eval,
 // the SvpDlssInputs signature and the seam call are frozen, no sl::/NGX symbols here
 void CRenderTarget::EvalSVP_DLSS(const SvpDlssInputs& in)
@@ -595,6 +606,7 @@ void CRenderTarget::EvalSVP_DLSS(const SvpDlssInputs& in)
 	// a real eval restores via Target->SetActive(true) then unbinds the CS stage, the copy needs none
 	HW.pContext->CopyResource(rt_secondVP->pSurface, rt_Generic_0->pSurface);
 }
+#endif
 
 void CRenderTarget::svp_objective_hud_prepare(bool svp_follows)
 {
@@ -1668,13 +1680,23 @@ void CRenderTarget::phase_3DSSReticle()
 		if (!(svp && ps_r__svp_skip_pos_copy))
 		{
 			svp_copy_begin(SVP_CP_PASS, rt_copy_bytes(rt_Generic_2));
+#if defined(USE_DX12)
+			copy_rt(rt_Generic_2, RImplementation.Target->rt_Position);
+#else
 			HW.pContext->CopyResource(rt_Generic_2->pTexture->surface_get(), RImplementation.Target->rt_Position->pTexture->surface_get());
+#endif
 			svp_copy_end(SVP_CP_PASS);
 		}
 
 		// Feed s_prev_frame ($user$generic_temp) only when 3DSS ADS Shader Switcher transparent HUD meshes are present
 		if (!RImplementation.GMBase.RGraph.mapTransparentHUDSorted.empty() && rt_Generic_temp && rt_Generic_0)
+		{
+#if defined(USE_DX12)
+			copy_rt(rt_Generic_temp, rt_Generic_0);
+#else
 			HW.pContext->CopyResource(rt_Generic_temp->pTexture->surface_get(), rt_Generic_0->pTexture->surface_get());
+#endif
+		}
 
 		u_setrt(RImplementation.Target->rt_Generic_0, nullptr, RImplementation.Target->rt_Position, RImplementation.Target->baseZB);
 		RCache.set_CullMode(CULL_CCW);
@@ -1831,9 +1853,14 @@ void CRenderTarget::phase_3DSSReticle()
 	}
 
 	// legacy 3D-fake / fake-SVP reticle, the stock path when true_pip is off
+#if defined(USE_DX12)
+	copy_rt(rt_Generic_2, RImplementation.Target->rt_Position);
+	copy_rt(rt_Generic_temp, rt_Generic_0);
+#else
 	HW.pContext->CopyResource(rt_Generic_2->pTexture->surface_get(), RImplementation.Target->rt_Position->pTexture->surface_get());
 
 	HW.pContext->CopyResource(rt_Generic_temp->pTexture->surface_get(), rt_Generic_0->pTexture->surface_get());
+#endif
 
 	u_setrt(RImplementation.Target->rt_Generic_0, RImplementation.Target->rt_Position, 0, HW.pBaseZB);
 

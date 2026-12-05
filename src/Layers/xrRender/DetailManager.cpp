@@ -102,9 +102,14 @@ CDetailManager::CDetailManager()
 	hw_BatchSize = 0;
 	hw_VB = 0;
 	hw_IB = 0;
+#if defined(USE_DX11) || defined(USE_DX12)
 #ifdef USE_DX11
 	hw_instanceVB = 0;
 	hw_instanceSRV = 0;
+#endif
+#ifdef USE_DX12
+	hw_instanceBuf_dx12 = nullptr;
+#endif
 	hw_frame_filled = u32(-1);
 	hw_instance_cap = 0;
 	hw_instancing = false;
@@ -550,7 +555,7 @@ void CDetailManager::UpdateVisibleM()
 							if (ssa > r_ssaCHEAP) vis_id = Item.vis_ID;
 
 							Item.scale_calculated = scale;
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 							Item.hw_packed.scale = scale;
 #endif
 
@@ -559,7 +564,7 @@ void CDetailManager::UpdateVisibleM()
 							if (S.hidden)
 							{
 								Item.alpha = 0;
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 								Item.hw_packed.alpha = 0;
 #endif
 								S.hidden = false;
@@ -567,7 +572,7 @@ void CDetailManager::UpdateVisibleM()
 							Item.alpha_target = 1;
 							Item.distance = dist_sq;
 							Item.position = S.vis.sphere.P;
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 							Item.radius = S.vis.sphere.R;
 #endif
 						}

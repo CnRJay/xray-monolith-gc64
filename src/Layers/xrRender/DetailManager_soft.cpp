@@ -133,8 +133,10 @@ void CDetailManager::soft_Render()
 				RCache.Render(D3DPT_TRIANGLELIST, vBase, 0, vCount_Lock, iBase, dwNumPrimitives);
 			}
 		}
-		// Clean up
-		_vis.clear_not_free();
+		// Clean up (preserve visible grass set when True PIP SVP pass renders second)
+		extern bool g_svp_defer_detail_clear;
+		if (!g_svp_defer_detail_clear)
+			_vis.clear_not_free();
 	}
 }
 

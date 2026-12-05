@@ -8,9 +8,16 @@
 #include "../xrRender/light_db.h"
 #include "../xrRender/r__dsgraph_types.h"
 #include "../xrRenderPC_R4/r2_types.h"
+#include <functional>
 #include <memory>
 
 class light;
+class CNativeGraphics;
+class CNativeLighting;
+class CNativeWorldGI;
+class CVolumetricFroxels;
+class CNativePost;
+class CNativeWindField;
 namespace xrDX12 { class CDx12ShaderModule; }
 
 u32 svp_render_extent();
@@ -100,7 +107,6 @@ public:
 	ref_rt rt_pp_bloom;
 	ref_rt rt_sunshafts_0, rt_sunshafts_1;
 	ref_rt rt_smaa_edgetex, rt_smaa_blendtex;
-	ref_rt rt_taa_history[2];
 	ref_rt rt_Bloom_1, rt_Bloom_2;
 	ref_rt rt_LUM_64, rt_LUM_8;
 	ref_rt rt_LUM_pool[2];
@@ -168,6 +174,24 @@ public:
 	ref_shader s_menu;
 	ref_shader s_postprocess;
 	ref_shader s_ui_icons[6];
+	ref_shader s_ui_3d_icons_postprocess;
+
+	// True PIP scope glue shaders & named texture aliases (lazily initialized in EnsureScopeShaders)
+	ref_shader s_scope_color_write;
+	ref_shader s_scope_depth_write;
+	ref_shader s_scope_debug;
+	ref_shader s_scope_lensfx;
+	ref_shader s_svp_nearblur;
+	ref_shader s_svp_distort_stamp;
+	ref_shader s_svp_taa_stamp;
+	ref_texture t_svp_nearblur_src;
+	ref_texture t_svp_nearblur_pos;
+	ref_texture t_svp_secondvp;
+	ref_texture t_svp_generic2;
+	ref_texture t_svp_heat;
+	ref_texture t_svp_tonemap;
+	bool m_scope_shaders_ready = false;
+	bool m_svp_dlss_built = false;
 
 	ref_geom g_combine;
 	ref_geom g_combine_VP;
@@ -182,6 +206,7 @@ public:
 	ref_geom g_accum_omnipart;
 	ref_geom g_accum_volumetric;
 	ref_geom g_KD;
+	ref_geom g_postprocess;
 
 	ID3DVertexBuffer* g_accum_point_vb = nullptr;
 	ID3DIndexBuffer*  g_accum_point_ib = nullptr;
@@ -212,6 +237,9 @@ public:
 	u32   param_color_map_influence_dummy = 0;
 	float param_color_map_influence = 0.0f;
 	float param_color_map_interpolate = 0.0f;
+	float im_noise_time = 0.0f;
+	u32   im_noise_shift_w = 0;
+	u32   im_noise_shift_h = 0;
 	ColorMapManager color_map_manager;
 
 	// Dimensions (display & render)
@@ -227,14 +255,15 @@ public:
 	Fvector2 m_taa_jitter{ 0.0f, 0.0f };
 	Fvector2 m_taa_jitter_prev{ 0.0f, 0.0f };
 
-	// Native DX12 TAA + RCAS temporal state
-	bool     m_taaShadersInit = false;
-	bool     m_taaHistoryValid = false;
-	u32      m_taaCurrentIdx = 0;
-	Fmatrix  m_taaPrevViewProj = Fidentity;
-	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csNativeTaa;
-	std::unique_ptr<xrDX12::CDx12ShaderModule> m_vsNativeApply;
-	std::unique_ptr<xrDX12::CDx12ShaderModule> m_psNativeRcasApply;
+	// Native DX12 Compute Graphics Stack (1:1 DX11 parity)
+	CNativeGraphics*   m_native_gfx = nullptr;
+	CNativeLighting*   m_native_lighting = nullptr;
+	CNativeWorldGI*    m_native_world_gi = nullptr;
+	CVolumetricFroxels* m_froxels = nullptr;
+	CNativePost*       m_native_post = nullptr;
+	CNativeWindField*  m_native_wind = nullptr;
+	bool               m_taa_seed_history = false;
+	bool               m_ssfx_il_cleared = false;
 
 	// Deferred frame state
 	bool     m_bHasActiveVolumetric = false;
@@ -248,10 +277,22 @@ public:
 	CRenderTarget(u32 w, u32 h, bool mainTarget);
 	~CRenderTarget() override;
 
-	void SetActive();
+	void SetActive(bool force = false);
 	bool IsScaled() const { return m_isScaled; }
 	void SwitchToDisplayResolution();
 	void SwitchToRenderResolution();
+	void EnsureScopeShaders();
+	void phase_scope_debug();
+	void stamp_svp_corner_mask();
+	void phase_svp_capture();
+	bool svp_nearblur_pass();
+	void draw_scope(ref_shader se, std::function<void()> bind);
+	void svp_objective_hud_prepare(bool svp_follows);
+	void svp_objective_hud_report();
+	u32  draw_reflex(bool svp = false);
+	u32  draw_transparent_hud();
+	bool draw_hybrid_reflex();
+	void phase_3DSSReticle();
 
 	// RT Binding helpers
 	void u_setrt(const ref_rt& _1, const ref_rt& _2, const ref_rt& _3, const ref_rt& _4, ID3DDepthStencilView* zb);
@@ -312,14 +353,29 @@ public:
 	void disable_aniso() {}
 
 	// Post-processing & Combine
+	ref_rt& post_dest_rt();
+	void post_commit(ref_rt& dest_rt);
+	void phase_sunshafts();
+	void phase_blur();
+	void phase_pp_bloom();
+	void phase_dof();
+	void phase_gasmask_drops();
+	void phase_gasmask_dudv();
+	void phase_nightvision();
+	bool svp_nvg_pass();
+	void phase_fakescope();
+	void phase_heatvision();
+	void phase_lut();
+	void phase_pp();
+	void phase_ui_3d_icons_postprocess();
 	void phase_bloom();
 	void phase_luminance();
 	void phase_combine();
-	void phase_native_taa();
 	void phase_smaa();
 	void phase_combine_volumetric();
 	void phase_menu_pp();
 	void phase_copy_to_backbuffer(const ref_rt& src);
+	void InvalidateNativeHistory();
 
 	// Queries / compatibility helpers
 	bool need_to_render_sunshafts();

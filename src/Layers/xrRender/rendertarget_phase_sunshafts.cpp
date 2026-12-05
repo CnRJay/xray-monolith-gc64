@@ -165,7 +165,7 @@ void CRenderTarget::phase_sunshafts()
 	combining sunshafts texture and image fo further processing
 	*/
 	// Set RT's
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	u_setrt(rt_Generic, 0, 0, HW.pBaseZB);
 #else
 	u_setrt(rt_Generic_0, 0, 0, HW.pBaseZB);
@@ -199,7 +199,7 @@ void CRenderTarget::phase_sunshafts()
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
 	RCache.set_Stencil(FALSE);
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	post_commit(rt_Generic);
 #elif defined(USE_DX10)
 	HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), rt_Generic->pTexture->surface_get());

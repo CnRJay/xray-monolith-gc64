@@ -77,6 +77,7 @@ namespace xrDX12
 		ID3D12GraphicsCommandList7* GetCommandList7() const { return m_directCmdList7.Get(); }
 
 		ID3D12Resource*             GetCurrentBackBuffer() const;
+		ID3D12Resource*             GetMainDepthResource() const { return m_depthBuffer.Get(); }
 		D3D12_CPU_DESCRIPTOR_HANDLE GetCurrentBackBufferRtv() const;
 		D3D12_CPU_DESCRIPTOR_HANDLE GetMainDepthDsv() const;
 		D3D12_CPU_DESCRIPTOR_HANDLE GetDepthDsv() const { return GetMainDepthDsv(); }
