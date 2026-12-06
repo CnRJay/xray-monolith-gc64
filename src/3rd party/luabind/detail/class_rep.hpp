@@ -196,6 +196,7 @@ namespace luabind { namespace detail
 		// called from the metamethod for __index
 		// obj is the object pointer
 		static int static_class_gettable(lua_State* L);
+		void prepare_static_lookup(lua_State* L);
 
 		void* convert_to(LUABIND_TYPE_INFO target_type, const object_rep* obj, void*) const;
 

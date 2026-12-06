@@ -39,6 +39,8 @@ private:
 	u32 m_last_update_time;
 	u32 m_update_rate;
 #endif // USE_SCHEDULER_IN_AGENT_MANAGER
+	u32 m_relcase_frame = u32(-1);
+	xr_vector<u32> m_relcase_object_ids;
 
 private:
 	void init_scheduler();

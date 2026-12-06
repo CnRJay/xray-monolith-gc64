@@ -101,6 +101,25 @@ public:
 	u32				m_xform_frame, m_parent_p_frame, m_parent_u_frame;
 	Fmatrix			m_xform;
 
+#if RENDER == R_R4
+	// Persistent GPU static shadow depth cache slot (lights_render.cpp);
+	// swaying trees and dynamic casters are overlaid over the blitted static depth every frame.
+	struct _smap_cache
+	{
+		u16			cell = 0;
+		u8			cells = 0;
+		u16			x = 0, y = 0;
+		bool		valid = false;
+		bool		static_casters = false;
+		bool		has_trees = false;
+		bool		uncacheable = false;
+		u32			size = 0;
+		u32			used_frame = 0;
+		float		camera_distance = 0.f;
+		Fmatrix		combine = Fidentity;
+	}				smap_cache;
+#endif
+
 	struct _vis		{
 		u32			frame2test;		// frame the test is sheduled to
 		u32			queryframe;		// frame queries are issued on

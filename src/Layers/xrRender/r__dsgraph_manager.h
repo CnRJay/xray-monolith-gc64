@@ -78,6 +78,7 @@ public:
 
 	virtual void add_Static(IRenderVisual* pVisual, CFrustum& frustum, u32 planes);
 	virtual void add_Static_MultiFrustum(IRenderVisual* pVisual, const xr_vector<CFrustum>& frustums, const xr_vector<u32>& masks);
+	void add_Static_MultiFrustumImpl(IRenderVisual* piVisual, const xr_vector<CFrustum>& frustums, const u32* masks, u32 maskCount);
 	void add_leaf_Static(dxRender_Visual* pVisual);
 	void add_leafs_Static(xr_vector<dxRender_Visual*>& children);
 	void add_leafs_Static(xr_vector<IRenderVisual*>& children);
@@ -90,7 +91,7 @@ public:
 	void r_dsgraph_insert_dynamic(dxRender_Visual* pVisual, Fmatrix* xform);
 
 	void AddToRenderQueue(R_dsgraph::RenderQueue& queue, const R_dsgraph::DSGraphItem<u32, false>& item, const SPass& pass);
-	void r_dsgraph_render_graph(R_dsgraph::RenderQueueArray& queue, u32 _priority, bool _clear = true, bool static_geometry = true);
+	void r_dsgraph_render_graph(R_dsgraph::RenderQueueArray& queue, u32 _priority, bool _clear = true, bool static_geometry = true, u8 tree_filter = 0);
 
 	// pip SVP geometry cull, active only between begin/end which renderGBuffer brackets around the SVP pass
 	static void svp_cull_begin(Fmatrix& full_xform, bool cull_world);
@@ -105,10 +106,10 @@ public:
 		r_dsgraph_render_static(_priority, _clear);
 		r_dsgraph_render_dynamic(_priority, _clear);
 	}
-	IC void r_dsgraph_render_static(u32 _priority, bool _clear = true)
+	IC void r_dsgraph_render_static(u32 _priority, bool _clear = true, u8 tree_filter = 0)
 	{
 		PROF_EVENT("r_dsgraph_render_static", PROF_CAT(Rendering));
-		r_dsgraph_render_graph(RGraph.mapStaticPasses, _priority, _clear);
+		r_dsgraph_render_graph(RGraph.mapStaticPasses, _priority, _clear, true, tree_filter);
 	};
 	IC void	r_dsgraph_render_dynamic(u32 _priority, bool _clear = true)
 	{

@@ -1621,15 +1621,21 @@ void CAI_Stalker::BoneCallback(CBoneInstance* B)
 {
 	CAI_Stalker* self = static_cast<CAI_Stalker*>(B->callback_param());
 	self->LookAtActor(B);
-//<<<<<<< HEAD
-//	//R_ASSERT2(_valid(B->mTransform), "CAI_Stalker::BoneCallback");
-//=======
-//	
-//	if (!_valid(B->mTransform)) {
-//		Msg("![CAI_Stalker::BoneCallback] invalid mTransform for %s, section %s, id %d", self->cName().c_str(), self->cNameSect().c_str(), self->ID());
-//		R_ASSERT(false);
-//	}
-//>>>>>>> svp/release
+}
+
+u32 CAI_Stalker::UpdateCL_Period() const
+{
+	if (!g_Alive())
+		return 0;
+
+	const Fvector to_object = Fvector().sub(Position(), Device.vCameraPosition);
+	const float distance = to_object.magnitude();
+	const bool in_view = to_object.dotproduct(Device.vCameraDirection) > 0.5f * distance; // ~60 deg half-angle
+	const float perceived = in_view ? Device.GetPerceivedDist(Position()) : distance;
+	if (perceived < (in_view ? 40.f : 12.f))
+		return 0;
+
+	return perceived < (in_view ? 100.f : 40.f) ? 33 : 66;
 }
 
 void CAI_Stalker::AdjustHeadOrientation(float targetPitch, float targetYaw, float targetRoll)

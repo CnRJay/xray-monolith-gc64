@@ -1423,6 +1423,8 @@ CGameObject& CScriptGameObject::object() const
 	return (*m_game_object);
 }
 
+#include "HudMaterialState.h"
+
 //////////////////////////////////////////////////////////////////////////
 // Shader / Textures Magic
 ::luabind::object get_shaders(IRenderVisual* vis)
@@ -1475,7 +1477,21 @@ CGameObject& CScriptGameObject::object() const
 		CActor* act = smart_cast<CActor*>(&object());
 		CHudItem* itm = smart_cast<CHudItem*>(&object());
 		if (itm)
+		{
+			if (const HudMaterialState* state = itm->DeferredHudMaterials())
+			{
+				::luabind::object table = ::luabind::newtable(ai().script_engine().lua());
+				for (const HudMaterialEntry& entry : state->entries)
+				{
+					::luabind::object material = ::luabind::newtable(ai().script_engine().lua());
+					material["shader"] = entry.shader.c_str();
+					material["texture"] = entry.texture.c_str();
+					table[entry.id] = material;
+				}
+				return table;
+			}
 			k = itm->HudItemData()->m_model;
+		}
 		else if (act)
 			k = g_player_hud->m_model->dcast_PKinematics();
 	}
@@ -1502,7 +1518,21 @@ CGameObject& CScriptGameObject::object() const
 		CActor* act = smart_cast<CActor*>(&object());
 		CHudItem* itm = smart_cast<CHudItem*>(&object());
 		if (itm)
+		{
+			if (const HudMaterialState* state = itm->DeferredHudMaterials())
+			{
+				::luabind::object table = ::luabind::newtable(ai().script_engine().lua());
+				for (const HudMaterialEntry& entry : state->entries)
+				{
+					::luabind::object material = ::luabind::newtable(ai().script_engine().lua());
+					material["shader"] = entry.shader_default.c_str();
+					material["texture"] = entry.texture_default.c_str();
+					table[entry.id] = material;
+				}
+				return table;
+			}
 			k = itm->HudItemData()->m_model;
+		}
 		else if (act)
 			k = g_player_hud->m_model->dcast_PKinematics();
 	}
@@ -1669,7 +1699,11 @@ void CScriptGameObject::SetShaderTexture(int id, LPCSTR shader, LPCSTR texture, 
         CActor* act = smart_cast<CActor*>(&object());
         CHudItem* itm = smart_cast<CHudItem*>(&object());
         if (itm)
+        {
+            if (itm->DeferHudMaterialChange(id, shader, texture, false))
+                return;
             k = itm->HudItemData()->m_model;
+        }
         else if (act)
         {
             set_shader_tex(g_player_hud->m_model->dcast_RenderVisual(), id, shader, texture);
@@ -1695,7 +1729,11 @@ void CScriptGameObject::ResetShaderTexture(int id, bool bHud)
 		CActor* act = smart_cast<CActor*>(&object());
 		CHudItem* itm = smart_cast<CHudItem*>(&object());
 		if (itm)
+		{
+			if (itm->DeferHudMaterialChange(id, nullptr, nullptr, true))
+				return;
 			k = itm->HudItemData()->m_model;
+		}
 		else if (act)
 		{
 			reset_shader_tex(g_player_hud->m_model->dcast_RenderVisual(), id);

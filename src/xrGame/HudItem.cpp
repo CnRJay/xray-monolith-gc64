@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "HudItem.h"
+#include "HudMaterialState.h"
 #include "physic_item.h"
 #include "actor.h"
 #include "actoreffector.h"
@@ -79,6 +80,7 @@ void CHudItem::DeleteHudItemData()
 {
 	xr_delete(m_attachable);
 	m_attachable = nullptr;
+	xr_delete(m_hud_materials);
 }
 
 void CHudItem::Load(LPCSTR section)
@@ -963,9 +965,82 @@ attachable_hud_item* CHudItem::HudItemData()
 		m_attachable = xr_new<attachable_hud_item>(g_player_hud);
 		m_attachable->m_parent_hud_item = this;
 		m_attachable->load(hud_sect);
+		if (m_hud_materials)
+		{
+			IRenderVisual* visual = m_attachable->m_model->dcast_RenderVisual();
+			for (const HudMaterialEntry& entry : m_hud_materials->entries)
+			{
+				if (!entry.changed)
+					continue;
+				for (xr_vector<IRenderVisual*>* children :
+					{ visual->get_children(), visual->get_children_invisible() })
+				{
+					if (!children)
+						continue;
+					for (IRenderVisual* child : *children)
+						if (child->getID() == entry.id)
+							child->SetShaderTexture(entry.shader_request.c_str(), entry.texture.c_str());
+				}
+			}
+			xr_delete(m_hud_materials);
+		}
 	}
 
 	return m_attachable;
+}
+
+const HudMaterialState* CHudItem::DeferredHudMaterials()
+{
+	if (m_attachable || !g_player_hud)
+		return nullptr;
+	CEntityAlive* parent = smart_cast<CEntityAlive*>(object().H_Parent());
+	if (!parent || parent->cast_actor())
+		return nullptr;
+	if (m_hud_materials)
+		return m_hud_materials;
+	if (!hud_sect.size() || !pSettings->line_exist(hud_sect, "item_visual"))
+		return nullptr;
+
+	LPCSTR requested = pSettings->r_string(hud_sect, "item_visual");
+	if (!requested || !requested[0] || xr_strlen(requested) >= sizeof(string_path))
+		return nullptr;
+	string_path normalized, filename;
+	xr_strcpy(normalized, requested);
+	xr_strlwr(normalized);
+	if (char* extension = strext(normalized))
+		*extension = 0;
+	if (xr_strlen(normalized) + sizeof(".ogf") > sizeof(filename))
+		return nullptr;
+	strconcat(sizeof(filename), filename, normalized, ".ogf");
+	IReader* reader = FS.r_open(normalized);
+	if (!reader)
+		reader = FS.r_open("$level$", filename);
+	if (!reader)
+		reader = FS.r_open("$game_meshes$", filename);
+	if (!reader)
+		return nullptr;
+
+	HudMaterialState* state = xr_new<HudMaterialState>();
+	const int length = reader->length();
+	const bool supported = length > 0 && length <= 64 * 1024 * 1024 &&
+		hud_material_detail::read_ogf(static_cast<const u8*>(reader->pointer()),
+			static_cast<u32>(length), *state);
+	FS.r_close(reader);
+	if (!supported)
+	{
+		xr_delete(state);
+		return nullptr;
+	}
+	m_hud_materials = state;
+	return state;
+}
+
+bool CHudItem::DeferHudMaterialChange(int id, LPCSTR shader, LPCSTR texture, bool reset)
+{
+	if (!DeferredHudMaterials())
+		return false;
+	m_hud_materials->change(id, shader, texture, reset);
+	return true;
 }
 
 bool CHudItem::IsAttachedToHUD()

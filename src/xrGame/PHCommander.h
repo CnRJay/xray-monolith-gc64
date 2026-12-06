@@ -61,7 +61,7 @@ class CPHCall
 public:
 	CPHCall(CPHCondition* condition, CPHAction* action);
 	~CPHCall();
-	void check();
+	void check(const bool* cancelled = nullptr);
 	bool obsolete();
 	bool equal(CPHReqComparerV* cmp_condition, CPHReqComparerV* cmp_action);
 	bool is_any(CPHReqComparerV* v);
@@ -80,6 +80,10 @@ class CPHCommander :
 	PHCALL_STORAGE m_calls;
 	PHCALL_STORAGE m_calls_as_add_buffer;
 	PHCALL_STORAGE m_calls_as_remove_buffer;
+	bool m_updating = false;
+	CPHCall* m_current_call = nullptr;
+	bool m_current_call_removed = false;
+	void release_call(CPHCall*& call);
 public:
 	~CPHCommander();
 

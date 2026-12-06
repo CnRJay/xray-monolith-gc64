@@ -9,6 +9,7 @@
 #pragma once
 
 #include "memory_space.h"
+#include "memory_object_index.h"
 
 #ifdef DEBUG
 #	define USE_SELECTED_SOUND
@@ -49,6 +50,7 @@ private:
 
 private:
 	SOUNDS* m_sounds;
+	mutable CMemorySlotIndex m_object_index;
 	PRIORITIES m_priorities;
 	u32 m_max_sound_count;
 
@@ -97,6 +99,8 @@ public:
 
 public:
 	IC const SOUNDS& objects() const;
+	const CSoundObject* object_by_id(ALife::_OBJECT_ID id) const;
+	u32 find_object_index(ALife::_OBJECT_ID id) const;
 #ifdef USE_SELECTED_SOUND
 	IC		const CSoundObject	*sound					() const;
 #endif

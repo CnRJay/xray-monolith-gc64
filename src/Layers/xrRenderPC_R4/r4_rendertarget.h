@@ -197,6 +197,12 @@ public:
 	// smap
 	ref_rt rt_smap_surf; // 32bit,		color
 	ref_rt rt_smap_depth; // 24(32) bit,	depth
+	ref_rt rt_smap_cache; // persistent 2x1 static light shadow depth cache page (main target only)
+	ID3D11VertexShader* smap_cache_clear_vs = nullptr;
+	ID3D11PixelShader* smap_cache_copy_ps = nullptr;
+	ID3D11Buffer* smap_cache_copy_cb = nullptr;
+	ID3D11DepthStencilState* smap_cache_clear_depth = nullptr;
+	ID3D11RasterizerState* smap_cache_clear_raster = nullptr;
 	ref_rt rt_smap_depth_far; // cached far sun cascade shadowmap
 	ref_rt rt_smap_depth_vista; // cached 4th distant vista sun cascade shadowmap (160m-480m)
 	ref_rt rt_smap_depth_minmax; //	is used for min/max sm
@@ -561,6 +567,10 @@ public:
 	void phase_smap_direct_tsh(light* L, u32 sub_phase);
 	void phase_smap_spot_clear(ref_rt smap);
 	void phase_smap_spot(light* L);
+	void phase_smap_cache(light* L);
+	void smap_cache_blit(light* L);
+	void smap_cache_triangle(ID3D11DepthStencilView* dsv, ID3D11PixelShader* ps_new,
+		ID3D11ShaderResourceView* srv_new, ID3D11DepthStencilState* depth_state = nullptr);
 	void phase_smap_spot_tsh(light* L);
 	void phase_accumulator();
 	void phase_vol_accumulator();

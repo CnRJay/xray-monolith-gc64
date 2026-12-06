@@ -28,6 +28,7 @@
 #include "movement_manager.h"
 #include "script_callback_ex.h"
 #include "game_object_space.h"
+#include "actor.h"
 #include "profiler.h"
 
 void __stdcall ActionCallback(IKinematics* tpKinematics);
@@ -46,6 +47,9 @@ CScriptEntity::~CScriptEntity()
 void CScriptEntity::init()
 {
 	m_current_sound = 0;
+	m_script_sound_callback = nullptr;
+	for (auto& slot : m_recent_sounds)
+		slot = SRecentSound{};
 	ResetScriptData();
 }
 
@@ -730,13 +734,39 @@ const CScriptEntityAction* CScriptEntity::GetActionByIndex(u32 action_index) con
 	return (m_tpActionQueue[action_index]);
 }
 
+CScriptCallbackEx<void>& CScriptEntity::script_sound_callback()
+{
+	if (!m_script_sound_callback)
+		m_script_sound_callback = &object().callback(GameObject::eSound);
+	return *m_script_sound_callback;
+}
+
+bool CScriptEntity::repeated_sound(const CSavedSound& sound)
+{
+	// In firefights NPCs hear hundreds of sounds/sec from the same shooter; suppress duplicate
+	// Lua eSound callbacks within the window unless the new sound is significantly louder.
+	// C++ CSoundMemoryManager still records every sound.
+	const u32 hash = (sound.m_game_object_id * 0x9E3779B1u) ^ (u32(sound.m_sound_type) * 0x85EBCA6Bu);
+	SRecentSound& slot = m_recent_sounds[(hash >> 16) & (recent_sounds_count - 1)];
+	const u32 now = Device.dwTimeGlobal;
+	const u32 window = (g_actor && sound.m_game_object_id == g_actor->ID()) ? 200u : 1000u;
+	if (slot.who == sound.m_game_object_id && slot.type == sound.m_sound_type &&
+		now - slot.time < window && sound.m_sound_power <= slot.power * 1.25f)
+		return true;
+	slot.who = sound.m_game_object_id;
+	slot.type = sound.m_sound_type;
+	slot.time = now;
+	slot.power = sound.m_sound_power;
+	return false;
+}
+
 void CScriptEntity::sound_callback(const CObject* object, int sound_type, const Fvector& position, float sound_power)
 {
 	PROF_EVENT("IGame_Level::SoundEvent_Dispatch", PROF_CAT(Script));
 	if (!smart_cast<const CGameObject*>(object))
 		return;
 
-	if (!this->object().callback(GameObject::eSound))
+	if (!script_sound_callback())
 		return;
 
 	m_saved_sounds.push_back(
@@ -767,12 +797,17 @@ int CScriptEntity::get_enemy_strength()
 void CScriptEntity::process_sound_callbacks()
 {
 	PROF_EVENT("CScriptEntity::process_sound_callbacks", PROF_CAT(Script));
+	if (m_saved_sounds.empty())
+		return;
+	CScriptCallbackEx<void>& cb = script_sound_callback();
 	xr_vector<CSavedSound>::const_iterator I = m_saved_sounds.begin();
 	xr_vector<CSavedSound>::const_iterator E = m_saved_sounds.end();
 	for (; I != E; ++I)
 	{
+		if (repeated_sound(*I))
+			continue;
 		PROF_EVENT("Sound: deferred Lua hearing callback", PROF_CAT(Script));
-		object().callback(GameObject::eSound)(
+		cb(
 			object().lua_game_object(),
 			(*I).m_game_object_id,
 			(*I).m_sound_type,

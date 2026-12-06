@@ -709,6 +709,14 @@ void CWeaponMagazined::UpdateSounds()
 	if (Device.dwFrame == dwUpdateSounds_Frame)
 		return;
 
+	// Early-out for silent weapons: avoids forcing main-thread get_LastFP() / CalculateBones()
+	// and avoids pushing no-op delegates onto Device.seqParallel every frame.
+	if (!m_sounds.HasActive3DSounds())
+	{
+		dwUpdateSounds_Frame = Device.dwFrame;
+		return;
+	}
+
 	// demonized: put updates of m_sounds into second thread
 	if (g_bootComplete && mt_UpdateWeaponSounds && dwUpdateSounds_Frame != 0 )
 	{

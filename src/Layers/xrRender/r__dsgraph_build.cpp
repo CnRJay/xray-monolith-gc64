@@ -830,6 +830,11 @@ void CDSGraphManager::add_Static(IRenderVisual* piVisual, CFrustum& frustum, u32
 
 void CDSGraphManager::add_Static_MultiFrustum(IRenderVisual* piVisual, const xr_vector<CFrustum>& frustums, const xr_vector<u32>& masks)
 {
+	add_Static_MultiFrustumImpl(piVisual, frustums, masks.data(), static_cast<u32>(masks.size()));
+}
+
+void CDSGraphManager::add_Static_MultiFrustumImpl(IRenderVisual* piVisual, const xr_vector<CFrustum>& frustums, const u32* masks, u32 maskCount)
+{
 	constexpr u32 FULLY_VISIBLE_MASK = u32(-1);
 
 	dxRender_Visual* pVisual = (dxRender_Visual*)piVisual;
@@ -840,13 +845,24 @@ void CDSGraphManager::add_Static_MultiFrustum(IRenderVisual* piVisual, const xr_
 		return;
 
 	// Check visibility against all active frustums and propagate per-frustum masks.
+	// Use a stack-inline buffer for the common case (<= 16 frustums) to avoid per-node heap allocations.
 	vis_data& vis = pVisual->vis;
 	bool anyVisible = false;
 	bool hasFullyVisibleFrustum = false;
-	xr_vector<u32> childMasks;
-	childMasks.resize(masks.size(), 0);
+	u32 inlineChildMasks[16];
+	xr_vector<u32> heapChildMasks;
+	u32* childMasks = inlineChildMasks;
+	if (maskCount > std::size(inlineChildMasks))
+	{
+		heapChildMasks.resize(maskCount, 0);
+		childMasks = heapChildMasks.data();
+	}
+	else
+	{
+		std::memset(inlineChildMasks, 0, maskCount * sizeof(u32));
+	}
 
-	for (u32 i = 0; i < masks.size(); ++i)
+	for (u32 i = 0; i < maskCount; ++i)
 	{
 		u32 planeMask = masks[i];
 		if (!planeMask)
@@ -904,7 +920,7 @@ void CDSGraphManager::add_Static_MultiFrustum(IRenderVisual* piVisual, const xr_
 		else
 		{
 			for (auto V : pV->children)
-				add_Static_MultiFrustum(V, frustums, childMasks);
+				add_Static_MultiFrustumImpl(V, frustums, childMasks, maskCount);
 		}
 	}break;
 

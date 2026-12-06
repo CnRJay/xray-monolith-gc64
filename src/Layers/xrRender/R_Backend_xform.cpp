@@ -6,9 +6,10 @@
 void R_xforms::set_W(const Fmatrix& m)
 {
 	// an unchanged world matrix is already resident, the c_w binders re-push it on every shader bind
-	if (0 == memcmp(&m_w, &m, sizeof(Fmatrix)))
+	if (!m_bWDirty && 0 == memcmp(&m_w, &m, sizeof(Fmatrix)))
 		return;
 
+	m_bWDirty = false;
 	m_w.set(m);
 	m_wv.mul_43(m_v, m_w);
 	m_wvp.mul(m_p, m_wv);
@@ -18,6 +19,15 @@ void R_xforms::set_W(const Fmatrix& m)
 	m_bInvWValid = false;
 	if (c_invw) apply_invw();
 	RCache.set_xform(D3DTS_WORLD, m);
+}
+
+void R_xforms::set_W_base_for_single_bone(const Fmatrix& m)
+{
+	// RM_SINGLE meshes immediately overwrite world transform with (m * bone) inside CSkeletonX::_Render;
+	// avoid computing m_wv / m_wvp and pushing shader constants that will be discarded.
+	m_w.set(m);
+	m_bInvWValid = false;
+	m_bWDirty = true;
 }
 
 void R_xforms::set_V(const Fmatrix& m)
@@ -136,4 +146,5 @@ R_xforms::R_xforms()
 	}
 
 	m_bInvWValid = true;
+	m_bWDirty = false;
 }

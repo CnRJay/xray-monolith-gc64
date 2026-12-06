@@ -12,6 +12,7 @@
 #include "fhierrarhyvisual.h"
 #include "SkeletonCustom.h"
 #include "SkeletonX.h"
+#include "FSkinned.h"
 #include "../../xrEngine/fmesh.h"
 #include "flod.h"
 
@@ -283,7 +284,7 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 	RCache.set_xform_world(Fidentity);
 }
 
-void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _priority, bool _clear, bool static_geometry)
+void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _priority, bool _clear, bool static_geometry, u8 tree_filter)
 {
 	RCache.set_xform_world(Fidentity);
 
@@ -331,6 +332,12 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 
         for (auto& packet : queue)
         {
+            if (tree_filter)
+            {
+                const bool is_tree = (packet.item.pVisual->Type == MT_TREE_ST || packet.item.pVisual->Type == MT_TREE_PM);
+                if ((tree_filter == 1 && is_tree) || (tree_filter == 2 && !is_tree))
+                    continue;
+            }
             if (svp_cull_reject(packet.item.pVisual, packet.item.pMatrix)) { if (ps_r__svp_stats) ++svp_stats_cull_reject; continue; } // pip skip off-cone SVP geometry
             if (s_svp_ssa_cull > 0.f && !packet.item.pMatrix && packet.item.ssa < s_svp_ssa_cull) { if (ps_r__svp_stats) ++svp_stats_ssa_culled; if (!svp_ledger_ssa_culled) svp_ledger_ssa_culled = 1; continue; } // pip skip tiny STATIC clutter only (null matrix), never dynamic NPCs/items (matrix carriers)
             if (ps_r__svp_stats && !Device.m_SecondViewport.m_render_pass_is_svp && packet.item.ssa < r_ssaLOD_A) ++svp_stats_tiny; // overlay count only, main view
@@ -393,7 +400,16 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 			CCustomFOVInitializer projection(item.fov, true);
 			if (!static_geometry)
 			{
-				RCache.set_xform_world(*item.pMatrix);
+				const CSkeletonX* skeleton = nullptr;
+				if (item.pVisual->Type == MT_SKELETON_GEOMDEF_ST)
+					skeleton = static_cast<CSkeletonX_ST*>(item.pVisual);
+				else if (item.pVisual->Type == MT_SKELETON_GEOMDEF_PM)
+					skeleton = static_cast<CSkeletonX_PM*>(item.pVisual);
+
+				if (skeleton && skeleton->uses_single_bone_transform())
+					RCache.xforms.set_W_base_for_single_bone(*item.pMatrix);
+				else
+					RCache.set_xform_world(*item.pMatrix);
 				RImplementation.apply_object(item.pObject);
 				RImplementation.apply_lmaterial();
 			}

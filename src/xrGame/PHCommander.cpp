@@ -25,11 +25,12 @@ bool CPHCall::obsolete()
 	return !m_action || m_action->obsolete() || !m_condition || m_condition->obsolete();
 }
 
-void CPHCall::check()
+void CPHCall::check(const bool* cancelled)
 {
-	if(!m_condition) return;
-	if(!m_condition->is_true()) return;
-	if(!m_action) return;
+	if (!m_condition) return;
+	if (!m_condition->is_true()) return;
+	if (cancelled && *cancelled) return;
+	if (!m_action) return;
 	m_action->run();
 }
 
@@ -61,20 +62,37 @@ CPHCommander::~CPHCommander()
 	clear();
 }
 
+void CPHCommander::release_call(CPHCall*& call)
+{
+	if (call && call == m_current_call)
+	{
+		m_current_call_removed = true;
+		call = nullptr;
+		return;
+	}
+	delete_call(call);
+}
+
 void CPHCommander::clear()
 {
 	xrCriticalSectionGuard guard(&lock);
-	while (m_calls.size())
+	if (m_updating)
 	{
-		remove_call(m_calls.end() - 1);
+		for (CPHCall*& call : m_calls)
+			release_call(call);
+	}
+	else
+	{
+		while (!m_calls.empty())
+			remove_call(m_calls.end() - 1);
 	}
 	while (m_calls_as_add_buffer.size())
 	{
-		remove_call(m_calls_as_add_buffer.end() - 1);
+		remove_call(m_calls_as_add_buffer.end() - 1, m_calls_as_add_buffer);
 	}
 	while (m_calls_as_remove_buffer.size())
 	{
-		remove_call(m_calls_as_remove_buffer.end() - 1);
+		remove_call(m_calls_as_remove_buffer.end() - 1, m_calls_as_remove_buffer);
 	}
 }
 
@@ -82,27 +100,46 @@ void CPHCommander::update()
 {
 	xrCriticalSectionGuard guard(&lock);
 	PROF_EVENT("CPHCommander::update", PROF_CAT(Physics));
-	for (u32 i = 0; i < m_calls.size(); i++)
+	VERIFY(!m_updating);
+
+	m_updating = true;
+	for (u32 i = 0; i < m_calls.size(); ++i)
 	{
+		CPHCall* call = m_calls[i];
+		if (!call)
+			continue;
+
+		bool remove = false;
+		m_current_call = call;
+		m_current_call_removed = false;
 		try
 		{
-			m_calls[i]->check();
+			call->check(&m_current_call_removed);
+			if (!m_current_call_removed)
+				remove = call->obsolete();
 		}
 		catch (...)
 		{
 			Msg("! [PHCommander level.add_call] fatal error in callback, removing");
-			remove_call(m_calls.begin() + i);
-			i--;
-			continue;
+			remove = true;
 		}
 
-		if (m_calls[i]->obsolete())
+		m_current_call = nullptr;
+		if (m_current_call_removed)
 		{
-			remove_call(m_calls.begin() + i);
-			i--;
+			delete_call(call);
 			continue;
 		}
+		if (!remove || i >= m_calls.size() || m_calls[i] != call)
+			continue;
+
+		m_calls[i] = nullptr;
+		delete_call(call);
 	}
+
+	PHCALL_I compact_end = std::remove(m_calls.begin(), m_calls.end(), static_cast<CPHCall*>(nullptr));
+	m_calls.erase(compact_end, m_calls.end());
+	m_updating = false;
 }
 
 
@@ -134,7 +171,9 @@ void CPHCommander::remove_call(PHCALL_I i, PHCALL_STORAGE& cs)
 		//Msg(" const force removed: force: %f,  remove step: %d  world step: %d ,dir(%f,%f,%f) ", m, esc->step(), (u32)physics_world()->StepsNum(), f.x, f.y , f.z ); 
 	}
 #endif
-	delete_call(*i);
+	release_call(*i);
+	if (m_updating && &cs == &m_calls)
+		return;
 	cs.erase(i);
 }
 
@@ -156,7 +195,7 @@ struct SFEqualPred
 
 	bool operator()(CPHCall* call)
 	{
-		return call->equal(cmp_condition, cmp_action);
+		return call && call->equal(cmp_condition, cmp_action);
 	}
 };
 
@@ -172,7 +211,7 @@ struct SFRemovePred2
 
 	bool operator()(CPHCall* call)
 	{
-		if (call->equal(cmp_condition, cmp_action))
+		if (call && call->equal(cmp_condition, cmp_action))
 		{
 			delete_call(call);
 			return true;
@@ -200,6 +239,15 @@ bool CPHCommander::has_call(CPHReqComparerV* cmp_condition, CPHReqComparerV* cmp
 void CPHCommander::remove_call(CPHReqComparerV* cmp_condition, CPHReqComparerV* cmp_action, PHCALL_STORAGE& cs)
 {
 	xrCriticalSectionGuard guard(&lock);
+	if (m_updating && &cs == &m_calls)
+	{
+		for (CPHCall*& call : cs)
+		{
+			if (call && call->equal(cmp_condition, cmp_action))
+				release_call(call);
+		}
+		return;
+	}
 	cs.erase(
 		std::remove_if(
 			cs.begin(),
@@ -246,7 +294,7 @@ struct SRemoveRped
 
 	bool operator()(CPHCall* call)
 	{
-		if (call->is_any(cmp_object))
+		if (call && call->is_any(cmp_object))
 		{
 			delete_call(call);
 			return true;
@@ -259,6 +307,15 @@ struct SRemoveRped
 void CPHCommander::remove_calls(CPHReqComparerV* cmp_object, PHCALL_STORAGE& cs)
 {
 	xrCriticalSectionGuard guard(&lock);
+	if (m_updating && &cs == &m_calls)
+	{
+		for (CPHCall*& call : cs)
+		{
+			if (call && call->is_any(cmp_object))
+				release_call(call);
+		}
+		return;
+	}
 	cs.erase(
 		std::remove_if(
 			cs.begin(),

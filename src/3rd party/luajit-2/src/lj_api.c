@@ -67,11 +67,28 @@ static int gc_step_timeout(lua_State *L, uint32_t timeout_usec)
 #if LJ_TARGET_WINDOWS
   int res = 0;
   global_State *g = G(L);
-  uint64_t time_current = get_qpc_ticks();
-  uint64_t deadline = time_current + usec_to_qpc_ticks(timeout_usec);
+  uint64_t time_start = get_qpc_ticks();
+  uint64_t time_current = time_start;
+  uint64_t budget_ticks = usec_to_qpc_ticks(timeout_usec);
+  uint64_t deadline = time_start + budget_ticks;
+  int did_preatomic_work = 0;
   while (time_current < deadline) {
     uint8_t prev_state = g->gc.state;
-    if (lj_gc_step(L) > 0) {
+    if (prev_state == GCSatomic) {
+      /* Incrementally drain roots/weak/grayagain before committing atomic(). */
+      if (!lj_gc_preatomic(L, 16384u)) {
+        did_preatomic_work = 1;
+        time_current = get_qpc_ticks();
+        continue;
+      }
+      /* If pre-atomic just consumed >25% of this frame's slice, defer the
+      ** final atomic() commit to the next fresh frame slice (at most once). */
+      time_current = get_qpc_ticks();
+      if (did_preatomic_work && (time_current - time_start) > (budget_ticks >> 2))
+        break;
+    }
+    int step_res = lj_gc_step_host(L);
+    if (step_res == 1) {
       res = 1;
       break;
     }
@@ -84,14 +101,25 @@ static int gc_step_timeout(lua_State *L, uint32_t timeout_usec)
 #elif LJ_TARGET_POSIX
   int res = 0;
   global_State *g = G(L);
-  uint64_t timeout = (uint64_t)timeout_usec * 1000ULL;
-
-  uint64_t time_current = get_high_resolution_time();
-
-  timeout += time_current;
+  uint64_t budget_ns = (uint64_t)timeout_usec * 1000ULL;
+  uint64_t time_start = get_high_resolution_time();
+  uint64_t time_current = time_start;
+  uint64_t timeout = time_start + budget_ns;
+  int did_preatomic_work = 0;
   while (time_current < timeout) {
     uint8_t prev_state = g->gc.state;
-    if (lj_gc_step(L) > 0) {
+    if (prev_state == GCSatomic) {
+      if (!lj_gc_preatomic(L, 16384u)) {
+        did_preatomic_work = 1;
+        time_current = get_high_resolution_time();
+        continue;
+      }
+      time_current = get_high_resolution_time();
+      if (did_preatomic_work && (time_current - time_start) > (budget_ns >> 2))
+        break;
+    }
+    int step_res = lj_gc_step_host(L);
+    if (step_res == 1) {
       res = 1;
       break;
     }

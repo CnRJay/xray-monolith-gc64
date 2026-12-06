@@ -29,11 +29,15 @@ public:
 	typedef MemorySpace::CSoundObject CSoundObject;
 	typedef MemorySpace::CHitObject CHitObject;
 
+	typedef xr_unordered_flat_map<u64, u32> DANGER_INDEX;
+
 private:
 	DANGERS m_objects;
+	DANGER_INDEX m_object_index;
 	IGNORED m_ignored;
 	const CDangerObject* m_selected;
 	u32 m_time_line;
+	void rebuild_object_index();
 
 private:
 	CCustomMonster* m_object;

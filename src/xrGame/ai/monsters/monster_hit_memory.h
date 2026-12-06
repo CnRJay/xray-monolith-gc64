@@ -33,7 +33,7 @@ public:
 
 	void clear() { m_hits.clear(); }
 
-	void remove_hit_info(const CObject* obj);
+	bool remove_hit_info(const CObject* obj);
 
 private:
 	void remove_non_actual();

@@ -9,6 +9,7 @@
 #pragma once
 
 #include "memory_space.h"
+#include "memory_object_index.h"
 
 #ifdef DEBUG
 #	define USE_SELECTED_HIT
@@ -43,6 +44,7 @@ private:
 	CCustomMonster* m_object;
 	CAI_Stalker* m_stalker;
 	HITS* m_hits;
+	mutable CMemorySlotIndex m_object_index;
 	DELAYED_HIT_OBJECTS m_delayed_objects;
 	u32 m_max_hit_count;
 #ifdef USE_SELECTED_HIT
@@ -71,6 +73,8 @@ public:
 	IC		const CHitObject	*hit				() const;
 #endif
 	const CHitObject* hit(const CEntityAlive* object) const;
+	const CHitObject* object_by_id(ALife::_OBJECT_ID id) const;
+	u32 find_object_index(ALife::_OBJECT_ID id) const;
 	IC void set_squad_objects(HITS* squad_objects);
 	IC const ALife::_OBJECT_ID& last_hit_object_id() const;
 	IC u32 const& last_hit_time() const;

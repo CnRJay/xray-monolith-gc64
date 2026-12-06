@@ -59,6 +59,7 @@ struct prefetch_event
 	models_set models;
     ALife::_OBJECT_ID id;
     bool hasAlifeObject;
+    bool is_owned = false;
 };
 using prefetch_event_queue = xr_vector<prefetch_event>;
 using spawn_events_data_map = xr_unordered_flat_map<ALife::_OBJECT_ID, prefetch_event>;
@@ -260,6 +261,7 @@ public:
 #ifdef SPAWN_ANTIFREEZE
 public:
 	NET_Queue_Event* spawn_events = nullptr;
+	NET_Queue_Event* spawn_events_owned = nullptr;
     spawn_events_data_map* spawn_events_data = nullptr;
 	prefetch_event_queue* prefetch_events = nullptr;
 	models_set* prefetched_models = nullptr;

@@ -81,6 +81,13 @@ static inline u32 hash2(u32 x, u32 y)
 //#define		DBG_SWITCHOFF_RANDOMIZE
 void CDetailManager::cache_Decompress(Slot* S)
 {
+#ifndef _EDITOR
+	cache_Decompress(S, xrc, false);
+}
+
+void CDetailManager::cache_Decompress(Slot* S, xrXRC& collider, bool lock_pool)
+{
+#endif
 	VERIFY(S);
 	Slot& D = *S;
 	D.type = stReady;
@@ -99,14 +106,16 @@ void CDetailManager::cache_Decompress(Slot* S)
     Scene->BoxPickObjects(D.vis.box,pinf,GetSnapList());
 	u32	triCount		= pinf.size();
 #else
-	xrc.box_options(CDB::OPT_FULL_TEST);
-	xrc.box_query(g_pGameLevel->ObjectSpace.GetStaticModel(), bC, bD);
-	u32 triCount = xrc.r_count();
+	collider.box_options(CDB::OPT_FULL_TEST);
+	collider.box_query(g_pGameLevel->ObjectSpace.GetStaticModel(), bC, bD);
+	u32 triCount = collider.r_count();
 	CDB::TRI* tris = g_pGameLevel->ObjectSpace.GetStaticTris();
 	Fvector* verts = g_pGameLevel->ObjectSpace.GetStaticVerts();
 #endif
 
 	if (0 == triCount) return;
+
+	xr_vector<SlotItem> local_items[dm_obj_in_slot];
 
 	// Build shading table
 	float alpha255 [dm_obj_in_slot][4];
@@ -181,8 +190,7 @@ void CDetailManager::cache_Decompress(Slot* S)
 #endif
 
 			CDetail* Dobj = objects[DS.r_id(index)];
-			SlotItem* ItemP = poolSI.create();
-			SlotItem& Item = *ItemP;
+			SlotItem Item{};
 
 			// Position (XZ)
 			float rx = (float(x) / float(d_size)) * dm_slot_size + D.vis.box.min.x;
@@ -222,7 +230,7 @@ RDEVICE.Statistic->TEST0.End		();
 					}
 				}
 #else
-				CDB::TRI& T = tris[xrc.r_begin()[tid].id];
+				CDB::TRI& T = tris[collider.r_begin()[tid].id];
 				SGameMtl* mtl = GMLib.GetMaterialByIdx(T.material);
 				
 				if (mtl->Flags.test(SGameMtl::flPassable))
@@ -364,9 +372,39 @@ RDEVICE.Statistic->TEST0.End		();
 #else
 			Item.vis_ID = 0;
 #endif
-			// Save it
-			D.G[index].items.push_back(ItemP);
+			// Save it into thread-local slot staging vector (avoids poolSI leaks on rejected tufts
+			// and keeps the ray-triangle loop 100% lock-free across TBB workers).
+			local_items[index].push_back(Item);
 		}
+	}
+
+	// Commit staged items into poolSI in one batch per slot
+	auto commit_items = [&]()
+	{
+		for (u32 idx = 0; idx < dm_obj_in_slot; ++idx)
+		{
+			const auto& staged = local_items[idx];
+			if (staged.empty())
+				continue;
+			D.G[idx].items.reserve(D.G[idx].items.size() + staged.size());
+			for (const SlotItem& src : staged)
+			{
+				SlotItem* dst = poolSI.create();
+				*dst = src;
+				D.G[idx].items.push_back(dst);
+			}
+		}
+	};
+#ifndef _EDITOR
+	if (lock_pool)
+	{
+		xrCriticalSectionGuard guard(&m_poolSI_lock);
+		commit_items();
+	}
+	else
+#endif
+	{
+		commit_items();
 	}
 
 	// Update bounds to more tight and real ones

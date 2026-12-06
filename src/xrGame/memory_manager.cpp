@@ -206,37 +206,32 @@ CMemoryInfo CMemoryManager::memory(const CObject* object) const
 	VERIFY(game_object);
 	squad_mask_type mask = m_stalker ? m_stalker->agent_manager().member().mask(m_stalker) : squad_mask_type(-1);
 
+	const ALife::_OBJECT_ID id = object_id(object);
 	{
-		xr_vector<CVisibleObject>::const_iterator I = std::find(visual().objects().begin(), visual().objects().end(),
-		                                                        object_id(object));
-		if (visual().objects().end() != I)
+		if (const CVisibleObject* vis = visual().object_by_id(id))
 		{
-			(CMemoryObject<CGameObject>&)result = (CMemoryObject<CGameObject>&)(*I);
-			result.visible((*I).visible(mask));
+			(CMemoryObject<CGameObject>&)result = (CMemoryObject<CGameObject>&)(*vis);
+			result.visible(vis->visible(mask));
 			result.m_visual_info = true;
-			level_time = (*I).m_level_time;
+			level_time = vis->m_level_time;
 			VERIFY(result.m_object);
 		}
 	}
 
 	{
-		xr_vector<CSoundObject>::const_iterator I = std::find(sound().objects().begin(), sound().objects().end(),
-		                                                      object_id(object));
-		if ((sound().objects().end() != I) && (level_time < (*I).m_level_time))
+		if (const CSoundObject* snd = sound().object_by_id(id); snd && (level_time < snd->m_level_time))
 		{
-			(CMemoryObject<CGameObject>&)result = (CMemoryObject<CGameObject>&)(*I);
+			(CMemoryObject<CGameObject>&)result = (CMemoryObject<CGameObject>&)(*snd);
 			result.m_sound_info = true;
-			level_time = (*I).m_level_time;
+			level_time = snd->m_level_time;
 			VERIFY(result.m_object);
 		}
 	}
 
 	{
-		xr_vector<CHitObject>::const_iterator I = std::find(hit().objects().begin(), hit().objects().end(),
-		                                                    object_id(object));
-		if ((hit().objects().end() != I) && (level_time < (*I).m_level_time))
+		if (const CHitObject* h = hit().object_by_id(id); h && (level_time < h->m_level_time))
 		{
-			(CMemoryObject<CGameObject>&)result = (CMemoryObject<CGameObject>&)(*I);
+			(CMemoryObject<CGameObject>&)result = (CMemoryObject<CGameObject>&)(*h);
 			result.m_object = game_object;
 			result.m_hit_info = true;
 			VERIFY(result.m_object);
@@ -255,21 +250,14 @@ u32 CMemoryManager::memory_time(const CObject* object) const
 	const CGameObject* game_object = smart_cast<const CGameObject*>(object);
 	VERIFY(game_object);
 
+	const ALife::_OBJECT_ID id = object_id(object);
 	result = visual().memory_time(object);
 
-	{
-		xr_vector<CSoundObject>::const_iterator I = std::find(sound().objects().begin(), sound().objects().end(),
-		                                                      object_id(object));
-		if ((sound().objects().end() != I) && (result < (*I).m_level_time))
-			result = (*I).m_level_time;
-	}
+	if (const CSoundObject* snd = sound().object_by_id(id); snd && (result < snd->m_level_time))
+		result = snd->m_level_time;
 
-	{
-		xr_vector<CHitObject>::const_iterator I = std::find(hit().objects().begin(), hit().objects().end(),
-		                                                    object_id(object));
-		if ((hit().objects().end() != I) && (result < (*I).m_level_time))
-			result = (*I).m_level_time;
-	}
+	if (const CHitObject* h = hit().object_by_id(id); h && (result < h->m_level_time))
+		result = h->m_level_time;
 
 	return (result);
 }
@@ -284,27 +272,20 @@ Fvector CMemoryManager::memory_position(const CObject* object) const
 	const CGameObject* game_object = smart_cast<const CGameObject*>(object);
 	VERIFY(game_object);
 
+	const ALife::_OBJECT_ID id = object_id(object);
 	time = visual().memory_time(object);
 	result = visual().memory_position(object);
 
+	if (const CSoundObject* snd = sound().object_by_id(id); snd && (time < snd->m_level_time))
 	{
-		xr_vector<CSoundObject>::const_iterator I = std::find(sound().objects().begin(), sound().objects().end(),
-		                                                      object_id(object));
-		if ((sound().objects().end() != I) && (time < (*I).m_level_time))
-		{
-			time = (*I).m_level_time;
-			result = (*I).m_object_params.m_position;
-		}
+		time = snd->m_level_time;
+		result = snd->m_object_params.m_position;
 	}
 
+	if (const CHitObject* h = hit().object_by_id(id); h && (time < h->m_level_time))
 	{
-		xr_vector<CHitObject>::const_iterator I = std::find(hit().objects().begin(), hit().objects().end(),
-		                                                    object_id(object));
-		if ((hit().objects().end() != I) && (time < (*I).m_level_time))
-		{
-			time = (*I).m_level_time;
-			result = (*I).m_object_params.m_position;
-		}
+		time = h->m_level_time;
+		result = h->m_object_params.m_position;
 	}
 
 	return (result);

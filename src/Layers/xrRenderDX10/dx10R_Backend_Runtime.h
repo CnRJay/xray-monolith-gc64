@@ -943,4 +943,11 @@ IC void CBackend::get_ConstantDirect(shared_str& n, u32 DataSize, void** pVData,
 	}
 }
 
+IC bool CBackend::set_ConstantData(R_constant* C, const void* src, u32 DataSize)
+{
+	if (!C)
+		return false;
+	return constants.write_direct(C, src, DataSize);
+}
+
 #endif	//	dx10R_Backend_Runtime_included

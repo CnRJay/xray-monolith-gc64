@@ -10,6 +10,7 @@
 
 #include "visual_memory_params.h"
 #include "memory_space.h"
+#include "memory_object_index.h"
 
 class CCustomMonster;
 class CAI_Stalker;
@@ -45,6 +46,7 @@ private:
 private:
 	RAW_VISIBLES m_visible_objects;
 	VISIBLES* m_objects;
+	mutable CMemorySlotIndex m_object_index;
 	NOT_YET_VISIBLES m_not_yet_visible_objects;
 
 private:
@@ -106,6 +108,8 @@ public:
 public:
 	IC void set_squad_objects(xr_vector<CVisibleObject>* squad_objects);
 	CVisibleObject* visible_object(const CGameObject* game_object);
+	const CVisibleObject* object_by_id(ALife::_OBJECT_ID id) const;
+	u32 find_object_index(ALife::_OBJECT_ID id) const;
 
 public:
 	// this function returns true if and only if 

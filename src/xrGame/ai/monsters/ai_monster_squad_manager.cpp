@@ -113,6 +113,23 @@ void CMonsterSquadManager::update(CEntity* entity)
 
 void CMonsterSquadManager::remove_links(CObject* O)
 {
+	if (!O)
+		return;
+
+	// Deduplicate relcase per frame: every alive monster calls monster_squad().remove_links(O),
+	// which otherwise re-walks every team/squad/group for every monster on every destroyed object.
+	const u32 frame = Device.dwFrame;
+	if (m_relcase_frame != frame)
+	{
+		m_relcase_frame = frame;
+		m_relcase_object_ids.clear_not_free();
+	}
+	const u32 id = O->ID();
+	auto it = std::lower_bound(m_relcase_object_ids.begin(), m_relcase_object_ids.end(), id);
+	if (it != m_relcase_object_ids.end() && *it == id)
+		return;
+	m_relcase_object_ids.insert(it, id);
+
 	for (u32 team_id = 0; team_id < team.size(); team_id++)
 	{
 		for (u32 squad_id = 0; squad_id < team[team_id].size(); squad_id++)

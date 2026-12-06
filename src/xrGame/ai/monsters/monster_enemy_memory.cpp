@@ -249,7 +249,7 @@ ENEMIES_MAP_IT CMonsterEnemyMemory::find_best_enemy()
 	return it;
 }
 
-void CMonsterEnemyMemory::remove_links(CObject* O)
+bool CMonsterEnemyMemory::remove_links(CObject* O)
 {
 	if (monster)
 	{
@@ -261,7 +261,8 @@ void CMonsterEnemyMemory::remove_links(CObject* O)
 		if ((*I).first == O)
 		{
 			m_objects.erase(I);
-			break;
+			return true;
 		}
 	}
+	return false;
 }

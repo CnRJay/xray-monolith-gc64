@@ -29,6 +29,7 @@
 #include <luabind/detail/class_rep.hpp>
 #include <luabind/object.hpp>
 #include <luabind/weak_ref.hpp>
+#include <luabind/identity_back_reference.hpp>
 #include <luabind/detail/typetraits.hpp>
 #include <luabind/detail/decorate_type.hpp>
 #include <luabind/detail/class_registry.hpp>
@@ -657,7 +658,8 @@ namespace luabind { namespace detail
 				return;
 			}
 
-			if (back_reference<T>::extract(L, ptr))
+			if (back_reference<T>::extract(L, ptr) ||
+				identity_back_reference<T>::extract(L, ptr))
 				return;
 
 			class_rep* crep = get_class_rep<T>(L);
@@ -677,6 +679,7 @@ namespace luabind { namespace detail
 			// set the meta table
 			detail::getref(L, crep->metatable_ref());
 			lua_setmetatable(L, -2);
+			identity_back_reference<T>::store(L, ptr, -1);
 
 //			make_instance(L, ptr, (pointer_holder<T, T*>*)0);
 		}

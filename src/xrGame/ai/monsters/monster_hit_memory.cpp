@@ -177,14 +177,15 @@ struct predicate_old_info
 	}
 };
 
-void CMonsterHitMemory::remove_hit_info(const CObject* obj)
+bool CMonsterHitMemory::remove_hit_info(const CObject* obj)
 {
-	m_hits.erase(
-		std::remove_if(
-			m_hits.begin(),
-			m_hits.end(),
-			predicate_old_info(obj)
-		),
-		m_hits.end()
+	auto new_end = std::remove_if(
+		m_hits.begin(),
+		m_hits.end(),
+		predicate_old_info(obj)
 	);
+	if (new_end == m_hits.end())
+		return false;
+	m_hits.erase(new_end, m_hits.end());
+	return true;
 }

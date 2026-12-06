@@ -26,13 +26,13 @@ class CScriptEntity
 public:
 	struct CSavedSound
 	{
-		u16 m_game_object_id;
+		u32 m_game_object_id;
 		int m_sound_type;
 		Fvector m_position;
 		float m_sound_power;
 
 		IC CSavedSound(
-			u16 game_object_id,
+			u32 game_object_id,
 			int sound_type,
 			const Fvector& position,
 			float sound_power
@@ -44,6 +44,15 @@ public:
 		{
 		}
 	};
+
+	struct SRecentSound
+	{
+		u32 who = u32(-1);
+		int type = 0;
+		u32 time = 0;
+		float power = 0.f;
+	};
+	static constexpr u32 recent_sounds_count = 16;
 
 protected:
 	typedef xr_deque<CScriptEntityAction*> ACTIONS;
@@ -69,6 +78,11 @@ public:
 protected:
 	ref_sound* m_current_sound;
 	xr_vector<CSavedSound> m_saved_sounds;
+	SRecentSound m_recent_sounds[recent_sounds_count];
+	CScriptCallbackEx<void>* m_script_sound_callback = nullptr;
+
+	CScriptCallbackEx<void>& script_sound_callback();
+	bool repeated_sound(const CSavedSound& sound);
 
 public:
 	CScriptEntity();

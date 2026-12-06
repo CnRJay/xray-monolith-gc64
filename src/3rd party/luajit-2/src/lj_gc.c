@@ -38,8 +38,15 @@
 
 #define GCSTEPSIZE	1024u
 #define GCSWEEPMAX	40
+#define GCSWEEPSTRMAX	64u
+#define GCSWEEPSTREMPTYMAX 256u
 
 static uint8_t gc_remark_passes = 0;
+static global_State *gc_preatomic_owner = NULL;
+static uint8_t gc_preatomic_stage = 0;
+static global_State *gc_sweepstr_owner = NULL;
+static MSize gc_sweepstr_bucket = 0;
+static GCRef *gc_sweepstr_ptr = NULL;
 static double gc_last_atomic_ms[10] = {0};
 static unsigned int gc_atomic_seq = 0;
 static size_t gc_last_sep_total_ud = 0;
@@ -123,6 +130,14 @@ static void gc_mark_gcroot(global_State *g)
 static void gc_mark_start(global_State *g)
 {
   gc_remark_passes = 0;
+  if (gc_preatomic_owner == g) {
+    gc_preatomic_owner = NULL;
+    gc_preatomic_stage = 0;
+  }
+  if (gc_sweepstr_owner == g) {
+    gc_sweepstr_owner = NULL;
+    gc_sweepstr_ptr = NULL;
+  }
   setgcrefnull(g->gc.gray);
   setgcrefnull(g->gc.grayagain);
   setgcrefnull(g->gc.weak);
@@ -542,6 +557,85 @@ static size_t gc_propagate_gray(global_State *g)
   return m;
 }
 
+/* Host-only incremental pre-pass for GCSatomic. Performs marking that stock
+** atomic() would perform anyway while keeping GCSatomic active (so all write
+** barriers remain enabled between host time slices). A final stock atomic()
+** commit still performs the canonical remark, white-flip, udata separation,
+** and weak-table clearing. Returns 1 when converged and ready for atomic(),
+** 0 when worklimit was reached (or not in GCSatomic / on JIT trace). */
+int LJ_FASTCALL lj_gc_preatomic(lua_State *L, MSize worklimit)
+{
+  global_State *g = G(L);
+  MSize work = 0;
+  int32_t ostate;
+
+  if (g->gc.state != GCSatomic || tvref(g->jit_base) != NULL)
+    return 0;
+  if (worklimit < GCSTEPSIZE)
+    worklimit = GCSTEPSIZE;
+  if (gc_preatomic_owner != g) {
+    gc_preatomic_owner = g;
+    gc_preatomic_stage = 0;
+  }
+
+  ostate = g->vmstate;
+  setvmstate(g, GC);
+  for (;;) {
+    switch (gc_preatomic_stage) {
+    case 0:
+      if (gcref(g->gc.gray) == NULL) {
+        gc_mark_uv(g);
+        setgcrefr(g->gc.gray, g->gc.weak);
+        setgcrefnull(g->gc.weak);
+        lj_assertG(!iswhite(obj2gco(mainthread(g))), "main thread turned white");
+        gc_markobj(g, L);
+        gc_traverse_curtrace(g);
+        gc_mark_gcroot(g);
+        gc_preatomic_stage = 1;
+      }
+      break;
+    case 1:
+      if (gcref(g->gc.gray) == NULL) {
+        setgcrefr(g->gc.gray, g->gc.grayagain);
+        setgcrefnull(g->gc.grayagain);
+        gc_preatomic_stage = 2;
+      }
+      break;
+    case 2:
+      if (gcref(g->gc.gray) == NULL)
+        gc_preatomic_stage = 3;
+      break;
+    case 3:
+      gc_mark_uv(g);
+      gc_markobj(g, L);
+      gc_traverse_curtrace(g);
+      gc_mark_gcroot(g);
+      gc_preatomic_stage = 4;
+      if (gcref(g->gc.gray) == NULL) {
+        gc_preatomic_stage = 3;
+        g->vmstate = ostate;
+        return 1;
+      }
+      break;
+    default:
+      if (gcref(g->gc.gray) == NULL) {
+        gc_preatomic_stage = 3;
+        g->vmstate = ostate;
+        return 1;
+      }
+      break;
+    }
+
+    if (gcref(g->gc.gray) != NULL) {
+      work += (MSize)propagatemark(g);
+      if (work >= worklimit) {
+        g->vmstate = ostate;
+        return 0;
+      }
+    }
+  }
+}
+
 /* -- Sweep phase --------------------------------------------------------- */
 
 /* Type of GC free functions. */
@@ -569,15 +663,16 @@ static const GCFreeFunc gc_freefunc[] = {
 };
 
 /* Full sweep of a GC list. */
-#define gc_fullsweep(g, p)	gc_sweep(g, (p), ~(uint32_t)0)
+#define gc_fullsweep(g, p)	gc_sweep(g, (p), ~(uint32_t)0, NULL)
 
 /* Partial sweep of a GC list. */
-static GCRef *gc_sweep(global_State *g, GCRef *p, uint32_t lim)
+static GCRef *gc_sweep(global_State *g, GCRef *p, uint32_t lim, uint32_t *visited)
 {
   /* Mask with other white and LJ_GC_FIXED. Or LJ_GC_SFIXED on shutdown. */
   int ow = otherwhite(g);
   GCobj *o;
   while ((o = gcref(*p)) != NULL && lim-- > 0) {
+    if (visited) (*visited)++;
 #ifdef __e2k__
     __builtin_e2k_prefetch(gcref(o->gch.nextgc), E2K_HINT_T0);
 #endif
@@ -622,10 +717,21 @@ static void gc_clearweak(global_State *g, GCobj *o)
   UNUSED(g);
   while (o) {
     GCtab *t = gco2tab(o);
+    GCobj *nextweak = gcref(t->gclist);
+#if LJ_GC_UDHINT
+    if (nextweak)
+      gc_udh_prefetch(nextweak);
+#endif
     lj_assertG((t->marked & LJ_GC_WEAK), "clear of non-weak table");
     if ((t->marked & LJ_GC_WEAKVAL)) {
       MSize i, asize = t->asize;
       for (i = 0; i < asize; i++) {
+#if LJ_GC_UDHINT
+	if (i + 16 < asize) {
+	  cTValue *ptv = arrayslot(t, i + 16);
+	  if (tvisgcv(ptv)) gc_udh_prefetch(gcV(ptv));
+	}
+#endif
 	/* Clear array slot when value is about to be collected. */
 	TValue *tv = arrayslot(t, i);
 	if (gc_mayclear(tv, 1))
@@ -636,6 +742,12 @@ static void gc_clearweak(global_State *g, GCobj *o)
       Node *node = noderef(t->node);
       MSize i, hmask = t->hmask;
       for (i = 0; i <= hmask; i++) {
+#if LJ_GC_UDHINT
+	if (i + 8 <= hmask) {
+	  if (tvisgcv(&node[i + 8].key)) gc_udh_prefetch(gcV(&node[i + 8].key));
+	  if (tvisgcv(&node[i + 8].val)) gc_udh_prefetch(gcV(&node[i + 8].val));
+	}
+#endif
 	Node *n = &node[i];
 	/* Clear hash slot when key or value is about to be collected. */
 	if (!tvisnil(&n->val) && (gc_mayclear(&n->key, 0) ||
@@ -643,7 +755,7 @@ static void gc_clearweak(global_State *g, GCobj *o)
 	  setnilV(&n->val);
       }
     }
-    o = gcref(t->gclist);
+    o = nextweak;
   }
 }
 
@@ -751,6 +863,14 @@ void lj_gc_finalize_cdata(lua_State *L)
 void lj_gc_freeall(global_State *g)
 {
   MSize i, strmask;
+  if (gc_preatomic_owner == g) {
+    gc_preatomic_owner = NULL;
+    gc_preatomic_stage = 0;
+  }
+  if (gc_sweepstr_owner == g) {
+    gc_sweepstr_owner = NULL;
+    gc_sweepstr_ptr = NULL;
+  }
 #if LJ_GC_UDHINT
   if (gc_udh_owner == (void *)g)
     gc_udh_release(g);
@@ -847,7 +967,7 @@ static void atomic(global_State *g, lua_State *L)
 }
 
 /* GC state machine. Returns a cost estimate for each step performed. */
-static size_t gc_onestep(lua_State *L)
+static size_t gc_onestep(lua_State *L, uint32_t sweepstr_object_limit)
 {
   global_State *g = G(L);
   switch (g->gc.state) {
@@ -866,26 +986,88 @@ static size_t gc_onestep(lua_State *L)
       return 0;
     }
     g->gc.state = GCSatomic;  /* End of mark phase. */
+    gc_preatomic_owner = g;
+    gc_preatomic_stage = 0;
     return 0;
   case GCSatomic:
     if (tvref(g->jit_base))  /* Don't run atomic phase on trace. */
       return LJ_MAX_MEM;
     atomic(g, L);
+    if (gc_preatomic_owner == g) {
+      gc_preatomic_owner = NULL;
+      gc_preatomic_stage = 0;
+    }
     g->gc.state = GCSsweepstring;  /* Start of sweep phase. */
     g->gc.sweepstr = 0;
+    gc_sweepstr_owner = g;
+    gc_sweepstr_bucket = 0;
+    gc_sweepstr_ptr = &g->strhash[0];
     return GCSTEPSIZE * 64;  /* Yield step immediately after atomic pause instead of piling string sweeps on top. */
   case GCSsweepstring: {
     GCSize old = g->gc.total;
-    gc_fullsweep(g, &g->strhash[g->gc.sweepstr++]);  /* Sweep one chain. */
-    if (g->gc.sweepstr > g->strmask)
-      g->gc.state = GCSsweep;  /* All string hash chains sweeped. */
-    lj_assertG(old >= g->gc.total, "sweep increased memory");
-    g->gc.estimate -= old - g->gc.total;
-    return GCSWEEPCOST;
+    if (sweepstr_object_limit == 0) {
+      gc_fullsweep(g, &g->strhash[g->gc.sweepstr++]);  /* Sweep one chain. */
+      if (g->gc.sweepstr > g->strmask) {
+	g->gc.state = GCSsweep;  /* All string hash chains sweeped. */
+	if (gc_sweepstr_owner == g) {
+	  gc_sweepstr_owner = NULL;
+	  gc_sweepstr_ptr = NULL;
+	}
+      }
+      lj_assertG(old >= g->gc.total, "sweep increased memory");
+      g->gc.estimate -= old - g->gc.total;
+      return GCSWEEPCOST;
+    } else {
+      /* Object-bounded string table sweep: prevents collision-heavy buckets
+      ** from overshooting LUA_GCTIMEOUT wall-time budgets. String table
+      ** resizing is disabled during GCSsweepstring, so cursor stays valid. */
+      uint32_t visited = 0;
+      uint32_t buckets = 0;
+      uint32_t empty_hops = 0;
+      GCRef *cursor = (gc_sweepstr_owner == g && gc_sweepstr_bucket == g->gc.sweepstr && gc_sweepstr_ptr != NULL)
+	? gc_sweepstr_ptr
+	: (g->gc.sweepstr <= g->strmask ? &g->strhash[g->gc.sweepstr] : NULL);
+      gc_sweepstr_owner = g;
+      gc_sweepstr_bucket = g->gc.sweepstr;
+      gc_sweepstr_ptr = cursor;
+      for (;;) {
+	uint32_t batch_visited = 0;
+	GCRef *next;
+	if (g->gc.sweepstr > g->strmask) {
+	  g->gc.state = GCSsweep;
+	  gc_sweepstr_owner = NULL;
+	  gc_sweepstr_ptr = NULL;
+	  break;
+	}
+	if (visited >= sweepstr_object_limit)
+	  break;
+	next = gc_sweep(g, cursor, sweepstr_object_limit - visited, &batch_visited);
+	visited += batch_visited;
+	gc_sweepstr_ptr = next;
+	if (gcref(*next) != NULL)
+	  break;
+	g->gc.sweepstr++;
+	buckets++;
+	if (g->gc.sweepstr > g->strmask) {
+	  g->gc.state = GCSsweep;
+	  gc_sweepstr_owner = NULL;
+	  gc_sweepstr_ptr = NULL;
+	  break;
+	}
+	cursor = &g->strhash[g->gc.sweepstr];
+	gc_sweepstr_bucket = g->gc.sweepstr;
+	gc_sweepstr_ptr = cursor;
+	if (batch_visited == 0 && ++empty_hops >= GCSWEEPSTREMPTYMAX)
+	  break;
+      }
+      lj_assertG(old >= g->gc.total, "sweep increased memory");
+      g->gc.estimate -= old - g->gc.total;
+      return (size_t)(buckets ? buckets : 1) * GCSWEEPCOST;
+    }
     }
   case GCSsweep: {
     GCSize old = g->gc.total;
-    setmref(g->gc.sweep, gc_sweep(g, mref(g->gc.sweep, GCRef), GCSWEEPMAX));
+    setmref(g->gc.sweep, gc_sweep(g, mref(g->gc.sweep, GCRef), GCSWEEPMAX, NULL));
     lj_assertG(old >= g->gc.total, "sweep increased memory");
     g->gc.estimate -= old - g->gc.total;
     if (gcref(*mref(g->gc.sweep, GCRef)) == NULL) {
@@ -925,7 +1107,7 @@ static size_t gc_onestep(lua_State *L)
 }
 
 /* Perform a limited amount of incremental GC steps. */
-int LJ_FASTCALL lj_gc_step(lua_State *L)
+static int LJ_FASTCALL gc_step_impl(lua_State *L, int host_bounded)
 {
   global_State *g = G(L);
   GCSize lim;
@@ -937,11 +1119,23 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
   if (g->gc.total > g->gc.threshold)
     g->gc.debt += g->gc.total - g->gc.threshold;
   do {
-    lim -= (GCSize)gc_onestep(L);
+    uint8_t oldstate = g->gc.state;
+    lim -= (GCSize)gc_onestep(L, host_bounded ? GCSWEEPSTRMAX : 0u);
+    if (host_bounded && oldstate == GCSpropagate && g->gc.state == GCSatomic) {
+      g->gc.threshold = g->gc.total + GCSTEPSIZE;
+      g->vmstate = ostate;
+      return 2;  /* Reached GCSatomic; caller runs lj_gc_preatomic() before commit. */
+    }
     if (g->gc.state == GCSpause) {
       g->gc.threshold = (g->gc.estimate/100) * g->gc.pause;
       g->vmstate = ostate;
       return 1;  /* Finished a GC cycle. */
+    }
+    if (host_bounded && (oldstate == GCSatomic || oldstate == GCSsweepstring || oldstate == GCSfinalize)) {
+      /* Yield to host QPC budget after atomic commit, bounded string sweep, or single finalizer. */
+      g->gc.threshold = g->gc.total + GCSTEPSIZE;
+      g->vmstate = ostate;
+      return -1;
     }
   } while (sizeof(lim) == 8 ? ((int64_t)lim > 0) : ((int32_t)lim > 0));
   if (g->gc.debt < GCSTEPSIZE) {
@@ -954,6 +1148,16 @@ int LJ_FASTCALL lj_gc_step(lua_State *L)
     g->vmstate = ostate;
     return 0;
   }
+}
+
+int LJ_FASTCALL lj_gc_step(lua_State *L)
+{
+  return gc_step_impl(L, 0);
+}
+
+int LJ_FASTCALL lj_gc_step_host(lua_State *L)
+{
+  return gc_step_impl(L, 1);
 }
 
 /* Ditto, but fix the stack top first. */
@@ -988,16 +1192,24 @@ void lj_gc_fullgc(lua_State *L)
     setgcrefnull(g->gc.gray);  /* Reset lists from partial propagation. */
     setgcrefnull(g->gc.grayagain);
     setgcrefnull(g->gc.weak);
+    if (gc_preatomic_owner == g) {
+      gc_preatomic_owner = NULL;
+      gc_preatomic_stage = 0;
+    }
     g->gc.state = GCSsweepstring;  /* Fast forward to the sweep phase. */
     g->gc.sweepstr = 0;
+    if (gc_sweepstr_owner == g) {
+      gc_sweepstr_owner = NULL;
+      gc_sweepstr_ptr = NULL;
+    }
   }
   while (g->gc.state == GCSsweepstring || g->gc.state == GCSsweep)
-    gc_onestep(L);  /* Finish sweep. */
+    gc_onestep(L, 0u);  /* Finish sweep. */
   lj_assertG(g->gc.state == GCSfinalize || g->gc.state == GCSpause,
 	     "bad GC state");
   /* Now perform a full GC. */
   g->gc.state = GCSpause;
-  do { gc_onestep(L); } while (g->gc.state != GCSpause);
+  do { gc_onestep(L, 0u); } while (g->gc.state != GCSpause);
   g->gc.threshold = (g->gc.estimate/100) * g->gc.pause;
   g->vmstate = ostate;
 }

@@ -71,10 +71,12 @@ IC bool CScriptEngine::functor(LPCSTR function_to_call, ::luabind::functor<_resu
 		// Create cache key
 		FunctorCacheKey key{ function_to_call, typeid(_result_type).hash_code() };
 
-		// Try to find in cache
+		// Try to find in cache (both hits and negative misses)
 		auto it = m_functor_cache.find(key);
 		if (it != m_functor_cache.end())
 		{
+			if (!it->second.is_valid())
+				return false;
 			lua_function = ::luabind::object_cast<::luabind::functor<_result_type>>(it->second);
 			return true;
 		}
@@ -86,7 +88,16 @@ IC bool CScriptEngine::functor(LPCSTR function_to_call, ::luabind::functor<_resu
 	// Not in cache or invalid, create new entry
 	::luabind::object object;
 	if (!function_object(function_to_call, object))
+	{
+#ifdef USE_LUA_FUNCTOR_CACHE
+		if (lua_use_functor_cache && m_cache_valid && g_bootComplete)
+		{
+			FunctorCacheKey key{ function_to_call, typeid(_result_type).hash_code() };
+			m_functor_cache.insert({ key, ::luabind::object() });
+		}
+#endif
 		return (false);
+	}
 
 	lua_function = ::luabind::object_cast<::luabind::functor<_result_type>>(object);
 

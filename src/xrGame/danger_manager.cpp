@@ -102,9 +102,23 @@ void CDangerManager::Load(LPCSTR section)
 {
 }
 
+static IC u64 danger_key(const CDangerObject& obj)
+{
+	const u64 oid = obj.object() ? (static_cast<u64>(obj.object()->ID()) + 1ull) : 0ull;
+	return (oid << 12) | ((static_cast<u64>(obj.type()) & 0xFFull) << 4) | (static_cast<u64>(obj.perceive_type()) & 0xFull);
+}
+
+void CDangerManager::rebuild_object_index()
+{
+	m_object_index.clear();
+	for (u32 idx = 0, count = static_cast<u32>(m_objects.size()); idx < count; ++idx)
+		m_object_index[danger_key(m_objects[idx])] = idx;
+}
+
 void CDangerManager::reinit()
 {
 	m_objects.clear();
+	m_object_index.clear();
 	m_ignored.clear();
 	m_time_line = 0;
 	m_selected = 0;
@@ -117,6 +131,7 @@ void CDangerManager::reload(LPCSTR section)
 void CDangerManager::update()
 {
 	START_PROFILE("Memory Manager/dangers::update", PROF_CAT(AI))
+		const size_t prev_size = m_objects.size();
 		m_objects.erase(
 			std::remove_if(
 				m_objects.begin(),
@@ -128,6 +143,8 @@ void CDangerManager::update()
 			),
 			m_objects.end()
 		);
+		if (m_objects.size() != prev_size)
+			rebuild_object_index();
 
 		float result = flt_max;
 		m_selected = 0;
@@ -152,6 +169,7 @@ void CDangerManager::remove_links(const CObject* object)
 	if (m_selected && (m_selected->object() == object))
 		m_selected = 0;
 
+	const size_t prev_size = m_objects.size();
 	m_objects.erase(
 		std::remove_if(
 			m_objects.begin(),
@@ -160,6 +178,8 @@ void CDangerManager::remove_links(const CObject* object)
 		),
 		m_objects.end()
 	);
+	if (m_objects.size() != prev_size)
+		rebuild_object_index();
 
 	{
 		OBJECTS::iterator I = m_objects.begin();
@@ -353,14 +373,27 @@ void CDangerManager::add(const CDangerObject& object)
 	if (!is_useful(object))
 		return;
 
-	OBJECTS::iterator I = std::find_if(m_objects.begin(), m_objects.end(), CFindPredicate(object));
-	if (I != m_objects.end())
+	const u64 key = danger_key(object);
+	auto found = m_object_index.find(key);
+	if (found != m_object_index.end())
 	{
-		*I = object;
-		return;
+		const u32 idx = found->second;
+		if (idx < m_objects.size() && (m_objects[idx] == object))
+		{
+			m_objects[idx] = object;
+			return;
+		}
+		rebuild_object_index();
+		found = m_object_index.find(key);
+		if (found != m_object_index.end() && found->second < m_objects.size() && (m_objects[found->second] == object))
+		{
+			m_objects[found->second] = object;
+			return;
+		}
 	}
 
 	m_objects.push_back(object);
+	m_object_index[key] = static_cast<u32>(m_objects.size() - 1);
 }
 
 void CDangerManager::ignore(const CGameObject* object)

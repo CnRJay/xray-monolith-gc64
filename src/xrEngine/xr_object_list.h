@@ -21,6 +21,7 @@ private:
 	Objects objects_active;
 	Objects objects_sleeping;
 	Objects m_crows[2];
+	Objects m_update_workload;
 	u32 m_owner_thread_id;
 
 public:
@@ -67,7 +68,8 @@ public:
 	void SingleUpdate(CObject* O);
 	void Update(bool bForce);
     void ProcessDestroyQueue();
-    void ProcessDestroyQueueImpl(Objects& queue);
+    void ProcessDestroyQueueAll();
+    void ProcessDestroyQueueImpl(Objects& queue, bool everything = false);
     void ClearProcessDestroyQueueFromDevice();
 
 	void net_Register(CObject* O);

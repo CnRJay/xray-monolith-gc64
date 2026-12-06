@@ -3,6 +3,7 @@
 #include "xr_ioconsole.h"
 #include "xr_input.h"
 #include "../xrCore/profiler.h"
+#include "../xrCore/cpu_placement.h"
 
 #pragma warning(disable:4995)
 // mmsystem.h
@@ -662,9 +663,11 @@ void CRenderDevice::on_idle()
 #endif
 
 	START_PROFILE("Set stat gathering", PROF_CAT(Debug));
+	cpu_placement::note_main_frame();
 	if (psDeviceFlags.test(rsStatistic))
 		g_bEnableStatGather = TRUE;
 	else g_bEnableStatGather = FALSE;
+	Memory.stat_calls_enabled = !!g_bEnableStatGather;
 	STOP_PROFILE;
 
 	if (g_loading_events.size())

@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [Unreleased]
+
+**New:**
+- Big CPU, threading, and frame-pacing pass across the whole engine:
+  - Automatic CPU topology placement for X3D V-Cache CCDs and Intel P/E-core CPUs, unified TBB worker pool, and removed the old idle `ttapi` thread pool.
+  - Persistent GPU shadow atlas caching for static point/spot lights with off-screen omnidirectional face culling, plus faster DX11 constant-buffer checks and parallel grass cache decompression.
+  - Smarter AI, scheduler, and combat performance: adaptive scheduler/smart-terrain budgeting, distance/FOV-based NPC update slicing, O(1) AI memory lookups, temporal vision caching, deferred NPC HUD material loading, and throttled combat Lua callbacks.
+  - Faster Lua/Luabind calls (pure-Lua class lookup, cached `game_object` wrappers, and smoother incremental LuaJIT 2.1 GC64 pre-atomic/string-sweep pauses).
+  - Parallel physics island stepping, parallel particle updates, and AVX-accelerated frustum, spatial, triangle-AABB, and software-skinning math.
+  - Smoother OpenAL audio streaming with incremental buffer priming, cached 3D source parameters, and budgeted sound occlusion checks.
+
+---
+
 ## [1.0.0-beta.7] - 2026-12-04
 
 **New:**

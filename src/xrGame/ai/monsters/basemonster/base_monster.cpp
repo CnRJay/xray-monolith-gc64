@@ -806,18 +806,25 @@ void CBaseMonster::net_Relcase(CObject* O)
 	// TODO: do not clear, remove only object O
 	if (g_Alive())
 	{
-		EnemyMemory.remove_links(O);
-		SoundMemory.remove_links(O);
-		HitMemory.remove_hit_info(O);
+		bool memory_changed = EnemyMan.get_enemy() == O || EnemyMan.get_script_enemy() == O ||
+			CorpseMan.get_corpse() == O;
+		memory_changed |= EnemyMemory.remove_links(O);
+		memory_changed |= SoundMemory.remove_links(O);
+		memory_changed |= HitMemory.remove_hit_info(O);
+		memory_changed |= CorpseMemory.remove_links(O);
 
 		EnemyMan.remove_links(O);
 		CorpseMan.remove_links(O);
 
-		UpdateMemory();
+		if (memory_changed)
+			UpdateMemory();
 
 		monster_squad().remove_links(O);
 	}
-	CorpseMemory.remove_links(O);
+	else
+	{
+		CorpseMemory.remove_links(O);
+	}
 	m_pPhysics_support->in_NetRelcase(O);
 }
 

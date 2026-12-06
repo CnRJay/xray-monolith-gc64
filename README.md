@@ -275,6 +275,7 @@ Download the <code>ProfiledDX11</code> build, open the console (<code>~</code>),
 - **X-Ray Monolith**: [TheMrDemonized](https://github.com/themrdemonized/xray-monolith)
 - **Physical Objective-Camera True PIP & Intel MOC Integration**: [TheLostInPlace](https://github.com/TheLostInPlace/xray-monolith-pip)
 - **Original True PIP Concept**: [m22spencer](https://github.com/m22spencer/xray-monolith)
+- **Quark Engine**: Big thanks to [Quark Engine](https://github.com/quark-engine-stalker/quark-engine) for inspiration and several of the CPU, threading, shadow caching, AI/scheduler, audio, Lua/Luabind, and SIMD performance improvements.
 - **OpenXRay Team**: [OpenXRay](https://github.com/openxray)
 - **Libraries**: [Intel oneTBB](https://github.com/oneapi-src/oneTBB), [Intel Masked Occlusion Culling](https://github.com/GameTechDev/MaskedOcclusionCulling), [LuaJIT](https://luajit.org/), [meshoptimizer](https://github.com/zeux/meshoptimizer), [Optick](https://github.com/bombomby/optick)
 

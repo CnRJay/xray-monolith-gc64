@@ -1676,8 +1676,7 @@ extern void noise3Init();
 #ifndef _EDITOR
 
 #include <xmmintrin.h>
-#include "../xrCPU_Pipe/ttapi.h"
-#pragma comment(lib,"xrCPU_Pipe.lib")
+#include <mutex>
 
 __forceinline __m128 _mm_load_fvector(const Fvector& v)
 {
@@ -1796,71 +1795,75 @@ void PATurbulence::Execute(ParticleEffect* effect, const float dt, float& tm_max
 		TAL_SCOPED_TASK_NAMED( "PATurbulence::Execute()" );
 #endif // _GPA_ENABLED
 
-	if (noise_start)
-	{
-		noise_start = 0;
-		noise3Init();
-	};
+	static std::once_flag s_noise3_once;
+	std::call_once(s_noise3_once, []() { noise_start = 0; noise3Init(); });
 
 	age += dt;
 
 	u32 p_cnt = effect->p_count;
 
-	if (! p_cnt)
+	if (!p_cnt)
 		return;
 
-	pVector pV;
-	pVector vX;
-	pVector vY;
-	pVector vZ;
-
-	for (u32 i = 0; i != p_cnt; ++i)
+	const float scaled_mag = magnitude * ps_particle_update_coeff;
+	auto run_range = [this, effect, scaled_mag](u32 begin, u32 end)
 	{
-		Particle& m = effect->particles[i];
+		pVector pV, vX, vY, vZ, D;
+		const __m128 _magnitude = _mm_set1_ps(scaled_mag);
+		for (u32 i = begin; i != end; ++i)
+		{
+			Particle& m = effect->particles[i];
 
-		pV.mad(m.pos, offset, age);
-		vX.set(pV.x + epsilon, pV.y, pV.z);
-		vY.set(pV.x, pV.y + epsilon, pV.z);
-		vZ.set(pV.x, pV.y, pV.z + epsilon);
+			pV.mad(m.pos, offset, age);
+			vX.set(pV.x + epsilon, pV.y, pV.z);
+			vY.set(pV.x, pV.y + epsilon, pV.z);
+			vZ.set(pV.x, pV.y, pV.z + epsilon);
 
-		const float d = fractalsum3(pV, frequency, octaves);
+			const float d = fractalsum3(pV, frequency, octaves);
+			D.x = fractalsum3(vX, frequency, octaves);
+			D.y = fractalsum3(vY, frequency, octaves);
+			D.z = fractalsum3(vZ, frequency, octaves);
 
-		pVector D;
-		D.x = fractalsum3(vX, frequency, octaves);
-		D.y = fractalsum3(vY, frequency, octaves);
-		D.z = fractalsum3(vZ, frequency, octaves);
+			__m128 _D = _mm_load_fvector(D);
+			__m128 _d = _mm_set1_ps(d);
+			__m128 _mvel = _mm_load_fvector(m.vel);
+			_D = _mm_sub_ps(_D, _d);
+			_D = _mm_mul_ps(_D, _magnitude);
 
-		__m128 _D = _mm_load_fvector(D);
-		__m128 _d = _mm_set1_ps(d);
-		__m128 _magnitude = _mm_set1_ps(magnitude * ps_particle_update_coeff);
-		__m128 _mvel = _mm_load_fvector(m.vel);
-		_D = _mm_sub_ps(_D, _d);
-		_D = _mm_mul_ps(_D, _magnitude);
+			__m128 _vmo = _mm_mul_ps(_mvel, _mvel);
+			__m128 _tmp = _mm_movehl_ps(_vmo, _vmo);
+			_vmo = _mm_add_ss(_vmo, _tmp);
+			_tmp = _mm_unpacklo_ps(_vmo, _vmo);
+			_tmp = _mm_movehl_ps(_tmp, _tmp);
+			_vmo = _mm_add_ss(_vmo, _tmp);
+			_vmo = _mm_sqrt_ss(_vmo);
 
-		__m128 _vmo = _mm_mul_ps(_mvel, _mvel); // _vmo = 00 | zz | yy | xx
-		__m128 _tmp = _mm_movehl_ps(_vmo, _vmo); // _tmp = 00 | zz | 00 | zz 
-		_vmo = _mm_add_ss(_vmo, _tmp); // _vmo = 00 | zz | yy | xx + zz
-		_tmp = _mm_unpacklo_ps(_vmo, _vmo); // _tmp = yy | yy | xx + zz | xx + zz
-		_tmp = _mm_movehl_ps(_tmp, _tmp); // _tmp = yy | yy | yy | yy 
-		_vmo = _mm_add_ss(_vmo, _tmp); // _vmo = 00 | zz | yy | xx + yy + zz
-		_vmo = _mm_sqrt_ss(_vmo); // _vmo = 00 | zz | yy | vmo
+			_mvel = _mm_add_ps(_mvel, _D);
 
-		_mvel = _mm_add_ps(_mvel, _D);
+			__m128 _vmn = _mm_mul_ps(_mvel, _mvel);
+			_tmp = _mm_movehl_ps(_vmn, _vmn);
+			_vmn = _mm_add_ss(_vmn, _tmp);
+			_tmp = _mm_unpacklo_ps(_vmn, _vmn);
+			_tmp = _mm_movehl_ps(_tmp, _tmp);
+			_vmn = _mm_add_ss(_vmn, _tmp);
+			_vmn = _mm_sqrt_ss(_vmn);
 
-		__m128 _vmn = _mm_mul_ps(_mvel, _mvel); // _vmn = 00 | zz | yy | xx
-		_tmp = _mm_movehl_ps(_vmn, _vmn); // _tmp = 00 | zz | 00 | zz 
-		_vmn = _mm_add_ss(_vmn, _tmp); // _vmn = 00 | zz | yy | xx + zz
-		_tmp = _mm_unpacklo_ps(_vmn, _vmn); // _tmp = yy | yy | xx + zz | xx + zz
-		_tmp = _mm_movehl_ps(_tmp, _tmp); // _tmp = yy | yy | yy | yy 
-		_vmn = _mm_add_ss(_vmn, _tmp); // _vmn = 00 | zz | yy | xx + yy + zz
-		_vmn = _mm_sqrt_ss(_vmn); // _vmn = 00 | zz | yy | vmn
+			_vmo = _mm_div_ss(_vmo, _vmn);
+			_vmo = _mm_shuffle_ps(_vmo, _vmo, _MM_SHUFFLE(0, 0, 0, 0));
+			_mvel = _mm_mul_ps(_mvel, _vmo);
 
-		_vmo = _mm_div_ss(_vmo, _vmn); // _vmo = 00 | zz | yy | scale
+			_mm_store_fvector(m.vel, _mvel);
+		}
+	};
 
-		_vmo = _mm_shuffle_ps(_vmo, _vmo, _MM_SHUFFLE(0, 0, 0, 0)); // _vmo = scale | scale | scale | scale
-		_mvel = _mm_mul_ps(_mvel, _vmo);
-
-		_mm_store_fvector(m.vel, _mvel);
+	if (p_cnt >= 128)
+	{
+		tbb::parallel_for(tbb::blocked_range<u32>(0, p_cnt, 64),
+			[&](const tbb::blocked_range<u32>& r) { run_range(r.begin(), r.end()); });
+	}
+	else
+	{
+		run_range(0, p_cnt);
 	}
 }
 

@@ -26,6 +26,27 @@
 
 namespace luabind { namespace detail
 {
+	namespace
+	{
+		// Cache one C-closure per Lua state in LUA_REGISTRYINDEX instead of allocating
+		// a new GC closure via lua_pushcfunction() on every protected C++->Lua call.
+		char g_pcall_handler_registry_key;
+
+		void push_pcall_handler(lua_State* L, pcall_callback_fun callback)
+		{
+			lua_pushlightuserdata(L, &g_pcall_handler_registry_key);
+			lua_rawget(L, LUA_REGISTRYINDEX);
+			if (lua_iscfunction(L, -1) && lua_tocfunction(L, -1) == callback)
+				return;
+
+			lua_pop(L, 1);
+			lua_pushcfunction(L, callback);
+			lua_pushlightuserdata(L, &g_pcall_handler_registry_key);
+			lua_pushvalue(L, -2);
+			lua_rawset(L, LUA_REGISTRYINDEX);
+		}
+	}
+
 	int pcall(lua_State *L, int nargs, int nresults)
 	{
 		pcall_callback_fun e = get_pcall_callback();
@@ -33,7 +54,7 @@ namespace luabind { namespace detail
 		if ( e )
 		{
 			int base = lua_gettop(L) - nargs;
-			lua_pushcfunction(L, e);
+			push_pcall_handler(L, e);
 			lua_insert(L, base);  // push pcall_callback under chunk and args
 			en = base;
   		}

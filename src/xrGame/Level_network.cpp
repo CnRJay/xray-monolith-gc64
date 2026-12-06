@@ -57,7 +57,7 @@ void CLevel::remove_objects()
 			ClientReceive();
 			ProcessGameEvents();
 			Objects.Update(false);
-            Objects.ProcessDestroyQueue();
+            Objects.ProcessDestroyQueueAll();
 #ifdef DEBUG
 			Msg						("Update objects list...");
 #endif // #ifdef DEBUG

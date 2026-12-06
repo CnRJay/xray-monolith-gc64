@@ -68,6 +68,9 @@ light::light()
 light::~light()
 {
 	m_parent = nullptr;
+#if RENDER == R_R4
+	RImplementation.smap_cache_release(this);
+#endif
 #if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
 	RImplementation.v_all_lights.erase(this);
 	for (int f = 0; f < 6; f++) xr_delete(omnipart[f]);

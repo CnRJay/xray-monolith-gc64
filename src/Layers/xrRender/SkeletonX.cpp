@@ -256,23 +256,28 @@ void CSkeletonX::_Render(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount)
 			}
 		}
 
-		// Build previous WV & WVP
-		if (RenderMode == 1)
+		// Build previous WV & WVP only when the bound shader actually declares m_wvp_prev
+		// (skips all 3 matrix multiplies + constant upload in shadow passes and non-MV shaders).
+		static shared_str s_wvp_prev_const("m_wvp_prev");
+		if (R_constant* c_wvp_prev = RCache.get_c(s_wvp_prev_const))
 		{
-			// RM_SINGLE
-			Fmatrix Bone_Prev;
-			Bone_Prev.mul_43(Parent->Matrix_Prev[svp], Parent->LL_GetBoneInstance(u16(RMS_boneid)).mRenderTransform_prev[svp]);
-			p_WV.mul_43(RCache.xforms.m_v_prev[svp], Bone_Prev);
-			p_WVP.mul(RCache.xforms.m_p_prev[svp], p_WV);
-		}
-		else
-		{
-			// RM_SKINNING_1B ~ RM_SKINNING_4B
-			p_WV.mul_43(RCache.xforms.m_v_prev[svp], Parent->Matrix_Prev[svp]);
-			p_WVP.mul(RCache.xforms.m_p_prev[svp], p_WV);
-		}
+			if (RenderMode == 1)
+			{
+				// RM_SINGLE
+				Fmatrix Bone_Prev;
+				Bone_Prev.mul_43(Parent->Matrix_Prev[svp], Parent->LL_GetBoneInstance(u16(RMS_boneid)).mRenderTransform_prev[svp]);
+				p_WV.mul_43(RCache.xforms.m_v_prev[svp], Bone_Prev);
+				p_WVP.mul(RCache.xforms.m_p_prev[svp], p_WV);
+			}
+			else
+			{
+				// RM_SKINNING_1B ~ RM_SKINNING_4B
+				p_WV.mul_43(RCache.xforms.m_v_prev[svp], Parent->Matrix_Prev[svp]);
+				p_WVP.mul(RCache.xforms.m_p_prev[svp], p_WV);
+			}
 
-		RCache.set_c("m_wvp_prev", p_WVP); // Apply prev matrix
+			RCache.set_c(c_wvp_prev, p_WVP); // Apply prev matrix
+		}
 	}
 #endif
 
@@ -312,60 +317,93 @@ void CSkeletonX::_Render(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount)
 				if (count > 0)
 				{
 					const u32 byteSize = count * 3 * sizeof(Fvector4);
-					void* vData = nullptr;
-					void* gData = nullptr;
-					void* pData = nullptr;
+					constexpr u32 kBoneScratchMaxBones = 256;
+					alignas(32) static float s_bone_palette_scratch[kBoneScratchMaxBones * 12];
+
 					if (array)
-						RCache.get_ConstantDirect(s_bones_array_const, byteSize, &vData, &gData, &pData);
-
-					if (vData)
 					{
-						if (arena_bones)
-							BonePaletteSIMD::TransposeContiguous4x3(static_cast<float*>(vData), reinterpret_cast<const float*>(arena_bones), count);
-						else
-							BonePaletteSIMD::TransposeStrided4x3(static_cast<float*>(vData), &render_bones[0].mRenderTransform, sizeof(CBoneInstance), count);
-
-						if (gData) CopyMemory(gData, vData, byteSize);
-						if (pData) CopyMemory(pData, vData, byteSize);
-					}
-					else if (array)
-					{
-						for (u32 mid = 0; mid < count; mid++)
+						bool uploaded = false;
+						if (count <= kBoneScratchMaxBones)
 						{
-							const Fmatrix& M = get_bone_xform(u16(mid));
-							u32 id = mid * 3;
-							RCache.set_ca(&*array, id + 0, M._11, M._21, M._31, M._41);
-							RCache.set_ca(&*array, id + 1, M._12, M._22, M._32, M._42);
-							RCache.set_ca(&*array, id + 2, M._13, M._23, M._33, M._43);
+							if (arena_bones)
+								BonePaletteSIMD::TransposeContiguous4x3(s_bone_palette_scratch, reinterpret_cast<const float*>(arena_bones), count);
+							else
+								BonePaletteSIMD::TransposeStrided4x3(s_bone_palette_scratch, &render_bones[0].mRenderTransform, sizeof(CBoneInstance), count);
+
+							uploaded = RCache.set_ConstantData(array, s_bone_palette_scratch, byteSize);
+						}
+
+						if (!uploaded)
+						{
+							void* vData = nullptr;
+							void* gData = nullptr;
+							void* pData = nullptr;
+							RCache.get_ConstantDirect(s_bones_array_const, byteSize, &vData, &gData, &pData);
+
+							if (vData)
+							{
+								if (arena_bones)
+									BonePaletteSIMD::TransposeContiguous4x3(static_cast<float*>(vData), reinterpret_cast<const float*>(arena_bones), count);
+								else
+									BonePaletteSIMD::TransposeStrided4x3(static_cast<float*>(vData), &render_bones[0].mRenderTransform, sizeof(CBoneInstance), count);
+
+								if (gData) CopyMemory(gData, vData, byteSize);
+								if (pData) CopyMemory(pData, vData, byteSize);
+							}
+							else
+							{
+								for (u32 mid = 0; mid < count; mid++)
+								{
+									const Fmatrix& M = get_bone_xform(u16(mid));
+									u32 id = mid * 3;
+									RCache.set_ca(&*array, id + 0, M._11, M._21, M._31, M._41);
+									RCache.set_ca(&*array, id + 1, M._12, M._22, M._32, M._42);
+									RCache.set_ca(&*array, id + 2, M._13, M._23, M._33, M._43);
+								}
+							}
 						}
 					}
 
 					if (RImplementation.phase == RImplementation.PHASE_NORMAL && RImplementation.o.ssfx_motionvectors && array_prev)
 					{
 						const u32 svp_idx = Device.m_SecondViewport.IsSVPFrame() ? 1u : 0u;
-						void* vPrev = nullptr;
-						void* gPrev = nullptr;
-						void* pPrev = nullptr;
-						RCache.get_ConstantDirect(s_bones_array_prev_const, byteSize, &vPrev, &gPrev, &pPrev);
-						if (vPrev)
+						bool uploaded_prev = false;
+						if (count <= kBoneScratchMaxBones)
 						{
 							BonePaletteSIMD::TransposeStrided4x3(
-								static_cast<float*>(vPrev),
+								s_bone_palette_scratch,
 								&Parent->bone_instances[0].mRenderTransform_prev[svp_idx],
 								sizeof(CBoneInstance),
 								count);
-							if (gPrev) CopyMemory(gPrev, vPrev, byteSize);
-							if (pPrev) CopyMemory(pPrev, vPrev, byteSize);
+							uploaded_prev = RCache.set_ConstantData(array_prev, s_bone_palette_scratch, byteSize);
 						}
-						else
+
+						if (!uploaded_prev)
 						{
-							for (u32 mid = 0; mid < count; mid++)
+							void* vPrev = nullptr;
+							void* gPrev = nullptr;
+							void* pPrev = nullptr;
+							RCache.get_ConstantDirect(s_bones_array_prev_const, byteSize, &vPrev, &gPrev, &pPrev);
+							if (vPrev)
 							{
-								const Fmatrix& Mprev = Parent->LL_GetBoneInstance(u16(mid)).mRenderTransform_prev[svp_idx];
-								u32 id = mid * 3;
-								RCache.set_ca(&*array_prev, id + 0, Mprev._11, Mprev._21, Mprev._31, Mprev._41);
-								RCache.set_ca(&*array_prev, id + 1, Mprev._12, Mprev._22, Mprev._32, Mprev._42);
-								RCache.set_ca(&*array_prev, id + 2, Mprev._13, Mprev._23, Mprev._33, Mprev._43);
+								BonePaletteSIMD::TransposeStrided4x3(
+									static_cast<float*>(vPrev),
+									&Parent->bone_instances[0].mRenderTransform_prev[svp_idx],
+									sizeof(CBoneInstance),
+									count);
+								if (gPrev) CopyMemory(gPrev, vPrev, byteSize);
+								if (pPrev) CopyMemory(pPrev, vPrev, byteSize);
+							}
+							else
+							{
+								for (u32 mid = 0; mid < count; mid++)
+								{
+									const Fmatrix& Mprev = Parent->LL_GetBoneInstance(u16(mid)).mRenderTransform_prev[svp_idx];
+									u32 id = mid * 3;
+									RCache.set_ca(&*array_prev, id + 0, Mprev._11, Mprev._21, Mprev._31, Mprev._41);
+									RCache.set_ca(&*array_prev, id + 1, Mprev._12, Mprev._22, Mprev._32, Mprev._42);
+									RCache.set_ca(&*array_prev, id + 2, Mprev._13, Mprev._23, Mprev._33, Mprev._43);
+								}
 							}
 						}
 					}

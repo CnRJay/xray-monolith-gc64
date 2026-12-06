@@ -121,6 +121,7 @@ public:
 	void SVP_GatherVerts(xr_vector<Fvector>& positions, xr_vector<u16>& bones);
 
 	u32 get_RMS_boneid() { return RMS_boneid; }
+	IC bool uses_single_bone_transform() const { return RenderMode == RM_SINGLE; }
 
 	//--DSR-- SilencerOverheat_start
 	BOOL has_bone_id(u16 bone_id)

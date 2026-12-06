@@ -299,6 +299,7 @@ public:
 	int cache_cz;
 
 	PSS poolSI; // pool из которого выделяются SlotItem
+	xrCriticalSection m_poolSI_lock;
 
 	struct DetailVisEntry
 	{
@@ -401,6 +402,9 @@ public:
 	void cache_Task(int gx, int gz, Slot* D);
 	Slot* cache_Query(int sx, int sz);
 	void cache_Decompress(Slot* D);
+#ifndef _EDITOR
+	void cache_Decompress(Slot* D, xrXRC& collider, bool lock_pool);
+#endif
 	BOOL cache_Validate();
 	// cache grid to world
 	int cg2w_X(int x) { return cache_cx - dm_size + x; }

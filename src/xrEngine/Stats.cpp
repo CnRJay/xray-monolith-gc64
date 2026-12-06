@@ -185,6 +185,8 @@ void CStats::Show()
 		}
 	}
 	{
+		const bool want_mem_stats = !!psDeviceFlags.test(rsStatistic);
+		Memory.stat_calls_enabled = want_mem_stats;
 		float mem_count = float(Memory.stat_calls);
 		if (mem_count > fMem_calls) fMem_calls = mem_count;
 		else fMem_calls = .9f * fMem_calls + .1f * mem_count;

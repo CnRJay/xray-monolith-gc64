@@ -9,6 +9,7 @@
 #pragma once
 
 #include "memory_space.h"
+#include "memory_object_index.h"
 
 class CAgentManager;
 
@@ -31,6 +32,9 @@ protected:
 	VISIBLES* m_visible_objects;
 	SOUNDS* m_sound_objects;
 	HITS* m_hit_objects;
+	mutable CMemorySlotIndex m_visible_index;
+	mutable CMemorySlotIndex m_sound_index;
+	mutable CMemorySlotIndex m_hit_index;
 
 protected:
 	IC CAgentManager& object() const;

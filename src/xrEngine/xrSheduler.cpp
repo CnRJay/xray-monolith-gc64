@@ -367,6 +367,11 @@ void CSheduler::ProcessStep()
 
 	static xr_vector<Item> ItemsProcessed;
 	ItemsProcessed.clear();
+	constexpr u32 kHeavyThresholdUs = 1750u;
+	constexpr u32 kBackoffThresholdUs = 3000u;
+	constexpr u16 kMaxDeferrals = 8u;
+	constexpr u32 kJitterMs = 12u;
+	u32 heavy_callbacks_started = 0;
 	int i = 0;
 	{
 		for (i = 0; i < ItemsBatch.size(); ++i)
@@ -376,7 +381,8 @@ void CSheduler::ProcessStep()
 				break;
 
 			// Stop as soon as the frame time budget is exceeded so heavy AI updates don't overshoot by multiple milliseconds.
-			if (i > 0 && Device.dwPrecacheFrame == 0 && CPU::QPC() > cycles_limit)
+			const u64 now_qpc = (Device.dwPrecacheFrame == 0) ? CPU::QPC() : 0;
+			if (i > 0 && Device.dwPrecacheFrame == 0 && now_qpc > cycles_limit)
 			{
 				psShedulerTarget += (psShedulerReaction * 3);
 				break;
@@ -385,6 +391,30 @@ void CSheduler::ProcessStep()
 			Item& T = ItemsBatch[i];
 			if (!T.Object)
 				continue;
+
+			// Adaptive cost-aware deferral: avoid stacking a known-heavy callback on top of
+			// other work in the same frame or exceeding the remaining time slice.
+			const u32 predicted_cost_us = _max(T.last_cost_us, T.ewma_cost_us);
+			const bool predicted_heavy = (predicted_cost_us >= kHeavyThresholdUs);
+			if (Device.dwPrecacheFrame == 0 && predicted_cost_us && T.budget_deferrals < kMaxDeferrals)
+			{
+				const u64 rem_ticks = (cycles_limit > now_qpc) ? (cycles_limit - now_qpc) : 0ull;
+				const u64 rem_us = CPU::qpc_freq ? (rem_ticks * 1000000ull / CPU::qpc_freq) : 0ull;
+				const bool over_budget = (i > 0) && (predicted_cost_us > rem_us);
+				const bool over_heavy_cap = predicted_heavy && (heavy_callbacks_started >= 1u);
+				if (over_budget || over_heavy_cap)
+				{
+					Item deferred = std::move(T);
+					deferred.dwTimeForExecute = dwTime + 1;
+					if (deferred.budget_deferrals < u16(-1))
+						++deferred.budget_deferrals;
+					ItemsProcessed.push_back(std::move(deferred));
+					continue;
+				}
+			}
+			if (predicted_heavy)
+				++heavy_callbacks_started;
+
 			m_current_step_obj = T.Object;
 
 			// Update
@@ -397,10 +427,62 @@ void CSheduler::ProcessStep()
 			u32 dwUpdate = dwMin + iFloor(float(dwMax - dwMin) * scale);
 			clamp(dwUpdate, u32(_max(dwMin, u32(20))), dwMax);
 
+			const u64 cb_start = CPU::qpc_freq ? CPU::QPC() : 0ull;
 			T.Object->shedule_Update(clampr(Elapsed, u32(1), u32(_max(u32(T.Object->shedule.t_max), u32(1000)))));
+			const u64 cb_end = cb_start ? CPU::QPC() : 0ull;
 
-			// Fill item structure
+			// Fill item structure while preserving adaptive cost history
 			Item TNext;
+			TNext.last_cost_us = T.last_cost_us;
+			TNext.ewma_cost_us = T.ewma_cost_us;
+			TNext.budget_deferrals = 0;
+			TNext.slow_strikes = T.slow_strikes;
+
+			if (cb_start && CPU::qpc_freq)
+			{
+				const u32 actual_cost_us = static_cast<u32>(_min<u64>(((cb_end - cb_start) * 1000000ull) / CPU::qpc_freq, u32(-1)));
+				TNext.last_cost_us = actual_cost_us;
+				TNext.ewma_cost_us = TNext.ewma_cost_us
+					? static_cast<u32>((static_cast<u64>(TNext.ewma_cost_us) * 7ull + actual_cost_us) / 8ull)
+					: actual_cost_us;
+				if (actual_cost_us >= kBackoffThresholdUs)
+				{
+					if (TNext.slow_strikes < u16(-1))
+						++TNext.slow_strikes;
+				}
+				else if (TNext.slow_strikes)
+				{
+					--TNext.slow_strikes;
+				}
+				if (actual_cost_us >= kHeavyThresholdUs && !predicted_heavy)
+					++heavy_callbacks_started;
+			}
+
+			// Deterministic per-object jitter breaks synchronized NPC tick bursts
+			const u32 learned_cost_us = _max(TNext.last_cost_us, TNext.ewma_cost_us);
+			if (Device.dwPrecacheFrame == 0 && dwMax > dwMin && learned_cost_us >= 250u)
+			{
+				const u32 amplitude = _min(kJitterMs, (dwMax - dwMin) / 2u);
+				if (amplitude)
+				{
+					const uintptr_t id_bits = reinterpret_cast<uintptr_t>(T.Object);
+					u32 seed = static_cast<u32>((id_bits >> 4u) ^ (static_cast<uintptr_t>(dwTime) * 2246822519u));
+					seed ^= seed >> 16u;
+					const int offset = static_cast<int>(seed % (amplitude * 2u + 1u)) - static_cast<int>(amplitude);
+					dwUpdate = static_cast<u32>(clampr(static_cast<int>(dwUpdate) + offset, static_cast<int>(dwMin), static_cast<int>(dwMax)));
+				}
+			}
+
+			// Repeatedly slow callbacks back off toward the slow end of their declared [t_min, t_max] window
+			if (Device.dwPrecacheFrame == 0 && learned_cost_us >= kBackoffThresholdUs && TNext.slow_strikes >= 2)
+			{
+				const u32 spread = (dwMax > dwMin) ? (dwMax - dwMin) : 0u;
+				const u32 slow_floor = dwMin + (spread * 3u) / 4u;
+				const u32 slow_span = (dwMax >= slow_floor) ? (dwMax - slow_floor + 1u) : 1u;
+				const u32 jitter = static_cast<u32>(reinterpret_cast<uintptr_t>(T.Object) >> 4u);
+				dwUpdate = slow_floor + (jitter % slow_span);
+			}
+
 			TNext.dwTimeForExecute = dwTime + dwUpdate;
 			TNext.dwTimeOfLastExecute = dwTime;
 			TNext.Object = T.Object;

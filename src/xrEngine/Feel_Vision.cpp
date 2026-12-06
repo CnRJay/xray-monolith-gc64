@@ -54,6 +54,9 @@ void Vision::o_new(CObject* O)
 	I.fuzzy = -EPS_S;
 	I.cp_LP = O->get_new_local_point_on_mesh(I.bone_id);
 	I.cp_LAST = O->get_last_local_point_on_mesh(I.cp_LP, I.bone_id);
+	I.last_blocker = nullptr;
+	I.cache_time = 0;
+	I.cache_visible = false;
 }
 
 void Vision::o_delete(CObject* O)
@@ -91,6 +94,11 @@ void Vision::feel_vision_relcase(CObject* object)
 	}
 	{
 		xrSRWLockGuard guard(&lock_visible, false);
+		for (feel_visible_Item& item : feel_visible)
+		{
+			if (item.last_blocker == object)
+				item.last_blocker = nullptr;
+		}
         feel_visible.erase(
             std::remove_if(feel_visible.begin(), feel_visible.end(), [object](const feel_visible_Item& item) { return item.O == object; }), feel_visible.end());
 	}
@@ -115,11 +123,14 @@ void Vision::feel_vision_query(Fmatrix& mFull)
 	seen.clear_and_reserve();
 	for (u32 o_it = 0; o_it < r_spatial.size(); o_it++)
 	{
-		ISpatialShared spatial = r_spatial[o_it];
+		const ISpatialShared& spatial = r_spatial[o_it];
+		if (!spatial.get())
+			continue;
 		CObject* object = spatial->dcast_CObject();
 		if (object && feel_vision_isRelevant(object))
 			seen.push_back(object);
 	}
+	r_spatial.clear_not_free();
 	if (seen.size() > 1)
 	{
 		std::sort(seen.begin(), seen.end());
@@ -174,148 +185,189 @@ void Vision::o_trace(Fvector& P, float dt, float vis_threshold)
 {
 	RQR.r_clear();
 	xrSRWLockGuard guard(&lock_visible, true);
-	xr_vector<feel_visible_Item>::iterator I = feel_visible.begin(), E = feel_visible.end();
-	for (; I != E; I++)
+	const u32 count = static_cast<u32>(feel_visible.size());
+	if (!count)
+		return;
+
+	constexpr float kTemporalMoveSqr = 0.075f * 0.075f; // 7.5 cm movement tolerance
+	constexpr u32 kTemporalVisMs = 75u;
+	constexpr u32 kTemporalBlockedMs = 400u;
+	const u32 now = Device.dwTimeGlobal;
+
+	auto cb = [](collide::rq_result& result, LPVOID params) -> BOOL
 	{
-		if (0 == I->O->CFORM())
+		SFeelParam* fp = (SFeelParam*)params;
+		float vis = fp->parent->feel_vision_mtl_transp(result.O, result.element);
+		fp->vis *= vis;
+		if (nullptr == result.O && fis_zero(vis))
 		{
-			I->fuzzy = -1;
+			CDB::TRI* T = g_pGameLevel->ObjectSpace.GetStaticTris() + result.element;
+			Fvector* V = g_pGameLevel->ObjectSpace.GetStaticVerts();
+			fp->item->Cache.verts[0].set(V[T->verts[0]]);
+			fp->item->Cache.verts[1].set(V[T->verts[1]]);
+			fp->item->Cache.verts[2].set(V[T->verts[2]]);
+		}
+		return BOOL(fp->vis > fp->vis_threshold);
+	};
+
+	// Note: CCustomMonster::eye_pp_s2() already runs feel_vision_update()/o_trace()
+	// across NPCs in parallel via TBB tasks, so per-item tracing stays on this task
+	// using this Vision instance's own RQR / r_spatial (zero nested stealing or re-entrancy).
+	for (u32 idx = 0; idx < count; ++idx)
+	{
+		feel_visible_Item& I = feel_visible[idx];
+		if (!I.O || I.O->getDestroy() || 0 == I.O->CFORM())
+		{
+			I.fuzzy = -1.f;
+			I.cache_time = 0;
+			I.last_blocker = nullptr;
 			continue;
 		}
 
-		// verify relation
-		// if (positive(I->fuzzy) && I->O->Position().similar(I->cp_LR_dst,lr_granularity) && P.similar(I->cp_LR_src,lr_granularity))
-		// continue;
-
-		I->cp_LR_dst = I->O->Position();
-		I->cp_LR_src = P;
-		I->cp_LAST = I->O->get_last_local_point_on_mesh(I->cp_LP, I->bone_id);
-
-		//
-		Fvector D, OP = I->cp_LAST;
-		D.sub(OP, P);
-		float f = D.magnitude();
-		if (fis_zero(f))
+		const Fvector cur_pos = I.O->Position();
+		// Temporal visibility reuse: if neither observer nor target moved >= 7.5 cm within TTL,
+		// reuse the prior visibility result without re-running static or dynamic raycasts.
+		if (I.cache_time != 0)
 		{
-			I->fuzzy = 1.f;
-			continue;
-		}
-
-		if (f > fuzzy_guaranteed)
-		{
-			D.div(f);
-			// setup ray defs & feel params
-			collide::ray_defs RD(P, D, f, CDB::OPT_CULL,
-				collide::rq_target(
-					collide::rqtStatic | /**/collide::rqtObject | /**/collide::rqtObstacle));
-			SFeelParam feel_params(this, &*I, vis_threshold);
-			// check cache
-			if (I->Cache.result && I->Cache.similar(P, D, f))
+			const u32 ttl = I.cache_visible ? kTemporalVisMs : kTemporalBlockedMs;
+			if ((now - I.cache_time) < ttl &&
+				P.distance_to_sqr(I.cache_src) < kTemporalMoveSqr &&
+				cur_pos.distance_to_sqr(I.cache_dst) < kTemporalMoveSqr)
 			{
-				// similar with previous query
-				feel_params.vis = I->Cache_vis;
-				// Log("cache 0");
-			}
-			else
-			{
-				float _u, _v, _range;
-				if (CDB::TestRayTri(P, D, I->Cache.verts, _u, _v, _range, false) && (_range > 0 && _range < f))
+				I.cp_LR_dst = cur_pos;
+				I.cp_LR_src = P;
+				if (I.cache_visible)
 				{
-					feel_params.vis = 0.f;
-					// Log("cache 1");
+					I.cp_LAST = I.O->get_last_local_point_on_mesh(I.cp_LP, I.bone_id);
+					I.fuzzy += fuzzy_update_vis * dt;
 				}
 				else
 				{
-					// cache outdated. real query.
-					VERIFY(!fis_zero(RD.dir.magnitude()));
+					I.fuzzy -= fuzzy_update_novis * dt;
+				}
+				clamp(I.fuzzy, -.5f, 1.f);
+				continue;
+			}
+		}
 
-					auto cb = [](collide::rq_result& result, LPVOID params) -> BOOL
-					{
-						SFeelParam* fp = (SFeelParam*)params;
-						float vis = fp->parent->feel_vision_mtl_transp(result.O, result.element);
-						fp->vis *= vis;
-						if (nullptr == result.O && fis_zero(vis))
-						{
-							CDB::TRI* T = g_pGameLevel->ObjectSpace.GetStaticTris() + result.element;
-							Fvector* V = g_pGameLevel->ObjectSpace.GetStaticVerts();
-							fp->item->Cache.verts[0].set(V[T->verts[0]]);
-							fp->item->Cache.verts[1].set(V[T->verts[1]]);
-							fp->item->Cache.verts[2].set(V[T->verts[2]]);
-						}
-						return BOOL(fp->vis > fp->vis_threshold);
-					};
+		I.cp_LR_dst = cur_pos;
+		I.cp_LR_src = P;
+		I.cp_LAST = I.O->get_last_local_point_on_mesh(I.cp_LP, I.bone_id);
 
+		Fvector D;
+		D.sub(I.cp_LAST, P);
+		const float f = D.magnitude();
+		if (fis_zero(f) || f <= fuzzy_guaranteed)
+		{
+			I.fuzzy = fis_zero(f) ? 1.f : clampr(I.fuzzy + fuzzy_update_vis * dt, -.5f, 1.f);
+			I.cache_time = now;
+			I.cache_visible = true;
+			I.cache_src = P;
+			I.cache_dst = cur_pos;
+			I.last_blocker = nullptr;
+			continue;
+		}
+
+		D.div(f);
+		RQR.r_clear();
+
+		collide::ray_defs RD(P, D, f, CDB::OPT_CULL,
+			collide::rq_target(collide::rqtStatic | collide::rqtObject | collide::rqtObstacle));
+		SFeelParam feel_params(this, &I, vis_threshold);
+
+		if (I.Cache.result && I.Cache.similar(P, D, f))
+		{
+			feel_params.vis = I.Cache_vis;
+		}
+		else
+		{
+			float _u, _v, _range;
+			if (CDB::TestRayTri(P, D, I.Cache.verts, _u, _v, _range, false) && (_range > 0 && _range < f))
+			{
+				feel_params.vis = 0.f;
+			}
+			else
+			{
 #ifdef SPATIAL_CHANGE
-					if (g_pGameLevel->ObjectSpace.RayQuery(RQR, RD, cb, &feel_params, feel_vision_test_callback, m_owner))
+				if (g_pGameLevel->ObjectSpace.RayQuery(RQR, RD, cb, &feel_params, feel_vision_test_callback, m_owner))
 #else
-					if (g_pGameLevel->ObjectSpace.RayQuery(RQR, RD, cb, &feel_params, nullptr, m_owner))
+				if (g_pGameLevel->ObjectSpace.RayQuery(RQR, RD, cb, &feel_params, nullptr, m_owner))
 #endif
-					{
-						I->Cache_vis = feel_params.vis;
-						I->Cache.set(P, D, f, TRUE);
-					}
-					else
-					{
-						// feel_params.vis = 0.f;
-						// I->Cache_vis = feel_params.vis ;
-						I->Cache.set(P, D, f, FALSE);
-					}
-					// Log("query");
+				{
+					I.Cache_vis = feel_params.vis;
+					I.Cache.set(P, D, f, TRUE);
+				}
+				else
+				{
+					I.Cache.set(P, D, f, FALSE);
 				}
 			}
-			// Log("Vis",feel_params.vis);
-			g_SpatialSpace->q_ray(r_spatial, 0, STYPE_VISIBLEFORAI, P, D, f);
+		}
 
+		// Only run dynamic-object occlusion query if static visibility still passes threshold.
+		CObject* blocker = nullptr;
+		if (feel_params.vis >= vis_threshold)
+		{
 			RD.flags = CDB::OPT_ONLYFIRST;
-
 			bool collision_found = false;
 
-			for (ISpatialShared Ptr : r_spatial)
+			// Fast-path: re-test cached dynamic blocker first before querying g_SpatialSpace.
+			if (I.last_blocker && !I.last_blocker->getDestroy() && I.last_blocker != m_owner && I.last_blocker != I.O &&
+				I.last_blocker->collidable.model)
 			{
-				CObject const* object = Ptr->dcast_CObject();
-
-				if (object == m_owner)
-					continue;
-
-				if (object == I->O)
-					continue;
-
-#ifdef SPATIAL_CHANGE
-				if (object->SpatialComponent->spatial.type & STYPE_FEELVISIONIGNORE)
-					/* See through objects that have the flag. */
-					continue;
-#endif
-				
 				RQR.r_clear();
-				if (object && object->collidable.model && !object->collidable.model->_RayQuery(RD, RQR))
-					continue;
+				if (I.last_blocker->collidable.model->_RayQuery(RD, RQR))
+				{
+					collision_found = true;
+					blocker = I.last_blocker;
+				}
+			}
 
-				collision_found = true;
-				break;
+			if (!collision_found)
+			{
+				r_spatial.clear_not_free();
+				g_SpatialSpace->q_ray(r_spatial, 0, STYPE_VISIBLEFORAI, P, D, f);
+				for (const ISpatialShared& Ptr : r_spatial)
+				{
+					if (!Ptr.get())
+						continue;
+					CObject* object = Ptr->dcast_CObject();
+					if (!object || object == m_owner || object == I.O)
+						continue;
+#ifdef SPATIAL_CHANGE
+					if (object->SpatialComponent->spatial.type & STYPE_FEELVISIONIGNORE)
+						continue;
+#endif
+					RQR.r_clear();
+					if (object->collidable.model && !object->collidable.model->_RayQuery(RD, RQR))
+						continue;
+					collision_found = true;
+					blocker = object;
+					break;
+				}
+				r_spatial.clear_not_free();
 			}
 
 			if (collision_found)
 				feel_params.vis = 0.f;
+		}
 
-			if (feel_params.vis < feel_params.vis_threshold)
-			{
-				// INVISIBLE, choose next point
-				I->fuzzy -= fuzzy_update_novis * dt;
-				clamp(I->fuzzy, -.5f, 1.f);
-				I->cp_LP = I->O->get_new_local_point_on_mesh(I->bone_id);
-			}
-			else
-			{
-				// VISIBLE
-				I->fuzzy += fuzzy_update_vis * dt;
-				clamp(I->fuzzy, -.5f, 1.f);
-			}
+		I.last_blocker = blocker;
+		I.cache_time = now;
+		I.cache_src = P;
+		I.cache_dst = cur_pos;
+		if (feel_params.vis < vis_threshold)
+		{
+			I.cache_visible = false;
+			I.fuzzy -= fuzzy_update_novis * dt;
+			clamp(I.fuzzy, -.5f, 1.f);
+			I.cp_LP = I.O->get_new_local_point_on_mesh(I.bone_id);
 		}
 		else
 		{
-			// VISIBLE, 'cause near
-			I->fuzzy += fuzzy_update_vis * dt;
-			clamp(I->fuzzy, -.5f, 1.f);
+			I.cache_visible = true;
+			I.fuzzy += fuzzy_update_vis * dt;
+			clamp(I.fuzzy, -.5f, 1.f);
 		}
 	}
 }

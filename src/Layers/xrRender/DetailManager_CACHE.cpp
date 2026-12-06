@@ -1,5 +1,9 @@
 #include "stdafx.h"
 #include "DetailManager.h"
+#ifndef _EDITOR
+#include <tbb/parallel_for.h>
+#include <tbb/blocked_range.h>
+#endif
 
 void CDetailManager::cache_Initialize()
 {
@@ -158,6 +162,28 @@ void CDetailManager::cache_Update(int v_x, int v_z, Fvector& view, int limit)
 	}
 
 	// Task performer
+#ifndef _EDITOR
+	// Parallelize large decompression backlogs (level load, teleport, radius/density change)
+	// across TBB workers with thread-local xrXRC colliders to eliminate 150-600ms grass hitches.
+	if (cache_task.size() > 32)
+	{
+		const u64 t_start = CPU::QPC();
+		const u32 total = cache_task.size();
+		Slot** tasks = cache_task.begin();
+		tbb::parallel_for(tbb::blocked_range<u32>(0, total, 4),
+			[this, tasks](const tbb::blocked_range<u32>& r)
+			{
+				xrXRC local_xrc;
+				for (u32 i = r.begin(); i < r.end(); ++i)
+					cache_Decompress(tasks[i], local_xrc, true);
+			});
+		if (total > 1024)
+			Msg("* [DETAILS] %u slots decompressed in parallel in %.1f ms", total,
+				double(CPU::QPC() - t_start) * 1000.0 / double(CPU::qpc_freq));
+		cache_task.clear();
+	}
+	else
+#endif
 	if(ps_r2_ls_flags_ext.test(R2FLAGEXT_FAST_DETAILS_UPDATE))
 	{
 		for (u32 iteration=0; iteration<cache_task.size(); iteration++)

@@ -6,6 +6,11 @@
 #include <mmsystem.h>
 #include <objbase.h>
 #include "xrCore.h"
+#include "cpu_placement.h"
+#define TBB_PREVIEW_GLOBAL_CONTROL 1
+#include <tbb/global_control.h>
+
+static tbb::global_control* g_tbb_concurrency_limit = nullptr;
 
 #pragma comment(lib,"winmm.lib")
 
@@ -87,6 +92,15 @@ void xrCore::_initialize(LPCSTR _ApplicationName, xrLogger::LogCallback cb, BOOL
 
 		xrLogger::InitLog();
 		_initialize_cpu();
+
+		// Apply CPU topology placement (V-Cache CCD pinning, P-core isolation, High QoS)
+		// BEFORE TBB spawns any worker threads, and cap TBB concurrency to that domain.
+		cpu_placement::initialize();
+		if (const u32 budget = cpu_placement::thread_budget(); budget > 0 && !g_tbb_concurrency_limit)
+		{
+			g_tbb_concurrency_limit = new tbb::global_control(tbb::global_control::max_allowed_parallelism, budget);
+			Msg("* TBB unified pool capped to %u logical processors", budget);
+		}
 
 		rtc_initialize();
 
@@ -173,6 +187,11 @@ void xrCore::_destroy()
 		EFS._destroy();
 		xr_delete(xr_FS);
 		xr_delete(xr_EFS);
+		if (g_tbb_concurrency_limit)
+		{
+			delete g_tbb_concurrency_limit;
+			g_tbb_concurrency_limit = nullptr;
+		}
 
 #ifndef _EDITOR
 		if (trained_model)

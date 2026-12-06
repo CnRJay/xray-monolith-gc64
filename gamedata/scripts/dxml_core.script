@@ -398,6 +398,35 @@ function xml_object_methods:getRoot()
 	return xml_table
 end
 
+local function tag_matches(parsed, arg)
+	if arg.name and arg.name ~= parsed.name then
+		return false
+	end
+	if arg.attr then
+		for arg_key, arg_value in pairs(arg.attr) do
+			if arg_value ~= parsed.attr[arg_key] then
+				return false
+			end
+		end
+	end
+	return true
+end
+
+function xml_object_methods:_getParsedTag(el)
+	local tag = el.el
+	local cache = self._parsed_tags
+	if not cache then
+		cache = {}
+		self._parsed_tags = cache
+	end
+	local parsed = cache[tag]
+	if parsed == nil then
+		parsed = self:getElement(el) or false
+		cache[tag] = parsed
+	end
+	return parsed
+end
+
 function xml_object_methods:findElement(args, where)
 	local xml_file_name = self._xml_file_name
 	if is_empty(args) then
@@ -414,13 +443,13 @@ function xml_object_methods:findElement(args, where)
 	local res = {}
 
 	xml_walk(where, function(v)
-		if not self:isElement(v) then
+		local parsed = self:_getParsedTag(v)
+		if not parsed then
 			return
 		end
 
 		for i = 1, #args do
-			local arg = args[i]
-			if self:checkElement(v, arg) then
+			if tag_matches(parsed, args[i]) then
 				res[#res + 1] = v
 				break
 			end
@@ -439,7 +468,7 @@ end
 
 function xml_object_methods:checkElement(el, args)
 	if not self:isElement(el) then return end
-	-- Fast-reject by element name before exploding attributes
+	-- Fast-reject by element name before parsing attributes
 	if args.name then
 		local sp = string_find(el.el, " ", 2, true)
 		local ename = sp and el.el:sub(2, sp - 1) or el.el:sub(2)
@@ -448,17 +477,12 @@ function xml_object_methods:checkElement(el, args)
 		end
 	end
 
-	local parsed = self:getElement(el)
+	local parsed = self:_getParsedTag(el)
 	if not parsed then return end
 
-	if args.attr then
-		for arg_key, arg_value in pairs(args.attr) do
-			if arg_value ~= parsed.attr[arg_key] then
-				return
-			end
-		end
+	if tag_matches(parsed, args) then
+		return self:getElement(el)
 	end
-	return parsed
 end
 
 function xml_object_methods:iterateChildren(el, callback)

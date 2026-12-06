@@ -64,6 +64,8 @@ class CPHWorld : public pureFrame,
 	CRenderDeviceBase* m_device;
 public:
 	xr_vector<ISpatialShared> r_spatial;
+private:
+	xr_vector<CPHIsland*> m_step_islands;
 public:
 	u64 m_steps_num;
 private:

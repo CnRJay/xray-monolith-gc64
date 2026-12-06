@@ -45,6 +45,16 @@ void CSoundRender_Core::update(const Fvector& P, const Fvector& D, const Fvector
 	fTimer_Value = new_tm;
 
 	s_emitters_u ++;
+	m_occlusion_queries = 0;
+	m_occlusion_query_time_ticks = 0;
+	{
+		constexpr u32 kOcclusionTimeBudgetUs = 2000;
+		const u32 target_count = static_cast<u32>(s_targets.size());
+		m_occlusion_query_budget = _min(128u, _max(64u, (target_count + 1u) / 2u));
+		m_occlusion_query_time_budget_ticks = CPU::qpc_freq
+			? (CPU::qpc_freq * kOcclusionTimeBudgetUs / 1000000ull)
+			: 0ull;
+	}
 
 	// Firstly update emitters, which are now being rendered
 	//Msg	("! update: r-emitters");
@@ -66,9 +76,9 @@ void CSoundRender_Core::update(const Fvector& P, const Fvector& D, const Fvector
 		}
 	}
 
-	// Update emmitters
-	//Msg	("! update: emitters");
-	for (it = 0; it < s_emitters.size(); it++)
+	// Update emitters + O(N) in-place compaction (replaces O(N^2) vector erase loop)
+	u32 emitter_write = 0;
+	for (it = 0; it < s_emitters.size(); ++it)
 	{
 		CSoundRender_Emitter* pEmitter = s_emitters[it];
 		if (pEmitter->marker != s_emitters_u)
@@ -78,35 +88,54 @@ void CSoundRender_Core::update(const Fvector& P, const Fvector& D, const Fvector
 		}
 		if (!pEmitter->isPlaying())
 		{
-			// Stopped
 			xr_delete(pEmitter);
-			s_emitters.erase(s_emitters.begin() + it);
-			it--;
+			continue;
 		}
+		if (emitter_write != it)
+			s_emitters[emitter_write] = pEmitter;
+		++emitter_write;
 	}
+	if (emitter_write != s_emitters.size())
+		s_emitters.resize(emitter_write);
 
 	PROF_TAG("sound emitters", s_emitters.size());
 
-	// Get currently rendering emitters
-	//Msg	("! update: targets");
+	// Get currently rendering emitters + budgeted incremental buffer priming with rotating cursor
 	s_targets_defer.clear();
-	s_targets_pu ++;
-	// u32 PU				= s_targets_pu%s_targets.size();
-	for (it = 0; it < s_targets.size(); it++)
+	m_target_buffers_primed = 0;
+	m_target_prime_time_ticks = 0;
+	{
+		constexpr u32 kPrimeTimeBudgetUs = 3000;
+		m_target_prime_time_budget_ticks = CPU::qpc_freq
+			? (CPU::qpc_freq * kPrimeTimeBudgetUs / 1000000ull)
+			: 0ull;
+	}
+
+	const u32 target_count_for_update = static_cast<u32>(s_targets.size());
+	const u32 target_update_start = target_count_for_update ? (s_targets_pu % target_count_for_update) : 0u;
+	u32 prime_cursor_advance = 1;
+	for (u32 offset = 0; offset < target_count_for_update; ++offset)
+	{
+		const u32 idx = (target_update_start + offset) % target_count_for_update;
+		CSoundRender_Target* T = s_targets[idx];
+		if (T->get_emitter() && T->get_Rendering())
+		{
+			T->fill_parameters();
+			const u32 primed_before = m_target_buffers_primed;
+			T->update();
+			if (m_target_buffers_primed != primed_before)
+				prime_cursor_advance = offset + 1;
+		}
+	}
+	if (target_count_for_update)
+		s_targets_pu = (target_update_start + prime_cursor_advance) % target_count_for_update;
+
+	// Preserve stable target order for physical starts and parameter commits.
+	for (it = 0; it < s_targets.size(); ++it)
 	{
 		CSoundRender_Target* T = s_targets[it];
-		if (T->get_emitter())
-		{
-			// Has emmitter, maybe just not started rendering
-			if (T->get_Rendering())
-			{
-				/*if	(PU == it)*/
-				T->fill_parameters();
-				T->update();
-			}
-			else
-				s_targets_defer.push_back(T);
-		}
+		if (T->get_emitter() && !T->get_Rendering())
+			s_targets_defer.push_back(T);
 	}
 
 	// Commit parameters from pending targets

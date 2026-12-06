@@ -296,6 +296,23 @@ void HUD_SOUND_COLLECTION_LAYERED::SetPosition(LPCSTR alias, const Fvector& pos)
 	}
 }
 
+bool HUD_SOUND_COLLECTION_LAYERED::HasActive3DSounds()
+{
+	for (auto& col : m_sound_items)
+	{
+		for (auto& item : col.m_sound_items)
+		{
+			if (!item.m_activeSnd)
+				continue;
+			CSound_emitter* fb = item.m_activeSnd->snd._feedback();
+			if (fb && !fb->is_2D())
+				return true;
+			item.m_activeSnd = nullptr;
+		}
+	}
+	return false;
+}
+
 void HUD_SOUND_COLLECTION_LAYERED::UpdateAllSoundsPositions(const Fvector& P)
 {
 	for (auto& i : m_sound_items)

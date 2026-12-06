@@ -132,6 +132,9 @@ public:
 #endif
 	u32 dwFrame_UpdateCL;
 	u32 dwFrame_AsCrow;
+	u32 UpdateCL_Bucket;
+	float UpdateCL_Debt;
+	u32 UpdateCL_DebtMs;
 
 	// Crow-MODE
 	// if (object_is_visible)
@@ -297,6 +300,8 @@ public:
 	virtual void renderable_Render(IDSGraphManager* DM); // Called by renderer
 
 	virtual void UpdateCL(); // Called each frame, so no need for dt
+	virtual u32 UpdateCL_Period() const { return 0; }
+	virtual void UpdateCL_Skipped() {}
 	virtual BOOL net_Spawn(CSE_Abstract* data);
 	virtual void net_Destroy();
 

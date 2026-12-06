@@ -244,11 +244,13 @@ local intercepts = {
 local next_index = {}
 local callback_order = {}
 local callback_constraints = {}
+local dispatch_order = {}
 
 for name,v in pairs(intercepts) do
 	next_index[name] = 1
 	callback_order[name] = {}
 	callback_constraints[name] = {}
+	dispatch_order[name] = {}
 end
 
 local function callback_priority_name(priority)
@@ -483,7 +485,13 @@ local function callback_reorder(name)
 	for priority = 1, #proposed_order do
 		callbacks[proposed_order[priority]] = priority
 	end
+	dispatch_order[name] = proposed_order
 	return true
+end
+
+function callback_has_listeners(name)
+	local order = dispatch_order[name]
+	return order ~= nil and #order > 0
 end
 
 -----------------------------------------------------------
@@ -500,6 +508,7 @@ function callback_add(name)
 		next_index[name] = 1
 		callback_order[name] = {}
 		callback_constraints[name] = {}
+		dispatch_order[name] = {}
 	else
 		printf("![axr_main callback_add] callback %s already exists!",name)
 		callstack()
@@ -607,12 +616,28 @@ function callback_unset(name,func_or_userdata)
 end
 
 function make_callback(name,...)
-	if (intercepts[name]) then
-		for func_or_userdata, v in spairs(intercepts[name], sort_func_values_ascend) do 
-			if (type(func_or_userdata) == "function") then 
-				func_or_userdata(...)
-			elseif (func_or_userdata[name]) then
-				func_or_userdata[name](func_or_userdata,...)
+	local callbacks = intercepts[name]
+	if (callbacks) then
+		local order = dispatch_order[name]
+		if not order then
+			-- Fallback in case a mod bypassed callback_set/callback_add and wrote intercepts[name] directly
+			for func_or_userdata, v in spairs(callbacks, sort_func_values_ascend) do 
+				if (type(func_or_userdata) == "function") then 
+					func_or_userdata(...)
+				elseif (func_or_userdata[name]) then
+					func_or_userdata[name](func_or_userdata,...)
+				end
+			end
+			return
+		end
+		for i = 1, #order do
+			local func_or_userdata = order[i]
+			if callbacks[func_or_userdata] ~= nil then
+				if (type(func_or_userdata) == "function") then
+					func_or_userdata(...)
+				elseif (func_or_userdata[name]) then
+					func_or_userdata[name](func_or_userdata,...)
+				end
 			end
 		end
 	else

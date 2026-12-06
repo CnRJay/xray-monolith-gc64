@@ -196,17 +196,18 @@ struct pred_remove_relcase
 	}
 };
 
-void CMonsterSoundMemory::remove_links(CObject* O)
+bool CMonsterSoundMemory::remove_links(CObject* O)
 {
 	// удаление устаревших звуков
-	Sounds.erase(
-		std::remove_if(
-			Sounds.begin(),
-			Sounds.end(),
-			pred_remove_relcase(O)
-		),
-		Sounds.end()
+	auto new_end = std::remove_if(
+		Sounds.begin(),
+		Sounds.end(),
+		pred_remove_relcase(O)
 	);
+	if (new_end == Sounds.end())
+		return false;
+	Sounds.erase(new_end, Sounds.end());
+	return true;
 }
 
 //////////////////////////////////////////////////////////////////////////

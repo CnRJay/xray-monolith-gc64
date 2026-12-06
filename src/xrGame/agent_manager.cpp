@@ -76,6 +76,23 @@ void CAgentManager::remove_components()
 
 void CAgentManager::remove_links(CObject* object)
 {
+	if (!object)
+		return;
+
+	// Deduplicate relcase across squad members on the same frame so N stalkers
+	// in the same squad do not run remove_links N times for the same destroyed object.
+	const u32 frame = Device.dwFrame;
+	if (m_relcase_frame != frame)
+	{
+		m_relcase_frame = frame;
+		m_relcase_object_ids.clear_not_free();
+	}
+	const u32 id = object->ID();
+	auto it = std::lower_bound(m_relcase_object_ids.begin(), m_relcase_object_ids.end(), id);
+	if (it != m_relcase_object_ids.end() && *it == id)
+		return;
+	m_relcase_object_ids.insert(it, id);
+
 	corpse().remove_links(object);
 	enemy().remove_links(object);
 	explosive().remove_links(object);

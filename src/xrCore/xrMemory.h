@@ -53,9 +53,15 @@ public:
     u32 stat_strdock ;
 #endif // DEBUG_MEMORY_MANAGER
 
-	u32 stat_calls;
+	__declspec(align(64)) volatile LONG stat_calls;
+	volatile bool stat_calls_enabled;
 	s32 stat_counter;
 public:
+	IC void note_stat_call()
+	{
+		if (stat_calls_enabled)
+			InterlockedIncrement(&stat_calls);
+	}
 	void dbg_register(void* _p, size_t _size, const char* _name);
 	void dbg_unregister(void* _p);
 	void dbg_check();

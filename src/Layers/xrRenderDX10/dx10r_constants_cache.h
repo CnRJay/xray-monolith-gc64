@@ -144,6 +144,18 @@ public:
 		}
 	}
 
+	ICF bool write_direct(R_constant* C, const void* src, u32 DataSize)
+	{
+		bool wrote = false;
+		if (C->destination & RC_dest_vertex)
+			wrote |= GetCBuffer(C, BT_VertexBuffer).WriteDirectChecked(C->vs, src, DataSize);
+		if (C->destination & RC_dest_geometry)
+			wrote |= GetCBuffer(C, BT_GeometryBuffer).WriteDirectChecked(C->gs, src, DataSize);
+		if (C->destination & RC_dest_pixel)
+			wrote |= GetCBuffer(C, BT_PixelBuffer).WriteDirectChecked(C->ps, src, DataSize);
+		return wrote;
+	}
+
 private:
 
 

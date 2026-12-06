@@ -64,6 +64,7 @@ void xrMemory::_initialize(BOOL bDebug)
 #endif // DEBUG_MEMORY_MANAGER
 
 	stat_calls = 0;
+	stat_calls_enabled = false;
 	stat_counter = 0;
 
 	u32 features = CPU::ID.feature;

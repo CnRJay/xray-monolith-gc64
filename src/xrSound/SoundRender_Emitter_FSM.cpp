@@ -384,16 +384,25 @@ BOOL CSoundRender_Emitter::update_culling(float dt)
 			volume_att -= 0.1f;
 		//v2v3v4 out
 
-		// Update occlusion at 20 Hz (still 20x faster than the 1.0/s volume_lerp) to avoid
-		// thousands of redundant CFORM raycasts per second during heavy gunfire.
+		// Update occlusion at 20 Hz under a per-update count + 2ms CPU budget so massive gunfire
+		// never stalls the audio thread on cold CFORM/SOM raycasts.
 		float occ = 1.0f;
 		if (owner_data->g_type != SOUND_TYPE_WORLD_AMBIENT)
 		{
 			m_occ_timer -= dt;
 			if (m_occ_timer <= 0.f)
 			{
-				m_cached_occ = SoundRender->get_occlusion(p_source.position, .2f, occluder);
-				m_occ_timer = 0.05f;
+				if (SoundRender->try_begin_occlusion_query())
+				{
+					const u64 occ_start = CPU::qpc_freq ? CPU::QPC() : 0ull;
+					m_cached_occ = SoundRender->get_occlusion(p_source.position, .2f, occluder);
+					SoundRender->finish_occlusion_query(occ_start ? (CPU::QPC() - occ_start) : 0ull);
+					m_occ_timer = 0.05f;
+				}
+				else
+				{
+					m_occ_timer = 0.033f;
+				}
 			}
 			occ = m_cached_occ;
 		}

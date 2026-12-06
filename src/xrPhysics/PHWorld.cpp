@@ -394,18 +394,24 @@ void CPHWorld::Step()
 	m_update_callback->update_step();
 	//	m_commander						->update();
 	//////////////////////////////////////////////////////////////////////
+	m_step_islands.clear_not_free();
+	if (m_step_islands.capacity() < m_objects.count())
+		m_step_islands.reserve(m_objects.count());
+	u32 island_work = 0;
+
 	for (i_object = m_objects.begin(); m_objects.end() != i_object;)
 	{
 		CPHObject* obj = (*i_object);
 		++i_object;
+		CPHIsland& island = obj->Island();
 #ifdef DEBUG
 		if(debug_output().ph_dbg_draw_mask().test(phDbgDrawObjectStatistics))
 		{
-			if(obj->Island().IsActive())
+			if(island.IsActive())
 			{
 				debug_output().dbg_islands_num()++;
-				debug_output().dbg_joints_num()+=obj->Island().nj;
-				debug_output().dbg_bodies_num()+=obj->Island().nb;
+				debug_output().dbg_joints_num()+=island.nj;
+				debug_output().dbg_bodies_num()+=island.nb;
 			}
 		}
 #endif
@@ -413,12 +419,38 @@ void CPHWorld::Step()
 #ifdef	DEBUG
 		debug_output().DBG_ObjBeforeStep( obj );
 #endif
-		obj->IslandStep(fixed_step);
+		if (island.IsActive())
+		{
+			m_step_islands.push_back(&island);
+			island_work += u32(_max(0, island.nb)) + 4u * u32(_max(0, island.nj));
+		}
+	}
+
+	constexpr u32 kParallelMinWork = 96u;
+	if (psDeviceFlags.test(mtPhysics) && m_step_islands.size() > 1 && island_work >= kParallelMinWork)
+	{
+		// LPT order: schedule heaviest islands first to minimize tail latency.
+		std::sort(m_step_islands.begin(), m_step_islands.end(), [](const CPHIsland* a, const CPHIsland* b)
+		{
+			return (a->nj * 4 + a->nb) > (b->nj * 4 + b->nb);
+		});
+		tbb::parallel_for(tbb::blocked_range<size_t>(0, m_step_islands.size(), 1),
+			[this](const tbb::blocked_range<size_t>& r)
+			{
+				for (size_t idx = r.begin(); idx < r.end(); ++idx)
+					m_step_islands[idx]->Step(fixed_step);
+			});
+	}
+	else
+	{
+		for (CPHIsland* island : m_step_islands)
+			island->Step(fixed_step);
+	}
 
 #ifdef	DEBUG
-		debug_output().DBG_ObjAfterStep( obj );
+	for (i_object = m_objects.begin(); m_objects.end() != i_object; ++i_object)
+		debug_output().DBG_ObjAfterStep(*i_object);
 #endif
-	}
 
 	Device().StatPhysics()->ph_core.End();
 

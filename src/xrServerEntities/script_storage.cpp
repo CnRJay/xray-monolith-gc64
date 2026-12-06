@@ -1317,21 +1317,27 @@ bool CScriptStorage::object(LPCSTR identifier, int type)
 {
 	int start = lua_gettop(lua());
 
-   	// Direct lookup instead of iterating the whole table
-   	if (lua_istable(lua(), -1))
-   	{
-   		lua_pushstring(lua(), identifier);
-   		lua_rawget(lua(), -2);
-        if (type != LUA_TNIL && lua_type(lua(), -1) == type)
-        {
-            lua_pop(lua(), 2);
-            VERIFY(lua_gettop(lua()) == start - 1);
-            return true;
-        }
-        lua_pop(lua(), 1);
-   	}    
+	// Direct O(1) raw lookup on the namespace table. Only fall back to linear lua_next
+	// when the key looks numeric (preserving legacy stringified numeric key matching);
+	// missing optional callbacks return false in O(1) instead of scanning all of _G.
+	if (lua_istable(lua(), -1))
+	{
+		lua_pushstring(lua(), identifier);
+		const char first = identifier[0];
+		const bool numeric_identifier = (first >= '0' && first <= '9') ||
+			first == '-' || lua_isnumber(lua(), -1) != 0;
+		lua_rawget(lua(), -2);
+		const bool found = type != LUA_TNIL && lua_type(lua(), -1) == type;
+		if (found || !numeric_identifier)
+		{
+			lua_pop(lua(), 2);
+			VERIFY(lua_gettop(lua()) == start - 1);
+			return found;
+		}
+		lua_pop(lua(), 1);
+	}
 
-    //Original behavior
+	// Fallback for numeric keys or non-table values
 	lua_pushnil(lua());
 	while (lua_next(lua(), -2))
 	{

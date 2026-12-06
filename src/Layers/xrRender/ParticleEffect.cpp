@@ -535,6 +535,8 @@ bool ParticleRenderStream(FVF::LIT* pv, u32 count, PAPI::Particle * particles, C
 #endif
 
 
+	const float fog_dist_sqr = _sqr(g_pGamePersistent->Environment().CurrentEnv->fog_distance);
+
 	for (u32 i = 0; i != count; ++i)
 	{
 		PAPI::Particle& m = particles[i];
@@ -560,7 +562,7 @@ bool ParticleRenderStream(FVF::LIT* pv, u32 count, PAPI::Particle * particles, C
 		Fvector wp_eff;
 		pPE->m_XFORM.transform_tiny(wp_eff, m.posI);
 
-		if (camPos.distance_to_sqr(wp_eff) > _sqr(g_pGamePersistent->Environment().CurrentEnv->fog_distance))
+		if (camPos.distance_to_sqr(wp_eff) > fog_dist_sqr)
 		{
 			return true;
 		}
@@ -682,8 +684,25 @@ void CParticleEffect::Render(float)
 	{
 		if (m_Def && m_Def->m_Flags.is(CPEDef::dfSprite))
 		{
-			FVF::LIT* pv_start = (FVF::LIT*)RCache.Vertex.Lock(p_cnt * 4 * 4, geom->vb_stride, dwOffset);
-			bool NeedExit = ParticleRenderStream(pv_start, p_cnt, particles, this);
+			FVF::LIT* pv_start = (FVF::LIT*)RCache.Vertex.Lock(p_cnt * 4, geom->vb_stride, dwOffset);
+			bool NeedExit = false;
+			if (p_cnt >= 512)
+			{
+				std::atomic<bool> skipped{ false };
+				tbb::parallel_for(tbb::blocked_range<u32>(0, p_cnt, 256),
+					[&](const tbb::blocked_range<u32>& r)
+					{
+						if (skipped.load(std::memory_order_relaxed))
+							return;
+						if (ParticleRenderStream(pv_start + (r.begin() << 2), r.end() - r.begin(), particles + r.begin(), this))
+							skipped.store(true, std::memory_order_relaxed);
+					});
+				NeedExit = skipped.load(std::memory_order_relaxed);
+			}
+			else
+			{
+				NeedExit = ParticleRenderStream(pv_start, p_cnt, particles, this);
+			}
 
 			dwCount = p_cnt << 2;
 

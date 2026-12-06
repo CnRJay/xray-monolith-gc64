@@ -92,16 +92,24 @@ IC void CSoundMemoryManager::update_sound_threshold()
 	VERIFY(!fis_zero(m_decrease_factor));
 	VERIFY(m_sound_decrease_quant);
 	// t = max(t*f^((tc - tl)/tq),min_threshold)
-	m_sound_threshold = _max(
-		m_self_sound_factor *
-		m_sound_threshold *
-		exp(
-			float(Device.dwTimeGlobal - m_last_sound_time) /
-			float(m_sound_decrease_quant) *
-			log(m_decrease_factor)
-		),
-		m_min_sound_threshold
-	);
+	const u32 elapsed = Device.dwTimeGlobal - m_last_sound_time;
+	if (elapsed == 0)
+	{
+		m_sound_threshold = _max(m_self_sound_factor * m_sound_threshold, m_min_sound_threshold);
+	}
+	else
+	{
+		m_sound_threshold = _max(
+			m_self_sound_factor *
+			m_sound_threshold *
+			exp(
+				float(elapsed) /
+				float(m_sound_decrease_quant) *
+				log(m_decrease_factor)
+			),
+			m_min_sound_threshold
+		);
+	}
 	VERIFY(_valid(m_sound_threshold));
 }
 
@@ -116,12 +124,25 @@ IC u32 CSoundMemoryManager::priority(const MemorySpace::CSoundObject& sound) con
 	return (priority);
 }
 
+u32 CSoundMemoryManager::find_object_index(ALife::_OBJECT_ID id) const
+{
+	if (!m_sounds)
+		return u32(-1);
+	return m_object_index.find(*m_sounds, id, [](const CSoundObject& obj) { return object_id(obj.m_object); });
+}
+
+const CSoundMemoryManager::CSoundObject* CSoundMemoryManager::object_by_id(ALife::_OBJECT_ID id) const
+{
+	const u32 idx = find_object_index(id);
+	return idx != u32(-1) ? &(*m_sounds)[idx] : nullptr;
+}
+
 void CSoundMemoryManager::enable(const CObject* object, bool enable)
 {
-	xr_vector<CSoundObject>::iterator J = std::find(m_sounds->begin(), m_sounds->end(), object_id(object));
-	if (J == m_sounds->end())
+	const u32 idx = find_object_index(object_id(object));
+	if (idx == u32(-1))
 		return;
-	(*J).m_enabled = enable;
+	(*m_sounds)[idx].m_enabled = enable;
 }
 
 IC bool is_sound_type(int s, const ESoundTypes& t)
@@ -218,9 +239,10 @@ void CSoundMemoryManager::feel_sound_new(CObject* object, int sound_type, CSound
 
 void CSoundMemoryManager::add(const CSoundObject& sound_object, bool check_for_existance)
 {
+	const ALife::_OBJECT_ID sid = object_id(sound_object.m_object);
 	if (check_for_existance)
 	{
-		if (m_sounds->end() != std::find(m_sounds->begin(), m_sounds->end(), object_id(sound_object.m_object)))
+		if (find_object_index(sid) != u32(-1))
 			return;
 	}
 
@@ -230,10 +252,15 @@ void CSoundMemoryManager::add(const CSoundObject& sound_object, bool check_for_e
 		xr_vector<CSoundObject>::iterator I = std::min_element(m_sounds->begin(), m_sounds->end(),
 		                                                       SLevelTimePredicate<CGameObject>());
 		VERIFY(m_sounds->end() != I);
+		m_object_index.erase(object_id(I->m_object));
 		*I = sound_object;
+		m_object_index.record(m_sounds, sid, static_cast<u32>(I - m_sounds->begin()));
 	}
 	else
+	{
 		m_sounds->push_back(sound_object);
+		m_object_index.record(m_sounds, sid, static_cast<u32>(m_sounds->size() - 1));
+	}
 }
 
 void CSoundMemoryManager::add(const CObject* object, int sound_type, const Fvector& position, float sound_power)
@@ -300,7 +327,8 @@ void CSoundMemoryManager::add(const CObject* object, int sound_type, const Fvect
 
 	const CGameObject* self = m_object;
 
-	xr_vector<CSoundObject>::iterator J = std::find(m_sounds->begin(), m_sounds->end(), object_id(object));
+	const u32 existing_idx = find_object_index(object_id(object));
+	xr_vector<CSoundObject>::iterator J = (existing_idx != u32(-1)) ? (m_sounds->begin() + existing_idx) : m_sounds->end();
 	if (m_sounds->end() == J)
 	{
 		CSoundObject sound_object;

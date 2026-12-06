@@ -130,7 +130,9 @@ void CHitMemoryManager::add(float amount, const Fvector& vLocalDir, const CObjec
 	if (!entity_alive || (m_object->tfGetRelationType(entity_alive) == ALife::eRelationTypeFriend))
 		return;
 
-	HITS::iterator J = std::find(m_hits->begin(), m_hits->end(), object_id(who));
+	const ALife::_OBJECT_ID wid = object_id(who);
+	const u32 existing_idx = find_object_index(wid);
+	HITS::iterator J = (existing_idx != u32(-1)) ? (m_hits->begin() + existing_idx) : m_hits->end();
 	if (m_hits->end() == J)
 	{
 		CHitObject hit_object;
@@ -150,10 +152,15 @@ void CHitMemoryManager::add(float amount, const Fvector& vLocalDir, const CObjec
 		{
 			HITS::iterator I = std::min_element(m_hits->begin(), m_hits->end(), SLevelTimePredicate<CEntityAlive>());
 			VERIFY(m_hits->end() != I);
+			m_object_index.erase(object_id(I->m_object));
 			*I = hit_object;
+			m_object_index.record(m_hits, wid, static_cast<u32>(I - m_hits->begin()));
 		}
 		else
+		{
 			m_hits->push_back(hit_object);
+			m_object_index.record(m_hits, wid, static_cast<u32>(m_hits->size() - 1));
+		}
 	}
 	else
 	{
@@ -181,17 +188,24 @@ void CHitMemoryManager::add(const CHitObject& _hit_object)
 	                            TRUE);
 
 	const CEntityAlive* entity_alive = hit_object.m_object;
-	HITS::iterator J = std::find(m_hits->begin(), m_hits->end(), object_id(entity_alive));
+	const ALife::_OBJECT_ID eid = object_id(entity_alive);
+	const u32 existing_idx = find_object_index(eid);
+	HITS::iterator J = (existing_idx != u32(-1)) ? (m_hits->begin() + existing_idx) : m_hits->end();
 	if (m_hits->end() == J)
 	{
 		if (m_max_hit_count <= m_hits->size())
 		{
 			HITS::iterator I = std::min_element(m_hits->begin(), m_hits->end(), SLevelTimePredicate<CEntityAlive>());
 			VERIFY(m_hits->end() != I);
+			m_object_index.erase(object_id(I->m_object));
 			*I = hit_object;
+			m_object_index.record(m_hits, eid, static_cast<u32>(I - m_hits->begin()));
 		}
 		else
+		{
 			m_hits->push_back(hit_object);
+			m_object_index.record(m_hits, eid, static_cast<u32>(m_hits->size() - 1));
+		}
 	}
 	else
 	{
@@ -243,13 +257,26 @@ void CHitMemoryManager::update()
 	STOP_PROFILE
 }
 
+u32 CHitMemoryManager::find_object_index(ALife::_OBJECT_ID id) const
+{
+	if (!m_hits)
+		return u32(-1);
+	return m_object_index.find(*m_hits, id, [](const CHitObject& obj) { return object_id(obj.m_object); });
+}
+
+const CHitMemoryManager::CHitObject* CHitMemoryManager::object_by_id(ALife::_OBJECT_ID id) const
+{
+	const u32 idx = find_object_index(id);
+	return idx != u32(-1) ? &(*m_hits)[idx] : nullptr;
+}
+
 void CHitMemoryManager::enable(const CObject* object, bool enable)
 {
-	HITS::iterator J = std::find(m_hits->begin(), m_hits->end(), object_id(object));
-	if (J == m_hits->end())
+	const u32 idx = find_object_index(object_id(object));
+	if (idx == u32(-1))
 		return;
 
-	(*J).m_enabled = enable;
+	(*m_hits)[idx].m_enabled = enable;
 }
 
 void CHitMemoryManager::remove_links(CObject* object)

@@ -60,6 +60,83 @@ Fvector CScriptGameObject::GetCurrentDirection()
 	return obj->GetCurrentDirection();
 }
 
+namespace
+{
+	// Weak-value registry table mapping CScriptGameObject* (lightuserdata) -> Lua object_rep userdata.
+	// Lives inside the Lua VM registry so shutdown/VM restarts automatically clean up with zero dangling state.
+	char g_script_game_object_identity_cache_key;
+
+	void push_script_game_object_identity_cache(lua_State* L, bool create)
+	{
+		lua_pushlightuserdata(L, &g_script_game_object_identity_cache_key);
+		lua_rawget(L, LUA_REGISTRYINDEX);
+		if (lua_istable(L, -1))
+			return;
+		lua_pop(L, 1);
+		if (!create)
+		{
+			lua_pushnil(L);
+			return;
+		}
+		lua_newtable(L);
+		lua_newtable(L);
+		lua_pushliteral(L, "__mode");
+		lua_pushliteral(L, "v");
+		lua_rawset(L, -3);
+		lua_setmetatable(L, -2);
+		lua_pushlightuserdata(L, &g_script_game_object_identity_cache_key);
+		lua_pushvalue(L, -2);
+		lua_rawset(L, LUA_REGISTRYINDEX);
+	}
+}
+
+bool luabind::identity_back_reference<CScriptGameObject>::extract(lua_State* L, const CScriptGameObject* object)
+{
+	if (!L || !object)
+		return false;
+	push_script_game_object_identity_cache(L, false);
+	if (!lua_istable(L, -1))
+	{
+		lua_pop(L, 1);
+		return false;
+	}
+	lua_pushlightuserdata(L, const_cast<CScriptGameObject*>(object));
+	lua_rawget(L, -2);
+	if (lua_isuserdata(L, -1))
+	{
+		lua_remove(L, -2); // pop cache table, leave userdata on top
+		return true;
+	}
+	lua_pop(L, 2); // pop nil + cache table
+	return false;
+}
+
+void luabind::identity_back_reference<CScriptGameObject>::store(lua_State* L, const CScriptGameObject* object, int index)
+{
+	if (!L || !object)
+		return;
+	const int abs_index = (index < 0 && index > LUA_REGISTRYINDEX) ? (lua_gettop(L) + 1 + index) : index;
+	push_script_game_object_identity_cache(L, true);
+	lua_pushlightuserdata(L, const_cast<CScriptGameObject*>(object));
+	lua_pushvalue(L, abs_index);
+	lua_rawset(L, -3);
+	lua_pop(L, 1);
+}
+
+void luabind::identity_back_reference<CScriptGameObject>::invalidate(lua_State* L, const CScriptGameObject* object)
+{
+	if (!L || !object)
+		return;
+	push_script_game_object_identity_cache(L, false);
+	if (lua_istable(L, -1))
+	{
+		lua_pushlightuserdata(L, const_cast<CScriptGameObject*>(object));
+		lua_pushnil(L);
+		lua_rawset(L, -3);
+	}
+	lua_pop(L, 1);
+}
+
 CScriptGameObject::CScriptGameObject(CGameObject* game_object) :
 	m_game_object(game_object),
 	m_door(0)
@@ -69,6 +146,11 @@ CScriptGameObject::CScriptGameObject(CGameObject* game_object) :
 
 CScriptGameObject::~CScriptGameObject()
 {
+	if (g_ai_space && g_ai_space->get_script_engine())
+	{
+		if (lua_State* L = g_ai_space->get_script_engine()->lua())
+			luabind::identity_back_reference<CScriptGameObject>::invalidate(L, this);
+	}
 	if (m_door)
 		unregister_door();
 	m_game_object = nullptr;

@@ -56,6 +56,13 @@ protected:
 	CSoundRender_Environment s_user_environment;
 
 	int m_iPauseCounter;
+	u32 m_occlusion_queries = 0;
+	u32 m_occlusion_query_budget = 64;
+	u64 m_occlusion_query_time_ticks = 0;
+	u64 m_occlusion_query_time_budget_ticks = 0;
+	u32 m_target_buffers_primed = 0;
+	u64 m_target_prime_time_ticks = 0;
+	u64 m_target_prime_time_budget_ticks = 0;
 public:
 	// Cache
 	CSoundRender_Cache cache;
@@ -129,6 +136,36 @@ public:
 
 	virtual float get_occlusion_to(const Fvector& hear_pt, const Fvector& snd_pt, float dispersion = 0.2f);
 	float get_occlusion(Fvector& P, float R, Fvector* occ) override;
+	bool try_begin_occlusion_query() const
+	{
+		if (m_occlusion_queries >= m_occlusion_query_budget)
+			return false;
+		if (m_occlusion_query_time_budget_ticks && m_occlusion_query_time_ticks >= m_occlusion_query_time_budget_ticks)
+			return false;
+		return true;
+	}
+	void finish_occlusion_query(u64 elapsed_ticks)
+	{
+		++m_occlusion_queries;
+		m_occlusion_query_time_ticks += elapsed_ticks;
+	}
+	bool try_begin_target_prime() const
+	{
+		constexpr u32 kMaxPrimeCount = 64;
+		constexpr u32 kMinPrimeProgress = 2;
+		if (m_target_buffers_primed >= kMaxPrimeCount)
+			return false;
+		if (m_target_buffers_primed >= kMinPrimeProgress &&
+			m_target_prime_time_budget_ticks &&
+			m_target_prime_time_ticks >= m_target_prime_time_budget_ticks)
+			return false;
+		return true;
+	}
+	void finish_target_prime(u64 elapsed_ticks)
+	{
+		++m_target_buffers_primed;
+		m_target_prime_time_ticks += elapsed_ticks;
+	}
 	CSoundRender_Environment* get_environment(const Fvector& P);
 
 	void env_load();

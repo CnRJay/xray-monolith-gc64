@@ -44,6 +44,7 @@
 
 #define		r2_RT_smap_surf		"$user$smap_surf"		// --- directional
 #define		r2_RT_smap_depth	"$user$smap_depth"		// ---directional
+#define		r2_RT_smap_cache	"$user$smap_cache"		// --- persistent static shadow cache page
 #define		r2_RT_smap_depth_minmax	"$user$smap_depth_minmax"
 
 #define		r2_material			"$user$material"		// ---

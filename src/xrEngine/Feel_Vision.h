@@ -45,10 +45,15 @@ namespace Feel
 			Fvector cp_LR_src;
 			Fvector cp_LR_dst;
 			Fvector cp_LAST; // last point found to be visible
-			CObject* O;
-			float fuzzy; // note range: (-1[no]..1[yes])
-			float Cache_vis;
-			u16 bone_id;
+			Fvector cache_src = { 0.f, 0.f, 0.f };
+			Fvector cache_dst = { 0.f, 0.f, 0.f };
+			CObject* O = nullptr;
+			CObject* last_blocker = nullptr;
+			float fuzzy = 0.f; // note range: (-1[no]..1[yes])
+			float Cache_vis = 1.f;
+			u32 cache_time = 0;
+			u16 bone_id = 0;
+			bool cache_visible = false;
 		};
 
 		xr_vector<feel_visible_Item> feel_visible;

@@ -45,12 +45,16 @@ void* xrMemory::mem_alloc(size_t size
 # endif // DEBUG_MEMORY_NAME
 , bool zeroMemory)
 {
-	stat_calls++;
+	note_stat_call();
 
 #ifdef PURE_ALLOC
 	{
-		//void* result = malloc(size);
+#ifdef _WIN64
+		// Win64 CRT malloc already guarantees 16-byte alignment; avoid _aligned_malloc header/indirection.
+		void* result = malloc(size);
+#else
 		void* result = _aligned_malloc(size, PURE_MEMORY_ALIGNMENT);
+#endif
 #ifdef PURE_MEMORY_FILL_ZERO
 		if (result && zeroMemory)
 			memset(result, 0, size);
@@ -130,15 +134,18 @@ void* xrMemory::mem_alloc(size_t size
 
 void xrMemory::mem_free(void* P)
 {
-	stat_calls++;
+	note_stat_call();
 #ifdef USE_MEMORY_MONITOR
     memory_monitor::monitor_free(P);
 #endif // USE_MEMORY_MONITOR
 
 #ifdef PURE_ALLOC
 	{
-		//free(P);
+#ifdef _WIN64
+		free(P);
+#else
 		_aligned_free(P);
+#endif
 		return;
 	}
 #endif // PURE_ALLOC
@@ -178,7 +185,7 @@ void* xrMemory::mem_realloc(void* P, size_t size
 #endif // DEBUG_MEMORY_NAME
 )
 {
-	stat_calls++;
+	note_stat_call();
 
 	if (0 == P)
 	{
@@ -192,11 +199,18 @@ void* xrMemory::mem_realloc(void* P, size_t size
 #ifdef PURE_ALLOC
 	{
 #ifdef PURE_MEMORY_FILL_ZERO
+#ifdef _WIN64
+		size_t old_size = P ? _msize(P) : 0;
+#else
 		size_t old_size = P ? _aligned_msize(P, PURE_MEMORY_ALIGNMENT, 0) : 0;
+#endif
 #endif // PURE_MEMORY_FILL_ZERO
 
-		//void* result = realloc(P, size);
+#ifdef _WIN64
+		void* result = realloc(P, size);
+#else
 		void* result = _aligned_realloc(P, size, PURE_MEMORY_ALIGNMENT);
+#endif
 
 #ifdef PURE_MEMORY_FILL_ZERO
 		if (result && size > old_size)

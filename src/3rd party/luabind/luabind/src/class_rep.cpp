@@ -28,6 +28,29 @@
 
 using namespace luabind::detail;
 
+namespace
+{
+	char static_lookup_descriptors_key;
+	char static_lookup_factory_key;
+	const char static_lookup_factory[] = R"lua(
+return function(descriptors, fallback)
+    return function(self, key)
+        local entry = descriptors[self]
+        if entry then
+            local value = entry[1][key]
+            if value ~= nil then return value end
+            local constants = entry[2]
+            if constants then
+                value = constants[key]
+                if value ~= nil then return value end
+            end
+        end
+        return fallback(self, key)
+    end
+end
+)lua";
+}
+
 namespace luabind { namespace detail
 {
 	struct method_name
@@ -1359,9 +1382,86 @@ int luabind::detail::class_rep::lua_class_settable(lua_State* L)
 	1: class_rep
 	2: member name
 */
+void luabind::detail::class_rep::prepare_static_lookup(lua_State* L)
+{
+	const int top = lua_gettop(L);
+	lua_pushlightuserdata(L, &static_lookup_descriptors_key);
+	lua_rawget(L, LUA_REGISTRYINDEX);
+	if (!lua_istable(L, -1))
+	{
+		lua_pop(L, 1);
+		lua_newtable(L);
+		lua_newtable(L);
+		lua_pushliteral(L, "__mode");
+		lua_pushliteral(L, "k");
+		lua_rawset(L, -3);
+		lua_setmetatable(L, -2);
+		lua_pushlightuserdata(L, &static_lookup_descriptors_key);
+		lua_pushvalue(L, -2);
+		lua_rawset(L, LUA_REGISTRYINDEX);
+	}
+	const int descriptors = lua_gettop(L);
+	lua_pushvalue(L, 1);
+	lua_rawget(L, descriptors);
+	const bool have_descriptor = !lua_isnil(L, -1);
+	lua_pop(L, 1);
+	if (!have_descriptor)
+	{
+		lua_pushvalue(L, 1);
+		lua_createtable(L, 2, 0);
+		get_default_table(L);
+		lua_rawseti(L, -2, 1);
+		if (!m_static_constants.empty())
+		{
+			lua_createtable(L, 0, static_cast<int>(m_static_constants.size()));
+			for (const auto& constant : m_static_constants)
+			{
+				lua_pushstring(L, constant.first);
+				lua_pushnumber(L, constant.second);
+				lua_rawset(L, -3);
+			}
+			lua_rawseti(L, -2, 2);
+		}
+		lua_rawset(L, descriptors);
+	}
+	if (lua_getmetatable(L, 1))
+	{
+		const int metatable = lua_gettop(L);
+		lua_pushliteral(L, "__index");
+		lua_rawget(L, metatable);
+		const bool native_index = lua_iscfunction(L, -1) &&
+			lua_tocfunction(L, -1) == &class_rep::static_class_gettable;
+		lua_pop(L, 1);
+		if (native_index)
+		{
+			lua_pushlightuserdata(L, &static_lookup_factory_key);
+			lua_rawget(L, LUA_REGISTRYINDEX);
+			if (!lua_isfunction(L, -1))
+			{
+				lua_pop(L, 1);
+				if (luaL_loadbuffer(L, static_lookup_factory,
+					sizeof(static_lookup_factory) - 1, "@engine/luabind_static_lookup"))
+					lua_error(L);
+				lua_call(L, 0, 1);
+				lua_pushlightuserdata(L, &static_lookup_factory_key);
+				lua_pushvalue(L, -2);
+				lua_rawset(L, LUA_REGISTRYINDEX);
+			}
+			lua_pushvalue(L, descriptors);
+			lua_pushcfunction(L, &class_rep::static_class_gettable);
+			lua_call(L, 2, 1);
+			lua_pushliteral(L, "__index");
+			lua_insert(L, -2);
+			lua_rawset(L, metatable);
+		}
+	}
+	lua_settop(L, top);
+}
+
 int luabind::detail::class_rep::static_class_gettable(lua_State* L)
 {
 	class_rep* crep = static_cast<class_rep*>(lua_touserdata(L, 1));
+	crep->prepare_static_lookup(L);
 
 	// look in the static function table
 	crep->get_default_table(L);

@@ -72,30 +72,36 @@ void CAgentMemoryManager::update_memory_masks(const squad_mask_type& mask)
 
 void CAgentMemoryManager::object_information(const CObject* object, u32& level_time, Fvector& position)
 {
+	const ALife::_OBJECT_ID id = object_id(object);
+	auto get_id = [](const auto& entry) -> ALife::_OBJECT_ID { return object_id(entry.m_object); };
+
 	{
-		VISIBLES::const_iterator I = std::find(visibles().begin(), visibles().end(), object_id(object));
-		if (visibles().end() != I)
+		const VISIBLES& v = visibles();
+		const u32 idx = m_visible_index.find(v, id, get_id);
+		if (idx != u32(-1))
 		{
-			level_time = (*I).m_last_level_time;
-			position = (*I).m_object_params.m_position;
+			level_time = v[idx].m_last_level_time;
+			position = v[idx].m_object_params.m_position;
 		}
 	}
 
 	{
-		SOUNDS::const_iterator I = std::find(sounds().begin(), sounds().end(), object_id(object));
-		if ((sounds().end() != I) && (level_time < (*I).m_last_level_time))
+		const SOUNDS& s = sounds();
+		const u32 idx = m_sound_index.find(s, id, get_id);
+		if (idx != u32(-1) && (level_time < s[idx].m_last_level_time))
 		{
-			level_time = (*I).m_last_level_time;
-			position = (*I).m_object_params.m_position;
+			level_time = s[idx].m_last_level_time;
+			position = s[idx].m_object_params.m_position;
 		}
 	}
 
 	{
-		HITS::const_iterator I = std::find(hits().begin(), hits().end(), object_id(object));
-		if ((hits().end() != I) && (level_time < (*I).m_last_level_time))
+		const HITS& h = hits();
+		const u32 idx = m_hit_index.find(h, id, get_id);
+		if (idx != u32(-1) && (level_time < h[idx].m_last_level_time))
 		{
-			level_time = (*I).m_last_level_time;
-			position = (*I).m_object_params.m_position;
+			level_time = h[idx].m_last_level_time;
+			position = h[idx].m_object_params.m_position;
 		}
 	}
 }

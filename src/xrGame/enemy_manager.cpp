@@ -73,7 +73,7 @@ bool CEnemyManager::is_useful(const CEntityAlive* entity_alive) const
 	return (m_object->useful(this, entity_alive));
 }
 
-int enemy_manager_useful_cache_time = 200;
+int enemy_manager_useful_cache_time = 1000;
 bool CEnemyManager::useful(const CEntityAlive* entity_alive) const
 {
 	PROF_EVENT("CEnemyManager::useful", PROF_CAT(AI));
@@ -89,32 +89,43 @@ bool CEnemyManager::useful(const CEntityAlive* entity_alive) const
 	if (!ai().get_level_graph() || !ai().level_graph().valid_vertex_id(entity_alive->ai_location().level_vertex_id()))
 		return (false);
 
+	// Check cheap squared distance before expensive expedient()/evaluate().
 	if (
 		m_object->human_being() &&
 		!entity_alive->human_being() &&
+		(m_object->Position().distance_to_sqr(entity_alive->Position()) >= _sqr(m_max_ignore_distance)) &&
 		!expedient(entity_alive) &&
-		(evaluate(entity_alive) >= m_ignore_monster_threshold) &&
-		(m_object->Position().distance_to(entity_alive->Position()) >= m_max_ignore_distance)
+		(evaluate(entity_alive) >= m_ignore_monster_threshold)
 	)
 		return (false);
 
-    // Disable caching if time is negative for testing
-    if (enemy_manager_useful_cache_time < 0)
-        return (m_useful_callback ? m_useful_callback(m_object->lua_game_object(), entity_alive->lua_game_object()) : true);
+	if (!m_useful_callback)
+		return true;
 
-    // demonized: Cache useful checks to avoid expensive Lua calls
-    u32 current_time = Device.dwTimeGlobal;
-    auto& cache = m_useful_cache[entity_alive->ID()]; // create if not exists
-    if (current_time < cache.check_time)
-        return cache.result;
+	// Disable caching if time is negative for testing
+	if (enemy_manager_useful_cache_time < 0)
+		return m_useful_callback(m_object->lua_game_object(), entity_alive->lua_game_object());
 
-    bool result = (m_useful_callback ? m_useful_callback(m_object->lua_game_object(), entity_alive->lua_game_object()) : true);
+	// Cache useful checks to avoid expensive Lua calls; hash (observer, enemy) pair so
+	// squad members do not all expire and re-run Lua for the same target on the same tick.
+	const u32 current_time = Device.dwTimeGlobal;
+	if (m_useful_cache.empty())
+		m_useful_cache.reserve(64);
+	auto& cache = m_useful_cache[entity_alive->ID()];
+	if (current_time < cache.check_time)
+		return cache.result;
 
-    // Add id based jitter so that next updates will be spread between frames for different entities
-    int jitter = (entity_alive->ID() % 97 + 1) * (entity_alive->ID() & 1 ? -1 : 1);
-    u32 next_time = current_time + _max(0, enemy_manager_useful_cache_time + jitter);
-    cache.result = result;
-    cache.check_time = next_time;
+	const bool result = m_useful_callback(m_object->lua_game_object(), entity_alive->lua_game_object());
+
+	const bool is_actor = (g_actor && entity_alive->ID() == g_actor->ID());
+	const int base_ttl = (result && !is_actor)
+		? _max(enemy_manager_useful_cache_time, 3000)
+		: enemy_manager_useful_cache_time;
+	const u32 pair_hash = (u32(m_object->ID()) * 0x9E3779B1u) ^ (u32(entity_alive->ID()) * 0x85EBCA6Bu);
+	const int jitter = int(pair_hash % 193u) - 96;
+	const u32 next_time = current_time + u32(_max(0, base_ttl + jitter));
+	cache.result = result;
+	cache.check_time = next_time;
 
 	return result;
 }

@@ -31,11 +31,14 @@ public:
 	void set_bytes(R_constant_load& L, const void* data, u32 bytes);
 
 	void* AccessDirect(R_constant_load& L, u32 DataSize);
+	bool WriteDirectChecked(R_constant_load& L, const void* src, u32 DataSize);
 
 private:
 	Fvector4* Access(u16 offset);
 	void* RawData(u16 offset);
 	void WriteChecked(u32 offset, const void* src, u32 bytes);
+	template <u32 Size>
+	void WriteCheckedFixed(u32 offset, const void* src);
 
 private:
 	shared_str m_strBufferName;

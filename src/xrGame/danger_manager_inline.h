@@ -17,6 +17,7 @@ IC CDangerManager::CDangerManager(CCustomMonster* object)
 IC void CDangerManager::reset()
 {
 	m_objects.clear();
+	m_object_index.clear();
 	m_selected = 0;
 }
 

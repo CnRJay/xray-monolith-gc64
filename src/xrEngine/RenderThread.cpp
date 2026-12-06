@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "RenderThread.h"
 #include "../xrCore/profiler.h"
+#include "../xrCore/cpu_placement.h"
 #include <objbase.h>
 
 ENGINE_API int ps_r__mt_decouple = 1;
@@ -98,6 +99,7 @@ void CRenderThread::ThreadMain()
 {
 	thread_name("X-RAY Render thread");
 	PROF_THREAD("Render Thread");
+	cpu_placement::place_render_thread();
 	s_is_render_thread = true;
 
 	const HRESULT com_hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);

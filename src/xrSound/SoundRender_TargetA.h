@@ -15,11 +15,22 @@ public:
 	ALuint pBuffers[sdef_target_count];
 	float cache_gain;
 	float cache_pitch;
+	float cache_reference_distance = 0.f;
+	float cache_max_distance = 0.f;
+	Fvector cache_position = { 0.f, 0.f, 0.f };
+	Fvector cache_velocity = { 0.f, 0.f, 0.f };
+	BOOL cache_relative = FALSE;
+	float cache_rolloff = 0.f;
+	BOOL cache_parameters_valid = FALSE;
+	u32 startup_buffers_queued = 0;
 	ALuint Slot;
 
 	ALuint buf_block;
 private:
-	void fill_block(ALuint BufferID);
+	void invalidate_parameter_cache() { cache_parameters_valid = FALSE; }
+	void prepare_block_storage();
+	void queue_initial_buffer();
+	void fill_block(ALuint BufferID, ALuint block_size);
 public:
 	CSoundRender_TargetA();
 	virtual ~CSoundRender_TargetA();

@@ -328,7 +328,7 @@ void destroyEngine()
 }
 
 extern int psEngineCfgVer;
-static constexpr int CURRENT_ENGINE_CFG_VER = 6;
+static constexpr int CURRENT_ENGINE_CFG_VER = 7;
 
 static void migrateCvar(LPCSTR name, LPCSTR value)
 {
@@ -393,6 +393,14 @@ static void migrateUserConfig()
 		// World GI handles bounce lighting (re-enabling SSGI works automatically if World GI is turned off).
 		migrateCvar("r4_native_ssgi", "0");
 		psEngineCfgVer = 6;
+	}
+
+	if (psEngineCfgVer < 7)
+	{
+		// v7: Raise enemy usefulness Lua cache window from 200ms to 1000ms (with 3000ms NPC-vs-NPC TTL)
+		// to cut combat Lua callback overhead.
+		migrateCvar("g_enemy_manager_useful_cache_time", "1000");
+		psEngineCfgVer = 7;
 	}
 
 	Msg("* [ConfigMigration] Migrated %s config v%d -> v%d", Console->ConfigFile, oldVer, psEngineCfgVer);

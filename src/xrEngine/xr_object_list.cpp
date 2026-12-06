@@ -34,8 +34,8 @@ CObjectList::~CObjectList()
 {
 	R_ASSERT(objects_active.empty());
 	R_ASSERT(objects_sleeping.empty());
-    ProcessDestroyQueueImpl(force_destroy_queue);
-    ProcessDestroyQueueImpl(destroy_queue);
+    ProcessDestroyQueueImpl(force_destroy_queue, true);
+    ProcessDestroyQueueImpl(destroy_queue, true);
     R_ASSERT(destroy_queue.empty());
     R_ASSERT(force_destroy_queue.empty());
 	//. R_ASSERT ( map_NETID.empty() );
@@ -122,6 +122,23 @@ void CObjectList::SingleUpdate(CObject* O)
 		return;
 	}
 
+	// Distance/FOV slicing: buckets are staggered by root ID so distant/off-view NPCs
+	// and their attached weapons spread smoothly across frames without bursting together.
+	CObject* slice_root = O->H_Root();
+	const u32 slice_period = slice_root ? slice_root->UpdateCL_Period() : 0u;
+	if (slice_period)
+	{
+		const u32 bucket = (Device.dwTimeGlobal + u32(slice_root->ID()) * 37u) / slice_period;
+		if (bucket == O->UpdateCL_Bucket)
+		{
+			O->UpdateCL_Debt += Device.fTimeDelta;
+			O->UpdateCL_DebtMs += Device.dwTimeDelta;
+			O->UpdateCL_Skipped();
+			return;
+		}
+		O->UpdateCL_Bucket = bucket;
+	}
+
 	if (O->H_Parent())
 		SingleUpdate(O->H_Parent());
 
@@ -130,7 +147,20 @@ void CObjectList::SingleUpdate(CObject* O)
 
 	// Msg ("[%d][0x%08x]IAmNotACrowAnyMore (CObjectList::SingleUpdate)", Device.dwFrame, fast_dynamic_cast<void*>(O));
 
+	const float frame_delta = Device.fTimeDelta;
+	const u32 frame_delta_ms = Device.dwTimeDelta;
+	if (O->UpdateCL_Debt > 0.f || O->UpdateCL_DebtMs > 0u)
+	{
+		Device.fTimeDelta += O->UpdateCL_Debt;
+		Device.dwTimeDelta += O->UpdateCL_DebtMs;
+		O->UpdateCL_Debt = 0.f;
+		O->UpdateCL_DebtMs = 0u;
+	}
+
 	O->UpdateCL();
+
+	Device.fTimeDelta = frame_delta;
+	Device.dwTimeDelta = frame_delta_ms;
 #ifdef DEBUG
 	VERIFY3(O->dbg_update_cl == Device.dwFrame, "Broken sequence of calls to 'UpdateCL'", *O->cName());
 #endif
@@ -212,8 +242,10 @@ void CObjectList::Update(bool bForce)
 		{
 			// Select Crow-Mode
 			Device.Statistic->UpdateClient_updated = 0;
-			Objects workload;
-			workload.reserve(objects_active.capacity());
+			Objects& workload = m_update_workload;
+			workload.clear_not_free();
+			if (workload.capacity() < objects_active.capacity())
+				workload.reserve(objects_active.capacity());
 
 			{
 				PROF_EVENT("CObjectList::Update/Crows", PROF_CAT(GameLogic));
@@ -265,7 +297,7 @@ void CObjectList::Update(bool bForce)
 	}
 
 	// Destroy
-    ProcessDestroyQueueImpl(force_destroy_queue);
+    ProcessDestroyQueueImpl(force_destroy_queue, true);
     if (mt_Scheduler)
     {
         xrCriticalSectionGuard guard(&Device.seqParallelBeforRenderCS);
@@ -277,47 +309,94 @@ void CObjectList::Update(bool bForce)
 
 void CObjectList::ProcessDestroyQueue()
 {
-    ProcessDestroyQueueImpl(destroy_queue);
+    ProcessDestroyQueueImpl(destroy_queue, false);
 }
 
-void CObjectList::ProcessDestroyQueueImpl(Objects& queue)
+void CObjectList::ProcessDestroyQueueAll()
 {
-    if (!queue.empty())
+    ProcessDestroyQueueImpl(force_destroy_queue, true);
+    ProcessDestroyQueueImpl(destroy_queue, true);
+}
+
+void CObjectList::ProcessDestroyQueueImpl(Objects& queue, bool everything)
+{
+    if (queue.empty())
+        return;
+
+    PROF_EVENT("CObjectList::Update/destroy_queue", PROF_CAT(GameLogic));
+
+    // Amortize large live-gameplay despawn bursts to prevent 50-150ms relcase hitches.
+    constexpr size_t kDestroyMaxPerFrame = 4;
+    const size_t total_count = queue.size();
+    size_t destroy_count = total_count;
+    if (!everything && !Device.Paused() && Device.dwPrecacheFrame == 0 && destroy_count > kDestroyMaxPerFrame)
+        destroy_count = kDestroyMaxPerFrame;
+
+    const size_t destroy_begin = total_count - destroy_count;
+
+    // Snapshot batch (LIFO order) onto stack for normal batches and remove from queue
+    // before invoking callbacks so re-entrant destroy requests are never lost.
+    CObject* small_batch[32];
+    Objects large_batch;
+    CObject** batch = small_batch;
+    if (destroy_count > std::size(small_batch))
     {
-        PROF_EVENT("CObjectList::Update/destroy_queue", PROF_CAT(GameLogic));
-        for (int it = queue.size() - 1; it >= 0; it--)
+        large_batch.resize(destroy_count);
+        batch = large_batch.data();
+    }
+    for (size_t i = 0; i < destroy_count; ++i)
+        batch[i] = queue[total_count - 1 - i];
+
+    queue.erase(queue.begin() + destroy_begin, queue.end());
+
+    // Single pass over active & sleeping objects instead of N full scans.
+    if (destroy_count == 1)
+    {
+        CObject* obj = batch[0];
+        for (const auto oit : objects_active)
+            oit->net_Relcase(obj);
+        for (const auto oit : objects_sleeping)
+            oit->net_Relcase(obj);
+    }
+    else
+    {
+        for (const auto oit : objects_active)
         {
-            auto obj = queue[it];
-            for (const auto oit : objects_active)
-                oit->net_Relcase(obj);
+            for (size_t i = 0; i < destroy_count; ++i)
+                oit->net_Relcase(batch[i]);
+        }
+        for (const auto oit : objects_sleeping)
+        {
+            for (size_t i = 0; i < destroy_count; ++i)
+                oit->net_Relcase(batch[i]);
+        }
+    }
 
-            for (const auto oit : objects_sleeping)
-                oit->net_Relcase(obj);
+    for (size_t i = 0; i < destroy_count; ++i)
+    {
+        CObject* obj = batch[i];
 
-            if (Sound)
-                Sound->object_relcase(obj);
+        if (Sound)
+            Sound->object_relcase(obj);
 
-            auto It = m_relcase_callbacks.begin();
-            auto Ite = m_relcase_callbacks.end();
-            for (; It != Ite; ++It)
-            {
-                VERIFY(*(*It).m_ID == (It - m_relcase_callbacks.begin()));
-                (*It).m_Callback(obj);
-            }     
-
-            if (g_hud)
-                g_hud->net_Relcase(obj);
-
-#ifdef DEBUG
-            if (debug_destroy)
-                Msg("Destroying object[%x][%x] [%d][%s] frame[%d]", fast_dynamic_cast<void*>(obj), obj, obj->ID(), *obj->cName(), Device.dwFrame);
-#endif // DEBUG
-
-            obj->net_Destroy();
-            Destroy(obj);
+        auto It = m_relcase_callbacks.begin();
+        auto Ite = m_relcase_callbacks.end();
+        for (; It != Ite; ++It)
+        {
+            VERIFY(*(*It).m_ID == (It - m_relcase_callbacks.begin()));
+            (*It).m_Callback(obj);
         }
 
-        queue.clear();
+        if (g_hud)
+            g_hud->net_Relcase(obj);
+
+#ifdef DEBUG
+        if (debug_destroy)
+            Msg("Destroying object[%x][%x] [%d][%s] frame[%d]", fast_dynamic_cast<void*>(obj), obj, obj->ID(), *obj->cName(), Device.dwFrame);
+#endif // DEBUG
+
+        obj->net_Destroy();
+        Destroy(obj);
     }
 }
 
@@ -450,8 +529,9 @@ void CObjectList::ClearProcessDestroyQueueFromDevice()
 void CObjectList::Unload()
 {
     ClearProcessDestroyQueueFromDevice();
-    ProcessDestroyQueueImpl(force_destroy_queue);
-    ProcessDestroyQueueImpl(destroy_queue);
+    ProcessDestroyQueueImpl(force_destroy_queue, true);
+    ProcessDestroyQueueImpl(destroy_queue, true);
+    m_update_workload.clear_and_free();
 
 	if (objects_sleeping.size() || objects_active.size())
 		Msg("! objects-leaked: %d", objects_sleeping.size() + objects_active.size());
@@ -520,27 +600,23 @@ void CObjectList::Destroy(CObject* O)
 		VERIFY(std::find(crows.begin(), crows.end(), O) == crows.end());
 	}
 
-	// active/inactive
-	Objects::iterator _i = std::find(objects_active.begin(), objects_active.end(), O);
-	if (_i != objects_active.end())
+	// active/inactive: search the owning list first based on processing_enabled()
+	Objects* first_list = O->processing_enabled() ? &objects_active : &objects_sleeping;
+	Objects* second_list = O->processing_enabled() ? &objects_sleeping : &objects_active;
+	Objects::iterator _i = std::find(first_list->begin(), first_list->end(), O);
+	if (_i != first_list->end())
 	{
-		objects_active.erase(_i);
-		VERIFY(std::find(objects_active.begin(), objects_active.end(), O) == objects_active.end());
-		VERIFY(
-			std::find(
-				objects_sleeping.begin(),
-				objects_sleeping.end(),
-				O
-			) == objects_sleeping.end()
-		);
+		first_list->erase(_i);
+		VERIFY(std::find(first_list->begin(), first_list->end(), O) == first_list->end());
+		VERIFY(std::find(second_list->begin(), second_list->end(), O) == second_list->end());
 	}
 	else
 	{
-		Objects::iterator _ii = std::find(objects_sleeping.begin(), objects_sleeping.end(), O);
-		if (_ii != objects_sleeping.end())
+		Objects::iterator _ii = std::find(second_list->begin(), second_list->end(), O);
+		if (_ii != second_list->end())
 		{
-			objects_sleeping.erase(_ii);
-			VERIFY(std::find(objects_sleeping.begin(), objects_sleeping.end(), O) == objects_sleeping.end());
+			second_list->erase(_ii);
+			VERIFY(std::find(second_list->begin(), second_list->end(), O) == second_list->end());
 		}
 		else
 			FATAL("! Unregistered object being destroyed");

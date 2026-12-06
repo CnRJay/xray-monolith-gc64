@@ -316,6 +316,7 @@ void CRender::ExtractFrame()
 
 	if (m_bFirstFrameAfterReset)
 	{
+		smap_cache_invalidate();
 		for (light* L : v_all_lights)
 			L->m_moving_frames = 0;
 		m_bFirstFrameAfterReset = false;
@@ -660,6 +661,7 @@ void CRender::Render()
 
 	if (m_bFirstFrameAfterReset)
 	{
+		smap_cache_invalidate();
 		for (light* L : v_all_lights)//critical!!!
 			L->m_moving_frames = 0;
 

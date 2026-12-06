@@ -39,6 +39,8 @@ BOOL CSoundRender_TargetA::_initialize()
 		A_CHK(alSourcef (pSource, AL_MAX_GAIN, 1.f));
 		A_CHK(alSourcef (pSource, AL_GAIN, cache_gain));
 		A_CHK(alSourcef (pSource, AL_PITCH, cache_pitch));
+		invalidate_parameter_cache();
+		startup_buffers_queued = 0;
 		return TRUE;
 	}
 	else
@@ -66,19 +68,19 @@ void CSoundRender_TargetA::_restart()
 void CSoundRender_TargetA::start(CSoundRender_Emitter* E)
 {
 	inherited::start(E);
+	invalidate_parameter_cache();
+	startup_buffers_queued = 0;
 
 	// Calc storage
 	buf_block = sdef_target_block * E->source()->m_wformat.nAvgBytesPerSec / 1000;
-	g_target_temp_data.resize(buf_block);
-	g_target_temp_data_16.resize(buf_block * 2);
+	prepare_block_storage();
 }
 
 void CSoundRender_TargetA::render()
 {
-	for (u32 buf_idx = 0; buf_idx < sdef_target_count; buf_idx++)
-		fill_block(pBuffers[buf_idx]);
-
-	A_CHK(alSourceQueueBuffers(pSource, sdef_target_count, pBuffers));
+	// Queue a single short initial block so streaming starts immediately without a 1.2s
+	// decode/upload burst; remaining safety blocks prime incrementally in update().
+	queue_initial_buffer();
 	if (Slot != u32(-1) && !m_pEmitter->bIntro)
 	{
 		A_CHK(alSource3i(pSource, AL_AUXILIARY_SEND_FILTER, Slot, 0, AL_FILTER_NULL));
@@ -101,6 +103,8 @@ void CSoundRender_TargetA::stop()
 		A_CHK(alSourcei (pSource, AL_BUFFER, NULL));
 		A_CHK(alSourcei (pSource, AL_SOURCE_RELATIVE, TRUE));
 	}
+	startup_buffers_queued = 0;
+	invalidate_parameter_cache();
 	inherited::stop();
 }
 
@@ -110,9 +114,7 @@ void CSoundRender_TargetA::rewind()
 
 	A_CHK(alSourceStop(pSource));
 	A_CHK(alSourcei (pSource, AL_BUFFER, NULL));
-	for (u32 buf_idx = 0; buf_idx < sdef_target_count; buf_idx++)
-		fill_block(pBuffers[buf_idx]);
-	A_CHK(alSourceQueueBuffers (pSource, sdef_target_count, pBuffers));
+	queue_initial_buffer();
 	A_CHK(alSourcePlay (pSource));
 }
 
@@ -130,27 +132,27 @@ void CSoundRender_TargetA::update()
 		{
 			ALuint BufferID;
 			A_CHK(alSourceUnqueueBuffers(pSource, 1, &BufferID));
-			fill_block(BufferID);
+			fill_block(BufferID, buf_block);
 			A_CHK(alSourceQueueBuffers(pSource, 1, &BufferID));
 			--processed;
 		}
-
-		ALint state;
-		A_CHK(alGetSourcei(pSource, AL_SOURCE_STATE, &state));
-		if (state == AL_STOPPED)
-		A_CHK(alSourcePlay(pSource));
 	}
-	else
+
+	if (startup_buffers_queued < sdef_target_count && SoundRender->try_begin_target_prime())
 	{
-		// processed == 0
-		// check play status -- if stopped then queue is not being filled fast enough
-		ALint state;
-		A_CHK(alGetSourcei(pSource, AL_SOURCE_STATE, &state));
-		if (state != AL_PLAYING)
-		{
-			//			Log		("Queuing underrun detected.");
-			A_CHK(alSourcePlay(pSource));
-		}
+		const u64 prime_started = CPU::qpc_freq ? CPU::QPC() : 0ull;
+		const ALuint buffer = pBuffers[startup_buffers_queued];
+		fill_block(buffer, buf_block);
+		A_CHK(alSourceQueueBuffers(pSource, 1, &buffer));
+		++startup_buffers_queued;
+		SoundRender->finish_target_prime(prime_started ? (CPU::QPC() - prime_started) : 0ull);
+	}
+
+	ALint state;
+	A_CHK(alGetSourcei(pSource, AL_SOURCE_STATE, &state));
+	if (state != AL_PLAYING)
+	{
+		A_CHK(alSourcePlay(pSource));
 	}
 }
 
@@ -161,24 +163,55 @@ void CSoundRender_TargetA::fill_parameters()
 
 	inherited::fill_parameters();
 
-	// 3D params
+	// 3D params (cached to eliminate redundant OpenAL calls for unchanged emitters)
 	VERIFY2(m_pEmitter, SE->source()->file_name());
-	A_CHK(alSourcef (pSource, AL_REFERENCE_DISTANCE, m_pEmitter->p_source.min_distance));
+	const float reference_distance = m_pEmitter->p_source.min_distance;
+	if (!cache_parameters_valid || cache_reference_distance != reference_distance)
+	{
+		cache_reference_distance = reference_distance;
+		A_CHK(alSourcef(pSource, AL_REFERENCE_DISTANCE, reference_distance));
+	}
 
 	VERIFY2(m_pEmitter, SE->source()->file_name());
-	A_CHK(alSourcef (pSource, AL_MAX_DISTANCE, m_pEmitter->p_source.max_distance));
+	const float max_distance = m_pEmitter->p_source.max_distance;
+	if (!cache_parameters_valid || cache_max_distance != max_distance)
+	{
+		cache_max_distance = max_distance;
+		A_CHK(alSourcef(pSource, AL_MAX_DISTANCE, max_distance));
+	}
 
 	VERIFY2(m_pEmitter, SE->source()->file_name ());
-	A_CHK(alSource3f(pSource, AL_POSITION, m_pEmitter->p_source.position.x,m_pEmitter->p_source.position.y,-m_pEmitter->
-		p_source.position.z));
+	const Fvector& position = m_pEmitter->p_source.position;
+	if (!cache_parameters_valid || cache_position.x != position.x ||
+		cache_position.y != position.y || cache_position.z != position.z)
+	{
+		cache_position = position;
+		A_CHK(alSource3f(pSource, AL_POSITION, position.x, position.y, -position.z));
+	}
 
 	VERIFY2(m_pEmitter, SE->source()->file_name());
-	A_CHK(alSource3f(pSource, AL_VELOCITY, m_pEmitter->p_source.velocity.x, m_pEmitter->p_source.velocity.y, -m_pEmitter->p_source.velocity.z));
+	const Fvector& velocity = m_pEmitter->p_source.velocity;
+	if (!cache_parameters_valid || cache_velocity.x != velocity.x ||
+		cache_velocity.y != velocity.y || cache_velocity.z != velocity.z)
+	{
+		cache_velocity = velocity;
+		A_CHK(alSource3f(pSource, AL_VELOCITY, velocity.x, velocity.y, -velocity.z));
+	}
 
 	VERIFY2(m_pEmitter, SE->source()->file_name());
-	A_CHK(alSourcei (pSource, AL_SOURCE_RELATIVE, m_pEmitter->b2D));
+	const BOOL relative = m_pEmitter->b2D;
+	if (!cache_parameters_valid || cache_relative != relative)
+	{
+		cache_relative = relative;
+		A_CHK(alSourcei(pSource, AL_SOURCE_RELATIVE, relative));
+	}
 
-	A_CHK(alSourcef (pSource, AL_ROLLOFF_FACTOR, psSoundRolloff));
+	if (!cache_parameters_valid || cache_rolloff != psSoundRolloff)
+	{
+		cache_rolloff = psSoundRolloff;
+		A_CHK(alSourcef(pSource, AL_ROLLOFF_FACTOR, psSoundRolloff));
+	}
+	cache_parameters_valid = TRUE;
 
 	VERIFY2(m_pEmitter, SE->source()->file_name());
 	float _gain = m_pEmitter->smooth_volume;
@@ -206,19 +239,43 @@ void CSoundRender_TargetA::fill_parameters()
 	VERIFY2(m_pEmitter, SE->source()->file_name());
 }
 
-void CSoundRender_TargetA::fill_block(ALuint BufferID)
+void CSoundRender_TargetA::prepare_block_storage()
 {
 	R_ASSERT(m_pEmitter);
-	ALuint format = (m_pEmitter->source()->m_wformat.nChannels == 1) ? AL_FORMAT_MONO16 : AL_FORMAT_STEREO16;
+	xr_vector<u8>& storage = (m_pEmitter->source()->m_wformat.nChannels == 1) ? g_target_temp_data : g_target_temp_data_16;
+	if (storage.size() < buf_block)
+		storage.resize(buf_block);
+}
+
+void CSoundRender_TargetA::queue_initial_buffer()
+{
+	R_ASSERT(sdef_target_count > 0);
+	const WAVEFORMATEX& wfx = m_pEmitter->source()->m_wformat;
+	const ALuint align = _max<ALuint>(1u, wfx.nBlockAlign);
+	ALuint initial_block_size = _min<ALuint>(buf_block, sdef_target_initial_block * wfx.nAvgBytesPerSec / 1000);
+	initial_block_size = _max<ALuint>(align, (initial_block_size / align) * align);
+	fill_block(pBuffers[0], initial_block_size);
+	A_CHK(alSourceQueueBuffers(pSource, 1, pBuffers));
+	startup_buffers_queued = 1;
+}
+
+void CSoundRender_TargetA::fill_block(ALuint BufferID, const ALuint block_size)
+{
+	R_ASSERT(m_pEmitter);
+	R_ASSERT(block_size > 0 && block_size <= buf_block);
+	const ALuint sample_rate = m_pEmitter->source()->m_wformat.nSamplesPerSec;
+	const ALuint format = (m_pEmitter->source()->m_wformat.nChannels == 1) ? AL_FORMAT_MONO16 : AL_FORMAT_STEREO16;
 	if (format == AL_FORMAT_MONO16)
 	{
-		m_pEmitter->fill_block(&g_target_temp_data.front(), g_target_temp_data.size());
-		A_CHK(alBufferData(BufferID, format, &g_target_temp_data.front(), g_target_temp_data.size(), m_pEmitter->source()->m_wformat.nSamplesPerSec));
+		prepare_block_storage();
+		m_pEmitter->fill_block(&g_target_temp_data.front(), block_size);
+		A_CHK(alBufferData(BufferID, format, &g_target_temp_data.front(), block_size, sample_rate));
 	}
 	else
 	{
-		m_pEmitter->fill_block(&g_target_temp_data_16.front(), g_target_temp_data_16.size());
-		A_CHK(alBufferData(BufferID, format, &g_target_temp_data_16.front(), g_target_temp_data_16.size(), m_pEmitter->source()->m_wformat.nSamplesPerSec));
+		prepare_block_storage();
+		m_pEmitter->fill_block(&g_target_temp_data_16.front(), block_size);
+		A_CHK(alBufferData(BufferID, format, &g_target_temp_data_16.front(), block_size, sample_rate));
 	}
 }
 

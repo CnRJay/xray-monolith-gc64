@@ -190,31 +190,35 @@ IC const CVisionParameters& CVisualMemoryManager::current_state() const
 	}
 }
 
+u32 CVisualMemoryManager::find_object_index(ALife::_OBJECT_ID id) const
+{
+	if (!m_objects)
+		return u32(-1);
+	return m_object_index.find(*m_objects, id, [](const CVisibleObject& obj) { return object_id(obj.m_object); });
+}
+
+const CVisualMemoryManager::CVisibleObject* CVisualMemoryManager::object_by_id(ALife::_OBJECT_ID id) const
+{
+	const u32 idx = find_object_index(id);
+	return idx != u32(-1) ? &(*m_objects)[idx] : nullptr;
+}
+
 u32 CVisualMemoryManager::visible_object_time_last_seen(const CObject* object) const
 {
-	VISIBLES::iterator I = std::find(m_objects->begin(), m_objects->end(), object_id(object));
-	if (I != m_objects->end())
-		return (I->m_level_time);
-	else
-		return u32(-1);
+	const u32 idx = find_object_index(object_id(object));
+	return idx != u32(-1) ? (*m_objects)[idx].m_level_time : u32(-1);
 }
 
 u32 CVisualMemoryManager::memory_time(const CObject* object) const
 {
-	VISIBLES::const_iterator I = std::find(m_objects->begin(), m_objects->end(), object_id(object));
-	if (I != m_objects->end())
-		return (I->m_level_time);
-	else
-		return (0);
+	const u32 idx = find_object_index(object_id(object));
+	return idx != u32(-1) ? (*m_objects)[idx].m_level_time : 0;
 }
 
 Fvector CVisualMemoryManager::memory_position(const CObject* object) const
 {
-	VISIBLES::const_iterator I = std::find(m_objects->begin(), m_objects->end(), object_id(object));
-	if (I != m_objects->end())
-		return (I->m_object_params.m_position);
-	else
-		return (Fvector().set(0.f, 0.f, 0.f));
+	const u32 idx = find_object_index(object_id(object));
+	return idx != u32(-1) ? (*m_objects)[idx].m_object_params.m_position : Fvector().set(0.f, 0.f, 0.f);
 }
 
 bool CVisualMemoryManager::visible_right_now(const CGameObject* game_object) const
@@ -230,14 +234,15 @@ bool CVisualMemoryManager::visible_right_now(const CGameObject* game_object) con
 		return false;
 	}
 
-	VISIBLES::const_iterator I = std::find(objects().begin(), objects().end(), object_id(game_object));
-	if ((objects().end() == I))
+	const u32 idx = find_object_index(object_id(game_object));
+	if (idx == u32(-1))
 		return (false);
 
-	if (!(*I).visible(mask()))
+	const CVisibleObject& obj = (*m_objects)[idx];
+	if (!obj.visible(mask()))
 		return (false);
 
-	if ((*I).m_level_time < m_last_update_time)
+	if (obj.m_level_time < m_last_update_time)
 		return (false);
 
 	return (true);
@@ -256,16 +261,16 @@ bool CVisualMemoryManager::visible_now(const CGameObject* game_object) const
 		return false;
 	}
 
-	VISIBLES::const_iterator I = std::find(objects().begin(), objects().end(), object_id(game_object));
-	return ((objects().end() != I) && (*I).visible(mask()));
+	const u32 idx = find_object_index(object_id(game_object));
+	return ((idx != u32(-1)) && (*m_objects)[idx].visible(mask()));
 }
 
 void CVisualMemoryManager::enable(const CObject* object, bool enable)
 {
-	VISIBLES::iterator J = std::find(m_objects->begin(), m_objects->end(), object_id(object));
-	if (J == m_objects->end())
+	const u32 idx = find_object_index(object_id(object));
+	if (idx == u32(-1))
 		return;
-	(*J).m_enabled = enable;
+	(*m_objects)[idx].m_enabled = enable;
 }
 
 float CVisualMemoryManager::object_visible_distance(const CGameObject* game_object, float& object_distance) const
@@ -470,9 +475,12 @@ bool CVisualMemoryManager::visible(const CGameObject* game_object, float time_de
 		CNotYetVisibleObject new_object;
 		new_object.m_object = game_object;
 		new_object.m_prev_time = 0;
-		new_object.m_value = get_visible_value(game_object, distance, object_distance, time_delta,
-		                                       get_object_velocity(game_object, new_object),
-		                                       object_luminocity(game_object));
+		const float step = get_visible_value(game_object, distance, object_distance, time_delta,
+		                                     get_object_velocity(game_object, new_object),
+		                                     object_luminocity(game_object));
+		new_object.m_value = step;
+		new_object.m_script_step_time = Device.dwTimeGlobal;
+		new_object.m_script_step_negative = (step < 0.f);
 		clamp(new_object.m_value, 0.f, current_state().m_visibility_threshold + EPS_L);
 		new_object.m_update_time = Device.dwTimeGlobal;
 		new_object.m_prev_time = get_prev_time(game_object);
@@ -481,8 +489,23 @@ bool CVisualMemoryManager::visible(const CGameObject* game_object, float time_de
 	}
 
 	object->m_update_time = Device.dwTimeGlobal;
-	object->m_value += get_visible_value(game_object, distance, object_distance, time_delta,
+	// Already-spotted non-actor targets stay clamped at visibility_threshold while step >= 0;
+	// skip redundant Lua get_visible_value calls for 2s (actor is never skipped).
+	constexpr u32 kSeenScriptPeriodMs = 2000;
+	if (!object->m_script_step_negative &&
+		object->m_value >= current_state().m_visibility_threshold &&
+		Device.dwTimeGlobal - object->m_script_step_time < kSeenScriptPeriodMs &&
+		!(g_actor && game_object->ID() == g_actor->ID()))
+	{
+		object->m_prev_time = get_prev_time(game_object);
+		return true;
+	}
+
+	const float step = get_visible_value(game_object, distance, object_distance, time_delta,
 	                                     get_object_velocity(game_object, *object), object_luminocity(game_object));
+	object->m_script_step_time = Device.dwTimeGlobal;
+	object->m_script_step_negative = (step < 0.f);
+	object->m_value += step;
 	clamp(object->m_value, 0.f, current_state().m_visibility_threshold + EPS_L);
 	object->m_prev_time = get_prev_time(game_object);
 
@@ -534,7 +557,9 @@ void CVisualMemoryManager::add_visible_object(const CObject* object, float time_
 
 	//	START_PROFILE("Memory Manager/visuals/update/add_visibles/find_object_by_id")
 	self = m_object;
-	J = std::find(m_objects->begin(), m_objects->end(), object_id(game_object));
+	const ALife::_OBJECT_ID gid = object_id(game_object);
+	const u32 existing_idx = find_object_index(gid);
+	J = (existing_idx != u32(-1)) ? (m_objects->begin() + existing_idx) : m_objects->end();
 	//	STOP_PROFILE
 
 	//	START_PROFILE("Memory Manager/visuals/update/add_visibles/fill")
@@ -555,10 +580,15 @@ void CVisualMemoryManager::add_visible_object(const CObject* object, float time_
 			xr_vector<CVisibleObject>::iterator I = std::min_element(m_objects->begin(), m_objects->end(),
 			                                                         SLevelTimePredicate<CGameObject>());
 			VERIFY(m_objects->end() != I);
+			m_object_index.erase(object_id(I->m_object));
 			*I = visible_object;
+			m_object_index.record(m_objects, gid, static_cast<u32>(I - m_objects->begin()));
 		}
 		else
+		{
 			m_objects->push_back(visible_object);
+			m_object_index.record(m_objects, gid, static_cast<u32>(m_objects->size() - 1));
+		}
 	}
 	else
 	{
@@ -582,19 +612,24 @@ void CVisualMemoryManager::add_visible_object(const CVisibleObject visible_objec
 	}
 
 	VERIFY(m_objects);
-	xr_vector<CVisibleObject>::iterator J = std::find(m_objects->begin(), m_objects->end(),
-	                                                  object_id(visible_object.m_object));
-	if (m_objects->end() != J)
-		*J = visible_object;
+	const ALife::_OBJECT_ID vid = object_id(visible_object.m_object);
+	const u32 existing_idx = find_object_index(vid);
+	if (existing_idx != u32(-1))
+		(*m_objects)[existing_idx] = visible_object;
 	else if (m_max_object_count <= m_objects->size())
 	{
 		xr_vector<CVisibleObject>::iterator I = std::min_element(m_objects->begin(), m_objects->end(),
 		                                                         SLevelTimePredicate<CGameObject>());
 		VERIFY(m_objects->end() != I);
+		m_object_index.erase(object_id(I->m_object));
 		*I = visible_object;
+		m_object_index.record(m_objects, vid, static_cast<u32>(I - m_objects->begin()));
 	}
 	else
+	{
 		m_objects->push_back(visible_object);
+		m_object_index.record(m_objects, vid, static_cast<u32>(m_objects->size() - 1));
+	}
 }
 
 #ifdef DEBUG

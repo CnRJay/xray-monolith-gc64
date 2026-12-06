@@ -107,6 +107,13 @@ void CLevel::g_sv_Spawn(CSE_Abstract* E)
 	if (GameID() == eGameIDSingle) psNET_Flags.set(NETFLAG_MINIMIZEUPDATES,TRUE);
 	else psNET_Flags.set(NETFLAG_MINIMIZEUPDATES,FALSE);
 
+	// If an entity comes back online while its previous client object is still in the amortized destroy queue, flush it first.
+	if (CObject* existing = Objects.net_Find(E->ID))
+	{
+		if (existing->getDestroy())
+			Objects.ProcessDestroyQueueAll();
+	}
+
 	// Client spawn
 	//	T.Start		();
 	CObject* O = Objects.Create(*E->s_name);

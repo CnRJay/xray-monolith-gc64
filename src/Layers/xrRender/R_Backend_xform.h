@@ -37,10 +37,12 @@ public:
 
 private:
 	bool m_bInvWValid;
+	bool m_bWDirty;
 public:
 	R_xforms();
 	void unmap();
 	void set_W(const Fmatrix& m);
+	void set_W_base_for_single_bone(const Fmatrix& m);
 	void set_V(const Fmatrix& m);
 	void set_P(const Fmatrix& m);
 	IC const Fmatrix& get_W() { return m_w; }

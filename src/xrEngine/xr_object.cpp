@@ -207,7 +207,10 @@ const Fbox& CObject::BoundingBox() const
 // Purpose :
 //----------------------------------------------------------------------
 CObject::CObject() :
-	dwFrame_AsCrow (u32(-1))
+	dwFrame_AsCrow (u32(-1)),
+	UpdateCL_Bucket (u32(-1)),
+	UpdateCL_Debt (0.f),
+	UpdateCL_DebtMs (0)
 {
 	// Transform
 	Props.storage = 0;

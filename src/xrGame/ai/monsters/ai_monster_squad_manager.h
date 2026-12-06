@@ -17,6 +17,8 @@ class CMonsterSquadManager
 	DEFINE_VECTOR(MONSTER_LEVEL_VEC, MONSTER_TEAM_VEC, MONSTER_TEAM_VEC_IT);
 
 	MONSTER_TEAM_VEC team;
+	u32 m_relcase_frame = u32(-1);
+	xr_vector<u32> m_relcase_object_ids;
 
 public:
 	CMonsterSquadManager();
