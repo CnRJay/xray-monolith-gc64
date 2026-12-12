@@ -968,6 +968,9 @@ bool svpCamera()
 	{
 		auto& vp = Device.m_SecondViewport;
 		Device.matrices[1].mProject.decompose_projection(vp.svp_fov, vp.svp_aspect, vp.svp_near, vp.svp_far);
+		// Preserve the true objective/weapon near plane (mProjectHud) so svp_nearblur and diagnostics
+		// receive the active auto/manual svp_near instead of world_near (0.20 m).
+		vp.svp_near = near_plane;
 		vp.svp_cam_pos = m_W_svpcam.c;
 		vp.svp_right = m_W_svpcam.i;
 		vp.svp_up = m_W_svpcam.j;

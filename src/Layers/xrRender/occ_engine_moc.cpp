@@ -126,10 +126,10 @@ namespace
 			return false;
 
 		// Guard against coarse level.hom / cform occluders straddling or brushing the camera near plane
-		// (e.g. climbing onto cellar roofs or hugging walls): near-clipped triangles can fill the entire
-		// MOC buffer at z = near and cull the whole world behind them.
+		// (e.g. climbing onto cellar roofs or hugging brick wall corners): near-clipped triangles can
+		// fill MOC subtiles at z = near and cull static geometry/trees behind the corner.
 		const float minW = _min(w0, _min(w1, w2));
-		if (minW <= m_near + 0.55f)
+		if (minW <= m_near + 0.75f)
 		{
 			Fvector e1, e2, nrm, d0;
 			e1.sub(verts[1], verts[0]);
@@ -140,7 +140,8 @@ namespace
 			{
 				d0.sub(m_cop, verts[0]);
 				const float planeDistSq = (d0.dotproduct(nrm) * d0.dotproduct(nrm)) / nSq;
-				if (planeDistSq < 0.50f * 0.50f)
+				const float minPlaneDist = (minW <= m_near + 0.05f) ? 1.35f : 0.75f;
+				if (planeDistSq < minPlaneDist * minPlaneDist)
 					return false;
 			}
 		}
@@ -229,7 +230,14 @@ namespace
 		if (xmax < -1.f || xmin > 1.f || ymax < -1.f || ymin > 1.f)
 			return TRUE;
 
-		return (MaskedOcclusionCulling::OCCLUDED == m_moc->TestRect(xmin, ymin, xmax, ymax, wmin)) ? FALSE : TRUE;
+		// Conservative 1-subtile outward pad + slight near-depth bias so low-res MOC tile quantization
+		// near wall corners/silhouettes never false-culls visible static meshes or trees.
+		const float padX = 16.f / float(s_preset_w[m_res_applied]);
+		const float padY = 8.f / float(s_preset_h[m_res_applied]);
+		const float wBias = _max(m_near, wmin * 0.992f);
+		return (MaskedOcclusionCulling::OCCLUDED == m_moc->TestRect(
+			_max(-1.f, xmin - padX), _max(-1.f, ymin - padY),
+			_min(1.f, xmax + padX), _min(1.f, ymax + padY), wBias)) ? FALSE : TRUE;
 	}
 
 	BOOL occ_moc::test_poly(const Fvector* v, u32 n)
@@ -261,7 +269,12 @@ namespace
 		if (xmax < -1.f || xmin > 1.f || ymax < -1.f || ymin > 1.f)
 			return TRUE;
 
-		return (MaskedOcclusionCulling::OCCLUDED == m_moc->TestRect(xmin, ymin, xmax, ymax, wmin)) ? FALSE : TRUE;
+		const float padX = 16.f / float(s_preset_w[m_res_applied]);
+		const float padY = 8.f / float(s_preset_h[m_res_applied]);
+		const float wBias = _max(m_near, wmin * 0.992f);
+		return (MaskedOcclusionCulling::OCCLUDED == m_moc->TestRect(
+			_max(-1.f, xmin - padX), _max(-1.f, ymin - padY),
+			_min(1.f, xmax + padX), _min(1.f, ymax + padY), wBias)) ? FALSE : TRUE;
 	}
 }
 

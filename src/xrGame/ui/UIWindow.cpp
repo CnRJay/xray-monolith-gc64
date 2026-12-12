@@ -142,6 +142,8 @@ static bool capture_inside(CUIWindow* c, CUIWindow* w)
 
 static void erase_capture_subtree(CUIWindow* w)
 {
+	if (s_capture_stack.empty())
+		return;
 	s_capture_stack.erase(
 		std::remove_if(s_capture_stack.begin(), s_capture_stack.end(),
 		               [w](CUIWindow* c) { return capture_inside(c, w); }),

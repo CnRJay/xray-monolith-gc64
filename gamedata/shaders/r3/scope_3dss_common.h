@@ -15,8 +15,136 @@
 #include "scope_common.h"
 
 #include "common.h"
-#include "nv_utils.h"
-#include "thermal_utils.h"
+
+// Built-in NVG & thermal fallbacks so this header compiles even when 3DSS mod files
+// (nv_utils.h / thermal_utils.h) are not installed in the VFS.
+float4x4 s3ds_brightnessMatrix(float brightness)
+{
+	return float4x4(
+		1, 0, 0, 0,
+		0, 1, 0, 0,
+		0, 0, 1, 0,
+		brightness, brightness, brightness, 1);
+}
+
+float4x4 s3ds_contrastMatrix(float contrast)
+{
+	float t = (1.0 - contrast) * 0.5;
+	return float4x4(
+		contrast, 0, 0, 0,
+		0, contrast, 0, 0,
+		0, 0, contrast, 0,
+		t, t, t, 1);
+}
+
+float3 Brightness(float3 color, float brightness, float contrast)
+{
+	float4 res = mul(float4(color, 1.0), mul(s3ds_brightnessMatrix(brightness), s3ds_contrastMatrix(contrast)));
+	return res.rgb;
+}
+
+float3 s3ds_RGBToHCV(in float3 RGB)
+{
+	float4 P  = (RGB.g < RGB.b) ? float4(RGB.bg, -1.0f, 2.0f / 3.0f) : float4(RGB.gb, 0.0f, -1.0f / 3.0f);
+	float4 Q1 = (RGB.r < P.x) ? float4(P.xyw, RGB.r) : float4(RGB.r, P.yzx);
+	float C   = Q1.x - min(Q1.w, Q1.y);
+	float H   = abs((Q1.w - Q1.y) / (6.0f * C + 0.000001f) + Q1.z);
+	return float3(H, C, Q1.x);
+}
+
+float3 s3ds_RGBToHSL(in float3 RGB)
+{
+	RGB.xyz    = max(RGB.xyz, 0.000001f);
+	float3 HCV = s3ds_RGBToHCV(RGB);
+	float L    = HCV.z - HCV.y * 0.5f;
+	float S    = HCV.y / (1.0f - abs(L * 2.0f - 1.0f) + 0.000001f);
+	return float3(HCV.x, S, L);
+}
+
+float s3ds_bw_curve(float x, float k)
+{
+	float s = sign(x - 0.5f);
+	float o = (1.0f + s) * 0.5f;
+	return o - 0.5f * s * pow(max(2.0f * (o - s * x), 0.0f), k);
+}
+
+float3 BlackandWhite(float3 color)
+{
+	color = saturate(color);
+	float3 hsl = s3ds_RGBToHSL(color);
+	float lum = 1.0f - hsl.z;
+	float k = 4.0f;
+	float wr = s3ds_bw_curve(max(1.0f - abs(hsl.x * 6.0f), 0.0f), k) +
+	           s3ds_bw_curve(max(1.0f - abs((hsl.x - 1.0f) * 6.0f), 0.0f), k);
+	float wy = s3ds_bw_curve(max(1.0f - abs((hsl.x - 0.166667f) * 6.0f), 0.0f), k);
+	float wg = s3ds_bw_curve(max(1.0f - abs((hsl.x - 0.333333f) * 6.0f), 0.0f), k);
+	float wb = s3ds_bw_curve(max(1.0f - abs((hsl.x - 0.666667f) * 6.0f), 0.0f), k);
+	float wm = s3ds_bw_curve(max(1.0f - abs((hsl.x - 0.833333f) * 6.0f), 0.0f), k);
+	float sat = hsl.y * (1.0f - hsl.y) + hsl.y;
+	float ret = hsl.z + hsl.z * (wr * -0.4f + wy * 2.000001f + wg * 3.0f + wb * -0.6f + wm * -0.2f) * sat * lum;
+	return saturate(ret).xxx;
+}
+
+float3 LevelsPass(float3 color)
+{
+	return pow(abs(color), float3(3.92f, 1.0f, 7.467f));
+}
+
+float3 s3ds_simple_grain(float3 color, float2 tc, float amount, float intensity, float seed)
+{
+	float t = fmod(timers.x, 1000.0f) + seed;
+	float2 p = floor(tc * screen_res.xy);
+	float n = frac(sin(dot(p, float2(12.9898, 78.233)) + t * 19.31f) * 43758.5453f) * 2.0f - 1.0f;
+	float lum = dot(color, 0.333333f);
+	return lerp(color, color + n * intensity * saturate(1.0f - lum), amount);
+}
+
+float3 Grain1(float3 color, float2 texcoord) { return s3ds_simple_grain(color, texcoord, 0.35f, 0.18f, 1.7f); }
+float3 Grain2(float3 color, float2 texcoord) { return s3ds_simple_grain(color, texcoord, 0.25f, 0.14f, 7.3f); }
+
+#ifdef USE_MSAA
+	#ifndef SM_5
+		Texture2DMS<float4, MSAA_SAMPLES> s_heat;
+	#else
+		Texture2DMS<float4> s_heat;
+	#endif
+#else
+	Texture2D s_heat;
+#endif
+
+#define COLOR_COLD_MIN 0.24
+#define COLOR_COLD_MAX 0.36
+#define COLOR_HOT 0.8
+#define COLOR_SKY 0.1
+
+float3 s3ds_normal_blur(float2 pos2d, int samples)
+{
+	float3 accum = float3(0.0, 0.0, 0.0);
+	for (int i = -samples; i < samples; i++)
+		for (int j = -samples; j < samples; j++)
+			accum += gbuf_unpack_normal(s_position.Load(int3(pos2d + float2(i, j), 0), 0).xy);
+	return normalize(accum + float3(0.0, 0.0, 1e-5));
+}
+
+float infrared(gbuffer_data gbd, float2 HPos, float2 Tex0)
+{
+	float3 hotness3 = s_heat.Load(int3(Tex0 * screen_res.xy, 0), 0).rgb;
+	float hotness = max(hotness3.r, max(hotness3.g, hotness3.b));
+	float depth = gbd.P.z;
+	if (depth <= SKY_EPS)
+		return COLOR_SKY;
+	float hot_color = COLOR_COLD_MAX;
+	if (hotness > 0.0)
+	{
+		int samples = (int)lerp(15.0, 4.0, smoothstep(0.0, 60.0, depth));
+		float3 normal = s3ds_normal_blur(HPos, samples);
+		float projection = dot(normal, float3(0.0, 0.0, -1.0));
+		if (projection > 0.0f)
+			hot_color = lerp(COLOR_COLD_MAX, COLOR_HOT, smoothstep(0.0, 1.0, projection));
+	}
+	float projection = dot(normalize(gbd.N + float3(0.0, 0.0, 1e-5)), float3(0.0, 0.0, -1.0));
+	return lerp(lerp(COLOR_COLD_MIN, COLOR_COLD_MAX, projection), hot_color, hotness);
+}
 
 #define REFLECTIONS_FACTOR 0.3
 #define SPECULAR_FACTOR 2.0

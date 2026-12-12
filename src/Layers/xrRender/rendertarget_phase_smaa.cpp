@@ -175,11 +175,12 @@ void CRenderTarget::phase_ssfx_taa()
 			m_taa_seed_history = false;
 			if (isScaledMain && rt_upscaled_pos)
 			{
+				const bool needHeat = (ps_r2_heatvision > 0 && rt_upscaled_heat);
 				m_native_gfx->UpscalePosAndHeat(
 					rt_Position->pTexture->get_SRView(),
-					rt_Heat ? rt_Heat->pTexture->get_SRView() : nullptr,
+					(needHeat && rt_Heat) ? rt_Heat->pTexture->get_SRView() : nullptr,
 					rt_upscaled_pos->pRT,
-					rt_upscaled_heat ? rt_upscaled_heat->pRT : nullptr,
+					needHeat ? rt_upscaled_heat->pRT : nullptr,
 					dispW, dispH, RImplementation.o.dx10_msaa != 0);
 			}
 			return;

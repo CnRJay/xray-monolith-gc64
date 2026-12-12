@@ -42,6 +42,7 @@ public:
 	ID3D11ShaderResourceView* GetContactShadowSrv() const { return m_contactResolvedSrv; }
 	ID3D11ShaderResourceView* GetSsgiSrv() const { return m_ssgiResolvedSrv[m_ssgiCurrentIdx]; }
 	ID3D11ShaderResourceView* GetSsrSrv() const { return m_ssrResolvedSrv[m_ssrCurrentIdx]; }
+	ID3D11ShaderResourceView* GetPuddleMaskSrv() const { return m_wetnessBuiltThisFrame ? m_puddleMaskSrv : nullptr; }
 	ID3D11ShaderResourceView* GetRainOccSrv() const { return m_rainOccSrv; }
 	ID3D11ShaderResourceView* GetCloudShadowSrv() const { return m_cloudShadowSrv; }
 	ID3D11DepthStencilView* EnsureRainOcclusionTarget();
@@ -129,7 +130,7 @@ public:
 	bool PrepareUpscalerMotionVectors(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* rawMvSrv,
 		u32 renderW, u32 renderH, bool msaa,
 		ID3D11Texture2D** outMvTex, ID3D11Texture2D** outReactTex);
-	bool EnsureUpscaleOutput(u32 displayW, u32 displayH,
+	bool EnsureUpscaleOutput(u32 displayW, u32 displayH, bool isHDR,
 		ID3D11Texture2D** outTex, ID3D11ShaderResourceView** outSrv);
 	void ApplyUpscaledColorWithRCAS(ID3D11ShaderResourceView* srcSrv, ID3D11ShaderResourceView* motionVecSrv,
 		ID3D11RenderTargetView* dstRtv, u32 displayW, u32 displayH, float sharpness, bool msaa);
@@ -203,6 +204,7 @@ private:
 		Fvector4 vWaterParams2;
 		Fvector4 vWaterAmbient;
 		Fvector4 vWaterFog;
+		Fvector4 vPuddleParams;
 	};
 
 	struct SWaterLayoutEntry
@@ -454,6 +456,10 @@ private:
 	ID3D11ShaderResourceView* m_wetColorSrv = nullptr;
 	ID3D11UnorderedAccessView* m_wetColorUav = nullptr;
 
+	ID3D11Texture2D* m_puddleMaskTex = nullptr;
+	ID3D11ShaderResourceView* m_puddleMaskSrv = nullptr;
+	ID3D11UnorderedAccessView* m_puddleMaskUav = nullptr;
+
 	// Tier 4: Native Compute TAA double-buffered FP16 history (per viewport)
 	ID3D11Texture2D* m_taaHistoryTex[2]{};
 	ID3D11ShaderResourceView* m_taaHistorySrv[2]{};
@@ -482,6 +488,7 @@ private:
 	u32 m_upscaleInH = 0;
 	u32 m_upscaleOutW = 0;
 	u32 m_upscaleOutH = 0;
+	DXGI_FORMAT m_upscaleOutFmt = DXGI_FORMAT_UNKNOWN;
 	ID3D11Texture2D* m_upscaleMvTex = nullptr;
 	ID3D11ShaderResourceView* m_upscaleMvSrv = nullptr;
 	ID3D11UnorderedAccessView* m_upscaleMvUav = nullptr;

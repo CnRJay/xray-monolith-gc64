@@ -86,12 +86,12 @@ void CUITextureMaster::InitTexture(const shared_str& texture_name, const shared_
 	if (it != m_textures.end())
 	{
 		sh_pair p = {it->second.file, shader_name};
-		xr_map<sh_pair, ui_shader>::iterator sh_it = m_shaders.find(p);
-		if (sh_it == m_shaders.end())
-			m_shaders[p]->create(shader_name.c_str(), it->second.file.c_str());
+		auto res = m_shaders.try_emplace(p);
+		if (res.second)
+			res.first->second->create(shader_name.c_str(), it->second.file.c_str());
 
-		out_shader = m_shaders[p];
-		out_rect = (*it).second.rect;
+		out_shader = res.first->second;
+		out_rect = it->second.rect;
 	}
 	else
 		out_shader->create(shader_name.c_str(), texture_name.c_str());
@@ -103,12 +103,12 @@ void CUITextureMaster::InitTexture(const shared_str& texture_name, CUIStaticItem
 	if (it != m_textures.end())
 	{
 		sh_pair p = {it->second.file, shader_name};
-		xr_map<sh_pair, ui_shader>::iterator sh_it = m_shaders.find(p);
-		if (sh_it == m_shaders.end())
-			m_shaders[p]->create(shader_name.c_str(), it->second.file.c_str());
+		auto res = m_shaders.try_emplace(p);
+		if (res.second)
+			res.first->second->create(shader_name.c_str(), it->second.file.c_str());
 
-		tc->SetShader(m_shaders[p]);
-		tc->SetTextureRect((*it).second.rect);
+		tc->SetShader(res.first->second);
+		tc->SetTextureRect(it->second.rect);
 		tc->SetSize(Fvector2().set(it->second.rect.width(), it->second.rect.height()));
 	}
 	else
@@ -117,20 +117,20 @@ void CUITextureMaster::InitTexture(const shared_str& texture_name, CUIStaticItem
 
 Frect CUITextureMaster::GetTextureRect(const shared_str& texture_name)
 {
-	TEX_INFO info = FindItem(texture_name);
-	return info.rect;
+	auto it = m_textures.find(texture_name);
+	return (it != m_textures.end()) ? it->second.rect : Frect().set(0.0f, 0.0f, 0.0f, 0.0f);
 }
 
 float CUITextureMaster::GetTextureHeight(const shared_str& texture_name)
 {
-	TEX_INFO info = FindItem(texture_name);
-	return info.rect.height();
+	auto it = m_textures.find(texture_name);
+	return (it != m_textures.end()) ? it->second.rect.height() : 0.0f;
 }
 
 float CUITextureMaster::GetTextureWidth(const shared_str& texture_name)
 {
-	TEX_INFO info = FindItem(texture_name);
-	return info.rect.width();
+	auto it = m_textures.find(texture_name);
+	return (it != m_textures.end()) ? it->second.rect.width() : 0.0f;
 }
 
 TEX_INFO CUITextureMaster::FindItem(const shared_str& texture_name)

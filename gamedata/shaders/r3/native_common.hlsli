@@ -45,6 +45,7 @@ cbuffer NativeFrameCB : register(b0)
     float4 vWaterParams2;      // x = ssrSteps, y = rainRippleScale, z = foamStrength, w = envBlendWeight
     float4 vWaterAmbient;      // xyz = live weather ambient color, w = isHDR10 (0/1)
     float4 vWaterFog;          // x = heightFogHeight, y = heightFogDensity, z = heightFogSunBlend, w = heightFogEnabled (0/1)
+    float4 vPuddleParams;      // x = persistentLevel (0..1), y = puddleMaskValid (0/1), z = sunLuma, w = skyRotation
 };
 
 static const float NATIVE_PI = 3.14159265359f;

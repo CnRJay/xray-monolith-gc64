@@ -72,10 +72,12 @@ float4 main(PSIn i) : SV_Target0
     if (maxZ <= zStart + 0.1f)
         return float4(0.0f, 0.0f, 0.0f, 0.0f);
 
-    // Evaluate 5 non-overlapping depth strata along the air column in front of opaque geometry
+    // Evaluate up to 5 non-overlapping depth strata along the air column in front of opaque geometry
+    // and average across active strata so nearby campfires/lamps never multiply 5x into blown-out white.
     float3 scatterSum = float3(0.0f, 0.0f, 0.0f);
     static const float kStrataFrac[5] = { 0.10f, 0.25f, 0.45f, 0.68f, 0.90f };
     uint prevCz = 0xFFFFFFFFu;
+    uint activeStrata = 0u;
 
     [unroll]
     for (int s = 0; s < 5; ++s)
@@ -85,6 +87,7 @@ float4 main(PSIn i) : SV_Target0
         if (cz == prevCz)
             continue;
         prevCz = cz;
+        activeStrata++;
 
         uint clusterIdx = cx + cy * gx + cz * (gx * gy);
         uint2 grid = tGrid[clusterIdx];
@@ -109,7 +112,7 @@ float4 main(PSIn i) : SV_Target0
             float3 lDir = toLight * invDist;
 
             float atten = saturate(1.0f - distSq / max(rangeSq, 1e-4f));
-            atten = (atten * atten) / (1.0f + distSq * 0.28f);
+            atten = (atten * atten) / (1.0f + distSq * 0.35f);
             // Suppress self-lighting inside a fire/anomaly's immediate flame core (< 0.85m)
             atten *= smoothstep(0.35f, 1.65f, distSq);
 
@@ -124,12 +127,20 @@ float4 main(PSIn i) : SV_Target0
 
             // Dual-lobe Mie forward + isotropic smoke scattering phase
             float cosTheta = dot(viewRay, lDir);
-            float phase = 0.55f + 0.65f * pow(saturate(cosTheta * 0.5f + 0.5f), 2.5f);
-            scatterSum += min(L.colorType.rgb * (atten * phase), float3(1.5f, 1.5f, 1.5f));
+            float phase = 0.50f + 0.55f * pow(saturate(cosTheta * 0.5f + 0.5f), 2.5f);
+            scatterSum += min(L.colorType.rgb * (atten * phase), float3(1.1f, 1.1f, 1.1f));
         }
     }
 
+    float strataNorm = 1.0f / max(float(activeStrata), 1.0f);
+    scatterSum *= strataNorm;
+
+    // Soft-compress accumulated scatter so bright campfires preserve warm orange hue instead of clipping to white
+    float scatterLuma = dot(scatterSum, float3(0.2126f, 0.7152f, 0.0722f));
+    if (scatterLuma > 0.65f)
+        scatterSum *= (0.65f + (scatterLuma - 0.65f) / (1.0f + (scatterLuma - 0.65f) * 1.6f)) / scatterLuma;
+
     float3 smokeTint = lerp(float3(0.55f, 0.56f, 0.60f), saturate(max(postCol, 0.0f) / max(postLuma, 0.12f)), 0.35f);
-    float3 litSmoke = min(smokeTint * scatterSum * (smokeMask * 0.28f), float3(1.25f, 1.25f, 1.25f));
+    float3 litSmoke = min(smokeTint * scatterSum * (smokeMask * 0.22f), float3(0.55f, 0.55f, 0.55f));
     return float4(max(litSmoke, 0.0f), 0.0f);
 }

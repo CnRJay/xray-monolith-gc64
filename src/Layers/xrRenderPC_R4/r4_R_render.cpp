@@ -23,6 +23,67 @@
 #include "r4_fsr3.h"
 #include "r4_texture_streamer.h"
 #include "r4_meshlet_culler.h"
+#include "../../xrEngine/shader_bus.h"
+
+// Mirror 3DSS v5+ Shader Bus lanes into legacy C++ s3ds_param_* / markswitch_* globals
+// so True PIP C++ logic (aperture, thermal mode, flat-window, hybrid reflex, Giperon)
+// stays in sync when 3DSS writes exclusively to bus_s3ds_* lanes.
+static void SyncS3DSFromShaderBus()
+{
+	Fvector4 ready{};
+	if (!ShaderBus::get("s3ds_ready", ready) || ready.x <= 0.5f)
+		return;
+
+	extern Fvector4 ps_s3ds_param_1;
+	extern Fvector4 ps_s3ds_param_2;
+	extern Fvector4 ps_s3ds_param_3;
+	extern Fvector4 ps_s3ds_param_4;
+	extern int ps_markswitch_current;
+	extern int ps_markswitch_count;
+	extern Fvector4 ps_markswitch_color;
+
+	Fvector4 v{};
+	if (ShaderBus::get("s3ds_optics", v))
+		ps_s3ds_param_1 = v;
+
+	Fvector4 lens{}, zoom{};
+	const bool hasLens = ShaderBus::get("s3ds_lens", lens);
+	const bool hasZoom = ShaderBus::get("s3ds_zoom", zoom);
+	if (hasLens || hasZoom)
+	{
+		if (hasLens)
+		{
+			ps_s3ds_param_2.x = lens.x;
+			ps_s3ds_param_2.y = lens.y;
+			ps_s3ds_param_2.z = lens.z;
+		}
+		if (hasZoom)
+		{
+			float mas = zoom.y;
+			clamp(mas, 0.f, 9.f);
+			ps_s3ds_param_2.w = zoom.x + mas * 0.001f;
+		}
+	}
+
+	if (ShaderBus::get("s3ds_image", v))
+	{
+		// Strip fractional palette / flatten-color payloads for C++ integer type checks;
+		// shaders read the full bus_s3ds_image directly.
+		ps_s3ds_param_3.set(floorf(v.x), floorf(v.y), v.z, v.w);
+	}
+
+	if (ShaderBus::get("s3ds_lenscolor", v))
+		ps_s3ds_param_4 = v;
+
+	if (ShaderBus::get("s3ds_marks", v))
+	{
+		ps_markswitch_current = (int)floorf(v.x + 0.5f);
+		ps_markswitch_count = (int)floorf(v.y + 0.5f);
+	}
+
+	if (ShaderBus::get("s3ds_mark", v))
+		ps_markswitch_color = v;
+}
 
 // set all per-viewport camera globals from an explicit view/proj/proj_hud
 // called by SetActive, the main path still uses on_idle
@@ -288,6 +349,7 @@ void CRender::ExtractFrame()
 {
 	PROF_EVENT("CRender::ExtractFrame", PROF_CAT(Visibility));
 
+	SyncS3DSFromShaderBus();
 	EnsureMainRenderScale();
 
 	m_rt_extracted = false;
@@ -548,7 +610,7 @@ void CRender::RenderSubmit()
 	const BOOL bSUN = m_rt_bSUN;
 
 	if (Device.true_pip_on || (TargetMain && TargetMain->IsScaled()))
-		TargetMain->SetActive(TargetMain->IsScaled());
+		TargetMain->SetActive(false);
 	render_rain_occlusion();
 	svp_stats::section_begin(svp_stats::SEC_MAIN_GBUFFER);
 	renderGBuffer(!svp, true);
@@ -631,6 +693,7 @@ void CRender::Render()
 	PIX_EVENT_C(CRender_Render, dx10_marker_frame);
 	dx10_annotate_frame();
 
+	SyncS3DSFromShaderBus();
 	EnsureMainRenderScale();
 	if (TargetMain)
 		TargetMain->SnapshotPostprocess();
@@ -825,7 +888,7 @@ void CRender::Render()
 		}
 	}
 	if (Device.true_pip_on || (TargetMain && TargetMain->IsScaled()))
-		TargetMain->SetActive(TargetMain->IsScaled());
+		TargetMain->SetActive(false);
 	svp_stats::section_begin(svp_stats::SEC_MAIN_GBUFFER);
 	const u32 gbuffer_frame = Device.dwFrame; // grass fills its instance buffer once per frame for both gbuffers
 	renderGBuffer(!svp); // keep the priority-0 graph when an SVP pass follows

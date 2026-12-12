@@ -108,8 +108,10 @@ void main(uint3 id : SV_DispatchThreadID)
     uint numSteps = uint(clamp(vContactParams.y, 4.0f, 24.0f));
     float invSteps = 1.0f / float(numSteps);
 
-    // Use deterministic spatial STBN on night dynamic-light contact shadows (no per-frame flicker!)
-    float4 noise = SampleSTBN(g_STBN, id.xy, isDynLight ? 0u : uint(vGtaoExtra.w));
+    // Use deterministic spatial STBN (frame 0) for both sun and dynamic-light contact shadows:
+    // the spatial bilateral denoiser has no temporal accumulation, so per-frame STBN rotation caused
+    // visible binary hit/miss strobing on 1-2 px thin geometry (ladders, roof caps, wooden signs).
+    float4 noise = SampleSTBN(g_STBN, id.xy, 0u);
     float jitter = noise.z;
 
     float baseThickness = isHud ? 0.028f : (vContactParams.z + viewZ * 0.022f);
@@ -120,14 +122,14 @@ void main(uint3 id : SV_DispatchThreadID)
     [loop]
     for (uint s = 0; s < numSteps; ++s)
     {
-        float t = (float(s) + 0.35f + jitter * 0.65f) * invSteps;
+        float t = (float(s) + 0.25f + jitter * 0.50f) * invSteps;
         float3 cur = startScr + rayDelta * t;
 
         if (any(cur.xy < 0.001f) || any(cur.xy > 0.999f) || cur.z <= 0.05f)
             break;
 
         // Use Hi-Z mip 1 for fast coarse rejection on mid-to-far steps, mip 0 for exact contact
-        float coarseZ = g_HiZ.SampleLevel(g_SmpPoint, cur.xy, (s > 3u && !isHud) ? 1.0f : 0.0f).x;
+        float coarseZ = g_HiZ.SampleLevel(g_SmpPoint, cur.xy, (s > 4u && !isHud) ? 1.0f : 0.0f).x;
         if (coarseZ < cur.z - depthBias)
         {
             float sampleZ = g_HiZ.SampleLevel(g_SmpPoint, cur.xy, 0.0f).x;

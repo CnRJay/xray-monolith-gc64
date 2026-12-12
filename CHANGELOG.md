@@ -17,6 +17,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Parallel physics island stepping, parallel particle updates, and AVX-accelerated frustum, spatial, triangle-AABB, and software-skinning math.
   - Smoother OpenAL audio streaming with incremental buffer priming, cached 3D source parameters, and budgeted sound occlusion checks.
 
+**Fixes:**
+- Fixed blown-out white lighting on campfire smoke and surfaces above campfires, plus mismatched orange/blue color splits on weapon parts near fires.
+- Fixed world geometry vanishing when pressing ESC rapidly or randomly while decoupled rendering is enabled.
+- Fixed ghosting/trails during weapon inspect animations with Integrated AA.
+- Fixed player weapon muzzle flashes showing through True PIP scopes, and fixed `svp_near` blur/near-plane clipping on scopes like the Leupold and Specter.
+- Fixed DLSS Performance / Ultra Performance losing FPS compared to Native AA on RTX 20/30 and laptop GPUs (auto-selects fast CNN Preset E on upscaled modes, uses lighter SDR buffers, and cuts redundant per-frame state resets). Added Preset E (Fast CNN) to the DLSS preset dropdown.
+- Fixed flickering native contact shadows on thin edges, signs, and ladders.
+- Fixed static objects and trees disappearing at certain angles when standing close to wall corners.
+- Fixed scope shader compilation crashes on the latest GAMMA update (with 3DSS v5.05 or without 3DSS installed) and synced 3DSS v5 Shader Bus optic parameters with True PIP.
+- Reduced frame hitches when switching tabs in the options menu.
+
 ---
 
 ## [1.0.0-beta.7] - 2026-12-04

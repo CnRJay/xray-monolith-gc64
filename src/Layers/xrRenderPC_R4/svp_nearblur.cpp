@@ -29,14 +29,18 @@ bool CRenderTarget::svp_nearblur_pass()
 		EnsureScopeShaders();
 		if (s_svp_nearblur)
 		{
+			// Resolve active rt_Generic_0 surface (respects r4_post_pingpong swaps)
+			ID3DBaseTexture* gen0Surf = rt_Generic_0->pTexture ? rt_Generic_0->pTexture->surface_get() : nullptr;
+			ID3D11Resource* srcRes = gen0Surf ? gen0Surf : static_cast<ID3D11Resource*>(rt_Generic_0->pSurface);
 			// pip prefilter the svp color into a mip chain so each sparse ring area-averages its cell
-			if (m_svp_nb_mip_surf)
+			if (m_svp_nb_mip_surf && srcRes)
 			{
-				HW.pContext->CopySubresourceRegion(m_svp_nb_mip_surf, 0, 0, 0, 0, rt_Generic_0->pSurface, 0, nullptr);
+				HW.pContext->CopySubresourceRegion(m_svp_nb_mip_surf, 0, 0, 0, 0, srcRes, 0, nullptr);
 				HW.pContext->GenerateMips(m_svp_nb_mip_tex->get_SRView());
 			}
 			if (t_svp_nearblur_src)
-				t_svp_nearblur_src->surface_set(m_svp_nb_mip_surf ? m_svp_nb_mip_surf : rt_Generic_0->pSurface);
+				t_svp_nearblur_src->surface_set(m_svp_nb_mip_surf ? static_cast<ID3DBaseTexture*>(m_svp_nb_mip_surf) : (gen0Surf ? gen0Surf : rt_Generic_0->pSurface));
+			_RELEASE(gen0Surf);
 			if (t_svp_nearblur_pos)
 				t_svp_nearblur_pos->surface_set(rt_Position->pSurface);
 			u_setrt(Width, Height, rt_secondVP->pRT, nullptr, nullptr, nullptr);

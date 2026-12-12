@@ -163,41 +163,60 @@ void CXml::LoadFromString(LPCSTR xml_string)
 XML_NODE* CXml::NavigateToNode(XML_NODE* start_node, LPCSTR path, int node_index)
 {
 	R_ASSERT3(start_node && path, "NavigateToNode failed in XML file ", m_xml_file_name);
-	XML_NODE* node = NULL;
-	XML_NODE* node_parent = NULL;
-	string_path buf_str;
-	VERIFY(xr_strlen(path)<200);
-	buf_str[0] = 0;
-	xr_strcpy(buf_str, path);
 
-	char seps[] = ":";
-	char* token;
-	int tmp = 0;
+	// Fast path: skip leading ':' delimiters
+	LPCSTR p = path;
+	while (*p == ':')
+		++p;
+	if (!*p)
+		return NULL;
 
-	//разбить путь на отдельные подпути
-	token = strtok(buf_str, seps);
-
-	if (token != NULL)
+	// Fast path for single-segment paths (most common in UI XML loading: no copy, no strtok)
+	LPCSTR sep = strchr(p, ':');
+	if (!sep)
 	{
-		node = start_node->FirstChild(token);
-
-		while (tmp++ < node_index && node)
-		{
-			node = start_node->IterateChildren(token, node);
-		}
+		XML_NODE* node = start_node->FirstChild(p);
+		for (int tmp = 0; tmp < node_index && node; ++tmp)
+			node = start_node->IterateChildren(p, node);
+		return node;
 	}
 
-	while (token != NULL)
-	{
-		// Get next token: 
-		token = strtok(NULL, seps);
+	// Multi-segment path: walk ':' segments in place without 520-byte buffer zeroing or strtok
+	char seg[256];
+	size_t len = size_t(sep - p);
+	VERIFY(len < sizeof(seg));
+	if (len >= sizeof(seg))
+		len = sizeof(seg) - 1;
+	CopyMemory(seg, p, len);
+	seg[len] = 0;
 
-		if (token != NULL)
-			if (node != 0)
-			{
-				node_parent = node;
-				node = node_parent->FirstChild(token);
-			}
+	XML_NODE* node = start_node->FirstChild(seg);
+	for (int tmp = 0; tmp < node_index && node; ++tmp)
+		node = start_node->IterateChildren(seg, node);
+
+	p = sep + 1;
+	while (node && *p)
+	{
+		while (*p == ':')
+			++p;
+		if (!*p)
+			break;
+
+		sep = strchr(p, ':');
+		if (!sep)
+		{
+			node = node->FirstChild(p);
+			break;
+		}
+
+		len = size_t(sep - p);
+		VERIFY(len < sizeof(seg));
+		if (len >= sizeof(seg))
+			len = sizeof(seg) - 1;
+		CopyMemory(seg, p, len);
+		seg[len] = 0;
+		node = node->FirstChild(seg);
+		p = sep + 1;
 	}
 
 	return node;

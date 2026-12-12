@@ -359,6 +359,7 @@ float ps_r4_native_ssr_intensity = 1.0f;
 float ps_r4_native_ssr_max_roughness = 0.72f;
 int ps_r4_native_wetness = 1;
 float ps_r4_native_puddle_amount = 1.0f;
+float ps_r4_native_persistent_puddles = 0.45f;
 float ps_r4_native_wetness_override = -1.0f;
 int ps_r4_native_rain = 1;
 float ps_r4_native_rain_intensity = 1.0f;
@@ -1821,6 +1822,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Float, "r4_native_ssr_max_roughness", &ps_r4_native_ssr_max_roughness, 0.1f, 0.95f);
 	CMD4(CCC_Integer, "r4_native_wetness", &ps_r4_native_wetness, 0, 1);
 	CMD4(CCC_Float, "r4_native_puddle_amount", &ps_r4_native_puddle_amount, 0.0f, 2.0f);
+	CMD4(CCC_Float, "r4_native_persistent_puddles", &ps_r4_native_persistent_puddles, 0.0f, 1.0f);
 	CMD4(CCC_Float, "r4_native_wetness_override", &ps_r4_native_wetness_override, -1.0f, 1.0f);
 	CMD4(CCC_Integer, "r4_native_rain", &ps_r4_native_rain, 0, 1);
 	CMD4(CCC_Float, "r4_native_rain_intensity", &ps_r4_native_rain_intensity, 0.0f, 2.0f);

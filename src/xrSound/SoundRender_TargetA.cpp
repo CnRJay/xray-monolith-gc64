@@ -71,9 +71,15 @@ void CSoundRender_TargetA::start(CSoundRender_Emitter* E)
 	invalidate_parameter_cache();
 	startup_buffers_queued = 0;
 
-	// Calc storage
-	buf_block = sdef_target_block * E->source()->m_wformat.nAvgBytesPerSec / 1000;
-	prepare_block_storage();
+	// Calc storage (aligned to nBlockAlign; 0 if source failed to load valid PCM format)
+	const WAVEFORMATEX& wfx = E->source()->m_wformat;
+	const ALuint align = _max<ALuint>(1u, wfx.nBlockAlign);
+	ALuint raw_block = (wfx.nAvgBytesPerSec > 0 && wfx.nSamplesPerSec > 0)
+		? (sdef_target_block * wfx.nAvgBytesPerSec / 1000)
+		: 0u;
+	buf_block = (raw_block > 0u) ? _max<ALuint>(align, (raw_block / align) * align) : 0u;
+	if (buf_block > 0u)
+		prepare_block_storage();
 }
 
 void CSoundRender_TargetA::render()
@@ -90,7 +96,8 @@ void CSoundRender_TargetA::render()
 	{
 		A_CHK(alSource3i(pSource, AL_AUXILIARY_SEND_FILTER, AL_EFFECTSLOT_NULL, 0, NULL));
 	}
-	A_CHK(alSourcePlay(pSource));
+	if (buf_block > 0u)
+		A_CHK(alSourcePlay(pSource));
 
 	inherited::render();
 }
@@ -115,12 +122,16 @@ void CSoundRender_TargetA::rewind()
 	A_CHK(alSourceStop(pSource));
 	A_CHK(alSourcei (pSource, AL_BUFFER, NULL));
 	queue_initial_buffer();
-	A_CHK(alSourcePlay (pSource));
+	if (buf_block > 0u)
+		A_CHK(alSourcePlay (pSource));
 }
 
 void CSoundRender_TargetA::update()
 {
 	inherited::update();
+
+	if (buf_block == 0u)
+		return;
 
 	ALint processed;
 	// Get status
@@ -250,10 +261,23 @@ void CSoundRender_TargetA::prepare_block_storage()
 void CSoundRender_TargetA::queue_initial_buffer()
 {
 	R_ASSERT(sdef_target_count > 0);
+	if (!m_pEmitter || buf_block == 0u)
+	{
+		startup_buffers_queued = sdef_target_count;
+		return;
+	}
 	const WAVEFORMATEX& wfx = m_pEmitter->source()->m_wformat;
+	if (wfx.nSamplesPerSec == 0 || wfx.nAvgBytesPerSec == 0)
+	{
+		buf_block = 0u;
+		startup_buffers_queued = sdef_target_count;
+		return;
+	}
 	const ALuint align = _max<ALuint>(1u, wfx.nBlockAlign);
 	ALuint initial_block_size = _min<ALuint>(buf_block, sdef_target_initial_block * wfx.nAvgBytesPerSec / 1000);
-	initial_block_size = _max<ALuint>(align, (initial_block_size / align) * align);
+	initial_block_size = (initial_block_size / align) * align;
+	if (initial_block_size == 0u)
+		initial_block_size = _min<ALuint>(align, buf_block);
 	fill_block(pBuffers[0], initial_block_size);
 	A_CHK(alSourceQueueBuffers(pSource, 1, pBuffers));
 	startup_buffers_queued = 1;
@@ -262,20 +286,24 @@ void CSoundRender_TargetA::queue_initial_buffer()
 void CSoundRender_TargetA::fill_block(ALuint BufferID, const ALuint block_size)
 {
 	R_ASSERT(m_pEmitter);
-	R_ASSERT(block_size > 0 && block_size <= buf_block);
+	if (buf_block == 0u || block_size == 0u)
+		return;
+	const ALuint clamped_size = _min<ALuint>(block_size, buf_block);
 	const ALuint sample_rate = m_pEmitter->source()->m_wformat.nSamplesPerSec;
+	if (sample_rate == 0u)
+		return;
 	const ALuint format = (m_pEmitter->source()->m_wformat.nChannels == 1) ? AL_FORMAT_MONO16 : AL_FORMAT_STEREO16;
 	if (format == AL_FORMAT_MONO16)
 	{
 		prepare_block_storage();
-		m_pEmitter->fill_block(&g_target_temp_data.front(), block_size);
-		A_CHK(alBufferData(BufferID, format, &g_target_temp_data.front(), block_size, sample_rate));
+		m_pEmitter->fill_block(&g_target_temp_data.front(), clamped_size);
+		A_CHK(alBufferData(BufferID, format, &g_target_temp_data.front(), clamped_size, sample_rate));
 	}
 	else
 	{
 		prepare_block_storage();
-		m_pEmitter->fill_block(&g_target_temp_data_16.front(), block_size);
-		A_CHK(alBufferData(BufferID, format, &g_target_temp_data_16.front(), block_size, sample_rate));
+		m_pEmitter->fill_block(&g_target_temp_data_16.front(), clamped_size);
+		A_CHK(alBufferData(BufferID, format, &g_target_temp_data_16.front(), clamped_size, sample_rate));
 	}
 }
 
@@ -283,4 +311,15 @@ void CSoundRender_TargetA::source_changed()
 {
 	dettach();
 	attach();
+	if (m_pEmitter && m_pEmitter->source())
+	{
+		const WAVEFORMATEX& wfx = m_pEmitter->source()->m_wformat;
+		const ALuint align = _max<ALuint>(1u, wfx.nBlockAlign);
+		ALuint raw_block = (wfx.nAvgBytesPerSec > 0 && wfx.nSamplesPerSec > 0)
+			? (sdef_target_block * wfx.nAvgBytesPerSec / 1000)
+			: 0u;
+		buf_block = (raw_block > 0u) ? _max<ALuint>(align, (raw_block / align) * align) : 0u;
+		if (buf_block > 0u)
+			prepare_block_storage();
+	}
 }

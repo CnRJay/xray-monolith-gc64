@@ -185,7 +185,7 @@ public:
 			ID3D11ShaderResourceView* outSrv = nullptr;
 
 			if (nativeGfx->PrepareUpscalerMotionVectors(in.posSrv, in.motionVecSrv, in.renderWidth, in.renderHeight, in.msaa, &mvTex, &reactTex) &&
-				nativeGfx->EnsureUpscaleOutput(in.displayWidth, in.displayHeight, &outTex, &outSrv))
+				nativeGfx->EnsureUpscaleOutput(in.displayWidth, in.displayHeight, in.isHDR, &outTex, &outSrv))
 			{
 				const auto& RV = Device.m_rt_view;
 				float jx = 0.0f, jy = 0.0f;
@@ -252,7 +252,7 @@ public:
 			ID3D11ShaderResourceView* outSrv = nullptr;
 
 			if (nativeGfx->PrepareUpscalerMotionVectors(in.posSrv, in.motionVecSrv, in.renderWidth, in.renderHeight, in.msaa, &mvTex, &reactTex) &&
-				nativeGfx->EnsureUpscaleOutput(in.displayWidth, in.displayHeight, &outTex, &outSrv))
+				nativeGfx->EnsureUpscaleOutput(in.displayWidth, in.displayHeight, in.isHDR, &outTex, &outSrv))
 			{
 				const auto& RV = Device.m_rt_view;
 				float jx = 0.0f, jy = 0.0f;

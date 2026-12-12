@@ -80,12 +80,15 @@ void main(uint3 dtid : SV_DispatchThreadID)
     float4 gcol = tColor.Load(int3(pix, 0));
 #endif
     float viewZ = gpos.z;
-    if (viewZ <= 0.04f || viewZ > 110.0f)
+    // Skip sky, far pixels, and HUD foreground geometry (HUD weapons use HUD projection space,
+    // so projecting them into world shadow atlases via world mProj creates mismatched shadow/color seams).
+    if (viewZ <= 0.55f || viewZ > 110.0f)
     {
         if (firstBatch)
             uShadowedSpec[pix] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
     }
+    float hudFade = smoothstep(0.55f, 0.85f, viewZ);
 
     float gloss = saturate(gcol.a);
     float mtl = NL_UnpackMtl(gpos.w);
@@ -109,11 +112,15 @@ void main(uint3 dtid : SV_DispatchThreadID)
     float3 worldN = normalize(mul(float4(N, 0.0f), mInvView).xyz);
 
     float3 albedoLin = pow(saturate(gcol.rgb), 2.2f);
-    float rough = clamp(1.0f - gloss * 0.88f, 0.09f, 0.92f);
+    bool isTerrain = (abs(mtl - 1.3225f) <= 0.045f);
+    bool isFlatWater = (worldN.y > 0.955f && gloss > 0.80f);
+    float rough = isFlatWater ? 0.055f : clamp(1.0f - gloss * 0.88f, 0.09f, 0.92f);
     float alpha = rough * rough;
     float alpha2 = alpha * alpha;
-    float metallic = saturate((gloss - 0.55f) * 1.6f) * smoothstep(0.08f, 0.35f, max(albedoLin.r, max(albedoLin.g, albedoLin.b)));
-    float3 F0 = lerp(float3(0.04f, 0.04f, 0.04f), albedoLin, metallic * 0.65f);
+    // Terrain and standing water puddles are strictly dielectric (never metallic chrome under flashlights/campfires!)
+    float metallic = (isTerrain || isFlatWater) ? 0.0f
+        : (saturate((gloss - 0.55f) * 1.6f) * smoothstep(0.08f, 0.35f, max(albedoLin.r, max(albedoLin.g, albedoLin.b))));
+    float3 F0 = isFlatWater ? float3(0.02f, 0.02f, 0.02f) : lerp(float3(0.04f, 0.04f, 0.04f), albedoLin, metallic * 0.65f);
     float msComp = 1.0f + rough * 0.28f;
 
     // Use temporally stable spatial blue-noise rotation (frame 0) so shadowed dynamic light speculars
@@ -216,5 +223,5 @@ void main(uint3 dtid : SV_DispatchThreadID)
         }
     }
 
-    uShadowedSpec[pix] = float4(min(accum + addSum, float3(3.0f, 3.0f, 3.0f)), 1.0f);
+    uShadowedSpec[pix] = float4(min(accum + addSum * hudFade, float3(3.0f, 3.0f, 3.0f)), 1.0f);
 }

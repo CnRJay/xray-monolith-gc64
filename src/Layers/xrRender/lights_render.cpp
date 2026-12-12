@@ -221,8 +221,23 @@ namespace
 		for (light* L : spots) pushLight(L, true, false);
 		// Include shadowed dynamic lights (player flashlight, shadowed campfires, bunker lamps) tagged with spotExtra.w = 1
 		// so Forward+ storm rain, gunsmoke/particles, and World-Space 3D GI illuminate from flashlights & campfires too!
+		// Deduplicate OMNIPART cube faces by m_parent so each shadowed point light (e.g. campfire) is pushed ONCE
+		// instead of 6 identical full-sphere point lights stacking 6x radiance on smoke above fires.
+		static xr_vector<const void*> seenOmniParents;
+		seenOmniParents.clear();
 		for (light* L : shadowed)
-			pushLight(L, L && L->flags.type == IRender_Light::SPOT, true);
+		{
+			if (!L)
+				continue;
+			if (L->flags.type == IRender_Light::OMNIPART)
+			{
+				const void* key = L->m_parent ? static_cast<const void*>(L->m_parent) : static_cast<const void*>(L);
+				if (std::find(seenOmniParents.begin(), seenOmniParents.end(), key) != seenOmniParents.end())
+					continue;
+				seenOmniParents.push_back(key);
+			}
+			pushLight(L, L->flags.type == IRender_Light::SPOT, true);
+		}
 
 		if (!gpuLights.empty())
 		{

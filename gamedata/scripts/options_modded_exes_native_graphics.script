@@ -233,6 +233,11 @@ local _full = filter_false(page {
 		step = 0.05,
 	}),
 	get_item_if_exists(track {
+		id = "r4_native_persistent_puddles",
+		def = 0.45,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
 		id = "r4_native_wetness_override",
 		def = -1.0,
 		step = 0.05,

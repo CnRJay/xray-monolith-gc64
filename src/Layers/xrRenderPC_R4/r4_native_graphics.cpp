@@ -293,6 +293,10 @@ void CNativeGraphics::ReleaseSizeResources()
 	_RELEASE(m_wetColorSrv);
 	_RELEASE(m_wetColorTex);
 
+	_RELEASE(m_puddleMaskUav);
+	_RELEASE(m_puddleMaskSrv);
+	_RELEASE(m_puddleMaskTex);
+
 	for (int i = 0; i < 2; ++i)
 	{
 		_RELEASE(m_taaHistoryUav[i]);
@@ -1136,9 +1140,10 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 		return false;
 	}
 
-	// Native PBR Wetness & Puddles G-Buffer scratch outputs
+	// Native PBR Wetness & Puddles G-Buffer scratch outputs + explicit puddle mask/depth buffer
 	if (!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R16G16_FLOAT, &m_wetNormTex, &m_wetNormSrv, &m_wetNormUav) ||
-		!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R8G8B8A8_UNORM, &m_wetColorTex, &m_wetColorSrv, &m_wetColorUav))
+		!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R8G8B8A8_UNORM, &m_wetColorTex, &m_wetColorSrv, &m_wetColorUav) ||
+		!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R8G8_UNORM, &m_puddleMaskTex, &m_puddleMaskSrv, &m_puddleMaskUav))
 	{
 		ReleaseSizeResources();
 		return false;
@@ -1206,6 +1211,7 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	HW.pContext->ClearUnorderedAccessViewFloat(m_ssrResolvedUav[1], zero4);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_wetNormUav, zero4);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_wetColorUav, zero4);
+	HW.pContext->ClearUnorderedAccessViewFloat(m_puddleMaskUav, zero4);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_taaHistoryUav[0], zero4);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_taaHistoryUav[1], zero4);
 	for (u32 m = 0; m < BLOOM_MIPS; ++m)
@@ -1829,29 +1835,40 @@ void CNativeGraphics::DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11Shader
 
 	const auto& RE = Device.m_rt_env;
 	Fvector3 hemiCol = { 0.35f, 0.38f, 0.42f };
-	float fogNear = 10.f, fogFar = 250.f, rainDens = 0.f, envWeight = 0.f;
+	Fvector3 skyCol = { 0.45f, 0.50f, 0.56f };
+	Fvector3 fogCol = { 0.40f, 0.44f, 0.48f };
+	Fvector3 sunCol = { 0.0f, 0.0f, 0.0f };
+	float fogNear = 10.f, fogFar = 250.f, rainDens = 0.f, envWeight = 0.f, skyRot = 0.f;
 	if (RE.valid)
 	{
 		hemiCol.set(RE.hemi_color.x, RE.hemi_color.y, RE.hemi_color.z);
+		skyCol.set(RE.sky_color.x, RE.sky_color.y, RE.sky_color.z);
+		fogCol.set(RE.fog_color.x, RE.fog_color.y, RE.fog_color.z);
+		sunCol.set(RE.sun_color.x, RE.sun_color.y, RE.sun_color.z);
 		fogNear = RE.fog_near;
 		fogFar = RE.fog_far;
 		rainDens = RE.rain_density;
 		envWeight = RE.weight;
+		skyRot = RE.sky_rotation;
 	}
 	else if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
 	{
 		const CEnvDescriptorMixer& desc = *g_pGamePersistent->Environment().CurrentEnv;
 		hemiCol.set(desc.hemi_color.x, desc.hemi_color.y, desc.hemi_color.z);
+		skyCol.set(desc.sky_color.x, desc.sky_color.y, desc.sky_color.z);
+		fogCol.set(desc.fog_color.x, desc.fog_color.y, desc.fog_color.z);
+		sunCol.set(desc.sun_color.x, desc.sun_color.y, desc.sun_color.z);
 		fogNear = desc.fog_near;
 		fogFar = desc.fog_far;
 		rainDens = desc.rain_density;
 		envWeight = desc.weight;
+		skyRot = desc.sky_rotation;
 	}
 
-	static const float kSteps[3] = { 12.0f, 20.0f, 32.0f };
+	static const float kSteps[3] = { 16.0f, 28.0f, 44.0f };
 	const int q = isSVP ? 0 : clampr(ps_r4_native_ssr_quality, 0, 2);
 	const float computeScale = CNativeUpscalerManager::Instance().GetComputeScaleBudget(ps_r4_upscaler, ps_r4_upscaler_quality);
-	const float scaledSteps = _max(8.0f, floorf(kSteps[q] * computeScale + 0.5f));
+	const float scaledSteps = _max(12.0f, floorf(kSteps[q] * computeScale + 0.5f));
 
 	const float userInt = clampr(ps_r4_native_ssr_intensity, 0.0f, 2.0f);
 	const float worldInt = (ps_ssfx_ssr_2.x > 0.05f ? clampr(ps_ssfx_ssr_2.x, 0.2f, 2.5f) : 1.0f) * userInt;
@@ -1863,12 +1880,16 @@ void CNativeGraphics::DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11Shader
 	const float maxRough = clampr(ps_r4_native_ssr_max_roughness, 0.1f, 0.95f);
 	const float temporal = (m_ssrHistoryValid && !isSVP) ? 0.82f : 0.0f;
 	const bool underground = (ps_ssfx_is_underground != 0);
+	const float sunLuma = clampr(sunCol.x * 0.2126f + sunCol.y * 0.7152f + sunCol.z * 0.0722f, 0.0f, 2.0f);
 
 	m_cbData.vGtaoExtra.w = float(m_frameCounter & 63u);
 	m_cbData.vSsrParams.set(worldInt, skyInt, wpnInt, maxWpn);
 	m_cbData.vSsrConfig.set(scaledSteps, maxRough, temporal, envWeight);
 	m_cbData.vSsrEnv.set(hemiCol.x * 1.05f, hemiCol.y * 1.05f, hemiCol.z * 1.05f, rainDens);
 	m_cbData.vSsrFog.set(fogNear, 1.0f / _max(fogFar - fogNear, 1.0f), 140.0f, underground ? 1.0f : 0.0f);
+	m_cbData.vSkyColor.set(skyCol.x, skyCol.y, skyCol.z, 1.0f);
+	m_cbData.vFogColorWorld.set(fogCol.x, fogCol.y, fogCol.z, fogFar);
+	m_cbData.vPuddleParams.set(clampr(ps_r4_native_persistent_puddles, 0.0f, 1.0f), m_wetnessBuiltThisFrame ? 1.0f : 0.0f, sunLuma, skyRot);
 	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, 0.0f, 1.0f);
 	UploadFrameCB();
 
@@ -1883,11 +1904,11 @@ void CNativeGraphics::DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11Shader
 	const u32 prevIdx = m_ssrCurrentIdx;
 	const u32 curIdx = 1u - prevIdx;
 
-	// Pass 1: Tile-early-out Stochastic GGX VNDF + Hierarchical Hi-Z Raymarch + World-Space Local Specular IBL
+	// Pass 1: Tile-early-out Mirror Puddle + Stochastic GGX VNDF + Hierarchical Hi-Z Raymarch + World-Space Local Specular IBL
 	{
 		const bool hasWgiIbl = (wgiSpecCb && wgiClip0Srv && wgiClip1Srv && !isSVP);
 		ID3D11Buffer* cbs[2] = { m_cbFrame, hasWgiIbl ? wgiSpecCb : nullptr };
-		ID3D11ShaderResourceView* srvs[11] = {
+		ID3D11ShaderResourceView* srvs[12] = {
 			m_hizSrv,
 			posSrv,
 			diffuseSrv,
@@ -1898,14 +1919,15 @@ void CNativeGraphics::DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11Shader
 			env1Srv,
 			tonemapSrv,
 			hasWgiIbl ? wgiClip0Srv : nullptr,
-			hasWgiIbl ? wgiClip1Srv : nullptr
+			hasWgiIbl ? wgiClip1Srv : nullptr,
+			m_wetnessBuiltThisFrame ? m_puddleMaskSrv : nullptr
 		};
 		ID3D11SamplerState* smps[3] = { m_smpPointClamp, m_smpLinearClamp, m_smpLinearWrap };
 		ID3D11UnorderedAccessView* uavs[2] = { m_ssrRawUav, m_ssrMetaUav };
 
 		HW.pContext->CSSetShader(msaa ? m_csSsrTraceMsaa : m_csSsrTrace, nullptr, 0);
 		HW.pContext->CSSetConstantBuffers(0, 2, cbs);
-		HW.pContext->CSSetShaderResources(0, 11, srvs);
+		HW.pContext->CSSetShaderResources(0, 12, srvs);
 		HW.pContext->CSSetSamplers(0, 3, smps);
 		HW.pContext->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
 		HW.pContext->Dispatch(gx, gy, 1u);
@@ -1914,18 +1936,19 @@ void CNativeGraphics::DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11Shader
 		UnbindComputeSlots();
 	}
 
-	// Pass 2: Roughness-adaptive 3x3 spatial reuse + reflection-parallax temporal resolve
+	// Pass 2: Roughness-adaptive 3x3 spatial reuse (mirror-sharp on puddles) + reflection-parallax temporal resolve
 	{
-		ID3D11ShaderResourceView* srvs[5] = {
+		ID3D11ShaderResourceView* srvs[6] = {
 			m_ssrRawSrv,
 			m_ssrMetaSrv,
 			posSrv,
 			m_ssrResolvedSrv[prevIdx],
-			motionVecSrv
+			motionVecSrv,
+			m_wetnessBuiltThisFrame ? m_puddleMaskSrv : nullptr
 		};
 		HW.pContext->CSSetShader(msaa ? m_csSsrResolveMsaa : m_csSsrResolve, nullptr, 0);
 		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
-		HW.pContext->CSSetShaderResources(0, 5, srvs);
+		HW.pContext->CSSetShaderResources(0, 6, srvs);
 		HW.pContext->CSSetSamplers(0, 1, &m_smpLinearClamp);
 		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_ssrResolvedUav[curIdx], nullptr);
 		HW.pContext->Dispatch(gx, gy, 1u);
@@ -2035,9 +2058,20 @@ void CNativeGraphics::DispatchAndApplyWetness(ID3D11ShaderResourceView* posSrv, 
 	const float effectiveWet = (ps_r4_native_wetness_override >= 0.0f)
 		? clampr(ps_r4_native_wetness_override, 0.0f, 1.0f)
 		: clampr(wetFactor, 0.0f, 1.0f);
+	const float puddleAmt = clampr(ps_r4_native_puddle_amount, 0.0f, 2.0f);
+	const float effectivePersistent = (puddleAmt > 0.005f)
+		? clampr(ps_r4_native_persistent_puddles, 0.0f, 1.0f)
+		: 0.0f;
 
-	if (underground || effectiveWet < 0.003f)
+	if (underground || (effectiveWet < 0.003f && effectivePersistent < 0.003f))
+	{
+		if (m_puddleMaskUav)
+		{
+			const FLOAT zero4[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+			HW.pContext->ClearUnorderedAccessViewFloat(m_puddleMaskUav, zero4);
+		}
 		return;
+	}
 
 	PIX_EVENT(NATIVE_WETNESS_PUDDLES);
 
@@ -2049,8 +2083,9 @@ void CNativeGraphics::DispatchAndApplyWetness(ID3D11ShaderResourceView* posSrv, 
 
 	m_cbData.mRainOccViewProj = rainOccVp;
 	m_cbData.vSsrFog.w = underground ? 1.0f : 0.0f;
-	m_cbData.vWetParams.set(effectiveWet, clampr(rainDens, 0.0f, 1.0f), clampr(ps_r4_native_puddle_amount, 0.0f, 2.0f), timeSec);
+	m_cbData.vWetParams.set(effectiveWet, clampr(rainDens, 0.0f, 1.0f), puddleAmt, timeSec);
 	m_cbData.vRainWind.set(windX, windZ, windNorm, (rainOccValid && rainOccSrv != nullptr) ? 1.0f : 0.0f);
+	m_cbData.vPuddleParams.set(effectivePersistent, 1.0f, 0.0f, 0.0f);
 	UploadFrameCB();
 
 	// Save OM targets and unbind before reading rt_Position / rt_Color as SRVs
@@ -2060,18 +2095,18 @@ void CNativeGraphics::DispatchAndApplyWetness(ID3D11ShaderResourceView* posSrv, 
 	ID3D11RenderTargetView* nullRtvs[8]{};
 	HW.pContext->OMSetRenderTargets(8, nullRtvs, nullptr);
 
-	// Pass 1: Compute PBR porosity darkening, dynamic puddles, ripples, and wall rain streaks
+	// Pass 1: Compute PBR porosity darkening, persistent + dynamic puddles, ripples, and wall rain streaks
 	{
 		const u32 gx = (m_width + 7u) / 8u;
 		const u32 gy = (m_height + 7u) / 8u;
 		ID3D11ShaderResourceView* srvs[4] = { posSrv, diffuseSrv, motionVecSrv, rainOccSrv };
-		ID3D11UnorderedAccessView* uavs[2] = { m_wetNormUav, m_wetColorUav };
+		ID3D11UnorderedAccessView* uavs[3] = { m_wetNormUav, m_wetColorUav, m_puddleMaskUav };
 
 		HW.pContext->CSSetShader(msaa ? m_csWetnessMsaa : m_csWetness, nullptr, 0);
 		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
 		HW.pContext->CSSetShaderResources(0, 4, srvs);
 		HW.pContext->CSSetSamplers(0, 1, &m_smpShadowCmp);
-		HW.pContext->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
+		HW.pContext->CSSetUnorderedAccessViews(0, 3, uavs, nullptr);
 		HW.pContext->Dispatch(gx, gy, 1u);
 		UnbindComputeSlots();
 	}
@@ -3172,7 +3207,7 @@ bool CNativeGraphics::PrepareUpscalerMotionVectors(ID3D11ShaderResourceView* pos
 	return true;
 }
 
-bool CNativeGraphics::EnsureUpscaleOutput(u32 displayW, u32 displayH,
+bool CNativeGraphics::EnsureUpscaleOutput(u32 displayW, u32 displayH, bool isHDR,
 	ID3D11Texture2D** outTex, ID3D11ShaderResourceView** outSrv)
 {
 	if (outTex) *outTex = nullptr;
@@ -3180,20 +3215,25 @@ bool CNativeGraphics::EnsureUpscaleOutput(u32 displayW, u32 displayH,
 	if (!HW.pDevice || displayW == 0 || displayH == 0)
 		return false;
 
-	if (m_upscaleOutW != displayW || m_upscaleOutH != displayH || !m_upscaleOutTex)
+	// Match rt_scene_aa / rt_Generic_0 format: R8G8B8A8_UNORM in SDR (halves display-res bandwidth
+	// and avoids FP16 conversion overhead in DLSS/FSR/RCAS/AgX), R16G16B16A16_FLOAT in HDR10.
+	const DXGI_FORMAT targetFmt = isHDR ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
+
+	if (m_upscaleOutW != displayW || m_upscaleOutH != displayH || m_upscaleOutFmt != targetFmt || !m_upscaleOutTex)
 	{
 		_RELEASE(m_upscaleOutUav);
 		_RELEASE(m_upscaleOutSrv);
 		_RELEASE(m_upscaleOutTex);
 		m_upscaleOutW = 0;
 		m_upscaleOutH = 0;
+		m_upscaleOutFmt = DXGI_FORMAT_UNKNOWN;
 
 		D3D11_TEXTURE2D_DESC td{};
 		td.Width = displayW;
 		td.Height = displayH;
 		td.MipLevels = 1;
 		td.ArraySize = 1;
-		td.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+		td.Format = targetFmt;
 		td.SampleDesc.Count = 1;
 		td.Usage = D3D11_USAGE_DEFAULT;
 		td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_RENDER_TARGET;
@@ -3209,6 +3249,7 @@ bool CNativeGraphics::EnsureUpscaleOutput(u32 displayW, u32 displayH,
 		}
 		m_upscaleOutW = displayW;
 		m_upscaleOutH = displayH;
+		m_upscaleOutFmt = targetFmt;
 	}
 
 	if (outTex) *outTex = m_upscaleOutTex;
@@ -3270,41 +3311,10 @@ void CNativeGraphics::UpscalePosAndHeat(ID3D11ShaderResourceView* posSrv, ID3D11
 
 	PIX_EVENT(NATIVE_POS_HEAT_UPSCALE);
 
-	ID3D11RenderTargetView* oldRtvs[8]{};
-	ID3D11DepthStencilView* oldDsv = nullptr;
-	HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
-
-	ID3D11BlendState* oldBlend = nullptr;
-	FLOAT oldBlendFactor[4]{};
-	UINT oldSampleMask = 0xFFFFFFFF;
-	HW.pContext->OMGetBlendState(&oldBlend, oldBlendFactor, &oldSampleMask);
-
-	ID3D11DepthStencilState* oldDs = nullptr;
-	UINT oldStencilRef = 0;
-	HW.pContext->OMGetDepthStencilState(&oldDs, &oldStencilRef);
-
-	ID3D11RasterizerState* oldRs = nullptr;
-	HW.pContext->RSGetState(&oldRs);
-
-	UINT numVps = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
-	D3D11_VIEWPORT oldVps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
-	HW.pContext->RSGetViewports(&numVps, oldVps);
-
-	D3D11_PRIMITIVE_TOPOLOGY oldTopo = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
-	HW.pContext->IAGetPrimitiveTopology(&oldTopo);
-
-	ID3D11InputLayout* oldLayout = nullptr;
-	HW.pContext->IAGetInputLayout(&oldLayout);
-
-	ID3D11VertexShader* oldVs = nullptr;
-	ID3D11PixelShader* oldPs = nullptr;
-	ID3D11GeometryShader* oldGs = nullptr;
-	HW.pContext->VSGetShader(&oldVs, nullptr, nullptr);
-	HW.pContext->PSGetShader(&oldPs, nullptr, nullptr);
-	HW.pContext->GSGetShader(&oldGs, nullptr, nullptr);
+	SNativePassStateGuard guard(HW.pContext, 2u, false);
 
 	ID3D11RenderTargetView* outRtvs[2] = { dstPosRtv, dstHeatRtv };
-	HW.pContext->OMSetRenderTargets(2, outRtvs, nullptr);
+	HW.pContext->OMSetRenderTargets(dstHeatRtv ? 2u : 1u, outRtvs, nullptr);
 
 	D3D11_VIEWPORT vp{};
 	vp.Width = float(displayW);
@@ -3326,31 +3336,6 @@ void CNativeGraphics::UpscalePosAndHeat(ID3D11ShaderResourceView* posSrv, ID3D11
 	ID3D11ShaderResourceView* psSrvs[2] = { posSrv, heatSrv };
 	HW.pContext->PSSetShaderResources(0, 2, psSrvs);
 	HW.pContext->Draw(3, 0);
-
-	ID3D11ShaderResourceView* nullSrvs[2]{};
-	HW.pContext->PSSetShaderResources(0, 2, nullSrvs);
-	RCache.InvalidatePSResources(2);
-
-	HW.pContext->VSSetShader(oldVs, nullptr, 0);
-	HW.pContext->PSSetShader(oldPs, nullptr, 0);
-	HW.pContext->GSSetShader(oldGs, nullptr, 0);
-	HW.pContext->IASetInputLayout(oldLayout);
-	HW.pContext->IASetPrimitiveTopology(oldTopo);
-	if (numVps > 0) HW.pContext->RSSetViewports(numVps, oldVps);
-	HW.pContext->RSSetState(oldRs);
-	HW.pContext->OMSetDepthStencilState(oldDs, oldStencilRef);
-	HW.pContext->OMSetBlendState(oldBlend, oldBlendFactor, oldSampleMask);
-	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
-
-	_RELEASE(oldVs);
-	_RELEASE(oldPs);
-	_RELEASE(oldGs);
-	_RELEASE(oldLayout);
-	_RELEASE(oldRs);
-	_RELEASE(oldDs);
-	_RELEASE(oldBlend);
-	for (auto* rtv : oldRtvs) _RELEASE(rtv);
-	_RELEASE(oldDsv);
 }
 
 void CNativeGraphics::CopyTextureToRtv(ID3D11RenderTargetView* dstRtv, ID3D11ShaderResourceView* srcSrv, u32 width, u32 height)

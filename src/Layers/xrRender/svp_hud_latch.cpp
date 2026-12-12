@@ -711,22 +711,22 @@ void CDSGraphManager::r_dsgraph_render_hud_svp()
 			const xr_vector<u8>& through) -> const SSvpMeshNearTable&
 		{
 			static u32 s_mesh_session = 0;
-			if (s_mesh_session != vp.GetSVPSession())
+			if (s_mesh_session != cur_session)
 			{
-				s_mesh_session = vp.GetSVPSession();
+				s_mesh_session = cur_session;
 				s_svp_mesh_near.clear();
 			}
 			SSvpMeshNearTable& t = s_svp_mesh_near[V];
-			if (t.built && t.session == vp.GetSVPSession() && t.epoch == vp.svp_optic_epoch)
+			if (t.built && t.session == cur_session && t.epoch == cur_epoch)
 				return t;
-			t.session = vp.GetSVPSession();
-			t.epoch = vp.svp_optic_epoch;
+			t.session = cur_session;
+			t.epoch = cur_epoch;
 			t.built = true;
 			t.entries.clear();
 			xr_vector<Fvector> verts;
 			sk->SVP_MeshVertsWorld(pose, through, verts);
 			t.entries.reserve(verts.size());
-			const Fvector apex = vp.objective.m_W.c;
+			const Fvector apex = obj.m_W.c;
 			for (const Fvector& w : verts)
 			{
 				Fvector o;

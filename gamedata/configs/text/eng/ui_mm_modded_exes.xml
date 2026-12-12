@@ -1940,16 +1940,22 @@
 	</string>
 
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_wetness">
-		<text>Wet Surfaces &amp; Rain Puddles</text>
+		<text>Wet Surfaces &amp; Puddles</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_wetness_desc">
-		<text>Makes roads, concrete, and ground darken when wet, forms puddles with animated raindrop ripples during storms, adds dripping streaks on walls, and keeps indoor areas under roofs dry.\nPerformance impact: Low. Default: On. (r4_native_wetness)</text>
+		<text>Forms flat mirror-reflective puddles on roads, mud tracks, and outdoor basins (both persistent and storm-swollen), darkens porous wet surfaces naturally without plastic sheen, adds raindrop ripples and wall streaks, and stays dry under roofs.\nPerformance impact: Low. Default: On. (r4_native_wetness)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_puddle_amount">
-		<text>Rain Puddle Coverage</text>
+		<text>Puddle Coverage</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_puddle_amount_desc">
-		<text>Controls how many puddles form on flat ground and roads during rainstorms.\nDefault: 1.0. (r4_native_puddle_amount)</text>
+		<text>Controls overall puddle size and coverage on flat roads, courtyards, and muddy ground.\nDefault: 1.0. (r4_native_puddle_amount)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_persistent_puddles">
+		<text>Persistent Dry Puddles</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_persistent_puddles_desc">
+		<text>Keeps standing puddles in low road basins and muddy depressions even during dry weather, swelling naturally when it rains. Set to 0 for rain-only puddles.\nDefault: 0.45. (r4_native_persistent_puddles)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_wetness_override">
 		<text>Test Wetness Override</text>
@@ -2197,6 +2203,9 @@
 	</string>
 	<string id="ui_mm_lst_native_dlss_preset_auto_45">
 		<text>Auto (Max Quality)</text>
+	</string>
+	<string id="ui_mm_lst_native_dlss_preset_e">
+		<text>Preset E (Fast CNN)</text>
 	</string>
 	<string id="ui_mm_lst_native_dlss_preset_f">
 		<text>Preset F (Classic)</text>

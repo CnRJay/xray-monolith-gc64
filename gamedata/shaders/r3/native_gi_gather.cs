@@ -78,15 +78,21 @@ void main(uint3 id : SV_DispatchThreadID)
     float3 worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
     float3 worldN = normalize(mul(float4(viewN, 0.0f), mInvView).xyz);
 
-    // For HUD weapons/hands, sample world-space bounce around the player's actual world chest/camera position
-    // so rifles and hands pick up nearby campfires, sunlit doorways, and colored corridors cleanly!
+    // For HUD weapons/hands, blend omnidirectional ambient around the player's camera with gentle
+    // normal-directed bounce so rifles pick up nearby campfires/doorways smoothly without a harsh
+    // neon-orange vs cold-blue color split between adjacent parts (e.g. foregrip vs receiver).
     if (isHud)
     {
         float3 camWorld = float3(mInvView._41, mInvView._42, mInvView._43);
-        float4 hudNear = SampleClipmap(camWorld + worldN * 0.85f);
-        float4 hudMid  = SampleClipmap(camWorld + worldN * 2.10f);
-        float3 hudGi = (hudNear.rgb * 0.65f + hudMid.rgb * 0.35f) * 0.70f;
-        uGiHalfOut[id.xy] = float4(clamp(hudGi, 0.0f, 2.5f), 1.0f);
+        float4 hudCenter = SampleClipmap(camWorld + float3(0.0f, 0.25f, 0.0f));
+        float4 hudNear   = SampleClipmap(camWorld + worldN * 0.85f);
+        float4 hudMid    = SampleClipmap(camWorld + worldN * 2.10f);
+        float3 hudDir    = hudNear.rgb * 0.55f + hudMid.rgb * 0.45f;
+        float3 hudGi     = (hudCenter.rgb * 0.58f + hudDir * 0.42f) * 0.55f;
+        float hudLuma    = dot(hudGi, float3(0.2126f, 0.7152f, 0.0722f));
+        if (hudLuma > 0.45f)
+            hudGi *= (0.45f + (hudLuma - 0.45f) / (1.0f + (hudLuma - 0.45f) * 2.0f)) / hudLuma;
+        uGiHalfOut[id.xy] = float4(clamp(hudGi, 0.0f, 0.95f), 1.0f);
         return;
     }
 

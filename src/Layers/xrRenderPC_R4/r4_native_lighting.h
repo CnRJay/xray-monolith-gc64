@@ -135,6 +135,7 @@ public:
 		ID3D11ShaderResourceView* contactSrv,
 		ID3D11ShaderResourceView* ssrSrv,
 		ID3D11ShaderResourceView* gtaoSrv,
+		ID3D11ShaderResourceView* puddleMaskSrv,
 		bool enablePBR,
 		bool enableClustered,
 		bool enablePOM,

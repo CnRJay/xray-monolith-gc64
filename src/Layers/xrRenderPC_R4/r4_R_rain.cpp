@@ -275,7 +275,10 @@ void CRender::extract_rain_occlusion()
 	const float wetFactor = (ps_r4_native_wetness_override >= 0.0f)
 		? ps_r4_native_wetness_override
 		: g_pGamePersistent->Environment().wetness_factor;
-	if (rainDens < 0.005f && wetFactor < 0.003f)
+	const bool persistentPuddles = (ps_r4_native_wetness != 0) &&
+		(ps_r4_native_puddle_amount > 0.005f) &&
+		(ps_r4_native_persistent_puddles > 0.005f);
+	if (rainDens < 0.005f && wetFactor < 0.003f && !persistentPuddles)
 		return;
 
 	const Fvector cam = Device.vCameraPosition;

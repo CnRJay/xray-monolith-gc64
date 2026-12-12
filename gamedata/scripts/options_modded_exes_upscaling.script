@@ -218,6 +218,7 @@ local _full = filter_false(page {
 			{ "13", "native_dlss_preset_m" },
 			{ "12", "native_dlss_preset_l" },
 			{ "10", "native_dlss_preset_j" },
+			{ "5", "native_dlss_preset_e" },
 			{ "6", "native_dlss_preset_f" },
 		},
 	}), is_dlss_mode),

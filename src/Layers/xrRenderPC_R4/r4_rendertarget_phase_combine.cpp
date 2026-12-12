@@ -112,7 +112,11 @@ void CRenderTarget::phase_combine()
 	bool ssfx_PrevPos_Requiered = false;
 
 	//	TODO: DX10: Remove half poxel offset
-	bool _menu_pp = g_pGamePersistent ? g_pGamePersistent->OnRenderPPUI_query() : false;
+	// Snapshot _menu_pp on the decoupled Render Thread so rapid ESC toggling on the Main Thread
+	// cannot flip phase_combine() mid-frame and drop world rendering / PP-UI synchronization.
+	bool _menu_pp = CRenderThread::IsOnRenderThread()
+		? RImplementation.m_rt_menu_pp
+		: (g_pGamePersistent ? g_pGamePersistent->OnRenderPPUI_query() : false);
 
 	u32 Offset = 0;
 	Fvector2 p0, p1;
@@ -569,8 +573,22 @@ void CRenderTarget::phase_combine()
 		ID3D11ShaderResourceView* diffuseSrv = rt_Color ? rt_Color->pTexture->get_SRView() : nullptr;
 		ID3D11ShaderResourceView* sceneSrv = rt_Generic_temp ? rt_Generic_temp->pTexture->get_SRView() : nullptr;
 		ID3D11ShaderResourceView* mvSrv = rt_ssfx_motion_vectors ? rt_ssfx_motion_vectors->pTexture->get_SRView() : nullptr;
+		// Bind live high-res skybox cubemaps (sky_r_textures) instead of diffuse hemi irradiance maps
+		// so off-screen puddle and surface reflections show crisp sky & clouds matching the live weather dome.
 		ID3D11ShaderResourceView* env0Srv = t_envmap_0 ? t_envmap_0->get_SRView() : nullptr;
 		ID3D11ShaderResourceView* env1Srv = t_envmap_1 ? t_envmap_1->get_SRView() : nullptr;
+		if (!_menu_pp && g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
+		{
+			CEnvDescriptorMixer& envdesc = *g_pGamePersistent->Environment().CurrentEnv;
+			dxEnvDescriptorMixerRender& envdescren = *(dxEnvDescriptorMixerRender*)(&*envdesc.m_pDescriptorMixer);
+			const STextureList& sky_textures = (CRenderThread::IsOnRenderThread() && envdescren.rt_snapshot_valid)
+				? envdescren.rt_sky_r_textures
+				: envdescren.sky_r_textures;
+			if (sky_textures.size() >= 1 && sky_textures[0].second && sky_textures[0].second->get_SRView())
+				env0Srv = sky_textures[0].second->get_SRView();
+			if (sky_textures.size() >= 2 && sky_textures[1].second && sky_textures[1].second->get_SRView())
+				env1Srv = sky_textures[1].second->get_SRView();
+		}
 		ID3D11ShaderResourceView* tmSrv = rt_LUM_pool[0] ? rt_LUM_pool[0]->pTexture->get_SRView() : nullptr;
 		CNativeWorldGI* wgiSrc = (RImplementation.TargetMain && RImplementation.TargetMain->m_native_world_gi)
 			? RImplementation.TargetMain->m_native_world_gi : m_native_world_gi;
@@ -610,6 +628,8 @@ void CRenderTarget::phase_combine()
 		ID3D11ShaderResourceView* ssrSrv = native_ssr_pending ? m_native_gfx->GetSsrSrv() : nullptr;
 		ID3D11ShaderResourceView* gtaoSrv = m_native_gfx->HasGtaoThisFrame()
 			? m_native_gfx->GetGtaoSrv() : nullptr;
+		ID3D11ShaderResourceView* puddleMaskSrv = m_native_gfx->HasWetnessThisFrame()
+			? m_native_gfx->GetPuddleMaskSrv() : nullptr;
 
 		const bool fusedOk = (m_native_lighting != nullptr) && m_native_lighting->ApplyFusedSceneComposite(
 			m_native_gfx->GetRenderGraph(),
@@ -619,6 +639,7 @@ void CRenderTarget::phase_combine()
 			contactSrv,
 			ssrSrv,
 			gtaoSrv,
+			puddleMaskSrv,
 			want_pbr,
 			want_cluster,
 			want_pom,
@@ -897,7 +918,7 @@ void CRenderTarget::phase_combine()
 				Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight);
 		}
 
-		if (g_pGamePersistent) g_pGamePersistent->OnRenderPPUI_main(); // PP-UI
+		if (_menu_pp && g_pGamePersistent) g_pGamePersistent->OnRenderPPUI_main(); // PP-UI
 	}
 	tm_end(svp_stats::SEC_C_FWD);
 
@@ -1221,7 +1242,11 @@ void CRenderTarget::phase_combine()
 	if (ssfx_PrevPos_Requiered)
 	{
 		svp_copy_begin(SVP_CP_HIST, rt_copy_bytes(rt_ssfx_prevPos));
-		HW.pContext->CopyResource(rt_ssfx_prevPos->pTexture->surface_get(), rt_Position->pTexture->surface_get());
+		ID3DBaseTexture* dstPrevPos = rt_ssfx_prevPos->pTexture->surface_get();
+		ID3DBaseTexture* srcPos = rt_Position->pTexture->surface_get();
+		HW.pContext->CopyResource(dstPrevPos, srcPos);
+		_RELEASE(dstPrevPos);
+		_RELEASE(srcPos);
 		svp_copy_end(SVP_CP_HIST);
 	}
 
@@ -1307,9 +1332,11 @@ void CRenderTarget::phase_combine()
 		{
 			ID3D11Texture2D* agxTmpTex = nullptr;
 			ID3D11ShaderResourceView* agxTmpSrv = nullptr;
-			if (m_native_gfx->EnsureUpscaleOutput(DisplayWidth, DisplayHeight, &agxTmpTex, &agxTmpSrv))
+			if (m_native_gfx->EnsureUpscaleOutput(DisplayWidth, DisplayHeight, RImplementation.o.dx11_hdr10 != 0, &agxTmpTex, &agxTmpSrv))
 			{
-				HW.pContext->CopyResource(agxTmpTex, rt_scene_aa->pTexture->surface_get());
+				ID3DBaseTexture* srcSceneAa = rt_scene_aa->pTexture->surface_get();
+				HW.pContext->CopyResource(agxTmpTex, srcSceneAa);
+				_RELEASE(srcSceneAa);
 				m_native_gfx->ApplyAgXTonemap(rt_scene_aa->pRT, agxTmpSrv,
 					DisplayWidth, DisplayHeight,
 					ps_r4_native_tonemap, ps_r2_tnmp_exposure);
@@ -1317,7 +1344,11 @@ void CRenderTarget::phase_combine()
 		}
 		else
 		{
-			HW.pContext->CopyResource(rt_Generic->pTexture->surface_get(), rt_Generic_0->pTexture->surface_get());
+			ID3DBaseTexture* dstGen = rt_Generic->pTexture->surface_get();
+			ID3DBaseTexture* srcGen0 = rt_Generic_0->pTexture->surface_get();
+			HW.pContext->CopyResource(dstGen, srcGen0);
+			_RELEASE(dstGen);
+			_RELEASE(srcGen0);
 			m_native_gfx->ApplyAgXTonemap(rt_Generic_0->pRT, rt_Generic->pTexture->get_SRView(),
 				Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
 				ps_r4_native_tonemap, ps_r2_tnmp_exposure);
@@ -1350,6 +1381,7 @@ void CRenderTarget::phase_combine()
 			postW, postH,
 			isScaledMain ? false : (RImplementation.o.dx10_msaa != 0),
 			svp_pass, isPipOn, isIndoors);
+		_RELEASE(postSceneTex);
 	}
 
 	// PP enabled ?
@@ -1493,11 +1525,19 @@ void CRenderTarget::phase_combine()
 	if (RImplementation.o.dx11_hdr10 && !isScaledMain) {
 		// TODO: we should be able to avoid a copy if both are enabled
 		if (ps_r4_hdr10_bloom_on) {
-			HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), rt_Color->pTexture->surface_get());
+			ID3DBaseTexture* dstG0 = rt_Generic_0->pTexture->surface_get();
+			ID3DBaseTexture* srcCol = rt_Color->pTexture->surface_get();
+			HW.pContext->CopyResource(dstG0, srcCol);
+			_RELEASE(dstG0);
+			_RELEASE(srcCol);
 			phase_hdr10_bloom(); // samples from rt_Generic_0, writes to rt_Color
 		}
 		if (ps_r4_hdr10_flare_on) {
-			HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), rt_Color->pTexture->surface_get());
+			ID3DBaseTexture* dstG0 = rt_Generic_0->pTexture->surface_get();
+			ID3DBaseTexture* srcCol = rt_Color->pTexture->surface_get();
+			HW.pContext->CopyResource(dstG0, srcCol);
+			_RELEASE(dstG0);
+			_RELEASE(srcCol);
 			phase_hdr10_lens_flare(); // samples from rt_Generic_0, writes to rt_Color
 		}
 	}

@@ -351,8 +351,18 @@ void CSoundRender_Source::load(LPCSTR name)
 		}
     }
 
-	if (LoadWave(fn))
+	if (!LoadWave(fn))
+	{
+		// Fall back to $no_sound.ogg when a modded OGG has an unsupported sample rate so m_wformat is valid
+		string_path fallback_fn;
+		FS.update_path(fallback_fn, "$game_sounds$", "$no_sound.ogg");
+		if (_stricmp(fn, fallback_fn) != 0 && FS.exist(fallback_fn) && LoadWave(fallback_fn))
+			SoundRender->cache.cat_create(CAT, dwBytesTotal);
+	}
+	else
+	{
 		SoundRender->cache.cat_create(CAT, dwBytesTotal);
+	}
 }
 
 void CSoundRender_Source::unload()

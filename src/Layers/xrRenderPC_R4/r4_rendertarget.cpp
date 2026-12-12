@@ -374,6 +374,8 @@ void CRenderTarget::SetActive(bool force)
 	{
 		static const shared_str rtNameGeneric0(r2_RT_generic0);
 		static const shared_str rtNameGeneric(r2_RT_generic);
+		static const shared_str rtNameAlbedo(r2_RT_albedo);
+		static const shared_str rtNamePos(r2_RT_P);
 		static const shared_str rtNameSceneAA(r2_RT_scene_aa);
 		static const shared_str rtNameSceneFinal(r2_RT_scene_final);
 		static const shared_str rtNameUpscaledPos(r2_RT_upscaled_pos);
@@ -382,6 +384,10 @@ void CRenderTarget::SetActive(bool force)
 			RCache.override_Texture(rtNameGeneric0, rt_Generic_0->pTexture);
 		if (rt_Generic && rt_Generic->pTexture)
 			RCache.override_Texture(rtNameGeneric, rt_Generic->pTexture);
+		if (rt_Color && rt_Color->pTexture)
+			RCache.override_Texture(rtNameAlbedo, rt_Color->pTexture);
+		if (rt_Position && rt_Position->pTexture)
+			RCache.override_Texture(rtNamePos, rt_Position->pTexture);
 		if (isMain && !IsScaled())
 		{
 			if (rt_Generic_0 && rt_Generic_0->pTexture)
@@ -409,6 +415,31 @@ void CRenderTarget::SetActive(bool force)
 
 	if (!force && RImplementation.Target == this)
 	{
+		auto& RV = Device.m_rt_view;
+		if (dwWidth != Width || dwHeight != Height || RV.dwWidth != Width || RV.dwHeight != Height)
+		{
+			dwWidth = Width;
+			dwHeight = Height;
+			RV.dwWidth = Width;
+			RV.dwHeight = Height;
+			RV.fASPECT = (float)Height / (float)_max(Width, 1u);
+			RV.fWidth_2 = float(Width >> 1);
+			RV.fHeight_2 = float(Height >> 1);
+			if (!CRenderThread::IsOnRenderThread())
+			{
+				Device.dwWidth = Width;
+				Device.dwHeight = Height;
+				Device.fASPECT = RV.fASPECT;
+				Device.fWidth_2 = RV.fWidth_2;
+				Device.fHeight_2 = RV.fHeight_2;
+			}
+			set_viewport_size(HW.pContext, (float)Width, (float)Height);
+			RCache.set_RT(baseRT, 0);
+			RCache.set_RT(nullptr, 1);
+			RCache.set_RT(nullptr, 2);
+			RCache.set_RT(nullptr, 3);
+			RCache.set_ZB(baseZB);
+		}
 		for (auto& r : RenderTargetRemaps)
 			r.first->surface_set(r.second->pSurface);
 		syncGenericOverrides();
@@ -927,7 +958,7 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 			const u32 dh = DisplayHeight > 0 ? DisplayHeight : h;
 			const D3DFORMAT finalFmt = RImplementation.o.dx11_hdr10 ? D3DFMT_A16B16G16R16F : D3DFMT_A8R8G8B8;
 
-			rt_scene_aa = createUnique(r2_RT_scene_aa, dw, dh, D3DFMT_A16B16G16R16F);
+			rt_scene_aa = createUnique(r2_RT_scene_aa, dw, dh, finalFmt);
 			rt_scene_final = createUnique(r2_RT_scene_final, dw, dh, finalFmt);
 			rt_upscaled_pos = createUnique(r2_RT_upscaled_pos, dw, dh, D3DFMT_A16B16G16R16F);
 			rt_upscaled_heat = createUnique(r2_RT_upscaled_heat, dw, dh, D3DFMT_A8R8G8B8);

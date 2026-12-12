@@ -350,70 +350,18 @@ namespace
 
 		pWnd->m_stat_hint_text = xml_doc.ReadAttrib(node, "hint", "");
 	}
-}
 
-//////////////////////////////////////////////////////////////////////////
-
-CUIXmlInit::CUIXmlInit()
-{
-	InitColorDefs();
-}
-
-//////////////////////////////////////////////////////////////////////////
-
-CUIXmlInit::~CUIXmlInit()
-{
-}
-
-//////////////////////////////////////////////////////////////////////////
-
-Frect CUIXmlInit::GetFRect(CUIXml& xml_doc, LPCSTR path, int index)
-{
-	R_ASSERT4(xml_doc.NavigateToNode(path,index), "XML node not found", path, xml_doc.m_xml_file_name);
-	Frect rect;
-	rect.set(0, 0, 0, 0);
-	rect.x1 = xml_doc.ReadAttribFlt(path, index, "x");
-	rect.y1 = xml_doc.ReadAttribFlt(path, index, "y");
-	rect.x2 = rect.x1 + xml_doc.ReadAttribFlt(path, index, "width");
-	rect.y2 = rect.y1 + xml_doc.ReadAttribFlt(path, index, "height");
-
-	return rect;
-}
-
-bool CUIXmlInit::InitWindow(CUIXml& xml_doc, LPCSTR path,
-                            int index, CUIWindow* pWnd)
-{
-	XML_NODE* node = xml_doc.NavigateToNode(path, index);
-	R_ASSERT4(node, "XML node not found", path, xml_doc.m_xml_file_name);
-	InitWindowNode(xml_doc, node, pWnd);
-	return true;
-}
-
-//////////////////////////////////////////////////////////////////////////
-
-bool CUIXmlInit::InitFrameWindow(CUIXml& xml_doc, LPCSTR path,
-                                 int index, CUIFrameWindow* pWnd)
-{
-	R_ASSERT4(xml_doc.NavigateToNode(path,index), "XML node not found", path, xml_doc.m_xml_file_name);
-
-	InitTexture(xml_doc, path, index, pWnd);
-	InitWindow(xml_doc, path, index, pWnd);
-	return true;
-}
-
-
-bool CUIXmlInit::InitOptionsItem(CUIXml& xml_doc, LPCSTR path, int index, CUIOptionsItem* pWnd)
-{
-	string256 buf;
-	strconcat(sizeof(buf), buf, path, ":options_item");
-
-	if (xml_doc.NavigateToNode(buf, index))
+	bool InitOptionsItemNode(CUIXml& xml_doc, XML_NODE* parent_node, CUIOptionsItem* pWnd)
 	{
-		shared_str entry = xml_doc.ReadAttrib(buf, index, "entry");
-		shared_str group = xml_doc.ReadAttrib(buf, index, "group");
+		XML_NODE* opt_node = parent_node ? parent_node->FirstChild("options_item") : NULL;
+		if (!opt_node)
+			return false;
+
+		shared_str entry = xml_doc.ReadAttrib(opt_node, "entry", "");
+		shared_str group = xml_doc.ReadAttrib(opt_node, "group", "");
 		pWnd->AssignProps(entry, group);
 
-		LPCSTR depends = xml_doc.ReadAttrib(buf, index, "depend", NULL);
+		LPCSTR depends = xml_doc.ReadAttrib(opt_node, "depend", NULL);
 		if (depends)
 		{
 			CUIOptionsItem::ESystemDepends d = CUIOptionsItem::sdNothing;
@@ -433,7 +381,169 @@ bool CUIXmlInit::InitOptionsItem(CUIXml& xml_doc, LPCSTR path, int index, CUIOpt
 		}
 		return true;
 	}
-	else return false;
+
+	void InitStateTextColorsNode(CUIXml& xml_doc, XML_NODE* parent_node, CUI3tButton* pWnd)
+	{
+		XML_NODE* tc = parent_node ? parent_node->FirstChild("text_color") : NULL;
+		if (!tc)
+			return;
+		if (XML_NODE* n = tc->FirstChild("e"))
+			pWnd->SetStateTextColor(GetColorNode(xml_doc, n, 0x00), S_Enabled);
+		if (XML_NODE* n = tc->FirstChild("d"))
+			pWnd->SetStateTextColor(GetColorNode(xml_doc, n, 0x00), S_Disabled);
+		if (XML_NODE* n = tc->FirstChild("t"))
+			pWnd->SetStateTextColor(GetColorNode(xml_doc, n, 0x00), S_Touched);
+		if (XML_NODE* n = tc->FirstChild("h"))
+			pWnd->SetStateTextColor(GetColorNode(xml_doc, n, 0x00), S_Highlighted);
+	}
+
+	bool InitSoundNode(CUIXml& xml_doc, XML_NODE* parent_node, CUI3tButton* pWnd)
+	{
+		if (!parent_node)
+			return true;
+		if (XML_NODE* sh = parent_node->FirstChild("sound_h"))
+		{
+			LPCSTR s = xml_doc.Read(sh, "");
+			if (s && s[0] != 0)
+				pWnd->InitSoundH(s);
+		}
+		if (XML_NODE* st = parent_node->FirstChild("sound_t"))
+		{
+			LPCSTR s = xml_doc.Read(st, "");
+			if (s && s[0] != 0)
+				pWnd->InitSoundT(s);
+		}
+		return true;
+	}
+
+	bool InitMultiTextureNode(CUIXml& xml_doc, XML_NODE* parent_node, CUI3tButton* pWnd)
+	{
+		if (!parent_node)
+			return false;
+
+		if (XML_NODE* tex_node = parent_node->FirstChild("texture"))
+		{
+			LPCSTR texture = xml_doc.Read(tex_node, NULL);
+			if (texture && texture[0] != 0)
+			{
+				pWnd->InitTexture(texture);
+				return true;
+			}
+		}
+
+		bool success = false;
+		auto applyState = [&](LPCSTR childName, IBState st)
+		{
+			XML_NODE* tn = parent_node->FirstChild(childName);
+			if (!tn) return;
+			LPCSTR texture = xml_doc.Read(tn, NULL);
+			if (!texture || texture[0] == 0) return;
+
+			if (pWnd->m_background)
+				pWnd->m_background->InitState(st, texture);
+			else if (pWnd->m_back_frameline)
+				pWnd->m_back_frameline->InitState(st, texture, pWnd->vertical);
+			else if (pWnd->m_back_framewindow)
+				pWnd->m_back_framewindow->InitState(st, texture);
+			success = true;
+		};
+
+		applyState("texture_e", S_Enabled);
+		applyState("texture_t", S_Touched);
+		applyState("texture_d", S_Disabled);
+		applyState("texture_h", S_Highlighted);
+
+		if (success)
+			pWnd->TextureOn();
+
+		return success;
+	}
+
+	void InitFrameLineNode(CUIXml& xml_doc, XML_NODE* node, CUIFrameLineWnd* pWnd)
+	{
+		bool stretch_flag = xml_doc.ReadAttribInt(node, "stretch", 0) ? true : false;
+		R_ASSERT(stretch_flag == false);
+
+		Fvector2 pos, size;
+		pos.x = xml_doc.ReadAttribFlt(node, "x", 0.0f);
+		pos.y = xml_doc.ReadAttribFlt(node, "y", 0.0f);
+		InitAlignmentNode(xml_doc, node, pos.x, pos.y, pWnd);
+
+		size.x = xml_doc.ReadAttribFlt(node, "width", 0.0f);
+		size.y = xml_doc.ReadAttribFlt(node, "height", 0.0f);
+		bool vertical = !!xml_doc.ReadAttribInt(node, "vertical", 0);
+
+		XML_NODE* tex_node = node->FirstChild("texture");
+		LPCSTR base_name = tex_node ? xml_doc.Read(tex_node, NULL) : NULL;
+		VERIFY(base_name);
+
+		u32 color = GetColorNode(xml_doc, tex_node, 0xff);
+		pWnd->SetTextureColor(color);
+
+		InitWindowNode(xml_doc, node, pWnd);
+		pWnd->InitFrameLineWnd(base_name, pos, size, !vertical);
+	}
+
+	void InitFrameWindowNode(CUIXml& xml_doc, XML_NODE* node, CUIFrameWindow* pWnd)
+	{
+		InitTextureNode(xml_doc, node, pWnd);
+		InitWindowNode(xml_doc, node, pWnd);
+	}
+}
+
+//////////////////////////////////////////////////////////////////////////
+
+CUIXmlInit::CUIXmlInit()
+{
+	InitColorDefs();
+}
+
+//////////////////////////////////////////////////////////////////////////
+
+CUIXmlInit::~CUIXmlInit()
+{
+}
+
+//////////////////////////////////////////////////////////////////////////
+
+Frect CUIXmlInit::GetFRect(CUIXml& xml_doc, LPCSTR path, int index)
+{
+	XML_NODE* node = xml_doc.NavigateToNode(path, index);
+	R_ASSERT4(node, "XML node not found", path, xml_doc.m_xml_file_name);
+	Frect rect;
+	rect.x1 = xml_doc.ReadAttribFlt(node, "x", 0.0f);
+	rect.y1 = xml_doc.ReadAttribFlt(node, "y", 0.0f);
+	rect.x2 = rect.x1 + xml_doc.ReadAttribFlt(node, "width", 0.0f);
+	rect.y2 = rect.y1 + xml_doc.ReadAttribFlt(node, "height", 0.0f);
+	return rect;
+}
+
+bool CUIXmlInit::InitWindow(CUIXml& xml_doc, LPCSTR path,
+                            int index, CUIWindow* pWnd)
+{
+	XML_NODE* node = xml_doc.NavigateToNode(path, index);
+	R_ASSERT4(node, "XML node not found", path, xml_doc.m_xml_file_name);
+	InitWindowNode(xml_doc, node, pWnd);
+	return true;
+}
+
+//////////////////////////////////////////////////////////////////////////
+
+bool CUIXmlInit::InitFrameWindow(CUIXml& xml_doc, LPCSTR path,
+                                 int index, CUIFrameWindow* pWnd)
+{
+	XML_NODE* node = xml_doc.NavigateToNode(path, index);
+	R_ASSERT4(node, "XML node not found", path, xml_doc.m_xml_file_name);
+
+	InitFrameWindowNode(xml_doc, node, pWnd);
+	return true;
+}
+
+
+bool CUIXmlInit::InitOptionsItem(CUIXml& xml_doc, LPCSTR path, int index, CUIOptionsItem* pWnd)
+{
+	XML_NODE* node = xml_doc.NavigateToNode(path, index);
+	return InitOptionsItemNode(xml_doc, node, pWnd);
 }
 
 
@@ -528,67 +638,36 @@ bool CUIXmlInit::InitTextWnd(CUIXml& xml_doc, LPCSTR path, int index, CUITextWnd
 
 bool CUIXmlInit::InitCheck(CUIXml& xml_doc, LPCSTR path, int index, CUICheckButton* pWnd)
 {
-	InitStatic(xml_doc, path, index, pWnd);
+	XML_NODE* node = xml_doc.NavigateToNode(path, index);
+	R_ASSERT4(node, "XML node not found", path, xml_doc.m_xml_file_name);
 
-	string256 buf;
-	strconcat(sizeof(buf), buf, path, ":texture");
-	LPCSTR texture = xml_doc.Read(buf, index, "ui_checker");
+	InitStaticNode(xml_doc, node, pWnd);
 
+	XML_NODE* tex_node = node->FirstChild("texture");
+	LPCSTR texture = tex_node ? xml_doc.Read(tex_node, "ui_checker") : "ui_checker";
 	pWnd->InitCheckButton(pWnd->GetWndPos(), pWnd->GetWndSize(), texture);
 
-	u32 color;
-	strconcat(sizeof(buf), buf, path, ":text_color:e");
-	if (xml_doc.NavigateToNode(buf, index))
-	{
-		color = GetColor(xml_doc, buf, index, 0x00);
-		pWnd->SetStateTextColor(color, S_Enabled);
-	}
-
-	strconcat(sizeof(buf), buf, path, ":text_color:d");
-	if (xml_doc.NavigateToNode(buf, index))
-	{
-		color = GetColor(xml_doc, buf, index, 0x00);
-		pWnd->SetStateTextColor(color, S_Disabled);
-	}
-
-	strconcat(sizeof(buf), buf, path, ":text_color:t");
-	if (xml_doc.NavigateToNode(buf, index))
-	{
-		color = GetColor(xml_doc, buf, index, 0x00);
-		pWnd->SetStateTextColor(color, S_Touched);
-	}
-
-	strconcat(sizeof(buf), buf, path, ":text_color:h");
-	if (xml_doc.NavigateToNode(buf, index))
-	{
-		color = GetColor(xml_doc, buf, index, 0x00);
-		pWnd->SetStateTextColor(color, S_Highlighted);
-	}
-
-	InitOptionsItem(xml_doc, path, index, pWnd);
+	InitStateTextColorsNode(xml_doc, node, pWnd);
+	InitOptionsItemNode(xml_doc, node, pWnd);
 
 	return true;
 }
 
 bool CUIXmlInit::InitSpin(CUIXml& xml_doc, LPCSTR path, int index, CUICustomSpin* pWnd)
 {
-	InitWindow(xml_doc, path, index, pWnd);
-	InitOptionsItem(xml_doc, path, index, pWnd);
+	XML_NODE* node = xml_doc.NavigateToNode(path, index);
+	R_ASSERT4(node, "XML node not found", path, xml_doc.m_xml_file_name);
+
+	InitWindowNode(xml_doc, node, pWnd);
+	InitOptionsItemNode(xml_doc, node, pWnd);
 	pWnd->InitSpin(pWnd->GetWndPos(), pWnd->GetWndSize());
 
-	string256 foo;
-	u32 color;
-	strconcat(sizeof(foo), foo, path, ":text_color:e");
-	if (xml_doc.NavigateToNode(foo, index))
+	if (XML_NODE* tc = node->FirstChild("text_color"))
 	{
-		color = GetColor(xml_doc, foo, index, 0x00);
-		pWnd->SetTextColor(color);
-	}
-	strconcat(sizeof(foo), foo, path, ":text_color:d");
-	if (xml_doc.NavigateToNode(foo, index))
-	{
-		color = GetColor(xml_doc, foo, index, 0x00);
-		pWnd->SetTextColorD(color);
+		if (XML_NODE* n = tc->FirstChild("e"))
+			pWnd->SetTextColor(GetColorNode(xml_doc, n, 0x00));
+		if (XML_NODE* n = tc->FirstChild("d"))
+			pWnd->SetTextColorD(GetColorNode(xml_doc, n, 0x00));
 	}
 
 	return true;
@@ -596,56 +675,18 @@ bool CUIXmlInit::InitSpin(CUIXml& xml_doc, LPCSTR path, int index, CUICustomSpin
 
 bool CUIXmlInit::InitText(CUIXml& xml_doc, LPCSTR path, int index, CUIStatic* pWnd)
 {
-	if (!xml_doc.NavigateToNode(path, index))
+	XML_NODE* node = xml_doc.NavigateToNode(path, index);
+	if (!node)
 		return false;
 
-	return InitText(xml_doc, path, index, pWnd->TextItemControl());
+	return InitTextNode(xml_doc, node, pWnd->TextItemControl());
 }
 
 
 bool CUIXmlInit::InitText(CUIXml& xml_doc, LPCSTR path, int index, CUILines* pLines)
 {
-	if (!xml_doc.NavigateToNode(path, index))
-		return false;
-
-	u32 color;
-	CGameFont* pTmpFont = NULL;
-	InitFont(xml_doc, path, index, color, pTmpFont);
-	pLines->SetTextColor(color);
-	R_ASSERT(pTmpFont);
-	pLines->SetFont(pTmpFont);
-
-	// Load font alignment
-	shared_str al = xml_doc.ReadAttrib(path, index, "align");
-	if (0 == xr_strcmp(al, "c"))
-		pLines->SetTextAlignment(CGameFont::alCenter);
-	else if (0 == xr_strcmp(al, "r"))
-		pLines->SetTextAlignment(CGameFont::alRight);
-	else if (0 == xr_strcmp(al, "l"))
-		pLines->SetTextAlignment(CGameFont::alLeft);
-
-	al = xml_doc.ReadAttrib(path, index, "vert_align", "");
-
-	if (0 == xr_strcmp(al, "c"))
-		pLines->SetVTextAlignment(valCenter);
-	else if (0 == xr_strcmp(al, "b"))
-		pLines->SetVTextAlignment(valBotton);
-	else if (0 == xr_strcmp(al, "t"))
-		pLines->SetVTextAlignment(valTop);
-
-	pLines->SetTextComplexMode(xml_doc.ReadAttribInt(path, index, "complex_mode", 0) ? true : false);
-
-	// Text coordinates
-	float text_x = xml_doc.ReadAttribFlt(path, index, "x", 0);
-	float text_y = xml_doc.ReadAttribFlt(path, index, "y", 0);
-
-	pLines->m_TextOffset.set(text_x, text_y);
-
-	shared_str text = xml_doc.Read(path, index, NULL);
-	if (text.size())
-		pLines->SetText(CStringTable().translate(text).c_str());
-
-	return true;
+	XML_NODE* node = xml_doc.NavigateToNode(path, index);
+	return InitTextNode(xml_doc, node, pLines);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////
@@ -653,66 +694,37 @@ extern int keyname_to_dik(LPCSTR);
 
 bool CUIXmlInit::Init3tButton(CUIXml& xml_doc, LPCSTR path, int index, CUI3tButton* pWnd)
 {
-	R_ASSERT4(xml_doc.NavigateToNode(path,index), "XML node not found", path, xml_doc.m_xml_file_name);
+	XML_NODE* node = xml_doc.NavigateToNode(path, index);
+	R_ASSERT4(node, "XML node not found", path, xml_doc.m_xml_file_name);
 
-	pWnd->m_frameline_mode = (CUI3tButton::EFrameMode)xml_doc.ReadAttribInt(path, index, "frame_mode", 0);
+	pWnd->m_frameline_mode = (CUI3tButton::EFrameMode)xml_doc.ReadAttribInt(node, "frame_mode", 0);
+	pWnd->vertical = (xml_doc.ReadAttribInt(node, "vertical", 0) == 1) ? true : false;
 
-	pWnd->vertical = (xml_doc.ReadAttribInt(path, index, "vertical", 0) == 1) ? true : false;
-
-	InitWindow(xml_doc, path, index, pWnd);
+	InitWindowNode(xml_doc, node, pWnd);
 	pWnd->InitButton(pWnd->GetWndPos(), pWnd->GetWndSize());
 
-	string256 buf;
-	InitText(xml_doc, strconcat(sizeof(buf), buf, path, ":text"), index, pWnd);
-	u32 color;
+	if (XML_NODE* text_node = node->FirstChild("text"))
+		InitTextNode(xml_doc, text_node, pWnd->TextItemControl());
 
-	strconcat(sizeof(buf), buf, path, ":text_color:e");
-	if (xml_doc.NavigateToNode(buf, index))
-	{
-		color = GetColor(xml_doc, buf, index, 0x00);
-		pWnd->SetStateTextColor(color, S_Enabled);
-	}
+	InitStateTextColorsNode(xml_doc, node, pWnd);
+	InitMultiTextureNode(xml_doc, node, pWnd);
+	InitTextureOffsetNode(xml_doc, node, pWnd);
+	InitSoundNode(xml_doc, node, pWnd);
 
-	strconcat(sizeof(buf), buf, path, ":text_color:d");
-	if (xml_doc.NavigateToNode(buf, index))
-	{
-		color = GetColor(xml_doc, buf, index, 0x00);
-		pWnd->SetStateTextColor(color, S_Disabled);
-	}
-
-	strconcat(sizeof(buf), buf, path, ":text_color:t");
-	if (xml_doc.NavigateToNode(buf, index))
-	{
-		color = GetColor(xml_doc, buf, index, 0x00);
-		pWnd->SetStateTextColor(color, S_Touched);
-	}
-
-	strconcat(sizeof(buf), buf, path, ":text_color:h");
-	if (xml_doc.NavigateToNode(buf, index))
-	{
-		color = GetColor(xml_doc, buf, index, 0x00);
-		pWnd->SetStateTextColor(color, S_Highlighted);
-	}
-
-
-	InitMultiTexture(xml_doc, path, index, pWnd);
-	InitTextureOffset(xml_doc, path, index, pWnd);
-	InitSound(xml_doc, path, index, pWnd);
-
-	LPCSTR accel = xml_doc.ReadAttrib(path, index, "accel", NULL);
+	LPCSTR accel = xml_doc.ReadAttrib(node, "accel", NULL);
 	if (accel)
 	{
 		int acc = keyname_to_dik(accel);
 		pWnd->SetAccelerator(acc, 0);
 	}
-	accel = xml_doc.ReadAttrib(path, index, "accel_ext", NULL);
+	accel = xml_doc.ReadAttrib(node, "accel_ext", NULL);
 	if (accel)
 	{
 		int acc = keyname_to_dik(accel);
 		pWnd->SetAccelerator(acc, 1);
 	}
 
-	LPCSTR text_hint = xml_doc.ReadAttrib(path, index, "hint", NULL);
+	LPCSTR text_hint = xml_doc.ReadAttrib(node, "hint", NULL);
 	if (text_hint)
 		pWnd->m_hint_text = CStringTable().translate(text_hint);
 
@@ -723,24 +735,21 @@ bool CUIXmlInit::InitTabButtonMP(CUIXml& xml_doc, LPCSTR path, int index, CUITab
 {
 	Init3tButton(xml_doc, path, index, pWnd);
 
-	string256 buff;
-	strconcat(sizeof(buff), buff, path, ":idention");
-
-	if (xml_doc.NavigateToNode(buff, index))
+	XML_NODE* node = xml_doc.NavigateToNode(path, index);
+	if (node)
 	{
-		pWnd->m_text_ident_cursor_over.x = xml_doc.ReadAttribFlt(buff, index, "over_x", 0);
-		pWnd->m_text_ident_cursor_over.y = xml_doc.ReadAttribFlt(buff, index, "over_y", 0);
-
-		pWnd->m_text_ident_normal.x = xml_doc.ReadAttribFlt(buff, index, "normal_x", 0);
-		pWnd->m_text_ident_normal.y = xml_doc.ReadAttribFlt(buff, index, "normal_y", 0);
-	}
-
-	strconcat(sizeof(buff), buff, path, ":hint");
-
-	if (xml_doc.NavigateToNode(buff, index))
-	{
-		pWnd->CreateHint();
-		InitStatic(xml_doc, buff, index, pWnd->m_hint);
+		if (XML_NODE* idn = node->FirstChild("idention"))
+		{
+			pWnd->m_text_ident_cursor_over.x = xml_doc.ReadAttribFlt(idn, "over_x", 0.0f);
+			pWnd->m_text_ident_cursor_over.y = xml_doc.ReadAttribFlt(idn, "over_y", 0.0f);
+			pWnd->m_text_ident_normal.x = xml_doc.ReadAttribFlt(idn, "normal_x", 0.0f);
+			pWnd->m_text_ident_normal.y = xml_doc.ReadAttribFlt(idn, "normal_y", 0.0f);
+		}
+		if (XML_NODE* hnt = node->FirstChild("hint"))
+		{
+			pWnd->CreateHint();
+			InitStaticNode(xml_doc, hnt, pWnd->m_hint);
+		}
 	}
 
 	return true;
@@ -749,21 +758,8 @@ bool CUIXmlInit::InitTabButtonMP(CUIXml& xml_doc, LPCSTR path, int index, CUITab
 
 bool CUIXmlInit::InitSound(CUIXml& xml_doc, LPCSTR path, int index, CUI3tButton* pWnd)
 {
-	string256 sound_h;
-	string256 sound_t;
-	strconcat(sizeof(sound_h), sound_h, path, ":sound_h");
-	strconcat(sizeof(sound_t), sound_t, path, ":sound_t");
-
-	shared_str sound_h_result = xml_doc.Read(sound_h, index, "");
-	shared_str sound_t_result = xml_doc.Read(sound_t, index, "");
-
-	if (xr_strlen(sound_h_result) != 0)
-		pWnd->InitSoundH(*sound_h_result);
-
-	if (xr_strlen(sound_t_result) != 0)
-		pWnd->InitSoundT(*sound_t_result);
-
-	return true;
+	XML_NODE* node = xml_doc.NavigateToNode(path, index);
+	return InitSoundNode(xml_doc, node, pWnd);
 }
 
 bool CUIXmlInit::InitDragDropListEx(CUIXml& xml_doc, LPCSTR path, int index, CUIDragDropListEx* pWnd)
@@ -1035,67 +1031,8 @@ void CUIXmlInit::InitAutoFrameLineGroup(CUIXml& xml_doc, LPCSTR path, int index,
 
 bool CUIXmlInit::InitFont(CUIXml& xml_doc, LPCSTR path, int index, u32& color, CGameFont*& pFnt)
 {
-	color = GetColor(xml_doc, path, index, 0xff);
-
-	LPCSTR font_name = xml_doc.ReadAttrib(path, index, "font", NULL);
-	if (!font_name)
-	{
-		pFnt = NULL;
-		return false;
-	}
-	else
-	{
-		if (!xr_strcmp(font_name, GRAFFITI19_FONT_NAME))
-		{
-			pFnt = UI().Font().pFontGraffiti19Russian;
-		}
-		else if (!xr_strcmp(font_name, GRAFFITI22_FONT_NAME))
-		{
-			pFnt = UI().Font().pFontGraffiti22Russian;
-		}
-		else if (!xr_strcmp(font_name, GRAFFITI32_FONT_NAME))
-		{
-			pFnt = UI().Font().pFontGraffiti32Russian;
-		}
-		else if (!xr_strcmp(font_name, GRAFFITI50_FONT_NAME))
-		{
-			pFnt = UI().Font().pFontGraffiti50Russian;
-		}
-		else if (!xr_strcmp(font_name, "arial_14"))
-		{
-			pFnt = UI().Font().pFontArial14;
-		}
-		else if (!xr_strcmp(font_name, MEDIUM_FONT_NAME))
-		{
-			pFnt = UI().Font().pFontMedium;
-		}
-		else if (!xr_strcmp(font_name, SMALL_FONT_NAME))
-		{
-			pFnt = UI().Font().pFontStat;
-		}
-		else if (!xr_strcmp(font_name, LETTERICA16_FONT_NAME))
-		{
-			pFnt = UI().Font().pFontLetterica16Russian;
-		}
-		else if (!xr_strcmp(font_name, LETTERICA18_FONT_NAME))
-		{
-			pFnt = UI().Font().pFontLetterica18Russian;
-		}
-		else if (!xr_strcmp(font_name, LETTERICA25_FONT_NAME))
-		{
-			pFnt = UI().Font().pFontLetterica25;
-		}
-		else if (!xr_strcmp(font_name, DI_FONT_NAME))
-		{
-			pFnt = UI().Font().pFontDI;
-		}
-		else
-		{
-			R_ASSERT3(0, "unknown font", font_name);
-			pFnt = NULL;
-		}
-	}
-	return true;
+	XML_NODE* node = xml_doc.NavigateToNode(path, index);
+	return InitFontNode(xml_doc, node, color, pFnt);
 }
 
 static float AnchorFactor(LPCSTR align, LPCSTR lead, LPCSTR trail)
@@ -1184,78 +1121,74 @@ bool CUIXmlInit::InitTabControl(CUIXml& xml_doc, LPCSTR path, int index, CUITabC
 
 bool CUIXmlInit::InitFrameLine(CUIXml& xml_doc, LPCSTR path, int index, CUIFrameLineWnd* pWnd)
 {
-	R_ASSERT3(xml_doc.NavigateToNode(path,index), "XML node not found", path);
+	XML_NODE* node = xml_doc.NavigateToNode(path, index);
+	R_ASSERT3(node, "XML node not found", path);
 
-	string256 buf;
-
-	bool stretch_flag = xml_doc.ReadAttribInt(path, index, "stretch") ? true : false;
-	R_ASSERT(stretch_flag==false);
-	//.	pWnd->SetStretchTexture( stretch_flag );
-
-	Fvector2 pos, size;
-	pos.x = xml_doc.ReadAttribFlt(path, index, "x");
-	pos.y = xml_doc.ReadAttribFlt(path, index, "y");
-
-	InitAlignment(xml_doc, path, index, pos.x, pos.y, pWnd);
-
-	size.x = xml_doc.ReadAttribFlt(path, index, "width");
-	size.y = xml_doc.ReadAttribFlt(path, index, "height");
-	bool vertical = !!xml_doc.ReadAttribInt(path, index, "vertical");
-
-	strconcat(sizeof(buf), buf, path, ":texture");
-	shared_str base_name = xml_doc.Read(buf, index, NULL);
-
-	VERIFY(base_name);
-
-	u32 color = GetColor(xml_doc, buf, index, 0xff);
-	pWnd->SetTextureColor(color);
-
-	InitWindow(xml_doc, path, index, pWnd);
-	pWnd->InitFrameLineWnd(*base_name, pos, size, !vertical);
+	InitFrameLineNode(xml_doc, node, pWnd);
 	return true;
 }
 
 bool CUIXmlInit::InitCustomEdit(CUIXml& xml_doc, LPCSTR path, int index, CUICustomEdit* pWnd)
 {
-	InitStatic(xml_doc, path, index, pWnd);
+	XML_NODE* node = xml_doc.NavigateToNode(path, index);
+	R_ASSERT4(node, "XML node not found", path, xml_doc.m_xml_file_name);
+
+	InitStaticNode(xml_doc, node, pWnd);
 	pWnd->InitCustomEdit(pWnd->GetWndPos(), pWnd->GetWndSize());
 
-	string256 foo;
-	u32 color;
-	strconcat(sizeof(foo), foo, path, ":text_color:e");
-	if (xml_doc.NavigateToNode(foo, index))
+	if (XML_NODE* tc = node->FirstChild("text_color"))
 	{
-		color = GetColor(xml_doc, foo, index, 0x00);
-		pWnd->TextItemControl()->SetTextColor(color);
+		if (XML_NODE* n = tc->FirstChild("e"))
+			pWnd->TextItemControl()->SetTextColor(GetColorNode(xml_doc, n, 0x00));
 	}
 
-	int max_count = xml_doc.ReadAttribInt(path, index, "max_symb_count", 0);
-	bool num_only = (xml_doc.ReadAttribInt(path, index, "num_only", 0) == 1);
-	bool read_only = (xml_doc.ReadAttribInt(path, index, "read_only", 0) == 1);
-	bool file_name_mode = (xml_doc.ReadAttribInt(path, index, "file_name_mode", 0) == 1);
+	int max_count = xml_doc.ReadAttribInt(node, "max_symb_count", 0);
+	bool num_only = (xml_doc.ReadAttribInt(node, "num_only", 0) == 1);
+	bool read_only = (xml_doc.ReadAttribInt(node, "read_only", 0) == 1);
+	bool file_name_mode = (xml_doc.ReadAttribInt(node, "file_name_mode", 0) == 1);
 
 	if (file_name_mode || read_only || num_only || 0 < max_count)
 	{
 		if (max_count <= 0)
-		{
 			max_count = 32;
-		}
 		pWnd->Init(max_count, num_only, read_only, file_name_mode);
 	}
 
-	if (xml_doc.ReadAttribInt(path, index, "password", 0))
-	{
+	if (xml_doc.ReadAttribInt(node, "password", 0))
 		pWnd->SetPasswordMode();
-	}
+
 	return true;
 }
 
 bool CUIXmlInit::InitEditBox(CUIXml& xml_doc, LPCSTR path, int index, CUIEditBox* pWnd)
 {
-	InitCustomEdit(xml_doc, path, index, pWnd);
+	XML_NODE* node = xml_doc.NavigateToNode(path, index);
+	R_ASSERT4(node, "XML node not found", path, xml_doc.m_xml_file_name);
 
-	InitTexture(xml_doc, path, index, pWnd);
-	InitOptionsItem(xml_doc, path, index, pWnd);
+	InitStaticNode(xml_doc, node, pWnd);
+	pWnd->InitCustomEdit(pWnd->GetWndPos(), pWnd->GetWndSize());
+
+	if (XML_NODE* tc = node->FirstChild("text_color"))
+	{
+		if (XML_NODE* n = tc->FirstChild("e"))
+			pWnd->TextItemControl()->SetTextColor(GetColorNode(xml_doc, n, 0x00));
+	}
+
+	int max_count = xml_doc.ReadAttribInt(node, "max_symb_count", 0);
+	bool num_only = (xml_doc.ReadAttribInt(node, "num_only", 0) == 1);
+	bool read_only = (xml_doc.ReadAttribInt(node, "read_only", 0) == 1);
+	bool file_name_mode = (xml_doc.ReadAttribInt(node, "file_name_mode", 0) == 1);
+	if (file_name_mode || read_only || num_only || 0 < max_count)
+	{
+		if (max_count <= 0)
+			max_count = 32;
+		pWnd->Init(max_count, num_only, read_only, file_name_mode);
+	}
+	if (xml_doc.ReadAttribInt(node, "password", 0))
+		pWnd->SetPasswordMode();
+
+	InitTextureNode(xml_doc, node, pWnd);
+	InitOptionsItemNode(xml_doc, node, pWnd);
 
 	return true;
 }
@@ -1324,98 +1257,8 @@ bool CUIXmlInit::InitTextureOffset(CUIXml& xml_doc, LPCSTR path, int index, CUIS
 
 bool CUIXmlInit::InitMultiTexture(CUIXml& xml_doc, LPCSTR path, int index, CUI3tButton* pWnd)
 {
-	string256 buff;
-	bool success = false;
-
-	strconcat(sizeof(buff), buff, path, ":texture");
-	shared_str texture = xml_doc.Read(buff, index, NULL);
-
-	if (texture.size() > 0)
-	{
-		pWnd->InitTexture(*texture);
-		return true;
-	}
-
-	strconcat(sizeof(buff), buff, path, ":texture_e");
-	texture = xml_doc.Read(buff, index, NULL);
-	if (texture.size())
-	{
-		if (pWnd->m_background)
-		{
-			pWnd->m_background->InitState(S_Enabled, texture.c_str());
-		}
-		else if (pWnd->m_back_frameline)
-		{
-			pWnd->m_back_frameline->InitState(S_Enabled, texture.c_str(), pWnd->vertical);
-		}
-		else if (pWnd->m_back_framewindow)
-		{
-			pWnd->m_back_framewindow->InitState(S_Enabled, texture.c_str());
-		}
-		success = true;
-	}
-
-	strconcat(sizeof(buff), buff, path, ":texture_t");
-	texture = xml_doc.Read(buff, index, NULL);
-	if (texture.size())
-	{
-		if (pWnd->m_background)
-		{
-			pWnd->m_background->InitState(S_Touched, texture.c_str());
-		}
-		else if (pWnd->m_back_frameline)
-		{
-			pWnd->m_back_frameline->InitState(S_Touched, texture.c_str(), pWnd->vertical);
-		}
-		else if (pWnd->m_back_framewindow)
-		{
-			pWnd->m_back_framewindow->InitState(S_Touched, texture.c_str());
-		}
-		success = true;
-	}
-
-	strconcat(sizeof(buff), buff, path, ":texture_d");
-	texture = xml_doc.Read(buff, index, NULL);
-	if (texture.size())
-	{
-		if (pWnd->m_background)
-		{
-			pWnd->m_background->InitState(S_Disabled, texture.c_str());
-		}
-		else if (pWnd->m_back_frameline)
-		{
-			pWnd->m_back_frameline->InitState(S_Disabled, texture.c_str(), pWnd->vertical);
-		}
-		else if (pWnd->m_back_framewindow)
-		{
-			pWnd->m_back_framewindow->InitState(S_Disabled, texture.c_str());
-		}
-		success = true;
-	}
-
-	strconcat(sizeof(buff), buff, path, ":texture_h");
-	texture = xml_doc.Read(buff, index, NULL);
-	if (texture.size())
-	{
-		if (pWnd->m_background)
-		{
-			pWnd->m_background->InitState(S_Highlighted, texture.c_str());
-		}
-		else if (pWnd->m_back_frameline)
-		{
-			pWnd->m_back_frameline->InitState(S_Highlighted, texture.c_str(), pWnd->vertical);
-		}
-		else if (pWnd->m_back_framewindow)
-		{
-			pWnd->m_back_framewindow->InitState(S_Highlighted, texture.c_str());
-		}
-		success = true;
-	}
-
-	if (success)
-		pWnd->TextureOn();
-
-	return success;
+	XML_NODE* node = xml_doc.NavigateToNode(path, index);
+	return InitMultiTextureNode(xml_doc, node, pWnd);
 }
 
 
@@ -1478,51 +1321,41 @@ void CUIXmlInit::InitColorDefs()
 
 bool CUIXmlInit::InitScrollView(CUIXml& xml_doc, LPCSTR path, int index, CUIScrollView* pWnd)
 {
-	R_ASSERT4(xml_doc.NavigateToNode(path,index), "XML node not found", path, xml_doc.m_xml_file_name);
+	XML_NODE* node = xml_doc.NavigateToNode(path, index);
+	R_ASSERT4(node, "XML node not found", path, xml_doc.m_xml_file_name);
 
-	InitWindow(xml_doc, path, index, pWnd);
-	pWnd->SetRightIndention(xml_doc.ReadAttribFlt(path, index, "right_ident", 0.0f));
-	pWnd->SetLeftIndention(xml_doc.ReadAttribFlt(path, index, "left_ident", 0.0f));
-	pWnd->SetUpIndention(xml_doc.ReadAttribFlt(path, index, "top_indent", 0.0f));
-	pWnd->SetDownIndention(xml_doc.ReadAttribFlt(path, index, "bottom_indent", 0.0f));
+	InitWindowNode(xml_doc, node, pWnd);
+	pWnd->SetRightIndention(xml_doc.ReadAttribFlt(node, "right_ident", 0.0f));
+	pWnd->SetLeftIndention(xml_doc.ReadAttribFlt(node, "left_ident", 0.0f));
+	pWnd->SetUpIndention(xml_doc.ReadAttribFlt(node, "top_indent", 0.0f));
+	pWnd->SetDownIndention(xml_doc.ReadAttribFlt(node, "bottom_indent", 0.0f));
 
-	float vi = xml_doc.ReadAttribFlt(path, index, "vert_interval", 0.0f);
-	pWnd->m_vertInterval = (vi);
+	pWnd->m_vertInterval = xml_doc.ReadAttribFlt(node, "vert_interval", 0.0f);
 
-	bool bInverseDir = (1 == xml_doc.ReadAttribInt(path, index, "inverse_dir", 0));
+	bool bInverseDir = (1 == xml_doc.ReadAttribInt(node, "inverse_dir", 0));
 	pWnd->m_flags.set(CUIScrollView::eInverseDir, bInverseDir);
 
-	pWnd->SetScrollBarProfile(xml_doc.ReadAttrib(path, index, "scroll_profile", "default"));
-
+	pWnd->SetScrollBarProfile(xml_doc.ReadAttrib(node, "scroll_profile", "default"));
 	pWnd->InitScrollView();
 
-	bool bVertFlip = (1 == xml_doc.ReadAttribInt(path, index, "flip_vert", 0));
+	bool bVertFlip = (1 == xml_doc.ReadAttribInt(node, "flip_vert", 0));
 	pWnd->SetVertFlip(bVertFlip);
 
-	bool b = (1 == xml_doc.ReadAttribInt(path, index, "always_show_scroll", 1));
-
+	bool b = (1 == xml_doc.ReadAttribInt(node, "always_show_scroll", 1));
 	pWnd->SetFixedScrollBar(b);
 
-	b = (1 == xml_doc.ReadAttribInt(path, index, "can_select", 0));
-
+	b = (1 == xml_doc.ReadAttribInt(node, "can_select", 0));
 	pWnd->m_flags.set(CUIScrollView::eItemsSelectabe, b);
 
-	/////////////////////////////////////////////////////////////////////
-	int tabsCount = xml_doc.GetNodesNum(path, index, "text");
-
-	XML_NODE* _stored_root = xml_doc.GetLocalRoot();
-	xml_doc.SetLocalRoot(xml_doc.NavigateToNode(path, index));
-
-	for (int i = 0; i < tabsCount; ++i)
+	for (XML_NODE* t = node->FirstChild("text"); t; t = node->IterateChildren("text", t))
 	{
 		CUITextWnd* newText = xr_new<CUITextWnd>();
-		InitText(xml_doc, "text", i, &newText->TextItemControl());
+		InitTextNode(xml_doc, t, &newText->TextItemControl());
 		newText->SetTextComplexMode(true);
 		newText->SetWidth(pWnd->GetDesiredChildWidth());
 		newText->AdjustHeightToText();
 		pWnd->AddWindow(newText, true);
 	}
-	xml_doc.SetLocalRoot(_stored_root);
 	return true;
 }
 
@@ -1530,76 +1363,72 @@ bool CUIXmlInit::InitListBox(CUIXml& xml_doc, LPCSTR path, int index, CUIListBox
 {
 	InitScrollView(xml_doc, path, index, pWnd);
 
-	string512 _path;
+	XML_NODE* node = xml_doc.NavigateToNode(path, index);
 	u32 t_color;
 	CGameFont* pFnt;
-	strconcat(sizeof(_path), _path, path, ":font");
-	InitFont(xml_doc, _path, index, t_color, pFnt);
-
+	InitFontNode(xml_doc, node ? node->FirstChild("font") : NULL, t_color, pFnt);
 	pWnd->SetTextColor(t_color);
 	pWnd->SetFont(pFnt);
 
-	float h = xml_doc.ReadAttribFlt(path, index, "item_height", 20.0f);
+	float h = node ? xml_doc.ReadAttribFlt(node, "item_height", 20.0f) : 20.0f;
 	pWnd->SetItemHeight(h);
 
 	// demonized: complex mode support for item list
-	pWnd->bComplexMode = xml_doc.ReadAttribInt("properties_box:list", 0, "complex_mode", 0);
-	pWnd->bLineWrap = xml_doc.ReadAttribInt("properties_box:list", 0, "line_wrap", 1);
+	XML_NODE* prop_list = xml_doc.NavigateToNode("properties_box:list", 0);
+	pWnd->bComplexMode = prop_list ? xml_doc.ReadAttribInt(prop_list, "complex_mode", 0) : 0;
+	pWnd->bLineWrap = prop_list ? xml_doc.ReadAttribInt(prop_list, "line_wrap", 1) : 1;
 
 	return true;
 }
 
 bool CUIXmlInit::InitTrackBar(CUIXml& xml_doc, LPCSTR path, int index, CUITrackBar* pWnd)
 {
-	InitWindow(xml_doc, path, 0, pWnd);
+	XML_NODE* node0 = xml_doc.NavigateToNode(path, 0);
+	R_ASSERT4(node0, "XML node not found", path, xml_doc.m_xml_file_name);
+	XML_NODE* node = (index == 0) ? node0 : xml_doc.NavigateToNode(path, index);
+
+	InitWindowNode(xml_doc, node0, pWnd);
 	pWnd->InitTrackBar(pWnd->GetWndPos(), pWnd->GetWndSize());
-	int is_integer = xml_doc.ReadAttribInt(path, index, "is_integer", 0);
+	int is_integer = node ? xml_doc.ReadAttribInt(node, "is_integer", 0) : 0;
 	pWnd->SetType(!is_integer);
-	InitOptionsItem(xml_doc, path, 0, pWnd);
+	InitOptionsItemNode(xml_doc, node0, pWnd);
 
-	int invert = xml_doc.ReadAttribInt(path, index, "invert", 0);
+	int invert = node ? xml_doc.ReadAttribInt(node, "invert", 0) : 0;
 	pWnd->SetInvert(!!invert);
-	float step = xml_doc.ReadAttribFlt(path, index, "step", 0.1f);
+	float step = node ? xml_doc.ReadAttribFlt(node, "step", 0.1f) : 0.1f;
 	pWnd->SetStep(step);
-
 
 	return true;
 }
 
 bool CUIXmlInit::InitComboBox(CUIXml& xml_doc, LPCSTR path, int index, CUIComboBox* pWnd)
 {
+	XML_NODE* node = xml_doc.NavigateToNode(path, index);
+	R_ASSERT4(node, "XML node not found", path, xml_doc.m_xml_file_name);
+
 	u32 color;
 	CGameFont* pFont;
 
-	pWnd->SetListLength(xml_doc.ReadAttribInt(path, index, "list_length", 4));
+	pWnd->SetListLength(xml_doc.ReadAttribInt(node, "list_length", 4));
 
-	InitWindow(xml_doc, path, index, pWnd);
+	InitWindowNode(xml_doc, node, pWnd);
 	pWnd->InitComboBox(pWnd->GetWndPos(), pWnd->GetWidth());
-	InitOptionsItem(xml_doc, path, index, pWnd);
+	InitOptionsItemNode(xml_doc, node, pWnd);
 
-	bool b = (1 == xml_doc.ReadAttribInt(path, index, "always_show_scroll", 1));
-
+	bool b = (1 == xml_doc.ReadAttribInt(node, "always_show_scroll", 1));
 	pWnd->m_list_box.SetFixedScrollBar(b);
 
-	string512 _path;
-	strconcat(sizeof(_path), _path, path, ":list_font");
-	InitFont(xml_doc, _path, index, color, pFont);
+	InitFontNode(xml_doc, node->FirstChild("list_font"), color, pFont);
 	//.	pWnd->SetFont				(pFont);
 	pWnd->m_list_box.SetFont(pFont);
 	pWnd->m_list_box.SetTextColor(color);
 
-	strconcat(sizeof(_path), _path, path, ":text_color:e");
-	if (xml_doc.NavigateToNode(_path, index))
+	if (XML_NODE* tc = node->FirstChild("text_color"))
 	{
-		color = GetColor(xml_doc, _path, index, 0x00);
-		pWnd->SetTextColor(color);
-	}
-
-	strconcat(sizeof(_path), _path, path, ":text_color:d");
-	if (xml_doc.NavigateToNode(_path, index))
-	{
-		color = GetColor(xml_doc, _path, index, 0x00);
-		pWnd->SetTextColorD(color);
+		if (XML_NODE* n = tc->FirstChild("e"))
+			pWnd->SetTextColor(GetColorNode(xml_doc, n, 0x00));
+		if (XML_NODE* n = tc->FirstChild("d"))
+			pWnd->SetTextColorD(GetColorNode(xml_doc, n, 0x00));
 	}
 
 	return true;

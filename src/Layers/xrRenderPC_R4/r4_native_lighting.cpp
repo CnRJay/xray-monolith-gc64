@@ -920,6 +920,7 @@ bool CNativeLighting::ApplyFusedSceneComposite(
 	ID3D11ShaderResourceView* contactSrv,
 	ID3D11ShaderResourceView* ssrSrv,
 	ID3D11ShaderResourceView* gtaoSrv,
+	ID3D11ShaderResourceView* puddleMaskSrv,
 	bool enablePBR,
 	bool enableClustered,
 	bool enablePOM,
@@ -962,7 +963,7 @@ bool CNativeLighting::ApplyFusedSceneComposite(
 	cb.vSunDirView.set(-vc.vSunDirView.x, -vc.vSunDirView.y, -vc.vSunDirView.z, vc.bSunActive ? 1.0f : 0.0f);
 	cb.vSunColor.set(vc.vSunColor.x, vc.vSunColor.y, vc.vSunColor.z, clearSkyFactor);
 	cb.vPcssParams.set(0.0f, 0.0f, wantShadowedPBR ? 1.0f : 0.0f, 0.0f);
-	cb.vPcssExtra.set(0.0f, 0.0f, 0.0f, gtaoSrv ? 1.0f : 0.0f);
+	cb.vPcssExtra.set(0.0f, 0.0f, puddleMaskSrv ? 1.0f : 0.0f, gtaoSrv ? 1.0f : 0.0f);
 	cb.vPbrParams.set(ps_r4_native_pbr_lighting ? 1.0f : 0.0f, ps_r4_native_foliage_sss, ps_r4_native_pom_strength, 45.0f);
 	cb.vClusterParams.set(float(CLUSTER_GRID_X), float(CLUSTER_GRID_Y), float(CLUSTER_GRID_Z), float(m_clusterLightCount));
 	cb.vClusterDepth.set(zNear, zFar, logScale, logBias);
@@ -982,10 +983,11 @@ bool CNativeLighting::ApplyFusedSceneComposite(
 		.ReadSRV(ssrSrv)
 		.ReadSRV(gtaoSrv)
 		.ReadSRV(wantShadowedPBR ? m_shadowedSpecSrv : nullptr)
+		.ReadSRV(puddleMaskSrv)
 		.WriteRTV(sceneRtv)
 		.Execute(HW.pContext, [&](ID3D11DeviceContext* ctx)
 		{
-			ID3D11ShaderResourceView* srvs[10] = {
+			ID3D11ShaderResourceView* srvs[11] = {
 				posSrv,
 				colorSrv,
 				pcssSrv,
@@ -995,11 +997,12 @@ bool CNativeLighting::ApplyFusedSceneComposite(
 				wantCluster ? m_clusterIndicesSrv : nullptr,
 				ssrSrv,
 				gtaoSrv,
-				wantShadowedPBR ? m_shadowedSpecSrv : nullptr
+				wantShadowedPBR ? m_shadowedSpecSrv : nullptr,
+				puddleMaskSrv
 			};
 			ID3D11SamplerState* smps[1] = { m_smpLinearClamp };
 			DrawFullscreenPass(ctx, sceneRtv, m_vsFullscreen, ps, m_cb,
-				srvs, 10, smps, 1, m_blendComposite, m_rsNoCull, m_dsDisable, width, height);
+				srvs, 11, smps, 1, m_blendComposite, m_rsNoCull, m_dsDisable, width, height);
 		});
 
 	return true;

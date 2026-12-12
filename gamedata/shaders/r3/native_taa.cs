@@ -233,29 +233,40 @@ void main(uint3 id : SV_DispatchThreadID)
     float3 histRGB = SampleHistoryCatmullRom5(prevUV, vScreenParams.xy, vScreenParams.zw);
     float3 histYcc = RGBToYCoCg(KarisForward(histRGB));
 
-    // Stationary anti-flicker: when camera/pixel is still, high frame-to-frame luma delta is sub-pixel jitter
-    // (gravel speculars, pine needles, fences), NOT disocclusion — widen clamp and boost history stability.
-    float lumaContrast = abs(curYcc.x - histYcc.x) / max(max(curYcc.x, histYcc.x), 0.15f);
-    float stillAntiFlicker = (1.0f - motionFactor) * saturate(lumaContrast * 1.6f);
+    // Stationary anti-flicker vs. disocclusion:
+    // Measure how far history sits OUTSIDE the raw 3x3 neighborhood [minYcc, maxYcc].
+    // Stationary sub-pixel shimmer (gravel/grass/fences) stays close to the local 3x3 range,
+    // whereas a moving foreground weapon/NPC uncovering static background (vel == 0) has history
+    // far outside [minYcc, maxYcc] and must reject stale history immediately instead of smearing.
+    float3 rawClamped = clamp(histYcc, minYcc, maxYcc);
+    float outOfBox = length(histYcc - rawClamped);
+    float staticDisocc = smoothstep(0.025f, 0.11f, outOfBox);
 
-    float gamma = skyBorder
-        ? lerp(1.55f, 0.85f, motionFactor)
-        : lerp(1.75f, 0.90f, speedFactor);
+    float lumaContrast = abs(curYcc.x - histYcc.x) / max(max(curYcc.x, histYcc.x), 0.15f);
+    float stillAntiFlicker = (1.0f - motionFactor) * (1.0f - staticDisocc) * (isHud ? 0.0f : 1.0f)
+                           * saturate(lumaContrast * 1.6f);
+
+    float gamma = isHud
+        ? lerp(1.10f, 0.75f, speedFactor)
+        : (skyBorder
+            ? lerp(1.55f, 0.85f, motionFactor)
+            : lerp(1.75f, 0.90f, speedFactor));
     gamma += stillAntiFlicker * 0.45f;
+    gamma = lerp(gamma, 0.75f, staticDisocc);
 
     float3 aabbMin = max(minYcc, m1 - gamma * sigma);
     float3 aabbMax = min(maxYcc, m1 + gamma * sigma);
     float3 clippedYcc = ClipAABB(aabbMin, aabbMax, curYcc, histYcc);
 
-    // Adaptive temporal blend: ~95.5-97% history when stationary converges all 16 Halton samples cleanly;
-    // disocclusion relaxation only applies under actual motion so stationary high-frequency detail never oscillates.
+    // Adaptive temporal blend: ~95.5-97% history when truly stationary converges all 16 Halton samples cleanly;
+    // disocclusion relaxation fires under both pixel motion AND foreground-uncovered background (staticDisocc).
     float clipDist = length(histYcc - clippedYcc);
-    float disocc = saturate(clipDist * 8.0f) * motionFactor;
-    float baseWeight = lerp(0.955f, 0.68f, speedFactor);
-    float histWeight = baseWeight * (1.0f - disocc * 0.45f) * (1.0f - saturate(mvCenter.w * 4.0f));
-    histWeight = min(0.97f, histWeight + stillAntiFlicker * 0.015f);
+    float disocc = max(saturate(clipDist * 8.0f) * motionFactor, staticDisocc);
+    float baseWeight = isHud ? lerp(0.84f, 0.50f, speedFactor) : lerp(0.955f, 0.68f, speedFactor);
+    float histWeight = baseWeight * (1.0f - disocc * 0.82f) * (1.0f - saturate(mvCenter.w * 4.0f));
+    histWeight = min(isHud ? 0.85f : 0.97f, histWeight + stillAntiFlicker * 0.015f);
     if (skyBorder)
-        histWeight = min(histWeight, lerp(0.95f, 0.82f, motionFactor));
+        histWeight = min(histWeight, lerp(0.95f, 0.78f, max(motionFactor, staticDisocc)));
 
     float3 blendedYcc = lerp(curYcc, clippedYcc, saturate(histWeight));
     float3 outRGB = KarisInverse(YCoCgToRGB(blendedYcc));

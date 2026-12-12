@@ -231,6 +231,15 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 		if (ps_r__svp_stats && !Device.m_SecondViewport.m_render_pass_is_svp && item.ssa < r_ssaLOD_A) ++svp_stats_tiny; // overlay count only, main view
 		dxRender_Visual* V = item.pVisual;
 		VERIFY(V && V->shader._get());
+		if (Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp)
+		{
+			// Weapon muzzle flash / shell / smoke particles submit through CParticlesObject into
+			// mapDynamicSorted (not mapHUDSorted), so suppress player HUD weapon FX unconditionally
+			// on the SVP pass while keeping enemy NPC muzzle flashes (GetHudMode() == FALSE) visible.
+			IParticleCustom* particle = V->dcast_ParticleCustom();
+			if (particle && particle->GetHudMode() && particle->GetWeaponFX())
+				continue;
+		}
 		if (s_svp_objective_suppress_wpnfx)
 		{
 			SSvpHudAdmission admission;
@@ -254,9 +263,6 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 					texture ? texture->cName.c_str() : "?");
 			}
 			if (admission.reject)
-				continue;
-			IParticleCustom* particle = V->dcast_ParticleCustom();
-			if (particle && particle->GetHudMode() && particle->GetWeaponFX())
 				continue;
 		}
 		RCache.set_Element(item.pSE);

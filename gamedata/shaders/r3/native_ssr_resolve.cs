@@ -10,6 +10,7 @@ Texture2D<float4>   g_Position      : register(t2);
 Texture2D<float4>   g_MotionVectors : register(t4);
 #endif
 Texture2D<float4>   g_SsrHistory    : register(t3);
+Texture2D<float2>   g_PuddleMask    : register(t5);
 
 SamplerState g_SmpLinear : register(s0);
 
@@ -24,7 +25,7 @@ void main(uint3 id : SV_DispatchThreadID)
 
     float4 meta = g_SsrMeta.Load(int3(id.xy, 0));
     float reflectWeight = meta.r;
-    if (reflectWeight < 0.015f)
+    if (reflectWeight < 0.012f)
     {
         g_SsrResolved[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
@@ -47,11 +48,14 @@ void main(uint3 id : SV_DispatchThreadID)
     float3 centerN = UnpackGBufNormal(cPos.xy);
     float4 centerRaw = g_SsrRaw.Load(int3(id.xy, 0));
     float roughness = meta.g;
+    float puddleMask = (vPuddleParams.y > 0.5f) ? g_PuddleMask.Load(int3(id.xy, 0)).r : 0.0f;
 
-    // Roughness-adaptive 3x3 spatial reuse: mirror puddles stay razor-sharp, rough wet asphalt & HUD weapons gather smoothly
     const bool isHud = (hudMask > 0.5f);
+    const bool isMirrorPuddle = (!isHud && puddleMask > 0.25f && roughness < 0.06f);
+
+    // Mirror puddles stay pixel-for-pixel razor sharp (skip spatial blur!); rough surfaces gather smoothly
     int stride = (!isHud && roughness > 0.28f) ? 2 : 1;
-    float spatialMix = smoothstep(0.06f, 0.26f, roughness);
+    float spatialMix = isMirrorPuddle ? 0.0f : smoothstep(0.06f, 0.26f, roughness);
     if (isHud)
         spatialMix = max(spatialMix, 0.80f);
     float invDepthSigma = 1.0f / max(centerZ * 0.035f, 0.025f);
@@ -78,7 +82,7 @@ void main(uint3 id : SV_DispatchThreadID)
     {
         int2 sp = clamp(int2(id.xy) + kOff[i] * stride, int2(0, 0), int2(dims) - 1);
         float4 sMeta = g_SsrMeta.Load(int3(sp, 0));
-        if (sMeta.r < 0.015f)
+        if (sMeta.r < 0.012f)
             continue;
 
 #ifdef USE_MSAA
@@ -96,20 +100,24 @@ void main(uint3 id : SV_DispatchThreadID)
         float w = kBase[i] * wDepth * wNorm * wRough;
 
         float3 sRgb = g_SsrRaw.Load(int3(sp, 0)).rgb;
-        sumRgb += sRgb * (w * lerp(0.25f, 1.0f, spatialMix));
-        sumW += (w * lerp(0.25f, 1.0f, spatialMix));
+        if (!isMirrorPuddle)
+        {
+            float sw = w * lerp(0.25f, 1.0f, spatialMix);
+            sumRgb += sRgb * sw;
+            sumW += sw;
+        }
 
         m1 += sRgb * w;
         m2 += sRgb * sRgb * w;
         mW += w;
     }
 
-    float3 spatialRgb = sumRgb / max(sumW, 1e-4f);
+    float3 spatialRgb = isMirrorPuddle ? centerRaw.rgb : (sumRgb / max(sumW, 1e-4f));
     float3 mean = m1 / max(mW, 1e-4f);
     float3 stddev = sqrt(max(m2 / max(mW, 1e-4f) - mean * mean, 0.0f));
 
     float3 resolved = spatialRgb;
-    float temporalMax = vSsrConfig.z;
+    float temporalMax = isMirrorPuddle ? min(vSsrConfig.z, 0.42f) : vSsrConfig.z;
 
     // Reflection-parallax temporal reprojection using reflected hit distance (prevents puddle smearing)
     if (temporalMax > 0.001f && !isHud)
@@ -130,12 +138,13 @@ void main(uint3 id : SV_DispatchThreadID)
                 float4 hist = g_SsrHistory.SampleLevel(g_SmpLinear, prevUv, 0.0f);
                 if (!any(isnan(hist)) && !any(isinf(hist)) && hist.a > 0.01f)
                 {
-                    float3 clipMin = max(mean - stddev * 1.4f, 0.0f);
-                    float3 clipMax = mean + stddev * 1.4f + 0.02f;
+                    float clampSigma = isMirrorPuddle ? 0.95f : 1.4f;
+                    float3 clipMin = max(mean - stddev * clampSigma, 0.0f);
+                    float3 clipMax = mean + stddev * clampSigma + 0.015f;
                     float3 clampedHist = clamp(hist.rgb, clipMin, clipMax);
 
                     float2 velPx = abs(prevUv - uv) * vScreenParams.xy;
-                    float velReject = saturate(1.0f - length(velPx) * 0.025f);
+                    float velReject = saturate(1.0f - length(velPx) * (isMirrorPuddle ? 0.05f : 0.025f));
                     float wBlend = temporalMax * velReject;
                     resolved = lerp(resolved, clampedHist, wBlend);
                 }

@@ -75,6 +75,7 @@ namespace
 	{
 		switch (preset)
 		{
+		case 5:  return sl::DLSSPreset::ePresetE;
 		case 6:  return sl::DLSSPreset::ePresetF;
 		case 10: return sl::DLSSPreset::ePresetJ;
 		case 11: return sl::DLSSPreset::ePresetK;
@@ -82,6 +83,33 @@ namespace
 		case 13: return sl::DLSSPreset::ePresetM;
 		default: return sl::DLSSPreset::eDefault;
 		}
+	}
+
+	bool ShouldPreferFastCnn(const DXGI_ADAPTER_DESC& desc)
+	{
+		// Turing (RTX 20), Ampere (RTX 30), Laptop/Max-Q GPUs, and <= 8 GB VRAM cards suffer heavy
+		// fixed Tensor-core overhead under the DLSS 4 Transformer model (Preset K), which can make
+		// DLSS Performance / Ultra Performance slower than Native AA. Using CNN Preset E on upscaled
+		// modes keeps DLSS consistently faster than Native AA on these GPUs.
+		if (desc.DedicatedVideoMemory > 0 && desc.DedicatedVideoMemory <= (SIZE_T(8704) * 1024u * 1024u))
+			return true;
+
+		std::wstring name(desc.Description);
+		for (wchar_t& ch : name)
+			ch = towlower(ch);
+
+		static const wchar_t* const kFastCnnTokens[] = {
+			L"laptop", L"max-q", L"rtx 20", L"rtx 30", L"titan rtx", L"quadro rtx",
+			L"2050", L"2060", L"2070", L"2080",
+			L"3050", L"3060", L"3070", L"3080", L"3090",
+			L"4050", L"4060"
+		};
+		for (const wchar_t* tok : kFastCnnTokens)
+		{
+			if (name.find(tok) != std::wstring::npos)
+				return true;
+		}
+		return false;
 	}
 
 	sl::float4x4 ToSlMatrix(const Fmatrix& m)
@@ -119,6 +147,8 @@ bool CStreamlineManager::Init(ID3D11Device* device, IDXGIAdapter* adapter, void*
 		Msg("* [SL] Non-NVIDIA adapter (0x%04X); NVIDIA Streamline disabled.", desc.VendorId);
 		return false;
 	}
+
+	m_preferFastCnn = ShouldPreferFastCnn(desc);
 
 	// Resolve executable directory (bin\) so MO2 working directory never breaks plugin discovery
 	wchar_t exePath[MAX_PATH] = {};
@@ -267,10 +297,11 @@ bool CStreamlineManager::Init(ID3D11Device* device, IDXGIAdapter* adapter, void*
 	}
 
 	m_initialized = true;
-	Msg("* [SL] NVIDIA Streamline DX11 initialized: DLSS [%s], Reflex [%s], PCL [%s].",
+	Msg("* [SL] NVIDIA Streamline DX11 initialized: DLSS [%s], Reflex [%s], PCL [%s], AutoPreset [%s].",
 		m_dlssSupported ? "Ready" : "Unsupported",
 		m_reflexSupported ? "Ready" : "Unsupported",
-		m_pclSupported ? "Ready" : "Unsupported");
+		m_pclSupported ? "Ready" : "Unsupported",
+		m_preferFastCnn ? "Fast-CNN (Preset E upscaled / K DLAA)" : "Transformer (Preset K / E UltraPerf)");
 	return true;
 }
 
@@ -290,6 +321,7 @@ void CStreamlineManager::Shutdown()
 	m_dlssSupported = false;
 	m_reflexSupported = false;
 	m_pclSupported = false;
+	m_preferFastCnn = false;
 	m_appliedReflexMode = -1;
 	m_appliedReflexLimitUs = 0;
 	m_simFrameIndex = 0;
@@ -505,14 +537,25 @@ bool CStreamlineManager::EvaluateDLSS(ID3D11DeviceContext* ctx, const SStreamlin
 
 		if (in.preset == 0)
 		{
-			// Auto (Recommended): Fast DLSS 4 Transformer (Preset K) across all quality modes
-			// so Performance and Ultra Performance deliver consistent, smooth FPS gains over Quality/Balanced.
+			// Auto (Recommended): Adapt AI model to GPU tier so upscaled DLSS modes always beat Native AA.
+			// Turing/Ampere/mobile/<=8GB GPUs use fast CNN (Preset E) on upscaled modes and Preset K for DLAA;
+			// Ada/Blackwell desktop GPUs (>8GB) use Transformer Preset K (and Preset E for Ultra Performance).
 			opts.dlaaPreset = sl::DLSSPreset::ePresetK;
-			opts.qualityPreset = sl::DLSSPreset::ePresetK;
-			opts.balancedPreset = sl::DLSSPreset::ePresetK;
-			opts.performancePreset = sl::DLSSPreset::ePresetK;
-			opts.ultraPerformancePreset = sl::DLSSPreset::ePresetK;
 			opts.ultraQualityPreset = sl::DLSSPreset::ePresetK;
+			if (m_preferFastCnn)
+			{
+				opts.qualityPreset = sl::DLSSPreset::ePresetE;
+				opts.balancedPreset = sl::DLSSPreset::ePresetE;
+				opts.performancePreset = sl::DLSSPreset::ePresetE;
+				opts.ultraPerformancePreset = sl::DLSSPreset::ePresetE;
+			}
+			else
+			{
+				opts.qualityPreset = sl::DLSSPreset::ePresetK;
+				opts.balancedPreset = sl::DLSSPreset::ePresetK;
+				opts.performancePreset = sl::DLSSPreset::ePresetK;
+				opts.ultraPerformancePreset = sl::DLSSPreset::ePresetE;
+			}
 		}
 		else if (in.preset == 1)
 		{

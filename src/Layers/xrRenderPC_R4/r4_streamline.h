@@ -82,6 +82,7 @@ private:
 	bool m_dlssSupported = false;
 	bool m_reflexSupported = false;
 	bool m_pclSupported = false;
+	bool m_preferFastCnn = false; // Turing/Ampere/mobile/<=8GB GPUs where Transformer overhead outweighs scaled-res savings
 
 	int m_appliedReflexMode = -1;
 	u32 m_appliedReflexLimitUs = 0;
