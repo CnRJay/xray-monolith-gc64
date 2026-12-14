@@ -48,7 +48,7 @@ Higher FPS, smoother combat, faster loading, 64-bit script memory, 3D volumetric
 </div>
 
 > [!TIP]
-> **G.A.M.M.A. Users:** This build is plug-and-play. Everything it needs (including **3DSS** for PIP scopes) is already included in G.A.M.M.A. Extract the release zip into your Anomaly folder, delete `appdata/shaders_cache`, and launch.
+> **G.A.M.M.A. Users:** This build is plug-and-play. Everything it needs (including **3DSS**, **SSS 24**, and **Atmospherics 2.69** support) is built in. Just extract the release zip into your Anomaly root folder, overwrite when prompted, and launch — no manual `shaders_cache` deletion needed.
 
 ---
 
@@ -144,17 +144,23 @@ Higher FPS, smoother combat, faster loading, 64-bit script memory, 3D volumetric
 
 ## Installation
 
-1. **Back up** your existing `bin/` and `gamedata/` folders in your Anomaly root directory.
-2. **Download** a release `.zip` from the [Releases page](https://github.com/CnRJay/xray-monolith-gc64/releases):
-   - **`STALKER-Anomaly-DX11_<tag>.zip`** (Recommended): Standard release build with profiling turned off for best FPS.
+1. **Back up** your existing `bin/` and `gamedata/` folders in your Anomaly root directory (optional, in case you want to roll back).
+2. **Download** the release `.zip` from the [Releases page](https://github.com/CnRJay/xray-monolith-gc64/releases):
+   - **`STALKER-Anomaly-DX11_<tag>.zip`** (Recommended): Standard release build with profiling turned off for best FPS (includes NVIDIA Streamline / DLSS 4.5 and AMD FSR 3.1.2 support).
    - **`STALKER-Anomaly-ProfiledDX11_<tag>.zip`** (Optional): Includes Optick CPU/GPU profiling (`prof_capture`) for benchmarking and bug reports.
-3. **Extract** the archive directly into your `ANOMALY` root folder so `bin/AnomalyDX11.exe` and `gamedata/` overwrite cleanly.
-   - *One executable works on all 64-bit CPUs (AVX2 and AVX-512 are detected automatically at runtime; no separate AVX2 download needed), and LuaJIT 2.1 GC64 is built directly into the executable.*
-4. **Clear your shader cache** by deleting `appdata/shaders_cache` (and your MO2 overwrite folder if it contains one).
-5. **Launch** with **Anomaly (DX11)** (`bin/AnomalyDX11.exe`).
+3. **Extract** the archive directly into your **Anomaly root folder** (e.g. `C:\Games\ANOMALY\`) so `bin/` and `gamedata/` merge and overwrite existing files.
+   - *Do **not** install this as an MO2 mod — `bin/` must go directly into your Anomaly root folder.*
+   - *One executable works on all 64-bit CPUs (AVX2 / AVX-512 are detected automatically at runtime), and LuaJIT 2.1 GC64 is built directly into `AnomalyDX11.exe`.*
+4. **Launch** **Anomaly (DX11)** (`bin/AnomalyDX11.exe`) through Mod Organizer 2 or directly.
+   - *You do **not** need to delete `appdata/shaders_cache` anymore — the unified DX11 shader cache cleans up old caches and rebuilds changed shaders automatically.*
+   - *Existing saves from standard Modded Exes load automatically, and recommended engine defaults apply once on first launch without wiping your personal settings.*
 
-> [!IMPORTANT]
-> Always delete `appdata/shaders_cache` after updating the engine. Old cached shaders are the #1 cause of black screens, broken scopes, or crashes when loading a save.
+### Recommended FOMOD Settings (SSS 24 & Atmospherics 2.69)
+
+If you are installing or updating **Screen Space Shaders 24** or **Atmospherics 2.69** in MO2:
+- **Screen Space Shaders 24:** Install normally with your preferred visual modules (Terrain, Water, Puddles/Wetness, Rain, Flora, Shadows, etc.).
+- **Atmospherics 2.69:** Install with **SSS 24** support and your preferred weather/color preset. Leave **Experimental Grass Instancing** unchecked (the engine already includes built-in GPU grass instancing and shadows out of the box), and only check **Soundscape Overhaul Support** if you actually have Soundscape Overhaul installed.
+- **Avoid old overrides:** Disable outdated third-party shader patches built for older SSS versions (such as SSS 23.5 puddle/water overrides) so they don't overwrite SSS 24 / Atmospherics 2.69 shaders.
 
 ---
 
@@ -214,7 +220,7 @@ Everything works out of the box with recommended defaults. To tweak visuals or t
 <details>
 <summary><b>My screen is black when loading a save, but the HUD is visible.</b></summary>
 <br />
-Delete <code>appdata/shaders_cache</code> and relaunch. Old compiled shaders from a previous engine build are the most common cause of black screens.
+Check that both <code>bin/</code> and <code>gamedata/</code> from the release zip were extracted into your Anomaly root folder (not inside an MO2 mod), and make sure no outdated SSS 23.x shader overrides are active in MO2. If needed, you can still clear <code>appdata/shaders_cache</code> to force a fresh rebuild.
 </details>
 
 <details>

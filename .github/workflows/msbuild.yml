@@ -192,7 +192,14 @@ jobs:
                           out.append(line)
                   return "\n".join(out).strip()
               notes = extract(f"[{tag}]") or extract()
-          Path("release_notes.md").write_text(notes + "\n" if notes else "", encoding="utf-8")
+          quick_install = (
+              "\n\n---\n\n"
+              "**Quick Install:**\n"
+              f"1. Download `STALKER-Anomaly-DX11_{__import__('os').environ['RELEASE_TAG']}.zip` below.\n"
+              "2. Extract `bin/` and `gamedata/` directly into your **Anomaly root folder** (overwrite when prompted — do not install as an MO2 mod).\n"
+              "3. Launch **Anomaly (DX11)** as usual. No manual `shaders_cache` deletion needed; existing saves and G.A.M.M.A. / SSS 24 / Atmospherics 2.69 work out of the box.\n"
+          )
+          Path("release_notes.md").write_text((notes + quick_install) if notes else quick_install.lstrip(), encoding="utf-8")
 
       - name: Download artifacts
         uses: actions/download-artifact@v4.1.8
