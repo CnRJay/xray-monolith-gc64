@@ -48,7 +48,7 @@ Higher FPS, smoother combat, faster loading, 64-bit script memory, 3D volumetric
 </div>
 
 > [!TIP]
-> **G.A.M.M.A. Users:** This build is plug-and-play. Everything it needs (including **3DSS**, **SSS 24**, and **Atmospherics 2.69** support) is built in. Just extract the release zip into your Anomaly root folder, overwrite when prompted, and launch — no manual `shaders_cache` deletion needed.
+> **G.A.M.M.A. / MO2 Users:** This build is plug-and-play (including **3DSS**, **SSS 24**, and **Atmospherics 2.69** support). **Delete your existing `ANOMALY/gamedata/` folder first** (your MO2 mods live in `GAMMA/mods/`, not here), then extract our `bin/` and `gamedata/` into your Anomaly root folder and launch — no manual `shaders_cache` deletion needed.
 
 ---
 
@@ -144,14 +144,16 @@ Higher FPS, smoother combat, faster loading, 64-bit script memory, 3D volumetric
 
 ## Installation
 
-1. **Back up** your existing `bin/` and `gamedata/` folders in your Anomaly root directory (optional, in case you want to roll back).
-2. **Download** the release `.zip` from the [Releases page](https://github.com/CnRJay/xray-monolith-gc64/releases):
+1. **Back up** your existing `bin/` and `gamedata/` folders in your Anomaly root directory (optional, in case you want to roll back — or required if you manually install loose mods into `ANOMALY/gamedata/` without MO2).
+2. **Delete your existing `ANOMALY/gamedata/` folder** (MO2 / G.A.M.M.A. users):
+   - *All MO2 / G.A.M.M.A. mods live in `GAMMA/mods/`, not in `ANOMALY/gamedata/`. Deleting `ANOMALY/gamedata/` before extracting prevents leftover scripts or shaders from older engine builds or earlier betas (like removed scope/shader files) from causing conflicts.*
+3. **Download** the release `.zip` from the [Releases page](https://github.com/CnRJay/xray-monolith-gc64/releases):
    - **`STALKER-Anomaly-DX11_<tag>.zip`** (Recommended): Standard release build with profiling turned off for best FPS (includes NVIDIA Streamline / DLSS 4.5 and AMD FSR 3.1.2 support).
    - **`STALKER-Anomaly-ProfiledDX11_<tag>.zip`** (Optional): Includes Optick CPU/GPU profiling (`prof_capture`) for benchmarking and bug reports.
-3. **Extract** the archive directly into your **Anomaly root folder** (e.g. `C:\Games\ANOMALY\`) so `bin/` and `gamedata/` merge and overwrite existing files.
+4. **Extract** `bin/` and `gamedata/` directly into your **Anomaly root folder** (e.g. `C:\Games\ANOMALY\`), overwriting files in `bin/` when prompted.
    - *Do **not** install this as an MO2 mod — `bin/` must go directly into your Anomaly root folder.*
    - *One executable works on all 64-bit CPUs (AVX2 / AVX-512 are detected automatically at runtime), and LuaJIT 2.1 GC64 is built directly into `AnomalyDX11.exe`.*
-4. **Launch** **Anomaly (DX11)** (`bin/AnomalyDX11.exe`) through Mod Organizer 2 or directly.
+5. **Launch** **Anomaly (DX11)** (`bin/AnomalyDX11.exe`) through Mod Organizer 2 or directly.
    - *You do **not** need to delete `appdata/shaders_cache` anymore — the unified DX11 shader cache cleans up old caches and rebuilds changed shaders automatically.*
    - *Existing saves from standard Modded Exes load automatically, and recommended engine defaults apply once on first launch without wiping your personal settings.*
 
