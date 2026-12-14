@@ -328,7 +328,7 @@ void destroyEngine()
 }
 
 extern int psEngineCfgVer;
-static constexpr int CURRENT_ENGINE_CFG_VER = 7;
+static constexpr int CURRENT_ENGINE_CFG_VER = 8;
 
 static void migrateCvar(LPCSTR name, LPCSTR value)
 {
@@ -401,6 +401,15 @@ static void migrateUserConfig()
 		// to cut combat Lua callback overhead.
 		migrateCvar("g_enemy_manager_useful_cache_time", "1000");
 		psEngineCfgVer = 7;
+	}
+
+	if (psEngineCfgVer < 8)
+	{
+		// v8: Defer water and terrain wetness/puddles to shader-pack G-Buffer/water pipelines by default
+		// (both native toggles remain available in the Native Graphics menu).
+		migrateCvar("r4_native_water", "0");
+		migrateCvar("r4_native_wetness", "0");
+		psEngineCfgVer = 8;
 	}
 
 	Msg("* [ConfigMigration] Migrated %s config v%d -> v%d", Console->ConfigFile, oldVer, psEngineCfgVer);

@@ -226,7 +226,7 @@ local _full = filter_false(page {
 
 	line {},
 
-	get_item_if_exists(list_bool { id = "r4_native_wetness", def = "1" }),
+	get_item_if_exists(list_bool { id = "r4_native_wetness", def = "0" }),
 	get_item_if_exists(track {
 		id = "r4_native_puddle_amount",
 		def = 1.0,
@@ -252,7 +252,7 @@ local _full = filter_false(page {
 	line {},
 
 	-- Native PBR Water
-	get_item_if_exists(list_bool { id = "r4_native_water", def = "1" }),
+	get_item_if_exists(list_bool { id = "r4_native_water", def = "0" }),
 	get_item_if_exists(list {
 		id = "r4_native_water_quality",
 		def = "1",

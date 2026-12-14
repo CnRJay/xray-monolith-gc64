@@ -566,6 +566,17 @@ void CDSGraphManager::r_dsgraph_render_ScopeSorted()  //  Redotix99: for 3D Shad
 	}
 	RImplementation.rmNormal();
 }
+
+void CDSGraphManager::r_dsgraph_render_hud_after_upscaling()
+{
+	if (RGraph.mapHUDAfterUpscaling.empty())
+		return;
+	PROF_EVENT("r_dsgraph_render_hud_after_upscaling");
+	CHudInitializer initializer(true);
+	RImplementation.rmNear();
+	r_dsgraph_render_graph_sorted(RGraph.mapHUDAfterUpscaling, true);
+	RImplementation.rmNormal();
+}
 #endif
 
 void CDSGraphManager::r_dsgraph_render_sorted_hud()

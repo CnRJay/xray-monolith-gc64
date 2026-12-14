@@ -88,6 +88,8 @@
 #define		r2_RT_ssfx_temp			"$user$ssfx_temp" // SSS Temp2
 #define		r2_RT_ssfx_temp2		"$user$ssfx_temp2" // SSS Temp3
 #define		r2_RT_ssfx_temp3		"$user$ssfx_temp3"
+#define		r2_RT_ssfx_pos_special	"$user$ssfx_pos_special"
+#define		r2_RT_ssfx_terrain_h	"$user$ssfx_terrain_h"
 #define		r2_RT_ssfx_accum		"$user$ssfx_accum" // SSS Volumetric
 //#define		r2_RT_ssfx_hud			"$user$ssfx_hud" // HUD & Velocity Buffer
 

@@ -105,6 +105,7 @@ public:
 	IBlender* b_ssfx_ssr;
 	IBlender* b_ssfx_volumetric_blur;
 	IBlender* b_ssfx_ao;
+	IBlender* b_ssfx_terrain;
 
 #ifdef DEBUG
 	struct		dbg_line_t		{
@@ -262,6 +263,8 @@ public:
 	ref_rt rt_ssfx_rain_ripples;
 	ref_rt rt_ssfx_rain_ripples_prev;
 	ref_rt rt_ssfx_water_waves_tmp;
+	ref_rt rt_ssfx_pos_special;
+	ref_rt rt_ssfx_terrain_height;
 
 	// Dynamic render-resolution depth buffer (SRV-readable R24G8_TYPELESS for DLSS / FSR)
 	u32 DisplayWidth = 0;
@@ -278,6 +281,8 @@ public:
 	ref_shader s_ssfx_water_blur;
 	ref_shader s_ssfx_water_ssr;
 	ref_shader s_ssfx_ao;
+	ref_shader s_ssfx_special_pos;
+	ref_shader s_ssfx_terrain;
 	//ref_shader s_ssfx_hud[5]; // SSS23: DEPRECATED
 
 	Fmatrix Matrix_previous, Matrix_current;
@@ -591,6 +596,9 @@ public:
 	void phase_ssfx_water_waves(); // Water Waves
 	void phase_ssfx_ao(); // AO
 	void phase_ssfx_il(); // IL
+	void phase_ssfx_special_pos(); // SSS24 Special Pos (No-HUD depth + MatID)
+	void phase_ssfx_build_terrain(); // SSS24 Terrain 4-layer height map bake
+	void phase_ssfx_rain_ripples(); // SSS24 Dynamic rain ripples simulation
 	void set_viewport_size(ID3DDeviceContext* dev, float w, float h);
 
 	// HDR10

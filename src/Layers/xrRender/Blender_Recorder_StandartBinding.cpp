@@ -1419,6 +1419,14 @@ static class cl_ssfx_dev_3 : public R_constant_setup
 	virtual void setup(R_constant* C) { RCache.set_c(C, ps_ssfx_dev_3); }
 } binder_ssfx_dev_3;
 
+static class cl_ssfx_smap_res : public R_constant_setup
+{
+	virtual void setup(R_constant* C)
+	{
+		RCache.set_c(C, float(RImplementation.o.smapsize), 0.0f, 0.0f, 0.0f);
+	}
+} binder_ssfx_smap_res;
+
 static class ssfx_fTimeDelta : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
@@ -1835,6 +1843,7 @@ void CBlender_Compile::SetMapping()
 	r_Constant("ssfx_dev_1", &binder_ssfx_dev_1);
 	r_Constant("ssfx_dev_2", &binder_ssfx_dev_2);
 	r_Constant("ssfx_dev_3", &binder_ssfx_dev_3);
+	r_Constant("m_SMAP_res", &binder_ssfx_smap_res);
 
 	// Shader stuff
 	r_Constant("shader_param_1", &dev_param_1);

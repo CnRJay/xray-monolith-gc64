@@ -688,6 +688,15 @@ void CRenderTarget::phase_combine()
 	const bool use_native_water = (ps_r4_native_graphics && ps_r4_native_water
 		&& m_native_gfx && m_native_gfx->HasHiZThisFrame());
 
+	// SSS24: Dynamic rain ripples simulation (runs once per frame on main whenever water, terrain puddles, or wet surfaces consume it)
+	{
+		const bool use_native_wet_here = (ps_r4_native_graphics && ps_r4_native_wetness && m_native_gfx && rt_Position && rt_Color);
+		const bool need_ssfx_ripples = (!use_native_water && RImplementation.o.ssfx_water)
+			|| (!use_native_wet_here && (RImplementation.o.ssfx_terrain || ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF)));
+		if (!svp_pass && RImplementation.o.ssfx_rain_ripples && need_ssfx_ripples)
+			phase_ssfx_rain_ripples();
+	}
+
 	if (use_native_water)
 	{
 		tm_beg(svp_stats::SEC_C_WATER);
@@ -813,8 +822,9 @@ void CRenderTarget::phase_combine()
 			// Water SSR Blur
 			phase_ssfx_water_blur();
 
-			// Water waves
-			phase_ssfx_water_waves();
+			// Water waves (shared world-space RT; updated once per frame on main pass)
+			if (!svp_pass)
+				phase_ssfx_water_waves();
 		}
 
 		if (!RImplementation.o.dx10_msaa)
@@ -1267,6 +1277,7 @@ void CRenderTarget::phase_combine()
 	// Deferred legacy 3DSS reticle pass (r__svpscope 0 + DLSS/FSR/Native TAA):
 	// Renders after upscaling/TAA at full display resolution so scopes sample crisp upscaled pixels
 	// and neither the magnified view nor the reticle is smeared by temporal accumulation.
+	bool displayDepthCopied = false;
 	if (defer_legacy_3dss && !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty())
 	{
 		svp_stats::cpu_begin(svp_stats::CPU_LENS);
@@ -1277,7 +1288,10 @@ void CRenderTarget::phase_combine()
 			static const shared_str s_rtNameHeat("$user$heat");
 
 			if (m_scaledDepthSrv && HW.secret_pBaseZB)
+			{
 				m_native_gfx->CopyDepthToDsv(m_scaledDepthSrv, HW.secret_pBaseZB, DisplayWidth, DisplayHeight);
+				displayDepthCopied = true;
+			}
 			else if (HW.secret_pBaseZB)
 				HW.pContext->ClearDepthStencilView(HW.secret_pBaseZB, D3D_CLEAR_DEPTH | D3D_CLEAR_STENCIL, 1.0f, 0);
 
@@ -1382,6 +1396,40 @@ void CRenderTarget::phase_combine()
 			isScaledMain ? false : (RImplementation.o.dx10_msaa != 0),
 			svp_pass, isPipOn, isIndoors);
 		_RELEASE(postSceneTex);
+	}
+
+	// Post-upscaling 100% native display-resolution HUD screens (3D PDA pda_overlay & :afterupscaling(true) shaders):
+	// Rendered after DLSS/FSR/TAA, AgX, DoF, and Motion Blur so text and maps stay razor sharp at full display res
+	// while still depth-testing accurately against the PDA bezel and hands.
+	if (isMainTarget && !svp_pass_now && !RImplementation.GMBase.RGraph.mapHUDAfterUpscaling.empty())
+	{
+		PIX_EVENT(HUD_AFTER_UPSCALING);
+		if (isScaledMain && rt_scene_aa)
+		{
+			if (!displayDepthCopied)
+			{
+				if (m_scaledDepthSrv && HW.secret_pBaseZB && m_native_gfx)
+				{
+					m_native_gfx->CopyDepthToDsv(m_scaledDepthSrv, HW.secret_pBaseZB, DisplayWidth, DisplayHeight);
+					displayDepthCopied = true;
+				}
+				else if (HW.secret_pBaseZB)
+					HW.pContext->ClearDepthStencilView(HW.secret_pBaseZB, D3D_CLEAR_DEPTH | D3D_CLEAR_STENCIL, 1.0f, 0);
+			}
+			u_setrt(rt_scene_aa, 0, 0, HW.secret_pBaseZB);
+		}
+		else
+		{
+			u_setrt(rt_Generic_0, 0, 0, HW.pBaseZB);
+		}
+		RCache.set_CullMode(CULL_CCW);
+		RCache.set_Stencil(FALSE);
+		RCache.set_ColorWriteEnable();
+		RImplementation.GMBase.r_dsgraph_render_hud_after_upscaling();
+	}
+	else if (isMainTarget && !RImplementation.GMBase.RGraph.mapHUDAfterUpscaling.empty())
+	{
+		RImplementation.GMBase.RGraph.mapHUDAfterUpscaling.clear();
 	}
 
 	// PP enabled ?

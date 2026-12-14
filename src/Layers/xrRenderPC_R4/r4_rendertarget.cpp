@@ -628,6 +628,7 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 	b_ssfx_ssr = xr_new<CBlender_ssfx_ssr>(); // SSR
 	b_ssfx_volumetric_blur = xr_new<CBlender_ssfx_volumetric_blur>(); // Volumetric Blur
 	b_ssfx_ao = xr_new<CBlender_ssfx_ao>(); // AO
+	b_ssfx_terrain = xr_new<CBlender_ssfx_terrain>(); // SSS24 Terrain Height Build
 
 	// HDAO
 	b_hdao_cs = xr_new<CBlender_CS_HDAO>();
@@ -948,7 +949,8 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 		rt_ssfx_volumetric = createUnique(r2_RT_ssfx_volumetric, w / 8.0f, h / 8.0f, D3DFMT_A16B16G16R16F); // Volumetric
 		rt_ssfx_volumetric_tmp = createUnique(r2_RT_ssfx_volumetric_tmp, w / 8.0f, h / 8.0f, D3DFMT_A16B16G16R16F); // Volumetric
 		rt_ssfx_rain = createUnique(r2_RT_ssfx_rain, w / 8.0f, h / 8.0f, D3DFMT_A8R8G8B8); // Rain refraction buffer
-		rt_ssfx_water_waves = createUnique(r2_RT_ssfx_water_waves, 512, 512, D3DFMT_A8R8G8B8); // Water Waves
+		if (RImplementation.o.ssfx_special_pos)
+			rt_ssfx_pos_special = createUnique(r2_RT_ssfx_pos_special, w, h, D3DFMT_A16B16G16R16F, 1);
 
 		rt_ssfx_prevPos = createUnique(r2_RT_ssfx_prevPos, w, h, D3DFMT_A16B16G16R16F, SampleCount);
 
@@ -963,9 +965,22 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 			rt_upscaled_pos = createUnique(r2_RT_upscaled_pos, dw, dh, D3DFMT_A16B16G16R16F);
 			rt_upscaled_heat = createUnique(r2_RT_upscaled_heat, dw, dh, D3DFMT_A8R8G8B8);
 			rt_3dssmask = createUnique(r2_RT_3dssmask, w, h, D3DFMT_A8R8G8B8);
-			rt_ssfx_rain_ripples = createUnique(r2_RT_ssfx_rain_ripples, 512, 512, D3DFMT_A8R8G8B8);
-			rt_ssfx_rain_ripples_prev = createUnique(r2_RT_ssfx_rain_ripples_prev, 512, 512, D3DFMT_A8R8G8B8);
-			rt_ssfx_water_waves_tmp = createUnique(r2_RT_ssfx_water_waves_tmp, 512, 512, D3DFMT_A8R8G8B8);
+
+			// Shared world-space animated/baked SSS24 textures (created on Main only; SVP samples same stock $user$ names)
+			const bool wavesBuild = (RImplementation.o.ssfx_water_waves_build != 0);
+			rt_ssfx_water_waves.create(r2_RT_ssfx_water_waves, wavesBuild ? 256 : 512, wavesBuild ? 256 : 512, D3DFMT_A8R8G8B8, wavesBuild ? u32(-1) : 1);
+			rt_ssfx_water_waves_tmp.create(r2_RT_ssfx_water_waves_tmp, 256, 256, D3DFMT_A8R8G8B8, 1);
+			rt_ssfx_rain_ripples.create(r2_RT_ssfx_rain_ripples, 512, 512, D3DFMT_G16R16F, u32(-1));
+			rt_ssfx_rain_ripples_prev.create(r2_RT_ssfx_rain_ripples_prev, 512, 512, D3DFMT_G16R16F, 1);
+			if (RImplementation.o.ssfx_terrain && RImplementation.o.ssfx_terrain_build)
+				rt_ssfx_terrain_height.create(r2_RT_ssfx_terrain_h, 2048, 2048, D3DFMT_A8R8G8B8, u32(-1));
+
+			const FLOAT zeroRGBA[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+			if (rt_ssfx_water_waves && rt_ssfx_water_waves->pRT) HW.pContext->ClearRenderTargetView(rt_ssfx_water_waves->pRT, zeroRGBA);
+			if (rt_ssfx_water_waves_tmp && rt_ssfx_water_waves_tmp->pRT) HW.pContext->ClearRenderTargetView(rt_ssfx_water_waves_tmp->pRT, zeroRGBA);
+			if (rt_ssfx_rain_ripples && rt_ssfx_rain_ripples->pRT) HW.pContext->ClearRenderTargetView(rt_ssfx_rain_ripples->pRT, zeroRGBA);
+			if (rt_ssfx_rain_ripples_prev && rt_ssfx_rain_ripples_prev->pRT) HW.pContext->ClearRenderTargetView(rt_ssfx_rain_ripples_prev->pRT, zeroRGBA);
+			if (rt_ssfx_terrain_height && rt_ssfx_terrain_height->pRT) HW.pContext->ClearRenderTargetView(rt_ssfx_terrain_height->pRT, zeroRGBA);
 		}
 
 		//rt_ssfx_hud = createUnique(r2_RT_ssfx_hud, w, h, D3DFMT_A16B16G16R16F); // Deprecated
@@ -1033,6 +1048,8 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 	s_occq.create(b_occq, "r2\\occq");
 
 	// Screen Space Shaders Stuff
+	if (RImplementation.o.ssfx_special_pos)
+		s_ssfx_special_pos.create("ssfx_special_pos"); // Special Pos buffer ( No HUD POS, POS and MAT_ID )
 	s_ssfx_fog_scattering.create(b_ssfx_fog_scattering, "ssfx_fog_scattering"); // SSS Fog Scattering
 	s_ssfx_motion_blur.create(b_ssfx_motion_blur, "ssfx_motion_blur"); // SSS Motion Blur
 	s_ssfx_taa.create(b_ssfx_taa, "ssfx_taa"); // SSS TAA
@@ -1888,6 +1905,7 @@ CRenderTarget::~CRenderTarget()
 	xr_delete(b_ssfx_ssr); // SSR Phase
 	xr_delete(b_ssfx_volumetric_blur); // Volumetric Phase
 	xr_delete(b_ssfx_ao); // AO Phase
+	xr_delete(b_ssfx_terrain); // SSS24 Terrain Height Build
 
 	// HDR10
 	xr_delete(b_hdr10_bloom_downsample);

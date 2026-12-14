@@ -410,6 +410,28 @@ void CRender::level_Load(IReader* fs)
 		//		g_pGamePersistent->LoadTitle("st_loading_details");
 		g_pGamePersistent->LoadTitle();
 		Details->Load();
+
+		// Recreate per-level SSS24 water flowmap & terrain 4-layer height build shaders
+		if (o.ssfx_water)
+		{
+			if (TargetMain)
+			{
+				TargetMain->s_ssfx_water.destroy();
+				TargetMain->s_ssfx_water.create("ssfx_water");
+			}
+			if (TargetSVP)
+			{
+				TargetSVP->s_ssfx_water.destroy();
+				TargetSVP->s_ssfx_water.create("ssfx_water");
+			}
+		}
+
+		if (o.ssfx_terrain && o.ssfx_terrain_build && MapTextures[0][0] && TargetMain && TargetMain->b_ssfx_terrain)
+		{
+			UpdateSSFXTerrain_Textures = true;
+			TargetMain->s_ssfx_terrain.destroy();
+			TargetMain->s_ssfx_terrain.create(TargetMain->b_ssfx_terrain, "ssfx_terrain_build");
+		}
 	}
 
 	// Sectors
@@ -469,6 +491,9 @@ void CRender::level_Unload()
 		TargetMain->m_native_world_gi->ResetHistory();
 	if (TargetSVP && TargetSVP->m_native_gfx)
 		TargetSVP->m_native_gfx->InvalidateHistory();
+	UpdateSSFXTerrain_Textures = false;
+	if (TargetMain)
+		TargetMain->s_ssfx_terrain.destroy();
 	CMeshletManager::Instance().UnloadLevel();
 	for (sun::cascade& cascade : m_sun_cascades)
 		cascade.GMCascade.clear();

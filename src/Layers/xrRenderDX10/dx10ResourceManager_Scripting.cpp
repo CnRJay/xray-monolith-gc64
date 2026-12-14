@@ -191,6 +191,10 @@ public:
 	adopt_compiler& _dx10texture(LPCSTR _resname, LPCSTR _texname)
 	{
 		C->r_dx10Texture(_resname, _texname);
+		// Auto-promote 3D PDA / $user$ui screen shaders to post-upscale 100% display-resolution rendering
+		// even on vanilla or SSS23 shaders that omit explicit :afterupscaling(true).
+		if (_texname && 0 == stricmp(_texname, "$user$ui"))
+			C->SH->flags.bAfterUpscaling = TRUE;
 		return *this;
 	}
 

@@ -252,6 +252,8 @@ void CRenderTarget::accum_direct(u32 sub_phase)
 		RCache.set_c("Ldynamic_color", L_clr.x, L_clr.y, L_clr.z, L_spec);
 		RCache.set_c("m_shadow", m_shadow);
 		RCache.set_c("m_sunmask", m_clouds_shadow);
+		RCache.set_c("m_SMAP_res", float(RImplementation.o.smapsize), 0.0f, 0.0f, 0.0f);
+		RCache.set_c("m_cascade_id", float(sub_phase + 1), 0.0f, 0.0f, 0.0f);
 
 		// nv-DBT
 		float zMin, zMax;
@@ -592,6 +594,8 @@ void CRenderTarget::accum_direct_cascade(u32 sub_phase, Fmatrix& xform, Fmatrix&
 		RCache.set_c("Ldynamic_color", L_clr.x, L_clr.y, L_clr.z, L_spec);
 		RCache.set_c("m_shadow", m_shadow);
 		RCache.set_c("m_sunmask", m_clouds_shadow);
+		RCache.set_c("m_SMAP_res", float(RImplementation.o.smapsize), 0.0f, 0.0f, 0.0f);
+		RCache.set_c("m_cascade_id", float(sub_phase + 1), 0.0f, 0.0f, 0.0f);
 
 		if (sub_phase == SE_SUN_FAR)
 		{

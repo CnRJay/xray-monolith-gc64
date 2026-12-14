@@ -215,7 +215,8 @@ void main(uint3 id : SV_DispatchThreadID)
     if (isPuddle)
         roughness = lerp(roughness, 0.015f, smoothstep(0.04f, 0.35f, puddleMask));
 
-    if (!isPuddle && (roughness > vSsrConfig.y || gloss < 0.16f))
+    bool maybeExtPuddle = (!isHud && !isPuddle && vPuddleParams.y <= 0.5f && gloss > 0.80f);
+    if (!isPuddle && !maybeExtPuddle && (roughness > vSsrConfig.y || gloss < 0.16f))
     {
         g_SsrRaw[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         g_SsrMeta[id.xy] = float4(0.0f, roughness, 0.0f, 0.0f);
@@ -225,6 +226,20 @@ void main(uint3 id : SV_DispatchThreadID)
     float2 uv = (float2(id.xy) + 0.5f) * vScreenParams.zw;
     float3 viewPos = ReconstructViewPos(uv, viewZ);
     float3 viewN = UnpackGBufNormal(gpos.xy);
+    if (maybeExtPuddle)
+    {
+        // When shader-pack terrain puddles are active (r4_native_wetness 0), detect flat mirror-gloss puddles
+        // so Native Hi-Z SSR traces crisp zero-jitter mirror reflections on them directly.
+        float3 worldN = normalize(mul(viewN, (float3x3)mInvView));
+        float extPuddle = smoothstep(0.80f, 0.94f, gloss) * smoothstep(0.86f, 0.96f, worldN.y);
+        if (extPuddle > 0.04f)
+        {
+            puddleMask = extPuddle;
+            puddleDepth = extPuddle;
+            isPuddle = true;
+            roughness = lerp(roughness, 0.015f, smoothstep(0.04f, 0.35f, puddleMask));
+        }
+    }
     float3 viewDir = normalize(viewPos);
     float3 toCam = -viewDir;
 

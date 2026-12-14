@@ -51,7 +51,7 @@ void main(uint3 id : SV_DispatchThreadID)
     float puddleMask = (vPuddleParams.y > 0.5f) ? g_PuddleMask.Load(int3(id.xy, 0)).r : 0.0f;
 
     const bool isHud = (hudMask > 0.5f);
-    const bool isMirrorPuddle = (!isHud && puddleMask > 0.25f && roughness < 0.06f);
+    const bool isMirrorPuddle = (!isHud && roughness < 0.06f && (puddleMask > 0.25f || vPuddleParams.y <= 0.5f));
 
     // Mirror puddles stay pixel-for-pixel razor sharp (skip spatial blur!); rough surfaces gather smoothly
     int stride = (!isHud && roughness > 0.28f) ? 2 : 1;

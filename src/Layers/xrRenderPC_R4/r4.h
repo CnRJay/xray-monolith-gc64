@@ -59,6 +59,10 @@ public:
 		u32 ssfx_taa : 1;
 		u32 ssfx_motionvectors : 1;
 		u32 ssfx_glass : 1;
+		u32 ssfx_special_pos : 1;
+		u32 ssfx_terrain_build : 1;
+		u32 ssfx_rain_ripples : 1;
+		u32 ssfx_water_waves_build : 1;
 
 		u32 bug : 1;
 
@@ -544,6 +548,10 @@ public:
 	void addShaderOption(const char* name, const char* value);
 	void clearAllShaderOptions() { m_ShaderOptions.clear(); }
 	u64 ComputeShaderSettingsSignature() const;
+
+	// SSS24 terrain height build state
+	string64 MapTextures[4] = {};
+	bool UpdateSSFXTerrain_Textures = false;
 
 	virtual size_t SectorsCount() { return Sectors.size(); }
 

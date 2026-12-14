@@ -50,6 +50,91 @@
 #define MAR_MAGIC 0x8e
 #define SEEN_IDX  3
 
+static int mar_mem_contains(const char *hay, size_t hay_len, const char *needle, size_t needle_len)
+{
+    size_t i;
+    if (needle_len == 0 || hay_len < needle_len)
+        return 0;
+    for (i = 0; i <= hay_len - needle_len; ++i) {
+        if (hay[i] == needle[0] && memcmp(hay + i, needle, needle_len) == 0)
+            return 1;
+    }
+    return 0;
+}
+
+static int mar_is_legacy_ctime_bc(const char *bc, size_t len)
+{
+    if (!bc || len < 16)
+        return 0;
+    if ((unsigned char)bc[0] != 0x1B || bc[1] != 'L' || bc[2] != 'J')
+        return 0;
+    return mar_mem_contains(bc, len, "CTime", 5)
+        && mar_mem_contains(bc, len, "game", 4)
+        && mar_mem_contains(bc, len, "set", 3);
+}
+
+static int mar_push_cached_helper(lua_State *L, const char *reg_key, const char *code)
+{
+    lua_getfield(L, LUA_REGISTRYINDEX, reg_key);
+    if (lua_isfunction(L, -1))
+        return 1;
+    lua_pop(L, 1);
+    if (luaL_loadstring(L, code) != 0) {
+        lua_pop(L, 1);
+        return 0;
+    }
+    if (lua_pcall(L, 0, 1, 0) != 0 || !lua_isfunction(L, -1)) {
+        lua_pop(L, 1);
+        return 0;
+    }
+    lua_pushvalue(L, -1);
+    lua_setfield(L, LUA_REGISTRYINDEX, reg_key);
+    return 1;
+}
+
+/* Reconstructs a native GC64 game.CTime() restorer closure from a legacy
+** non-GC64 (LJ_FR2=0) game_CTime___persist bytecode chunk + its 7 numeric upvalues.
+** Expects upval_table at stack index -1; pushes the reconstructed closure on success. */
+static int mar_try_reconstruct_ctime(lua_State *L, const char *bc, size_t bc_len, size_t nups)
+{
+    int i;
+    int upvals_idx;
+    if (nups != 7 || !mar_is_legacy_ctime_bc(bc, bc_len))
+        return 0;
+
+    upvals_idx = lua_gettop(L);
+    for (i = 1; i <= 7; ++i) {
+        lua_rawgeti(L, upvals_idx, i);
+        if (!lua_isnumber(L, -1)) {
+            lua_pop(L, 1);
+            return 0;
+        }
+        lua_pop(L, 1);
+    }
+
+    if (!mar_push_cached_helper(
+            L,
+            "__mar_gc64_ctime_factory",
+            "return function(Y,M,D,h,m,s,ms) return function() local t = game.CTime() t:set(Y,M,D,h,m,s,ms) return t end end")) {
+        return 0;
+    }
+
+    for (i = 1; i <= 7; ++i)
+        lua_rawgeti(L, upvals_idx, i);
+
+    if (lua_pcall(L, 7, 1, 0) != 0 || !lua_isfunction(L, -1)) {
+        lua_pop(L, 1);
+        return 0;
+    }
+    return 1;
+}
+
+static void mar_push_noop_closure(lua_State *L)
+{
+    if (!mar_push_cached_helper(L, "__mar_gc64_noop_fn", "return function() return nil end"))
+        lua_pushnil(L);
+}
+
 typedef struct mar_Buffer {
     size_t size;
     size_t seek;
@@ -106,7 +191,9 @@ static const char* buf_read(lua_State *L, mar_Buffer *buf, size_t *len)
 static void mar_encode_value(lua_State *L, mar_Buffer *buf, int val, size_t *idx)
 {
     size_t l;
-    int val_type = lua_type(L, val);
+    int val_type;
+    luaL_checkstack(L, 12, "marshal.encode stack overflow");
+    val_type = lua_type(L, val);
     lua_pushvalue(L, val);
 
     buf_write(L, (void*)&val_type, MAR_CHR, buf);
@@ -314,7 +401,9 @@ static void mar_decode_value
     (lua_State *L, const char *buf, size_t len, const char **p, size_t *idx)
 {
     size_t l;
-    char val_type = **p;
+    char val_type;
+    luaL_checkstack(L, 12, "marshal.decode stack overflow");
+    val_type = **p;
     mar_incr_ptr(MAR_CHR);
     switch (val_type) {
     case LUA_TBOOLEAN:
@@ -351,7 +440,12 @@ static void mar_decode_value
             lua_newtable(L);
             mar_decode_table(L, *p, l, idx);
             lua_rawgeti(L, -1, 1);
-            lua_call(L, 0, 1);
+            if (lua_isfunction(L, -1)) {
+                lua_call(L, 0, 1);
+            } else {
+                lua_pop(L, 1);
+                lua_pushnil(L);
+            }
             lua_remove(L, -2);
             lua_pushvalue(L, -1);
             lua_rawseti(L, SEEN_IDX, (*idx)++);
@@ -374,27 +468,52 @@ static void mar_decode_value
             lua_rawgeti(L, SEEN_IDX, ref);
         }
         else {
-            mar_next_len(l, uint32_t);
-            dec_buf.data = (char*)*p;
-            dec_buf.size = l;
-            dec_buf.head = l;
-            dec_buf.seek = 0;
-            lua_load(L, (lua_Reader)buf_read, &dec_buf, "=marshal");
-            mar_incr_ptr(l);
+            const char *bc_ptr;
+            size_t bc_len;
+            size_t fn_seen_idx;
+            int load_res;
 
-            lua_pushvalue(L, -1);
-            lua_rawseti(L, SEEN_IDX, (*idx)++);
+            mar_next_len(l, uint32_t);
+            bc_ptr = *p;
+            bc_len = l;
+            dec_buf.data = (char*)bc_ptr;
+            dec_buf.size = bc_len;
+            dec_buf.head = bc_len;
+            dec_buf.seek = 0;
+            load_res = lua_load(L, (lua_Reader)buf_read, &dec_buf, "=marshal");
+            mar_incr_ptr(bc_len);
+
+            fn_seen_idx = (*idx)++;
+            if (load_res == 0) {
+                lua_pushvalue(L, -1);
+                lua_rawseti(L, SEEN_IDX, (int)fn_seen_idx);
+            }
 
             mar_next_len(l, uint32_t);
             lua_newtable(L);
             mar_decode_table(L, *p, l, idx);
-            nups = lua_objlen(L, -1);
-            for (i=1; i <= nups; i++) {
-                lua_rawgeti(L, -1, i);
-                lua_setupvalue(L, -3, i);
-            }
-            lua_pop(L, 1);
             mar_incr_ptr(l);
+            nups = lua_objlen(L, -1);
+
+            if (load_res == 0) {
+                for (i = 1; i <= (int)nups; i++) {
+                    lua_rawgeti(L, -1, i);
+                    if (lua_setupvalue(L, -3, i) == NULL)
+                        lua_pop(L, 1);
+                }
+                lua_pop(L, 1);
+            }
+            else {
+                /* Legacy non-GC64 (LJ_FR2=0) or incompatible bytecode chunk in savegame.
+                ** Reconstruct game.CTime.__persist closures losslessly from their 7 numeric
+                ** upvalues (Y, M, D, h, m, s, ms), or fall back to a safe no-op closure. */
+                if (!mar_try_reconstruct_ctime(L, bc_ptr, bc_len, nups))
+                    mar_push_noop_closure(L);
+                lua_replace(L, -3); /* replace lua_load error string */
+                lua_pop(L, 1);      /* pop upvalue table */
+                lua_pushvalue(L, -1);
+                lua_rawseti(L, SEEN_IDX, (int)fn_seen_idx);
+            }
         }
         break;
     }
@@ -411,7 +530,12 @@ static void mar_decode_value
             lua_newtable(L);
             mar_decode_table(L, *p, l, idx);
             lua_rawgeti(L, -1, 1);
-            lua_call(L, 0, 1);
+            if (lua_isfunction(L, -1)) {
+                lua_call(L, 0, 1);
+            } else {
+                lua_pop(L, 1);
+                lua_pushnil(L);
+            }
             lua_remove(L, -2);
             lua_pushvalue(L, -1);
             lua_rawseti(L, SEEN_IDX, (*idx)++);

@@ -520,20 +520,25 @@ void CRender::create()
 	o.ssfx_fog = FS.exist(fn, "$game_shaders$", "r3\\ssfx_fog_scattering", ".ps") ? 1 : 0;
 	o.ssfx_motionblur = FS.exist(fn, "$game_shaders$", "r3\\ssfx_motion_blur", ".ps") ? 1 : 0;
 	o.ssfx_motionvectors = FS.exist(fn, "$game_shaders$", "r3\\screenspace_mvectors", ".h") ? 1 : 0;
-	o.ssfx_glass = FS.exist(fn, "$game_shaders$", "r3\\ssfx_glass", ".ps") ? 1 : 0; 
+	o.ssfx_glass = FS.exist(fn, "$game_shaders$", "r3\\ssfx_glass", ".ps") ? 1 : 0;
+	o.ssfx_special_pos = FS.exist(fn, "$game_shaders$", "r3\\ssfx_special_pos", ".ps") ? 1 : 0;
+	o.ssfx_terrain_build = FS.exist(fn, "$game_shaders$", "r3\\ssfx_terrain_build", ".ps") ? 1 : 0;
+	o.ssfx_rain_ripples = (FS.exist(fn, "$game_shaders$", "r3\\ssfx_rain_ripples", ".ps")
+		&& FS.exist(fn, "$game_shaders$", "r3\\ssfx_rain_ripples_build", ".ps")) ? 1 : 0;
+	o.ssfx_water_waves_build = FS.exist(fn, "$game_shaders$", "r3\\ssfx_water_waves_build", ".ps") ? 1 : 0;
 
-	Msg("- Supports SSS UPDATE 23");
+	Msg("- Supports SSS UPDATE 24");
 	Msg("- SSS CORE INSTALLED %i", o.ssfx_core);
 	Msg("- SSS HUD SHADER INSTALLED %i", o.ssfx_hud_raindrops);
 	Msg("- SSS MOTION VECTORS SHADER INSTALLED %i", o.ssfx_motionvectors);
-	Msg("- SSS RAIN SHADER INSTALLED %i", o.ssfx_rain);
+	Msg("- SSS RAIN SHADER INSTALLED %i (RIPPLES %i)", o.ssfx_rain, o.ssfx_rain_ripples);
 	Msg("- SSS BLOOD SHADER INSTALLED %i", o.ssfx_blood);
 	Msg("- SSS BRANCHES SHADER INSTALLED %i", o.ssfx_branches);
 	Msg("- SSS SSR SHADER INSTALLED %i", o.ssfx_ssr);
-	Msg("- SSS TERRAIN SHADER INSTALLED %i", o.ssfx_terrain);
+	Msg("- SSS TERRAIN SHADER INSTALLED %i (HEIGHT BUILD %i)", o.ssfx_terrain, o.ssfx_terrain_build);
 	Msg("- SSS VOLUMETRIC SHADER INSTALLED %i", o.ssfx_volumetric);
-	Msg("- SSS WATER SHADER INSTALLED %i", o.ssfx_water);
-	Msg("- SSS AO SHADER INSTALLED %i", o.ssfx_ao);
+	Msg("- SSS WATER SHADER INSTALLED %i (WAVES BUILD %i)", o.ssfx_water, o.ssfx_water_waves_build);
+	Msg("- SSS AO SHADER INSTALLED %i (SPECIAL POS %i)", o.ssfx_ao, o.ssfx_special_pos);
 	Msg("- SSS IL SHADER INSTALLED %i", o.ssfx_il);
 	Msg("- SSS SSS SHADER INSTALLED %i", o.ssfx_sss);
 	Msg("- SSS BLOOM SHADER INSTALLED %i", o.ssfx_bloom);
@@ -1848,7 +1853,9 @@ HRESULT CRender::shader_compile(
 	xr_strcat(sh_name, c_ssfx_water);
 	len += xr_strlen(c_ssfx_water);
 
-	xr_sprintf(c_ssfx_water_parallax, "%d", u8(std::min(std::max(ps_ssfx_water_quality.y, 0.0f), 3.0f)));
+	// SSS24/Atmos ssfx_water.ps reads tc_parallax.z unconditionally, which fails to compile if SSFX_WATER_PARALLAX == 0
+	const float minWaterParallax = o.ssfx_water_waves_build ? 1.0f : 0.0f;
+	xr_sprintf(c_ssfx_water_parallax, "%d", u8(std::min(std::max(ps_ssfx_water_quality.y, minWaterParallax), 3.0f)));
 	defines[def_it].Name = "SSFX_WATER_PARALLAX";
 	defines[def_it].Definition = c_ssfx_water_parallax;
 	def_it++;
@@ -2288,7 +2295,9 @@ u64 CRender::ComputeShaderSettingsSignature() const
 	           (u64(o.ssfx_terrain) << 6) | (u64(o.ssfx_volumetric) << 7) | (u64(o.ssfx_water) << 8) |
 	           (u64(o.ssfx_ao) << 9) | (u64(o.ssfx_il) << 10) | (u64(o.ssfx_sss) << 11) |
 	           (u64(o.ssfx_bloom) << 12) | (u64(o.ssfx_taa) << 13) | (u64(o.ssfx_fog) << 14) |
-	           (u64(o.ssfx_motionblur) << 15) | (u64(o.ssfx_motionvectors) << 16) | (u64(o.ssfx_glass) << 17));
+	           (u64(o.ssfx_motionblur) << 15) | (u64(o.ssfx_motionvectors) << 16) | (u64(o.ssfx_glass) << 17) |
+	           (u64(o.ssfx_special_pos) << 18) | (u64(o.ssfx_terrain_build) << 19) |
+	           (u64(o.ssfx_rain_ripples) << 20) | (u64(o.ssfx_water_waves_build) << 21));
 	return h;
 }
 

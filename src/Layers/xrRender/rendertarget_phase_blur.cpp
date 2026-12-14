@@ -3,7 +3,9 @@
 
 IC bool SortLights(light* i, light* j)
 {
-	return (i->distance < j->distance&& i->sss_priority < j->sss_priority);
+	if (i->sss_priority != j->sss_priority)
+		return i->sss_priority < j->sss_priority;
+	return i->distance < j->distance;
 }
 
 void CRenderTarget::phase_blur()
@@ -516,10 +518,56 @@ void CRenderTarget::phase_ssfx_water_waves()
 	u32 w = Device.m_rt_view.dwWidth;
 	u32 h = Device.m_rt_view.dwHeight;
 
-
 	Fvector2 p0, p1;
 	p0.set(0.0f, 0.0f);
 	p1.set(1.0f, 1.0f);
+
+#if defined(USE_DX11)
+	if (RImplementation.o.ssfx_water_waves_build && rt_ssfx_water_waves_tmp && rt_ssfx_water_waves)
+	{
+		set_viewport_size(HW.pContext, 256, 256);
+
+		// Pass 1: procedural height waves -> rt_ssfx_water_waves_tmp
+		u_setrt(rt_ssfx_water_waves_tmp, 0, 0, NULL);
+		RCache.set_CullMode(CULL_NONE);
+		RCache.set_Stencil(FALSE);
+
+		FVF::TL* pv = (FVF::TL*)RCache.Vertex.Lock(4, g_combine->vb_stride, Offset);
+		pv->set(0, h, d_Z, d_W, C, p0.x, p1.y); pv++;
+		pv->set(0, 0, d_Z, d_W, C, p0.x, p0.y); pv++;
+		pv->set(w, h, d_Z, d_W, C, p1.x, p1.y); pv++;
+		pv->set(w, 0, d_Z, d_W, C, p1.x, p0.y); pv++;
+		RCache.Vertex.Unlock(4, g_combine->vb_stride);
+
+		RCache.set_Element(s_ssfx_water_blur->E[5]);
+		RCache.set_c("wind_setup", g_pGamePersistent->Environment().wind_anim.w, g_pGamePersistent->Environment().CurrentEnv->wind_velocity, 0, 0);
+		RCache.set_Geometry(g_combine);
+		RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+
+		// Pass 2: normal build -> rt_ssfx_water_waves + GenerateMips
+		u_setrt(rt_ssfx_water_waves, 0, 0, NULL);
+		RCache.set_CullMode(CULL_NONE);
+		RCache.set_Stencil(FALSE);
+
+		pv = (FVF::TL*)RCache.Vertex.Lock(4, g_combine->vb_stride, Offset);
+		pv->set(0, h, d_Z, d_W, C, p0.x, p1.y); pv++;
+		pv->set(0, 0, d_Z, d_W, C, p0.x, p0.y); pv++;
+		pv->set(w, h, d_Z, d_W, C, p1.x, p1.y); pv++;
+		pv->set(w, 0, d_Z, d_W, C, p1.x, p0.y); pv++;
+		RCache.Vertex.Unlock(4, g_combine->vb_stride);
+
+		RCache.set_Element(s_ssfx_water_blur->E[4]);
+		RCache.set_c("wind_setup", g_pGamePersistent->Environment().wind_anim.w, g_pGamePersistent->Environment().CurrentEnv->wind_velocity, 0, 0);
+		RCache.set_Geometry(g_combine);
+		RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+
+		if (rt_ssfx_water_waves->pTexture && rt_ssfx_water_waves->pTexture->get_SRView())
+			HW.pContext->GenerateMips(rt_ssfx_water_waves->pTexture->get_SRView());
+
+		set_viewport_size(HW.pContext, float(w), float(h));
+		return;
+	}
+#endif
 
 	set_viewport_size(HW.pContext, 512, 512);
 
@@ -541,8 +589,134 @@ void CRenderTarget::phase_ssfx_water_waves()
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
-	set_viewport_size(HW.pContext, w, h);
+	set_viewport_size(HW.pContext, float(w), float(h));
 };
+
+#if defined(USE_DX11)
+void CRenderTarget::phase_ssfx_special_pos()
+{
+	if (!s_ssfx_special_pos || !rt_ssfx_pos_special)
+		return;
+
+	PIX_EVENT(phase_ssfx_special_pos);
+	u32 Offset = 0;
+	u32 C = color_rgba(0, 0, 0, 255);
+
+	float w = float(Device.m_rt_view.dwWidth);
+	float h = float(Device.m_rt_view.dwHeight);
+
+	u_setrt(rt_ssfx_pos_special, 0, 0, NULL);
+	RCache.set_CullMode(CULL_NONE);
+	RCache.set_Stencil(FALSE);
+
+	FVF::TL* pv = (FVF::TL*)RCache.Vertex.Lock(4, g_combine->vb_stride, Offset);
+	pv->set(0, h, EPS_S, 1.0f, C, 0.0f, 1.0f); pv++;
+	pv->set(0, 0, EPS_S, 1.0f, C, 0.0f, 0.0f); pv++;
+	pv->set(w, h, EPS_S, 1.0f, C, 1.0f, 1.0f); pv++;
+	pv->set(w, 0, EPS_S, 1.0f, C, 1.0f, 0.0f); pv++;
+	RCache.Vertex.Unlock(4, g_combine->vb_stride);
+
+	RCache.set_Element(s_ssfx_special_pos->E[0]);
+	RCache.set_Geometry(g_combine);
+	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+}
+
+void CRenderTarget::phase_ssfx_build_terrain()
+{
+	if (!s_ssfx_terrain || !rt_ssfx_terrain_height)
+		return;
+
+	PIX_EVENT(phase_ssfx_build_terrain);
+	u32 Offset = 0;
+	u32 C = color_rgba(255, 255, 255, 255);
+	float w = float(Device.m_rt_view.dwWidth);
+	float h = float(Device.m_rt_view.dwHeight);
+
+	set_viewport_size(HW.pContext, 2048.0f, 2048.0f);
+
+	u_setrt(rt_ssfx_terrain_height, nullptr, nullptr, nullptr);
+	RCache.set_CullMode(CULL_NONE);
+	RCache.set_Stencil(FALSE);
+
+	FVF::TL* pv = (FVF::TL*)RCache.Vertex.Lock(4, g_combine->vb_stride, Offset);
+	pv->set(0, h, EPS_S, 1.0f, C, 0.0f, 1.0f); pv++;
+	pv->set(0, 0, EPS_S, 1.0f, C, 0.0f, 0.0f); pv++;
+	pv->set(w, h, EPS_S, 1.0f, C, 1.0f, 1.0f); pv++;
+	pv->set(w, 0, EPS_S, 1.0f, C, 1.0f, 0.0f); pv++;
+	RCache.Vertex.Unlock(4, g_combine->vb_stride);
+
+	RCache.set_Element(s_ssfx_terrain->E[0]);
+	RCache.set_Geometry(g_combine);
+	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+
+	if (rt_ssfx_terrain_height->pTexture && rt_ssfx_terrain_height->pTexture->get_SRView())
+		HW.pContext->GenerateMips(rt_ssfx_terrain_height->pTexture->get_SRView());
+
+	set_viewport_size(HW.pContext, w, h);
+}
+
+void CRenderTarget::phase_ssfx_rain_ripples()
+{
+	if (!g_pGamePersistent || !g_pGamePersistent->Environment().CurrentEnv ||
+		g_pGamePersistent->Environment().CurrentEnv->rain_density < EPS_L)
+		return;
+	if (!s_ssfx_rain || !rt_ssfx_rain_ripples || !rt_ssfx_rain_ripples_prev)
+		return;
+
+	PIX_EVENT(phase_ssfx_rain_ripples);
+	u32 Offset = 0;
+	u32 C = color_rgba(0, 0, 0, 255);
+	float d_Z = EPS_S;
+	float d_W = 1.0f;
+	float w = float(Device.m_rt_view.dwWidth);
+	float h = float(Device.m_rt_view.dwHeight);
+
+	set_viewport_size(HW.pContext, 512.0f, 512.0f);
+
+	FVF::TL* pv;
+	ref_rt* rt_Ripples[2] = { &rt_ssfx_rain_ripples, &rt_ssfx_rain_ripples_prev };
+
+	// Two simulation substeps per frame
+	for (int b = 0; b < 2; b++)
+	{
+		u_setrt(*rt_Ripples[b], 0, 0, NULL);
+		RCache.set_CullMode(CULL_NONE);
+		RCache.set_Stencil(FALSE);
+
+		pv = (FVF::TL*)RCache.Vertex.Lock(4, g_combine->vb_stride, Offset);
+		pv->set(0, h, d_Z, d_W, C, 0.0f, 1.0f); pv++;
+		pv->set(0, 0, d_Z, d_W, C, 0.0f, 0.0f); pv++;
+		pv->set(w, h, d_Z, d_W, C, 1.0f, 1.0f); pv++;
+		pv->set(w, 0, d_Z, d_W, C, 1.0f, 0.0f); pv++;
+		RCache.Vertex.Unlock(4, g_combine->vb_stride);
+
+		RCache.set_Element(s_ssfx_rain->E[2 + b]);
+		RCache.set_Geometry(g_combine);
+		RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+	}
+
+	// Build normal map from ripple heights + mipmaps
+	u_setrt(rt_ssfx_rain_ripples, 0, 0, NULL);
+	RCache.set_CullMode(CULL_NONE);
+	RCache.set_Stencil(FALSE);
+
+	pv = (FVF::TL*)RCache.Vertex.Lock(4, g_combine->vb_stride, Offset);
+	pv->set(0, h, d_Z, d_W, C, 0.0f, 1.0f); pv++;
+	pv->set(0, 0, d_Z, d_W, C, 0.0f, 0.0f); pv++;
+	pv->set(w, h, d_Z, d_W, C, 1.0f, 1.0f); pv++;
+	pv->set(w, 0, d_Z, d_W, C, 1.0f, 0.0f); pv++;
+	RCache.Vertex.Unlock(4, g_combine->vb_stride);
+
+	RCache.set_Element(s_ssfx_rain->E[4]);
+	RCache.set_Geometry(g_combine);
+	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+
+	if (rt_ssfx_rain_ripples->pTexture && rt_ssfx_rain_ripples->pTexture->get_SRView())
+		HW.pContext->GenerateMips(rt_ssfx_rain_ripples->pTexture->get_SRView());
+
+	set_viewport_size(HW.pContext, w, h);
+}
+#endif
 
 void CRenderTarget::phase_ssfx_sss()
 {

@@ -170,11 +170,11 @@ void main(uint3 id : SV_DispatchThreadID)
     float4 mvDilated = LoadMV(bestPix);
     float2 vel = mvDilated.xy;
     bool isHud = (mvCenter.z > 0.5f) || (mvDilated.z > 0.5f);
+    bool isSkinned = (!isHud) && ((abs(mvCenter.z + 0.7f) < 0.05f) || (abs(mvDilated.z + 0.7f) < 0.05f));
 
     // Camera-reprojection fallback when motion vector buffer is empty (e.g. sky or legacy shaders).
-    // Never fall back to world-camera reprojection on HUD weapons/scopes (mProjectHud != mProj),
-    // otherwise ADS FOV interpolation creates bogus velocity spikes across the weapon and scope body.
-    if (!isHud && dot(vel, vel) < 1e-10f)
+    // Never fall back to world-camera reprojection on HUD weapons/scopes (mProjectHud != mProj) or tagged skinned meshes.
+    if (!isHud && !isSkinned && dot(vel, vel) < 1e-10f)
     {
         float reDepth = (bestDepth >= HIZ_SKY_DEPTH - 1.0f) ? 2000.0f : bestDepth;
         float3 viewPos = ReconstructViewPos(uv, reDepth);
@@ -248,9 +248,11 @@ void main(uint3 id : SV_DispatchThreadID)
 
     float gamma = isHud
         ? lerp(1.10f, 0.75f, speedFactor)
-        : (skyBorder
-            ? lerp(1.55f, 0.85f, motionFactor)
-            : lerp(1.75f, 0.90f, speedFactor));
+        : (isSkinned
+            ? lerp(1.30f, 0.80f, speedFactor)
+            : (skyBorder
+                ? lerp(1.55f, 0.85f, motionFactor)
+                : lerp(1.75f, 0.90f, speedFactor)));
     gamma += stillAntiFlicker * 0.45f;
     gamma = lerp(gamma, 0.75f, staticDisocc);
 
@@ -262,9 +264,11 @@ void main(uint3 id : SV_DispatchThreadID)
     // disocclusion relaxation fires under both pixel motion AND foreground-uncovered background (staticDisocc).
     float clipDist = length(histYcc - clippedYcc);
     float disocc = max(saturate(clipDist * 8.0f) * motionFactor, staticDisocc);
-    float baseWeight = isHud ? lerp(0.84f, 0.50f, speedFactor) : lerp(0.955f, 0.68f, speedFactor);
+    float baseWeight = isHud
+        ? lerp(0.84f, 0.50f, speedFactor)
+        : (isSkinned ? lerp(0.90f, 0.56f, speedFactor) : lerp(0.955f, 0.68f, speedFactor));
     float histWeight = baseWeight * (1.0f - disocc * 0.82f) * (1.0f - saturate(mvCenter.w * 4.0f));
-    histWeight = min(isHud ? 0.85f : 0.97f, histWeight + stillAntiFlicker * 0.015f);
+    histWeight = min(isHud ? 0.85f : (isSkinned ? 0.91f : 0.97f), histWeight + stillAntiFlicker * 0.015f);
     if (skyBorder)
         histWeight = min(histWeight, lerp(0.95f, 0.78f, max(motionFactor, staticDisocc)));
 
