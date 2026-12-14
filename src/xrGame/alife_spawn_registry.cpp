@@ -29,6 +29,7 @@ CALifeSpawnRegistry::CALifeSpawnRegistry(LPCSTR section)
 	m_graph_buffer = nullptr;
 	m_chunk = 0;
 	m_file = 0;
+	m_first_added_spawn_id = ALife::_SPAWN_ID(-1);
 }
 
 CALifeSpawnRegistry::~CALifeSpawnRegistry()
@@ -203,7 +204,7 @@ void CALifeSpawnRegistry::load(IReader& file_stream, xrGUID* save_guid)
 
 	{
 		SLegacyObjectIDReadScope legacy_spawn_ids(true);
-		overlays.apply_objects(m_spawns, *m_game_graph);
+		m_first_added_spawn_id = overlays.apply_objects(m_spawns, *m_game_graph);
 	}
 
 	// after the graph: patrol_paths.ltx 'level =' sections resolve their points on it

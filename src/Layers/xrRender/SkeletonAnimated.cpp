@@ -972,7 +972,6 @@ void CKinematicsAnimated::Load(const char* N, IReader* data, u32 dwFlags)
 		}
 	}
 
-
 	// Build shared O(1) merged cycle lookup table (iterate ascending k so higher slot index wins identically to reverse scan)
 	{
 		size_t totalCycles = 0;

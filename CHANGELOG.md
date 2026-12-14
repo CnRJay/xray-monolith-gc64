@@ -18,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Smoother OpenAL audio streaming with incremental buffer priming, cached 3D source parameters, and budgeted sound occlusion checks.
 - Full engine support for Screen Space Shaders 24 Release and Atmospherics 2.69 Release (pre-baked 4-layer terrain heightmaps, dynamic rain ripples simulation, 2-pass mipmapped water wave normals, per-level water flowmaps, packed no-HUD depth/MatID buffer, and shadow map cascade constants). Water and terrain wetness/puddles now default to the installed shader pack (`r4_native_water 0`, `r4_native_wetness 0`), with Native Hi-Z SSR automatically reflecting shader-pack terrain puddles cleanly and Native TAA/DLSS/FSR respecting skinned character motion-vector tags.
 - 3D PDA screens (`pda_overlay` / `$user$ui`) and `:afterupscaling(true)` HUD screens now render at 100% native display resolution after DLSS, FSR, TAA, DoF, and Motion Blur so PDA maps and text stay razor sharp at any upscaling mode.
+- Synced with latest upstream `xray-monolith` (`dev-mt`): Shader Bus v8 (object/HUD/particle/layer masks, GPU readbacks, multi-stage passes), ImPlot Lua bindings, Wearable Devices HUD v2 ordering, `details_reload` console command, HDR10 screenshot saving, OpenAL loudness metering, and expanded script/callback/spawn-overlay APIs.
 
 **Fixes:**
 - Fixed blown-out white lighting on campfire smoke and surfaces above campfires, plus mismatched orange/blue color splits on weapon parts near fires.
@@ -29,6 +30,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed static objects and trees disappearing at certain angles when standing close to wall corners.
 - Fixed scope shader compilation crashes on the latest GAMMA update (with 3DSS v5.05 or without 3DSS installed) and synced 3DSS v5 Shader Bus optic parameters with True PIP.
 - Fixed crash when loading saves created on standard Modded Exes (non-GC64 LuaJIT) by transparently migrating legacy `CTime` / persisted Lua closures in `.scoc` files.
+- Included upstream `xray-monolith` fixes for sound prefetch crashes, 3DSS ADS texture reloads, scope Z-buffer leaks, mutant ability/AI edge cases, and lazy Lua callback reordering.
 - Reduced frame hitches when switching tabs in the options menu.
 
 ---

@@ -8,6 +8,8 @@
 
 #include		"../../Include/xrRender/KinematicsAnimated.h"
 
+#include		<memory>
+
 //*** Bone Instance *******************************************************************************
 #pragma pack(push,8)
 class CBlendInstance // Bone Instance Blend List (per-bone data)

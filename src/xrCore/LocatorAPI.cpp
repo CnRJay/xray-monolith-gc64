@@ -259,6 +259,7 @@ void CLocatorAPI::RegisterNoLock(LPCSTR name, u32 vfs, u32 crc, u32 ptr, u32 siz
 	xr_strcpy(temp, sizeof(temp), temp_file_name);
 	string_path path;
 	u32 vfs_id = vfs;
+	const bool init = !m_Flags.is(flReady);
 	while (temp[0] && temp[1])
 	{
 		const char* s1 = strrchr(temp, '\\');
@@ -272,16 +273,19 @@ void CLocatorAPI::RegisterNoLock(LPCSTR name, u32 vfs, u32 crc, u32 ptr, u32 siz
 		CopyMemory(path, temp, dir_len);
 		path[dir_len] = 0;
 
-		if (file_find_it_nolock(path) != m_files.end())
+		if (file_find_it_nolock(path) == m_files.end())
+		{
+			desc.name = xr_strdup(path);
+			desc.vfs = vfs_id;
+			desc.ptr = 0;
+			desc.size_real = 0;
+			desc.size_compressed = 0;
+			desc.modif = u32(-1);
+			m_files.insert(desc);
+		}
+		// during FS init every registered folder already has its parents (later, file_rename and unloads can break that)
+		else if (init && xr_strcmp(path, temp_file_name))
 			break;
-
-		desc.name = xr_strdup(path);
-		desc.vfs = vfs_id;
-		desc.ptr = 0;
-		desc.size_real = 0;
-		desc.size_compressed = 0;
-		desc.modif = u32(-1);
-		m_files.insert(desc);
 
 		if (dir_len <= 1)
 			break;
@@ -802,6 +806,7 @@ namespace
 
 bool CLocatorAPI::Recurse(const char* path)
 {
+	const size_t archives = m_archives.size();
 	const bool recurse = !bNoRecurse;
 	const bool needCheck = m_Flags.test(flNeedCheck);
 
@@ -863,6 +868,7 @@ bool CLocatorAPI::Recurse(const char* path)
 	{
 		if (!node || !node->valid)
 			return;
+		const size_t nodeArchives = m_archives.size();
 		for (const SScanEntry& e : node->entries)
 		{
 			string_path full;
@@ -941,11 +947,33 @@ bool CLocatorAPI::Recurse(const char* path)
 			check_pathes();
 			xrSRWLockGuard guard(m_files_lock);
 			RegisterNoLock(node->path.c_str(), 0xffffffff, 0, 0, 0, 0, 0);
+			if (!bNoRecurse && !m_Flags.is(flReady))
+				m_init_scanned[node->path.c_str()] = nodeArchives;
 		}
 	};
 
 	commitNode(root.get());
+	if (!bNoRecurse && !m_Flags.is(flReady))
+		m_init_scanned[path] = archives;
 	return true;
+}
+
+// true if an archive with index >= first_archive registered a file or folder under path (loose files then need a rescan to win again)
+bool CLocatorAPI::archives_touch(LPCSTR path, size_t first_archive)
+{
+	if (first_archive >= m_archives.size())
+		return false;
+	string_path prefix;
+	xr_strcpy(prefix, sizeof(prefix), path);
+	xr_strlwr(prefix);
+	const size_t len = xr_strlen(prefix);
+	file desc;
+	desc.name = prefix;
+	xrSRWLockGuard guard(m_files_lock, true);
+	for (files_it it = m_files.lower_bound(desc); it != m_files.end() && 0 == strncmp(it->name, prefix, len); ++it)
+		if (it->vfs != 0xffffffff && it->vfs >= first_archive)
+			return true;
+	return false;
 }
 
 bool file_handle_internal(LPCSTR file_name, u32& size, int& file_handle);
@@ -1076,9 +1104,6 @@ void CLocatorAPI::_initialize(u32 flags, LPCSTR target_folder, LPCSTR fs_name)
 	else
 	{
 		IReader* pFSltx = setup_fs_ltx(fs_name);
-		// Track already recursively scanned roots so child fsgame.ltx paths (e.g. $game_textures$ under $game_data$)
-		// do not re-walk the entire gamedata tree through MO2 USVFS a second time.
-		xr_vector<xr_string> scanned_recursive_roots;
 		// append all pathes    
 		string_path id, root, add, def, capt;
 		const char *lp_add, *lp_def, *lp_capt;
@@ -1133,26 +1158,10 @@ void CLocatorAPI::_initialize(u32 flags, LPCSTR target_folder, LPCSTR fs_name)
 
 			FS_Path* P = new FS_Path((p_it != pathes.end()) ? p_it->second->m_Path : root, lp_add, lp_def, lp_capt, fl);
 			bNoRecurse = !(fl & FS_Path::flRecurse);
-
-			string_path normPath;
-			xr_strcpy(normPath, sizeof(normPath), P->m_Path ? P->m_Path : "");
-			xr_strlwr(normPath);
-			bool alreadyCovered = false;
-			for (const xr_string& prevRoot : scanned_recursive_roots)
-			{
-				if (xr_strlen(normPath) >= prevRoot.size() &&
-					memcmp(normPath, prevRoot.c_str(), prevRoot.size()) == 0)
-				{
-					alreadyCovered = true;
-					break;
-				}
-			}
-			if (!alreadyCovered)
-			{
+			// a folder already scanned recursively is not scanned again, unless an archive registered since its scan began has entries under it
+			auto scanned = m_init_scanned.find(P->m_Path);
+			if (scanned == m_init_scanned.end() || archives_touch(P->m_Path, scanned->second))
 				Recurse(P->m_Path);
-				if ((fl & FS_Path::flRecurse) && normPath[0] != 0)
-					scanned_recursive_roots.emplace_back(normPath);
-			}
 			auto I = pathes.insert(std::make_pair(xr_strdup(id), P));
 #ifndef DEBUG
 			m_Flags.set(flCacheFiles, FALSE);
@@ -1163,6 +1172,7 @@ void CLocatorAPI::_initialize(u32 flags, LPCSTR target_folder, LPCSTR fs_name)
 		r_close(pFSltx);
 		R_ASSERT(path_exist("$app_data_root$"));
 	};
+	m_init_scanned.clear();
 
 
 	Msg("File System Ready...");

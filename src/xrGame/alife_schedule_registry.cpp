@@ -53,11 +53,14 @@ void CALifeScheduleRegistry::update()
 
 	const u32 total_objects = static_cast<u32>(m_objects.size());
 	const u32 update_limit = _max(m_objects_per_update, u32(1));
+	const float effective_time_limit = (m_objects_per_update < total_objects && m_time_limit > 0.f) ? m_time_limit : 0.f;
 	u32 scanned = 0;
 	u32 updated = 0;
 
 	while (!m_objects.empty() && scanned < total_objects && updated < update_limit && !time_over())
 	{
+		if (updated && effective_time_limit > 0.f && m_timer.GetElapsed_sec() >= effective_time_limit)
+			break;
 		_iterator current = next();
 		if (current == m_objects.end())
 			break;

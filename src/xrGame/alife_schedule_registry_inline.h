@@ -11,6 +11,7 @@
 IC CALifeScheduleRegistry::CALifeScheduleRegistry()
 {
 	m_objects_per_update = 1;
+	m_time_limit = 0.f;
 }
 
 IC const u32& CALifeScheduleRegistry::objects_per_update() const
@@ -23,6 +24,15 @@ IC void CALifeScheduleRegistry::objects_per_update(const u32& objects_per_update
 	m_objects_per_update = objects_per_update;
 }
 
+IC const float& CALifeScheduleRegistry::time_limit() const
+{
+	return (m_time_limit);
+}
+
+IC void CALifeScheduleRegistry::time_limit(const float& time_limit)
+{
+	m_time_limit = time_limit;
+}
 IC CSE_ALifeSchedulable* CALifeScheduleRegistry::object(const ALife::_OBJECT_ID& id, bool no_assert) const
 {
 	_const_iterator I = objects().find(id);

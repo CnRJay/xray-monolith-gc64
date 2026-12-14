@@ -10,6 +10,7 @@
 #include "r4_native_world_gi.h"
 #include "r4_upscaler.h"
 #include "svp_stats.h" // pip combine sub timers for the breakdown panel
+void bus_readback_capture(u32 source, ID3D11Resource* res);
 
 #define STENCIL_CULL 0
 
@@ -117,6 +118,11 @@ void CRenderTarget::phase_combine()
 	bool _menu_pp = CRenderThread::IsOnRenderThread()
 		? RImplementation.m_rt_menu_pp
 		: (g_pGamePersistent ? g_pGamePersistent->OnRenderPPUI_query() : false);
+	if (!Device.m_SecondViewport.IsSVPFrame())
+	{
+		bus_readback_capture(ShaderBus::readback_light, rt_Accumulator->pSurface);
+		phase_bus(ShaderBus::stage_lighting);
+	}
 
 	u32 Offset = 0;
 	Fvector2 p0, p1;
@@ -982,6 +988,9 @@ void CRenderTarget::phase_combine()
 		                                rt_Generic_0_r->pTexture->surface_get(), 0, DXGI_FORMAT_R8G8B8A8_UNORM);
 	}
 
+	phase_bus(ShaderBus::stage_scene);
+
+	bus_readback_capture(ShaderBus::readback_scene, rt_Generic_0->pSurface);
 	// for msaa we need a resolved color buffer - Holger
 	tm_beg(svp_stats::SEC_C_BLOOM);
 	phase_bloom(); // HDR RT invalidated here
@@ -1595,6 +1604,8 @@ void CRenderTarget::phase_combine()
 	if (ps_r2_anomaly_flags.test(R2_AN_FLAG_FLARES) && ps_r2_heatvision == 0) //--DSR-- HeatVision
 		g_pGamePersistent->Environment().RenderFlares(); // lens-flares
 
+	phase_bus(ShaderBus::stage_post);
+
 	//	PP-if required
 	// pip the svp pass skips phase_pp, it writes the real backbuffer
 	if (PP_Complex && !(Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp))
@@ -1745,6 +1756,7 @@ void CRenderTarget::phase_combine()
 	dbg_lines.clear		();
 	dbg_planes.clear	();
 #endif
+	bus_readback_capture(ShaderBus::readback_backbuffer, nullptr);
 }
 
 void CRenderTarget::phase_wallmarks()

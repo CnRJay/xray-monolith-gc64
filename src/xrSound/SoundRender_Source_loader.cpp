@@ -211,12 +211,19 @@ namespace
 	}
 }
 
-bool CSoundRender_Source::LoadWave(LPCSTR pName)
+bool CSoundRender_Source::LoadWave(LPCSTR pName, bool prefetch)
 {
 	PROF_EVENT("Sound: Load ogg", PROF_CAT(Streaming));
 	pname = pName;
 
 	IReader* wave = FS.r_open(pname.c_str());
+	if (prefetch && !(wave && wave->length()))
+	{
+		Msg("! Can't open wave file: %s", pname.c_str());
+		if (wave)
+			FS.r_close(wave);
+		return false;
+	}
 	R_ASSERT3(wave&&wave->length(), "Can't open wave file:", pname.c_str());
 
 	u32 rate = 0;
@@ -237,6 +244,13 @@ bool CSoundRender_Source::LoadWave(LPCSTR pName)
 		used_ovf = true;
 
 		vorbis_info* ovi = ov_info(&ovf, -1);
+		if (prefetch && !ovi)
+		{
+			Msg("! Invalid source info: %s", pname.c_str());
+			ov_clear(&ovf);
+			FS.r_close(wave);
+			return false;
+		}
 		R_ASSERT3(ovi, "Invalid source info:", pname.c_str());
 
 		if (ovi->rate != 44100)
@@ -322,6 +336,13 @@ bool CSoundRender_Source::LoadWave(LPCSTR pName)
 			Log("! Missing ogg-comment, file: ", pname.c_str());
 		}
 	}
+	if (prefetch && !((m_fMaxAIDist >= 0.1f) && (m_fMaxDist >= 0.1f)))
+	{
+		Msg("! Invalid max distance: %s", pname.c_str());
+		ov_clear(&ovf);
+		FS.r_close(wave);
+		return false;
+	}
 	R_ASSERT3((m_fMaxAIDist >= 0.1f) && (m_fMaxDist >= 0.1f), "Invalid max distance.", pname.c_str());
 
 	if (used_ovf)
@@ -331,7 +352,7 @@ bool CSoundRender_Source::LoadWave(LPCSTR pName)
 	return true;
 }
 
-void CSoundRender_Source::load(LPCSTR name)
+bool CSoundRender_Source::load(LPCSTR name, bool prefetch)
 {
 	string_path fn, N;
 	xr_strcpy(N, name);
@@ -351,18 +372,22 @@ void CSoundRender_Source::load(LPCSTR name)
 		}
     }
 
-	if (!LoadWave(fn))
+	if (!LoadWave(fn, prefetch))
 	{
+		if (prefetch)
+			return false;
 		// Fall back to $no_sound.ogg when a modded OGG has an unsupported sample rate so m_wformat is valid
 		string_path fallback_fn;
 		FS.update_path(fallback_fn, "$game_sounds$", "$no_sound.ogg");
-		if (_stricmp(fn, fallback_fn) != 0 && FS.exist(fallback_fn) && LoadWave(fallback_fn))
+		if (_stricmp(fn, fallback_fn) != 0 && FS.exist(fallback_fn) && LoadWave(fallback_fn, false))
+		{
 			SoundRender->cache.cat_create(CAT, dwBytesTotal);
+			return true;
+		}
+		return false;
 	}
-	else
-	{
-		SoundRender->cache.cat_create(CAT, dwBytesTotal);
-	}
+	SoundRender->cache.cat_create(CAT, dwBytesTotal);
+	return true;
 }
 
 void CSoundRender_Source::unload()

@@ -693,6 +693,16 @@ void CRender::Render()
 {
 	PIX_EVENT_C(CRender_Render, dx10_marker_frame);
 	dx10_annotate_frame();
+	CDSGraphManager::bus_live_bits = ShaderBus::mask_live_bits(&CDSGraphManager::bus_layer_bits, &CDSGraphManager::bus_hidden_bits, &CDSGraphManager::bus_forward_bits);
+	// tagged world items keep their queue 0 packets for the mask pass after the scene
+	GMBase.bus_mask_on = CDSGraphManager::bus_live_bits && Target->rt_bus_mask && !Device.m_SecondViewport.IsSVPFrame();
+	if (!GMBase.bus_mask_on || !Target->rt_bus_mask_layer)
+		CDSGraphManager::bus_layer_bits = 0;
+	if (!GMBase.bus_mask_on || !Target->rt_bus_cover_mask)
+	{
+		CDSGraphManager::bus_hidden_bits = 0;
+		CDSGraphManager::bus_forward_bits = 0;
+	}
 
 	SyncS3DSFromShaderBus();
 	EnsureMainRenderScale();
@@ -748,6 +758,8 @@ void CRender::Render()
 	CTextureStreamer::Instance().Update(HW.pContext, Device.dwFrame);
 
 	//.	VERIFY					(g_pGameLevel && g_pGameLevel->pHUD);
+
+	Target->phase_bus(ShaderBus::stage_frame);
 
 	// Configure
 	RImplementation.o.distortion = FALSE; // disable distorion
@@ -1073,7 +1085,10 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		GMBase.r_dsgraph_render_static(0, clearGraph);
 		if (meshletDispatched)
 			CMeshletManager::Instance().EndCullPass();
-		GMBase.r_dsgraph_render_dynamic(0, clearGraph);
+		const bool busMaskRuns = GMBase.bus_mask_runs();
+		if (busMaskRuns)
+			GMBase.r_dsgraph_bus_keep_xforms();
+		GMBase.r_dsgraph_render_dynamic(0, clearGraph && !busMaskRuns);
 		Target->disable_aniso();
 	}
 
@@ -1082,6 +1097,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 	if (scope_3D_fake_enabled && Target == TargetMain
 		&& !(Device.true_pip_on && Device.IsRenderSVPActive()))
 	{
+		PIX_EVENT(DEFER_SCOPE_ZB_COPY);
 		ID3D11Resource* zbuffer_res = nullptr;
 		if (HW.pBaseZB)
 			HW.pBaseZB->GetResource(&zbuffer_res);
@@ -1253,6 +1269,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 			svp_stats::cpu_end(svp_stats::CPU_HUD);
 		}
 		Target->phase_scene_end();
+		if (GMBase.bus_mask_runs()) GMBase.r_dsgraph_render_bus_mask(clearGraph);
 	}
 
 	if (svp_cull)
@@ -1305,6 +1322,8 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		PIX_EVENT(DEFER_RAIN);
 		render_rain();
 	}
+
+	Target->phase_bus(ShaderBus::stage_gbuffer);
 
 	{
 		// Save previus and current matrices
@@ -1708,35 +1727,35 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted)
 			HW.pContext->ClearDepthStencilView(HW.secret_pBaseZB, D3D_CLEAR_DEPTH | D3D_CLEAR_STENCIL, 1.0f, 0);
 		if (TargetMain->rt_upscaled_pos && TargetMain->rt_upscaled_pos->pTexture)
 			RCache.override_Texture(s_rtNamePosHudUi, TargetMain->rt_upscaled_pos->pTexture);
-	}
 
-	if (preExtracted)
-	{
-		PROF_EVENT("render_hud_replay");
+		if (preExtracted)
 		{
-			CHudInitializer initializer(true);
-			rmNear();
-			UIRender->Replay(2);
-			rmNormal();
+			PROF_EVENT("render_hud_replay");
+			{
+				CHudInitializer initializer(true);
+				rmNear();
+				UIRender->Replay(2);
+				rmNormal();
+			}
+			{
+				CHudInitializer initializer(2);
+				rmNear();
+				UIRender->Replay(3);
+				rmNormal();
+			}
 		}
+		else if (g_hud)
 		{
-			CHudInitializer initializer(2);
-			rmNear();
-			UIRender->Replay(3);
-			rmNormal();
+			PROF_EVENT("render_hud");
+			if (g_hud->RenderActiveItemUIQuery())
+				GMBase.r_dsgraph_render_hud_ui();
+			if (g_hud->RenderCamAttachedUIQuery())
+				GMBase.r_dsgraph_render_cam_ui();
 		}
-	}
-	else if (g_hud)
-	{
-		PROF_EVENT("render_hud");
-		if (g_hud->RenderActiveItemUIQuery())
-			GMBase.r_dsgraph_render_hud_ui();
-		if (g_hud->RenderCamAttachedUIQuery())
-			GMBase.r_dsgraph_render_cam_ui();
-	}
 
-	if (scaledHudUi && TargetMain->rt_Position && TargetMain->rt_Position->pTexture)
-		RCache.override_Texture(s_rtNamePosHudUi, TargetMain->rt_Position->pTexture);
+		if (TargetMain->rt_Position && TargetMain->rt_Position->pTexture)
+			RCache.override_Texture(s_rtNamePosHudUi, TargetMain->rt_Position->pTexture);
+	}
 }
 namespace
 {
@@ -1833,10 +1852,42 @@ void CRender::render_forward()
 		//	Igor: we don't want to render old lods on next frame.
 		GMBase.r_dsgraph_render_static(1, fwd_clear); // normal level, secondary priority
 		CParticlesAsync::Wait();
+		if (GMBase.bus_mask_runs()) GMBase.r_dsgraph_bus_keep_forward();
 		GMBase.r_dsgraph_render_dynamic(1, fwd_clear);
 		GMBase.fade_render(); // faded-portals
 		GMBase.r_dsgraph_render_sorted(false); // strict-sorted geoms
-		g_pGamePersistent->Environment().RenderLast(); // rain/thunder-bolts
+		if (GMBase.bus_mask_runs()) GMBase.r_dsgraph_render_bus_forward();
+		//g_pGamePersistent->Environment().RenderLast(); // rain/thunder-bolts (already drawn before render_forward in phase_combine)
+
+		// Item and camera attachment UI draws before the sorted HUD so nearer glass and the post chain cover it
+		// (When DLSS/FSR scales the scene, draw after phase_combine at 100% display resolution instead.)
+		if (TargetMain && Target == TargetMain && !TargetMain->IsScaled())
+		{
+			if (CRenderThread::IsOnRenderThread())
+			{
+				PROF_EVENT("render_hud_replay", PROF_CAT(Rendering));
+				{
+					CHudInitializer initializer(true);
+					rmNear();
+					UIRender->Replay(2);
+					rmNormal();
+				}
+				{
+					CHudInitializer initializer(2);
+					rmNear();
+					UIRender->Replay(3);
+					rmNormal();
+				}
+			}
+			else if (g_hud)
+			{
+				PROF_EVENT("render_hud", PROF_CAT(Rendering));
+				if (g_hud->RenderActiveItemUIQuery())
+					GMBase.r_dsgraph_render_hud_ui();
+				if (g_hud->RenderCamAttachedUIQuery())
+					GMBase.r_dsgraph_render_cam_ui();
+			}
+		}
 		GMBase.r_dsgraph_render_sorted_hud();
 	}
 

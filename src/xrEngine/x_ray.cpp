@@ -1659,8 +1659,11 @@ void CApplication::LoadEnd()
 	if (0 == ll_dwReference)
 	{
 		Msg("* phase time: %d ms", phase_timer.GetElapsed_ms());
-		Msg("* phase cmem: %lld K", Memory.mem_usage() / 1024);
-		Console->Execute("stat_memory_async");
+		if (Core.isDebug())
+		{
+			Msg("* phase cmem: %lld K", Memory.mem_usage() / 1024);
+			Console->Execute("stat_memory_async");
+		}
 		g_appLoaded = TRUE;
 		m_loading_logo_level[0] = 0;
 		m_loading_logo[0] = 0;
