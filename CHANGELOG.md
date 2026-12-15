@@ -33,6 +33,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed crash when loading saves created on standard Modded Exes (non-GC64 LuaJIT) by transparently migrating legacy `CTime` / persisted Lua closures in `.scoc` files.
 - Fixed crash shortly after loading a save when background AI vision scans an object without a collision shape or during a visual swap.
 - Fixed the in-game console UI shrinking to the internal render resolution when DLSS or FSR upscaling is active.
+- Fixed crash immediately after loading a save when `lua_use_functor_cache 1` is enabled, and added an automatic shader compiler fallback for `error X4580` on older Linux/Wine/Proton `d3dcompiler_47.dll` versions.
 - Included upstream `xray-monolith` fixes for sound prefetch crashes, 3DSS ADS texture reloads, scope Z-buffer leaks, mutant ability/AI edge cases, and lazy Lua callback reordering.
 - Reduced frame hitches when switching tabs in the options menu.
 

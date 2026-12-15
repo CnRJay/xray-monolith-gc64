@@ -915,6 +915,43 @@ HRESULT CDX11ShaderCache::CompileOrLoadFromSource(
 		&pShaderBuf,
 		ppErrorMsgs);
 
+	// Older d3dcompiler_47.dll builds (e.g., Wine/Proton/Win7) can hit error X4580 on [branch] early-returns
+	// in SV_Position vertex shaders (such as Atmos 2.69 atmos_light_volume.h). Retry once with flow control flattened.
+	if (FAILED(hr) && !(compileFlags & D3DCOMPILE_AVOID_FLOW_CONTROL) &&
+		ppErrorMsgs && *ppErrorMsgs && (*ppErrorMsgs)->GetBufferPointer() &&
+		strstr(static_cast<const char*>((*ppErrorMsgs)->GetBufferPointer()), "X4580") != nullptr)
+	{
+		ID3DBlob* retryBuf = nullptr;
+		ID3DBlob* retryErr = nullptr;
+		const HRESULT retryHr = D3DCompile(
+			pSrcData,
+			srcDataLen,
+			"",
+			pDefines,
+			&includer,
+			pFunctionName,
+			pTarget,
+			compileFlags | D3DCOMPILE_AVOID_FLOW_CONTROL,
+			0,
+			&retryBuf,
+			&retryErr);
+		if (SUCCEEDED(retryHr) && retryBuf)
+		{
+			Msg("~ [ShaderCache] Shader '%s' hit X4580 on older d3dcompiler_47; compiled via D3DCOMPILE_AVOID_FLOW_CONTROL fallback.",
+				shaderName ? shaderName : "");
+			_RELEASE(*ppErrorMsgs);
+			*ppErrorMsgs = retryErr;
+			_RELEASE(pShaderBuf);
+			pShaderBuf = retryBuf;
+			hr = retryHr;
+		}
+		else
+		{
+			_RELEASE(retryBuf);
+			_RELEASE(retryErr);
+		}
+	}
+
 #if defined(USE_DX12)
 	if ((FAILED(hr) || !pShaderBuf) && !(compileFlags & D3DCOMPILE_ENABLE_BACKWARDS_COMPATIBILITY))
 	{
