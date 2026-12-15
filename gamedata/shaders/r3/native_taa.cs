@@ -134,7 +134,12 @@ void main(uint3 id : SV_DispatchThreadID)
     // geometry (scope_vertex.vs) and 3D PDA screens stay rock-solid with zero sub-pixel vibration.
     float4 mvCenter = LoadMV(pix);
     float centerDepth = LoadDepth(pix);
-    bool pdaHudBypass = (vMisc.w > 0.5f) && (mvCenter.z > 0.5f);
+#ifdef USE_MSAA
+    float centerMtl = UnpackGBufMtl(g_Position.Load(pix, 0).w);
+#else
+    float centerMtl = UnpackGBufMtl(g_Position.Load(int3(pix, 0)).w);
+#endif
+    bool pdaHudBypass = (vMisc.w > 0.5f) && IsAtmosHudTag(mvCenter.z);
     if (vTaaParams.x < 0.5f || mvCenter.w >= 0.25f || pdaHudBypass)
     {
         float3 unjitterRGB = g_Current.SampleLevel(g_SmpLinear, saturate(uv + vTaaParams.zw), 0.0f).rgb;
@@ -169,8 +174,10 @@ void main(uint3 id : SV_DispatchThreadID)
 
     float4 mvDilated = LoadMV(bestPix);
     float2 vel = mvDilated.xy;
-    bool isHud = (mvCenter.z > 0.5f) || (mvDilated.z > 0.5f);
+    bool isHud = IsAtmosHudTag(mvCenter.z) || IsAtmosHudTag(mvDilated.z);
     bool isSkinned = (!isHud) && ((abs(mvCenter.z + 0.7f) < 0.05f) || (abs(mvDilated.z + 0.7f) < 0.05f));
+    bool isFlora = (!isHud) && (IsFloraMtl(centerMtl) || IsAtmosFloraTag(mvCenter.z) || IsAtmosFloraTag(mvDilated.z));
+    bool isPureSky = (centerDepth >= HIZ_SKY_DEPTH - 1.0f) && (skyCount == 9);
 
     // Camera-reprojection fallback when motion vector buffer is empty (e.g. sky or legacy shaders).
     // Never fall back to world-camera reprojection on HUD weapons/scopes (mProjectHud != mProj) or tagged skinned meshes.
@@ -234,43 +241,55 @@ void main(uint3 id : SV_DispatchThreadID)
     float3 histYcc = RGBToYCoCg(KarisForward(histRGB));
 
     // Stationary anti-flicker vs. disocclusion:
-    // Measure how far history sits OUTSIDE the raw 3x3 neighborhood [minYcc, maxYcc].
-    // Stationary sub-pixel shimmer (gravel/grass/fences) stays close to the local 3x3 range,
-    // whereas a moving foreground weapon/NPC uncovering static background (vel == 0) has history
-    // far outside [minYcc, maxYcc] and must reject stale history immediately instead of smearing.
+    // Measure how far history sits OUTSIDE the raw 3x3 neighborhood [minYcc, maxYcc], using BOTH absolute
+    // and luminance-relative contrast so dark moving silhouettes (flying crows, swaying branches, weapons)
+    // against dark night/storm skies reject stale history immediately instead of leaving ghost trails.
     float3 rawClamped = clamp(histYcc, minYcc, maxYcc);
     float outOfBox = length(histYcc - rawClamped);
-    float staticDisocc = smoothstep(0.025f, 0.11f, outOfBox);
+    float absDisocc = smoothstep(0.020f, 0.095f, outOfBox);
+    float relOut = outOfBox / max(max(curYcc.x, m1.x), 0.030f);
+    float relDisocc = smoothstep(0.16f, 0.52f, relOut) * smoothstep(0.004f, 0.015f, outOfBox);
+    float staticDisocc = max(absDisocc, relDisocc);
 
     float lumaContrast = abs(curYcc.x - histYcc.x) / max(max(curYcc.x, histYcc.x), 0.15f);
-    float stillAntiFlicker = (1.0f - motionFactor) * (1.0f - staticDisocc) * (isHud ? 0.0f : 1.0f)
+    float stillAntiFlicker = (1.0f - motionFactor) * (1.0f - staticDisocc)
+                           * ((isHud || isPureSky || skyBorder || isFlora) ? 0.0f : 1.0f)
                            * saturate(lumaContrast * 1.6f);
 
     float gamma = isHud
         ? lerp(1.10f, 0.75f, speedFactor)
-        : (isSkinned
-            ? lerp(1.30f, 0.80f, speedFactor)
-            : (skyBorder
-                ? lerp(1.55f, 0.85f, motionFactor)
-                : lerp(1.75f, 0.90f, speedFactor)));
+        : (isPureSky
+            ? lerp(1.00f, 0.70f, max(motionFactor, staticDisocc))
+            : (isSkinned
+                ? lerp(1.25f, 0.75f, speedFactor)
+                : ((skyBorder || isFlora)
+                    ? lerp(1.20f, 0.72f, max(motionFactor, staticDisocc))
+                    : lerp(1.75f, 0.90f, speedFactor))));
     gamma += stillAntiFlicker * 0.45f;
-    gamma = lerp(gamma, 0.75f, staticDisocc);
+    gamma = lerp(gamma, 0.65f, staticDisocc);
 
     float3 aabbMin = max(minYcc, m1 - gamma * sigma);
     float3 aabbMax = min(maxYcc, m1 + gamma * sigma);
     float3 clippedYcc = ClipAABB(aabbMin, aabbMax, curYcc, histYcc);
 
-    // Adaptive temporal blend: ~95.5-97% history when truly stationary converges all 16 Halton samples cleanly;
-    // disocclusion relaxation fires under both pixel motion AND foreground-uncovered background (staticDisocc).
+    // Adaptive temporal blend:
+    // - Static opaque geometry converges cleanly (~95% history) to eliminate gravel/fence shimmer
+    // - Pure sky has no geometric aliasing, so cap history low (~50%) to kill flying bird/rain/smoke trails
+    // - Wind-swaying foliage & sky-silhouette edges stay responsive (~82% still, dropping fast on wind/motion)
     float clipDist = length(histYcc - clippedYcc);
-    float disocc = max(saturate(clipDist * 8.0f) * motionFactor, staticDisocc);
+    float disocc = max(saturate(clipDist * 10.0f) * motionFactor, staticDisocc);
     float baseWeight = isHud
         ? lerp(0.84f, 0.50f, speedFactor)
-        : (isSkinned ? lerp(0.90f, 0.56f, speedFactor) : lerp(0.955f, 0.68f, speedFactor));
-    float histWeight = baseWeight * (1.0f - disocc * 0.82f) * (1.0f - saturate(mvCenter.w * 4.0f));
-    histWeight = min(isHud ? 0.85f : (isSkinned ? 0.91f : 0.97f), histWeight + stillAntiFlicker * 0.015f);
-    if (skyBorder)
-        histWeight = min(histWeight, lerp(0.95f, 0.78f, max(motionFactor, staticDisocc)));
+        : (isPureSky
+            ? lerp(0.50f, 0.25f, speedFactor)
+            : (isSkinned
+                ? lerp(0.86f, 0.48f, speedFactor)
+                : ((skyBorder || isFlora)
+                    ? lerp(0.82f, 0.48f, speedFactor)
+                    : lerp(0.955f, 0.68f, speedFactor))));
+    float histWeight = baseWeight * (1.0f - disocc * 0.92f) * (1.0f - saturate(mvCenter.w * 4.0f));
+    float maxHist = isHud ? 0.85f : (isPureSky ? 0.50f : ((isSkinned || skyBorder || isFlora) ? 0.84f : 0.97f));
+    histWeight = min(maxHist, histWeight + stillAntiFlicker * 0.015f);
 
     float3 blendedYcc = lerp(curYcc, clippedYcc, saturate(histWeight));
     float3 outRGB = KarisInverse(YCoCgToRGB(blendedYcc));

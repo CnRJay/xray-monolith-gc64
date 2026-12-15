@@ -53,11 +53,14 @@ static bool bus_mask_begin()
 		msaa_logged = true;
 	}
 
+	const u32 maskW = T->Width ? T->Width : Device.dwWidth;
+	const u32 maskH = T->Height ? T->Height : Device.dwHeight;
+
 	if (!held || msaa)
 		T->rt_bus_mask.destroy();
 	else if (!T->rt_bus_mask)
 	{
-		T->rt_bus_mask.create("$user$bus_engine_mask", Device.dwWidth, Device.dwHeight, D3DFMT_R32F);
+		T->rt_bus_mask.create("$user$bus_engine_mask", maskW, maskH, D3DFMT_R32F);
 		if (!T->s_bus_mask)
 			T->s_bus_mask = DEV->_CreatePS("bus_mask");
 		if (!T->s_bus_mask_particle)
@@ -84,38 +87,38 @@ static bool bus_mask_begin()
 	if (!ids || !world || !T->rt_bus_mask)
 		T->rt_bus_object_id.destroy();
 	else if (!T->rt_bus_object_id)
-		T->rt_bus_object_id.create("$user$bus_engine_object_id", Device.dwWidth, Device.dwHeight, D3DFMT_R32F);
+		T->rt_bus_object_id.create("$user$bus_engine_object_id", maskW, maskH, D3DFMT_R32F);
 
 	// the layer target follows the mask target while a bit on the layer is live
 	if (!layer || !T->rt_bus_mask)
 		T->rt_bus_mask_layer.destroy();
 	else if (!T->rt_bus_mask_layer)
-		T->rt_bus_mask_layer.create("$user$bus_engine_mask_layer", Device.dwWidth, Device.dwHeight, D3DFMT_R32F);
+		T->rt_bus_mask_layer.create("$user$bus_engine_mask_layer", maskW, maskH, D3DFMT_R32F);
 
 	// the coverage target follows the mask target while a forward or hidden bit is live and a pass samples coverage
 	if (!cover || !(hidden | forward) || !T->rt_bus_mask)
 		T->rt_bus_cover_mask.destroy();
 	else if (!T->rt_bus_cover_mask)
-		T->rt_bus_cover_mask.create("$user$bus_engine_cover_mask", Device.dwWidth, Device.dwHeight, D3DFMT_R32F);
+		T->rt_bus_cover_mask.create("$user$bus_engine_cover_mask", maskW, maskH, D3DFMT_R32F);
 
 	// the coverage ids follow the coverage target while a pass samples them
 	if (!(cover & ShaderBus::cover_ids) || !T->rt_bus_cover_mask)
 		T->rt_bus_cover_object_id.destroy();
 	else if (!T->rt_bus_cover_object_id)
-		T->rt_bus_cover_object_id.create("$user$bus_engine_cover_object_id", Device.dwWidth, Device.dwHeight, D3DFMT_R32F);
+		T->rt_bus_cover_object_id.create("$user$bus_engine_cover_object_id", maskW, maskH, D3DFMT_R32F);
 
 	// the coverage layer follows the coverage target while a forward or hidden bit is on the layer and a pass samples it
 	if (!(cover & ShaderBus::cover_layer) || !(layer & (hidden | forward)) || !T->rt_bus_cover_mask)
 		T->rt_bus_cover_layer.destroy();
 	else if (!T->rt_bus_cover_layer)
-		T->rt_bus_cover_layer.create("$user$bus_engine_cover_layer", Device.dwWidth, Device.dwHeight, D3DFMT_R32F);
+		T->rt_bus_cover_layer.create("$user$bus_engine_cover_layer", maskW, maskH, D3DFMT_R32F);
 
 	// the hidden depth follows the coverage target while a hidden bit is live
 	if (!hidden || !T->rt_bus_cover_mask)
 		T->rt_bus_hidden_depth.destroy();
 	else if (!T->rt_bus_hidden_depth)
 	{
-		T->rt_bus_hidden_depth.create("$user$bus_hidden_depth", Device.dwWidth, Device.dwHeight, D3DFMT_D24S8);
+		T->rt_bus_hidden_depth.create("$user$bus_hidden_depth", maskW, maskH, D3DFMT_D24S8);
 		if (!T->s_bus_hidden_resolve)
 		{
 			CBlender_bus_hidden_resolve resolve;
@@ -127,7 +130,7 @@ static bool bus_mask_begin()
 	if (!particles || !world || !T->rt_bus_mask)
 		T->rt_bus_particle_mask.destroy();
 	else if (!T->rt_bus_particle_mask)
-		T->rt_bus_particle_mask.create("$user$bus_engine_particle_mask", Device.dwWidth, Device.dwHeight, D3DFMT_R32F);
+		T->rt_bus_particle_mask.create("$user$bus_engine_particle_mask", maskW, maskH, D3DFMT_R32F);
 
 	if (T->rt_bus_mask)
 	{
@@ -285,8 +288,8 @@ static Fbox3 bus_hidden_box(dxRender_Visual* V)
 // the screen rectangle in pixels a world box covers, the whole viewport when the box reaches past the near plane
 static Fvector4 bus_hidden_rect(const Fbox3& box)
 {
-	const float w = float(Device.dwWidth);
-	const float h = float(Device.dwHeight);
+	const float w = float(Device.m_rt_view.dwWidth ? Device.m_rt_view.dwWidth : Device.dwWidth);
+	const float h = float(Device.m_rt_view.dwHeight ? Device.m_rt_view.dwHeight : Device.dwHeight);
 	Fvector4 r = { w, h, 0.f, 0.f };
 	for (int i = 0; i < 8; ++i)
 	{
@@ -318,8 +321,8 @@ static void bus_hidden_depth_resolve(const xr_vector<Fvector4>& rects)
 	}
 	const bool one = (all.z - all.x) * (all.w - all.y) <= sum;
 	const u32 quads = one ? 1 : rects.size();
-	const float sw = float(Device.dwWidth);
-	const float sh = float(Device.dwHeight);
+	const float sw = float(Device.m_rt_view.dwWidth ? Device.m_rt_view.dwWidth : Device.dwWidth);
+	const float sh = float(Device.m_rt_view.dwHeight ? Device.m_rt_view.dwHeight : Device.dwHeight);
 	u32 offset = 0;
 	FVF::TL* pv = (FVF::TL*)RCache.Vertex.Lock(quads * 4, T->bus_quad()->vb_stride, offset);
 	for (u32 i = 0; i < quads; ++i)

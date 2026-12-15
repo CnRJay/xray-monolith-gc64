@@ -17,16 +17,19 @@ RWTexture2D<float4> g_GtaoOut : register(u0);
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
-    uint2 dims = uint2(vScreenParams.xy);
-    if (any(id.xy >= dims))
+    uint2 halfDims = uint2(vSsgiParams.xy);
+    if (any(id.xy >= halfDims))
         return;
 
+    uint2 fullDims = uint2(vScreenParams.xy);
+    uint2 fullPix = min(id.xy * 2u, fullDims - 1u);
+
 #ifdef USE_MSAA
-    float4 gpos = g_Position.Load(int2(id.xy), 0);
-    float hudMask = g_MotionVectors.Load(int2(id.xy), 0).b;
+    float4 gpos = g_Position.Load(int2(fullPix), 0);
+    float hudMask = g_MotionVectors.Load(int2(fullPix), 0).b;
 #else
-    float4 gpos = g_Position.Load(int3(id.xy, 0));
-    float hudMask = g_MotionVectors.Load(int3(id.xy, 0)).b;
+    float4 gpos = g_Position.Load(int3(fullPix, 0));
+    float hudMask = g_MotionVectors.Load(int3(fullPix, 0)).b;
 #endif
 
     float viewZ = gpos.z;
@@ -37,7 +40,7 @@ void main(uint3 id : SV_DispatchThreadID)
         return;
     }
 
-    float2 uv = (float2(id.xy) + 0.5f) * vScreenParams.zw;
+    float2 uv = (float2(fullPix) + 0.5f) * vScreenParams.zw;
     float3 viewPos = ReconstructViewPos(uv, viewZ);
     float3 viewNormal = UnpackGBufNormal(gpos.xy);
     float3 viewVec = normalize(-viewPos);

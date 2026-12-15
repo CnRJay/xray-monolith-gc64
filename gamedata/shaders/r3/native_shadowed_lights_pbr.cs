@@ -112,14 +112,36 @@ void main(uint3 dtid : SV_DispatchThreadID)
     float3 worldN = normalize(mul(float4(N, 0.0f), mInvView).xyz);
 
     float3 albedoLin = pow(saturate(gcol.rgb), 2.2f);
-    bool isTerrain = (abs(mtl - 1.3225f) <= 0.045f);
-    bool isFlatWater = (worldN.y > 0.955f && gloss > 0.80f);
+    bool isTerrain = (abs(mtl - 1.311828f) <= 0.030f);
+    bool isAtmosPbrTerrain = (abs(mtl * (31.0f / 1.333333f) - 30.0f) < 0.25f);
+    float terrainPuddle = 0.0f;
+    if (isTerrain)
+    {
+        if (isAtmosPbrTerrain)
+        {
+            uint a = f32tof16(gpos.x) & 0x7FFFu;
+            uint span = (uint)clamp(13 - (int)(a >> 10), 1, 4);
+            uint mBits = (1u << span) - 1u;
+            terrainPuddle = (float)(a & mBits) / (float)mBits;
+        }
+        else
+        {
+            terrainPuddle = saturate((gloss - 0.45f) / 0.35f) * smoothstep(0.84f, 0.95f, worldN.y);
+        }
+    }
+    bool isFlatWater = (terrainPuddle > 0.15f) || (!isTerrain && worldN.y > 0.955f && gloss > 0.76f);
     float rough = isFlatWater ? 0.055f : clamp(1.0f - gloss * 0.88f, 0.09f, 0.92f);
+    if (isTerrain && !isFlatWater)
+        rough = max(rough, 0.42f);
+    // Terrain, standing water puddles, and Atmos PBR cloth are strictly dielectric; Atmos PBR materials use exact authored metallic
+    bool isAtmosPbrMat = (!isTerrain && !isFoliage && NL_IsAtmosPbrWorldOrHud(mtl));
+    if (isAtmosPbrMat && NL_AtmosPbrCloth(gcol))
+        rough = max(rough, 0.65f);
     float alpha = rough * rough;
     float alpha2 = alpha * alpha;
-    // Terrain and standing water puddles are strictly dielectric (never metallic chrome under flashlights/campfires!)
     float metallic = (isTerrain || isFlatWater) ? 0.0f
-        : (saturate((gloss - 0.55f) * 1.6f) * smoothstep(0.08f, 0.35f, max(albedoLin.r, max(albedoLin.g, albedoLin.b))));
+        : (isAtmosPbrMat ? NL_AtmosPbrMetal(gcol)
+            : (saturate((gloss - 0.55f) * 1.6f) * smoothstep(0.08f, 0.35f, max(albedoLin.r, max(albedoLin.g, albedoLin.b)))));
     float3 F0 = isFlatWater ? float3(0.02f, 0.02f, 0.02f) : lerp(float3(0.04f, 0.04f, 0.04f), albedoLin, metallic * 0.65f);
     float msComp = 1.0f + rough * 0.28f;
 

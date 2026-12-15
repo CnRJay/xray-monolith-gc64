@@ -49,7 +49,7 @@ void main(uint3 tid : SV_DispatchThreadID)
     // If a G-Buffer MV shader already wrote a per-object/HUD velocity (or hardware-depth HUD mask), preserve it.
     // Never fall through to world-camera reprojection on HUD weapons/scopes (rawMv.z > 0.5),
     // because HUD geometry is rendered with mProject_hud and world reprojection produces bogus smearing across the sky.
-    bool isHud = (rawMv.z > 0.5f);
+    bool isHud = IsAtmosHudTag(rawMv.z);
     bool isSkinned = (abs(rawMv.z + 0.7f) < 0.05f);
     bool hasObjMv = ((abs(rawMv.x) + abs(rawMv.y)) > 1e-6f) || isHud || isSkinned;
     float2 mv = rawMv.xy;

@@ -22,6 +22,8 @@ void CBackend::OnFrameEnd()
 	{	
 #if defined(USE_DX11)
 		RImplementation.TargetMain->SetActive();
+		if (RImplementation.TargetMain->IsScaled())
+			RImplementation.TargetMain->SwitchToDisplayResolution();
 #endif
 
 #if defined(USE_DX10) || defined(USE_DX11)

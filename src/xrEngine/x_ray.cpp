@@ -328,7 +328,7 @@ void destroyEngine()
 }
 
 extern int psEngineCfgVer;
-static constexpr int CURRENT_ENGINE_CFG_VER = 8;
+static constexpr int CURRENT_ENGINE_CFG_VER = 10;
 
 static void migrateCvar(LPCSTR name, LPCSTR value)
 {
@@ -410,6 +410,27 @@ static void migrateUserConfig()
 		migrateCvar("r4_native_water", "0");
 		migrateCvar("r4_native_wetness", "0");
 		psEngineCfgVer = 8;
+	}
+
+	if (psEngineCfgVer < 9)
+	{
+		// v9: Turn off native passes already handled by modern shader packs (PBR lighting, foliage SSS,
+		// micro-POM, AgX tonemapping, procedural sky & 3D clouds) by default for better FPS & shader-pack fidelity.
+		migrateCvar("r4_native_pbr_lighting", "0");
+		migrateCvar("r4_native_foliage_sss", "0");
+		migrateCvar("r4_native_pom", "0");
+		migrateCvar("r4_native_tonemap", "0");
+		migrateCvar("r4_native_sky", "0");
+		migrateCvar("r4_native_clouds", "0");
+		psEngineCfgVer = 9;
+	}
+
+	if (psEngineCfgVer < 10)
+	{
+		// v10: Turn off native PCSS sun shadow pass by default since modern shader packs already apply soft
+		// sun shadow PCF in SE_SUN_NEAR (remains toggleable in the Native Graphics menu).
+		migrateCvar("r4_native_pcss", "0");
+		psEngineCfgVer = 10;
 	}
 
 	Msg("* [ConfigMigration] Migrated %s config v%d -> v%d", Console->ConfigFile, oldVer, psEngineCfgVer);

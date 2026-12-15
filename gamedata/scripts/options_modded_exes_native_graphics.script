@@ -39,7 +39,7 @@ local _full = filter_false(page {
 	-- Tonemapping, Exposure, Shadow Stabilization & Bloom
 	get_item_if_exists(list {
 		id = "r4_native_tonemap",
-		def = "1",
+		def = "0",
 		content = {
 			{ "0", "native_tonemap_legacy" },
 			{ "1", "native_tonemap_agx" },
@@ -48,7 +48,7 @@ local _full = filter_false(page {
 	}),
 	get_item_if_exists(list_bool { id = "r4_native_exposure", def = "1" }),
 	get_item_if_exists(list_bool { id = "r4_native_shadow_stab", def = "1" }),
-	get_item_if_exists(list_bool { id = "r4_native_pcss", def = "1" }),
+	get_item_if_exists(list_bool { id = "r4_native_pcss", def = "0" }),
 	get_item_if_exists(track {
 		id = "r4_native_pcss_softness",
 		def = 1.0,
@@ -60,14 +60,14 @@ local _full = filter_false(page {
 		def = 450.0,
 		step = 25.0,
 	}),
-	get_item_if_exists(list_bool { id = "r4_native_pbr_lighting", def = "1" }),
+	get_item_if_exists(list_bool { id = "r4_native_pbr_lighting", def = "0" }),
 	get_item_if_exists(track {
 		id = "r4_native_foliage_sss",
-		def = 1.0,
+		def = 0.0,
 		step = 0.05,
 	}),
 	get_item_if_exists(list_bool { id = "r4_clustered_lights", def = "1" }),
-	get_item_if_exists(list_bool { id = "r4_native_pom", def = "1" }),
+	get_item_if_exists(list_bool { id = "r4_native_pom", def = "0" }),
 	get_item_if_exists(track {
 		id = "r4_native_pom_strength",
 		def = 0.85,
@@ -283,7 +283,7 @@ local _full = filter_false(page {
 	-- Sky Atmosphere, 3D Volumetric Clouds & Moving Cloud Shadows
 	get_item_if_exists(list {
 		id = "r4_native_sky",
-		def = "1",
+		def = "0",
 		content = {
 			{ "0", "native_off" },
 			{ "1", "native_sky_mod_aerial" },
@@ -295,7 +295,7 @@ local _full = filter_false(page {
 		def = 0.65,
 		step = 0.05,
 	}),
-	get_item_if_exists(list_bool { id = "r4_native_clouds", def = "1" }),
+	get_item_if_exists(list_bool { id = "r4_native_clouds", def = "0" }),
 	get_item_if_exists(track {
 		id = "r4_native_clouds_coverage",
 		def = 1.0,

@@ -27,7 +27,30 @@ static const float NL_MAT_FLORA = 0.47451f;
 
 bool NL_IsFloraMtl(float mtl)
 {
-    return (abs(mtl - NL_MAT_FLORA) <= 0.055f) || (abs(mtl - 0.15f) <= 0.045f) || (abs(mtl - 1.161290f) <= 0.030f);
+    // Supports vanilla Anomaly, Enhanced Shaders, SSS, and Atmospherics v2.69 (slots 27 & 28)
+    return (abs(mtl - NL_MAT_FLORA) <= 0.055f) || (abs(mtl - 0.15f) <= 0.045f) || (abs(mtl - 1.182796f) <= 0.032f);
+}
+
+bool NL_IsAtmosPbrWorldOrHud(float mtl)
+{
+    return (abs(mtl * (31.0f / 1.333333f) - 29.0f) < 0.25f) || (mtl < 0.032f);
+}
+
+uint NL_AtmosPbrCode(float4 gcol)
+{
+    uint3 k = (uint3)round(saturate(gcol.rgb) * 255.0f);
+    return (k.r & 3u) | ((k.g & 3u) << 2u) | ((k.b & 3u) << 4u);
+}
+
+bool NL_AtmosPbrCloth(float4 gcol)
+{
+    return NL_AtmosPbrCode(gcol) == 31u;
+}
+
+float NL_AtmosPbrMetal(float4 gcol)
+{
+    uint c = NL_AtmosPbrCode(gcol);
+    return ((c & 32u) || c == 31u) ? 0.0f : (float)c / 30.0f;
 }
 
 float3 NL_UnpackNormal(float2 enc)

@@ -36,57 +36,64 @@ void main(uint3 id : SV_DispatchThreadID)
     }
 
     float3 centerN = UnpackGBufNormal(centerPos.xy);
-    float4 centerVal = g_GtaoRaw.Load(int3(id.xy, 0));
+    int2 halfDims = max(int2(vSsgiParams.xy), int2(1, 1));
+    int2 baseHp = clamp(int2(id.xy >> 1), int2(0, 0), halfDims - 1);
+    float4 fallbackVal = g_GtaoRaw.Load(int3(baseHp, 0));
 
     float depthSigma = max(centerZ * 0.03f, 0.02f);
     float invDepthSigma = 1.0f / depthSigma;
 
-    float4 sumVal = centerVal * 2.0f;
-    float sumWeight = 2.0f;
-    float minAO = centerVal.a;
-    float maxAO = centerVal.a;
+    float4 sumVal = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    float sumWeight = 0.0f;
+    float minAO = 1.0f;
+    float maxAO = 0.0f;
+    bool hasValidAoBounds = false;
 
-    static const int2 kOffsets[8] = {
-        int2(-1, -1), int2(0, -1), int2(1, -1),
-        int2(-1,  0),              int2(1,  0),
-        int2(-1,  1), int2(0,  1), int2(1,  1)
-    };
-    static const float kSpatial[8] = {
-        0.55f, 1.0f, 0.55f,
-        1.0f,        1.0f,
-        0.55f, 1.0f, 0.55f
-    };
-
+    // Full-res 3x3 half-res joint depth+normal bilateral upsample.
+    // Each half-res tap hp was traced at exact full-res pixel min(hp * 2, dims - 1).
     [unroll]
-    for (int i = 0; i < 8; ++i)
+    for (int dy = -1; dy <= 1; ++dy)
     {
-        int2 sp = clamp(int2(id.xy) + kOffsets[i], int2(0, 0), int2(dims) - 1);
-#ifdef USE_MSAA
-        float4 sPos = g_Position.Load(sp, 0);
-#else
-        float4 sPos = g_Position.Load(int3(sp, 0));
-#endif
-        float sZ = sPos.z;
-        if (sZ <= 0.001f)
-            continue;
-
-        float3 sN = UnpackGBufNormal(sPos.xy);
-        float wDepth = exp(-abs(sZ - centerZ) * invDepthSigma);
-        float wNorm = pow(saturate(dot(centerN, sN)), 6.0f);
-        float w = kSpatial[i] * wDepth * wNorm;
-
-        float4 sVal = g_GtaoRaw.Load(int3(sp, 0));
-        sumVal += sVal * w;
-        sumWeight += w;
-
-        if (wDepth > 0.35f)
+        [unroll]
+        for (int dx = -1; dx <= 1; ++dx)
         {
-            minAO = min(minAO, sVal.a);
-            maxAO = max(maxAO, sVal.a);
+            int2 hp = clamp(baseHp + int2(dx, dy), int2(0, 0), halfDims - 1);
+            int2 sp = min(hp * 2, int2(dims) - 1);
+#ifdef USE_MSAA
+            float4 sPos = g_Position.Load(sp, 0);
+#else
+            float4 sPos = g_Position.Load(int3(sp, 0));
+#endif
+            float sZ = sPos.z;
+            if (sZ <= 0.001f)
+                continue;
+
+            float3 sN = UnpackGBufNormal(sPos.xy);
+            float wDepth = exp(-abs(sZ - centerZ) * invDepthSigma);
+            float wNorm = pow(saturate(dot(centerN, sN)), 6.0f);
+            float2 dPx = float2(sp - int2(id.xy));
+            float wSpatial = exp(-dot(dPx, dPx) * 0.14f);
+            float w = wSpatial * wDepth * wNorm;
+
+            float4 sVal = g_GtaoRaw.Load(int3(hp, 0));
+            sumVal += sVal * w;
+            sumWeight += w;
+
+            if (wDepth > 0.35f)
+            {
+                minAO = min(minAO, sVal.a);
+                maxAO = max(maxAO, sVal.a);
+                hasValidAoBounds = true;
+            }
         }
     }
 
-    float4 filtered = sumVal / max(sumWeight, 1e-4f);
+    float4 filtered = (sumWeight > 1e-4f) ? (sumVal / sumWeight) : fallbackVal;
+    if (!hasValidAoBounds)
+    {
+        minAO = filtered.a;
+        maxAO = filtered.a;
+    }
 
     // Lightweight temporal stabilization with tight spatial neighborhood clamping (zero ghosting)
     float temporalWeight = vGtaoExtra.z;

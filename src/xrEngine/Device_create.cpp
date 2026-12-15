@@ -228,6 +228,11 @@ PROTECT_API void CRenderDevice::Create()
 #endif // #ifdef INGAME_EDITOR
 		true
 	);
+	m_rt_view.dwWidth = dwWidth;
+	m_rt_view.dwHeight = dwHeight;
+	m_rt_view.fWidth_2 = fWidth_2;
+	m_rt_view.fHeight_2 = fHeight_2;
+	m_rt_view.fASPECT = float(dwHeight) / float(_max(dwWidth, 1u));
 
 	DisableProcessWindowsGhosting();
 

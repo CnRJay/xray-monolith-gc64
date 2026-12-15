@@ -87,6 +87,11 @@ void CRenderDevice::Reset(bool precache)
 	u32 tm_start = TimerAsync();
 
 	m_pRender->Reset(m_hWnd, dwWidth, dwHeight, fWidth_2, fHeight_2);
+	m_rt_view.dwWidth = dwWidth;
+	m_rt_view.dwHeight = dwHeight;
+	m_rt_view.fWidth_2 = fWidth_2;
+	m_rt_view.fHeight_2 = fHeight_2;
+	m_rt_view.fASPECT = float(dwHeight) / float(_max(dwWidth, 1u));
 
 	if (g_pGamePersistent)
 		g_pGamePersistent->Environment().bNeed_re_create_env = TRUE;
@@ -182,6 +187,11 @@ bool CRenderDevice::ChangeOutputMonitor(HMONITOR hTargetMon)
 	}
 
 	m_pRender->Reset(m_hWnd, dwWidth, dwHeight, fWidth_2, fHeight_2);
+	m_rt_view.dwWidth = dwWidth;
+	m_rt_view.dwHeight = dwHeight;
+	m_rt_view.fWidth_2 = fWidth_2;
+	m_rt_view.fHeight_2 = fHeight_2;
+	m_rt_view.fASPECT = float(dwHeight) / float(_max(dwWidth, 1u));
 
 	if (g_pGamePersistent)
 		g_pGamePersistent->Environment().bNeed_re_create_env = TRUE;

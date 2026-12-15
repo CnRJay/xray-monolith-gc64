@@ -638,8 +638,8 @@ void CRenderTarget::phase_bus(u32 stage)
 		}
 #endif
 
-		u32 w = Device.dwWidth;
-		u32 h = Device.dwHeight;
+		u32 w = Device.m_rt_view.dwWidth ? Device.m_rt_view.dwWidth : Device.dwWidth;
+		u32 h = Device.m_rt_view.dwHeight ? Device.m_rt_view.dwHeight : Device.dwHeight;
 		CRT* out[4] = {nullptr, nullptr, nullptr, nullptr};
 		if (r.writes_heat)
 			out[0] = &*RImplementation.Target->rt_Heat;
@@ -690,8 +690,8 @@ void CRenderTarget::phase_bus(u32 stage)
 
 		// the quad covers the pass's rectangle in screen pixels, the viewport scales it to the target
 		u32 offset = 0;
-		const float sw = float(Device.dwWidth);
-		const float sh = float(Device.dwHeight);
+		const float sw = float(Device.m_rt_view.dwWidth ? Device.m_rt_view.dwWidth : Device.dwWidth);
+		const float sh = float(Device.m_rt_view.dwHeight ? Device.m_rt_view.dwHeight : Device.dwHeight);
 		const float u0 = r.spec.rect.x;
 		const float v0 = r.spec.rect.y;
 		const float u1 = _min(u0 + r.spec.rect.z, 1.f);

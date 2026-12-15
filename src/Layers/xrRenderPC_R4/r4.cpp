@@ -130,8 +130,8 @@ static class cl_pos_decompress_params : public R_constant_setup
 	{
 		const bool on_rt = CRenderThread::IsOnRenderThread();
 		const Fmatrix& projection = on_rt ? Device.m_rt_view.mProject : Device.mProject;
-		const float w = (float)(on_rt ? Device.m_rt_view.dwWidth : Device.dwWidth);
-		const float h = (float)(on_rt ? Device.m_rt_view.dwHeight : Device.dwHeight);
+		const float w = (float)(Device.m_rt_view.dwWidth ? Device.m_rt_view.dwWidth : Device.dwWidth);
+		const float h = (float)(Device.m_rt_view.dwHeight ? Device.m_rt_view.dwHeight : Device.dwHeight);
 		const bool svp_projection = Device.true_pip_on
 			&& Device.m_SecondViewport.m_render_pass_is_svp;
 		if (svp_projection && _valid(projection._11) && _valid(projection._22)
@@ -148,7 +148,7 @@ static class cl_pos_decompress_params : public R_constant_setup
 		}
 
 		const float fov = on_rt ? Device.m_rt_view.fFOV : Device.fFOV;
-		const float aspect = on_rt ? Device.m_rt_view.fASPECT : Device.fASPECT;
+		const float aspect = Device.m_rt_view.dwWidth ? Device.m_rt_view.fASPECT : Device.fASPECT;
 		float VertTan = -1.0f * tanf(deg2rad(fov / 2.0f));
 		float HorzTan = - VertTan / aspect;
 
@@ -161,9 +161,8 @@ static class cl_pos_decompress_params2 : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
 	{
-		const bool on_rt = CRenderThread::IsOnRenderThread();
-		const float w = (float)(on_rt ? Device.m_rt_view.dwWidth : Device.dwWidth);
-		const float h = (float)(on_rt ? Device.m_rt_view.dwHeight : Device.dwHeight);
+		const float w = (float)(Device.m_rt_view.dwWidth ? Device.m_rt_view.dwWidth : Device.dwWidth);
+		const float h = (float)(Device.m_rt_view.dwHeight ? Device.m_rt_view.dwHeight : Device.dwHeight);
 		RCache.set_c(C, w, h, 1.0f / w, 1.0f / h);
 	}
 } binder_pos_decompress_params2;

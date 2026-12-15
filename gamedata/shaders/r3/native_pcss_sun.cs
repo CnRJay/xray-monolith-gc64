@@ -52,12 +52,23 @@ void main(uint3 dtid : SV_DispatchThreadID)
     float3 viewPos = NL_ReconstructViewPos(uv, viewZ);
     float3 N = NL_UnpackNormal(gpos.xy);
 
+    // Back-facing opaque surfaces are strictly in self-shadow: skip all 12+16 shadow taps across every cascade
+    float NdotL = dot(N, vSunDirView.xyz);
+    if (NdotL <= -0.02f)
+    {
+        float mtl = NL_UnpackMtl(gpos.w);
+        if (!NL_IsFloraMtl(mtl))
+        {
+            uPcssAccum[pix] = float4(0.0f, 1.0f, 0.0f, 0.0f);
+            return;
+        }
+    }
+
     // Transform view-space position & normal to world space (matches froxel_sun_shadow.cs 1:1)
     float3 worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
     float3 worldN = normalize(mul(float4(N, 0.0f), mInvView).xyz);
 
     // Normal offset bias to prevent shadow acne on grazing slopes
-    float NdotL = dot(N, vSunDirView.xyz);
     float slopeBias = saturate(1.0f - max(NdotL, 0.0f));
     float worldTexel = max(vPcssExtra.x, 12.0f) / max(vPcssParams.y, 512.0f);
     float normalBiasScale = (cascadeIdx >= 3u) ? (1.8f + 3.0f * slopeBias) : (1.5f + 2.5f * slopeBias);

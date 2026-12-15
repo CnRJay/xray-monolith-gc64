@@ -88,7 +88,7 @@ float4 main(PSIn i) : SV_Target0
     float hemi = float((packed >> 13u) & 255u) * (1.0f / 254.8f);
     uint packedMtl = ((packed >> 21u) & 15u) + (((packed & 0x80000000u) == 0u) ? 0u : 16u);
     float mtl = float(packedMtl) * (1.0f / 31.0f) * 1.333333333f;
-    bool isFoliage = (abs(mtl - 0.47451f) <= 0.055f) || (abs(mtl - 0.15f) <= 0.045f) || (abs(mtl - 1.161290f) <= 0.030f);
+    bool isFoliage = (abs(mtl - 0.47451f) <= 0.055f) || (abs(mtl - 0.15f) <= 0.045f) || (abs(mtl - 1.182796f) <= 0.032f);
 
     // Physical Lambertian diffuse reflection (L_o = albedoLin * E):
     // combine_1's hmodel() already provides full outdoor sky-dome hemisphere ambient, so do NOT add extra

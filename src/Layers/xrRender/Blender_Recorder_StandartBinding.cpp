@@ -703,8 +703,8 @@ static class cl_screen_res : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
 	{
-		const u32 w = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwWidth : RDEVICE.dwWidth;
-		const u32 h = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwHeight : RDEVICE.dwHeight;
+		const u32 w = Device.m_rt_view.dwWidth ? Device.m_rt_view.dwWidth : RDEVICE.dwWidth;
+		const u32 h = Device.m_rt_view.dwHeight ? Device.m_rt_view.dwHeight : RDEVICE.dwHeight;
 		RCache.set_c(C, (float)w, (float)h, 1.0f / (float)w, 1.0f / (float)h);
 	}
 } binder_screen_res;
@@ -717,7 +717,7 @@ static class cl_screen_params : public R_constant_setup
 	{
 		const bool on_rt = CRenderThread::IsOnRenderThread();
 		float fov = on_rt ? Device.m_rt_view.fFOV : float(Device.fFOV);
-		float aspect = on_rt ? Device.m_rt_view.fASPECT : float(Device.fASPECT);
+		float aspect = Device.m_rt_view.dwWidth ? Device.m_rt_view.fASPECT : float(Device.fASPECT);
 		float far_p = Device.m_rt_env.valid ? Device.m_rt_env.far_plane : g_pGamePersistent->Environment().CurrentEnv->far_plane;
 		result.set(fov, aspect, tan(deg2rad(fov) / 2), far_p * 0.75f);
 		RCache.set_c(C, result);
@@ -1297,8 +1297,8 @@ static class ssfx_jitter : public R_constant_setup
 		if (!isSvpPass)
 		{
 			const u32 f = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
-			const u32 w = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwWidth : Device.dwWidth;
-			const u32 h = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwHeight : Device.dwHeight;
+			const u32 w = Device.m_rt_view.dwWidth ? Device.m_rt_view.dwWidth : Device.dwWidth;
+			const u32 h = Device.m_rt_view.dwHeight ? Device.m_rt_view.dwHeight : Device.dwHeight;
 
 			if (engineTemporalActive)
 			{

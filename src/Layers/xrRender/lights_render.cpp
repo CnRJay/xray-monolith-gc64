@@ -746,8 +746,8 @@ void CRender::render_lights(light_Package& LP)
 		if (!ps_r4_volumetric_froxels && L->flags.bVolumetric && RImplementation.o.advancedpp && ps_r2_ls_flags.is(R2FLAG_VOLUMETRIC_LIGHTS))
 		{
 			PIX_EVENT(ACCUM_VOLUMETRIC);
-			float w = float(Device.dwWidth);
-			float h = float(Device.dwHeight);
+			float w = float(Device.m_rt_view.dwWidth ? Device.m_rt_view.dwWidth : Device.dwWidth);
+			float h = float(Device.m_rt_view.dwHeight ? Device.m_rt_view.dwHeight : Device.dwHeight);
 
 			if (RImplementation.o.ssfx_volumetric)
 				Target->set_viewport_size(HW.pContext, w / RImplementation.o.volsize, h / RImplementation.o.volsize);
@@ -1563,8 +1563,8 @@ void CRender::render_lights(light_Package& LP)
 							PIX_EVENT(ACCUM_VOLUMETRIC);
 #endif
 #ifdef USE_DX11
-							float w = float(Device.dwWidth);
-							float h = float(Device.dwHeight);
+							float w = float(Device.m_rt_view.dwWidth ? Device.m_rt_view.dwWidth : Device.dwWidth);
+							float h = float(Device.m_rt_view.dwHeight ? Device.m_rt_view.dwHeight : Device.dwHeight);
 
 							if (RImplementation.o.ssfx_volumetric)
 								Target->set_viewport_size(HW.pContext, w / RImplementation.o.volsize, h / RImplementation.o.volsize);

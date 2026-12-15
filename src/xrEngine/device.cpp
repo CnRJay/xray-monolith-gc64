@@ -58,6 +58,7 @@ ENGINE_API xr_atomic_bool g_bRendering = false;
 #if XRCORE_PROFILER == PROFILER_OPTICK
 // Frames left in a profiler capture started by prof_capture
 ENGINE_API int g_prof_capture_frames = 0;
+ENGINE_API string64 g_prof_capture_tag = "";
 #endif
 extern ENGINE_API float psHUD_FOV;
 extern float psCAM_ATTACHED_FOV;
@@ -644,8 +645,73 @@ void CRenderDevice::on_idle()
 		// Drain the decoupled Render Thread before Optick::StopCapture triggers gpu_timeline::prof_stop() on HW.pContext.
 		FlushRenderThread();
 		PROF_STOP_CAPTURE();
+
+		auto sanitize = [](LPCSTR src, char* dst, size_t dstSize, LPCSTR fallback)
+		{
+			size_t out = 0;
+			if (src && src[0])
+			{
+				for (const char* p = src; *p && out + 1 < dstSize; ++p)
+				{
+					const unsigned char c = static_cast<unsigned char>(*p);
+					if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_')
+						dst[out++] = static_cast<char>(c);
+					else
+						dst[out++] = '_';
+				}
+			}
+			while (out > 0 && dst[out - 1] == '_')
+				--out;
+			if (out == 0)
+				xr_strcpy(dst, dstSize, fallback);
+			else
+				dst[out] = 0;
+		};
+
+		string64 lvlBuf, wthBuf;
+		LPCSTR rawLevel = (g_pGameLevel && g_pGameLevel->name().size()) ? g_pGameLevel->name().c_str() : "menu";
+		sanitize(rawLevel, lvlBuf, sizeof(lvlBuf), "menu");
+
+		LPCSTR rawWeather = "noweather";
+		int gameHour = -1;
+		if (g_pGamePersistent)
+		{
+			CEnvironment& env = g_pGamePersistent->Environment();
+			if (env.CurrentWeatherName.size())
+				rawWeather = env.CurrentWeatherName.c_str();
+			else if (env.CurrentCycleName.size())
+				rawWeather = env.CurrentCycleName.c_str();
+			gameHour = static_cast<int>(fmodf(env.GetGameTime() / 3600.0f, 24.0f));
+			if (gameHour < 0) gameHour = 0;
+		}
+		sanitize(rawWeather, wthBuf, sizeof(wthBuf), "noweather");
+
+		SYSTEMTIME st{};
+		GetLocalTime(&st);
+
+		string256 optName;
+		if (g_prof_capture_tag[0])
+		{
+			if (gameHour >= 0)
+				xr_sprintf(optName, sizeof(optName), "optick_%s_%s_%02dh_%s_%04u%02u%02u_%02u%02u%02u.opt",
+					lvlBuf, wthBuf, gameHour, g_prof_capture_tag, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+			else
+				xr_sprintf(optName, sizeof(optName), "optick_%s_%s_%s_%04u%02u%02u_%02u%02u%02u.opt",
+					lvlBuf, wthBuf, g_prof_capture_tag, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+		}
+		else
+		{
+			if (gameHour >= 0)
+				xr_sprintf(optName, sizeof(optName), "optick_%s_%s_%02dh_%04u%02u%02u_%02u%02u%02u.opt",
+					lvlBuf, wthBuf, gameHour, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+			else
+				xr_sprintf(optName, sizeof(optName), "optick_%s_%s_%04u%02u%02u_%02u%02u%02u.opt",
+					lvlBuf, wthBuf, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+		}
+		g_prof_capture_tag[0] = 0;
+
 		string_path fn;
-		FS.update_path(fn, "$logs$", "optick.opt");
+		FS.update_path(fn, "$logs$", optName);
 		FILETIME before;
 		GetSystemTimeAsFileTime(&before);
 		PROF_SAVE_CAPTURE(fn);

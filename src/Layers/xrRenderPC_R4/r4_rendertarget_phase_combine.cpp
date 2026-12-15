@@ -200,8 +200,8 @@ void CRenderTarget::phase_combine()
 					const u32 gh = Device.m_rt_view.dwHeight;
 					if (RImplementation.o.ssfx_ao)
 					{
+						// combine_1.ps samples ssfx_ao from r2_RT_ssfx_temp (see blender_combine.cpp)
 						if (rt_ssfx_temp) m_native_gfx->ExportGTAO(rt_ssfx_temp->pRT, gw, gh);
-						if (rt_ssfx_ao)   m_native_gfx->ExportGTAO(rt_ssfx_ao->pRT, gw, gh);
 						native_gtao_consumed_in_combine1 = true;
 					}
 					else if (RImplementation.o.ssao_hdao && RImplementation.o.ssao_ultra && ps_r_ssao > 0 && rt_ssao_temp)
@@ -618,75 +618,85 @@ void CRenderTarget::phase_combine()
 
 	// Fused 4-in-1 Native Scene Composite (SSR + Sun GGX/Foliage SSS + Clustered GGX + POM Self-Shadowing)
 	// Reads G-Buffer once and writes rt_Generic_0 once instead of 4 sequential fullscreen passes.
+	// When only SSR is active, take the lightweight single-SRV ApplySSRToScene path instead of binding 11 SRVs.
+	const bool sun_active = (m_native_gfx && m_native_gfx->GetRenderGraph().GetViewContext().bSunActive);
 	const bool want_pbr = (ps_r4_native_graphics && (ps_r4_native_pbr_lighting || ps_r4_native_foliage_sss > 0.001f));
-	const bool want_cluster = (ps_r4_native_graphics && ps_r4_clustered_lights && !svp_pass &&
+	const bool want_cluster = (ps_r4_native_graphics && ps_r4_native_pbr_lighting && ps_r4_clustered_lights && !svp_pass &&
 		m_native_lighting && m_native_lighting->HasClustersThisFrame());
 	const bool want_pom = (ps_r4_native_graphics && ps_r4_native_pom && ps_r4_native_pom_strength > 0.001f && !svp_pass);
 	const bool want_night_contact = (ps_r4_native_graphics && ps_r4_native_contact_shadows && !svp_pass &&
-		m_native_gfx && m_native_gfx->HasContactShadowsThisFrame());
+		!sun_active && m_native_gfx && m_native_gfx->HasContactShadowsThisFrame());
 
 	if ((native_ssr_pending || want_pbr || want_cluster || want_pom || want_night_contact) &&
 		m_native_gfx && m_native_gfx->HasHiZThisFrame() && rt_Position && rt_Color)
 	{
 		ID3D11RenderTargetView* targetRtv = RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT;
-		ID3D11ShaderResourceView* contactSrv = m_native_gfx->HasContactShadowsThisFrame()
-			? m_native_gfx->GetContactShadowSrv() : nullptr;
-		ID3D11ShaderResourceView* ssrSrv = native_ssr_pending ? m_native_gfx->GetSsrSrv() : nullptr;
-		ID3D11ShaderResourceView* gtaoSrv = m_native_gfx->HasGtaoThisFrame()
-			? m_native_gfx->GetGtaoSrv() : nullptr;
-		ID3D11ShaderResourceView* puddleMaskSrv = m_native_gfx->HasWetnessThisFrame()
-			? m_native_gfx->GetPuddleMaskSrv() : nullptr;
-
-		const bool fusedOk = (m_native_lighting != nullptr) && m_native_lighting->ApplyFusedSceneComposite(
-			m_native_gfx->GetRenderGraph(),
-			targetRtv,
-			rt_Position->pTexture->get_SRView(),
-			rt_Color->pTexture->get_SRView(),
-			contactSrv,
-			ssrSrv,
-			gtaoSrv,
-			puddleMaskSrv,
-			want_pbr,
-			want_cluster,
-			want_pom,
-			Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
-			RImplementation.o.dx10_msaa != 0);
-
-		if (fusedOk)
+		if (native_ssr_pending && !want_pbr && !want_cluster && !want_pom && !want_night_contact)
 		{
+			m_native_gfx->ApplySSRToScene(targetRtv, Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight);
 			gen0_dirty = true;
 		}
 		else
 		{
-			if (native_ssr_pending)
+			ID3D11ShaderResourceView* contactSrv = m_native_gfx->HasContactShadowsThisFrame()
+				? m_native_gfx->GetContactShadowSrv() : nullptr;
+			ID3D11ShaderResourceView* ssrSrv = native_ssr_pending ? m_native_gfx->GetSsrSrv() : nullptr;
+			ID3D11ShaderResourceView* gtaoSrv = m_native_gfx->HasGtaoThisFrame()
+				? m_native_gfx->GetGtaoSrv() : nullptr;
+			ID3D11ShaderResourceView* puddleMaskSrv = m_native_gfx->HasWetnessThisFrame()
+				? m_native_gfx->GetPuddleMaskSrv() : nullptr;
+
+			const bool fusedOk = (m_native_lighting != nullptr) && m_native_lighting->ApplyFusedSceneComposite(
+				m_native_gfx->GetRenderGraph(),
+				targetRtv,
+				rt_Position->pTexture->get_SRView(),
+				rt_Color->pTexture->get_SRView(),
+				contactSrv,
+				ssrSrv,
+				gtaoSrv,
+				puddleMaskSrv,
+				want_pbr,
+				want_cluster,
+				want_pom,
+				Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
+				RImplementation.o.dx10_msaa != 0);
+
+			if (fusedOk)
 			{
-				m_native_gfx->ApplySSRToScene(targetRtv, Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight);
 				gen0_dirty = true;
 			}
-			if (want_pbr && m_native_lighting)
+			else
 			{
-				m_native_lighting->ApplyPBRLightingToScene(
-					m_native_gfx->GetRenderGraph(), targetRtv,
-					rt_Position->pTexture->get_SRView(), rt_Color->pTexture->get_SRView(), contactSrv,
-					Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, RImplementation.o.dx10_msaa != 0);
-				gen0_dirty = true;
-			}
-			if (want_cluster && m_native_lighting)
-			{
-				m_native_lighting->ApplyClusteredLightingToScene(
-					m_native_gfx->GetRenderGraph(), targetRtv,
-					rt_Position->pTexture->get_SRView(), rt_Color->pTexture->get_SRView(),
-					Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, RImplementation.o.dx10_msaa != 0);
-				gen0_dirty = true;
-			}
-			if (want_pom && m_native_lighting)
-			{
-				m_native_lighting->ApplyPOMReliefToScene(
-					m_native_gfx->GetRenderGraph(), targetRtv,
-					rt_Position->pTexture->get_SRView(), rt_Color->pTexture->get_SRView(),
-					m_native_gfx->GetHiZSrv(),
-					Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, RImplementation.o.dx10_msaa != 0);
-				gen0_dirty = true;
+				if (native_ssr_pending)
+				{
+					m_native_gfx->ApplySSRToScene(targetRtv, Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight);
+					gen0_dirty = true;
+				}
+				if (want_pbr && m_native_lighting)
+				{
+					m_native_lighting->ApplyPBRLightingToScene(
+						m_native_gfx->GetRenderGraph(), targetRtv,
+						rt_Position->pTexture->get_SRView(), rt_Color->pTexture->get_SRView(), contactSrv,
+						Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, RImplementation.o.dx10_msaa != 0);
+					gen0_dirty = true;
+				}
+				if (want_cluster && m_native_lighting)
+				{
+					m_native_lighting->ApplyClusteredLightingToScene(
+						m_native_gfx->GetRenderGraph(), targetRtv,
+						rt_Position->pTexture->get_SRView(), rt_Color->pTexture->get_SRView(),
+						Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, RImplementation.o.dx10_msaa != 0);
+					gen0_dirty = true;
+				}
+				if (want_pom && m_native_lighting)
+				{
+					m_native_lighting->ApplyPOMReliefToScene(
+						m_native_gfx->GetRenderGraph(), targetRtv,
+						rt_Position->pTexture->get_SRView(), rt_Color->pTexture->get_SRView(),
+						m_native_gfx->GetHiZSrv(),
+						Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, RImplementation.o.dx10_msaa != 0);
+					gen0_dirty = true;
+				}
 			}
 		}
 	}

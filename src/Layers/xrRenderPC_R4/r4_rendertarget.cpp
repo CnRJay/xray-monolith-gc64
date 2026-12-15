@@ -425,14 +425,6 @@ void CRenderTarget::SetActive(bool force)
 			RV.fASPECT = (float)Height / (float)_max(Width, 1u);
 			RV.fWidth_2 = float(Width >> 1);
 			RV.fHeight_2 = float(Height >> 1);
-			if (!CRenderThread::IsOnRenderThread())
-			{
-				Device.dwWidth = Width;
-				Device.dwHeight = Height;
-				Device.fASPECT = RV.fASPECT;
-				Device.fWidth_2 = RV.fWidth_2;
-				Device.fHeight_2 = RV.fHeight_2;
-			}
 			set_viewport_size(HW.pContext, (float)Width, (float)Height);
 			RCache.set_RT(baseRT, 0);
 			RCache.set_RT(nullptr, 1);
@@ -460,19 +452,13 @@ void CRenderTarget::SetActive(bool force)
 
 	RImplementation.ViewBase.CreateFromMatrix(RV.mFullTransform, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
 
+	dwWidth = Width;
+	dwHeight = Height;
 	RV.dwWidth = Width;
 	RV.dwHeight = Height;
-	RV.fASPECT = (float)Height / (float)Width;
+	RV.fASPECT = (float)Height / (float)_max(Width, 1u);
 	RV.fWidth_2 = float(Width >> 1);
 	RV.fHeight_2 = float(Height >> 1);
-	if (!CRenderThread::IsOnRenderThread())
-	{
-		Device.dwWidth = Width;
-		Device.dwHeight = Height;
-		Device.fASPECT = RV.fASPECT;
-		Device.fWidth_2 = RV.fWidth_2;
-		Device.fHeight_2 = RV.fHeight_2;
-	}
 
 	// the bind cache keys on STextureList/CTexture identity (R_Backend set_Textures), so the
 	// surface_set remap below is invisible to it, a full invalidate forces every RT/texture/
@@ -519,14 +505,6 @@ void CRenderTarget::SwitchToDisplayResolution()
 	RV.fASPECT = float(dh) / float(_max(dw, 1u));
 	RV.fWidth_2 = float(dw >> 1);
 	RV.fHeight_2 = float(dh >> 1);
-	if (!CRenderThread::IsOnRenderThread())
-	{
-		Device.dwWidth = dw;
-		Device.dwHeight = dh;
-		Device.fASPECT = RV.fASPECT;
-		Device.fWidth_2 = RV.fWidth_2;
-		Device.fHeight_2 = RV.fHeight_2;
-	}
 
 	set_viewport_size(HW.pContext, float(dw), float(dh));
 	RCache.set_RT(baseRT, 0);
@@ -1744,8 +1722,8 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 	g_menu.create(FVF::F_TL, RCache.Vertex.Buffer(), RCache.QuadIB);
 
 	//
-	dwWidth = Device.dwWidth;
-	dwHeight = Device.dwHeight;
+	dwWidth = Width;
+	dwHeight = Height;
 }
 
 extern int ps_r4_post_pingpong;
@@ -1787,8 +1765,8 @@ void CRenderTarget::post_commit(ref_rt& dest_rt)
 
 void CRenderTarget::phase_ui_3d_icons_postprocess()
 {
-	const float w = float(Device.dwWidth);
-	const float h = float(Device.dwHeight);
+	const float w = float(Device.m_rt_view.dwWidth ? Device.m_rt_view.dwWidth : Device.dwWidth);
+	const float h = float(Device.m_rt_view.dwHeight ? Device.m_rt_view.dwHeight : Device.dwHeight);
 	const u32 color = color_rgba(255, 255, 255, 255);
 	u32 offset;
 
@@ -1973,8 +1951,8 @@ void CRenderTarget::reset_light_marker(bool bResetStencil)
 	if (bResetStencil)
 	{
 		u32 Offset;
-		float _w = float(Device.dwWidth);
-		float _h = float(Device.dwHeight);
+		float _w = float(Device.m_rt_view.dwWidth ? Device.m_rt_view.dwWidth : Device.dwWidth);
+		float _h = float(Device.m_rt_view.dwHeight ? Device.m_rt_view.dwHeight : Device.dwHeight);
 		u32 C = color_rgba(255, 255, 255, 255);
 		float eps = 0;
 		float _dw = 0.5f;

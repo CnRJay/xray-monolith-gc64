@@ -1101,8 +1101,11 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 		}
 	}
 
-	// XeGTAO + Bent Normal buffers
-	if (!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_gtaoRawTex, &m_gtaoRawSrv, &m_gtaoRawUav) ||
+	const u32 halfW = (width + 1u) / 2u;
+	const u32 halfH = (height + 1u) / 2u;
+
+	// XeGTAO + Bent Normal buffers (half-res trace raw buffer, full-res edge-aware bilateral upsample & history)
+	if (!CreateTex2DUavSrv(halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_gtaoRawTex, &m_gtaoRawSrv, &m_gtaoRawUav) ||
 		!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_gtaoResolvedTex[0], &m_gtaoResolvedSrv[0], &m_gtaoResolvedUav[0]) ||
 		!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_gtaoResolvedTex[1], &m_gtaoResolvedSrv[1], &m_gtaoResolvedUav[1]))
 	{
@@ -1119,8 +1122,6 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	}
 
 	// Half-Res Hi-Z SSGI buffers
-	const u32 halfW = (width + 1u) / 2u;
-	const u32 halfH = (height + 1u) / 2u;
 	if (!CreateTex2DUavSrv(halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_ssgiRawTex, &m_ssgiRawSrv, &m_ssgiRawUav) ||
 		!CreateTex2DUavSrv(halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_ssgiPingTex, &m_ssgiPingSrv, &m_ssgiPingUav) ||
 		!CreateTex2DUavSrv(halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_ssgiResolvedTex[0], &m_ssgiResolvedSrv[0], &m_ssgiResolvedUav[0]) ||
@@ -1554,6 +1555,8 @@ void CNativeGraphics::DispatchGTAO(ID3D11ShaderResourceView* posSrv, ID3D11Shade
 
 	m_cbData.vGtaoParams.set(radius, intensity, kSlices[q], kSteps[q]);
 	m_cbData.vGtaoExtra.set(maxDist, hudInt > 0.01f ? hudInt : 0.85f, temporal, float(m_frameCounter & 63u));
+	m_cbData.vSsgiParams.set(float(m_halfWidth), float(m_halfHeight),
+		1.0f / float(m_halfWidth), 1.0f / float(m_halfHeight));
 	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, 0.0f, 1.0f);
 	UploadFrameCB();
 
@@ -1563,10 +1566,12 @@ void CNativeGraphics::DispatchGTAO(ID3D11ShaderResourceView* posSrv, ID3D11Shade
 	ID3D11RenderTargetView* nullRtvs[8]{};
 	HW.pContext->OMSetRenderTargets(8, nullRtvs, nullptr);
 
+	const u32 hgx = (m_halfWidth + 7u) / 8u;
+	const u32 hgy = (m_halfHeight + 7u) / 8u;
 	const u32 gx = (m_width + 7u) / 8u;
 	const u32 gy = (m_height + 7u) / 8u;
 
-	// Pass 1: Intel XeGTAO horizon integration + Bent Normals
+	// Pass 1: Half-res Intel XeGTAO horizon integration + Bent Normals
 	{
 		ID3D11ShaderResourceView* srvs[4] = { m_hizSrv, posSrv, m_stbnSrv, motionVecSrv };
 		HW.pContext->CSSetShader(msaa ? m_csGtaoMsaa : m_csGtao, nullptr, 0);
@@ -1574,11 +1579,11 @@ void CNativeGraphics::DispatchGTAO(ID3D11ShaderResourceView* posSrv, ID3D11Shade
 		HW.pContext->CSSetShaderResources(0, 4, srvs);
 		HW.pContext->CSSetSamplers(0, 1, &m_smpPointClamp);
 		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_gtaoRawUav, nullptr);
-		HW.pContext->Dispatch(gx, gy, 1u);
+		HW.pContext->Dispatch(hgx, hgy, 1u);
 		UnbindComputeSlots();
 	}
 
-	// Pass 2: 3x3 depth+normal bilateral denoise + neighborhood-clamped temporal stabilization
+	// Pass 2: Full-res 3x3 depth+normal bilateral upsample + neighborhood-clamped temporal stabilization
 	const u32 prevIdx = m_gtaoCurrentIdx;
 	const u32 curIdx = 1u - prevIdx;
 	{

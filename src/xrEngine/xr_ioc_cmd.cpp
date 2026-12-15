@@ -87,8 +87,9 @@ public:
 };
 
 #if XRCORE_PROFILER == PROFILER_OPTICK
-// Records the given number of frames in the profiler and saves them to logs\optick.opt
+// Records the given number of frames in the profiler and saves them to a uniquely named logs\optick_*.opt file
 extern ENGINE_API int g_prof_capture_frames;
+extern ENGINE_API string64 g_prof_capture_tag;
 class CCC_ProfCapture : public IConsole_Command
 {
 public:
@@ -96,8 +97,14 @@ public:
 
 	virtual void Execute(LPCSTR args)
 	{
-		int frames = atoi(args);
-		if (frames <= 0)
+		if (!args || !args[0])
+		{
+			InvalidSyntax();
+			return;
+		}
+		char* endp = nullptr;
+		const long frames = strtol(args, &endp, 10);
+		if (frames <= 0 || endp == args)
 		{
 			InvalidSyntax();
 			return;
@@ -107,14 +114,39 @@ public:
 			Msg("! profiler capture already running, %d frames left", g_prof_capture_frames);
 			return;
 		}
+
+		// Optional custom label after the frame count (e.g. "prof_capture 600 rostok_storm")
+		g_prof_capture_tag[0] = 0;
+		if (endp)
+		{
+			while (*endp == ' ' || *endp == '\t')
+				++endp;
+			size_t out = 0;
+			for (const char* p = endp; *p && out + 1 < sizeof(g_prof_capture_tag); ++p)
+			{
+				const unsigned char c = static_cast<unsigned char>(*p);
+				if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_')
+					g_prof_capture_tag[out++] = static_cast<char>(c);
+				else if (c == ' ' || c == '\t')
+					g_prof_capture_tag[out++] = '_';
+			}
+			while (out > 0 && g_prof_capture_tag[out - 1] == '_')
+				--out;
+			g_prof_capture_tag[out] = 0;
+		}
+
 		Device.FlushRenderThread();
 		PROF_START_CAPTURE();
-		g_prof_capture_frames = frames;
+		g_prof_capture_frames = static_cast<int>(frames);
+		if (g_prof_capture_tag[0])
+			Msg("~ profiler capture started (%d frames, tag='%s')", g_prof_capture_frames, g_prof_capture_tag);
+		else
+			Msg("~ profiler capture started (%d frames)", g_prof_capture_frames);
 	}
 
 	virtual void Info(TInfo& I)
 	{
-		xr_strcpy(I, sizeof(I), "frame count, records that many frames to logs\\optick.opt");
+		xr_strcpy(I, sizeof(I), "frame_count [optional_tag], records frames to logs\\optick_<level>_<weather>_<time>.opt");
 	}
 };
 #endif

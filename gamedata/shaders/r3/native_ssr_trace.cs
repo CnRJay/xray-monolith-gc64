@@ -121,8 +121,8 @@ float3 SampleSkyFallback(float3 worldReflDir, float roughness, float hemiVis, bo
     float3 e1 = g_Env1.SampleLevel(g_SmpLinear, domeDir, mip).rgb;
     float3 env = lerp(e0, e1, saturate(vSsrConfig.w));
 
-    // Match sky2.vs / combine_1.ps sky luminance so puddle sky reflections show vivid true blue sky & clouds!
-    float3 skyTint = max(vSkyColor.rgb, float3(0.04f, 0.04f, 0.04f)) * 1.40f;
+    // Match sky2.vs / combine_1.ps sky luminance (no artificial bright night floor so rainy nights stay dark & natural)
+    float3 skyTint = max(vSkyColor.rgb, float3(0.002f, 0.002f, 0.002f)) * 1.25f;
     float3 cubeSky = env * skyTint;
 
     // Smoothly blend only the lowest horizon band into live weather fog (never wash out zenith blue sky)
@@ -130,9 +130,13 @@ float3 SampleSkyFallback(float3 worldReflDir, float roughness, float hemiVis, bo
     cubeSky = lerp(cubeSky, vFogColorWorld.rgb, horizonBlend * 0.55f);
 
     float rawTm = g_Tonemap.Load(int3(0, 0, 0)).x;
-    float tmScale = (isnan(rawTm) || isinf(rawTm)) ? 1.0f : clamp(rawTm, 0.35f, 1.35f);
+    float tmScale = (isnan(rawTm) || isinf(rawTm)) ? 1.0f : clamp(rawTm, 0.35f, 1.15f);
 
-    float3 sky = cubeSky * (vSsrParams.y * tmScale * skyVis);
+    // Gently rein in skybox reflection energy on pitch-dark nights so sky fallback matches the dark sky dome
+    float skyLuma = dot(vSkyColor.rgb, float3(0.2126f, 0.7152f, 0.0722f));
+    float nightSkyDamp = lerp(0.38f, 1.0f, smoothstep(0.02f, 0.22f, skyLuma));
+
+    float3 sky = cubeSky * (vSsrParams.y * tmScale * skyVis * nightSkyDamp);
     return clamp(sky, 0.0f, 3.0f);
 }
 
@@ -208,15 +212,32 @@ void main(uint3 id : SV_DispatchThreadID)
     float2 puddleInfo = (vPuddleParams.y > 0.5f) ? g_PuddleMask.Load(int3(id.xy, 0)) : float2(0.0f, 0.0f);
     float puddleMask = puddleInfo.r;
     float puddleDepth = puddleInfo.g;
-    bool isHud = (hudMask > 0.5f);
+    bool isHud = IsAtmosHudTag(hudMask);
     bool isPuddle = (!isHud && puddleMask > 0.04f);
+
+    float mtl = UnpackMtl(gpos.w);
+    bool isFlora = IsFloraMtl(mtl) || IsAtmosFloraTag(hudMask);
+    // Terrain sentinel covers both stock/SSS24 terrain (slot 31 = 1.3333) and Atmos 2.69 PBR terrain (slot 30 = 1.2903)
+    bool isTerrain = (abs(mtl - 1.311828f) <= 0.030f);
+    bool isAtmosPbrTerrain = (abs(mtl * (31.0f / 1.333333f) - 30.0f) < 0.25f);
+    bool isAtmosCloth = (!isTerrain && !isFlora && IsAtmosPbrWorldOrHud(mtl, isHud) && AtmosPbrCloth(gcol));
+    if (isAtmosCloth)
+    {
+        g_SsrRaw[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        g_SsrMeta[id.xy] = float4(0.0f, 1.0f, 0.0f, 0.0f);
+        return;
+    }
 
     float roughness = clamp(1.0f - saturate(gloss * 1.05f), 0.02f, 0.98f);
     if (isPuddle)
         roughness = lerp(roughness, 0.015f, smoothstep(0.04f, 0.35f, puddleMask));
 
-    bool maybeExtPuddle = (!isHud && !isPuddle && vPuddleParams.y <= 0.5f && gloss > 0.80f);
-    if (!isPuddle && !maybeExtPuddle && (roughness > vSsrConfig.y || gloss < 0.16f))
+    // When r4_native_wetness is 0, decode shader-pack (Atmos 2.69 / SSS 24) terrain puddles accurately
+    // and skip SSR on non-puddle wet terrain so bumpy mud/gravel roads never get noisy grazing sky sheen.
+    bool needExtTerrainCheck = (!isHud && !isPuddle && vPuddleParams.y <= 0.5f && isTerrain);
+    bool maybeExtNonTerrainPuddle = (!isHud && !isPuddle && !isTerrain && !isFlora && vPuddleParams.y <= 0.5f && gloss > 0.72f);
+
+    if (!isPuddle && !needExtTerrainCheck && !maybeExtNonTerrainPuddle && (roughness > vSsrConfig.y || gloss < 0.16f))
     {
         g_SsrRaw[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         g_SsrMeta[id.xy] = float4(0.0f, roughness, 0.0f, 0.0f);
@@ -226,12 +247,41 @@ void main(uint3 id : SV_DispatchThreadID)
     float2 uv = (float2(id.xy) + 0.5f) * vScreenParams.zw;
     float3 viewPos = ReconstructViewPos(uv, viewZ);
     float3 viewN = UnpackGBufNormal(gpos.xy);
-    if (maybeExtPuddle)
+    if (needExtTerrainCheck)
     {
-        // When shader-pack terrain puddles are active (r4_native_wetness 0), detect flat mirror-gloss puddles
-        // so Native Hi-Z SSR traces crisp zero-jitter mirror reflections on them directly.
+        float extPuddle = 0.0f;
+        if (isAtmosPbrTerrain)
+        {
+            // Atmos 2.69 PBR terrain packs exact puddle mask into the LSBs of G-Buffer normal.x
+            uint a = f32tof16(gpos.x) & 0x7FFFu;
+            uint span = (uint)clamp(13 - (int)(a >> 10), 1, 4);
+            uint mBits = (1u << span) - 1u;
+            extPuddle = (float)(a & mBits) / (float)mBits;
+        }
+        else
+        {
+            // Atmos 2.69 pseudo-PBR & SSS24 terrain encode puddles in gloss [0.45 .. 0.80] (non-puddle terrain <= 0.44)
+            float3 worldN = normalize(mul(viewN, (float3x3)mInvView));
+            extPuddle = saturate((gloss - 0.45f) / 0.35f) * smoothstep(0.80f, 0.94f, worldN.y);
+        }
+
+        if (extPuddle <= 0.04f)
+        {
+            g_SsrRaw[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            g_SsrMeta[id.xy] = float4(0.0f, roughness, 0.0f, 0.0f);
+            return;
+        }
+
+        puddleMask = extPuddle;
+        puddleDepth = extPuddle;
+        isPuddle = true;
+        roughness = lerp(roughness, 0.015f, smoothstep(0.04f, 0.35f, puddleMask));
+    }
+    else if (maybeExtNonTerrainPuddle)
+    {
+        // Standalone SSS24 terrain (xmaterial) or flat standing water outside terrain sentinel
         float3 worldN = normalize(mul(viewN, (float3x3)mInvView));
-        float extPuddle = smoothstep(0.80f, 0.94f, gloss) * smoothstep(0.86f, 0.96f, worldN.y);
+        float extPuddle = smoothstep(0.72f, 0.88f, gloss) * smoothstep(0.92f, 0.98f, worldN.y);
         if (extPuddle > 0.04f)
         {
             puddleMask = extPuddle;
@@ -244,8 +294,6 @@ void main(uint3 id : SV_DispatchThreadID)
     float3 toCam = -viewDir;
 
     float nDotV = saturate(dot(viewN, toCam));
-    float mtl = UnpackMtl(gpos.w);
-    bool isFlora = IsFloraMtl(mtl);
 
     float fogT = saturate((length(viewPos) - vSsrFog.x) * vSsrFog.y);
     float fogFade = (1.0f - fogT) * (1.0f - fogT);
@@ -259,22 +307,23 @@ void main(uint3 id : SV_DispatchThreadID)
     if (isPuddle)
     {
         // Depth-graded water optics:
-        //  - Shallow rim (depth ~0): translucent (low floor 0.09) so wet mud & stones show underneath
-        //  - Deep center (depth ~1): rich glassy mirror (floor 0.34 straight down, up to 0.96 grazing!)
-        steepSceneFloor = lerp(0.09f, 0.36f, sqrt(puddleDepth));
-        puddleSkyFloor  = lerp(0.07f, 0.28f, sqrt(puddleDepth));
+        //  - Shallow rim (depth ~0): translucent so wet mud & stones show underneath
+        //  - Deep center (depth ~1): crisp mirror reflection following physical water Fresnel (IOR 1.333)
+        steepSceneFloor = lerp(0.05f, 0.24f, sqrt(puddleDepth));
+        puddleSkyFloor  = lerp(0.04f, 0.18f, sqrt(puddleDepth));
         float puddleFresnel = max(waterFresnel, steepSceneFloor);
         float depthWeight = lerp(0.65f, 1.0f, sqrt(puddleDepth));
         reflectWeight = clamp(puddleMask * depthWeight * puddleFresnel * vSsrParams.x, 0.0f, 0.96f) * fogFade * distFade;
     }
     else
     {
-        // Real grazing-angle Fresnel on wet roofs, metal tanks, wood fences, concrete, asphalt, and damp mud
+        // Real grazing-angle Fresnel on genuinely smooth/wet roofs, metal, concrete, and asphalt
+        // (attenuate rough bumpy surfaces so rough mud/gravel/plaster never get noisy grazing sky static)
         float schlick = lerp(0.03f, 1.0f, pow(1.0f - nDotV, 5.0f));
         float wetFresnel = lerp(schlick, waterFresnel, saturate(vSsrEnv.w * 0.5f + 0.35f));
-        float worldSmoothGate = smoothstep(0.18f, 0.48f, gloss);
+        float worldSmoothGate = smoothstep(0.24f, 0.55f, gloss) * smoothstep(0.62f, 0.18f, roughness);
         float reflGloss = gloss * wetFresnel * (isFlora ? 0.16f : 1.0f);
-        float worldMask = clamp(reflGloss * worldSmoothGate * vSsrParams.x * 1.15f, 0.0f, 0.88f);
+        float worldMask = clamp(reflGloss * worldSmoothGate * vSsrParams.x * 1.05f, 0.0f, 0.84f);
         float wpnCap = vSsrParams.w + vSsrEnv.w * 0.12f;
         float wpnSmoothMask = smoothstep(0.58f, 0.22f, roughness);
         float wpnMask = clamp(gloss * schlick * vSsrParams.z * wpnSmoothMask, 0.0f, wpnCap);
@@ -283,7 +332,8 @@ void main(uint3 id : SV_DispatchThreadID)
         reflectWeight *= smoothstep(vSsrConfig.y, max(vSsrConfig.y - 0.14f, 0.05f), roughness);
     }
 
-    if (reflectWeight < 0.012f)
+    float minReflectWeight = isPuddle ? 0.012f : 0.025f;
+    if (reflectWeight < minReflectWeight)
     {
         g_SsrRaw[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         g_SsrMeta[id.xy] = float4(0.0f, roughness, 0.0f, 0.0f);
@@ -339,9 +389,9 @@ void main(uint3 id : SV_DispatchThreadID)
         fallbackSky *= shadowSkyMod * rainSkyMod;
     }
 
-    // World-Space Local Specular IBL ONLY for non-puddle indoor/rough surfaces!
+    // World-Space Local Specular IBL ONLY for close, genuinely glossy non-puddle surfaces!
     // Outdoor mirror puddles must NEVER be overwritten by murky 0.5m ground/grass clipmap voxels!
-    if (!isPuddle && vWgiClip0Extra.y > 0.5f && gloss > 0.18f)
+    if (!isPuddle && vWgiClip0Extra.y > 0.5f && viewZ < 32.0f && gloss > 0.30f && reflectWeight > 0.05f)
     {
         float3 wgiStart = isHud
             ? (float3(mInvView._41, mInvView._42, mInvView._43) + worldN * 0.30f)
@@ -399,7 +449,9 @@ void main(uint3 id : SV_DispatchThreadID)
     float deltaInvZ = (endInvZ - startInvZ) * tMax;
 
     uint baseSteps = uint(clamp(vSsrConfig.x, 12.0f, 48.0f));
-    uint numSteps = isPuddle ? min(baseSteps + (baseSteps >> 1), 60u) : baseSteps;
+    uint numSteps = isPuddle
+        ? min(baseSteps + (baseSteps >> 1), 60u)
+        : ((!isHud && (roughness > 0.30f || viewZ > 40.0f)) ? max(10u, baseSteps >> 1) : baseSteps);
     float invSteps = 1.0f / float(numSteps);
     float maxMip = clamp(vMisc.x - 1.0f, 0.0f, isPuddle ? 2.0f : 3.0f);
 

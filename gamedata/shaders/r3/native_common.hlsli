@@ -84,8 +84,44 @@ float UnpackGBufMtl(float mtlHemi)
 
 bool IsFloraMtl(float mtl)
 {
-    // Supports vanilla Anomaly (0.4745 / 0.15), Enhanced Shaders, SSS, and Atmospherics v2.69 (1.16129)
-    return (abs(mtl - 0.47451f) <= 0.055f) || (abs(mtl - 0.15f) <= 0.045f) || (abs(mtl - 1.161290f) <= 0.030f);
+    // Supports vanilla Anomaly (0.4745 / 0.15), Enhanced Shaders, SSS, and Atmospherics v2.69
+    // (slot 27 = 1.161290 legacy/pseudo-PBR flora AND slot 28 = 1.204301 ATMOS_FLORA_MS_PBR).
+    return (abs(mtl - 0.47451f) <= 0.055f) || (abs(mtl - 0.15f) <= 0.045f) || (abs(mtl - 1.182796f) <= 0.032f);
+}
+
+bool IsAtmosHudTag(float mvz)
+{
+    return abs(abs(mvz) - 1.0f) <= 0.05f;
+}
+
+bool IsAtmosFloraTag(float mvz)
+{
+    return (mvz <= -0.45f && mvz >= -0.58f);
+}
+
+bool IsAtmosPbrWorldOrHud(float mtl, bool isHud)
+{
+    // Atmos 2.69 encodes true PBR in slot 29 (1.247312) for world and slot 0 (0.0) for HUD
+    bool isWorldPbr = abs(mtl * (31.0f / 1.333333f) - 29.0f) < 0.25f;
+    bool isHudPbr = isHud && (mtl < 0.032f);
+    return isWorldPbr || isHudPbr;
+}
+
+uint AtmosPbrCode(float4 gcol)
+{
+    uint3 k = (uint3)round(saturate(gcol.rgb) * 255.0f);
+    return (k.r & 3u) | ((k.g & 3u) << 2u) | ((k.b & 3u) << 4u);
+}
+
+bool AtmosPbrCloth(float4 gcol)
+{
+    return AtmosPbrCode(gcol) == 31u;
+}
+
+float AtmosPbrMetal(float4 gcol)
+{
+    uint c = AtmosPbrCode(gcol);
+    return ((c & 32u) || c == 31u) ? 0.0f : (float)c / 30.0f;
 }
 
 float3 ReconstructViewPos(float2 uv, float viewZ)

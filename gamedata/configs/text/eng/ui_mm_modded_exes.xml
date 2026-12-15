@@ -2274,7 +2274,7 @@
 		<text>Realistic Soft Shadows</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_pcss_desc">
-		<text>Makes shadows sharp right where objects touch the ground and naturally softer further away, while smoothly hiding shadow distance seams.\nPerformance impact: Low. Default: On. (r4_native_pcss)</text>
+		<text>Makes shadows sharp right where objects touch the ground and naturally softer further away, while smoothly hiding shadow distance seams. Off by default when using shader packs that already filter sun shadows.\nPerformance impact: Low. Default: Off. (r4_native_pcss)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_pcss_softness">
 		<text>Shadow Softness</text>
