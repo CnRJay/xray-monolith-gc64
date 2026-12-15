@@ -36,7 +36,7 @@ void main(uint3 id : SV_DispatchThreadID)
     }
 
     float3 centerN = UnpackGBufNormal(centerPos.xy);
-    int2 halfDims = max(int2(vSsgiParams.xy), int2(1, 1));
+    int2 halfDims = max(int2(vHalfScreenParams.xy), int2(1, 1));
     int2 baseHp = clamp(int2(id.xy >> 1), int2(0, 0), halfDims - 1);
     float4 fallbackVal = g_GtaoRaw.Load(int3(baseHp, 0));
 

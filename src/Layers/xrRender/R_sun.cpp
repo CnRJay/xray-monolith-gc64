@@ -7,7 +7,6 @@
 #if RENDER == R_R4
 #include "../xrRenderPC_R4/r4_volumetric_froxels.h"
 #include "../xrRenderPC_R4/r4_native_graphics.h"
-#include "../xrRenderPC_R4/r4_native_lighting.h"
 #include "../xrRenderPC_R4/r4_meshlet_culler.h"
 #include <tbb/parallel_for.h>
 #include <tbb/blocked_range.h>
@@ -65,7 +64,6 @@ void CRender::init_cacades()
 	m_sun_cascades[2].bias = m_sun_cascades[2].size * fBias;
 #if RENDER == R_R4
 	m_cascade2_cache.valid = false;
-	m_far_vista_cache.valid = false;
 #endif
 
 	// 	for( u32 i = 0; i < cascade_count; ++i )
@@ -118,25 +116,19 @@ void CRender::extract_sun_cascades()
 		if (m_rt_sun_needs_render[i])
 			activeCascades.push_back(i);
 	}
-	m_rt_sun_vista_needs_render = prepare_far_vista_cascade();
-	if (m_rt_sun_vista_needs_render)
-		m_far_vista_cascade.GMCascade.RGraph.clear();
 
-	if (!activeCascades.empty() || m_rt_sun_vista_needs_render)
+	if (!activeCascades.empty())
 	{
 		PROF_EVENT("Extract Cascades: Parallel Static Cull", PROF_CAT(Visibility));
 		phase = PHASE_SMAP;
-		const size_t totalTasks = activeCascades.size() + (m_rt_sun_vista_needs_render ? 1u : 0u);
-		if (ps_r4_parallel_cull && !PortalTraverseDbg_Enabled() && totalTasks >= 2)
+		if (ps_r4_parallel_cull && !PortalTraverseDbg_Enabled() && activeCascades.size() >= 2)
 		{
-			tbb::parallel_for(tbb::blocked_range<size_t>(0, totalTasks, 1),
+			tbb::parallel_for(tbb::blocked_range<size_t>(0, activeCascades.size(), 1),
 				[this, &activeCascades](const tbb::blocked_range<size_t>& r)
 				{
 					for (size_t idx = r.begin(); idx < r.end(); ++idx)
 					{
-						sun::cascade& c = (idx < activeCascades.size())
-							? m_sun_cascades[activeCascades[idx]]
-							: m_far_vista_cascade;
+						sun::cascade& c = m_sun_cascades[activeCascades[idx]];
 						c.GMCascade.traverse(pOutdoorSector, c.cull_frustum, c.cull_COP, c.cull_xform);
 						c.GMCascade.r_dsgraph_capture_static();
 					}
@@ -150,15 +142,9 @@ void CRender::extract_sun_cascades()
 				c.GMCascade.traverse(pOutdoorSector, c.cull_frustum, c.cull_COP, c.cull_xform);
 				c.GMCascade.r_dsgraph_capture_static();
 			}
-			if (m_rt_sun_vista_needs_render)
-			{
-				m_far_vista_cascade.GMCascade.traverse(pOutdoorSector, m_far_vista_cascade.cull_frustum, m_far_vista_cascade.cull_COP, m_far_vista_cascade.cull_xform);
-				m_far_vista_cascade.GMCascade.r_dsgraph_capture_static();
-			}
 		}
 
 		// Capture dynamic shadow casters now while g_SpatialSpace and CObjects are quiescent.
-		// (Far vista cascade 3 renders static world geometry only for near-zero overhead.)
 		for (u32 ci : activeCascades)
 		{
 			m_sun_cascades[ci].GMCascade.r_dsgraph_capture_dynamic();
@@ -204,31 +190,6 @@ void CRender::render_sun_cascades_submit()
 			TargetMain->m_froxels->EvaluateSunCascade(i, smap->pTexture->get_SRView(),
 				m_sun_cascades[i].xform, zMin, zMax, float(o.smapsize), m_sun_cascades[i].bias);
 		}
-		if (ps_r4_native_graphics && ps_r4_native_pcss && TargetMain->m_native_gfx && TargetMain->m_native_gfx->HasHiZThisFrame() && TargetMain->m_native_lighting && TargetMain->rt_Position)
-		{
-			auto smap = useFarCache ? TargetMain->rt_smap_depth_far : TargetMain->rt_smap_depth;
-			const Fmatrix mTexelAdjust = {
-				0.5f, 0.0f, 0.0f, 0.0f,
-				0.0f, -0.5f, 0.0f, 0.0f,
-				0.0f, 0.0f, 1.0f, 0.0f,
-				0.5f, 0.5f, 0.0f, 1.0f
-			};
-			Fmatrix mShadowCur, mShadowPrev;
-			mShadowCur.mul(mTexelAdjust, m_sun_cascades[i].xform);
-			if (i > 0)
-				mShadowPrev.mul(mTexelAdjust, m_sun_cascades[i - 1].xform);
-			else
-				mShadowPrev = mShadowCur;
-
-			TargetMain->m_native_lighting->AccumulateSunCascadePCSS(
-				TargetMain->m_native_gfx->GetRenderGraph(),
-				i, smap->pTexture->get_SRView(), o.smapsize,
-				mShadowCur, mShadowPrev, m_sun_cascades[i].bias, m_sun_cascades[i].size,
-				TargetMain->rt_Position->pTexture->get_SRView(),
-				TargetMain->m_native_gfx->GetSTBNBlueNoiseSrv(),
-				TargetMain->m_native_gfx->GetWidth(), TargetMain->m_native_gfx->GetHeight(),
-				o.dx10_msaa != 0);
-		}
 
 		if (Device.true_pip_on && m_rt_svp && TargetSVP)
 		{
@@ -245,40 +206,6 @@ void CRender::render_sun_cascades_submit()
 
 		if (useFarCache)
 			RCache.override_Texture(rtNameSmapDepth, TargetMain->rt_smap_depth->pTexture);
-	}
-
-	// 4th Far Vista Sun Cascade (160m-480m static vista shadows, 8-frame cached)
-	if (ps_r4_native_graphics && ps_r4_native_pcss && ps_r4_native_far_shadows &&
-		TargetMain && TargetMain->rt_smap_depth_vista &&
-		TargetMain->m_native_gfx && TargetMain->m_native_gfx->HasHiZThisFrame() &&
-		TargetMain->m_native_lighting && TargetMain->rt_Position)
-	{
-		TargetMain->SetActive();
-		if (m_rt_sun_vista_needs_render)
-		{
-			phase = PHASE_SMAP;
-			draw_far_vista_cascade_smap();
-		}
-		if (m_far_vista_cache.valid)
-		{
-			const Fmatrix mTexelAdjust = {
-				0.5f, 0.0f, 0.0f, 0.0f,
-				0.0f, -0.5f, 0.0f, 0.0f,
-				0.0f, 0.0f, 1.0f, 0.0f,
-				0.5f, 0.5f, 0.0f, 1.0f
-			};
-			Fmatrix mShadowVista, mShadowPrev;
-			mShadowVista.mul(mTexelAdjust, m_far_vista_cascade.xform);
-			mShadowPrev.mul(mTexelAdjust, m_sun_cascades.back().xform);
-			TargetMain->m_native_lighting->AccumulateSunCascadePCSS(
-				TargetMain->m_native_gfx->GetRenderGraph(),
-				3u, TargetMain->rt_smap_depth_vista->pTexture->get_SRView(), 1024u,
-				mShadowVista, mShadowPrev, m_far_vista_cascade.bias, m_far_vista_cascade.size,
-				TargetMain->rt_Position->pTexture->get_SRView(),
-				TargetMain->m_native_gfx->GetSTBNBlueNoiseSrv(),
-				TargetMain->m_native_gfx->GetWidth(), TargetMain->m_native_gfx->GetHeight(),
-				o.dx10_msaa != 0);
-		}
 	}
 
 	if (m_rt_sun_need_shafts)
@@ -308,25 +235,19 @@ void CRender::render_sun_cascades()
 		if (needsRender[i])
 			activeCascades.push_back(i);
 	}
-	const bool vistaNeedsRender = prepare_far_vista_cascade();
-	if (vistaNeedsRender)
-		m_far_vista_cascade.GMCascade.RGraph.clear();
 
-	if (!activeCascades.empty() || vistaNeedsRender)
+	if (!activeCascades.empty())
 	{
 		PROF_EVENT("Render Cascades: Parallel Static Cull", PROF_CAT(Visibility));
 		phase = PHASE_SMAP;
-		const size_t totalTasks = activeCascades.size() + (vistaNeedsRender ? 1u : 0u);
-		if (ps_r4_parallel_cull && !PortalTraverseDbg_Enabled() && totalTasks >= 2)
+		if (ps_r4_parallel_cull && !PortalTraverseDbg_Enabled() && activeCascades.size() >= 2)
 		{
-			tbb::parallel_for(tbb::blocked_range<size_t>(0, totalTasks, 1),
+			tbb::parallel_for(tbb::blocked_range<size_t>(0, activeCascades.size(), 1),
 				[this, &activeCascades](const tbb::blocked_range<size_t>& r)
 				{
 					for (size_t idx = r.begin(); idx < r.end(); ++idx)
 					{
-						sun::cascade& c = (idx < activeCascades.size())
-							? m_sun_cascades[activeCascades[idx]]
-							: m_far_vista_cascade;
+						sun::cascade& c = m_sun_cascades[activeCascades[idx]];
 						c.GMCascade.traverse(pOutdoorSector, c.cull_frustum, c.cull_COP, c.cull_xform);
 						c.GMCascade.r_dsgraph_capture_static();
 					}
@@ -339,11 +260,6 @@ void CRender::render_sun_cascades()
 				sun::cascade& c = m_sun_cascades[ci];
 				c.GMCascade.traverse(pOutdoorSector, c.cull_frustum, c.cull_COP, c.cull_xform);
 				c.GMCascade.r_dsgraph_capture_static();
-			}
-			if (vistaNeedsRender)
-			{
-				m_far_vista_cascade.GMCascade.traverse(pOutdoorSector, m_far_vista_cascade.cull_frustum, m_far_vista_cascade.cull_COP, m_far_vista_cascade.cull_xform);
-				m_far_vista_cascade.GMCascade.r_dsgraph_capture_static();
 			}
 		}
 	}
@@ -380,31 +296,6 @@ void CRender::render_sun_cascades()
 			TargetMain->m_froxels->EvaluateSunCascade(i, smap->pTexture->get_SRView(),
 				m_sun_cascades[i].xform, zMin, zMax, float(o.smapsize), m_sun_cascades[i].bias);
 		}
-		if (ps_r4_native_graphics && ps_r4_native_pcss && TargetMain->m_native_gfx && TargetMain->m_native_gfx->HasHiZThisFrame() && TargetMain->m_native_lighting && TargetMain->rt_Position)
-		{
-			auto smap = useFarCache ? TargetMain->rt_smap_depth_far : TargetMain->rt_smap_depth;
-			const Fmatrix mTexelAdjust = {
-				0.5f, 0.0f, 0.0f, 0.0f,
-				0.0f, -0.5f, 0.0f, 0.0f,
-				0.0f, 0.0f, 1.0f, 0.0f,
-				0.5f, 0.5f, 0.0f, 1.0f
-			};
-			Fmatrix mShadowCur, mShadowPrev;
-			mShadowCur.mul(mTexelAdjust, m_sun_cascades[i].xform);
-			if (i > 0)
-				mShadowPrev.mul(mTexelAdjust, m_sun_cascades[i - 1].xform);
-			else
-				mShadowPrev = mShadowCur;
-
-			TargetMain->m_native_lighting->AccumulateSunCascadePCSS(
-				TargetMain->m_native_gfx->GetRenderGraph(),
-				i, smap->pTexture->get_SRView(), o.smapsize,
-				mShadowCur, mShadowPrev, m_sun_cascades[i].bias, m_sun_cascades[i].size,
-				TargetMain->rt_Position->pTexture->get_SRView(),
-				TargetMain->m_native_gfx->GetSTBNBlueNoiseSrv(),
-				TargetMain->m_native_gfx->GetWidth(), TargetMain->m_native_gfx->GetHeight(),
-				o.dx10_msaa != 0);
-		}
 
 		if (Device.true_pip_on && Device.IsRenderSVPActive() && TargetSVP)
 		{
@@ -421,40 +312,6 @@ void CRender::render_sun_cascades()
 
 		if (useFarCache)
 			RCache.override_Texture(rtNameSmapDepth, TargetMain->rt_smap_depth->pTexture);
-	}
-
-	// 4th Far Vista Sun Cascade (160m-480m static vista shadows, 8-frame cached)
-	if (ps_r4_native_graphics && ps_r4_native_pcss && ps_r4_native_far_shadows &&
-		TargetMain && TargetMain->rt_smap_depth_vista &&
-		TargetMain->m_native_gfx && TargetMain->m_native_gfx->HasHiZThisFrame() &&
-		TargetMain->m_native_lighting && TargetMain->rt_Position)
-	{
-		TargetMain->SetActive();
-		if (vistaNeedsRender)
-		{
-			phase = PHASE_SMAP;
-			draw_far_vista_cascade_smap();
-		}
-		if (m_far_vista_cache.valid)
-		{
-			const Fmatrix mTexelAdjust = {
-				0.5f, 0.0f, 0.0f, 0.0f,
-				0.0f, -0.5f, 0.0f, 0.0f,
-				0.0f, 0.0f, 1.0f, 0.0f,
-				0.5f, 0.5f, 0.0f, 1.0f
-			};
-			Fmatrix mShadowVista, mShadowPrev;
-			mShadowVista.mul(mTexelAdjust, m_far_vista_cascade.xform);
-			mShadowPrev.mul(mTexelAdjust, m_sun_cascades.back().xform);
-			TargetMain->m_native_lighting->AccumulateSunCascadePCSS(
-				TargetMain->m_native_gfx->GetRenderGraph(),
-				3u, TargetMain->rt_smap_depth_vista->pTexture->get_SRView(), 1024u,
-				mShadowVista, mShadowPrev, m_far_vista_cascade.bias, m_far_vista_cascade.size,
-				TargetMain->rt_Position->pTexture->get_SRView(),
-				TargetMain->m_native_gfx->GetSTBNBlueNoiseSrv(),
-				TargetMain->m_native_gfx->GetWidth(), TargetMain->m_native_gfx->GetHeight(),
-				o.dx10_msaa != 0);
-		}
 	}
 
 	if (b_need_to_render_sunshafts)
@@ -765,146 +622,6 @@ void CRender::draw_sun_cascade_smap(u32 cascade_ind)
 			RCache.override_Texture(rtNameSmapDepth, TargetMain->rt_smap_depth->pTexture);
 	}
 
-	RCache.set_xform_world(Fidentity);
-	RCache.set_xform_view(Device.m_rt_view.mView);
-	RCache.set_xform_project(Device.m_rt_view.mProject);
-}
-
-bool CRender::prepare_far_vista_cascade()
-{
-	if (!ps_r4_native_graphics || !ps_r4_native_pcss || !ps_r4_native_far_shadows)
-		return false;
-	if (!TargetMain || !TargetMain->rt_smap_depth_vista || Lights.sun_cascades.empty() || !Lights.sun_cascades[0])
-		return false;
-
-	light* fuckingsun = (light*)Lights.sun_cascades[0]._get();
-	const float sunLum = fuckingsun->color.r * 0.3f + fuckingsun->color.g * 0.59f + fuckingsun->color.b * 0.11f;
-	if (sunLum < 0.015f)
-		return false;
-	Fvector L_dir;
-	L_dir.set(fuckingsun->direction);
-	if (L_dir.square_magnitude() < 1e-6f)
-		return false;
-	L_dir.normalize();
-
-	const float vistaSize = clampr(ps_r4_native_far_shadows_dist, 200.f, 700.f);
-	if (m_far_vista_cache.valid && _abs(m_far_vista_cascade.size - vistaSize) < 1.0f)
-	{
-		const u32 age = Device.dwFrame - m_far_vista_cache.last_frame;
-		const float camMoveSq = Device.vCameraPosition.distance_to_sqr(m_far_vista_cache.cam_pos);
-		const float sunDot = L_dir.dotproduct(m_far_vista_cache.sun_dir);
-		// Cascade 3 renders static world geometry only (160m-480m), so refresh on movement (>25m),
-		// meaningful sun-angle shift (>0.7 deg), or every 120 frames instead of hitching every 16 frames.
-		if (age < 120u && camMoveSq < 625.0f && sunDot > 0.99992f)
-		{
-			m_far_vista_cascade.xform = m_far_vista_cache.xform;
-			return false;
-		}
-	}
-
-	m_far_vista_cascade.size = vistaSize;
-	m_far_vista_cascade.bias = -0.00055f;
-
-	// Shift vista box forward along camera horizontal view direction so ~75% of coverage sits ahead of the player
-	Fvector horizDir = { Device.vCameraDirection.x, 0.0f, Device.vCameraDirection.z };
-	if (horizDir.square_magnitude() > 1e-4f)
-		horizDir.normalize();
-	else
-		horizDir.set(0.0f, 0.0f, 1.0f);
-
-	Fvector center = Device.vCameraPosition;
-	center.mad(horizDir, vistaSize * 0.24f);
-
-	Fvector L_right = { 1.0f, 0.0f, 0.0f };
-	if (_abs(L_right.dotproduct(L_dir)) > 0.99f)
-		L_right.set(0.0f, 0.0f, 1.0f);
-	Fvector L_up;
-	L_up.crossproduct(L_dir, L_right).normalize();
-
-	const float backDist = 900.0f;
-	Fvector L_pos;
-	L_pos.mad(center, L_dir, -backDist);
-
-	Fmatrix mView, mProj, mVP;
-	mView.build_camera_dir(L_pos, L_dir, L_up);
-	D3DXMatrixOrthoOffCenterLH((D3DXMATRIX*)&mProj,
-		-vistaSize * 0.5f, vistaSize * 0.5f,
-		-vistaSize * 0.5f, vistaSize * 0.5f,
-		1.0f, backDist * 2.0f);
-	mVP.mul(mProj, mView);
-
-	// 1-texel stabilization on the 1024x1024 vista shadow map
-	const float halfSmap = 512.0f;
-	Fvector shadowOrigin = { 0.0f, 0.0f, 0.0f };
-	mVP.transform(shadowOrigin);
-	shadowOrigin.x *= halfSmap;
-	shadowOrigin.y *= halfSmap;
-	const float offsetX = (floorf(shadowOrigin.x + 0.5f) - shadowOrigin.x) / halfSmap;
-	const float offsetY = (floorf(shadowOrigin.y + 0.5f) - shadowOrigin.y) / halfSmap;
-	Fmatrix texelSnap;
-	texelSnap.translate(offsetX, offsetY, 0.0f);
-	mVP.mulA_44(texelSnap);
-
-	m_far_vista_cascade.cull_COP = L_pos;
-	m_far_vista_cascade.cull_xform = mVP;
-	m_far_vista_cascade.xform = mVP;
-	m_far_vista_cascade.cull_frustum._clear();
-	m_far_vista_cascade.cull_frustum.CreateFromMatrix(mVP, FRUSTUM_P_ALL);
-	return true;
-}
-
-void CRender::draw_far_vista_cascade_smap()
-{
-	if (!TargetMain || !TargetMain->rt_smap_depth_vista || Lights.sun_cascades.empty() || !Lights.sun_cascades[0])
-		return;
-
-	PROF_EVENT("Render Cascade 3: Far Vista SMAP", PROF_CAT(Rendering));
-	PIX_EVENT(SHADOWMAP_SUN_VISTA_CASCADE);
-
-	auto smap = TargetMain->rt_smap_depth_vista;
-	SRVSManager.UnbindPSResource(smap->pTexture->get_SRView());
-	SRVSManager.Apply();
-
-	Target->phase_smap_spot_clear(smap);
-
-	const bool hasStatic = m_far_vista_cascade.GMCascade.RGraph.mapStaticPasses[0][0].size() != 0;
-	if (hasStatic)
-	{
-		bool vistaMeshlets = false;
-		if (ps_r4_meshlets && CMeshletManager::Instance().IsReady())
-		{
-			vistaMeshlets = CMeshletManager::Instance().DispatchCull(
-				HW.pContext, m_far_vista_cascade.cull_xform, Fvector{ 0.f, 0.f, 0.f }, true, Fvector{ 0.f, -1.f, 0.f },
-				nullptr, Fidentity, Fidentity, Fidentity, 0, 0, 0, false, false);
-		}
-		Target->u_setrt(Target->rt_smap_surf, NULL, NULL, smap->pZRT);
-		D3D_VIEWPORT vp = { 0.0f, 0.0f, 1024.0f, 1024.0f, 0.0f, 1.0f };
-		HW.pContext->RSSetViewports(1, &vp);
-		RCache.set_Stencil(FALSE);
-
-		RCache.set_xform_world(Fidentity);
-		RCache.set_xform_view(Fidentity);
-		RCache.set_xform_project(m_far_vista_cascade.cull_xform);
-
-		// Render static world geometry only with null pixel shader (zero dynamic/grass cost)
-		smap_null_arm(true);
-		m_far_vista_cascade.GMCascade.r_dsgraph_render_static(0, true);
-		smap_null_arm(false);
-		if (vistaMeshlets)
-			CMeshletManager::Instance().EndCullPass();
-	}
-	m_far_vista_cascade.GMCascade.RGraph.clear();
-
-	light* fuckingsun = (light*)Lights.sun_cascades[0]._get();
-	Fvector L_dir;
-	L_dir.set(fuckingsun->direction).normalize_safe();
-	m_far_vista_cache.valid = true;
-	m_far_vista_cache.last_frame = Device.m_rt_view.dwFrame;
-	m_far_vista_cache.xform = m_far_vista_cascade.xform;
-	m_far_vista_cache.cam_pos = Device.m_rt_view.vCameraPosition;
-	m_far_vista_cache.sun_dir = L_dir;
-
-	RImplementation.rmNormal();
 	RCache.set_xform_world(Fidentity);
 	RCache.set_xform_view(Device.m_rt_view.mView);
 	RCache.set_xform_project(Device.m_rt_view.mProject);

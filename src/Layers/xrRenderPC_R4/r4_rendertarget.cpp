@@ -4,7 +4,6 @@
 #include "r4_volumetric_froxels.h"
 #include "r4_native_graphics.h"
 #include "r4_native_lighting.h"
-#include "r4_native_post.h"
 #include "r4_native_wind.h"
 #include "r4_native_world_gi.h"
 #include "blender_light_mask.h"
@@ -679,7 +678,6 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 	}
 	m_native_gfx = xr_new<CNativeGraphics>();
 	m_native_lighting = xr_new<CNativeLighting>();
-	m_native_post = xr_new<CNativePost>();
 	m_native_wind = xr_new<CNativeWindField>();
 
 	//	NORMAL
@@ -1071,7 +1069,6 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 		if (isMain)
 		{
 			rt_smap_depth_far.create("$user$smap_depth_far", size, size, depth_format);
-			rt_smap_depth_vista.create("$user$smap_depth_vista", 1024, 1024, depth_format);
 
 			// Persistent static light shadow cache page (2x1 atlas, main target only).
 			// Created together with the fullscreen-triangle depth clear/copy helper passes;
@@ -1934,7 +1931,6 @@ CRenderTarget::~CRenderTarget()
 	_RELEASE(smap_cache_clear_raster);
 	xr_delete(m_native_world_gi);
 	xr_delete(m_native_wind);
-	xr_delete(m_native_post);
 	xr_delete(m_native_lighting);
 	xr_delete(m_native_gfx);
 	xr_delete(m_froxels);

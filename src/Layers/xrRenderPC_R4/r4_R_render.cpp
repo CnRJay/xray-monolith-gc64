@@ -420,9 +420,6 @@ void CRender::ExtractFrame()
 	if (bSUN)
 		extract_sun_cascades();
 
-	// Cached top-down rain occlusion capture (only runs on Main Thread when player moves > 3m in rain/wetness)
-	extract_rain_occlusion();
-
 	HOM.MT_RENDER();
 
 	// Under decoupled rendering (r__mt_decouple 1), CDetailManager::Render() runs on the Render Thread
@@ -612,7 +609,6 @@ void CRender::RenderSubmit()
 
 	if (Device.true_pip_on || (TargetMain && TargetMain->IsScaled()))
 		TargetMain->SetActive(false);
-	render_rain_occlusion();
 	svp_stats::section_begin(svp_stats::SEC_MAIN_GBUFFER);
 	renderGBuffer(!svp, true);
 	svp_stats::section_end(svp_stats::SEC_MAIN_GBUFFER);
@@ -770,8 +766,6 @@ void CRender::Render()
 
 	// HOM
 	ViewBase.CreateFromMatrix(Device.mFullTransform, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
-	extract_rain_occlusion();
-	render_rain_occlusion();
     HOM.MT_RENDER();
 
 	//******* Main calc - DEFERRER RENDERER
@@ -1315,9 +1309,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		Target->phase_ssfx_build_terrain();
 	}
 
-	// Legacy deferred rain pass (bypassed when Native PBR Wetness & Dynamic Puddles is active)
-	const bool use_native_wet = (ps_r4_native_graphics && ps_r4_native_wetness && Target->m_native_gfx && Target->rt_Position && Target->rt_Color);
-	if (!use_native_wet && ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF))
+	if (ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF))
 	{
 		PIX_EVENT(DEFER_RAIN);
 		render_rain();
@@ -1350,7 +1342,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 			}
 		}
 
-		// Native DX11 Compute Tier 0 Hi-Z Depth Pyramid + Native PBR Wetness/Puddles + Hi-Z Contact Shadows
+		// Native DX11 Compute Tier 0 Hi-Z Depth Pyramid + Hi-Z Contact Shadows
 		const bool allow_contact_vp = (!Device.m_SecondViewport.IsSVPFrame() || (svp_pass && ps_r__svp_sss_sun));
 		bool native_contact_handled = false;
 		if (ps_r4_native_graphics && Target->m_native_gfx && Target->rt_Position)
@@ -1371,27 +1363,6 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 
 			if (!svp_pass && Target->m_native_wind && Target->m_native_gfx->HasHiZThisFrame())
 				Target->m_native_wind->Update(Target->m_native_gfx->GetRenderGraph());
-
-			// Update G-Buffer normals (.xy) and albedo/gloss for wet porosity, dynamic puddles & procedural ripples
-			// before lighting, SSGI, and GGX SSR so every downstream pass reflects puddles and wet sheen natively.
-			if (use_native_wet && Target->m_native_gfx->HasHiZThisFrame())
-			{
-				ID3D11ShaderResourceView* rainOccSrv = (TargetMain && TargetMain->m_native_gfx)
-					? TargetMain->m_native_gfx->GetRainOccSrv() : nullptr;
-				const Fmatrix& rainOccVp = (TargetMain && TargetMain->m_native_gfx)
-					? TargetMain->m_native_gfx->GetRainOcclusionViewProj() : Fidentity;
-				const bool rainOccOk = (TargetMain && TargetMain->m_native_gfx)
-					? TargetMain->m_native_gfx->HasRainOcclusion() : false;
-				Target->m_native_gfx->DispatchAndApplyWetness(
-					posSrv,
-					Target->rt_Color->pTexture->get_SRView(),
-					mvSrv,
-					Target->rt_Position->pRT,
-					Target->rt_Color->pRT,
-					rainOccSrv, rainOccVp, rainOccOk,
-					Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
-					RImplementation.o.dx10_msaa != 0, svp_pass);
-			}
 
 			if (ps_r4_native_contact_shadows && allow_contact_vp && Target->m_native_gfx->HasHiZThisFrame())
 			{
@@ -1486,24 +1457,6 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted)
 		if (Device.m_SecondViewport.dual_accum)
 			Device.m_SecondViewport.dual_accum(sun_blend);
 
-		// Native Compute PCSS Variable-Penumbra Soft Shadows (3-cascade STBN bilateral denoise + penumbra apply)
-		if (ps_r4_native_graphics && ps_r4_native_pcss && TargetMain && TargetMain->m_native_gfx &&
-			TargetMain->m_native_lighting && TargetMain->rt_Position && TargetMain->rt_Accumulator)
-		{
-			TargetMain->m_native_lighting->FinalizePCSS(
-				TargetMain->m_native_gfx->GetRenderGraph(),
-				TargetMain->rt_Position->pTexture->get_SRView(),
-				TargetMain->m_native_gfx->GetWidth(), TargetMain->m_native_gfx->GetHeight(),
-				RImplementation.o.dx10_msaa != 0);
-			if (TargetMain->m_native_lighting->HasPCSSThisFrame())
-			{
-				TargetMain->m_native_lighting->ApplyPCSSToAccumulator(
-					TargetMain->m_native_gfx->GetRenderGraph(),
-					TargetMain->rt_Accumulator->pRT,
-					TargetMain->m_native_gfx->GetWidth(), TargetMain->m_native_gfx->GetHeight());
-			}
-		}
-
 		// Standalone Hi-Z Contact Shadow apply onto direct sun accumulator when no shader pass reads rt_ssfx_sss
 		if (ps_r4_native_graphics && ps_r4_native_contact_shadows && !RImplementation.o.ssfx_sss)
 		{
@@ -1516,31 +1469,6 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted)
 			{
 				TargetSVP->m_native_gfx->ApplyContactShadowsToAccumulator(TargetSVP->rt_Accumulator->pRT,
 					TargetSVP->m_native_gfx->GetWidth(), TargetSVP->m_native_gfx->GetHeight());
-			}
-		}
-
-		// Native 3D Volumetric Clouds + Moving World-Space Cloud Shadows onto direct sun accumulator
-		if (ps_r4_native_graphics && ps_r4_native_clouds && ps_r4_native_cloud_shadows && TargetMain && TargetMain->m_native_gfx)
-		{
-			TargetMain->m_native_gfx->DispatchCloudsAndShadows(true, false);
-			if (TargetMain->m_native_gfx->HasCloudShadowThisFrame())
-			{
-				ID3D11ShaderResourceView* cloudShadowSrv = TargetMain->m_native_gfx->GetCloudShadowSrv();
-				if (TargetMain->rt_Accumulator && TargetMain->rt_Position)
-				{
-					TargetMain->m_native_gfx->ApplyCloudShadowsToAccumulator(TargetMain->rt_Accumulator->pRT,
-						TargetMain->rt_Position->pTexture->get_SRView(), cloudShadowSrv,
-						TargetMain->m_native_gfx->GetWidth(), TargetMain->m_native_gfx->GetHeight(),
-						RImplementation.o.dx10_msaa != 0);
-				}
-				if (svp && TargetSVP && TargetSVP->m_native_gfx && TargetSVP->m_native_gfx->HasHiZThisFrame() &&
-					TargetSVP->rt_Accumulator && TargetSVP->rt_Position)
-				{
-					TargetSVP->m_native_gfx->ApplyCloudShadowsToAccumulator(TargetSVP->rt_Accumulator->pRT,
-						TargetSVP->rt_Position->pTexture->get_SRView(), cloudShadowSrv,
-						TargetSVP->m_native_gfx->GetWidth(), TargetSVP->m_native_gfx->GetHeight(),
-						RImplementation.o.dx10_msaa != 0);
-				}
 			}
 		}
 		svp_stats::section_end(svp_stats::SEC_MAIN_LIGHTS);

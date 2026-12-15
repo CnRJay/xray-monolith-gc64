@@ -10,7 +10,6 @@ class light;
 class CVolumetricFroxels;
 class CNativeGraphics;
 class CNativeLighting;
-class CNativePost;
 class CNativeWindField;
 class CNativeWorldGI;
 
@@ -206,7 +205,6 @@ public:
 	ID3D11DepthStencilState* smap_cache_clear_depth = nullptr;
 	ID3D11RasterizerState* smap_cache_clear_raster = nullptr;
 	ref_rt rt_smap_depth_far; // cached far sun cascade shadowmap
-	ref_rt rt_smap_depth_vista; // cached 4th distant vista sun cascade shadowmap (160m-480m)
 	ref_rt rt_smap_depth_minmax; //	is used for min/max sm
 	//	TODO: DX10: CHeck if we need old-style SMAP
 	//	IDirect3DSurface9*			rt_smap_ZB;		//
@@ -478,7 +476,6 @@ public:
 	ref_shader s_ui_3d_icons_postprocess;
 	CNativeGraphics* m_native_gfx = nullptr;
 	CNativeLighting* m_native_lighting = nullptr;
-	CNativePost* m_native_post = nullptr;
 	CNativeWindField* m_native_wind = nullptr;
 	CNativeWorldGI* m_native_world_gi = nullptr;
 

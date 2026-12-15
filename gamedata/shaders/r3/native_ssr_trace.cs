@@ -18,7 +18,6 @@ TextureCube<float4> g_Env1          : register(t7);
 Texture2D<float4>   g_Tonemap       : register(t8);
 Texture3D<float4>   g_WorldGiClip0  : register(t9);
 Texture3D<float4>   g_WorldGiClip1  : register(t10);
-Texture2D<float2>   g_PuddleMask    : register(t11); // r = puddleMask, g = puddleDepth
 
 cbuffer NativeWorldGISpecCB : register(b1)
 {
@@ -110,7 +109,7 @@ float3 SampleSkyFallback(float3 worldReflDir, float roughness, float hemiVis, bo
     // Rotate by sky_rotation and project onto X-Ray's upper-hemisphere skybox cubemap
     // (sky_s0/sky_s1 map y in [0..1] across cube y in [-1..+1]: d.y = d.y * 2 - 1!)
     float sRot, cRot;
-    sincos(vPuddleParams.w, sRot, cRot);
+    sincos(vSsrExtra.y, sRot, cRot);
     float3 skyDir = float3(d.x * cRot - d.z * sRot, d.y, d.x * sRot + d.z * cRot);
     float3 da = abs(skyDir);
     float3 domeDir = skyDir / max(da.x, max(da.y, da.z));
@@ -209,11 +208,10 @@ void main(uint3 id : SV_DispatchThreadID)
         return;
     }
 
-    float2 puddleInfo = (vPuddleParams.y > 0.5f) ? g_PuddleMask.Load(int3(id.xy, 0)) : float2(0.0f, 0.0f);
-    float puddleMask = puddleInfo.r;
-    float puddleDepth = puddleInfo.g;
+    float puddleMask = 0.0f;
+    float puddleDepth = 0.0f;
     bool isHud = IsAtmosHudTag(hudMask);
-    bool isPuddle = (!isHud && puddleMask > 0.04f);
+    bool isPuddle = false;
 
     float mtl = UnpackMtl(gpos.w);
     bool isFlora = IsFloraMtl(mtl) || IsAtmosFloraTag(hudMask);
@@ -229,15 +227,13 @@ void main(uint3 id : SV_DispatchThreadID)
     }
 
     float roughness = clamp(1.0f - saturate(gloss * 1.05f), 0.02f, 0.98f);
-    if (isPuddle)
-        roughness = lerp(roughness, 0.015f, smoothstep(0.04f, 0.35f, puddleMask));
 
-    // When r4_native_wetness is 0, decode shader-pack (Atmos 2.69 / SSS 24) terrain puddles accurately
-    // and skip SSR on non-puddle wet terrain so bumpy mud/gravel roads never get noisy grazing sky sheen.
-    bool needExtTerrainCheck = (!isHud && !isPuddle && vPuddleParams.y <= 0.5f && isTerrain);
-    bool maybeExtNonTerrainPuddle = (!isHud && !isPuddle && !isTerrain && !isFlora && vPuddleParams.y <= 0.5f && gloss > 0.72f);
+    // Decode shader-pack (Atmos 2.69 / SSS 24) terrain puddles accurately and skip SSR on non-puddle
+    // wet terrain so bumpy mud/gravel roads never get noisy grazing sky sheen.
+    bool needExtTerrainCheck = (!isHud && isTerrain);
+    bool maybeExtNonTerrainPuddle = (!isHud && !isTerrain && !isFlora && gloss > 0.72f);
 
-    if (!isPuddle && !needExtTerrainCheck && !maybeExtNonTerrainPuddle && (roughness > vSsrConfig.y || gloss < 0.16f))
+    if (!needExtTerrainCheck && !maybeExtNonTerrainPuddle && (roughness > vSsrConfig.y || gloss < 0.16f))
     {
         g_SsrRaw[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         g_SsrMeta[id.xy] = float4(0.0f, roughness, 0.0f, 0.0f);
@@ -382,7 +378,7 @@ void main(uint3 id : SV_DispatchThreadID)
         float3 curScene = g_SceneColor.Load(int3(id.xy, 0)).rgb;
 #endif
         float sceneLum = dot(curScene, float3(0.2126f, 0.7152f, 0.0722f));
-        float sunOut = smoothstep(0.05f, 0.18f, vPuddleParams.z);
+        float sunOut = smoothstep(0.05f, 0.18f, vSsrExtra.x);
         float litGround = smoothstep(0.02f, 0.16f, sceneLum);
         shadowSkyMod = lerp(1.0f, lerp(0.55f, 1.0f, litGround), sunOut);
         float rainSkyMod = lerp(1.0f, 0.78f, saturate(vSsrEnv.w));

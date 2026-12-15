@@ -1738,7 +1738,7 @@
 		<text>Enable Next-Gen Graphics</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_graphics_desc">
-		<text>Master switch for all modern lighting, shadows, reflections, 3D fog, clouds, water, and wetness features below. Turn off to revert to classic Anomaly visuals.\nDefault: On. (r4_native_graphics)</text>
+		<text>Master switch for all modern lighting, shadows, reflections, 3D fog, bloom, and wind features below. Turn off to revert to classic Anomaly visuals.\nDefault: On. (r4_native_graphics)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_reflex">
 		<text>NVIDIA Low Latency (Reflex)</text>
@@ -1840,30 +1840,6 @@
 		<text>Controls how far small contact shadows stretch from objects.\nDefault: 1.0. (r4_native_contact_shadows_len)</text>
 	</string>
 
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssgi">
-		<text>Close-Range Bounce Lighting</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssgi_desc">
-		<text>Screen-space bounce lighting fallback when Room &amp; World Bounce Lighting is turned off (automatically bypassed on the main view while World Bounce Lighting is on so both never double-run).\nPerformance impact: Medium. Default: Off. (r4_native_ssgi)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssgi_quality">
-		<text>Close Bounce Quality</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssgi_quality_desc">
-		<text>Controls how clean and detailed close-range bounce lighting looks.\nDefault: Medium. (r4_native_ssgi_quality)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssgi_intensity">
-		<text>Close Bounce Brightness</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssgi_intensity_desc">
-		<text>Adjusts how strong close-range bounced light looks.\nDefault: 0.85. (r4_native_ssgi_intensity)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssgi_radius">
-		<text>Close Bounce Distance (m)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssgi_radius_desc">
-		<text>How far close-range light bounces between nearby surfaces in meters.\nDefault: 9.0. (r4_native_ssgi_radius)</text>
-	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_world_gi">
 		<text>Room &amp; World Bounce Lighting</text>
 	</string>
@@ -1939,30 +1915,6 @@
 		<text>Controls whether slightly rough surfaces like damp concrete show soft reflections. Lowering this restricts reflections to very wet or shiny surfaces for extra FPS.\nDefault: 0.72. (r4_native_ssr_max_roughness)</text>
 	</string>
 
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_wetness">
-		<text>Wet Surfaces &amp; Puddles</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_wetness_desc">
-		<text>Forms flat mirror-reflective puddles on roads, mud tracks, and outdoor basins (both persistent and storm-swollen), darkens porous wet surfaces naturally without plastic sheen, adds raindrop ripples and wall streaks, and stays dry under roofs.\nPerformance impact: Low. Default: On. (r4_native_wetness)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_puddle_amount">
-		<text>Puddle Coverage</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_puddle_amount_desc">
-		<text>Controls overall puddle size and coverage on flat roads, courtyards, and muddy ground.\nDefault: 1.0. (r4_native_puddle_amount)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_persistent_puddles">
-		<text>Persistent Dry Puddles</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_persistent_puddles_desc">
-		<text>Keeps standing puddles in low road basins and muddy depressions even during dry weather, swelling naturally when it rains. Set to 0 for rain-only puddles.\nDefault: 0.45. (r4_native_persistent_puddles)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_wetness_override">
-		<text>Test Wetness Override</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_wetness_override_desc">
-		<text>Leave at -1 for automatic weather-driven wetness. Raise between 0 and 1 only if you want to preview puddles during dry weather.\nDefault: -1.0. (r4_native_wetness_override)</text>
-	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rain">
 		<text>Enhanced Storm Rain</text>
 	</string>
@@ -1976,74 +1928,6 @@
 		<text>Adjusts how dense and visible falling 3D raindrops appear during heavy storms.\nDefault: 1.0. (r4_native_rain_intensity)</text>
 	</string>
 
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_water">
-		<text>Realistic Water</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_water_desc">
-		<text>Replaces classic water with animated wind waves, underwater depth tinting, crisp reflections (including live 3D clouds), shoreline foam, sunlit underwater ripples, and raindrop rings.\nPerformance impact: Low. Default: On. (r4_native_water)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_water_quality">
-		<text>Water Quality</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_water_quality_desc">
-		<text>Controls reflection detail, raindrop rings, and shoreline foam quality on lakes, rivers, and swamps.\nDefault: Medium. (r4_native_water_quality)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_water_turbidity">
-		<text>Water Murkiness</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_water_turbidity_desc">
-		<text>Lower values make streams and shallows clearer; higher values make swamps and deep water darker and murkier.\nDefault: 1.0. (r4_native_water_turbidity)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_water_reflections">
-		<text>Water Reflection Brightness</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_water_reflections_desc">
-		<text>Controls how strongly trees, sky, and lights reflect on water.\nDefault: 1.0. (r4_native_water_reflections)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_water_caustics">
-		<text>Underwater Sun Ripples</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_water_caustics_desc">
-		<text>Controls the brightness of shimmering sunlight patterns on shallow stream beds and rocks.\nDefault: 1.0. (r4_native_water_caustics)</text>
-	</string>
-
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_sky">
-		<text>Sky &amp; Distant Atmospheric Haze</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_sky_desc">
-		<text>Adds realistic distance haze and sun glow across far-away hills while keeping your weather mod's custom skyboxes intact.\nDefault: Weather Mod Sky + Haze. (r4_native_sky)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_sky_blend">
-		<text>Physical Sky Blend Amount</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_sky_blend_desc">
-		<text>Only used when Sky Mode is set to "Blended Physical Sky". Controls how much of the simulated sky blends over your weather skybox.\nDefault: 0.65. (r4_native_sky_blend)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_clouds">
-		<text>3D Volumetric Clouds</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_clouds_desc">
-		<text>Renders moving 3D clouds overhead that respond to weather, wind, sunsets, and storm lightning, and reflect live in puddles and water.\nPerformance impact: Medium. Default: On. (r4_native_clouds)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_clouds_coverage">
-		<text>3D Cloud Thickness</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_clouds_coverage_desc">
-		<text>Adjusts how dense and widespread 3D volumetric clouds appear.\nDefault: 1.0. (r4_native_clouds_coverage)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_cloud_shadows">
-		<text>Moving Cloud Shadows</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_cloud_shadows_desc">
-		<text>Projects drifting shadows from the 3D clouds across sunlit hills, fields, and buildings.\nPerformance impact: Very Low. Default: On. (r4_native_cloud_shadows)</text>
-	</string>
-
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_tonemap">
-		<text>Color &amp; Highlight Style</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_tonemap_desc">
-		<text>Controls how bright lights, fire, sunsets, and shadows are mapped to your monitor. Filmic keeps campfires, anomalies, and skies rich and natural without harsh blown-out highlights. Automatically defers to HDR10 or night vision.\nDefault: Filmic (Recommended). (r4_native_tonemap)</text>
-	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_exposure">
 		<text>Smart Eye Adaptation</text>
 	</string>
@@ -2222,21 +2106,6 @@
 	<string id="ui_mm_lst_native_dlss_preset_m">
 		<text>Preset M (Perf Detail)</text>
 	</string>
-	<string id="ui_mm_lst_native_tonemap_legacy">
-		<text>Classic Anomaly</text>
-	</string>
-	<string id="ui_mm_lst_native_tonemap_agx">
-		<text>Filmic (Recommended)</text>
-	</string>
-	<string id="ui_mm_lst_native_tonemap_agx_punchy">
-		<text>Filmic Vibrant</text>
-	</string>
-	<string id="ui_mm_lst_native_sky_mod_aerial">
-		<text>Weather Mod Sky + Haze</text>
-	</string>
-	<string id="ui_mm_lst_native_sky_procedural">
-		<text>Blended Physical Sky</text>
-	</string>
 	<string id="ui_mm_lst_native_q_low">
 		<text>Low</text>
 	</string>
@@ -2270,59 +2139,11 @@
 	<string id="ui_mm_lst_svp_ssr_skip_all">
 		<text>Skip All Reflections</text>
 	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_pcss">
-		<text>Realistic Soft Shadows</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_pcss_desc">
-		<text>Makes shadows sharp right where objects touch the ground and naturally softer further away, while smoothly hiding shadow distance seams. Off by default when using shader packs that already filter sun shadows.\nPerformance impact: Low. Default: Off. (r4_native_pcss)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_pcss_softness">
-		<text>Shadow Softness</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_pcss_softness_desc">
-		<text>Controls how soft shadow edges look.\nDefault: 1.0. (r4_native_pcss_softness)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_far_shadows">
-		<text>Distant Landscape Shadows</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_far_shadows_desc">
-		<text>Extends sun shadows out to distant hills, bridges, cranes, buildings, and forests so far-away scenery never looks flat and glowing.\nPerformance impact: Very Low. Default: On. (r4_native_far_shadows)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_far_shadows_dist">
-		<text>Distant Shadow Range (m)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_far_shadows_dist_desc">
-		<text>Controls how far distant landscape shadows reach in meters.\nDefault: 450. (r4_native_far_shadows_dist)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_pbr_lighting">
-		<text>Realistic Surface Highlights</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_pbr_lighting_desc">
-		<text>Upgrades sunlight, flashlights, and campfires with lifelike highlights on metal, weapons, wet concrete, blood splatters, and skin without shimmery dots.\nPerformance impact: Low. Default: On. (r4_native_pbr_lighting)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_foliage_sss">
-		<text>Sunlit Leaves Glow</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_foliage_sss_desc">
-		<text>Makes sunlight shine warmly through tree leaves, bushes, and tall grass when looking toward the sun.\nDefault: 1.0. (r4_native_foliage_sss)</text>
-	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_clustered_lights">
 		<text>Dynamic Lighting on Rain &amp; Smoke</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_clustered_lights_desc">
-		<text>Allows flashlights, campfires, anomalies, and lamps to light up falling rain, gunsmoke, campfire plumes, and glossy surfaces efficiently.\nPerformance impact: Low. Default: On. (r4_clustered_lights)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_pom">
-		<text>Surface Depth &amp; Brick Relief</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_pom_desc">
-		<text>Adds micro-shadows inside brick mortar, concrete cracks, tree bark, and muddy ground so flat textures look 3D up close.\nPerformance impact: Very Low. Default: On. (r4_native_pom)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_pom_strength">
-		<text>Surface Relief Strength</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_pom_strength_desc">
-		<text>Adjusts how deep cracks, bricks, and bark relief look.\nDefault: 0.85. (r4_native_pom_strength)</text>
+		<text>Allows flashlights, campfires, anomalies, and lamps to light up falling rain, gunsmoke, and campfire plumes efficiently.\nPerformance impact: Low. Default: On. (r4_clustered_lights)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_multiscatter">
 		<text>Soft Fog Light Glow</text>
@@ -2335,42 +2156,6 @@
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_height_fog_desc">
 		<text>Adds rolling ground-hugging mist across swamps, riverbeds, and valleys while keeping hilltops clearer.\nDefault: 0.75. (r4_volumetric_height_fog)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_dof">
-		<text>Aim-Down-Sights Background Blur</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_dof_desc">
-		<text>Gently blurs the foreground weapon or distant periphery when aiming down sights while keeping scope lenses crystal clear.\nPerformance impact: Very Low. Default: On. (r4_native_dof)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_dof_strength">
-		<text>Aim Blur Strength</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_dof_strength_desc">
-		<text>Controls how strong the blur is while aiming.\nDefault: 1.0. (r4_native_dof_strength)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_mblur">
-		<text>Camera Motion Blur</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_mblur_desc">
-		<text>Adds smooth cinematic motion blur when turning quickly while keeping your weapon and scope sharp.\nDefault: Off. (r4_native_mblur)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_mblur_strength">
-		<text>Motion Blur Strength</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_mblur_strength_desc">
-		<text>Adjusts how strong camera motion blur appears.\nDefault: 0.50. (r4_native_mblur_strength)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_visor_rain">
-		<text>Helmet &amp; Gasmask Raindrops</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_visor_rain_desc">
-		<text>Adds realistic water droplets sliding down your screen during rainstorms when outdoors.\nPerformance impact: Very Low. Default: On. (r4_native_visor_rain)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_visor_rain_strength">
-		<text>Visor Raindrop Strength</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_visor_rain_strength_desc">
-		<text>Controls how heavy raindrops appear on your visor.\nDefault: 1.0. (r4_native_visor_rain_strength)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_wind">
 		<text>Live Wind &amp; Blast-Reactive Grass</text>

@@ -39,8 +39,7 @@ public:
 		ID3D11ShaderResourceView* dynLightsSrv,
 		u32 dynLightCount,
 		u32 width, u32 height,
-		bool msaa,
-		bool ssgiActive);
+		bool msaa);
 
 	// Joint-bilateral full-res upsample + XeGTAO-grounded additive HDR composite into rt_Accumulator
 	void ApplyToAccumulator(

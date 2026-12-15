@@ -280,8 +280,7 @@ void CNativeWorldGI::Dispatch(
 	ID3D11ShaderResourceView* dynLightsSrv,
 	u32 dynLightCount,
 	u32 width, u32 height,
-	bool msaa,
-	bool ssgiActive)
+	bool msaa)
 {
 	m_builtThisFrame = false;
 
@@ -338,7 +337,7 @@ void CNativeWorldGI::Dispatch(
 		clampr(ps_r4_native_world_gi_intensity, 0.0f, 3.0f),
 		float(m_frameCounter & 15u),
 		float(dynLightsSrv ? std::min(dynLightCount, 48u) : 0u),
-		ssgiActive ? 1.0f : 0.0f);
+		0.0f);
 
 	const u32 volGX = GRID_XZ / 4u;
 	const u32 volGY = GRID_Y / 4u;

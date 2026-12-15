@@ -88,95 +88,6 @@ namespace
 		return false;
 	}
 
-	void DispatchNativeShadowedLightsPBR(const xr_vector<light*>& spots, ID3D11ShaderResourceView* atlasSrv)
-	{
-		if (!ps_r4_native_graphics || !ps_r4_native_pbr_lighting || spots.empty() || !atlasSrv)
-			return;
-		auto* targetMain = RImplementation.TargetMain;
-		if (!targetMain || !targetMain->m_native_gfx || !targetMain->m_native_gfx->HasHiZThisFrame() ||
-			!targetMain->m_native_lighting || !targetMain->rt_Position || !targetMain->rt_Color)
-			return;
-
-		static SNativeShadowedLightGPU gpuLights[CNativeLighting::MAX_SHADOWED_LIGHTS_PER_BATCH];
-		u32 count = 0;
-
-		const float smapSize = float(_max(RImplementation.o.smapsize, 512));
-		const float invSmap = 1.0f / smapSize;
-		const float fTexelOffs = 0.5f * invSmap;
-		const Fmatrix& mView = Device.m_rt_view.mView;
-		const Fvector& camPos = Device.m_rt_view.vCameraPosition;
-
-		for (light* L : spots)
-		{
-			if (!L || count >= CNativeLighting::MAX_SHADOWED_LIGHTS_PER_BATCH)
-				break;
-			if (L->flags.type != IRender_Light::SPOT && L->flags.type != IRender_Light::OMNIPART)
-				continue;
-			if (L->range <= 0.1f)
-				continue;
-			if (camPos.distance_to(L->position) > 110.0f + L->range)
-				continue;
-
-			const float lod = L->get_LOD();
-			if (lod <= 0.01f)
-				continue;
-			const float maxC = _max(L->color.r, _max(L->color.g, L->color.b)) * lod;
-			if (maxC <= 0.008f)
-				continue;
-
-			const float view_dim = float(L->X.S.size - 2) * invSmap;
-			const float view_sx = float(L->X.S.posX + 1) * invSmap;
-			const float view_sy = float(L->X.S.posY + 1) * invSmap;
-			if (view_dim <= 0.0f)
-				continue;
-
-			Fmatrix mTexelAdjust = {
-				view_dim * 0.5f, 0.0f, 0.0f, 0.0f,
-				0.0f, -view_dim * 0.5f, 0.0f, 0.0f,
-				0.0f, 0.0f, 1.0f, 0.0f,
-				view_dim * 0.5f + view_sx + fTexelOffs, view_dim * 0.5f + view_sy + fTexelOffs, 0.0f, 1.0f
-			};
-			Fmatrix xfProject;
-			xfProject.mul(mTexelAdjust, L->X.S.project);
-
-			Fvector vPos, vDir;
-			mView.transform_tiny(vPos, L->position);
-			mView.transform_dir(vDir, L->direction);
-			if (vDir.square_magnitude() > 1e-6f)
-				vDir.normalize();
-			else
-				vDir.set(0.0f, 0.0f, 1.0f);
-
-			const bool isSpot = (L->flags.type == IRender_Light::SPOT);
-			const float outerCos = isSpot ? _cos(L->cone * 0.5f) : -2.0f;
-			const float innerCos = isSpot ? _cos(L->cone * 0.35f) : -1.0f;
-
-			SNativeShadowedLightGPU& dst = gpuLights[count++];
-			dst.mWorldToShadow.mul(xfProject, L->X.S.view);
-			dst.posRange.set(vPos.x, vPos.y, vPos.z, L->range);
-			dst.colorType.set(L->color.r * lod, L->color.g * lod, L->color.b * lod, isSpot ? 1.0f : 0.0f);
-			dst.dirCone.set(vDir.x, vDir.y, vDir.z, outerCos);
-			const float margin = 1.5f * invSmap;
-			dst.atlasBounds.set(view_sx + margin, view_sy + margin, view_sx + view_dim - margin, view_sy + view_dim - margin);
-			const float filterRad = invSmap * clampr(1.1f * ps_r4_native_pcss_softness, 0.5f, 1.8f);
-			dst.extra.set(1.0f / _max(innerCos - outerCos, 0.01f), invSmap, filterRad, 0.0012f);
-		}
-
-		if (count > 0)
-		{
-			targetMain->m_native_lighting->AccumulateShadowedLightsPBR(
-				targetMain->m_native_gfx->GetRenderGraph(),
-				gpuLights, count,
-				atlasSrv,
-				targetMain->rt_Position->pTexture->get_SRView(),
-				targetMain->rt_Color->pTexture->get_SRView(),
-				targetMain->m_native_gfx->GetSTBNBlueNoiseSrv(),
-				targetMain->m_native_gfx->GetWidth(),
-				targetMain->m_native_gfx->GetHeight(),
-				RImplementation.o.dx10_msaa != 0);
-		}
-	}
-
 	void DispatchNativeLightClusters(const xr_vector<light*>& pts, const xr_vector<light*>& spots, const xr_vector<light*>& shadowed)
 	{
 		if (!ps_r4_native_graphics || !ps_r4_clustered_lights)
@@ -769,8 +680,6 @@ void CRender::render_lights(light_Package& LP)
 		if (!LP.v_shadowed.empty())
 		{
 			renderedShadowed.insert(renderedShadowed.end(), LP.v_shadowed.begin(), LP.v_shadowed.end());
-			if (TargetMain && TargetMain->rt_smap_depth)
-				DispatchNativeShadowedLightsPBR(LP.v_shadowed, TargetMain->rt_smap_depth->pTexture->get_SRView());
 			PROF_EVENT("ACCUM_SPOT", PROF_CAT(Rendering));
 			PIX_EVENT(SPOT_LIGHTS_ACCUM_SH);
 			stats.ls_shadowed_rendered += (u32)LP.v_shadowed.size();
@@ -917,8 +826,6 @@ void CRender::render_lights(light_Package& LP)
 				renderedShadowed.insert(renderedShadowed.end(), L_spot_s.begin(), L_spot_s.end());
 				if (ps_r4_volumetric_froxels && TargetMain && TargetMain->m_froxels)
 					TargetMain->m_froxels->AccumulateShadowedSpots(L_spot_s, TargetMain->rt_smap_depth->pTexture->get_SRView());
-				if (TargetMain && TargetMain->rt_smap_depth)
-					DispatchNativeShadowedLightsPBR(L_spot_s, TargetMain->rt_smap_depth->pTexture->get_SRView());
 
 				PROF_EVENT("ACCUM_SPOT", PROF_CAT(Rendering));
 				PIX_EVENT(SPOT_LIGHTS_ACCUM_SH);
@@ -1235,8 +1142,6 @@ void CRender::render_lights_submit(light_Package& LP)
 				renderedShadowedSubmit.insert(renderedShadowedSubmit.end(), L_spot_s.begin(), L_spot_s.end());
 				if (ps_r4_volumetric_froxels && TargetMain && TargetMain->m_froxels)
 					TargetMain->m_froxels->AccumulateShadowedSpots(L_spot_s, TargetMain->rt_smap_depth->pTexture->get_SRView());
-				if (TargetMain && TargetMain->rt_smap_depth)
-					DispatchNativeShadowedLightsPBR(L_spot_s, TargetMain->rt_smap_depth->pTexture->get_SRView());
 
 				PROF_EVENT("ACCUM_SPOT", PROF_CAT(Rendering));
 				PIX_EVENT(SPOT_LIGHTS_ACCUM_SH);

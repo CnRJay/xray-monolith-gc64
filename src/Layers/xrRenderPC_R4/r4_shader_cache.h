@@ -58,8 +58,8 @@ public:
 		ID3DBlob** ppErrorMsgs);
 
 	// Compile or load from cache for native DX11 shaders (CNativeGraphics, CNativeLighting,
-	// CNativePost, CNativeWindField, CVolumetricFroxels).
-	// `relPathOrName` may be either "native_gtao.cs" or "r3\\native_pcss_sun.cs".
+	// CNativeWorldGI, CNativeWindField, CVolumetricFroxels).
+	// `relPathOrName` may be either "native_gtao.cs" or "r3\\native_light_cull.cs".
 	bool CompileOrLoadFromFile(
 		LPCSTR relPathOrName,
 		LPCSTR pEntryPoint,

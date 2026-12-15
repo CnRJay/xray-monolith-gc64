@@ -36,43 +36,10 @@ local _full = filter_false(page {
 
 	line {},
 
-	-- Tonemapping, Exposure, Shadow Stabilization & Bloom
-	get_item_if_exists(list {
-		id = "r4_native_tonemap",
-		def = "0",
-		content = {
-			{ "0", "native_tonemap_legacy" },
-			{ "1", "native_tonemap_agx" },
-			{ "2", "native_tonemap_agx_punchy" },
-		},
-	}),
+	-- Exposure, Shadow Stabilization, Clustered Lights & Bloom
 	get_item_if_exists(list_bool { id = "r4_native_exposure", def = "1" }),
 	get_item_if_exists(list_bool { id = "r4_native_shadow_stab", def = "1" }),
-	get_item_if_exists(list_bool { id = "r4_native_pcss", def = "0" }),
-	get_item_if_exists(track {
-		id = "r4_native_pcss_softness",
-		def = 1.0,
-		step = 0.05,
-	}),
-	get_item_if_exists(list_bool { id = "r4_native_far_shadows", def = "1" }),
-	get_item_if_exists(track {
-		id = "r4_native_far_shadows_dist",
-		def = 450.0,
-		step = 25.0,
-	}),
-	get_item_if_exists(list_bool { id = "r4_native_pbr_lighting", def = "0" }),
-	get_item_if_exists(track {
-		id = "r4_native_foliage_sss",
-		def = 0.0,
-		step = 0.05,
-	}),
 	get_item_if_exists(list_bool { id = "r4_clustered_lights", def = "1" }),
-	get_item_if_exists(list_bool { id = "r4_native_pom", def = "0" }),
-	get_item_if_exists(track {
-		id = "r4_native_pom_strength",
-		def = 0.85,
-		step = 0.05,
-	}),
 	get_item_if_exists(list_bool { id = "r4_native_bloom", def = "1" }),
 	get_item_if_exists(track {
 		id = "r4_native_bloom_intensity",
@@ -129,26 +96,6 @@ local _full = filter_false(page {
 
 	line {},
 
-	get_item_if_exists(list_bool { id = "r4_native_ssgi", def = "0" }),
-	get_item_if_exists(list {
-		id = "r4_native_ssgi_quality",
-		def = "1",
-		content = {
-			{ "0", "native_q_low" },
-			{ "1", "native_q_med" },
-			{ "2", "native_q_high" },
-		},
-	}),
-	get_item_if_exists(track {
-		id = "r4_native_ssgi_intensity",
-		def = 0.85,
-		step = 0.05,
-	}),
-	get_item_if_exists(track {
-		id = "r4_native_ssgi_radius",
-		def = 9.0,
-		step = 0.5,
-	}),
 	get_item_if_exists(list_bool { id = "r4_native_world_gi", def = "1" }),
 	get_item_if_exists(track {
 		id = "r4_native_world_gi_intensity",
@@ -202,7 +149,7 @@ local _full = filter_false(page {
 
 	line {},
 
-	-- Reflections, PBR Wetness & Volumetric Storm Rain
+	-- Reflections, Volumetric Storm Rain & GPU Wind-Field
 	get_item_if_exists(list_bool { id = "r4_native_ssr", def = "1" }),
 	get_item_if_exists(list {
 		id = "r4_native_ssr_quality",
@@ -226,101 +173,9 @@ local _full = filter_false(page {
 
 	line {},
 
-	get_item_if_exists(list_bool { id = "r4_native_wetness", def = "0" }),
-	get_item_if_exists(track {
-		id = "r4_native_puddle_amount",
-		def = 1.0,
-		step = 0.05,
-	}),
-	get_item_if_exists(track {
-		id = "r4_native_persistent_puddles",
-		def = 0.45,
-		step = 0.05,
-	}),
-	get_item_if_exists(track {
-		id = "r4_native_wetness_override",
-		def = -1.0,
-		step = 0.05,
-	}),
 	get_item_if_exists(list_bool { id = "r4_native_rain", def = "1" }),
 	get_item_if_exists(track {
 		id = "r4_native_rain_intensity",
-		def = 1.0,
-		step = 0.05,
-	}),
-
-	line {},
-
-	-- Native PBR Water
-	get_item_if_exists(list_bool { id = "r4_native_water", def = "0" }),
-	get_item_if_exists(list {
-		id = "r4_native_water_quality",
-		def = "1",
-		content = {
-			{ "0", "native_q_low" },
-			{ "1", "native_q_med" },
-			{ "2", "native_q_high" },
-		},
-	}),
-	get_item_if_exists(track {
-		id = "r4_native_water_turbidity",
-		def = 1.0,
-		step = 0.05,
-	}),
-	get_item_if_exists(track {
-		id = "r4_native_water_reflections",
-		def = 1.0,
-		step = 0.05,
-	}),
-	get_item_if_exists(track {
-		id = "r4_native_water_caustics",
-		def = 1.0,
-		step = 0.05,
-	}),
-
-	line {},
-
-	-- Sky Atmosphere, 3D Volumetric Clouds & Moving Cloud Shadows
-	get_item_if_exists(list {
-		id = "r4_native_sky",
-		def = "0",
-		content = {
-			{ "0", "native_off" },
-			{ "1", "native_sky_mod_aerial" },
-			{ "2", "native_sky_procedural" },
-		},
-	}),
-	get_item_if_exists(track {
-		id = "r4_native_sky_blend",
-		def = 0.65,
-		step = 0.05,
-	}),
-	get_item_if_exists(list_bool { id = "r4_native_clouds", def = "0" }),
-	get_item_if_exists(track {
-		id = "r4_native_clouds_coverage",
-		def = 1.0,
-		step = 0.05,
-	}),
-	get_item_if_exists(list_bool { id = "r4_native_cloud_shadows", def = "1" }),
-
-	line {},
-
-	-- Post-Processing & GPU Wind-Field
-	get_item_if_exists(list_bool { id = "r4_native_dof", def = "1" }),
-	get_item_if_exists(track {
-		id = "r4_native_dof_strength",
-		def = 1.0,
-		step = 0.05,
-	}),
-	get_item_if_exists(list_bool { id = "r4_native_mblur", def = "0" }),
-	get_item_if_exists(track {
-		id = "r4_native_mblur_strength",
-		def = 0.5,
-		step = 0.05,
-	}),
-	get_item_if_exists(list_bool { id = "r4_native_visor_rain", def = "1" }),
-	get_item_if_exists(track {
-		id = "r4_native_visor_rain_strength",
 		def = 1.0,
 		step = 0.05,
 	}),

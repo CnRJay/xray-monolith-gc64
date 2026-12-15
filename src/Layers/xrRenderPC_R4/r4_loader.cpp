@@ -481,8 +481,6 @@ void CRender::level_Unload()
 
 	GMBase.clear();
 	GMRainWet.clear();
-	m_rain_occ_valid = false;
-	m_rain_occ_render_pending = false;
 	extern void ClearStaticShadowCache();
 	ClearStaticShadowCache();
 	if (TargetMain && TargetMain->m_native_gfx)
@@ -497,9 +495,7 @@ void CRender::level_Unload()
 	CMeshletManager::Instance().UnloadLevel();
 	for (sun::cascade& cascade : m_sun_cascades)
 		cascade.GMCascade.clear();
-	m_far_vista_cascade.GMCascade.clear();
 	m_cascade2_cache.valid = false;
-	m_far_vista_cache.valid = false;
 
 	u32 I;
 

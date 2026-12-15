@@ -1263,13 +1263,7 @@ static class ssfx_terrain_pom : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
 	{
-		Fvector4 v = ps_ssfx_terrain_pom;
-#if defined(USE_DX11)
-		// Avoid double puddle/ripple/refraction layering on terrain when Native PBR Wetness is active
-		if (ps_r4_native_graphics && ps_r4_native_wetness)
-			v.w = 0.0f;
-#endif
-		RCache.set_c(C, v);
+		RCache.set_c(C, ps_ssfx_terrain_pom);
 	}
 }    ssfx_terrain_pom;
 

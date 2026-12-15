@@ -17,7 +17,7 @@ RWTexture2D<float4> g_GtaoOut : register(u0);
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
-    uint2 halfDims = uint2(vSsgiParams.xy);
+    uint2 halfDims = uint2(vHalfScreenParams.xy);
     if (any(id.xy >= halfDims))
         return;
 

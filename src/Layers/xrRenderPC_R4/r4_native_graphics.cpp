@@ -5,8 +5,6 @@
 #include "../../xrEngine/igame_persistent.h"
 #include "../../xrEngine/environment.h"
 #include "../xrRender/light.h"
-#include "../xrRender/FVisual.h"
-#include "../xrRender/FProgressive.h"
 #include "../xrRender/xrRender_console.h"
 #include <d3dcompiler.h>
 #include <cmath>
@@ -14,8 +12,6 @@
 
 namespace
 {
-	// Shared across Main & SVP viewports so the 512x512 trochoidal wave/caustics map dispatches at most once per frame
-	u32 s_waterWavesFrame = u32(-1);
 	bool CompileNativeShader(LPCSTR fileName, LPCSTR target, const D3D_SHADER_MACRO* defines, ID3DBlob** outBlob)
 	{
 		return CDX11ShaderCache::Instance().CompileOrLoadFromFile(
@@ -255,21 +251,6 @@ void CNativeGraphics::ReleaseSizeResources()
 	_RELEASE(m_contactResolvedSrv);
 	_RELEASE(m_contactResolvedTex);
 
-	_RELEASE(m_ssgiRawUav);
-	_RELEASE(m_ssgiRawSrv);
-	_RELEASE(m_ssgiRawTex);
-
-	_RELEASE(m_ssgiPingUav);
-	_RELEASE(m_ssgiPingSrv);
-	_RELEASE(m_ssgiPingTex);
-
-	for (int i = 0; i < 2; ++i)
-	{
-		_RELEASE(m_ssgiResolvedUav[i]);
-		_RELEASE(m_ssgiResolvedSrv[i]);
-		_RELEASE(m_ssgiResolvedTex[i]);
-	}
-
 	_RELEASE(m_ssrRawUav);
 	_RELEASE(m_ssrRawSrv);
 	_RELEASE(m_ssrRawTex);
@@ -284,18 +265,6 @@ void CNativeGraphics::ReleaseSizeResources()
 		_RELEASE(m_ssrResolvedSrv[i]);
 		_RELEASE(m_ssrResolvedTex[i]);
 	}
-
-	_RELEASE(m_wetNormUav);
-	_RELEASE(m_wetNormSrv);
-	_RELEASE(m_wetNormTex);
-
-	_RELEASE(m_wetColorUav);
-	_RELEASE(m_wetColorSrv);
-	_RELEASE(m_wetColorTex);
-
-	_RELEASE(m_puddleMaskUav);
-	_RELEASE(m_puddleMaskSrv);
-	_RELEASE(m_puddleMaskTex);
 
 	for (int i = 0; i < 2; ++i)
 	{
@@ -319,23 +288,6 @@ void CNativeGraphics::ReleaseSizeResources()
 		_RELEASE(m_bloomUpTex[m]);
 	}
 
-	_RELEASE(m_cloudRawUav);
-	_RELEASE(m_cloudRawSrv);
-	_RELEASE(m_cloudRawTex);
-
-	for (int i = 0; i < 2; ++i)
-	{
-		_RELEASE(m_cloudResolvedUav[i]);
-		_RELEASE(m_cloudResolvedSrv[i]);
-		_RELEASE(m_cloudResolvedTex[i]);
-	}
-
-	_RELEASE(m_waterSceneSrv);
-	_RELEASE(m_waterSceneTex);
-	m_waterSceneW = 0;
-	m_waterSceneH = 0;
-	m_waterSceneFmt = DXGI_FORMAT_UNKNOWN;
-
 	m_width = 0;
 	m_height = 0;
 	m_halfWidth = 0;
@@ -343,27 +295,17 @@ void CNativeGraphics::ReleaseSizeResources()
 	m_hizMipCount = 0;
 	m_prevViewProjValid = false;
 	m_historyValid = false;
-	m_ssgiHistoryValid = false;
 	m_ssrHistoryValid = false;
 	m_taaHistoryValid = false;
-	m_cloudHistoryValid = false;
 	m_hizBuiltThisFrame = false;
 	m_gtaoBuiltThisFrame = false;
 	m_contactBuiltThisFrame = false;
-	m_ssgiBuiltThisFrame = false;
 	m_ssrBuiltThisFrame = false;
-	m_wetnessBuiltThisFrame = false;
-	m_cloudsBuiltThisFrame = false;
-	m_cloudShadowBuiltThisFrame = false;
 }
 
 void CNativeGraphics::Destroy()
 {
 	ReleaseSizeResources();
-
-	_RELEASE(m_cloudShadowUav);
-	_RELEASE(m_cloudShadowSrv);
-	_RELEASE(m_cloudShadowTex);
 
 	_RELEASE(m_upscaleMvUav);
 	_RELEASE(m_upscaleMvSrv);
@@ -377,20 +319,11 @@ void CNativeGraphics::Destroy()
 	m_upscaleInW = m_upscaleInH = 0;
 	m_upscaleOutW = m_upscaleOutH = 0;
 
-	_RELEASE(m_cloudNoiseUav);
-	_RELEASE(m_cloudNoiseSrv);
-	_RELEASE(m_cloudNoiseTex);
-
 	_RELEASE(m_histUav);
 	_RELEASE(m_histBuf);
 	_RELEASE(m_exposureOutUav);
 	_RELEASE(m_exposureOutSrv);
 	_RELEASE(m_exposureOutTex);
-
-	_RELEASE(m_rainOccSrv);
-	_RELEASE(m_rainOccDsv);
-	_RELEASE(m_rainOccTex);
-	m_rainOccValid = false;
 
 	_RELEASE(m_stbnSrv);
 	_RELEASE(m_stbnTex);
@@ -409,24 +342,12 @@ void CNativeGraphics::Destroy()
 	_RELEASE(m_csContactDenoise);
 	_RELEASE(m_csContactDenoiseMsaa);
 
-	_RELEASE(m_csSsgi);
-	_RELEASE(m_csSsgiMsaa);
-	_RELEASE(m_csSsgiTemporal);
-	_RELEASE(m_csSsgiTemporalMsaa);
-	_RELEASE(m_csSsgiAtrous);
-	_RELEASE(m_csSsgiAtrousMsaa);
-	_RELEASE(m_psSsgiApply);
-	_RELEASE(m_psSsgiApplyMsaa);
-
 	_RELEASE(m_csSsrTrace);
 	_RELEASE(m_csSsrTraceMsaa);
 	_RELEASE(m_csSsrResolve);
 	_RELEASE(m_csSsrResolveMsaa);
 	_RELEASE(m_psSsrApply);
 
-	_RELEASE(m_csWetness);
-	_RELEASE(m_csWetnessMsaa);
-	_RELEASE(m_psWetnessApply);
 	_RELEASE(m_psHudStamp);
 
 	_RELEASE(m_csTaa);
@@ -443,36 +364,9 @@ void CNativeGraphics::Destroy()
 	_RELEASE(m_csBloomUp);
 	_RELEASE(m_psBloomExport);
 
-	_RELEASE(m_csCloudNoise);
-	_RELEASE(m_csClouds);
-	_RELEASE(m_csCloudsTemporal);
-	_RELEASE(m_csCloudShadow);
-	_RELEASE(m_psSkyApply);
-	_RELEASE(m_psSkyApplyMsaa);
-	_RELEASE(m_psCloudShadowApply);
-	_RELEASE(m_psCloudShadowApplyMsaa);
-
 	_RELEASE(m_csHistBuild);
 	_RELEASE(m_csHistAdapt);
 	_RELEASE(m_psExposureExport);
-	_RELEASE(m_psAgxApply);
-
-	_RELEASE(m_csWaterWaves);
-	_RELEASE(m_vsWater);
-	_RELEASE(m_vsWaterPosOnly);
-	_RELEASE(m_vsWaterBlob);
-	_RELEASE(m_vsWaterPosOnlyBlob);
-	_RELEASE(m_psWater);
-	_RELEASE(m_psWaterMsaa);
-
-	_RELEASE(m_waterWavesUav);
-	_RELEASE(m_waterWavesSrv);
-	_RELEASE(m_waterWavesTex);
-	s_waterWavesFrame = u32(-1);
-
-	for (auto& kv : m_waterLayouts)
-		_RELEASE(kv.second.layout);
-	m_waterLayouts.clear();
 
 	_RELEASE(m_vsApply);
 	_RELEASE(m_psApply);
@@ -482,20 +376,16 @@ void CNativeGraphics::Destroy()
 	_RELEASE(m_smpPointClamp);
 	_RELEASE(m_smpLinearClamp);
 	_RELEASE(m_smpLinearWrap);
-	_RELEASE(m_smpShadowCmp);
 	_RELEASE(m_blendReplace);
 	_RELEASE(m_blendMultiply);
 	_RELEASE(m_blendAddRgb);
 	_RELEASE(m_blendAlpha);
-	_RELEASE(m_blendPremulTrans);
-	_RELEASE(m_blendWetApply);
 	_RELEASE(m_blendWriteBlue);
 	_RELEASE(m_dsDisabled);
-	_RELEASE(m_dsDepthReadOnly);
 	_RELEASE(m_dsDepthWriteAlways);
 	_RELEASE(m_dsHudStamp);
 	_RELEASE(m_rsNoCull);
-	_RELEASE(m_rsWater);
+	_RELEASE(m_rsHudStamp);
 
 	m_shadersReady = false;
 	m_initAttempted = false;
@@ -597,24 +487,12 @@ bool CNativeGraphics::ShareImmutableFrom(const CNativeGraphics* master)
 	addRefCopy(m_psApply, master->m_psApply);
 	addRefCopy(m_psApplyMsaa, master->m_psApplyMsaa);
 
-	addRefCopy(m_csSsgi, master->m_csSsgi);
-	addRefCopy(m_csSsgiMsaa, master->m_csSsgiMsaa);
-	addRefCopy(m_csSsgiTemporal, master->m_csSsgiTemporal);
-	addRefCopy(m_csSsgiTemporalMsaa, master->m_csSsgiTemporalMsaa);
-	addRefCopy(m_csSsgiAtrous, master->m_csSsgiAtrous);
-	addRefCopy(m_csSsgiAtrousMsaa, master->m_csSsgiAtrousMsaa);
-	addRefCopy(m_psSsgiApply, master->m_psSsgiApply);
-	addRefCopy(m_psSsgiApplyMsaa, master->m_psSsgiApplyMsaa);
-
 	addRefCopy(m_csSsrTrace, master->m_csSsrTrace);
 	addRefCopy(m_csSsrTraceMsaa, master->m_csSsrTraceMsaa);
 	addRefCopy(m_csSsrResolve, master->m_csSsrResolve);
 	addRefCopy(m_csSsrResolveMsaa, master->m_csSsrResolveMsaa);
 	addRefCopy(m_psSsrApply, master->m_psSsrApply);
 
-	addRefCopy(m_csWetness, master->m_csWetness);
-	addRefCopy(m_csWetnessMsaa, master->m_csWetnessMsaa);
-	addRefCopy(m_psWetnessApply, master->m_psWetnessApply);
 	addRefCopy(m_psHudStamp, master->m_psHudStamp);
 
 	addRefCopy(m_csTaa, master->m_csTaa);
@@ -631,53 +509,26 @@ bool CNativeGraphics::ShareImmutableFrom(const CNativeGraphics* master)
 	addRefCopy(m_csBloomUp, master->m_csBloomUp);
 	addRefCopy(m_psBloomExport, master->m_psBloomExport);
 
-	addRefCopy(m_csCloudNoise, master->m_csCloudNoise);
-	addRefCopy(m_csClouds, master->m_csClouds);
-	addRefCopy(m_csCloudsTemporal, master->m_csCloudsTemporal);
-	addRefCopy(m_csCloudShadow, master->m_csCloudShadow);
-	addRefCopy(m_psSkyApply, master->m_psSkyApply);
-	addRefCopy(m_psSkyApplyMsaa, master->m_psSkyApplyMsaa);
-	addRefCopy(m_psCloudShadowApply, master->m_psCloudShadowApply);
-	addRefCopy(m_psCloudShadowApplyMsaa, master->m_psCloudShadowApplyMsaa);
-
 	addRefCopy(m_csHistBuild, master->m_csHistBuild);
 	addRefCopy(m_csHistAdapt, master->m_csHistAdapt);
 	addRefCopy(m_psExposureExport, master->m_psExposureExport);
-	addRefCopy(m_psAgxApply, master->m_psAgxApply);
-
-	addRefCopy(m_csWaterWaves, master->m_csWaterWaves);
-	addRefCopy(m_vsWater, master->m_vsWater);
-	addRefCopy(m_vsWaterPosOnly, master->m_vsWaterPosOnly);
-	addRefCopy(m_vsWaterBlob, master->m_vsWaterBlob);
-	addRefCopy(m_vsWaterPosOnlyBlob, master->m_vsWaterPosOnlyBlob);
-	addRefCopy(m_psWater, master->m_psWater);
-	addRefCopy(m_psWaterMsaa, master->m_psWaterMsaa);
 
 	addRefCopy(m_smpPointClamp, master->m_smpPointClamp);
 	addRefCopy(m_smpLinearClamp, master->m_smpLinearClamp);
 	addRefCopy(m_smpLinearWrap, master->m_smpLinearWrap);
-	addRefCopy(m_smpShadowCmp, master->m_smpShadowCmp);
 	addRefCopy(m_blendReplace, master->m_blendReplace);
 	addRefCopy(m_blendMultiply, master->m_blendMultiply);
 	addRefCopy(m_blendAddRgb, master->m_blendAddRgb);
 	addRefCopy(m_blendAlpha, master->m_blendAlpha);
-	addRefCopy(m_blendPremulTrans, master->m_blendPremulTrans);
-	addRefCopy(m_blendWetApply, master->m_blendWetApply);
 	addRefCopy(m_blendWriteBlue, master->m_blendWriteBlue);
 	addRefCopy(m_dsDisabled, master->m_dsDisabled);
-	addRefCopy(m_dsDepthReadOnly, master->m_dsDepthReadOnly);
 	addRefCopy(m_dsDepthWriteAlways, master->m_dsDepthWriteAlways);
 	addRefCopy(m_dsHudStamp, master->m_dsHudStamp);
 	addRefCopy(m_rsNoCull, master->m_rsNoCull);
-	addRefCopy(m_rsWater, master->m_rsWater);
+	addRefCopy(m_rsHudStamp, master->m_rsHudStamp);
 
 	addRefCopy(m_stbnTex, master->m_stbnTex);
 	addRefCopy(m_stbnSrv, master->m_stbnSrv);
-	addRefCopy(m_cloudNoiseTex, master->m_cloudNoiseTex);
-	addRefCopy(m_cloudNoiseSrv, master->m_cloudNoiseSrv);
-	addRefCopy(m_waterWavesTex, master->m_waterWavesTex);
-	addRefCopy(m_waterWavesSrv, master->m_waterWavesSrv);
-	addRefCopy(m_waterWavesUav, master->m_waterWavesUav);
 
 	D3D11_BUFFER_DESC cbd{};
 	cbd.ByteWidth = (sizeof(SNativeFrameCB) + 15u) & ~15u;
@@ -710,8 +561,8 @@ bool CNativeGraphics::EnsureShaders()
 		return false;
 	m_initAttempted = true;
 
-	// Zero-stutter fast path for secondary viewports (TargetSVP): share all 49 compiled shaders,
-	// pipeline states, 32x32x64 STBN blue noise, and 64x64x64 3D cloud noise from TargetMain instead
+	// Zero-stutter fast path for secondary viewports (TargetSVP): share all compiled shaders,
+	// pipeline states, and 32x32x64 STBN blue noise from TargetMain instead
 	// of re-compiling HLSL and regenerating 3D noise on the CPU mid-ADS.
 	if (RImplementation.TargetMain && RImplementation.TargetMain->m_native_gfx &&
 		RImplementation.TargetMain->m_native_gfx != this &&
@@ -743,31 +594,18 @@ bool CNativeGraphics::EnsureShaders()
 		!loadCS("native_contact_shadows.cs", msaaMacros, &m_csContactMsaa) ||
 		!loadCS("native_contact_shadows_denoise.cs", nullptr, &m_csContactDenoise) ||
 		!loadCS("native_contact_shadows_denoise.cs", msaaMacros, &m_csContactDenoiseMsaa) ||
-		!loadCS("native_ssgi.cs", nullptr, &m_csSsgi) ||
-		!loadCS("native_ssgi.cs", msaaMacros, &m_csSsgiMsaa) ||
-		!loadCS("native_ssgi_temporal.cs", nullptr, &m_csSsgiTemporal) ||
-		!loadCS("native_ssgi_temporal.cs", msaaMacros, &m_csSsgiTemporalMsaa) ||
-		!loadCS("native_ssgi_atrous.cs", nullptr, &m_csSsgiAtrous) ||
-		!loadCS("native_ssgi_atrous.cs", msaaMacros, &m_csSsgiAtrousMsaa) ||
 		!loadCS("native_ssr_trace.cs", nullptr, &m_csSsrTrace) ||
 		!loadCS("native_ssr_trace.cs", msaaMacros, &m_csSsrTraceMsaa) ||
 		!loadCS("native_ssr_resolve.cs", nullptr, &m_csSsrResolve) ||
 		!loadCS("native_ssr_resolve.cs", msaaMacros, &m_csSsrResolveMsaa) ||
-		!loadCS("native_wetness.cs", nullptr, &m_csWetness) ||
-		!loadCS("native_wetness.cs", msaaMacros, &m_csWetnessMsaa) ||
 		!loadCS("native_taa.cs", nullptr, &m_csTaa) ||
 		!loadCS("native_taa.cs", msaaMacros, &m_csTaaMsaa) ||
 		!loadCS("native_mv_prepare.cs", nullptr, &m_csMvPrepare) ||
 		!loadCS("native_mv_prepare.cs", msaaMacros, &m_csMvPrepareMsaa) ||
 		!loadCS("native_bloom_down.cs", nullptr, &m_csBloomDown) ||
 		!loadCS("native_bloom_up.cs", nullptr, &m_csBloomUp) ||
-		!loadCS("native_cloud_noise.cs", nullptr, &m_csCloudNoise) ||
-		!loadCS("native_clouds.cs", nullptr, &m_csClouds) ||
-		!loadCS("native_clouds_temporal.cs", nullptr, &m_csCloudsTemporal) ||
-		!loadCS("native_cloud_shadow.cs", nullptr, &m_csCloudShadow) ||
 		!loadCS("native_histogram_build.cs", nullptr, &m_csHistBuild) ||
-		!loadCS("native_histogram_adapt.cs", nullptr, &m_csHistAdapt) ||
-		!loadCS("native_water_waves.cs", nullptr, &m_csWaterWaves))
+		!loadCS("native_histogram_adapt.cs", nullptr, &m_csHistAdapt))
 	{
 		Destroy();
 		m_initAttempted = true;
@@ -785,23 +623,6 @@ bool CNativeGraphics::EnsureShaders()
 			return false;
 		}
 		_RELEASE(vsBlob);
-
-		if (!CompileNativeShader("native_water.vs", "vs_5_0", nullptr, &m_vsWaterBlob) ||
-			FAILED(HW.pDevice->CreateVertexShader(m_vsWaterBlob->GetBufferPointer(), m_vsWaterBlob->GetBufferSize(), nullptr, &m_vsWater)))
-		{
-			Destroy();
-			m_initAttempted = true;
-			return false;
-		}
-
-		D3D_SHADER_MACRO waterPosMacros[] = { { "WATER_POS_ONLY", "1" }, { nullptr, nullptr } };
-		if (!CompileNativeShader("native_water.vs", "vs_5_0", waterPosMacros, &m_vsWaterPosOnlyBlob) ||
-			FAILED(HW.pDevice->CreateVertexShader(m_vsWaterPosOnlyBlob->GetBufferPointer(), m_vsWaterPosOnlyBlob->GetBufferSize(), nullptr, &m_vsWaterPosOnly)))
-		{
-			Destroy();
-			m_initAttempted = true;
-			return false;
-		}
 	}
 
 	auto loadPS = [](LPCSTR fn, const D3D_SHADER_MACRO* defs, ID3D11PixelShader** outPS) -> bool
@@ -817,24 +638,14 @@ bool CNativeGraphics::EnsureShaders()
 	const D3D_SHADER_MACRO depthOnlyMacros[] = { { "DEPTH_ONLY", "1" }, { nullptr, nullptr } };
 	if (!loadPS("native_apply.ps", nullptr, &m_psApply) ||
 		!loadPS("native_apply.ps", msaaMacros, &m_psApplyMsaa) ||
-		!loadPS("native_ssgi_apply.ps", nullptr, &m_psSsgiApply) ||
-		!loadPS("native_ssgi_apply.ps", msaaMacros, &m_psSsgiApplyMsaa) ||
 		!loadPS("native_ssr_apply.ps", nullptr, &m_psSsrApply) ||
-		!loadPS("native_wetness_apply.ps", nullptr, &m_psWetnessApply) ||
 		!loadPS("native_rcas_apply.ps", nullptr, &m_psRcasApply) ||
 		!loadPS("native_rcas_apply.ps", msaaMacros, &m_psRcasApplyMsaa) ||
 		!loadPS("native_pos_heat_upscale.ps", nullptr, &m_psPosHeatUpscale) ||
 		!loadPS("native_pos_heat_upscale.ps", msaaMacros, &m_psPosHeatUpscaleMsaa) ||
 		!loadPS("native_pos_heat_upscale.ps", depthOnlyMacros, &m_psDepthUpscale) ||
 		!loadPS("native_bloom_export.ps", nullptr, &m_psBloomExport) ||
-		!loadPS("native_sky_apply.ps", nullptr, &m_psSkyApply) ||
-		!loadPS("native_sky_apply.ps", msaaMacros, &m_psSkyApplyMsaa) ||
-		!loadPS("native_cloud_shadow_apply.ps", nullptr, &m_psCloudShadowApply) ||
-		!loadPS("native_cloud_shadow_apply.ps", msaaMacros, &m_psCloudShadowApplyMsaa) ||
-		!loadPS("native_exposure_export.ps", nullptr, &m_psExposureExport) ||
-		!loadPS("native_agx_apply.ps", nullptr, &m_psAgxApply) ||
-		!loadPS("native_water.ps", nullptr, &m_psWater) ||
-		!loadPS("native_water.ps", msaaMacros, &m_psWaterMsaa))
+		!loadPS("native_exposure_export.ps", nullptr, &m_psExposureExport))
 	{
 		Destroy();
 		m_initAttempted = true;
@@ -893,14 +704,6 @@ bool CNativeGraphics::EnsureShaders()
 		lw.AddressU = lw.AddressV = lw.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
 		lw.MaxLOD = D3D11_FLOAT32_MAX;
 		HW.pDevice->CreateSamplerState(&lw, &m_smpLinearWrap);
-
-		D3D11_SAMPLER_DESC cmp{};
-		cmp.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
-		cmp.AddressU = cmp.AddressV = cmp.AddressW = D3D11_TEXTURE_ADDRESS_BORDER;
-		cmp.BorderColor[0] = cmp.BorderColor[1] = cmp.BorderColor[2] = cmp.BorderColor[3] = 1.0f;
-		cmp.ComparisonFunc = D3D11_COMPARISON_LESS_EQUAL;
-		cmp.MaxLOD = D3D11_FLOAT32_MAX;
-		HW.pDevice->CreateSamplerState(&cmp, &m_smpShadowCmp);
 	}
 
 	// Blend, DepthStencil, Rasterizer states for lightweight apply passes
@@ -943,27 +746,6 @@ bool CNativeGraphics::EnsureShaders()
 		bal.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
 		HW.pDevice->CreateBlendState(&bal, &m_blendAlpha);
 
-		// Premultiplied-transmittance blend: Out = SrcRGB + DstRGB * SrcAlpha
-		D3D11_BLEND_DESC bpt{};
-		bpt.RenderTarget[0].BlendEnable = TRUE;
-		bpt.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
-		bpt.RenderTarget[0].DestBlend = D3D11_BLEND_SRC_ALPHA;
-		bpt.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
-		bpt.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
-		bpt.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
-		bpt.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
-		bpt.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
-		HW.pDevice->CreateBlendState(&bpt, &m_blendPremulTrans);
-
-		// MRT G-Buffer wetness apply: RT0 (rt_Position) writes ONLY R|G normal, preserving Z depth & W hemi/mtl; RT1 (rt_Color) writes RGBA
-		D3D11_BLEND_DESC bwet{};
-		bwet.IndependentBlendEnable = TRUE;
-		bwet.RenderTarget[0].BlendEnable = FALSE;
-		bwet.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN;
-		bwet.RenderTarget[1].BlendEnable = FALSE;
-		bwet.RenderTarget[1].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-		HW.pDevice->CreateBlendState(&bwet, &m_blendWetApply);
-
 		// Blue-channel-only write mask for stamping HUD mask into rt_ssfx_motion_vectors.b (preserves RG velocity & A skip mask)
 		D3D11_BLEND_DESC bblue{};
 		bblue.RenderTarget[0].BlendEnable = FALSE;
@@ -974,13 +756,6 @@ bool CNativeGraphics::EnsureShaders()
 		dsd.DepthEnable = FALSE;
 		dsd.StencilEnable = FALSE;
 		HW.pDevice->CreateDepthStencilState(&dsd, &m_dsDisabled);
-
-		D3D11_DEPTH_STENCIL_DESC dsro{};
-		dsro.DepthEnable = TRUE;
-		dsro.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
-		dsro.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
-		dsro.StencilEnable = FALSE;
-		HW.pDevice->CreateDepthStencilState(&dsro, &m_dsDepthReadOnly);
 
 		D3D11_DEPTH_STENCIL_DESC dswa{};
 		dswa.DepthEnable = TRUE;
@@ -1010,14 +785,14 @@ bool CNativeGraphics::EnsureShaders()
 		rsd.DepthClipEnable = FALSE;
 		HW.pDevice->CreateRasterizerState(&rsd, &m_rsNoCull);
 
-		D3D11_RASTERIZER_DESC rsw{};
-		rsw.FillMode = D3D11_FILL_SOLID;
-		rsw.CullMode = D3D11_CULL_NONE;
-		rsw.DepthClipEnable = TRUE;
-		HW.pDevice->CreateRasterizerState(&rsw, &m_rsWater);
+		D3D11_RASTERIZER_DESC rsh{};
+		rsh.FillMode = D3D11_FILL_SOLID;
+		rsh.CullMode = D3D11_CULL_NONE;
+		rsh.DepthClipEnable = TRUE;
+		HW.pDevice->CreateRasterizerState(&rsh, &m_rsHudStamp);
 	}
 
-	if (!EnsureSTBN() || !EnsureCloudResources() || !EnsureExposureResources() || !EnsureWaterResources())
+	if (!EnsureSTBN() || !EnsureExposureResources())
 	{
 		Destroy();
 		m_initAttempted = true;
@@ -1025,7 +800,7 @@ bool CNativeGraphics::EnsureShaders()
 	}
 
 	m_shadersReady = true;
-	Msg("* [NATIVE_GFX] Native DX11 Compute Graphics (Hi-Z + STBN + XeGTAO + Contact Shadows + Hi-Z SSGI + GGX SSR + Wetness/Puddles + Volumetric Rain + PBR Water + TAA/RCAS + Karis Bloom + Physical Sky & 3D Clouds + 256-Bin Exposure + AgX) initialized.");
+	Msg("* [NATIVE_GFX] Native DX11 Compute Graphics (Hi-Z + STBN + XeGTAO + Contact Shadows + GGX SSR + TAA/RCAS + Karis Bloom + 256-Bin Exposure) initialized.");
 	return true;
 }
 
@@ -1121,30 +896,11 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 		return false;
 	}
 
-	// Half-Res Hi-Z SSGI buffers
-	if (!CreateTex2DUavSrv(halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_ssgiRawTex, &m_ssgiRawSrv, &m_ssgiRawUav) ||
-		!CreateTex2DUavSrv(halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_ssgiPingTex, &m_ssgiPingSrv, &m_ssgiPingUav) ||
-		!CreateTex2DUavSrv(halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_ssgiResolvedTex[0], &m_ssgiResolvedSrv[0], &m_ssgiResolvedUav[0]) ||
-		!CreateTex2DUavSrv(halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_ssgiResolvedTex[1], &m_ssgiResolvedSrv[1], &m_ssgiResolvedUav[1]))
-	{
-		ReleaseSizeResources();
-		return false;
-	}
-
 	// Stochastic Hi-Z GGX SSR buffers
 	if (!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_ssrRawTex, &m_ssrRawSrv, &m_ssrRawUav) ||
 		!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R8G8B8A8_UNORM, &m_ssrMetaTex, &m_ssrMetaSrv, &m_ssrMetaUav) ||
 		!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_ssrResolvedTex[0], &m_ssrResolvedSrv[0], &m_ssrResolvedUav[0]) ||
 		!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_ssrResolvedTex[1], &m_ssrResolvedSrv[1], &m_ssrResolvedUav[1]))
-	{
-		ReleaseSizeResources();
-		return false;
-	}
-
-	// Native PBR Wetness & Puddles G-Buffer scratch outputs + explicit puddle mask/depth buffer
-	if (!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R16G16_FLOAT, &m_wetNormTex, &m_wetNormSrv, &m_wetNormUav) ||
-		!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R8G8B8A8_UNORM, &m_wetColorTex, &m_wetColorSrv, &m_wetColorUav) ||
-		!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R8G8_UNORM, &m_puddleMaskTex, &m_puddleMaskSrv, &m_puddleMaskUav))
 	{
 		ReleaseSizeResources();
 		return false;
@@ -1184,35 +940,18 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 		}
 	}
 
-	// Half-Res 3D Volumetric Clouds buffers (checkerboard raw + double-buffered temporal history)
-	if (!CreateTex2DUavSrv(halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_cloudRawTex, &m_cloudRawSrv, &m_cloudRawUav) ||
-		!CreateTex2DUavSrv(halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_cloudResolvedTex[0], &m_cloudResolvedSrv[0], &m_cloudResolvedUav[0]) ||
-		!CreateTex2DUavSrv(halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_cloudResolvedTex[1], &m_cloudResolvedSrv[1], &m_cloudResolvedUav[1]))
-	{
-		ReleaseSizeResources();
-		return false;
-	}
-
 	const FLOAT neutralGtao[4] = { 0.5f, 0.5f, 1.0f, 1.0f };
 	const FLOAT neutralShadow[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-	const FLOAT neutralCloud[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 	const FLOAT zero4[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 	HW.pContext->ClearUnorderedAccessViewFloat(m_gtaoRawUav, neutralGtao);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_gtaoResolvedUav[0], neutralGtao);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_gtaoResolvedUav[1], neutralGtao);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_contactRawUav, neutralShadow);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_contactResolvedUav, neutralShadow);
-	HW.pContext->ClearUnorderedAccessViewFloat(m_ssgiRawUav, zero4);
-	HW.pContext->ClearUnorderedAccessViewFloat(m_ssgiPingUav, zero4);
-	HW.pContext->ClearUnorderedAccessViewFloat(m_ssgiResolvedUav[0], zero4);
-	HW.pContext->ClearUnorderedAccessViewFloat(m_ssgiResolvedUav[1], zero4);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_ssrRawUav, zero4);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_ssrMetaUav, zero4);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_ssrResolvedUav[0], zero4);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_ssrResolvedUav[1], zero4);
-	HW.pContext->ClearUnorderedAccessViewFloat(m_wetNormUav, zero4);
-	HW.pContext->ClearUnorderedAccessViewFloat(m_wetColorUav, zero4);
-	HW.pContext->ClearUnorderedAccessViewFloat(m_puddleMaskUav, zero4);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_taaHistoryUav[0], zero4);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_taaHistoryUav[1], zero4);
 	for (u32 m = 0; m < BLOOM_MIPS; ++m)
@@ -1222,9 +961,6 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 		if (m < BLOOM_MIPS - 1 && m_bloomUpUav[m])
 			HW.pContext->ClearUnorderedAccessViewFloat(m_bloomUpUav[m], zero4);
 	}
-	HW.pContext->ClearUnorderedAccessViewFloat(m_cloudRawUav, neutralCloud);
-	HW.pContext->ClearUnorderedAccessViewFloat(m_cloudResolvedUav[0], neutralCloud);
-	HW.pContext->ClearUnorderedAccessViewFloat(m_cloudResolvedUav[1], neutralCloud);
 
 	m_width = width;
 	m_height = height;
@@ -1233,12 +969,10 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	m_hizMipCount = mips;
 	m_prevViewProjValid = false;
 	m_historyValid = false;
-	m_ssgiHistoryValid = false;
 	m_ssrHistoryValid = false;
 	m_taaHistoryValid = false;
-	m_cloudHistoryValid = false;
-	Msg("* [NATIVE_GFX] Allocated Hi-Z (%ux%u, %u mips), XeGTAO, Contact Shadows, SSGI (%ux%u), GGX SSR, Wetness/Puddles, TAA+RCAS, 6-Mip Karis Bloom, and 3D Volumetric Clouds.",
-		width, height, mips, halfW, halfH);
+	Msg("* [NATIVE_GFX] Allocated Hi-Z (%ux%u, %u mips), XeGTAO, Contact Shadows, GGX SSR, TAA+RCAS, and 6-Mip Karis Bloom.",
+		width, height, mips);
 	return true;
 }
 
@@ -1256,7 +990,7 @@ void CNativeGraphics::StampHudMask(ID3D11RenderTargetView* mvRtv, ID3D11DepthSte
 {
 	if (!ps_r4_native_graphics || !mvRtv || !depthDsv || !HW.pDevice || !HW.pContext || width == 0 || height == 0)
 		return;
-	if (!EnsureShaders() || !m_vsApply || !m_psHudStamp || !m_blendWriteBlue || !m_dsHudStamp || !m_rsWater)
+	if (!EnsureShaders() || !m_vsApply || !m_psHudStamp || !m_blendWriteBlue || !m_dsHudStamp || !m_rsHudStamp)
 		return;
 
 	PIX_EVENT(NATIVE_HUD_MASK_STAMP);
@@ -1279,7 +1013,7 @@ void CNativeGraphics::StampHudMask(ID3D11RenderTargetView* mvRtv, ID3D11DepthSte
 	const FLOAT bf[4] = { 0.f, 0.f, 0.f, 0.f };
 	HW.pContext->OMSetBlendState(m_blendWriteBlue, bf, 0xFFFFFFFF);
 	HW.pContext->OMSetDepthStencilState(m_dsHudStamp, 0x01);
-	HW.pContext->RSSetState(m_rsWater);
+	HW.pContext->RSSetState(m_rsHudStamp);
 
 	HW.pContext->IASetInputLayout(nullptr);
 	HW.pContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -1294,11 +1028,7 @@ void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 widt
 	m_hizBuiltThisFrame = false;
 	m_gtaoBuiltThisFrame = false;
 	m_contactBuiltThisFrame = false;
-	m_ssgiBuiltThisFrame = false;
 	m_ssrBuiltThisFrame = false;
-	m_wetnessBuiltThisFrame = false;
-	m_cloudsBuiltThisFrame = false;
-	m_cloudShadowBuiltThisFrame = false;
 
 	if (!ps_r4_native_graphics || !posSrv || !HW.pDevice || !HW.pContext)
 		return;
@@ -1318,10 +1048,8 @@ void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 widt
 	{
 		m_prevViewProjValid = false;
 		m_historyValid = false;
-		m_ssgiHistoryValid = false;
 		m_ssrHistoryValid = false;
 		m_taaHistoryValid = false;
-		m_cloudHistoryValid = false;
 	}
 	m_prevCamPos = RV.vCameraPosition;
 
@@ -1555,7 +1283,7 @@ void CNativeGraphics::DispatchGTAO(ID3D11ShaderResourceView* posSrv, ID3D11Shade
 
 	m_cbData.vGtaoParams.set(radius, intensity, kSlices[q], kSteps[q]);
 	m_cbData.vGtaoExtra.set(maxDist, hudInt > 0.01f ? hudInt : 0.85f, temporal, float(m_frameCounter & 63u));
-	m_cbData.vSsgiParams.set(float(m_halfWidth), float(m_halfHeight),
+	m_cbData.vHalfScreenParams.set(float(m_halfWidth), float(m_halfHeight),
 		1.0f / float(m_halfWidth), 1.0f / float(m_halfHeight));
 	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, 0.0f, 1.0f);
 	UploadFrameCB();
@@ -1636,9 +1364,7 @@ void CNativeGraphics::DrawFullscreenApply(ID3D11RenderTargetView* targetRtv, ID3
 		activeBlend = m_blendAlpha;
 
 	ID3D11PixelShader* activePs = (msaa ? m_psApplyMsaa : m_psApply);
-	if (mode == 4)
-		activePs = (msaa ? m_psSsgiApplyMsaa : m_psSsgiApply);
-	else if (mode == 5)
+	if (mode == 5)
 		activePs = m_psSsrApply;
 
 	const FLOAT zeroFactor[4] = { 0.f, 0.f, 0.f, 0.f };
@@ -1702,125 +1428,13 @@ void CNativeGraphics::ApplyContactShadowsToAccumulator(ID3D11RenderTargetView* a
 	DrawFullscreenApply(accumRtv, m_contactResolvedSrv, nullptr, nullptr, nullptr, width, height, 3, 1, false);
 }
 
-void CNativeGraphics::DispatchSSGI(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* accumSrv,
-	ID3D11ShaderResourceView* diffuseSrv, ID3D11ShaderResourceView* motionVecSrv,
-	bool msaa, bool isSVP)
+void CNativeGraphics::ApplyNightContactShadowsToScene(ID3D11RenderTargetView* sceneRtv, ID3D11ShaderResourceView* posSrv,
+	u32 width, u32 height, bool msaa)
 {
-	m_ssgiBuiltThisFrame = false;
-
-	if (!ps_r4_native_graphics || !ps_r4_native_ssgi || !m_hizBuiltThisFrame || !posSrv || !accumSrv || !diffuseSrv)
+	if (!m_contactBuiltThisFrame || !sceneRtv || !posSrv)
 		return;
-
-	PIX_EVENT(NATIVE_HIZ_SSGI);
-
-	static const float kRays[3]  = { 1.0f, 2.0f, 3.0f };
-	static const float kSteps[3] = { 8.0f, 8.0f, 10.0f };
-	const int q = isSVP ? 0 : clampr(ps_r4_native_ssgi_quality, 0, 2);
-	const float computeScale = CNativeUpscalerManager::Instance().GetComputeScaleBudget(ps_r4_upscaler, ps_r4_upscaler_quality);
-	const float scaledRays = _max(1.0f, floorf(kRays[q] * computeScale + 0.5f));
-	const float scaledSteps = _max(5.0f, floorf(kSteps[q] * computeScale + 0.5f));
-
-	const float intensity = clampr(ps_r4_native_ssgi_intensity, 0.0f, 3.0f);
-	const float radius = clampr(ps_r4_native_ssgi_radius, 2.0f, 20.0f);
-	const float maxDist = (ps_ssfx_il_setup1.x > 10.0f) ? clampr(ps_ssfx_il_setup1.x, 40.0f, 250.0f) : 140.0f;
-	const float hudInt = clampr(ps_ssfx_il_setup1.y, 0.0f, 1.5f);
-	const float temporal = (m_ssgiHistoryValid && !isSVP) ? 0.88f : 0.0f;
-
-	m_cbData.vGtaoExtra.w = float(m_frameCounter & 63u);
-	m_cbData.vSsgiParams.set(float(m_halfWidth), float(m_halfHeight),
-		1.0f / float(m_halfWidth), 1.0f / float(m_halfHeight));
-	m_cbData.vSsgiConfig.set(intensity, radius, scaledRays, scaledSteps);
-	m_cbData.vSsgiExtra.set(maxDist, hudInt > 0.01f ? hudInt : 0.85f, 1.0f, temporal);
-	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, 0.0f, 1.0f);
-	UploadFrameCB();
-
-	ID3D11RenderTargetView* oldRtvs[8]{};
-	ID3D11DepthStencilView* oldDsv = nullptr;
-	HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
-	ID3D11RenderTargetView* nullRtvs[8]{};
-	HW.pContext->OMSetRenderTargets(8, nullRtvs, nullptr);
-
-	const u32 gx = (m_halfWidth + 7u) / 8u;
-	const u32 gy = (m_halfHeight + 7u) / 8u;
-	const u32 prevIdx = m_ssgiCurrentIdx;
-	const u32 curIdx = 1u - prevIdx;
-
-	// Pass 1: Half-res cosine-weighted Hi-Z SSGI raymarch + 2nd-bounce feedback
-	{
-		ID3D11ShaderResourceView* srvs[7] = {
-			m_hizSrv,
-			posSrv,
-			accumSrv,
-			m_stbnSrv,
-			m_ssgiResolvedSrv[prevIdx],
-			diffuseSrv,
-			motionVecSrv
-		};
-		ID3D11SamplerState* smps[2] = { m_smpPointClamp, m_smpLinearClamp };
-		HW.pContext->CSSetShader(msaa ? m_csSsgiMsaa : m_csSsgi, nullptr, 0);
-		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
-		HW.pContext->CSSetShaderResources(0, 7, srvs);
-		HW.pContext->CSSetSamplers(0, 2, smps);
-		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_ssgiRawUav, nullptr);
-		HW.pContext->Dispatch(gx, gy, 1u);
-		UnbindComputeSlots();
-	}
-
-	// Pass 2: SVGF-lite variance-clamped temporal accumulation -> m_ssgiResolvedTex[curIdx]
-	{
-		ID3D11ShaderResourceView* srvs[4] = { m_ssgiRawSrv, posSrv, m_ssgiResolvedSrv[prevIdx], motionVecSrv };
-		HW.pContext->CSSetShader(msaa ? m_csSsgiTemporalMsaa : m_csSsgiTemporal, nullptr, 0);
-		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
-		HW.pContext->CSSetShaderResources(0, 4, srvs);
-		HW.pContext->CSSetSamplers(0, 1, &m_smpLinearClamp);
-		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_ssgiResolvedUav[curIdx], nullptr);
-		HW.pContext->Dispatch(gx, gy, 1u);
-		UnbindComputeSlots();
-	}
-
-	// Pass 3: Edge-preserving A-Trous wavelet filter (step 1: resolved[cur] -> ping)
-	{
-		m_cbData.vSsgiExtra.z = 1.0f;
-		UploadFrameCB();
-		ID3D11ShaderResourceView* srvs[2] = { m_ssgiResolvedSrv[curIdx], posSrv };
-		HW.pContext->CSSetShader(msaa ? m_csSsgiAtrousMsaa : m_csSsgiAtrous, nullptr, 0);
-		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
-		HW.pContext->CSSetShaderResources(0, 2, srvs);
-		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_ssgiPingUav, nullptr);
-		HW.pContext->Dispatch(gx, gy, 1u);
-		UnbindComputeSlots();
-	}
-
-	// Pass 4: Edge-preserving A-Trous wavelet filter (step 2: ping -> resolved[cur])
-	{
-		m_cbData.vSsgiExtra.z = 2.0f;
-		UploadFrameCB();
-		ID3D11ShaderResourceView* srvs[2] = { m_ssgiPingSrv, posSrv };
-		HW.pContext->CSSetShader(msaa ? m_csSsgiAtrousMsaa : m_csSsgiAtrous, nullptr, 0);
-		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
-		HW.pContext->CSSetShaderResources(0, 2, srvs);
-		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_ssgiResolvedUav[curIdx], nullptr);
-		HW.pContext->Dispatch(gx, gy, 1u);
-		UnbindComputeSlots();
-	}
-
-	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
-	for (auto* rtv : oldRtvs) _RELEASE(rtv);
-	_RELEASE(oldDsv);
-
-	m_ssgiCurrentIdx = curIdx;
-	m_ssgiHistoryValid = true;
-	m_ssgiBuiltThisFrame = true;
-}
-
-void CNativeGraphics::ApplySSGIToAccumulator(ID3D11RenderTargetView* accumRtv, ID3D11ShaderResourceView* posSrv,
-	ID3D11ShaderResourceView* diffuseSrv, u32 width, u32 height, bool msaa)
-{
-	if (!m_ssgiBuiltThisFrame || !accumRtv || !posSrv || !diffuseSrv)
-		return;
-	PIX_EVENT(NATIVE_SSGI_APPLY);
-	DrawFullscreenApply(accumRtv, m_ssgiResolvedSrv[m_ssgiCurrentIdx], posSrv, diffuseSrv,
-		m_gtaoResolvedSrv[m_gtaoCurrentIdx], width, height, 4, 2, msaa);
+	PIX_EVENT(NATIVE_NIGHT_CONTACT_APPLY);
+	DrawFullscreenApply(sceneRtv, m_contactResolvedSrv, posSrv, nullptr, nullptr, width, height, 4, 1, msaa);
 }
 
 void CNativeGraphics::DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* diffuseSrv,
@@ -1894,7 +1508,7 @@ void CNativeGraphics::DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11Shader
 	m_cbData.vSsrFog.set(fogNear, 1.0f / _max(fogFar - fogNear, 1.0f), 140.0f, underground ? 1.0f : 0.0f);
 	m_cbData.vSkyColor.set(skyCol.x, skyCol.y, skyCol.z, 1.0f);
 	m_cbData.vFogColorWorld.set(fogCol.x, fogCol.y, fogCol.z, fogFar);
-	m_cbData.vPuddleParams.set(clampr(ps_r4_native_persistent_puddles, 0.0f, 1.0f), m_wetnessBuiltThisFrame ? 1.0f : 0.0f, sunLuma, skyRot);
+	m_cbData.vSsrExtra.set(sunLuma, skyRot, 0.0f, 0.0f);
 	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, 0.0f, 1.0f);
 	UploadFrameCB();
 
@@ -1913,7 +1527,7 @@ void CNativeGraphics::DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11Shader
 	{
 		const bool hasWgiIbl = (wgiSpecCb && wgiClip0Srv && wgiClip1Srv && !isSVP);
 		ID3D11Buffer* cbs[2] = { m_cbFrame, hasWgiIbl ? wgiSpecCb : nullptr };
-		ID3D11ShaderResourceView* srvs[12] = {
+		ID3D11ShaderResourceView* srvs[11] = {
 			m_hizSrv,
 			posSrv,
 			diffuseSrv,
@@ -1924,15 +1538,14 @@ void CNativeGraphics::DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11Shader
 			env1Srv,
 			tonemapSrv,
 			hasWgiIbl ? wgiClip0Srv : nullptr,
-			hasWgiIbl ? wgiClip1Srv : nullptr,
-			m_wetnessBuiltThisFrame ? m_puddleMaskSrv : nullptr
+			hasWgiIbl ? wgiClip1Srv : nullptr
 		};
 		ID3D11SamplerState* smps[3] = { m_smpPointClamp, m_smpLinearClamp, m_smpLinearWrap };
 		ID3D11UnorderedAccessView* uavs[2] = { m_ssrRawUav, m_ssrMetaUav };
 
 		HW.pContext->CSSetShader(msaa ? m_csSsrTraceMsaa : m_csSsrTrace, nullptr, 0);
 		HW.pContext->CSSetConstantBuffers(0, 2, cbs);
-		HW.pContext->CSSetShaderResources(0, 12, srvs);
+		HW.pContext->CSSetShaderResources(0, 11, srvs);
 		HW.pContext->CSSetSamplers(0, 3, smps);
 		HW.pContext->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
 		HW.pContext->Dispatch(gx, gy, 1u);
@@ -1943,17 +1556,16 @@ void CNativeGraphics::DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11Shader
 
 	// Pass 2: Roughness-adaptive 3x3 spatial reuse (mirror-sharp on puddles) + reflection-parallax temporal resolve
 	{
-		ID3D11ShaderResourceView* srvs[6] = {
+		ID3D11ShaderResourceView* srvs[5] = {
 			m_ssrRawSrv,
 			m_ssrMetaSrv,
 			posSrv,
 			m_ssrResolvedSrv[prevIdx],
-			motionVecSrv,
-			m_wetnessBuiltThisFrame ? m_puddleMaskSrv : nullptr
+			motionVecSrv
 		};
 		HW.pContext->CSSetShader(msaa ? m_csSsrResolveMsaa : m_csSsrResolve, nullptr, 0);
 		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
-		HW.pContext->CSSetShaderResources(0, 6, srvs);
+		HW.pContext->CSSetShaderResources(0, 5, srvs);
 		HW.pContext->CSSetSamplers(0, 1, &m_smpLinearClamp);
 		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_ssrResolvedUav[curIdx], nullptr);
 		HW.pContext->Dispatch(gx, gy, 1u);
@@ -1975,233 +1587,6 @@ void CNativeGraphics::ApplySSRToScene(ID3D11RenderTargetView* sceneRtv, u32 widt
 		return;
 	PIX_EVENT(NATIVE_SSR_APPLY);
 	DrawFullscreenApply(sceneRtv, m_ssrResolvedSrv[m_ssrCurrentIdx], nullptr, nullptr, nullptr, width, height, 5, 3, false);
-}
-
-ID3D11DepthStencilView* CNativeGraphics::EnsureRainOcclusionTarget()
-{
-	if (m_rainOccDsv)
-		return m_rainOccDsv;
-	if (!HW.pDevice)
-		return nullptr;
-
-	D3D11_TEXTURE2D_DESC td{};
-	td.Width = RAIN_OCC_RES;
-	td.Height = RAIN_OCC_RES;
-	td.MipLevels = 1;
-	td.ArraySize = 1;
-	td.Format = DXGI_FORMAT_R32_TYPELESS;
-	td.SampleDesc.Count = 1;
-	td.Usage = D3D11_USAGE_DEFAULT;
-	td.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
-
-	if (FAILED(HW.pDevice->CreateTexture2D(&td, nullptr, &m_rainOccTex)))
-		return nullptr;
-
-	D3D11_DEPTH_STENCIL_VIEW_DESC dsvd{};
-	dsvd.Format = DXGI_FORMAT_D32_FLOAT;
-	dsvd.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
-	if (FAILED(HW.pDevice->CreateDepthStencilView(m_rainOccTex, &dsvd, &m_rainOccDsv)))
-	{
-		_RELEASE(m_rainOccTex);
-		return nullptr;
-	}
-
-	D3D11_SHADER_RESOURCE_VIEW_DESC srvd{};
-	srvd.Format = DXGI_FORMAT_R32_FLOAT;
-	srvd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-	srvd.Texture2D.MostDetailedMip = 0;
-	srvd.Texture2D.MipLevels = 1;
-	if (FAILED(HW.pDevice->CreateShaderResourceView(m_rainOccTex, &srvd, &m_rainOccSrv)))
-	{
-		_RELEASE(m_rainOccDsv);
-		_RELEASE(m_rainOccTex);
-		return nullptr;
-	}
-
-	return m_rainOccDsv;
-}
-
-void CNativeGraphics::SetRainOcclusionState(const Fmatrix& viewProj, bool valid)
-{
-	m_rainOccViewProj = viewProj;
-	m_rainOccValid = valid;
-}
-
-void CNativeGraphics::DispatchAndApplyWetness(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* diffuseSrv,
-	ID3D11ShaderResourceView* motionVecSrv, ID3D11RenderTargetView* posRtv, ID3D11RenderTargetView* diffuseRtv,
-	ID3D11ShaderResourceView* rainOccSrv, const Fmatrix& rainOccVp, bool rainOccValid,
-	u32 width, u32 height, bool msaa, bool isSVP)
-{
-	m_wetnessBuiltThisFrame = false;
-
-	if (!ps_r4_native_graphics || !ps_r4_native_wetness || !m_hizBuiltThisFrame ||
-		!posSrv || !diffuseSrv || !posRtv || !diffuseRtv || !m_csWetness || !m_psWetnessApply)
-		return;
-
-	const auto& RE = Device.m_rt_env;
-	float rainDens = 0.0f;
-	float wetFactor = 0.0f;
-	float windDir = 0.0f;
-	float windVel = 0.0f;
-	if (RE.valid)
-	{
-		rainDens = RE.rain_density;
-		wetFactor = RE.wetness_factor;
-		windDir = RE.wind_direction;
-		windVel = RE.wind_velocity;
-	}
-	else if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
-	{
-		const CEnvDescriptorMixer& desc = *g_pGamePersistent->Environment().CurrentEnv;
-		rainDens = desc.rain_density;
-		wetFactor = g_pGamePersistent->Environment().wetness_factor;
-		windDir = desc.wind_direction;
-		windVel = desc.wind_velocity;
-	}
-
-	const bool underground = (ps_ssfx_is_underground != 0);
-	const float effectiveWet = (ps_r4_native_wetness_override >= 0.0f)
-		? clampr(ps_r4_native_wetness_override, 0.0f, 1.0f)
-		: clampr(wetFactor, 0.0f, 1.0f);
-	const float puddleAmt = clampr(ps_r4_native_puddle_amount, 0.0f, 2.0f);
-	const float effectivePersistent = (puddleAmt > 0.005f)
-		? clampr(ps_r4_native_persistent_puddles, 0.0f, 1.0f)
-		: 0.0f;
-
-	if (underground || (effectiveWet < 0.003f && effectivePersistent < 0.003f))
-	{
-		if (m_puddleMaskUav)
-		{
-			const FLOAT zero4[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-			HW.pContext->ClearUnorderedAccessViewFloat(m_puddleMaskUav, zero4);
-		}
-		return;
-	}
-
-	PIX_EVENT(NATIVE_WETNESS_PUDDLES);
-
-	const float windAngle = -windDir;
-	const float windX = _sin(windAngle);
-	const float windZ = _cos(windAngle);
-	const float windNorm = clampr(windVel * 0.001f, 0.0f, 1.0f);
-	const float timeSec = Device.m_rt_view.fTimeGlobal;
-
-	m_cbData.mRainOccViewProj = rainOccVp;
-	m_cbData.vSsrFog.w = underground ? 1.0f : 0.0f;
-	m_cbData.vWetParams.set(effectiveWet, clampr(rainDens, 0.0f, 1.0f), puddleAmt, timeSec);
-	m_cbData.vRainWind.set(windX, windZ, windNorm, (rainOccValid && rainOccSrv != nullptr) ? 1.0f : 0.0f);
-	m_cbData.vPuddleParams.set(effectivePersistent, 1.0f, 0.0f, 0.0f);
-	UploadFrameCB();
-
-	// Save OM targets and unbind before reading rt_Position / rt_Color as SRVs
-	ID3D11RenderTargetView* oldRtvs[8]{};
-	ID3D11DepthStencilView* oldDsv = nullptr;
-	HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
-	ID3D11RenderTargetView* nullRtvs[8]{};
-	HW.pContext->OMSetRenderTargets(8, nullRtvs, nullptr);
-
-	// Pass 1: Compute PBR porosity darkening, persistent + dynamic puddles, ripples, and wall rain streaks
-	{
-		const u32 gx = (m_width + 7u) / 8u;
-		const u32 gy = (m_height + 7u) / 8u;
-		ID3D11ShaderResourceView* srvs[4] = { posSrv, diffuseSrv, motionVecSrv, rainOccSrv };
-		ID3D11UnorderedAccessView* uavs[3] = { m_wetNormUav, m_wetColorUav, m_puddleMaskUav };
-
-		HW.pContext->CSSetShader(msaa ? m_csWetnessMsaa : m_csWetness, nullptr, 0);
-		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
-		HW.pContext->CSSetShaderResources(0, 4, srvs);
-		HW.pContext->CSSetSamplers(0, 1, &m_smpShadowCmp);
-		HW.pContext->CSSetUnorderedAccessViews(0, 3, uavs, nullptr);
-		HW.pContext->Dispatch(gx, gy, 1u);
-		UnbindComputeSlots();
-	}
-
-	// Pass 2: 1-draw MRT fullscreen write back into rt_Position (.xy write-masked!) and rt_Color (RGBA)
-	{
-		ID3D11BlendState* oldBlend = nullptr;
-		FLOAT oldBlendFactor[4]{};
-		UINT oldSampleMask = 0xFFFFFFFF;
-		HW.pContext->OMGetBlendState(&oldBlend, oldBlendFactor, &oldSampleMask);
-
-		ID3D11DepthStencilState* oldDs = nullptr;
-		UINT oldStencilRef = 0;
-		HW.pContext->OMGetDepthStencilState(&oldDs, &oldStencilRef);
-
-		ID3D11RasterizerState* oldRs = nullptr;
-		HW.pContext->RSGetState(&oldRs);
-
-		UINT numVps = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
-		D3D11_VIEWPORT oldVps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
-		HW.pContext->RSGetViewports(&numVps, oldVps);
-
-		D3D11_PRIMITIVE_TOPOLOGY oldTopo = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
-		HW.pContext->IAGetPrimitiveTopology(&oldTopo);
-
-		ID3D11InputLayout* oldLayout = nullptr;
-		HW.pContext->IAGetInputLayout(&oldLayout);
-
-		ID3D11VertexShader* oldVs = nullptr;
-		ID3D11PixelShader* oldPs = nullptr;
-		ID3D11GeometryShader* oldGs = nullptr;
-		HW.pContext->VSGetShader(&oldVs, nullptr, nullptr);
-		HW.pContext->PSGetShader(&oldPs, nullptr, nullptr);
-		HW.pContext->GSGetShader(&oldGs, nullptr, nullptr);
-
-		ID3D11RenderTargetView* mrt[2] = { posRtv, diffuseRtv };
-		HW.pContext->OMSetRenderTargets(2, mrt, nullptr);
-
-		D3D11_VIEWPORT vp{};
-		vp.TopLeftX = 0.0f;
-		vp.TopLeftY = 0.0f;
-		vp.Width = float(width);
-		vp.Height = float(height);
-		vp.MinDepth = 0.0f;
-		vp.MaxDepth = 1.0f;
-		HW.pContext->RSSetViewports(1, &vp);
-
-		const FLOAT bf[4] = { 0.f, 0.f, 0.f, 0.f };
-		HW.pContext->OMSetBlendState(m_blendWetApply, bf, 0xFFFFFFFF);
-		HW.pContext->OMSetDepthStencilState(m_dsDisabled, 0);
-		HW.pContext->RSSetState(m_rsNoCull);
-
-		HW.pContext->IASetInputLayout(nullptr);
-		HW.pContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-		HW.pContext->VSSetShader(m_vsApply, nullptr, 0);
-		HW.pContext->GSSetShader(nullptr, nullptr, 0);
-		HW.pContext->PSSetShader(m_psWetnessApply, nullptr, 0);
-
-		ID3D11ShaderResourceView* psSrvs[2] = { m_wetNormSrv, m_wetColorSrv };
-		HW.pContext->PSSetShaderResources(0, 2, psSrvs);
-		HW.pContext->Draw(3, 0);
-
-		ID3D11ShaderResourceView* nullSrvs[2]{};
-		HW.pContext->PSSetShaderResources(0, 2, nullSrvs);
-		RCache.InvalidatePSResources(2);
-
-		HW.pContext->VSSetShader(oldVs, nullptr, 0);
-		HW.pContext->PSSetShader(oldPs, nullptr, 0);
-		HW.pContext->GSSetShader(oldGs, nullptr, 0);
-		HW.pContext->IASetInputLayout(oldLayout);
-		HW.pContext->IASetPrimitiveTopology(oldTopo);
-		if (numVps > 0) HW.pContext->RSSetViewports(numVps, oldVps);
-		HW.pContext->RSSetState(oldRs);
-		HW.pContext->OMSetDepthStencilState(oldDs, oldStencilRef);
-		HW.pContext->OMSetBlendState(oldBlend, oldBlendFactor, oldSampleMask);
-
-		_RELEASE(oldVs);
-		_RELEASE(oldPs);
-		_RELEASE(oldGs);
-		_RELEASE(oldLayout);
-		_RELEASE(oldRs);
-		_RELEASE(oldDs);
-		_RELEASE(oldBlend);
-	}
-
-	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
-	for (auto* rtv : oldRtvs) _RELEASE(rtv);
-	_RELEASE(oldDsv);
-
-	m_wetnessBuiltThisFrame = true;
 }
 
 void CNativeGraphics::DispatchAndApplyTAA(ID3D11ShaderResourceView* sceneSrv, ID3D11RenderTargetView* sceneRtv,
@@ -2527,409 +1912,6 @@ void CNativeGraphics::DispatchAndExportBloom(ID3D11ShaderResourceView* sceneSrv,
 	_RELEASE(oldDsv);
 }
 
-bool CNativeGraphics::EnsureCloudResources()
-{
-	if (m_cloudNoiseSrv && m_cloudShadowSrv)
-		return true;
-	if (!HW.pDevice || !HW.pContext || !m_csCloudNoise)
-		return false;
-
-	// 1. Tileable 64x64x64 3D Perlin-Worley cloud shape & erosion volume (generated once on GPU)
-	if (!m_cloudNoiseTex)
-	{
-		D3D11_TEXTURE3D_DESC td{};
-		td.Width = CLOUD_NOISE_RES;
-		td.Height = CLOUD_NOISE_RES;
-		td.Depth = CLOUD_NOISE_RES;
-		td.MipLevels = 1;
-		td.Format = DXGI_FORMAT_R8G8_UNORM;
-		td.Usage = D3D11_USAGE_DEFAULT;
-		td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-		if (FAILED(HW.pDevice->CreateTexture3D(&td, nullptr, &m_cloudNoiseTex)))
-			return false;
-
-		D3D11_SHADER_RESOURCE_VIEW_DESC sd{};
-		sd.Format = td.Format;
-		sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE3D;
-		sd.Texture3D.MostDetailedMip = 0;
-		sd.Texture3D.MipLevels = 1;
-		if (FAILED(HW.pDevice->CreateShaderResourceView(m_cloudNoiseTex, &sd, &m_cloudNoiseSrv)))
-			return false;
-
-		D3D11_UNORDERED_ACCESS_VIEW_DESC ud{};
-		ud.Format = td.Format;
-		ud.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE3D;
-		ud.Texture3D.MipSlice = 0;
-		ud.Texture3D.FirstWSlice = 0;
-		ud.Texture3D.WSize = CLOUD_NOISE_RES;
-		if (FAILED(HW.pDevice->CreateUnorderedAccessView(m_cloudNoiseTex, &ud, &m_cloudNoiseUav)))
-			return false;
-
-		ID3D11RenderTargetView* oldRtvs[8]{};
-		ID3D11DepthStencilView* oldDsv = nullptr;
-		HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
-		ID3D11RenderTargetView* nullRtvs[8]{};
-		HW.pContext->OMSetRenderTargets(8, nullRtvs, nullptr);
-
-		HW.pContext->CSSetShader(m_csCloudNoise, nullptr, 0);
-		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_cloudNoiseUav, nullptr);
-		HW.pContext->Dispatch(CLOUD_NOISE_RES / 4u, CLOUD_NOISE_RES / 4u, CLOUD_NOISE_RES / 4u);
-		UnbindComputeSlots();
-
-		HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
-		for (auto* rtv : oldRtvs) _RELEASE(rtv);
-		_RELEASE(oldDsv);
-	}
-
-	// 2. 256x256 world-space moving cloud shadow map (R8_UNORM)
-	if (!m_cloudShadowTex)
-	{
-		if (!CreateTex2DUavSrv(CLOUD_SHADOW_RES, CLOUD_SHADOW_RES, DXGI_FORMAT_R8_UNORM,
-			&m_cloudShadowTex, &m_cloudShadowSrv, &m_cloudShadowUav))
-			return false;
-
-		const FLOAT one4[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-		HW.pContext->ClearUnorderedAccessViewFloat(m_cloudShadowUav, one4);
-	}
-
-	return true;
-}
-
-void CNativeGraphics::PopulateSkyCloudCB(bool sunEnabled, bool isSVP)
-{
-	const auto& RV = Device.m_rt_view;
-	const auto& RE = Device.m_rt_env;
-
-	Fvector3 skyCol = { 0.45f, 0.55f, 0.72f };
-	Fvector3 fogCol = { 0.48f, 0.52f, 0.58f };
-	Fvector3 hemiCol = { 0.35f, 0.38f, 0.42f };
-	Fvector3 envSunCol = { 0.85f, 0.80f, 0.72f };
-	Fvector3 envSunDir = { 0.25f, -0.75f, 0.60f };
-	float cloudsAlpha = 0.45f;
-	float rainDens = 0.0f;
-	float fogFar = 250.0f;
-	float windDir = 0.0f;
-	float windVel = 0.0f;
-
-	if (RE.valid)
-	{
-		skyCol = RE.sky_color;
-		fogCol = RE.fog_color;
-		hemiCol.set(RE.hemi_color.x, RE.hemi_color.y, RE.hemi_color.z);
-		envSunCol = RE.sun_color;
-		envSunDir = RE.sun_dir;
-		cloudsAlpha = RE.clouds_color.w;
-		rainDens = RE.rain_density;
-		fogFar = RE.fog_far;
-		windDir = RE.wind_direction;
-		windVel = RE.wind_velocity;
-	}
-	else if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
-	{
-		const CEnvDescriptorMixer& desc = *g_pGamePersistent->Environment().CurrentEnv;
-		skyCol = desc.sky_color;
-		fogCol = desc.fog_color;
-		hemiCol.set(desc.hemi_color.x, desc.hemi_color.y, desc.hemi_color.z);
-		envSunCol = desc.sun_color;
-		envSunDir = desc.sun_dir;
-		cloudsAlpha = desc.clouds_color.w;
-		rainDens = desc.rain_density;
-		fogFar = desc.fog_far;
-		windDir = desc.wind_direction;
-		windVel = desc.wind_velocity;
-	}
-
-	// Direction TOWARD the sun in world space (X-Ray sun_dir points from sun -> ground)
-	Fvector3 toSunW = { -envSunDir.x, -envSunDir.y, -envSunDir.z };
-	Fvector3 sunCol = envSunCol;
-	float sunActive = 0.0f;
-	if (RImplementation.Lights.sun_adapted)
-	{
-		light* sun = (light*)RImplementation.Lights.sun_adapted._get();
-		const float lum = sun->color.r * 0.3f + sun->color.g * 0.59f + sun->color.b * 0.11f;
-		if (lum > 0.002f)
-		{
-			toSunW.set(-sun->direction.x, -sun->direction.y, -sun->direction.z);
-			sunCol.set(sun->color.r, sun->color.g, sun->color.b);
-			sunActive = sunEnabled ? 1.0f : clampr(lum * 2.0f, 0.0f, 1.0f);
-		}
-	}
-	else
-	{
-		const float lum = sunCol.x * 0.3f + sunCol.y * 0.59f + sunCol.z * 0.11f;
-		if (lum > 0.004f)
-			sunActive = clampr(lum * 1.5f, 0.0f, 1.0f);
-	}
-	if (toSunW.square_magnitude() > 1e-6f)
-		toSunW.normalize();
-	else
-		toSunW.set(0.0f, 1.0f, 0.0f);
-
-	// Smoothly advance cloud wind drift once per simulation time step
-	const float nowSec = RV.fTimeGlobal;
-	const float windAngle = -windDir;
-	const float windX = _sin(windAngle);
-	const float windZ = _cos(windAngle);
-	const float windNorm = clampr(windVel * 0.001f, 0.0f, 1.0f);
-	if (m_cloudLastTime < 0.0f)
-	{
-		m_cloudLastTime = nowSec;
-	}
-	else if (nowSec > m_cloudLastTime)
-	{
-		const float dt = clampr(nowSec - m_cloudLastTime, 0.0f, 0.15f);
-		const float speedMps = 14.0f + windNorm * 48.0f + clampr(rainDens, 0.0f, 1.0f) * 24.0f;
-		m_cloudWindAccumX = fmodf(m_cloudWindAccumX + windX * speedMps * dt, 100000.0f);
-		m_cloudWindAccumZ = fmodf(m_cloudWindAccumZ + windZ * speedMps * dt, 100000.0f);
-		m_cloudLastTime = nowSec;
-	}
-
-	const bool underground = (ps_ssfx_is_underground != 0);
-	const float rainClamped = clampr(rainDens, 0.0f, 1.0f);
-	const float covMult = clampr(ps_r4_native_clouds_coverage, 0.0f, 2.0f);
-	const float weatherCov = Device.m_rt_env.valid ? Device.m_rt_env.weather_cloud_coverage : -1.0f;
-	float baseCov = 0.24f;
-	if (cloudsAlpha > 0.02f)
-	{
-		const float alphaCov = 0.20f + clampr(cloudsAlpha, 0.0f, 1.0f) * 0.62f;
-		baseCov = (weatherCov >= 0.0f) ? (alphaCov * 0.55f + weatherCov * 0.45f) : alphaCov;
-	}
-	else if (weatherCov >= 0.0f)
-	{
-		// Weather mods like Atmospherics leave clouds_color at 0 and encode mood via weather cycles + skyboxes.
-		baseCov = weatherCov;
-	}
-	const float rawCov = clampr(_max(baseCov, 0.04f + rainClamped * 0.78f), 0.04f, 0.95f);
-	const float coverage = clampr(rawCov * covMult, 0.02f, 0.98f);
-	const float densityScale = 0.85f + rainClamped * 0.65f;
-
-	// r4_native_sky: 0 = Off, 1 = Mod Skybox + Aerial Perspective (preserves Atmospherics cubemaps), 2 = Procedural Sky Blend
-	const float skyBlend = (ps_r4_native_sky >= 2) ? clampr(ps_r4_native_sky_blend, 0.0f, 1.0f) : 0.0f;
-	const float aerialStrength = (ps_r4_native_sky == 1) ? 1.0f : skyBlend;
-	const float cloudsOn = (ps_r4_native_clouds && m_cloudsBuiltThisFrame) ? 1.0f : 0.0f;
-	const float cloudTemporal = (m_cloudHistoryValid && !isSVP) ? 0.86f : 0.0f;
-
-	// Snap world-space cloud shadow box center to 8m grid around camera to eliminate shadow crawl
-	constexpr float shadowExtent = 1200.0f;
-	const float snapX = floorf(RV.vCameraPosition.x / 8.0f) * 8.0f;
-	const float snapZ = floorf(RV.vCameraPosition.z / 8.0f) * 8.0f;
-	const float sunElevFade = clampr((toSunW.y - 0.06f) / 0.22f, 0.0f, 1.0f);
-	const float shadowStrength = (ps_r4_native_clouds && ps_r4_native_cloud_shadows && !underground)
-		? (sunActive * sunElevFade * (1.0f - rainClamped * 0.35f) * 0.88f)
-		: 0.0f;
-
-	// Soft-compress extreme weather-mod HDR sun colors (e.g. Atmospherics 3.0..6.0+) while preserving sun hue
-	// so 3D volumetric clouds and sky Mie aureole keep crisp silver-lining detail instead of blowing out to flat yellow.
-	Fvector3 clampedSunCol = { _max(sunCol.x, 0.0f), _max(sunCol.y, 0.0f), _max(sunCol.z, 0.0f) };
-	const float sunColLum = clampedSunCol.x * 0.2126f + clampedSunCol.y * 0.7152f + clampedSunCol.z * 0.0722f;
-	if (sunColLum > 0.001f)
-	{
-		const float compressedLum = sunColLum / (1.0f + sunColLum * 0.45f);
-		clampedSunCol.mul(compressedLum / sunColLum);
-	}
-
-	// X-Ray weather sky_color / fog_color / hemi_color are authored in gamma/sRGB-like units.
-	// At night (low sky/sun luma), convert them toward linear radiance so overcast night clouds stay deep
-	// and brooding instead of glowing milky grey above dark terrain.
-	const float skyRawLum = _max(skyCol.x, 0.0f) * 0.2126f + _max(skyCol.y, 0.0f) * 0.7152f + _max(skyCol.z, 0.0f) * 0.0722f;
-	const float fogRawLum = _max(fogCol.x, 0.0f) * 0.2126f + _max(fogCol.y, 0.0f) * 0.7152f + _max(fogCol.z, 0.0f) * 0.0722f;
-	const float dayLuma = _max(skyRawLum, _max(fogRawLum, sunColLum * 0.65f));
-	const float dayFactor = clampr((dayLuma - 0.14f) / 0.30f, 0.0f, 1.0f);
-	const float nightGamma = 2.05f - 1.05f * dayFactor; // 2.05 at night -> 1.0 in full daylight
-	auto linNight = [nightGamma](const Fvector3& c) -> Fvector3 {
-		return Fvector3{
-			powf(_max(c.x, 0.0f), nightGamma),
-			powf(_max(c.y, 0.0f), nightGamma),
-			powf(_max(c.z, 0.0f), nightGamma)
-		};
-	};
-	const Fvector3 adjSkyCol = linNight(skyCol);
-	const Fvector3 adjFogCol = linNight(fogCol);
-	const Fvector3 adjHemiCol = linNight(hemiCol);
-	// Suppress exaggerated moon/night direct cloud scattering so overcast night clouds don't self-illuminate
-	const float nightSunScale = 0.22f + 0.78f * dayFactor;
-	clampedSunCol.mul(nightSunScale);
-
-	m_cbData.vSsrEnv.set(adjHemiCol.x, adjHemiCol.y, adjHemiCol.z, rainClamped);
-	m_cbData.vSsrFog.w = underground ? 1.0f : 0.0f;
-	m_cbData.vSkyParams.set(skyBlend, cloudsOn, coverage, densityScale);
-	m_cbData.vSkyColor.set(adjSkyCol.x, adjSkyCol.y, adjSkyCol.z, aerialStrength);
-	m_cbData.vCloudParams.set(float(m_halfWidth), float(m_halfHeight), float(m_frameCounter), cloudTemporal);
-	m_cbData.vCloudColor.set(clampedSunCol.x, clampedSunCol.y, clampedSunCol.z, rainClamped);
-	m_cbData.vCloudWind.set(m_cloudWindAccumX, m_cloudWindAccumZ, 1200.0f, 3100.0f);
-	m_cbData.vCloudShadowParams.set(snapX, snapZ, shadowExtent, shadowStrength);
-	m_cbData.vSunDirWorld.set(toSunW.x, toSunW.y, toSunW.z, sunActive);
-	m_cbData.vFogColorWorld.set(adjFogCol.x, adjFogCol.y, adjFogCol.z, _max(fogFar, 80.0f));
-}
-
-void CNativeGraphics::DispatchCloudsAndShadows(bool sunEnabled, bool isSVP)
-{
-	if (!ps_r4_native_graphics || !ps_r4_native_clouds || !m_hizBuiltThisFrame ||
-		!m_csClouds || !m_csCloudsTemporal || !m_cloudNoiseSrv || !m_cloudRawUav)
-		return;
-	if (ps_ssfx_is_underground != 0)
-		return;
-
-	PIX_EVENT(NATIVE_VOLUMETRIC_CLOUDS);
-
-	PopulateSkyCloudCB(sunEnabled, isSVP);
-	UploadFrameCB();
-
-	ID3D11RenderTargetView* oldRtvs[8]{};
-	ID3D11DepthStencilView* oldDsv = nullptr;
-	HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
-	ID3D11RenderTargetView* nullRtvs[8]{};
-	HW.pContext->OMSetRenderTargets(8, nullRtvs, nullptr);
-
-	const u32 gx = (m_halfWidth + 7u) / 8u;
-	const u32 gy = (m_halfHeight + 7u) / 8u;
-	const u32 prevIdx = m_cloudCurrentIdx;
-	const u32 curIdx = 1u - prevIdx;
-
-	// Pass 1: Half-res 2x2 Bayer checkerboard volumetric cloud raymarcher
-	{
-		ID3D11ShaderResourceView* srvs[3] = { m_cloudNoiseSrv, m_stbnSrv, m_hizSrv };
-		HW.pContext->CSSetShader(m_csClouds, nullptr, 0);
-		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
-		HW.pContext->CSSetShaderResources(0, 3, srvs);
-		HW.pContext->CSSetSamplers(0, 1, &m_smpLinearWrap);
-		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_cloudRawUav, nullptr);
-		HW.pContext->Dispatch(gx, gy, 1u);
-		UnbindComputeSlots();
-	}
-
-	// Pass 2: Half-res temporal reprojection & 3x3 neighborhood clamp
-	{
-		ID3D11ShaderResourceView* srvs[2] = { m_cloudRawSrv, m_cloudResolvedSrv[prevIdx] };
-		HW.pContext->CSSetShader(m_csCloudsTemporal, nullptr, 0);
-		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
-		HW.pContext->CSSetShaderResources(0, 2, srvs);
-		HW.pContext->CSSetSamplers(0, 1, &m_smpLinearClamp);
-		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_cloudResolvedUav[curIdx], nullptr);
-		HW.pContext->Dispatch(gx, gy, 1u);
-		UnbindComputeSlots();
-	}
-
-	// Pass 3: 256x256 world-space moving cloud shadow map (main pass only; SVP shares it)
-	bool builtShadow = false;
-	if (!isSVP && ps_r4_native_cloud_shadows && m_csCloudShadow && m_cloudShadowUav && m_cbData.vCloudShadowParams.w > 0.005f)
-	{
-		HW.pContext->CSSetShader(m_csCloudShadow, nullptr, 0);
-		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
-		HW.pContext->CSSetShaderResources(0, 1, &m_cloudNoiseSrv);
-		HW.pContext->CSSetSamplers(0, 1, &m_smpLinearWrap);
-		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_cloudShadowUav, nullptr);
-		HW.pContext->Dispatch(CLOUD_SHADOW_RES / 8u, CLOUD_SHADOW_RES / 8u, 1u);
-		UnbindComputeSlots();
-		builtShadow = true;
-	}
-
-	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
-	for (auto* rtv : oldRtvs) _RELEASE(rtv);
-	_RELEASE(oldDsv);
-
-	m_cloudCurrentIdx = curIdx;
-	m_cloudHistoryValid = true;
-	m_cloudsBuiltThisFrame = true;
-	m_cloudShadowBuiltThisFrame = builtShadow;
-}
-
-void CNativeGraphics::ApplyCloudShadowsToAccumulator(ID3D11RenderTargetView* accumRtv, ID3D11ShaderResourceView* posSrv,
-	ID3D11ShaderResourceView* cloudShadowSrv, u32 width, u32 height, bool msaa)
-{
-	if (!ps_r4_native_graphics || !ps_r4_native_clouds || !ps_r4_native_cloud_shadows ||
-		!accumRtv || !posSrv || !cloudShadowSrv || !m_psCloudShadowApply)
-		return;
-	if (ps_ssfx_is_underground != 0)
-		return;
-
-	PIX_EVENT(NATIVE_CLOUD_SHADOW_APPLY);
-
-	PopulateSkyCloudCB(true, false);
-	if (m_cbData.vCloudShadowParams.w <= 0.005f)
-		return;
-	UploadFrameCB();
-
-	SNativePassStateGuard guard(HW.pContext, 2u, true);
-
-	ID3D11RenderTargetView* outRtv[1] = { accumRtv };
-	HW.pContext->OMSetRenderTargets(1, outRtv, nullptr);
-
-	D3D11_VIEWPORT vp{};
-	vp.TopLeftX = 0.0f;
-	vp.TopLeftY = 0.0f;
-	vp.Width = float(width);
-	vp.Height = float(height);
-	vp.MinDepth = 0.0f;
-	vp.MaxDepth = 1.0f;
-	HW.pContext->RSSetViewports(1, &vp);
-
-	const FLOAT bf[4] = { 0.f, 0.f, 0.f, 0.f };
-	HW.pContext->OMSetBlendState(m_blendMultiply, bf, 0xFFFFFFFF);
-	HW.pContext->OMSetDepthStencilState(m_dsDisabled, 0);
-	HW.pContext->RSSetState(m_rsNoCull);
-
-	HW.pContext->IASetInputLayout(nullptr);
-	HW.pContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-	HW.pContext->VSSetShader(m_vsApply, nullptr, 0);
-	HW.pContext->GSSetShader(nullptr, nullptr, 0);
-	HW.pContext->PSSetShader(msaa ? m_psCloudShadowApplyMsaa : m_psCloudShadowApply, nullptr, 0);
-
-	ID3D11ShaderResourceView* srvs[2] = { posSrv, cloudShadowSrv };
-	HW.pContext->PSSetConstantBuffers(0, 1, &m_cbFrame);
-	HW.pContext->PSSetShaderResources(0, 2, srvs);
-	HW.pContext->PSSetSamplers(0, 1, &m_smpLinearClamp);
-	HW.pContext->Draw(3, 0);
-}
-
-
-void CNativeGraphics::ApplySkyAndCloudsToScene(ID3D11RenderTargetView* sceneRtv, ID3D11ShaderResourceView* posSrv,
-	ID3D11ShaderResourceView* tonemapSrv, u32 width, u32 height, bool msaa, bool isSVP)
-{
-	if (!ps_r4_native_graphics || (!ps_r4_native_sky && !ps_r4_native_clouds) ||
-		!sceneRtv || !posSrv || !tonemapSrv || !m_psSkyApply)
-		return;
-	if (ps_ssfx_is_underground != 0)
-		return;
-
-	PIX_EVENT(NATIVE_SKY_CLOUDS_APPLY);
-
-	PopulateSkyCloudCB(true, isSVP);
-	UploadFrameCB();
-
-	SNativePassStateGuard guard(HW.pContext, 3u, true);
-
-	ID3D11RenderTargetView* outRtv[1] = { sceneRtv };
-	HW.pContext->OMSetRenderTargets(1, outRtv, nullptr);
-
-	D3D11_VIEWPORT vp{};
-	vp.TopLeftX = 0.0f;
-	vp.TopLeftY = 0.0f;
-	vp.Width = float(width);
-	vp.Height = float(height);
-	vp.MinDepth = 0.0f;
-	vp.MaxDepth = 1.0f;
-	HW.pContext->RSSetViewports(1, &vp);
-
-	const FLOAT bf[4] = { 0.f, 0.f, 0.f, 0.f };
-	HW.pContext->OMSetBlendState(m_blendPremulTrans, bf, 0xFFFFFFFF);
-	HW.pContext->OMSetDepthStencilState(m_dsDisabled, 0);
-	HW.pContext->RSSetState(m_rsNoCull);
-
-	HW.pContext->IASetInputLayout(nullptr);
-	HW.pContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-	HW.pContext->VSSetShader(m_vsApply, nullptr, 0);
-	HW.pContext->GSSetShader(nullptr, nullptr, 0);
-	HW.pContext->PSSetShader(msaa ? m_psSkyApplyMsaa : m_psSkyApply, nullptr, 0);
-
-	ID3D11ShaderResourceView* srvs[3] = { posSrv, m_cloudResolvedSrv[m_cloudCurrentIdx], tonemapSrv };
-	HW.pContext->PSSetConstantBuffers(0, 1, &m_cbFrame);
-	HW.pContext->PSSetShaderResources(0, 3, srvs);
-	HW.pContext->PSSetSamplers(0, 1, &m_smpLinearClamp);
-	HW.pContext->Draw(3, 0);
-}
-
-
 bool CNativeGraphics::EnsureExposureResources()
 {
 	if (m_histUav && m_exposureOutSrv)
@@ -3097,44 +2079,6 @@ bool CNativeGraphics::DispatchAndExportHistogramExposure(ID3D11ShaderResourceVie
 	_RELEASE(oldDsv);
 	return true;
 }
-
-void CNativeGraphics::ApplyAgXTonemap(ID3D11RenderTargetView* dstRtv, ID3D11ShaderResourceView* srcSrv,
-	u32 width, u32 height, int mode, float exposureMult)
-{
-	if (!m_psAgxApply || !dstRtv || !srcSrv || mode <= 0)
-		return;
-
-	PIX_EVENT(NATIVE_AGX_TONEMAP);
-
-	m_cbData.vTonemapParams.set(float(clampr(mode, 1, 2)), clampr(exposureMult, 0.25f, 3.0f), 1.0f, 0.0f);
-	UploadFrameCB();
-
-	SNativePassStateGuard guard(HW.pContext, 1u, true);
-
-	ID3D11RenderTargetView* outRtv[1] = { dstRtv };
-	HW.pContext->OMSetRenderTargets(1, outRtv, nullptr);
-
-	D3D11_VIEWPORT vp{};
-	vp.Width = float(width);
-	vp.Height = float(height);
-	vp.MaxDepth = 1.0f;
-	HW.pContext->RSSetViewports(1, &vp);
-
-	const FLOAT bf[4] = { 0.f, 0.f, 0.f, 0.f };
-	HW.pContext->OMSetBlendState(m_blendReplace, bf, 0xFFFFFFFF);
-	HW.pContext->OMSetDepthStencilState(m_dsDisabled, 0);
-	HW.pContext->RSSetState(m_rsNoCull);
-
-	HW.pContext->IASetInputLayout(nullptr);
-	HW.pContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-	HW.pContext->VSSetShader(m_vsApply, nullptr, 0);
-	HW.pContext->GSSetShader(nullptr, nullptr, 0);
-	HW.pContext->PSSetShader(m_psAgxApply, nullptr, 0);
-	HW.pContext->PSSetConstantBuffers(0, 1, &m_cbFrame);
-	HW.pContext->PSSetShaderResources(0, 1, &srcSrv);
-	HW.pContext->Draw(3, 0);
-}
-
 
 bool CNativeGraphics::PrepareUpscalerMotionVectors(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* rawMvSrv,
 	u32 renderW, u32 renderH, bool msaa,
@@ -3440,546 +2384,4 @@ void CNativeGraphics::CopyDepthToDsv(ID3D11ShaderResourceView* depthSrv, ID3D11D
 	_RELEASE(oldBlend);
 	for (auto* rtv : oldRtvs) _RELEASE(rtv);
 	_RELEASE(oldDsv);
-}
-
-bool CNativeGraphics::EnsureWaterResources()
-{
-	if (m_waterWavesTex && m_waterWavesSrv && m_waterWavesUav)
-		return true;
-
-	return CreateTex2DUavSrv(WATER_WAVE_RES, WATER_WAVE_RES, DXGI_FORMAT_R16G16B16A16_FLOAT,
-		&m_waterWavesTex, &m_waterWavesSrv, &m_waterWavesUav);
-}
-
-bool CNativeGraphics::EnsureWaterSceneCopy(ID3D11Texture2D* sceneTex)
-{
-	if (!sceneTex || !HW.pDevice || !HW.pContext)
-		return false;
-
-	D3D11_TEXTURE2D_DESC srcDesc{};
-	sceneTex->GetDesc(&srcDesc);
-	if (srcDesc.Width == 0 || srcDesc.Height == 0)
-		return false;
-
-	if (!m_waterSceneTex || m_waterSceneW != srcDesc.Width || m_waterSceneH != srcDesc.Height || m_waterSceneFmt != srcDesc.Format)
-	{
-		_RELEASE(m_waterSceneSrv);
-		_RELEASE(m_waterSceneTex);
-		m_waterSceneW = 0;
-		m_waterSceneH = 0;
-		m_waterSceneFmt = DXGI_FORMAT_UNKNOWN;
-
-		D3D11_TEXTURE2D_DESC td{};
-		td.Width = srcDesc.Width;
-		td.Height = srcDesc.Height;
-		td.MipLevels = 1;
-		td.ArraySize = 1;
-		td.Format = srcDesc.Format;
-		td.SampleDesc.Count = 1;
-		td.Usage = D3D11_USAGE_DEFAULT;
-		td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-
-		if (FAILED(HW.pDevice->CreateTexture2D(&td, nullptr, &m_waterSceneTex)))
-			return false;
-
-		D3D11_SHADER_RESOURCE_VIEW_DESC sd{};
-		sd.Format = td.Format;
-		sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-		sd.Texture2D.MostDetailedMip = 0;
-		sd.Texture2D.MipLevels = 1;
-
-		if (FAILED(HW.pDevice->CreateShaderResourceView(m_waterSceneTex, &sd, &m_waterSceneSrv)))
-		{
-			_RELEASE(m_waterSceneTex);
-			return false;
-		}
-
-		m_waterSceneW = srcDesc.Width;
-		m_waterSceneH = srcDesc.Height;
-		m_waterSceneFmt = srcDesc.Format;
-	}
-
-	if (srcDesc.SampleDesc.Count > 1)
-		HW.pContext->ResolveSubresource(m_waterSceneTex, 0, sceneTex, 0, srcDesc.Format);
-	else
-		HW.pContext->CopyResource(m_waterSceneTex, sceneTex);
-
-	return true;
-}
-
-ID3D11InputLayout* CNativeGraphics::GetWaterInputLayout(SDeclaration* dcl, bool& outPosOnly)
-{
-	outPosOnly = false;
-	if (!dcl || !HW.pDevice || !m_vsWaterBlob || !m_vsWaterPosOnlyBlob)
-		return nullptr;
-
-	for (const auto& entry : m_waterLayouts)
-	{
-		if (entry.first._get() == dcl)
-		{
-			outPosOnly = entry.second.posOnly;
-			return entry.second.layout;
-		}
-	}
-
-	const u32 elemCount = (dcl->dx10_dcl_code.size() > 1) ? u32(dcl->dx10_dcl_code.size() - 1) : 0;
-	if (elemCount == 0)
-		return nullptr;
-
-	bool hasNormal = false;
-	bool hasColor = false;
-	for (u32 i = 0; i < elemCount; ++i)
-	{
-		const D3D_INPUT_ELEMENT_DESC& e = dcl->dx10_dcl_code[i];
-		if (!e.SemanticName)
-			continue;
-		if (e.SemanticIndex == 0 && _stricmp(e.SemanticName, "NORMAL") == 0)
-			hasNormal = true;
-		else if (e.SemanticIndex == 0 && _stricmp(e.SemanticName, "COLOR") == 0)
-			hasColor = true;
-	}
-
-	ID3D11InputLayout* layout = nullptr;
-	bool posOnly = !(hasNormal && hasColor);
-
-	if (!posOnly)
-	{
-		if (FAILED(HW.pDevice->CreateInputLayout(dcl->dx10_dcl_code.data(), elemCount,
-			m_vsWaterBlob->GetBufferPointer(), m_vsWaterBlob->GetBufferSize(), &layout)))
-		{
-			posOnly = true;
-		}
-	}
-
-	if (posOnly && !layout)
-	{
-		if (FAILED(HW.pDevice->CreateInputLayout(dcl->dx10_dcl_code.data(), elemCount,
-			m_vsWaterPosOnlyBlob->GetBufferPointer(), m_vsWaterPosOnlyBlob->GetBufferSize(), &layout)))
-		{
-			return nullptr;
-		}
-	}
-
-	SWaterLayoutEntry cacheEntry{};
-	cacheEntry.layout = layout;
-	cacheEntry.posOnly = posOnly;
-	m_waterLayouts.emplace_back(ref_declaration(dcl), cacheEntry);
-
-	outPosOnly = posOnly;
-	return layout;
-}
-
-bool CNativeGraphics::RenderWater(ID3D11Texture2D* sceneTex, ID3D11RenderTargetView* sceneRtv,
-	ID3D11DepthStencilView* depthDsv, ID3D11ShaderResourceView* posSrv,
-	ID3D11ShaderResourceView* env0Srv, ID3D11ShaderResourceView* env1Srv,
-	ID3D11ShaderResourceView* tonemapSrv, ID3D11ShaderResourceView* rainOccSrv,
-	const Fmatrix& rainOccVp, bool rainOccValid,
-	u32 width, u32 height, bool msaa, bool isSVP, bool clearGraph)
-{
-	auto& mapWater = RImplementation.GMBase.RGraph.mapWater;
-	if (mapWater.empty())
-		return false;
-
-	if (!ps_r4_native_graphics || !ps_r4_native_water || !m_hizBuiltThisFrame ||
-		!sceneTex || !sceneRtv || !depthDsv || !posSrv ||
-		!m_csWaterWaves || !m_vsWater || !m_vsWaterPosOnly || !m_psWater || !m_psWaterMsaa ||
-		!m_waterWavesSrv || !m_waterWavesUav || !m_dsDepthReadOnly || !m_rsWater)
-	{
-		if (clearGraph)
-			mapWater.clear();
-		return false;
-	}
-
-	PIX_EVENT(NATIVE_PBR_WATER);
-	PROF_EVENT("CNativeGraphics::RenderWater", PROF_CAT(Rendering));
-
-	if (!EnsureWaterSceneCopy(sceneTex))
-		return false;
-
-	const auto& RV = Device.m_rt_view;
-	const auto& RE = Device.m_rt_env;
-
-	Fvector3 skyCol = { 0.45f, 0.55f, 0.72f };
-	Fvector3 fogCol = { 0.48f, 0.52f, 0.58f };
-	Fvector3 hemiCol = { 0.35f, 0.38f, 0.42f };
-	Fvector3 ambientCol = { 0.14f, 0.16f, 0.18f };
-	Fvector3 envSunCol = { 0.85f, 0.80f, 0.72f };
-	Fvector3 envSunDir = { 0.25f, -0.75f, 0.60f };
-	float fogNear = 10.0f;
-	float fogFar = 250.0f;
-	float rainDens = 0.0f;
-	float wetness = 0.0f;
-	float windDir = 0.0f;
-	float windVel = 0.0f;
-	float envWeight = 0.0f;
-	float skyRot = 0.0f;
-	float cloudsAlpha = 0.0f;
-
-	if (RE.valid)
-	{
-		skyCol = RE.sky_color;
-		fogCol = RE.fog_color;
-		hemiCol.set(RE.hemi_color.x, RE.hemi_color.y, RE.hemi_color.z);
-		ambientCol = RE.ambient;
-		envSunCol = RE.sun_color;
-		envSunDir = RE.sun_dir;
-		fogNear = RE.fog_near;
-		fogFar = RE.fog_far;
-		rainDens = RE.rain_density;
-		wetness = RE.wetness_factor;
-		windDir = RE.wind_direction;
-		windVel = RE.wind_velocity;
-		envWeight = RE.weight;
-		skyRot = RE.sky_rotation;
-		cloudsAlpha = RE.clouds_color.w;
-	}
-	else if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
-	{
-		const CEnvDescriptorMixer& desc = *g_pGamePersistent->Environment().CurrentEnv;
-		skyCol = desc.sky_color;
-		fogCol = desc.fog_color;
-		hemiCol.set(desc.hemi_color.x, desc.hemi_color.y, desc.hemi_color.z);
-		ambientCol = desc.ambient;
-		envSunCol = desc.sun_color;
-		envSunDir = desc.sun_dir;
-		fogNear = desc.fog_near;
-		fogFar = desc.fog_far;
-		rainDens = desc.rain_density;
-		wetness = g_pGamePersistent->Environment().wetness_factor;
-		windDir = desc.wind_direction;
-		windVel = desc.wind_velocity;
-		envWeight = desc.weight;
-		skyRot = desc.sky_rotation;
-		cloudsAlpha = desc.clouds_color.w;
-	}
-
-	// Direction TOWARD sun in world space
-	Fvector3 toSunW = { -envSunDir.x, -envSunDir.y, -envSunDir.z };
-	Fvector3 sunCol = envSunCol;
-	float sunActive = 0.0f;
-	if (RImplementation.Lights.sun_adapted)
-	{
-		light* sun = (light*)RImplementation.Lights.sun_adapted._get();
-		const float lum = sun->color.r * 0.3f + sun->color.g * 0.59f + sun->color.b * 0.11f;
-		if (lum > 0.002f)
-		{
-			toSunW.set(-sun->direction.x, -sun->direction.y, -sun->direction.z);
-			sunCol.set(sun->color.r, sun->color.g, sun->color.b);
-			sunActive = clampr(lum * 2.0f, 0.0f, 1.0f);
-		}
-	}
-	else
-	{
-		const float lum = sunCol.x * 0.3f + sunCol.y * 0.59f + sunCol.z * 0.11f;
-		if (lum > 0.004f)
-			sunActive = clampr(lum * 1.5f, 0.0f, 1.0f);
-	}
-	if (toSunW.square_magnitude() > 1e-6f)
-		toSunW.normalize();
-	else
-		toSunW.set(0.0f, 1.0f, 0.0f);
-
-	const float windAngle = -windDir;
-	const float windX = _sin(windAngle);
-	const float windZ = _cos(windAngle);
-	const float windNorm = clampr(windVel * 0.001f, 0.0f, 1.0f);
-	const float rainClamped = clampr(rainDens, 0.0f, 1.0f);
-	const bool underground = (ps_ssfx_is_underground != 0);
-
-	// Quality tiers: 0=Low, 1=Medium, 2=High
-	static const float kWaterSsrSteps[3] = { 12.0f, 20.0f, 32.0f };
-	static const float kWaterRainScale[3] = { 0.65f, 1.0f, 1.15f };
-	static const float kWaterFoamScale[3] = { 0.75f, 1.0f, 1.10f };
-	const int q = clampr(ps_r4_native_water_quality, 0, 2);
-
-	const float computeScale = CNativeUpscalerManager::Instance().GetComputeScaleBudget(ps_r4_upscaler, ps_r4_upscaler_quality);
-	float ssrSteps = _max(12.0f, floorf(kWaterSsrSteps[q] * computeScale + 0.5f));
-	if (isSVP)
-		ssrSteps = (ps_r__svp_skip_ssr == 0) ? 12.0f : 0.0f;
-
-	const float waveStrength = 1.0f;
-	const float turbidity = clampr(ps_r4_native_water_turbidity, 0.1f, 4.0f);
-	const float reflStrength = clampr(ps_r4_native_water_reflections, 0.0f, 2.0f);
-	const float causticsStrength = clampr(ps_r4_native_water_caustics, 0.0f, 2.0f);
-
-	Fmatrix lastWorld = Fidentity;
-	m_cbData.mView = RV.mView;
-	m_cbData.mInvView = RV.mInvView;
-	m_cbData.mProj = RV.mProject;
-	m_cbData.mRainOccViewProj = rainOccVp;
-	m_cbData.mWaterWorld = lastWorld;
-
-	const float skyBlend = (ps_r4_native_sky >= 2) ? clampr(ps_r4_native_sky_blend, 0.0f, 1.0f) : 0.0f;
-	const float weatherCov = RE.valid ? RE.weather_cloud_coverage : -1.0f;
-	float baseCov = 0.24f;
-	if (cloudsAlpha > 0.02f)
-	{
-		const float alphaCov = 0.20f + clampr(cloudsAlpha, 0.0f, 1.0f) * 0.62f;
-		baseCov = (weatherCov >= 0.0f) ? (alphaCov * 0.55f + weatherCov * 0.45f) : alphaCov;
-	}
-	else if (weatherCov >= 0.0f)
-	{
-		baseCov = weatherCov;
-	}
-	const float cloudCov = clampr(_max(baseCov, 0.20f + rainClamped * 0.72f) * clampr(ps_r4_native_clouds_coverage, 0.0f, 2.0f), 0.02f, 0.98f);
-
-	m_cbData.vScreenParams.set(float(width), float(height), 1.0f / float(width), 1.0f / float(height));
-	m_cbData.vProjParams.set(RV.mProject._11, RV.mProject._22, RV.mProject._31, RV.mProject._32);
-	m_cbData.vGtaoExtra.w = float(m_frameCounter & 63u);
-	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, 0.0f, 1.0f);
-	m_cbData.vWetParams.set(clampr(wetness, 0.0f, 1.0f), rainClamped, clampr(ps_r4_native_puddle_amount, 0.0f, 2.0f), RV.fTimeGlobal);
-	m_cbData.vRainWind.set(windX, windZ, windNorm, (rainOccValid && rainOccSrv) ? 1.0f : 0.0f);
-	m_cbData.vSkyParams.set(skyBlend, (ps_r4_native_clouds && m_cloudsBuiltThisFrame) ? 1.0f : 0.0f, cloudCov, skyRot);
-	m_cbData.vSkyColor.set(skyCol.x, skyCol.y, skyCol.z, 1.0f);
-	m_cbData.vCloudColor.set(sunCol.x, sunCol.y, sunCol.z, rainClamped);
-	m_cbData.vSunDirWorld.set(toSunW.x, toSunW.y, toSunW.z, sunActive);
-	m_cbData.vSsrEnv.set(hemiCol.x, hemiCol.y, hemiCol.z, rainClamped);
-	m_cbData.vSsrFog.set(fogNear, 1.0f / _max(fogFar - fogNear, 1.0f), 140.0f, underground ? 1.0f : 0.0f);
-	m_cbData.vFogColorWorld.set(fogCol.x, fogCol.y, fogCol.z, fogFar);
-	m_cbData.vWaterAmbient.set(ambientCol.x, ambientCol.y, ambientCol.z, (RImplementation.o.dx11_hdr10 != 0) ? 1.0f : 0.0f);
-	extern Fvector4 ps_ssfx_fog;
-	const bool ssfxFogActive = (RImplementation.o.ssfx_fog != 0) && (ps_ssfx_fog.x > 0.001f || ps_ssfx_fog.y > 0.001f);
-	m_cbData.vWaterFog.set(ps_ssfx_fog.x, ps_ssfx_fog.y, ps_ssfx_fog.z, ssfxFogActive ? 1.0f : 0.0f);
-	m_cbData.vWaterParams1.set(waveStrength, turbidity, reflStrength, causticsStrength);
-	m_cbData.vWaterParams2.set(ssrSteps, kWaterRainScale[q], kWaterFoamScale[q], clampr(envWeight, 0.0f, 1.0f));
-	UploadFrameCB();
-
-	// Save current DX11 pipeline state so RCache stays 100% consistent after our pass
-	ID3D11RenderTargetView* oldRtvs[8]{};
-	ID3D11DepthStencilView* oldDsv = nullptr;
-	HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
-
-	ID3D11BlendState* oldBlend = nullptr;
-	FLOAT oldBlendFactor[4]{};
-	UINT oldSampleMask = 0xFFFFFFFF;
-	HW.pContext->OMGetBlendState(&oldBlend, oldBlendFactor, &oldSampleMask);
-
-	ID3D11DepthStencilState* oldDsState = nullptr;
-	UINT oldStencilRef = 0;
-	HW.pContext->OMGetDepthStencilState(&oldDsState, &oldStencilRef);
-
-	ID3D11RasterizerState* oldRs = nullptr;
-	HW.pContext->RSGetState(&oldRs);
-
-	UINT numVps = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
-	D3D11_VIEWPORT oldVps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
-	HW.pContext->RSGetViewports(&numVps, oldVps);
-
-	D3D11_PRIMITIVE_TOPOLOGY oldTopo = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
-	HW.pContext->IAGetPrimitiveTopology(&oldTopo);
-
-	ID3D11InputLayout* oldLayout = nullptr;
-	HW.pContext->IAGetInputLayout(&oldLayout);
-
-	ID3D11Buffer* oldVb = nullptr;
-	UINT oldVbStride = 0;
-	UINT oldVbOffset = 0;
-	HW.pContext->IAGetVertexBuffers(0, 1, &oldVb, &oldVbStride, &oldVbOffset);
-
-	ID3D11Buffer* oldIb = nullptr;
-	DXGI_FORMAT oldIbFmt = DXGI_FORMAT_R16_UINT;
-	UINT oldIbOffset = 0;
-	HW.pContext->IAGetIndexBuffer(&oldIb, &oldIbFmt, &oldIbOffset);
-
-	ID3D11VertexShader* oldVs = nullptr;
-	ID3D11PixelShader* oldPs = nullptr;
-	ID3D11GeometryShader* oldGs = nullptr;
-	ID3D11HullShader* oldHs = nullptr;
-	ID3D11DomainShader* oldDs = nullptr;
-	HW.pContext->VSGetShader(&oldVs, nullptr, nullptr);
-	HW.pContext->PSGetShader(&oldPs, nullptr, nullptr);
-	HW.pContext->GSGetShader(&oldGs, nullptr, nullptr);
-	HW.pContext->HSGetShader(&oldHs, nullptr, nullptr);
-	HW.pContext->DSGetShader(&oldDs, nullptr, nullptr);
-
-	ID3D11Buffer* oldVsCb = nullptr;
-	ID3D11Buffer* oldPsCb = nullptr;
-	HW.pContext->VSGetConstantBuffers(0, 1, &oldVsCb);
-	HW.pContext->PSGetConstantBuffers(0, 1, &oldPsCb);
-
-	ID3D11SamplerState* oldPsSmps[4]{};
-	HW.pContext->PSGetSamplers(0, 4, oldPsSmps);
-
-	// Step 1: Dispatch 512x512 seamless trochoidal wave + Voronoi caustic generator at most once per frame
-	if (s_waterWavesFrame != RV.dwFrame)
-	{
-		ID3D11RenderTargetView* nullRtvs[8]{};
-		HW.pContext->OMSetRenderTargets(8, nullRtvs, nullptr);
-
-		HW.pContext->CSSetShader(m_csWaterWaves, nullptr, 0);
-		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
-		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_waterWavesUav, nullptr);
-		HW.pContext->Dispatch(WATER_WAVE_RES / 8u, WATER_WAVE_RES / 8u, 1u);
-		UnbindComputeSlots();
-
-		s_waterWavesFrame = RV.dwFrame;
-	}
-
-	// Step 2: Render all level water meshes with full PBR shading into sceneRtv using read-only hardware depth
-	ID3D11RenderTargetView* outRtv[1] = { sceneRtv };
-	HW.pContext->OMSetRenderTargets(1, outRtv, depthDsv);
-
-	D3D11_VIEWPORT vp{};
-	vp.TopLeftX = 0.0f;
-	vp.TopLeftY = 0.0f;
-	vp.Width = float(width);
-	vp.Height = float(height);
-	vp.MinDepth = 0.0f;
-	vp.MaxDepth = 1.0f;
-	HW.pContext->RSSetViewports(1, &vp);
-
-	const FLOAT bf[4] = { 0.f, 0.f, 0.f, 0.f };
-	HW.pContext->OMSetBlendState(m_blendAlpha, bf, 0xFFFFFFFF);
-	HW.pContext->OMSetDepthStencilState(m_dsDepthReadOnly, 0);
-	HW.pContext->RSSetState(m_rsWater);
-
-	HW.pContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-	HW.pContext->GSSetShader(nullptr, nullptr, 0);
-	HW.pContext->HSSetShader(nullptr, nullptr, 0);
-	HW.pContext->DSSetShader(nullptr, nullptr, 0);
-	HW.pContext->PSSetShader(msaa ? m_psWaterMsaa : m_psWater, nullptr, 0);
-	HW.pContext->VSSetConstantBuffers(0, 1, &m_cbFrame);
-	HW.pContext->PSSetConstantBuffers(0, 1, &m_cbFrame);
-
-	ID3D11ShaderResourceView* psSrvs[9] = {
-		m_waterSceneSrv,
-		posSrv,
-		m_waterWavesSrv,
-		m_hizSrv,
-		m_stbnSrv,
-		rainOccSrv,
-		env0Srv,
-		env1Srv,
-		tonemapSrv
-	};
-	ID3D11SamplerState* psSmps[4] = {
-		m_smpPointClamp,
-		m_smpLinearClamp,
-		m_smpLinearWrap,
-		m_smpShadowCmp
-	};
-	HW.pContext->PSSetShaderResources(0, 9, psSrvs);
-	HW.pContext->PSSetSamplers(0, 4, psSmps);
-
-	std::sort(mapWater.begin(), mapWater.end());
-
-	ID3D11VertexShader* boundVs = nullptr;
-	ID3D11InputLayout* boundLayout = nullptr;
-	ID3D11Buffer* boundVb = nullptr;
-	ID3D11Buffer* boundIb = nullptr;
-	bool drewAny = false;
-
-	for (auto& N : mapWater)
-	{
-		dxRender_Visual* V = N.pVisual;
-		if (!V)
-			continue;
-
-		Fvisual* fv = dynamic_cast<Fvisual*>(V);
-		if (!fv || !fv->rm_geom || !fv->rm_geom->vb || !fv->rm_geom->ib || !fv->rm_geom->dcl)
-			continue;
-
-		u32 startIndex = fv->iBase;
-		u32 numTris = fv->dwPrimitives;
-		if (V->Type == MT_PROGRESSIVE)
-		{
-			if (const FProgressive* fp = dynamic_cast<const FProgressive*>(V))
-			{
-				const FSlideWindowItem& swi = fp->GetSWI();
-				if (swi.count > 0 && swi.sw)
-				{
-					startIndex = fv->iBase + swi.sw[0].offset;
-					numTris = swi.sw[0].num_tris;
-				}
-			}
-		}
-		if (numTris == 0)
-			continue;
-
-		bool posOnly = false;
-		ID3D11InputLayout* layout = GetWaterInputLayout(fv->rm_geom->dcl._get(), posOnly);
-		if (!layout)
-			continue;
-
-		const Fmatrix& world = N.pMatrix ? *N.pMatrix : Fidentity;
-		if (memcmp(&world, &lastWorld, sizeof(Fmatrix)) != 0)
-		{
-			lastWorld = world;
-			m_cbData.mWaterWorld = world;
-			UploadFrameCB();
-		}
-
-		ID3D11VertexShader* targetVs = posOnly ? m_vsWaterPosOnly : m_vsWater;
-		if (targetVs != boundVs)
-		{
-			HW.pContext->VSSetShader(targetVs, nullptr, 0);
-			boundVs = targetVs;
-		}
-		if (layout != boundLayout)
-		{
-			HW.pContext->IASetInputLayout(layout);
-			boundLayout = layout;
-		}
-		if (fv->rm_geom->vb != boundVb)
-		{
-			const UINT stride = fv->rm_geom->vb_stride;
-			const UINT offset = 0;
-			HW.pContext->IASetVertexBuffers(0, 1, &fv->rm_geom->vb, &stride, &offset);
-			boundVb = fv->rm_geom->vb;
-		}
-		if (fv->rm_geom->ib != boundIb)
-		{
-			HW.pContext->IASetIndexBuffer(fv->rm_geom->ib, DXGI_FORMAT_R16_UINT, 0);
-			boundIb = fv->rm_geom->ib;
-		}
-
-		HW.pContext->DrawIndexed(numTris * 3u, startIndex, fv->vBase);
-		RCache.stat.calls++;
-		RCache.stat.polys += numTris;
-		drewAny = true;
-	}
-
-	// Unbind SRVs and restore DX11 pipeline state
-	ID3D11ShaderResourceView* nullSrvs[9]{};
-	HW.pContext->PSSetShaderResources(0, 9, nullSrvs);
-	RCache.InvalidatePSResources(9);
-	HW.pContext->PSSetSamplers(0, 4, oldPsSmps);
-	HW.pContext->VSSetConstantBuffers(0, 1, &oldVsCb);
-	HW.pContext->PSSetConstantBuffers(0, 1, &oldPsCb);
-	HW.pContext->VSSetShader(oldVs, nullptr, 0);
-	HW.pContext->PSSetShader(oldPs, nullptr, 0);
-	HW.pContext->GSSetShader(oldGs, nullptr, 0);
-	HW.pContext->HSSetShader(oldHs, nullptr, 0);
-	HW.pContext->DSSetShader(oldDs, nullptr, 0);
-	HW.pContext->IASetInputLayout(oldLayout);
-	HW.pContext->IASetPrimitiveTopology(oldTopo);
-	HW.pContext->IASetVertexBuffers(0, 1, &oldVb, &oldVbStride, &oldVbOffset);
-	HW.pContext->IASetIndexBuffer(oldIb, oldIbFmt, oldIbOffset);
-	if (numVps > 0) HW.pContext->RSSetViewports(numVps, oldVps);
-	HW.pContext->RSSetState(oldRs);
-	HW.pContext->OMSetDepthStencilState(oldDsState, oldStencilRef);
-	HW.pContext->OMSetBlendState(oldBlend, oldBlendFactor, oldSampleMask);
-	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
-
-	for (auto* s : oldPsSmps) _RELEASE(s);
-	_RELEASE(oldVsCb);
-	_RELEASE(oldPsCb);
-	_RELEASE(oldVs);
-	_RELEASE(oldPs);
-	_RELEASE(oldGs);
-	_RELEASE(oldHs);
-	_RELEASE(oldDs);
-	_RELEASE(oldVb);
-	_RELEASE(oldIb);
-	_RELEASE(oldLayout);
-	_RELEASE(oldRs);
-	_RELEASE(oldDsState);
-	_RELEASE(oldBlend);
-	for (auto* rtv : oldRtvs) _RELEASE(rtv);
-	_RELEASE(oldDsv);
-
-	if (clearGraph)
-		mapWater.clear();
-
-	return drewAny;
 }

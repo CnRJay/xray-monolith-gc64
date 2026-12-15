@@ -380,18 +380,13 @@ static void migrateUserConfig()
 
 	if (psEngineCfgVer < 5)
 	{
-		// v5: Restore grounded XeGTAO foliage/world contrast (1.0) and balance SSGI bounce intensity (0.85)
-		// so outdoor scenes stay rich and moody without bright/flat foliage wash.
+		// v5: Restore grounded XeGTAO foliage/world contrast (1.0).
 		migrateCvar("r4_native_gtao_intensity", "1.0");
-		migrateCvar("r4_native_ssgi_intensity", "0.85");
 		psEngineCfgVer = 5;
 	}
 
 	if (psEngineCfgVer < 6)
 	{
-		// v6: World-Space 3D GI and Screen-Space SSGI are mutually exclusive; default SSGI off while
-		// World GI handles bounce lighting (re-enabling SSGI works automatically if World GI is turned off).
-		migrateCvar("r4_native_ssgi", "0");
 		psEngineCfgVer = 6;
 	}
 
@@ -403,33 +398,8 @@ static void migrateUserConfig()
 		psEngineCfgVer = 7;
 	}
 
-	if (psEngineCfgVer < 8)
-	{
-		// v8: Defer water and terrain wetness/puddles to shader-pack G-Buffer/water pipelines by default
-		// (both native toggles remain available in the Native Graphics menu).
-		migrateCvar("r4_native_water", "0");
-		migrateCvar("r4_native_wetness", "0");
-		psEngineCfgVer = 8;
-	}
-
-	if (psEngineCfgVer < 9)
-	{
-		// v9: Turn off native passes already handled by modern shader packs (PBR lighting, foliage SSS,
-		// micro-POM, AgX tonemapping, procedural sky & 3D clouds) by default for better FPS & shader-pack fidelity.
-		migrateCvar("r4_native_pbr_lighting", "0");
-		migrateCvar("r4_native_foliage_sss", "0");
-		migrateCvar("r4_native_pom", "0");
-		migrateCvar("r4_native_tonemap", "0");
-		migrateCvar("r4_native_sky", "0");
-		migrateCvar("r4_native_clouds", "0");
-		psEngineCfgVer = 9;
-	}
-
 	if (psEngineCfgVer < 10)
 	{
-		// v10: Turn off native PCSS sun shadow pass by default since modern shader packs already apply soft
-		// sun shadow PCF in SE_SUN_NEAR (remains toggleable in the Native Graphics menu).
-		migrateCvar("r4_native_pcss", "0");
 		psEngineCfgVer = 10;
 	}
 
