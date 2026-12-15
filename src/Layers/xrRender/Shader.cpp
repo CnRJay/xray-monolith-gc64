@@ -124,6 +124,7 @@ ShaderElement::ShaderElement()
 	//  1 = eBackLense, 
 	//  2 = eZwriteLense, 
 	//	3 = eReticleLense
+	flags.bAfterUpscaling = FALSE;
 }
 
 BOOL ShaderElement::equal(ShaderElement& S)
@@ -133,6 +134,7 @@ BOOL ShaderElement::equal(ShaderElement& S)
 	if (flags.bEmissive != S.flags.bEmissive) return FALSE;
 
 	if (flags.iScopeLense != S.flags.iScopeLense) return FALSE;		//  Redotix99: for 3D Shader Based Scopes
+	if (flags.bAfterUpscaling != S.flags.bAfterUpscaling) return FALSE;
 
 	if (flags.bLandscape != S.flags.bLandscape) return FALSE;
 	if (flags.bWmark != S.flags.bWmark) return FALSE;

@@ -327,7 +327,8 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 	if (i_mask[CDSGraphManager::fl_hud])
 	{
 #if RENDER == R_R4
-		if (sh->flags.bAfterUpscaling && !i_mask[CDSGraphManager::fl_cam] && !RImplementation.o.dx10_msaa)
+		if (sh->flags.bAfterUpscaling && !i_mask[CDSGraphManager::fl_cam] && !RImplementation.o.dx10_msaa &&
+			ps_r2_nightvision == 0 && ps_r2_heatvision == 0)
 		{
 			RGraph.mapHUDAfterUpscaling.emplace_back(distSQ, SSA, val_pObject, pVisual, xform, sh,
 				i_mask[CDSGraphManager::fl_hud], val_hud_role);
