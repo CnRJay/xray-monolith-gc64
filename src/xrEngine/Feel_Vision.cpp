@@ -43,6 +43,8 @@ IC BOOL feel_vision_test_callback(const collide::ray_defs& rd, CObject* object, 
 
 void Vision::o_new(CObject* O)
 {
+	if (!O || O->getDestroy() || !O->CFORM())
+		return;
 	xrSRWLockGuard guard(&lock_visible, false);
 	feel_visible.push_back(feel_visible_Item());
 	feel_visible_Item& I = feel_visible.back();
@@ -127,7 +129,7 @@ void Vision::feel_vision_query(Fmatrix& mFull)
 		if (!spatial.get())
 			continue;
 		CObject* object = spatial->dcast_CObject();
-		if (object && feel_vision_isRelevant(object))
+		if (object && !object->getDestroy() && object->CFORM() && feel_vision_isRelevant(object))
 			seen.push_back(object);
 	}
 	r_spatial.clear_not_free();
