@@ -2255,6 +2255,37 @@ HRESULT CRender::shader_compile(
 				&pErrorBuf
 			);
 
+		if (FAILED(_result) && !(compileFlags & D3DCOMPILE_AVOID_FLOW_CONTROL) &&
+			pErrorBuf && pErrorBuf->GetBufferPointer() &&
+			strstr(static_cast<const char*>(pErrorBuf->GetBufferPointer()), "X4580") != nullptr)
+		{
+			LPD3DBLOB retryBuf = NULL;
+			LPD3DBLOB retryErr = NULL;
+			const HRESULT retryHr = D3DCompile(
+				pSrcData,
+				SrcDataLen,
+				"",
+				defines, &Includer, pFunctionName,
+				pTarget,
+				compileFlags | D3DCOMPILE_AVOID_FLOW_CONTROL, 0,
+				&retryBuf,
+				&retryErr);
+			if (SUCCEEDED(retryHr) && retryBuf)
+			{
+				Msg("~ [Shader] '%s' hit X4580 on older d3dcompiler_47; compiled via D3DCOMPILE_AVOID_FLOW_CONTROL fallback.", name ? name : "");
+				_RELEASE(pErrorBuf);
+				pErrorBuf = retryErr;
+				_RELEASE(pShaderBuf);
+				pShaderBuf = retryBuf;
+				_result = retryHr;
+			}
+			else
+			{
+				_RELEASE(retryBuf);
+				_RELEASE(retryErr);
+			}
+		}
+
 		if (SUCCEEDED(_result))
 		{
 			// don't cache the debug blob, keyed by source CRC, it would later load as if it were a normal build

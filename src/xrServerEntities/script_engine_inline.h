@@ -93,7 +93,7 @@ IC bool CScriptEngine::functor(LPCSTR function_to_call, ::luabind::functor<_resu
 		if (lua_use_functor_cache && m_cache_valid && g_bootComplete)
 		{
 			FunctorCacheKey key{ function_to_call, typeid(_result_type).hash_code() };
-			m_functor_cache.insert({ key, ::luabind::object() });
+			m_functor_cache.try_emplace(key);
 		}
 #endif
 		return (false);

@@ -370,8 +370,11 @@ namespace luabind
 		object(const object& o)
 			: m_state(o.m_state)
 		{
-			o.m_ref.get(m_state);
-			m_ref.set(m_state);
+			if (m_state && o.m_ref.is_valid())
+			{
+				o.m_ref.get(m_state);
+				m_ref.set(m_state);
+			}
 		}
 
 		~object()
