@@ -16,7 +16,7 @@ void CRenderTarget::phase_pp_bloom()
 	float h = float(Device.m_rt_view.dwHeight);	
 
 	Fvector2 p0, p1;
-#if defined(USE_DX10) || defined(USE_DX11)	
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)	
 	p0.set(0.0f, 0.0f);
 	p1.set(1.0f, 1.0f);
 #else

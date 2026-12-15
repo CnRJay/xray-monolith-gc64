@@ -44,7 +44,7 @@ light::light()
     sss_remove_latency = 0;
 
 
-#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
+#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4) || (RENDER==R_R5)
 	ZeroMemory(omnipart, sizeof(omnipart));
 	s_spot = NULL;
 	s_point = NULL;
@@ -71,7 +71,7 @@ light::~light()
 #if RENDER == R_R4
 	RImplementation.smap_cache_release(this);
 #endif
-#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
+#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4) || (RENDER==R_R5)
 	RImplementation.v_all_lights.erase(this);
 	for (int f = 0; f < 6; f++) xr_delete(omnipart[f]);
 	_RELEASE(vis.Q);
@@ -79,7 +79,7 @@ light::~light()
 	set_active(false);
 
 	// remove from Lights_LastFrame
-#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
+#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4) || (RENDER==R_R5)
 	m_sectors.clear();
 #endif // (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
 	ignore_object = nullptr;
@@ -100,7 +100,7 @@ void light::destroy(bool deffered)
 		xr_delete(this);
 }
 
-#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
+#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4) || (RENDER==R_R5)
 void light::set_texture(LPCSTR name)
 {
 	if ((0 == name) || (0 == name[0]))
@@ -119,7 +119,7 @@ void light::set_texture(LPCSTR name)
 	//strconcat(sizeof(temp),temp,"_nomsaa",name);
 	s_spot.create(RImplementation.Target->b_accum_spot, temp, name);
 
-#if	(RENDER!=R_R3) && (RENDER!=R_R4)
+#if	(RENDER!=R_R3) && (RENDER!=R_R4) && (RENDER!=R_R5)
 	s_volumetric.create("accum_volumetric", name);
 #else	//	(RENDER!=R_R3) && (RENDER!=R_R4)
 	s_volumetric.create("accum_volumetric_nomsaa", name);
@@ -374,7 +374,7 @@ void light::spatial_move()
 	// update spatial DB
 	ISpatialOwner::spatial_move();
 
-#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
+#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4) || (RENDER==R_R5)
 	if (flags.bActive) gi_generate();
 	get_sectors();
 #endif // (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
@@ -397,7 +397,7 @@ Fvector light::spatial_sector_point()
 }
 
 //////////////////////////////////////////////////////////////////////////
-#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
+#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4) || (RENDER==R_R5)
 // Xforms
 void light::xform_calc()
 {
@@ -490,7 +490,7 @@ void light::xform_calc()
 		// displaced pixels and the pixels neighbor to the examining one.
         /* Ray Twitty */
 		float tan_shift;
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 		if (flags.type == IRender_Light::OMNIPART) // [ SSS ] 0.3f fix almost all frustum problems... 0.5f was the old value ( SSS 19 ) but was causing issues?
 			tan_shift = 0.3f;
 		else if (flags.type == IRender_Light::POINT)
@@ -589,7 +589,7 @@ void light::export_()
 					L->omipart_parent = omnipart[0];
 
 					// Holger - do we need to export msaa stuff as well ?
-#if	(RENDER==R_R3) || (RENDER==R_R4)
+#if	(RENDER==R_R3) || (RENDER==R_R4) || (RENDER==R_R5)
 					if (RImplementation.o.dx10_msaa)
 					{
 						int bound = 1;

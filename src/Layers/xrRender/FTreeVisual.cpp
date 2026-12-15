@@ -199,7 +199,7 @@ void FTreeVisual::Render(float LOD)
 	RCache.tree.set_c_sun(s * c_scale.sun, s * c_bias.sun, 0, 0); // sun
 #endif
 
-#if RENDER==R_R4 || RENDER==R_R3
+#if RENDER==R_R4 || RENDER==R_R3 || RENDER==R_R5
 
 	if (ps_ssfx_grass_interactive.y > 0)
 	{

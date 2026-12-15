@@ -1,7 +1,7 @@
 #include "stdafx.h"
 #include "../xrRender/svp_console.h"
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 
 // gen digit kept, tube class forced to the centered single so no mask furniture reaches the lens
 static float svp_nvg_center_tubes(float packed)
@@ -77,7 +77,11 @@ bool CRenderTarget::svp_nvg_pass()
 	draw_quad();
 
 	RCache.set_Stencil(FALSE);
+#if defined(USE_DX12)
+	copy_rt(rt_Generic_0, destination);
+#else
 	HW.pContext->CopyResource(rt_Generic_0->pSurface, destination->pSurface);
+#endif
 
 	if (ps_r__svp_diag)
 	{

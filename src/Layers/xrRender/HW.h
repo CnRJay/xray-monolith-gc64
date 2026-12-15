@@ -21,7 +21,7 @@
 #endif
 
 // So I don't have to Update R1-R3
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 #define SECRET_P_BASE_RT secret_pBaseRT
 #define SECRET_P_BASE_ZB secret_pBaseZB
 #else
@@ -31,7 +31,7 @@
 
 
 class CHW
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	:	public pureAppActivate,
 		public pureAppDeactivate
 #endif	//	USE_DX10
@@ -131,6 +131,25 @@ public:
 	HWND					m_hWnd;
 	bool					m_bUsePerfhud;
 	D3D_FEATURE_LEVEL		FeatureLevel;
+#elif defined(USE_DX12)
+public:
+	ID3DDevice*             pDevice;
+	ID3DDeviceContext*      pContext;
+	ID3DRenderTargetView*   pBaseRT;
+	ID3DDepthStencilView*   pBaseZB;
+	ID3DRenderTargetView*   secret_pBaseRT = nullptr;
+	ID3DDepthStencilView*   secret_pBaseZB = nullptr;
+
+	CHWCaps                 Caps;
+	HWND                    m_hWnd;
+	bool                    m_bUsePerfhud;
+	D3D_FEATURE_LEVEL       FeatureLevel;
+	bool                    m_SupportsVRR;
+
+	void SyncFromDx12Device();
+	void UpdateViews();
+	virtual void OnAppActivate();
+	virtual void OnAppDeactivate();
 #else
 private:
 	HINSTANCE hD3D;

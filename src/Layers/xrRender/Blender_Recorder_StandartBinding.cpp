@@ -1,10 +1,12 @@
 #include "stdafx.h"
 #pragma hdrstop
 
+#if !defined(USE_DX12)
 #pragma warning(push)
 #pragma warning(disable:4995)
 #include <d3dx9.h>
 #pragma warning(pop)
+#endif
 
 #include "ResourceManager.h"
 #include "blenders\Blender_Recorder.h"
@@ -76,7 +78,7 @@ class cl_texgen : public R_constant_setup
 	{
 		Fmatrix mTexgen;
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 		Fmatrix mTexelAdjust =
 		{
 			0.5f, 0.0f, 0.0f, 0.0f,
@@ -112,7 +114,7 @@ class cl_VPtexgen : public R_constant_setup
 	{
 		Fmatrix mTexgen;
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 		Fmatrix mTexelAdjust =
 		{
 			0.5f, 0.0f, 0.0f, 0.0f,
@@ -234,7 +236,7 @@ static class cl_wind_params : public R_constant_setup
 		if (RE.valid)
 		{
 			float gust = 1.0f;
-#if RENDER == R_R4
+#if (RENDER == R_R4) || (RENDER == R_R5)
 			if (ps_r4_native_graphics && ps_r4_native_wind)
 				gust = RImplementation.GetLiveWindGustFactor();
 #endif
@@ -244,7 +246,7 @@ static class cl_wind_params : public R_constant_setup
 		{
 			CEnvDescriptor& E = *g_pGamePersistent->Environment().CurrentEnv;
 			float gust = 1.0f;
-#if RENDER == R_R4
+#if (RENDER == R_R4) || (RENDER == R_R5)
 			if (ps_r4_native_graphics && ps_r4_native_wind)
 				gust = RImplementation.GetLiveWindGustFactor();
 #endif
@@ -1283,11 +1285,15 @@ static class ssfx_jitter : public R_constant_setup
 		float JitterY = 0.0f;
 		float activeFlag = ps_ssfx_taa.x;
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 		// SVP renders unjittered; skip main jitter on SVP pass so its gbuffer decode stays exact.
 		const bool isSvpPass = (Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp);
+#if defined(USE_DX12)
+		const bool engineTemporalActive = (ps_r4_native_graphics != 0) && (ps_r4_native_taa != 0);
+#else
 		const bool engineTemporalActive = (ps_r4_native_graphics != 0) &&
 			((ps_r4_upscaler >= 2) || (ps_r4_upscaler == 1 && ps_r4_native_taa != 0));
+#endif
 		if (!isSvpPass)
 		{
 			const u32 f = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
@@ -1361,13 +1367,18 @@ static class cl_ssfx_upscaling_setup : public R_constant_setup
 		// x: Upscaler [0 = Off/TAA, 1 = FSR, 2 = DLSS], y: Quality, z: TAA active, w: Sharpness
 		float upscalerCode = 0.0f;
 		float taaActive = 0.0f;
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 		if (ps_r4_native_graphics != 0)
 		{
+#if defined(USE_DX12)
+			if (ps_r4_native_taa != 0)
+				taaActive = 1.0f;
+#else
 			if (ps_r4_upscaler == 2) upscalerCode = 2.0f;
 			else if (ps_r4_upscaler == 3) upscalerCode = 1.0f;
 			if (ps_r4_upscaler >= 2 || (ps_r4_upscaler == 1 && ps_r4_native_taa != 0))
 				taaActive = 1.0f;
+#endif
 		}
 		else if (ps_ssfx_taa.x > 0 && RImplementation.o.ssfx_taa)
 		{
@@ -1636,7 +1647,7 @@ public:
 
 static xr_vector<bus_object_binder*> bus_object_binders;
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 // copies every bound row, the setter zeroes declared rows past the last one set
 class bus_row_binder : public R_constant_setup
 {
@@ -1963,7 +1974,7 @@ void CBlender_Compile::SetMapping()
 			ShaderBus::refuse(cname, "is past the 16 object lanes one pass binds");
 			continue;
 		}
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 		if (rows > ShaderBus::max_rows)
 		{
 			ShaderBus::refuse(cname, "is larger than the 4096 rows a lane allows");
@@ -1994,7 +2005,7 @@ void CBlender_Compile::SetMapping()
 			continue;
 		}
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 		if (!fits)
 		{
 			if (bus_row_binders.size() <= lane->index)

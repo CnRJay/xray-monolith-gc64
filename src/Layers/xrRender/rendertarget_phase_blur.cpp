@@ -21,7 +21,7 @@ void CRenderTarget::phase_blur()
 	float h = float(Device.m_rt_view.dwHeight);
 
 	Fvector2 p0, p1;
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	p0.set(0.0f, 0.0f);
 	p1.set(1.0f, 1.0f);
 #else
@@ -35,7 +35,7 @@ void CRenderTarget::phase_blur()
 	w = float(Device.m_rt_view.dwWidth) * 0.5f;
 	h = float(Device.m_rt_view.dwHeight) * 0.5f;
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	u_setrt(rt_blur_h_2, 0, 0, 0);
 #else
 	u_setrt(rt_blur_h_2, 0, 0, rt_blur_2_zb);
@@ -59,7 +59,7 @@ void CRenderTarget::phase_blur()
 	///////////////////////////////////////////////////////////////////////////////////
 	////Final blur
 	///////////////////////////////////////////////////////////////////////////////////
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	u_setrt(rt_blur_2, 0, 0, 0);
 #else
 	u_setrt(rt_blur_2, 0, 0, rt_blur_2_zb);
@@ -86,7 +86,7 @@ void CRenderTarget::phase_blur()
 	w = float(Device.m_rt_view.dwWidth) * 0.25f;
 	h = float(Device.m_rt_view.dwHeight) * 0.25f;
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	u_setrt(rt_blur_h_4, 0, 0, 0);
 #else
 	u_setrt(rt_blur_h_4, 0, 0, rt_blur_4_zb);
@@ -110,7 +110,7 @@ void CRenderTarget::phase_blur()
 	///////////////////////////////////////////////////////////////////////////////////
 	////Final blur
 	///////////////////////////////////////////////////////////////////////////////////
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	u_setrt(rt_blur_4, 0, 0, 0);
 #else
 	u_setrt(rt_blur_4, 0, 0, rt_blur_4_zb);
@@ -137,7 +137,7 @@ void CRenderTarget::phase_blur()
 	w = float(Device.m_rt_view.dwWidth) * 0.125f;
 	h = float(Device.m_rt_view.dwHeight) * 0.125f;
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	u_setrt(rt_blur_h_8, 0, 0, 0);
 #else
 	u_setrt(rt_blur_h_8, 0, 0, rt_blur_8_zb);
@@ -161,7 +161,7 @@ void CRenderTarget::phase_blur()
 	///////////////////////////////////////////////////////////////////////////////////
 	////Final blur
 	///////////////////////////////////////////////////////////////////////////////////
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	u_setrt(rt_blur_8, 0, 0, 0);
 #else
 	u_setrt(rt_blur_8, 0, 0, rt_blur_8_zb);

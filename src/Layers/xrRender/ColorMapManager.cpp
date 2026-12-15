@@ -21,7 +21,7 @@ void ColorMapManager::UpdateTexture(const shared_str& strTexName, int iTex)
 {
 	if (strTexName == m_strCMap[iTex]) return;
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	// Called from Game Thread (CCameraManager::ApplyPP); drain the decoupled Render Thread
 	// before loading/staging a new color map or swapping $user$cmap0/$user$cmap1 SRVs.
 	if (!CRenderThread::IsOnRenderThread() && Device.IsDecoupledRenderBusy())

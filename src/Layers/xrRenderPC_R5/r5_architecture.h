@@ -30,4 +30,3 @@
 #include "../xrRenderDX12/dx12_rhi_types.h"
 #include "../xrRenderDX12/dx12_device.h"
 #include "../xrRenderDX12/dx12_pso_cache.h"
-#include "../xrRenderDX12/dx12_render_graph.h"

@@ -1,7 +1,19 @@
 #include "stdafx.h"
 #include "xr_effgamma.h"
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX12)
+
+void CGammaControl::Update()
+{
+	// DX12 FLIP_DISCARD swapchains apply gamma/brightness/contrast in shader post-processing,
+	// not via legacy DXGI_OUTPUT::SetGammaControl / D3D9 SetGammaRamp.
+}
+
+void CGammaControl::GenLUT(const DXGI_GAMMA_CONTROL_CAPABILITIES& /*GC*/, DXGI_GAMMA_CONTROL& /*G*/)
+{
+}
+
+#elif defined(USE_DX10) || defined(USE_DX11)
 
 void CGammaControl::Update()
 {

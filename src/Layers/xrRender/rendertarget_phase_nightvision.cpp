@@ -13,7 +13,7 @@ void CRenderTarget::phase_nightvision()
 	float h = float(Device.m_rt_view.dwHeight);
 
 	Fvector2 p0, p1;
-#if defined(USE_DX10) || defined(USE_DX11)	
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)	
 	p0.set(0.0f, 0.0f);
 	p1.set(1.0f, 1.0f);
 #else
@@ -23,7 +23,7 @@ void CRenderTarget::phase_nightvision()
 	
 	//////////////////////////////////////////////////////////////////////////
 	//Set MSAA/NonMSAA rendertarget
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	ref_rt& dest_rt = post_dest_rt();
 	u_setrt(dest_rt, nullptr, nullptr, nullptr);
 #elif defined(USE_DX10)
@@ -51,7 +51,7 @@ void CRenderTarget::phase_nightvision()
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 	
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	post_commit(dest_rt);
 #elif defined(USE_DX10)
 	HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), dest_rt->pTexture->surface_get());
@@ -72,7 +72,7 @@ void CRenderTarget::phase_fakescope()
 	float h = float(Device.m_rt_view.dwHeight);
 
 	Fvector2 p0, p1;
-#if defined(USE_DX10) || defined(USE_DX11)	
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)	
 	p0.set(0.0f, 0.0f);
 	p1.set(1.0f, 1.0f);
 #else
@@ -82,8 +82,8 @@ void CRenderTarget::phase_fakescope()
 
 	//////////////////////////////////////////////////////////////////////////
 	//Set MSAA/NonMSAA rendertarget
-#if defined(USE_DX10) || defined(USE_DX11)
-#if defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
+#if defined(USE_DX11) || defined(USE_DX12)
 	ref_rt& dest_rt = post_dest_rt();
 #else
 	ref_rt& dest_rt = RImplementation.o.dx10_msaa ? rt_Generic : rt_Color;
@@ -108,7 +108,7 @@ void CRenderTarget::phase_fakescope()
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	post_commit(dest_rt);
 #else
 	HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), dest_rt->pTexture->surface_get());
@@ -171,7 +171,7 @@ void CRenderTarget::phase_heatvision()
 	float h = float(Device.m_rt_view.dwHeight);
 
 	Fvector2 p0, p1;
-#if defined(USE_DX10) || defined(USE_DX11)	
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)	
 	p0.set(0.0f, 0.0f);
 	p1.set(1.0f, 1.0f);
 #else
@@ -181,7 +181,7 @@ void CRenderTarget::phase_heatvision()
 
 	//////////////////////////////////////////////////////////////////////////
 	//Set MSAA/NonMSAA rendertarget
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	ref_rt& dest_rt = post_dest_rt();
 	u_setrt(dest_rt, nullptr, nullptr, nullptr);
 #elif defined(USE_DX10)
@@ -209,7 +209,7 @@ void CRenderTarget::phase_heatvision()
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	post_commit(dest_rt);
 #elif defined(USE_DX10)
 	HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), dest_rt->pTexture->surface_get());

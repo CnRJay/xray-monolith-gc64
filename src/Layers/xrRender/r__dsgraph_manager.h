@@ -209,8 +209,10 @@ public:
 	void r_dsgraph_render_distort();
 
 	// Anomaly
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	void r_dsgraph_render_ScopeSorted();
+#endif
+#if defined(USE_DX11)
 	void r_dsgraph_render_hud_after_upscaling();
 #endif
 	void r_dsgraph_render_cam_ui();

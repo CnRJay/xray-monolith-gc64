@@ -72,7 +72,7 @@ public:
 
 	void details_clear();
 
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 #pragma pack(push, 1)
 	struct InstanceHW
 	{
@@ -174,7 +174,7 @@ public:
 		Fvector normal;
 		float alpha;
 		float alpha_target;
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 		InstanceHW hw_packed; // pre-packed static grass instance (pos/quat/oct-normal/sun/hemi); only alpha/scale update dynamically
 #endif
 #if RENDER==R_R1
@@ -329,12 +329,17 @@ public:
 	u32 hw_BatchSize;
 	ID3DVertexBuffer* hw_VB;
 	ID3DIndexBuffer* hw_IB;
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 	// one instance record is f32 position and scale, a packed rotation quaternion and octahedral
 	// terrain normal, then unorm alpha, sun and hemi
 	enum { hw_InstanceStride = 32 };
+#ifdef USE_DX11
 	ID3DBuffer* hw_instanceVB;
 	ID3DShaderResourceView* hw_instanceSRV;
+#endif
+#ifdef USE_DX12
+	void* hw_instanceBuf_dx12; // owns xrDX12::CDx12NativeBuffer* for 32-byte InstanceHW records
+#endif
 	// per var_id per object ranges into the instance buffer, indexed vid * objects.size() + O
 	xr_vector<u32> hw_inst_base;
 	xr_vector<u32> hw_inst_count;
@@ -387,7 +392,7 @@ public:
 	void hw_Load_Shaders();
 	void hw_Unload();
 	void hw_Render(light* L = nullptr);
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	void hw_Render_dump(const Fvector4 &consts, const Fvector4 &wave, const Fvector4 &wind, const Fvector4& prev_wave, const Fvector4& prev_wind, u32 var_id, u32 lod_id, light* L = nullptr);
 #else	//	USE_DX10
 	void hw_Render_dump(ref_constant array, u32 var_id, u32 lod_id, u32 c_base, light* L = nullptr);
