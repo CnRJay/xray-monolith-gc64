@@ -1,5 +1,7 @@
 #include "stdafx.h"
 #include "dx12_device.h"
+#include "../xrRenderPC_R5/r5_streamline.h"
+#include "../../xrCore/profiler.h"
 
 #include <dxgidebug.h>
 #include <algorithm>
@@ -104,6 +106,7 @@ namespace xrDX12
 		DXGI_ADAPTER_DESC3 desc3{};
 		if (SUCCEEDED(m_adapter->GetDesc3(&desc3)))
 		{
+			m_adapterDesc = desc3;
 			m_caps.dedicatedVramBytes = desc3.DedicatedVideoMemory;
 			m_caps.vendorId = desc3.VendorId;
 			m_caps.deviceId = desc3.DeviceId;
@@ -386,6 +389,10 @@ namespace xrDX12
 		if (!SelectAdapterAndOutput(GetStartupMonitor()))
 			return false;
 
+		// Pre-initialize NVIDIA Streamline interposer on NVIDIA GPUs before creating D3D12 device/swapchain
+		if (m_caps.vendorId == 0x10DEu)
+			CStreamlineManager::Instance().InitInterposer(m_adapterDesc);
+
 		hr = D3D12CreateDevice(m_adapter.Get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&m_device));
 		if (FAILED(hr))
 		{
@@ -462,6 +469,25 @@ namespace xrDX12
 			return false;
 		}
 
+		// Attach D3D12 device and upgrade command queue + swapchain for Streamline DLSS 4.5 / DLSS-FG / Reflex
+		if (m_caps.vendorId == 0x10DEu)
+		{
+			CStreamlineManager::Instance().AttachDeviceAndSwapChain(
+				m_device.Get(), m_adapterDesc,
+				reinterpret_cast<void**>(m_swapChain.GetAddressOf()),
+				reinterpret_cast<void**>(m_queues[int(EQueueType::Direct)].queue.GetAddressOf()));
+		}
+
+#if XRCORE_PROFILER == PROFILER_OPTICK
+		{
+			ID3D12CommandQueue* optickQueues[2] = {
+				m_queues[int(EQueueType::Direct)].queue.Get(),
+				m_queues[int(EQueueType::AsyncCompute)].queue.Get()
+			};
+			OPTICK_GPU_INIT_D3D12(m_device.Get(), optickQueues, 2);
+		}
+#endif
+
 		m_swapChain->SetMaximumFrameLatency(2);
 		m_frameLatencyWaitable = m_swapChain->GetFrameLatencyWaitableObject();
 		m_waitableTokenHeld.store(false, std::memory_order_release);
@@ -490,6 +516,7 @@ namespace xrDX12
 		if (m_device)
 		{
 			FlushAllQueues();
+			CStreamlineManager::Instance().Shutdown();
 			if (m_debugLayerEnabled)
 				DrainDebugInfoQueue();
 		}
@@ -606,6 +633,9 @@ namespace xrDX12
 		height = std::max(height, 1u);
 
 		FlushAllQueues();
+		CStreamlineManager::Instance().DisableFrameGeneration();
+		CStreamlineManager::Instance().FreeViewportResources(0);
+		CStreamlineManager::Instance().FreeViewportResources(1);
 		ReleaseSwapChainResources();
 
 		UINT flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
@@ -809,6 +839,9 @@ namespace xrDX12
 			presentFlags |= DXGI_PRESENT_ALLOW_TEARING;
 
 		hr = m_swapChain->Present(syncInterval, presentFlags);
+#if XRCORE_PROFILER == PROFILER_OPTICK
+		OPTICK_GPU_FLIP(m_swapChain.Get());
+#endif
 		m_waitableTokenHeld.store(false, std::memory_order_release);
 		if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
 		{

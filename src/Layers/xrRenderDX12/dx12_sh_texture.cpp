@@ -86,6 +86,22 @@ void CTexture::surface_set(ID3DBaseTexture* surf)
 	RCache.InvalidateTextureSlot(this);
 }
 
+void CTexture::view_set(ID3DBaseTexture* surf, ID3DShaderResourceView* view)
+{
+	if (surf)
+		surf->AddRef();
+	if (view)
+		view->AddRef();
+
+	_RELEASE(pSurface);
+	_RELEASE(m_pSRView);
+
+	pSurface = surf;
+	m_pSRView = view;
+	desc_cache = nullptr;
+	RCache.InvalidateTextureSlot(this);
+}
+
 ID3DBaseTexture* CTexture::surface_get()
 {
 	if (pSurface)

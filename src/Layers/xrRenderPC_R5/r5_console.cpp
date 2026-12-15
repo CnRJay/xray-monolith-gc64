@@ -19,6 +19,7 @@ int ps_r5_debug_layer = 0;
 int ps_r5_async_compute = 1;
 int ps_r5_mesh_shaders = 1;
 int ps_r5_enhanced_barriers = 1;
+int ps_r5_dlss_fg = 0;
 
 namespace
 {
@@ -81,4 +82,5 @@ void xrRenderR5_initconsole()
 	CMD4(CCC_Integer, "r5_async_compute", &ps_r5_async_compute, 0, 1);
 	CMD4(CCC_Integer, "r5_mesh_shaders", &ps_r5_mesh_shaders, 0, 1);
 	CMD4(CCC_Integer, "r5_enhanced_barriers", &ps_r5_enhanced_barriers, 0, 1);
+	CMD4(CCC_Integer, "r5_dlss_fg", &ps_r5_dlss_fg, 0, 4);
 }

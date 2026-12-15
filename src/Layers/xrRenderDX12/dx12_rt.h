@@ -44,6 +44,9 @@ namespace xrDX12
 		// Copies full resource from src into this RT (auto-manages CopySrc/CopyDst states)
 		void CopyFrom(ID3D12GraphicsCommandList* cmdList, CDx12RenderTarget& src);
 
+		// Downsamples mip 0 -> mip N-1 via fullscreen bilinear passes (ends uniformly in ShaderResourcePS)
+		void GenerateMips(ID3D12GraphicsCommandList* cmdList);
+
 		// Synchronous CPU readback to RGBA8 (for F12 screenshots & savegame thumbnails)
 		static bool ReadbackResourceToRGBA8(ID3D12Resource* srcRes, EResourceState srcCurrentState,
 			uint32_t& outW, uint32_t& outH, std::vector<uint8_t>& outRGBA);
@@ -57,6 +60,7 @@ namespace xrDX12
 		ID3D12Resource*             GetResource() const { return m_alloc.resource; }
 		uint32_t                    GetWidth() const { return m_width; }
 		uint32_t                    GetHeight() const { return m_height; }
+		uint32_t                    GetMipLevels() const { return m_mipLevels; }
 		DXGI_FORMAT                 GetFormat() const { return m_format; }
 		DXGI_FORMAT                 GetSrvFormat() const { return m_srvFormat; }
 		EResourceState              GetState() const { return m_state; }
@@ -85,5 +89,7 @@ namespace xrDX12
 		SDescriptorIndex      m_srvIndex;
 		SDescriptorIndex      m_stencilSrvIndex;
 		SDescriptorIndex      m_uavIndex;
+		std::vector<uint32_t>         m_mipRtvSlots;
+		std::vector<SDescriptorIndex> m_mipSrvs;
 	};
 }

@@ -4,6 +4,7 @@
 #include "dx12_backend.h"
 #include "dx12_pso_cache.h"
 #include "dx12_state.h"
+#include "../xrRenderPC_R4/r4_shader_cache.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -730,73 +731,42 @@ namespace xrDX12
 				return nullptr;
 			const char* ep = (entryPoint && entryPoint[0]) ? entryPoint : "main";
 
-			string_path pname{};
-			strconcat(sizeof(pname), pname, "r3\\", relPath);
-			string_path fn{};
-			FS.update_path(fn, "$game_shaders$", pname);
-			IReader* r = FS.r_open(fn);
-			if (!r)
+			// Route through unified DX12 shader cache (shaders_cache\dx12_cache.bin)
+			const char* target = "ps_5_0";
+			switch (stage)
 			{
-				Msg("! [DX12 Native] Shader file not found: %s", fn);
-				return nullptr;
+			case EShaderStage::Vertex:   target = "vs_5_0"; break;
+			case EShaderStage::Pixel:    target = "ps_5_0"; break;
+			case EShaderStage::Geometry: target = "gs_5_0"; break;
+			case EShaderStage::Hull:     target = "hs_5_0"; break;
+			case EShaderStage::Domain:   target = "ds_5_0"; break;
+			case EShaderStage::Compute:  target = "cs_5_0"; break;
+			default:                     target = "ps_5_0"; break;
 			}
 
-			const uint64_t keyHash = HashNativeShader(relPath, stage, r->pointer(), r->length(), macros, macroCount, ep);
-
-			// Try disk cache first
-			string_path cachePath{};
-			char fname[64];
-			xr_sprintf(fname, "shaders_cache_dx12\\native_%016llx.bin", static_cast<unsigned long long>(keyHash));
-			FS.update_path(cachePath, "$app_data_root$", fname);
+			D3D_SHADER_MACRO d3dMacros[32]{};
+			const uint32_t clampedCount = std::min<uint32_t>(macroCount, 31u);
+			for (uint32_t i = 0; i < clampedCount; ++i)
 			{
-				FILE* f = nullptr;
-				if (fopen_s(&f, cachePath, "rb") == 0 && f)
-				{
-					fseek(f, 0, SEEK_END);
-					const long sz = ftell(f);
-					fseek(f, 0, SEEK_SET);
-					if (sz > 0 && sz <= 8 * 1024 * 1024)
-					{
-						std::vector<uint8_t> bytes(static_cast<size_t>(sz));
-						if (fread(bytes.data(), 1, bytes.size(), f) == bytes.size())
-						{
-							fclose(f);
-							FS.r_close(r);
-							auto mod = std::make_unique<CDx12ShaderModule>();
-							if (mod->InitFromBytecode(bytes.data(), bytes.size(), stage, EShaderFormat::FXC_DXBC_SM50, relPath))
-								return mod;
-							return nullptr;
-						}
-					}
-					fclose(f);
-				}
+				d3dMacros[i].Name = macros[i].name;
+				d3dMacros[i].Definition = macros[i].value ? macros[i].value : "1";
 			}
+			d3dMacros[clampedCount] = { nullptr, nullptr };
 
-			auto mod = std::make_unique<CDx12ShaderModule>();
-			const bool ok = mod->CompileFXC(relPath, static_cast<const char*>(r->pointer()), r->length(),
-				ep, stage, macros, macroCount);
-			FS.r_close(r);
-			if (!ok)
-				return nullptr;
-
-			// Save to disk cache
+			ID3DBlob* blob = nullptr;
+			if (CDX11ShaderCache::Instance().CompileOrLoadFromFile(
+				relPath, ep, target, clampedCount > 0 ? d3dMacros : nullptr,
+				CDX11ShaderCache::kNativeStrictFlags, &blob, "DX12 Native") && blob)
 			{
-				string_path cacheDir{};
-				FS.update_path(cacheDir, "$app_data_root$", "shaders_cache_dx12\\");
-				CreateDirectoryA(cacheDir, nullptr);
-				const auto bc = mod->GetBytecode();
-				if (bc.pShaderBytecode && bc.BytecodeLength > 0)
-				{
-					FILE* f = nullptr;
-					if (fopen_s(&f, cachePath, "wb") == 0 && f)
-					{
-						fwrite(bc.pShaderBytecode, 1, bc.BytecodeLength, f);
-						fclose(f);
-					}
-				}
+				auto mod = std::make_unique<CDx12ShaderModule>();
+				const bool ok = mod->InitFromBytecode(blob->GetBufferPointer(), blob->GetBufferSize(),
+					stage, EShaderFormat::FXC_DXBC_SM50, relPath);
+				blob->Release();
+				return ok ? std::move(mod) : nullptr;
 			}
-
-			return mod;
+			if (blob)
+				blob->Release();
+			return nullptr;
 		}
 
 		std::unique_ptr<CDx12ShaderModule> CompileShaderFromSource(
@@ -946,7 +916,9 @@ namespace xrDX12
 			EBlendMode blendMode,
 			bool depthTest,
 			D3D12_COMPARISON_FUNC depthFunc,
-			float vpMinZ, float vpMaxZ)
+			float vpMinZ, float vpMaxZ,
+			bool depthWrite,
+			bool useSwapchainDsv)
 		{
 			auto& dev = CDx12Device::Instance();
 			if (!dev.IsFrameActive() || !vs || !vs->IsValid() || !ps || !ps->IsValid() || vpW == 0 || vpH == 0)
@@ -955,7 +927,7 @@ namespace xrDX12
 			ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
 			auto& be = CDx12Backend::Instance();
 
-			be.SetRenderTargets(rtvCount, rtvs, dsvRt);
+			be.SetRenderTargets(rtvCount, rtvs, useSwapchainDsv ? nullptr : dsvRt, false, useSwapchainDsv);
 			be.SetViewport(0.0f, 0.0f, float(vpW), float(vpH), vpMinZ, vpMaxZ);
 			be.ResetScissor();
 
@@ -966,11 +938,11 @@ namespace xrDX12
 			be.SetDS(nullptr);
 			be.SetInputLayout(nullptr, 0, 0);
 			be.SetCullMode(D3D12_CULL_MODE_NONE);
-			be.SetDepthState(depthTest, false, depthFunc);
+			be.SetDepthState(depthTest, depthWrite, depthFunc);
 			be.SetStencilState(false);
 
 			auto& rs = be.MutableState().rasterizer;
-			rs.DepthClipEnable = depthTest ? TRUE : FALSE;
+			rs.DepthClipEnable = (depthTest || depthWrite) ? TRUE : FALSE;
 
 			auto& bd = be.MutableState().blend;
 			bd.AlphaToCoverageEnable = FALSE;

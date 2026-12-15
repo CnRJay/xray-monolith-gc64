@@ -1,5 +1,10 @@
 #include "stdafx.h"
+#if defined(USE_DX12)
+#include "../xrRenderPC_R5/r5.h"
+#include "../xrRenderDX12/dx12_device.h"
+#else
 #include "r4.h"
+#endif
 #include "svp_stats.h"
 #include <cstdarg>
 #include <algorithm>
@@ -150,14 +155,26 @@ namespace
 
 	struct frame_slot
 	{
+#if defined(USE_DX12)
+		u32 slot_index;
+		u64 fence_val;
+#else
 		ID3D11Query* disjoint;
 		ID3D11Query* ts[MAX_PAIRS * 2];
+#endif
 		u8 sec_of_pair[MAX_PAIRS];
 		u32 pair_count;
 		bool overflow;
 		bool in_flight;
 		stats_frame data;
 	};
+
+#if defined(USE_DX12)
+	ID3D12QueryHeap* s_dx12QueryHeap = nullptr;
+	ID3D12Resource*  s_dx12Readback = nullptr;
+	const u64*       s_dx12Mapped = nullptr;
+	u64              s_dx12Freq = 0;
+#endif
 
 	bool s_created = false;
 	// one shot latch for the sun path config line, re-arms with the query pool
@@ -289,6 +306,45 @@ namespace
 	{
 		if (s_created)
 			return true;
+#if defined(USE_DX12)
+		auto& dev = xrDX12::CDx12Device::Instance();
+		ID3D12Device* d3d = dev.GetDevice();
+		ID3D12CommandQueue* q = dev.GetQueue(xrDX12::EQueueType::Direct);
+		if (!d3d || !q)
+			return false;
+		s_dx12Freq = 0;
+		q->GetTimestampFrequency(&s_dx12Freq);
+		const u32 totalQueries = RING * MAX_PAIRS * 2;
+		D3D12_QUERY_HEAP_DESC qhd{};
+		qhd.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+		qhd.Count = totalQueries;
+		if (SUCCEEDED(d3d->CreateQueryHeap(&qhd, IID_PPV_ARGS(&s_dx12QueryHeap))))
+		{
+			D3D12_HEAP_PROPERTIES hp{};
+			hp.Type = D3D12_HEAP_TYPE_READBACK;
+			D3D12_RESOURCE_DESC rd{};
+			rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+			rd.Width = u64(totalQueries) * sizeof(u64);
+			rd.Height = 1; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
+			rd.Format = DXGI_FORMAT_UNKNOWN; rd.SampleDesc.Count = 1;
+			rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+			if (SUCCEEDED(d3d->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd,
+				D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&s_dx12Readback))))
+			{
+				D3D12_RANGE rr{ 0, SIZE_T(rd.Width) };
+				void* ptr = nullptr;
+				if (SUCCEEDED(s_dx12Readback->Map(0, &rr, &ptr)))
+					s_dx12Mapped = static_cast<const u64*>(ptr);
+			}
+		}
+		for (u32 f = 0; f < RING; ++f)
+		{
+			frame_slot& s = s_frames[f];
+			s.slot_index = f;
+			s.fence_val = 0;
+			s.pair_count = 0; s.overflow = false; s.in_flight = false;
+		}
+#else
 		if (!HW.pDevice)
 			return false;
 		D3D11_QUERY_DESC dd = {}; dd.Query = D3D11_QUERY_TIMESTAMP_DISJOINT;
@@ -305,6 +361,7 @@ namespace
 				HW.pDevice->CreateQuery(&td, &s.ts[i]);
 			}
 		}
+#endif
 		// stat_font is the engine stats face, device-independent so it tracks screen height
 		s_font = xr_new<CGameFont>("stat_font", CGameFont::fsDeviceIndependent);
 		s_shader = xr_new<FactoryPtr<IUIShader>>();
@@ -333,6 +390,21 @@ namespace
 		if (!s.in_flight)
 			return;
 		s.in_flight = false;
+#if defined(USE_DX12)
+		auto& dev = xrDX12::CDx12Device::Instance();
+		if (!s_dx12Mapped || s_dx12Freq == 0 || dev.GetCompletedFence(xrDX12::EQueueType::Direct) < s.fence_val)
+			return;
+		const u64* basePtr = s_dx12Mapped + size_t(s.slot_index) * (MAX_PAIRS * 2);
+		for (u32 i = 0; i < SEC_COUNT; ++i)
+			s.data.sec[i].gpu_ms = 0.0;
+		for (u32 p = 0; p < s.pair_count; ++p)
+		{
+			const u64 t0 = basePtr[p * 2];
+			const u64 t1 = basePtr[p * 2 + 1];
+			if (t1 > t0)
+				s.data.sec[s.sec_of_pair[p]].gpu_ms += double(t1 - t0) * 1000.0 / double(s_dx12Freq);
+		}
+#else
 		D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj;
 		if (HW.pContext->GetData(s.disjoint, &dj, sizeof(dj), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
 			return; // not ready, keep the last snapshot
@@ -350,6 +422,7 @@ namespace
 			if (t1 > t0)
 				s.data.sec[s.sec_of_pair[p]].gpu_ms += double(t1 - t0) * 1000.0 / double(dj.Frequency);
 		}
+#endif
 		s.data.overflow = s.overflow;
 		s_snap = s.data;
 		s_snap_valid = true;
@@ -539,7 +612,9 @@ namespace svp_stats
 				bench_update();
 			}
 		}
+#if !defined(USE_DX12)
 		HW.pContext->Begin(s_cur->disjoint);
+#endif
 	}
 
 	void section_begin(section_e s)
@@ -555,7 +630,13 @@ namespace svp_stats
 			u32 p = s_cur->pair_count++;
 			s_cur->sec_of_pair[p] = (u8)s;
 			s_sec_open_pair[s] = (int)p;
+#if defined(USE_DX12)
+			auto& dev = xrDX12::CDx12Device::Instance();
+			if (s_dx12QueryHeap && dev.IsFrameActive() && dev.GetCommandList())
+				dev.GetCommandList()->EndQuery(s_dx12QueryHeap, D3D12_QUERY_TYPE_TIMESTAMP, s_cur->slot_index * (MAX_PAIRS * 2) + p * 2);
+#else
 			HW.pContext->End(s_cur->ts[p * 2]); // timestamp query, End marks the instant
+#endif
 		}
 		else
 		{
@@ -575,7 +656,13 @@ namespace svp_stats
 		int p = s_sec_open_pair[s];
 		if (p >= 0)
 		{
+#if defined(USE_DX12)
+			auto& dev = xrDX12::CDx12Device::Instance();
+			if (s_dx12QueryHeap && dev.IsFrameActive() && dev.GetCommandList())
+				dev.GetCommandList()->EndQuery(s_dx12QueryHeap, D3D12_QUERY_TYPE_TIMESTAMP, s_cur->slot_index * (MAX_PAIRS * 2) + u32(p) * 2 + 1);
+#else
 			HW.pContext->End(s_cur->ts[p * 2 + 1]);
+#endif
 			s_sec_open_pair[s] = -1;
 		}
 	}
@@ -703,7 +790,18 @@ namespace svp_stats
 		// the backend zeroes stat once per frame in OnFrameBegin so this is already a per-frame count
 		d.rtsw = RCache.stat.target_rt;
 		d.smap = RImplementation.o.smapsize;
+#if defined(USE_DX12)
+		auto& dev = xrDX12::CDx12Device::Instance();
+		if (s_dx12QueryHeap && s_dx12Readback && dev.IsFrameActive() && dev.GetCommandList() && s_cur->pair_count > 0)
+		{
+			const u32 startIdx = s_cur->slot_index * (MAX_PAIRS * 2);
+			dev.GetCommandList()->ResolveQueryData(s_dx12QueryHeap, D3D12_QUERY_TYPE_TIMESTAMP,
+				startIdx, s_cur->pair_count * 2, s_dx12Readback, u64(startIdx) * sizeof(u64));
+		}
+		s_cur->fence_val = dev.GetCurrentFrameFenceTarget();
+#else
 		HW.pContext->End(s_cur->disjoint);
+#endif
 		s_cur->in_flight = true;
 	}
 
@@ -1155,6 +1253,26 @@ namespace svp_stats
 
 	void release()
 	{
+#if defined(USE_DX12)
+		if (s_dx12Readback)
+		{
+			if (s_dx12Mapped)
+			{
+				D3D12_RANGE wr{ 0, 0 };
+				s_dx12Readback->Unmap(0, &wr);
+				s_dx12Mapped = nullptr;
+			}
+			_RELEASE(s_dx12Readback);
+		}
+		_RELEASE(s_dx12QueryHeap);
+		s_dx12Freq = 0;
+		for (u32 f = 0; f < RING; ++f)
+		{
+			frame_slot& s = s_frames[f];
+			s.fence_val = 0;
+			s.pair_count = 0; s.overflow = false; s.in_flight = false;
+		}
+#else
 		for (u32 f = 0; f < RING; ++f)
 		{
 			frame_slot& s = s_frames[f];
@@ -1163,6 +1281,7 @@ namespace svp_stats
 				_RELEASE(s.ts[i]);
 			s.pair_count = 0; s.overflow = false; s.in_flight = false;
 		}
+#endif
 		svp_copy_timer_hook = nullptr; // the query pool is gone, shared sites must not call in
 		xr_delete(s_font);
 		if (s_shader) { xr_delete(s_shader); s_shader = nullptr; }

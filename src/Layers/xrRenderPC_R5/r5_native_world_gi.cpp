@@ -108,8 +108,7 @@ void CNativeWorldGI::Dispatch(
 	xrDX12::CDx12NativeTexture3D& stbnTex,
 	const xrDX12::NativePass::SSrvBind& dynLightsSrv,
 	u32 dynLightCount,
-	u32 width, u32 height,
-	bool ssgiActive)
+	u32 width, u32 height)
 {
 	m_builtThisFrame = false;
 
@@ -160,7 +159,7 @@ void CNativeWorldGI::Dispatch(
 		clampr(ps_r4_native_world_gi_intensity, 0.0f, 3.0f),
 		float(m_frameCounter & 15u),
 		float(dynLightsSrv.srv.IsValid() ? std::min(dynLightCount, 48u) : 0u),
-		ssgiActive ? 1.0f : 0.0f);
+		0.0f);
 
 	using namespace xrDX12::NativePass;
 	const u32 volGX = GRID_XZ / 4u;

@@ -92,6 +92,7 @@ namespace xrDX12
 		uint64_t                   GetCurrentFrameFenceTarget() const;
 		uint64_t                   GetSafeReclaimFence() const;
 		const SDeviceCapabilities& GetCaps() const { return m_caps; }
+		const DXGI_ADAPTER_DESC3&  GetAdapterDesc() const { return m_adapterDesc; }
 
 		CBindlessDescriptorHeap&   GetSrvUavHeap() { return m_srvUavHeap; }
 		CBindlessDescriptorHeap&   GetSamplerHeap() { return m_samplerHeap; }
@@ -172,6 +173,7 @@ namespace xrDX12
 		DXGI_FORMAT                                         m_depthFormat = DXGI_FORMAT_D24_UNORM_S8_UINT;
 
 		SDeviceCapabilities                                 m_caps{};
+		DXGI_ADAPTER_DESC3                                  m_adapterDesc{};
 		uint32_t                                            m_frameIndex = 0;
 		uint32_t                                            m_backBufferIndex = 0;
 		uint64_t                                            m_globalFrameNumber = 0;

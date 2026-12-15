@@ -1,10 +1,15 @@
 #include "stdafx.h"
 #include "r5_rendertarget.h"
 #include "r5.h"
+#include "../../xrEngine/shader_bus.h"
+
+void bus_readback_capture(u32 source, ID3DBaseTexture* res);
 #include "r5_native_graphics.h"
 #include "r5_native_lighting.h"
 #include "r5_native_world_gi.h"
 #include "r5_volumetric_froxels.h"
+#include "r5_upscaler.h"
+#include "r5_console.h"
 #include "../xrRenderDX12/dx12_device.h"
 #include "../xrRenderDX12/dx12_allocator.h"
 #include "../xrRenderDX12/dx12_backend.h"
@@ -1297,11 +1302,20 @@ void CRenderTarget::phase_combine()
 	auto* mvRt    = rtPtr(rt_ssfx_motion_vectors);
 	auto* lum0Rt  = rtPtr(rt_LUM_pool[0]);
 
-	// 0. Native XeGTAO + Global Illumination (strict mutual exclusion: World GI supersedes SSGI)
+	// 0. Native XeGTAO + Global Illumination (strict mutual exclusion with SSS AO / IL)
+	if (!_menu_pp)
+	{
+		bus_readback_capture(ShaderBus::readback_light, rt_Accumulator ? rt_Accumulator->pSurface : nullptr);
+		phase_bus(ShaderBus::stage_lighting);
+	}
 	const bool use_native_gtao = (ps_r4_native_graphics && ps_r4_native_gtao && hasHiZ && posRt != nullptr);
 	bool native_gtao_consumed_in_combine1 = false;
+	bool ssfx_PrevPos_Required = false;
 	if (!_menu_pp && (Device.true_pip_on || !svp_pass))
 	{
+		clear_rt_neutral(rt_ssfx_temp, 0.0f, 0.0f, 0.0f, 1.0f);
+		clear_rt_neutral(rt_ssfx_temp2, 0.0f, 0.0f, 0.0f, 1.0f);
+
 		if (use_native_gtao)
 		{
 			m_native_gfx->DispatchGTAO(posRt, mvRt, svp_pass);
@@ -1309,8 +1323,8 @@ void CRenderTarget::phase_combine()
 			{
 				if (RImplementation.o.ssfx_ao)
 				{
+					// combine_1.ps samples ssfx_ao from r2_RT_ssfx_temp (see blender_combine.cpp)
 					if (auto* t = rtPtr(rt_ssfx_temp)) m_native_gfx->ExportGTAO(t, Width, Height);
-					if (auto* a = rtPtr(rt_ssfx_ao))   m_native_gfx->ExportGTAO(a, Width, Height);
 					native_gtao_consumed_in_combine1 = true;
 				}
 				else if (RImplementation.o.ssao_hdao && RImplementation.o.ssao_ultra && ps_r_ssao > 0)
@@ -1322,6 +1336,11 @@ void CRenderTarget::phase_combine()
 					}
 				}
 			}
+		}
+		else if (RImplementation.o.ssfx_ao && ps_ssfx_ao.y > 0.0f && s_ssfx_ao)
+		{
+			ssfx_PrevPos_Required = true;
+			phase_ssfx_ao();
 		}
 
 		const bool use_native_world_gi = (!svp_pass && ps_r4_native_graphics && ps_r4_native_world_gi &&
@@ -1345,12 +1364,18 @@ void CRenderTarget::phase_combine()
 				posRt, colRt, accRt, mvRt,
 				*m_native_gfx->GetSTBNTex(),
 				dynLightsSrv, dynLightCount,
-				Width, Height, false);
+				Width, Height);
 			if (m_native_world_gi->HasGIThisFrame() && m_native_gfx->GetGtaoSrvBind().srv.IsValid())
 			{
 				m_native_world_gi->ApplyToAccumulator(
 					accRt, posRt, colRt, m_native_gfx->GetGtaoSrvBind(), Width, Height);
 			}
+		}
+		else if (!svp_pass && RImplementation.o.ssfx_il && ps_ssfx_il.y > 0.0f && s_ssfx_ao)
+		{
+			ssfx_PrevPos_Required = true;
+			m_ssfx_il_cleared = false;
+			phase_ssfx_il();
 		}
 	}
 
@@ -1360,11 +1385,21 @@ void CRenderTarget::phase_combine()
 	RCache.set_CullMode(CULL_NONE);
 	RCache.set_Stencil(FALSE);
 
-	// 1. Skybox & Clouds
+	// 1. Skybox & Clouds (pin SVP sky to Main tonemap under NVG so scope clouds match eye view)
 	if (g_pGamePersistent)
 	{
+		extern Fvector4 ps_dev_param_8;
+		const bool svp_nvg_sky = Device.true_pip_on && svp_pass && ps_dev_param_8.x >= 1.f &&
+			RImplementation.TargetMain && !isMain && RImplementation.TargetMain->rt_LUM_pool[0] &&
+			RImplementation.TargetMain->rt_LUM_pool[0]->pSurface && t_LUM_dest;
+		if (svp_nvg_sky)
+			t_LUM_dest->surface_set(RImplementation.TargetMain->rt_LUM_pool[0]->pSurface);
+
 		g_pGamePersistent->Environment().RenderSky();
 		g_pGamePersistent->Environment().RenderClouds();
+
+		if (svp_nvg_sky && rt_LUM_pool[1] && rt_LUM_pool[1]->pSurface)
+			t_LUM_dest->surface_set(rt_LUM_pool[1]->pSurface);
 	}
 
 	// 2. Deferred Combine 1 (G-Buffer + Accumulator + Hemi/Ambient + Fog -> rt_Generic_0)
@@ -1490,6 +1525,12 @@ void CRenderTarget::phase_combine()
 			gen0_dirty = true;
 		}
 	}
+	else if (!_menu_pp && RImplementation.o.ssfx_ssr && ssr_allowed && s_ssfx_ssr)
+	{
+		ssfx_PrevPos_Required = true;
+		phase_ssfx_ssr();
+		gen0_dirty = true;
+	}
 
 	// 2e. Night / underground dominant dynamic-light contact shadow grounding
 	if (!_menu_pp && !svp_pass && ps_r4_native_graphics && ps_r4_native_contact_shadows &&
@@ -1500,17 +1541,80 @@ void CRenderTarget::phase_combine()
 		gen0_dirty = true;
 	}
 
-	// 2f. Water rendering (mod / SSFX water shader)
-	if (!RImplementation.GMBase.RGraph.mapWater.empty())
+	// 2e2. SSS24 dynamic rain ripples simulation (once per frame on Main)
 	{
-		if (gen0_dirty)
+		const bool need_ssfx_ripples = RImplementation.o.ssfx_water
+			|| RImplementation.o.ssfx_terrain || ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF);
+		if (!svp_pass && !_menu_pp && RImplementation.o.ssfx_rain_ripples && need_ssfx_ripples)
+			phase_ssfx_rain_ripples();
+	}
+
+	// 2f. Water rendering (SSS 24 Water SSR + Blur + Waves + Draw)
+	{
+		if (gen0_dirty && !RImplementation.GMBase.RGraph.mapWater.empty())
 			copy_rt(rt_Generic_temp, rt_Generic_0);
-		u_setrt(rt_Generic_0, nullptr, nullptr, baseZB);
+
 		RCache.set_Stencil(FALSE);
 		RCache.set_ColorWriteEnable();
-		RCache.set_xform_world(Fidentity);
-		RImplementation.GMBase.r_dsgraph_render_water(!svp_pass);
-		gen0_dirty = true;
+
+		const bool water_chain = RImplementation.o.ssfx_water && s_ssfx_water_ssr && s_ssfx_water_blur
+			&& ((svp_pass && ps_r__svp_skip_ssr == 0) || !svp_pass);
+		const bool lean_water = (ps_r__pp_lean != 0) && RImplementation.GMBase.RGraph.mapWater.empty();
+		if (water_chain && lean_water)
+		{
+			if (!m_lean_water_cleared)
+			{
+				clear_rt_neutral(rt_ssfx_water, 0.0f, 0.0f, 0.0f, 1.0f);
+				m_lean_water_cleared = true;
+			}
+		}
+		if (water_chain && !lean_water && !_menu_pp)
+		{
+			m_lean_water_cleared = false;
+			clear_rt_neutral(rt_ssfx_temp, 0.0f, 0.0f, 0.0f, 1.0f);
+			clear_rt_neutral(rt_ssfx_temp2, 0.0f, 0.0f, 0.0f, 1.0f);
+
+			u_setrt(rt_ssfx_temp, nullptr, nullptr, nullptr);
+			const float w = float(Width);
+			const float h = float(Height);
+			const float water_res = _max(ps_ssfx_water.x, 1.0f);
+			set_viewport_size(HW.pContext, w / water_res, h / water_res);
+
+			RCache.set_xform_world(Fidentity);
+			RImplementation.GMBase.r_dsgraph_render_water_ssr();
+
+			set_viewport_size(HW.pContext, w, h);
+			copy_rt(rt_ssfx_water, rt_ssfx_temp);
+			phase_ssfx_water_blur();
+			if (!svp_pass)
+				phase_ssfx_water_waves();
+		}
+
+		if (!RImplementation.GMBase.RGraph.mapWater.empty())
+		{
+			u_setrt(rt_Generic_0, nullptr, nullptr, baseZB);
+			RCache.set_Stencil(FALSE);
+			RCache.set_ColorWriteEnable();
+			Device.m_SecondViewport.force_water_reflect = svp_pass && (ps_r__svp_skip_ssr == 0);
+			RCache.set_xform_world(Fidentity);
+			const u32 water_calls0 = RCache.stat.calls;
+			RImplementation.GMBase.r_dsgraph_render_water(!svp_pass);
+			if (RCache.stat.calls != water_calls0)
+				gen0_dirty = true;
+			Device.m_SecondViewport.force_water_reflect = false;
+		}
+	}
+
+	// 2g. SSS Rain Refraction Buffer + Rain/Thunderbolts (before forward, matching R4)
+	if (!_menu_pp && g_pGamePersistent)
+	{
+		if (RImplementation.o.ssfx_rain && s_ssfx_rain)
+			phase_ssfx_rain();
+		u_setrt(rt_Generic_0, nullptr, rt_ssfx_motion_vectors, baseZB);
+		const u32 last_calls0 = RCache.stat.calls;
+		g_pGamePersistent->Environment().RenderLast();
+		if (RCache.stat.calls != last_calls0)
+			gen0_dirty = true;
 	}
 
 	// Refresh rt_Generic_temp before forward rendering (for glass refraction & Forward+ particle lighting)
@@ -1542,8 +1646,10 @@ void CRenderTarget::phase_combine()
 	if (isMain)
 		xrDX12::CDx12Device::Instance().WriteGpuTimestamp(6); // TS_FwdEnd
 
-	// 3c. 3D Froxel Volumetric Fog & God Rays Apply (Main + zero-cost SVP reprojection)
-	if (!_menu_pp && !(svp_pass && ps_r__svp_skip_volumetric) && ps_r4_native_graphics && ps_r4_volumetric_froxels && gen0Rt && posRt && lum0Rt)
+	// 3c. 3D Froxel Volumetric Fog & God Rays Apply (Main + zero-cost SVP reprojection) OR Legacy Volumetric Combine
+	const bool native_froxels_active = (ps_r4_native_graphics && ps_r4_volumetric_froxels &&
+		((!svp_pass && m_froxels) || (svp_pass && RImplementation.TargetMain && RImplementation.TargetMain->m_froxels)));
+	if (!_menu_pp && !(svp_pass && ps_r__svp_skip_volumetric) && native_froxels_active && gen0Rt && posRt && lum0Rt)
 	{
 		if (!svp_pass && m_froxels)
 		{
@@ -1561,8 +1667,16 @@ void CRenderTarget::phase_combine()
 				Width, Height, &svpInvVP, &camPos, &camDir);
 		}
 	}
+	else if (!_menu_pp && !native_froxels_active && !(svp_pass && ps_r__svp_skip_volumetric) &&
+		(m_bHasActiveVolumetric || m_bHasActiveVolumetric_spot) && s_combine_volumetric)
+	{
+		phase_combine_volumetric();
+	}
 
-	// 4. Bloom & Eye-Adaptation Luminance (phase_bloom calls phase_luminance internally)
+	// 4. Shader Bus scene stage + readback, then Bloom & Eye-Adaptation Luminance
+	phase_bus(ShaderBus::stage_scene);
+	bus_readback_capture(ShaderBus::readback_scene, rt_Generic_0 ? rt_Generic_0->pSurface : nullptr);
+
 	RCache.set_Stencil(FALSE);
 	phase_bloom();
 
@@ -1596,28 +1710,52 @@ void CRenderTarget::phase_combine()
 	}
 
 	// Mutual exclusion flags (1:1 parity with R4: never double-run legacy & native passes)
-	const bool native_froxels_active = (ps_r4_native_graphics && ps_r4_volumetric_froxels &&
-		((!svp_pass && m_froxels) || (svp_pass && RImplementation.TargetMain && RImplementation.TargetMain->m_froxels)));
 	const bool native_bloom_active = (ps_r4_native_graphics && ps_r4_native_bloom && hasHiZ && gen0Rt != nullptr);
 
-	// 4b0. Legacy screen-space sunshafts (skipped whenever Native 3D Froxel Volumetrics are active)
+	// 4b0. Legacy screen-space sunshafts & fog scattering (skipped whenever Native 3D Froxel Volumetrics are active)
 	if (!_menu_pp && !native_froxels_active && s_sunshafts)
 	{
 		if (ps_sunshafts_mode == R2SS_SCREEN_SPACE || ps_sunshafts_mode == R2SS_COMBINE_SUNSHAFTS)
 			phase_sunshafts();
 	}
+	const bool run_legacy_fog_scat = (!_menu_pp && !native_froxels_active && RImplementation.o.ssfx_fog && ps_ssfx_fog_scattering > 0 && s_ssfx_fog_scattering);
+	if (run_legacy_fog_scat)
+		phase_ssfx_fog_scattering();
 
 	// 4b1. True PIP SVP TAA (runs on SVP pass before lens capture so scope interior is antialiased)
-	const bool native_taa_enabled = (ps_r4_native_graphics && ps_r4_native_taa && hasHiZ && gen0Rt && posRt);
-	if (svp_pass && native_taa_enabled)
+	const bool svp_dlss_skip_aa = (ps_r__svp_dlss != 0 && svp_pass);
+	const bool hw_upscaler_ready = (isMain && !svp_pass && ps_r4_native_graphics != 0 && ps_r4_upscaler >= 2 &&
+		CNativeUpscalerManager::Instance().IsHardwareUpscalerActive(ps_r4_upscaler));
+	const bool native_temporal_wanted = (ps_r4_native_graphics != 0) &&
+		((ps_r4_upscaler >= 2) || (ps_r4_upscaler == 1 && ps_r4_native_taa != 0));
+	const bool native_taa_enabled = (native_temporal_wanted && hasHiZ && gen0Rt && posRt);
+	const bool legacy_taa_wanted = (ps_r4_native_graphics == 0 && RImplementation.o.ssfx_taa && ps_ssfx_taa.x > 0.0f && s_ssfx_taa);
+	if (svp_pass && !svp_dlss_skip_aa)
 	{
-		m_native_gfx->DispatchAndApplyTAA(gen0Rt, posRt, mvRt, Width, Height, true, m_taa_seed_history);
-		m_taa_seed_history = false;
+		if (native_taa_enabled)
+		{
+			m_native_gfx->DispatchAndApplyTAA(gen0Rt, posRt, mvRt, Width, Height, true, m_taa_seed_history);
+			m_taa_seed_history = false;
+		}
+		else if (legacy_taa_wanted)
+		{
+			phase_ssfx_taa();
+		}
+	}
+
+	// 4b1b. SSS Motion Blur (skipped on SVP when r__svp_skip_motionblur is set)
+	if (!_menu_pp && RImplementation.o.ssfx_motionblur && ps_ssfx_motionblur.y > 0.0f && s_ssfx_motion_blur &&
+		!svp_dlss_skip_aa && !(svp_pass && ps_r__svp_skip_motionblur))
+	{
+		phase_ssfx_motion_blur();
 	}
 
 	// 4b2. 3DSS / True PIP Scope Reticle & Lens Composite (Main viewport only)
-	// When True PIP is OFF and Native TAA is active, defer legacy 3DSS until AFTER TAA so the zoomed scope stays crisp.
-	const bool defer_legacy_3dss = (isMain && !Device.true_pip_on && scope_3D_fake_enabled && native_taa_enabled);
+	// When True PIP is OFF and DLSS / FSR / Native TAA is active, defer legacy 3DSS until AFTER upscaling/TAA
+	// so the zoomed scope interior and reticle stay razor-sharp at full display resolution.
+	const bool isScaledMain = (isMain && !svp_pass && IsScaled() && rt_scene_aa && rt_scene_final);
+	const bool defer_legacy_3dss = (isMain && !Device.true_pip_on && scope_3D_fake_enabled &&
+		m_native_gfx && (isScaledMain || hw_upscaler_ready || native_taa_enabled));
 	if (isMain && !defer_legacy_3dss &&
 		(scope_3D_fake_enabled ||
 			(Device.true_pip_on &&
@@ -1635,17 +1773,24 @@ void CRenderTarget::phase_combine()
 	const bool run_legacy_dof = (ps_r2_ls_flags.test(R2FLAG_DOF) && !(svp_pass && ps_r__svp_skip_dof));
 	const bool run_legacy_pp_bloom = (!RImplementation.o.ssfx_bloom && !native_bloom_active);
 	const bool scope_needs_blur = (scope_fake_enabled || Device.IsRenderSVPActive() || !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty());
-	const bool need_phase_blur = (run_legacy_dof || run_legacy_pp_bloom || nvg_or_hv || scope_needs_blur || ps_r2_mask_control.x > 0.0f);
+	const bool need_phase_blur = (run_legacy_dof || run_legacy_fog_scat || run_legacy_pp_bloom || nvg_or_hv || scope_needs_blur || ps_r2_mask_control.x > 0.0f);
 	if (need_phase_blur && s_blur && rt_blur_2 && rt_blur_4 && rt_blur_8)
 		phase_blur();
 
-	// 4b4. Native Compute 6-Mip Karis Dual-Kawase Bloom (additive onto rt_Generic_0) OR legacy PP Bloom fallback
+	// 4b4. Native Compute 6-Mip Karis Dual-Kawase Bloom (additive onto rt_Generic_0) OR SSS Bloom OR legacy PP Bloom fallback
 	if (native_bloom_active && !_menu_pp && !nvg_or_hv)
 	{
 		if (rt_ssfx_bloom1)
 			clear_rt_neutral(rt_ssfx_bloom1, 0.0f, 0.0f, 0.0f, 0.0f);
 		if (!svp_pass || ps_r__svp_bloom)
 			m_native_gfx->DispatchAndExportBloom(gen0Rt, Width, Height, svp_pass);
+	}
+	else if (RImplementation.o.ssfx_bloom && s_ssfx_bloom)
+	{
+		if (!svp_pass || ps_r__svp_bloom)
+			phase_ssfx_bloom();
+		else if (rt_ssfx_bloom1)
+			clear_rt_neutral(rt_ssfx_bloom1, 0.0f, 0.0f, 0.0f, 0.0f);
 	}
 	else if (run_legacy_pp_bloom && s_pp_bloom)
 	{
@@ -1681,26 +1826,12 @@ void CRenderTarget::phase_combine()
 	if (scope_fake_enabled && !(Device.true_pip_on && Device.IsRenderSVPActive()) && !svp_pass && s_fakescope)
 		phase_fakescope();
 
-	// 4c. Anti-Aliasing (strict mutual exclusion: Native DX12 TAA+RCAS supersedes SMAA)
+	// 4c. Anti-Aliasing / Upscaling (strict mutual exclusion: Hardware Upscaler / Native TAA supersedes SMAA)
 	if (isMain)
 	{
-		if (native_taa_enabled)
+		if (hw_upscaler_ready || native_taa_enabled || legacy_taa_wanted || isScaledMain)
 		{
-			// Stamp True PIP TAA hard-skip mask into rt_ssfx_motion_vectors.a over the composited scope lens
-			if (ps_r__svp_taa_mask && Device.true_pip_on && Device.IsRenderSVPActive() &&
-				!RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty() && rt_ssfx_motion_vectors)
-			{
-				EnsureScopeShaders();
-				u_setrt(rt_ssfx_motion_vectors, nullptr, nullptr, nullptr);
-				draw_scope(s_svp_taa_stamp, []()
-				{
-					RCache.set_c("scope_phase", 0);
-					RCache.set_ColorWriteEnable(D3DCOLORWRITEENABLE_ALPHA);
-				});
-				RCache.set_ColorWriteEnable();
-			}
-			m_native_gfx->DispatchAndApplyTAA(gen0Rt, posRt, mvRt, Width, Height, false, m_taa_seed_history);
-			m_taa_seed_history = false;
+			phase_ssfx_taa();
 		}
 		else if (ps_smaa_quality > 0 && s_smaa)
 		{
@@ -1710,24 +1841,137 @@ void CRenderTarget::phase_combine()
 		{
 			m_native_gfx->InvalidateHistory();
 		}
+	}
 
-		if (defer_legacy_3dss && !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty())
+	if (ssfx_PrevPos_Required && rt_ssfx_prevPos && rt_Position)
+		copy_rt(rt_ssfx_prevPos, rt_Position);
+
+	// 4d. Switch to native display resolution after upscaling so post-DLSS 3DSS scopes, 3D PDA, combine_2 & phase_pp run at 100% display res
+	static const shared_str s_rtNameGeneric0(r2_RT_generic0);
+	static const shared_str s_rtNameAlbedo(r2_RT_albedo);
+	static const shared_str s_rtNameGeneric(r2_RT_generic);
+	static const shared_str s_rtNamePos(r2_RT_P);
+	if (isScaledMain)
+	{
+		SwitchToDisplayResolution();
+		if (rt_scene_aa && rt_scene_aa->pTexture)
+			RCache.override_Texture(s_rtNameGeneric0, rt_scene_aa->pTexture);
+		if (rt_upscaled_pos && rt_upscaled_pos->pTexture)
+			RCache.override_Texture(s_rtNamePos, rt_upscaled_pos->pTexture);
+	}
+
+	// 4e. Deferred legacy 3DSS reticle pass (r__svpscope 0 + DLSS/FSR/Native TAA) at full display resolution
+	bool displayDepthCopied = false;
+	if (isMain && defer_legacy_3dss && !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty())
+	{
+		if (isScaledMain && rt_scene_aa && rt_scene_final && rt_upscaled_pos && m_native_gfx)
+		{
+			static const shared_str s_rtNameGenericTemp("$user$generic_temp");
+			static const shared_str s_rtNameGeneric2(r2_RT_generic2);
+			static const shared_str s_rtNameHeat("$user$heat");
+
+			if (auto* scaledDepthRt = GetScaledDepthRt(); scaledDepthRt && HW.secret_pBaseZB)
+			{
+				m_native_gfx->CopyDepthToDsv(scaledDepthRt, HW.secret_pBaseZB, DisplayWidth, DisplayHeight);
+				displayDepthCopied = true;
+			}
+			else if (HW.secret_pBaseZB)
+			{
+				clear_dsv(HW.secret_pBaseZB, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0);
+			}
+
+			if (auto* sceneFinalRt = rtPtr(rt_scene_final); sceneFinalRt && rt_scene_aa && rt_scene_aa->pSurface)
+			{
+				m_native_gfx->CopyTextureToRtv(sceneFinalRt,
+					xrDX12::NativePass::SSrvBind::FromRT(rt_scene_aa->pSurface->renderTarget),
+					DisplayWidth, DisplayHeight);
+			}
+
+			RCache.override_Texture(s_rtNameGenericTemp, rt_scene_final->pTexture);
+			RCache.override_Texture(s_rtNameGeneric2, rt_upscaled_pos->pTexture);
+			if (rt_upscaled_heat && rt_upscaled_heat->pTexture)
+				RCache.override_Texture(s_rtNameHeat, rt_upscaled_heat->pTexture);
+
+			u_setrt(rt_scene_aa, rt_upscaled_pos, nullptr, HW.secret_pBaseZB);
+			RCache.set_CullMode(CULL_CCW);
+			RCache.set_Stencil(FALSE);
+			RCache.set_ColorWriteEnable();
+
+			RImplementation.render_Reticle();
+
+			if (rt_Generic_temp && rt_Generic_temp->pTexture)
+				RCache.override_Texture(s_rtNameGenericTemp, rt_Generic_temp->pTexture);
+			if (rt_Generic_2 && rt_Generic_2->pTexture)
+				RCache.override_Texture(s_rtNameGeneric2, rt_Generic_2->pTexture);
+			if (rt_Heat && rt_Heat->pTexture)
+				RCache.override_Texture(s_rtNameHeat, rt_Heat->pTexture);
+		}
+		else
+		{
 			phase_3DSSReticle();
+		}
+	}
 
-		// Clear True PIP / 3DSS capture maps at main-pass tail after every consumer
+	// Clear True PIP / 3DSS capture maps at main-pass tail after every consumer
+	if (isMain)
+	{
 		RImplementation.GMBase.RGraph.mapScopeHUDSorted.clear();
 		RImplementation.GMBase.RGraph.mapScopeHUDObjective.clear();
 		RImplementation.GMBase.RGraph.mapReflexHUDSorted.clear();
 		RImplementation.GMBase.RGraph.mapTransparentHUDSorted.clear();
 	}
 
-	// 5. Final Combine 2 + Tonemapping (routes through rt_Color -> phase_pp when radiation/psi/damage/colormaps active)
+	// 4f. Post-upscaling 100% native display-resolution HUD screens (3D PDA pda_overlay & :afterupscaling(true) shaders)
+	if (isMain && !svp_pass && !RImplementation.GMBase.RGraph.mapHUDAfterUpscaling.empty())
+	{
+		if (isScaledMain && rt_scene_aa)
+		{
+			if (!displayDepthCopied)
+			{
+				if (auto* scaledDepthRt = GetScaledDepthRt(); scaledDepthRt && HW.secret_pBaseZB && m_native_gfx)
+				{
+					m_native_gfx->CopyDepthToDsv(scaledDepthRt, HW.secret_pBaseZB, DisplayWidth, DisplayHeight);
+					displayDepthCopied = true;
+				}
+				else if (HW.secret_pBaseZB)
+				{
+					clear_dsv(HW.secret_pBaseZB, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0);
+				}
+			}
+			u_setrt(rt_scene_aa, nullptr, nullptr, HW.secret_pBaseZB);
+		}
+		else
+		{
+			u_setrt(rt_Generic_0, nullptr, nullptr, baseZB);
+		}
+		RCache.set_CullMode(CULL_CCW);
+		RCache.set_Stencil(FALSE);
+		RCache.set_ColorWriteEnable();
+		RImplementation.GMBase.r_dsgraph_render_hud_after_upscaling();
+	}
+	else if (isMain && !RImplementation.GMBase.RGraph.mapHUDAfterUpscaling.empty())
+	{
+		RImplementation.GMBase.RGraph.mapHUDAfterUpscaling.clear();
+	}
+
+	// 5. Final Combine 2 + Tonemapping (routes through rt_scene_final/rt_Color -> phase_pp when active)
 	const bool run_engine_pp = (isMain && !_menu_pp &&
-		s_postprocess && rt_Color && (u_need_PP() || RImplementation.m_bMakeAsyncSS));
-	if (run_engine_pp)
-		u_setrt(rt_Color, nullptr, nullptr, baseZB);
+		s_postprocess && (isScaledMain ? rt_scene_final != nullptr : rt_Color != nullptr) &&
+		(u_need_PP() || RImplementation.m_bMakeAsyncSS));
+	if (isScaledMain)
+	{
+		if (run_engine_pp)
+			u_setrt(rt_scene_final, nullptr, nullptr, HW.secret_pBaseZB);
+		else
+			u_setrt(Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, HW.secret_pBaseRT, nullptr, nullptr, HW.secret_pBaseZB);
+	}
 	else
-		u_setrt(Width, Height, baseRT, nullptr, nullptr, baseZB);
+	{
+		if (run_engine_pp)
+			u_setrt(rt_Color, nullptr, nullptr, baseZB);
+		else
+			u_setrt(Width, Height, baseRT, nullptr, nullptr, baseZB);
+	}
 	RCache.set_CullMode(CULL_NONE);
 	RCache.set_Stencil(FALSE);
 
@@ -1741,8 +1985,8 @@ void CRenderTarget::phase_combine()
 			Fvector4 uv5, uv6;
 		};
 
-		const float _w = float(Width);
-		const float _h = float(Height);
+		const float _w = float(Device.m_rt_view.dwWidth);
+		const float _h = float(Device.m_rt_view.dwHeight);
 		const float ddw = 1.0f / _w;
 		const float ddh = 1.0f / _h;
 		const Fvector2 p0{ 0.5f / _w, 0.5f / _h };
@@ -1795,9 +2039,110 @@ void CRenderTarget::phase_combine()
 	if (isMain && g_pGamePersistent && ps_r2_anomaly_flags.test(R2_AN_FLAG_FLARES) && ps_r2_heatvision == 0)
 		g_pGamePersistent->Environment().RenderFlares();
 
+	phase_bus(ShaderBus::stage_post);
+
 	// Engine Post-Process (radiation noise, psi/concussion duality, hit/bleed tint, blowout color maps) -> Backbuffer
 	if (run_engine_pp)
+	{
+		static const shared_str s_rtNameSceneFinal(r2_RT_scene_final);
+		static const shared_str s_rtNameSceneAA(r2_RT_scene_aa);
+		if (isScaledMain)
+		{
+			RCache.override_Texture(s_rtNameAlbedo, rt_scene_final->pTexture);
+			RCache.override_Texture(s_rtNameGeneric, rt_scene_final->pTexture);
+			RCache.override_Texture(s_rtNameSceneFinal, rt_scene_final->pTexture);
+			RCache.override_Texture(s_rtNameSceneAA, rt_scene_aa->pTexture);
+		}
+		else if (isMain)
+		{
+			if (rt_Color && rt_Color->pTexture)
+				RCache.override_Texture(s_rtNameSceneFinal, rt_Color->pTexture);
+			if (rt_Generic_0 && rt_Generic_0->pTexture)
+				RCache.override_Texture(s_rtNameSceneAA, rt_Generic_0->pTexture);
+		}
 		phase_pp();
+	}
+
+	if (isScaledMain)
+	{
+		if (rt_Generic_0 && rt_Generic_0->pTexture) RCache.override_Texture(s_rtNameGeneric0, rt_Generic_0->pTexture);
+		if (rt_Color && rt_Color->pTexture)         RCache.override_Texture(s_rtNameAlbedo, rt_Color->pTexture);
+		if (rt_Generic && rt_Generic->pTexture)     RCache.override_Texture(s_rtNameGeneric, rt_Generic->pTexture);
+		if (rt_Position && rt_Position->pTexture)   RCache.override_Texture(s_rtNamePos, rt_Position->pTexture);
+	}
+
+	if (isMain)
+	{
+		// 5b. NVIDIA Streamline DX12 DLSS-G Frame Generation (2x/3x/4x MFG, HUD-less backbuffer snapshot before 2D UI)
+		auto& slMgr = CStreamlineManager::Instance();
+		if (slMgr.IsDlssGSupported())
+		{
+			if (ps_r5_dlss_fg > 0 && !_menu_pp && m_native_gfx)
+			{
+				auto& dev = xrDX12::CDx12Device::Instance();
+				ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
+				auto* mvTex = CNativeUpscalerManager::Instance().GetLastPreparedMvTex();
+				if (!mvTex && rt_Position && rt_Position->pSurface)
+				{
+					auto* rawMvRt = (rt_ssfx_motion_vectors && rt_ssfx_motion_vectors->pSurface)
+						? rt_ssfx_motion_vectors->pSurface->renderTarget : nullptr;
+					xrDX12::CDx12NativeTexture2D* dummyReact = nullptr;
+					m_native_gfx->PrepareUpscalerMotionVectors(rt_Position->pSurface->renderTarget, rawMvRt,
+						Width, Height, &mvTex, &dummyReact);
+				}
+				ID3D12Resource* hudLessRes = dev.GetCurrentBackBuffer();
+				ID3D12Resource* depthRes = GetHardwareDepthResource();
+				if (cmd && hudLessRes && depthRes && mvTex && mvTex->IsValid())
+				{
+					auto* scaledDepthRt = GetScaledDepthRt();
+					if (scaledDepthRt)
+						scaledDepthRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceCS);
+					else
+					{
+						D3D12_RESOURCE_BARRIER b{};
+						b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+						b.Transition.pResource = depthRes;
+						b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+						b.Transition.StateBefore = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+						b.Transition.StateAfter = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+						cmd->ResourceBarrier(1, &b);
+					}
+					mvTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
+					slMgr.UpdateFrameGeneration(cmd, ps_r5_dlss_fg,
+						hudLessRes, D3D12_RESOURCE_STATE_RENDER_TARGET,
+						depthRes, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+						mvTex->GetResource(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+						Width, Height, DisplayWidth, DisplayHeight,
+						dev.GetBackBufferFormat(), xrDX12::kMaxFramesInFlight);
+
+					if (scaledDepthRt)
+						scaledDepthRt->TransitionTo(cmd, xrDX12::EResourceState::DepthWrite);
+					else
+					{
+						D3D12_RESOURCE_BARRIER b{};
+						b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+						b.Transition.pResource = depthRes;
+						b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+						b.Transition.StateBefore = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+						b.Transition.StateAfter = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+						cmd->ResourceBarrier(1, &b);
+					}
+					ID3D12DescriptorHeap* heaps[2] = { dev.GetSrvUavHeap().GetHeap(), dev.GetSamplerHeap().GetHeap() };
+					cmd->SetDescriptorHeaps(2, heaps);
+					xrDX12::CDx12Backend::Instance().InvalidateBoundPipeline();
+					RCache.Invalidate(false);
+					RCache.MarkRTDirty();
+				}
+			}
+			else if (slMgr.IsDlssGActive())
+			{
+				slMgr.DisableFrameGeneration();
+			}
+		}
+
+		bus_readback_capture(ShaderBus::readback_backbuffer, nullptr);
+	}
 
 	RCache.set_Stencil(FALSE);
 }
@@ -1851,6 +2196,468 @@ void CRenderTarget::phase_smaa()
 	copy_rt(rt_Generic_0, rt_Generic);
 }
 
-void CRenderTarget::phase_combine_volumetric() {}
+void CRenderTarget::phase_combine_volumetric()
+{
+	if (!s_combine_volumetric || !s_combine_volumetric->E[0])
+		return;
+	u32 Offset = 0;
+	u_setrt(rt_Generic_0, rt_Generic_1, nullptr, baseZB);
+	RCache.set_ColorWriteEnable(D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
+	FVF::TL* pv = static_cast<FVF::TL*>(RCache.Vertex.Lock(4, g_combine->vb_stride, Offset));
+	pv->set(-1,  1, 0, 1, 0, 0, 1); ++pv;
+	pv->set(-1, -1, 0, 0, 0, 0, 0); ++pv;
+	pv->set( 1,  1, 1, 1, 0, 1, 1); ++pv;
+	pv->set( 1, -1, 1, 0, 0, 1, 0); ++pv;
+	RCache.Vertex.Unlock(4, g_combine->vb_stride);
+	RCache.set_Element(s_combine_volumetric->E[0]);
+	RCache.set_CullMode(CULL_NONE);
+	RCache.set_Geometry(g_combine);
+	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+	RCache.set_ColorWriteEnable();
+}
+
+void CRenderTarget::phase_rain()
+{
+	u_setrt(rt_Color, nullptr, nullptr, baseZB);
+	RImplementation.rmNormal();
+}
+
+void CRenderTarget::phase_ssfx_rain()
+{
+	if (!s_ssfx_rain || !s_ssfx_rain->E[0] || !rt_ssfx_rain)
+		return;
+	u32 Offset = 0;
+	const u32 C = color_rgba(0, 0, 0, 255);
+	const float w = float(Device.m_rt_view.dwWidth);
+	const float h = float(Device.m_rt_view.dwHeight);
+
+	u_setrt(rt_ssfx_rain, nullptr, nullptr, nullptr);
+	set_viewport_size(HW.pContext, float(rt_ssfx_rain->dwWidth), float(rt_ssfx_rain->dwHeight));
+	RCache.set_CullMode(CULL_NONE);
+	RCache.set_Stencil(FALSE);
+
+	FVF::TL* pv = static_cast<FVF::TL*>(RCache.Vertex.Lock(4, g_combine->vb_stride, Offset));
+	pv->set(0, h, EPS_S, 1.0f, C, 0.0f, 1.0f); ++pv;
+	pv->set(0, 0, EPS_S, 1.0f, C, 0.0f, 0.0f); ++pv;
+	pv->set(w, h, EPS_S, 1.0f, C, 1.0f, 1.0f); ++pv;
+	pv->set(w, 0, EPS_S, 1.0f, C, 1.0f, 0.0f); ++pv;
+	RCache.Vertex.Unlock(4, g_combine->vb_stride);
+
+	RCache.set_Element(s_ssfx_rain->E[0]);
+	RCache.set_Geometry(g_combine);
+	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+	set_viewport_size(HW.pContext, w, h);
+}
+
+void CRenderTarget::draw_rain(light& RainSetup)
+{
+	if (!s_rain || !s_rain->E[1] || !s_rain->E[2] || !s_rain->E[3] || !g_pGamePersistent || !g_pGamePersistent->Environment().CurrentEnv)
+		return;
+
+	const float fRainFactor = g_pGamePersistent->Environment().CurrentEnv->rain_density;
+	u32 Offset = 0;
+	const u32 C = color_rgba(255, 255, 255, 255);
+	const float _w = float(Device.m_rt_view.dwWidth);
+	const float _h = float(Device.m_rt_view.dwHeight);
+	const float d_W = 1.0f;
+
+	Fvector L_dir, W_dirX, W_dirZ;
+	Device.m_rt_view.mView.transform_dir(L_dir, RainSetup.direction);
+	L_dir.normalize();
+	Device.m_rt_view.mView.transform_dir(W_dirX, Fvector().set(1.0f, 0.0f, 0.0f));
+	W_dirX.normalize();
+	Device.m_rt_view.mView.transform_dir(W_dirZ, Fvector().set(0.0f, 0.0f, 1.0f));
+	W_dirZ.normalize();
+
+	const float fRainFar = (ps_ssfx_gloss_method == 0) ? ps_r3_dyn_wet_surf_far : 250.0f;
+	Fvector center_pt;
+	center_pt.mad(Device.m_rt_view.vCameraPosition, Device.m_rt_view.vCameraDirection, fRainFar);
+	Device.m_rt_view.mFullTransform.transform(center_pt);
+	const float d_Z = center_pt.z;
+
+	const float fRange = 1.0f;
+	const float fBias = -0.0001f;
+	const float smapsize = float(RImplementation.o.smapsize);
+	const float fTexelOffs = 0.5f / smapsize;
+	const float view_dimX = float(RainSetup.X.D.maxX - RainSetup.X.D.minX) / smapsize;
+	const float view_dimY = view_dimX;
+	const float view_sx = float(RainSetup.X.D.minX) / smapsize;
+	const float view_sy = float(RainSetup.X.D.minY) / smapsize;
+	Fmatrix m_TexelAdjust = {
+		view_dimX / 2.f, 0.0f, 0.0f, 0.0f,
+		0.0f, -view_dimY / 2.f, 0.0f, 0.0f,
+		0.0f, 0.0f, fRange, 0.0f,
+		view_dimX / 2.f + view_sx + fTexelOffs, view_dimY / 2.f + view_sy + fTexelOffs, fBias, 1.0f
+	};
+
+	Fmatrix m_shadow;
+	{
+		FPU::m64r();
+		Fmatrix xf_project;
+		xf_project.mul(m_TexelAdjust, RainSetup.X.D.combine);
+		m_shadow.mul(xf_project, Device.m_rt_view.mInvView);
+		FPU::m24r();
+	}
+
+	Fmatrix m_clouds_shadow;
+	{
+		Fmatrix m_xform;
+		m_xform.identity();
+		m_clouds_shadow.mul(m_xform, Device.m_rt_view.mInvView);
+	}
+
+	const float scale_X = _w / float(TEX_jitter);
+	FVF::TL2uv* pv = static_cast<FVF::TL2uv*>(RCache.Vertex.Lock(4, g_combine_2UV->vb_stride, Offset));
+	pv->set(-1, -1, d_Z, d_W, C, 0, 1, 0, scale_X); ++pv;
+	pv->set(-1,  1, d_Z, d_W, C, 0, 0, 0, 0);       ++pv;
+	pv->set( 1, -1, d_Z, d_W, C, 1, 1, scale_X, scale_X); ++pv;
+	pv->set( 1,  1, d_Z, d_W, C, 1, 0, scale_X, 0); ++pv;
+	RCache.Vertex.Unlock(4, g_combine_2UV->vb_stride);
+	RCache.set_Geometry(g_combine_2UV);
+
+	// 1. Patch normal -> rt_Accumulator
+	u_setrt(rt_Accumulator, nullptr, nullptr, baseZB);
+	RCache.set_Element(s_rain->E[1]);
+	RCache.set_c("Ldynamic_dir", L_dir.x, L_dir.y, L_dir.z, 0.0f);
+	RCache.set_c("WorldX", W_dirX.x, W_dirX.y, W_dirX.z, 0.0f);
+	RCache.set_c("WorldZ", W_dirZ.x, W_dirZ.y, W_dirZ.z, 0.0f);
+	RCache.set_c("m_shadow", m_shadow);
+	RCache.set_c("m_sunmask", m_clouds_shadow);
+	RCache.set_c("RainDensity", fRainFactor, 0.0f, 0.0f, 0.0f);
+	RCache.set_c("RainFallof", ps_r3_dyn_wet_surf_near, ps_r3_dyn_wet_surf_far, 0.0f, 0.0f);
+	RCache.set_Stencil(TRUE, D3DCMP_EQUAL, 0x01, 0x01, 0);
+	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+
+	// 2. Apply normal -> rt_Position
+	u_setrt(rt_Position, nullptr, nullptr, baseZB);
+	RCache.set_Element(s_rain->E[2]);
+	RCache.set_c("Ldynamic_dir", L_dir.x, L_dir.y, L_dir.z, 0.0f);
+	RCache.set_c("m_shadow", m_shadow);
+	RCache.set_c("m_sunmask", m_clouds_shadow);
+	RCache.set_Stencil(TRUE, D3DCMP_EQUAL, 0x01, 0x01, 0);
+	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+
+	// 3. Apply gloss -> rt_Color
+	u_setrt(rt_Color, nullptr, nullptr, baseZB);
+	RCache.set_Element(s_rain->E[3]);
+	RCache.set_c("Ldynamic_dir", L_dir.x, L_dir.y, L_dir.z, 0.0f);
+	RCache.set_c("m_shadow", m_shadow);
+	RCache.set_c("m_sunmask", m_clouds_shadow);
+	RCache.set_Stencil(TRUE, D3DCMP_EQUAL, 0x01, 0x01, 0);
+	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+}
+
+void CRenderTarget::phase_ssfx_ao()
+{
+	if (!s_ssfx_ao || !s_ssfx_ao->E[0] || !s_ssfx_ao->E[1] || !s_ssfx_ao->E[2])
+		return;
+	u32 Offset = 0;
+	const u32 C = color_rgba(0, 0, 0, 255);
+	const float d_Z = EPS_S, d_W = 1.0f;
+	const float w = float(Device.m_rt_view.dwWidth);
+	const float h = float(Device.m_rt_view.dwHeight);
+	const float ScaleFactor = std::min(std::max(ps_ssfx_ao.x, 1.0f), 8.0f);
+	const float scale_X = w / ScaleFactor;
+	const float scale_Y = h / ScaleFactor;
+	const Fvector2 p0{ 0.0f, 0.0f };
+	Fvector2 p1{ 1.0f / ScaleFactor, 1.0f / ScaleFactor };
+
+	auto emitQuad = [&]()
+	{
+		FVF::TL* pv = static_cast<FVF::TL*>(RCache.Vertex.Lock(4, g_combine->vb_stride, Offset));
+		pv->set(0, h, d_Z, d_W, C, p0.x, p1.y); ++pv;
+		pv->set(0, 0, d_Z, d_W, C, p0.x, p0.y); ++pv;
+		pv->set(w, h, d_Z, d_W, C, p1.x, p1.y); ++pv;
+		pv->set(w, 0, d_Z, d_W, C, p1.x, p0.y); ++pv;
+		RCache.Vertex.Unlock(4, g_combine->vb_stride);
+		RCache.set_Geometry(g_combine);
+		RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+	};
+
+	u_setrt(rt_ssfx_temp, nullptr, nullptr, nullptr);
+	RCache.set_CullMode(CULL_NONE);
+	RCache.set_Stencil(FALSE);
+	set_viewport_size(HW.pContext, scale_X, scale_Y);
+	RCache.set_Element(s_ssfx_ao->E[0]);
+	RCache.set_c("ao_setup", ps_ssfx_ao);
+	RCache.set_c("m_current", Matrix_current);
+	RCache.set_c("m_previous", Matrix_previous);
+	emitQuad();
+
+	copy_rt(rt_ssfx_ao, rt_ssfx_temp);
+
+	p1.set(1.0f, 1.0f);
+	set_viewport_size(HW.pContext, w, h);
+
+	const float steps[4] = { 0.25f, 0.5f, 0.75f, 1.0f };
+	for (int p = 0; p < 4; ++p)
+	{
+		u_setrt((p & 1) ? rt_ssfx_temp : rt_ssfx_temp3, nullptr, nullptr, nullptr);
+		RCache.set_CullMode(CULL_NONE);
+		RCache.set_Stencil(FALSE);
+		RCache.set_Element(s_ssfx_ao->E[(p & 1) ? 2 : 1]);
+		RCache.set_c("blur_setup", (p == 0) ? ps_ssfx_ao.x : 1.0f, steps[p], scale_X, scale_Y);
+		RCache.set_c("ao_setup", ps_ssfx_ao);
+		emitQuad();
+	}
+	set_viewport_size(HW.pContext, w, h);
+}
+
+void CRenderTarget::phase_ssfx_il()
+{
+	if (!s_ssfx_ao || !s_ssfx_ao->E[3] || !s_ssfx_ao->E[4] || !s_ssfx_ao->E[5])
+		return;
+	u32 Offset = 0;
+	const u32 C = color_rgba(0, 0, 0, 255);
+	const float d_Z = EPS_S, d_W = 1.0f;
+	const float w = float(Device.m_rt_view.dwWidth);
+	const float h = float(Device.m_rt_view.dwHeight);
+	const float ScaleFactor = std::min(std::max(ps_ssfx_il.x, 1.0f), 8.0f);
+	const float scale_X = w / ScaleFactor;
+	const float scale_Y = h / ScaleFactor;
+	const Fvector2 p0{ 0.0f, 0.0f };
+	const Fvector2 p1{ 1.0f / ScaleFactor, 1.0f / ScaleFactor };
+
+	auto emitQuad = [&]()
+	{
+		FVF::TL* pv = static_cast<FVF::TL*>(RCache.Vertex.Lock(4, g_combine->vb_stride, Offset));
+		pv->set(0, h, d_Z, d_W, C, p0.x, p1.y); ++pv;
+		pv->set(0, 0, d_Z, d_W, C, p0.x, p0.y); ++pv;
+		pv->set(w, h, d_Z, d_W, C, p1.x, p1.y); ++pv;
+		pv->set(w, 0, d_Z, d_W, C, p1.x, p0.y); ++pv;
+		RCache.Vertex.Unlock(4, g_combine->vb_stride);
+		RCache.set_Geometry(g_combine);
+		RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+	};
+
+	u_setrt(rt_ssfx_temp2, nullptr, nullptr, nullptr);
+	RCache.set_CullMode(CULL_NONE);
+	RCache.set_Stencil(FALSE);
+	set_viewport_size(HW.pContext, scale_X, scale_Y);
+	RCache.set_Element(s_ssfx_ao->E[3]);
+	RCache.set_c("ao_setup", ps_ssfx_il);
+	RCache.set_c("m_current", Matrix_current);
+	RCache.set_c("m_previous", Matrix_previous);
+	emitQuad();
+
+	copy_rt(rt_ssfx_il, rt_ssfx_temp2);
+
+	const float steps[4] = { 0.25f, 0.5f, 0.75f, 1.0f };
+	for (int p = 0; p < 4; ++p)
+	{
+		u_setrt((p & 1) ? rt_ssfx_temp2 : rt_ssfx_temp3, nullptr, nullptr, nullptr);
+		RCache.set_CullMode(CULL_NONE);
+		RCache.set_Stencil(FALSE);
+		set_viewport_size(HW.pContext, scale_X, scale_Y);
+		RCache.set_Element(s_ssfx_ao->E[(p & 1) ? 5 : 4]);
+		RCache.set_c("blur_setup", 1.0f, steps[p], scale_X, scale_Y);
+		RCache.set_c("ao_setup", ps_ssfx_il);
+		emitQuad();
+	}
+	set_viewport_size(HW.pContext, w, h);
+}
+
+void CRenderTarget::phase_ssfx_bloom()
+{
+	if (!s_ssfx_bloom || !s_ssfx_bloom_downsample || !s_ssfx_bloom_upsample || !rt_ssfx_bloom1)
+		return;
+	u32 Offset = 0;
+	const u32 C = color_rgba(0, 0, 0, 0);
+	const float w = float(Device.m_rt_view.dwWidth);
+	const float h = float(Device.m_rt_view.dwHeight);
+
+	auto emitQuad = [&]()
+	{
+		FVF::TL* pv = static_cast<FVF::TL*>(RCache.Vertex.Lock(4, g_combine->vb_stride, Offset));
+		pv->set(0, h, EPS_S, 1.0f, C, 0.0f, 1.0f); ++pv;
+		pv->set(0, 0, EPS_S, 1.0f, C, 0.0f, 0.0f); ++pv;
+		pv->set(w, h, EPS_S, 1.0f, C, 1.0f, 1.0f); ++pv;
+		pv->set(w, 0, EPS_S, 1.0f, C, 1.0f, 0.0f); ++pv;
+		RCache.Vertex.Unlock(4, g_combine->vb_stride);
+		RCache.set_Geometry(g_combine);
+		RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+	};
+
+	// Bloom build (half res)
+	u_setrt(rt_ssfx_bloom1, nullptr, nullptr, nullptr);
+	set_viewport_size(HW.pContext, float(rt_ssfx_bloom1->dwWidth), float(rt_ssfx_bloom1->dwHeight));
+	RCache.set_CullMode(CULL_NONE);
+	RCache.set_Stencil(FALSE);
+	RCache.set_Element(s_ssfx_bloom->E[0]);
+	emitQuad();
+
+	// Lens flare (when gasmask active)
+	if (ps_r2_mask_control.x > 0.0f && s_ssfx_bloom_lens && rt_ssfx_bloom_tmp4 && rt_ssfx_bloom_tmp4_2 && rt_ssfx_bloom_lens)
+	{
+		u_setrt(rt_ssfx_bloom_tmp4, nullptr, nullptr, nullptr);
+		set_viewport_size(HW.pContext, float(rt_ssfx_bloom_tmp4->dwWidth), float(rt_ssfx_bloom_tmp4->dwHeight));
+		RCache.set_CullMode(CULL_NONE);
+		RCache.set_Stencil(FALSE);
+		RCache.set_Element(s_ssfx_bloom_lens->E[0]);
+		emitQuad();
+
+		ref_rt* rt_LensBlur[2] = { &rt_ssfx_bloom_tmp4_2, &rt_ssfx_bloom_lens };
+		for (int lb = 0; lb < 2; ++lb)
+		{
+			u_setrt(*rt_LensBlur[lb], nullptr, nullptr, nullptr);
+			set_viewport_size(HW.pContext, float((*rt_LensBlur[lb])->dwWidth), float((*rt_LensBlur[lb])->dwHeight));
+			RCache.set_CullMode(CULL_NONE);
+			RCache.set_Stencil(FALSE);
+			RCache.set_Element(s_ssfx_bloom_lens->E[1 + lb]);
+			RCache.set_c("blur_setup", w / 4.0f, h / 4.0f, 0.0f, 2.0f + 3.0f * lb);
+			emitQuad();
+		}
+	}
+
+	ref_rt* rt_Down[6] = { &rt_ssfx_bloom_tmp2, &rt_ssfx_bloom_tmp4, &rt_ssfx_bloom_tmp8, &rt_ssfx_bloom_tmp16, &rt_ssfx_bloom_tmp32, &rt_ssfx_bloom_tmp64 };
+	for (int ds = 0; ds < 6; ++ds)
+	{
+		const int s = 1 << (ds + 1);
+		u_setrt(*rt_Down[ds], nullptr, nullptr, nullptr);
+		set_viewport_size(HW.pContext, float((*rt_Down[ds])->dwWidth), float((*rt_Down[ds])->dwHeight));
+		RCache.set_CullMode(CULL_NONE);
+		RCache.set_Stencil(FALSE);
+		RCache.set_Element(s_ssfx_bloom_downsample->E[ds]);
+		RCache.set_c("blur_setup", w / float(s), h / float(s), 0.0f, ps_ssfx_bloom_2.x);
+		emitQuad();
+	}
+
+	ref_rt* rt_Up[5] = { &rt_ssfx_bloom_tmp32_2, &rt_ssfx_bloom_tmp16_2, &rt_ssfx_bloom_tmp8_2, &rt_ssfx_bloom_tmp4_2, &rt_ssfx_bloom_tmp2 };
+	for (int us = 0; us < 5; ++us)
+	{
+		const int s = 1 << (5 - us);
+		u_setrt(*rt_Up[us], nullptr, nullptr, nullptr);
+		set_viewport_size(HW.pContext, float((*rt_Up[us])->dwWidth), float((*rt_Up[us])->dwHeight));
+		RCache.set_CullMode(CULL_NONE);
+		RCache.set_Stencil(FALSE);
+		RCache.set_Element(s_ssfx_bloom_upsample->E[us]);
+		RCache.set_c("blur_setup", w / float(s), h / float(s), 0.0f, ps_ssfx_bloom_2.x);
+		emitQuad();
+	}
+
+	// Combine -> rt_ssfx_bloom1
+	u_setrt(rt_ssfx_bloom1, nullptr, nullptr, nullptr);
+	set_viewport_size(HW.pContext, float(rt_ssfx_bloom1->dwWidth), float(rt_ssfx_bloom1->dwHeight));
+	RCache.set_CullMode(CULL_NONE);
+	RCache.set_Stencil(FALSE);
+	RCache.set_Element(s_ssfx_bloom->E[1]);
+	RCache.set_c("mask_control", ps_r2_mask_control.x, ps_r2_mask_control.y, ps_r2_mask_control.z, ps_r2_mask_control.w);
+	emitQuad();
+
+	set_viewport_size(HW.pContext, w, h);
+}
+
+void CRenderTarget::phase_ssfx_taa()
+{
+	const bool isSVPPass = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
+
+	// True PIP TAA hard-skip mask over the composited scope lens (shared by Native TAA, DLSS, FSR, and legacy SSFX TAA)
+	if (ps_r__svp_taa_mask && Device.true_pip_on && !isSVPPass && isMain && Device.IsRenderSVPActive() &&
+		!RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty() && rt_ssfx_motion_vectors)
+	{
+		EnsureScopeShaders();
+		u_setrt(rt_ssfx_motion_vectors, nullptr, nullptr, nullptr);
+		draw_scope(s_svp_taa_stamp, []()
+		{
+			RCache.set_c("scope_phase", 0);
+			RCache.set_ColorWriteEnable(D3DCOLORWRITEENABLE_ALPHA);
+		});
+		RCache.set_ColorWriteEnable();
+	}
+
+	// Unified DX12 Upscaler & Temporal AA (DLSS 4.5 / FSR 3.1.2 DX12 / Native Compute TAA + RCAS)
+	const bool isScaledMain = (isMain && !isSVPPass && IsScaled() && rt_scene_aa && rt_scene_aa->pSurface);
+	const bool native_temporal_wanted = (ps_r4_native_graphics != 0) &&
+		((ps_r4_upscaler >= 2) || (ps_r4_upscaler == 1 && ps_r4_native_taa != 0));
+	if ((native_temporal_wanted || isScaledMain) && m_native_gfx &&
+		rt_Generic_0 && rt_Generic_0->pSurface && rt_Position && rt_Position->pSurface)
+	{
+		auto* gen0Rt = rt_Generic_0->pSurface->renderTarget;
+		auto* outRt  = isScaledMain ? rt_scene_aa->pSurface->renderTarget : gen0Rt;
+		auto* posRt  = rt_Position->pSurface->renderTarget;
+		auto* mvRt   = (rt_ssfx_motion_vectors && rt_ssfx_motion_vectors->pSurface)
+			? rt_ssfx_motion_vectors->pSurface->renderTarget : nullptr;
+
+		SNativeUpscalerInputs uin{};
+		uin.colorInputRt = gen0Rt;
+		uin.colorOutputRt = outRt;
+		uin.posRt = posRt;
+		uin.mvRt = mvRt;
+		uin.depthRt = GetScaledDepthRt();
+		uin.depthRes = GetHardwareDepthResource();
+		uin.frameIndex = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
+		uin.renderWidth = Width;
+		uin.renderHeight = Height;
+		uin.displayWidth = isScaledMain ? DisplayWidth : Width;
+		uin.displayHeight = isScaledMain ? DisplayHeight : Height;
+		uin.dlssPreset = ps_r4_dlss_preset;
+		uin.sharpness = clampr(ps_r4_native_rcas_sharpness, 0.0f, 1.0f);
+		uin.isSVP = isSVPPass;
+		uin.isHDR = true;
+		uin.resetHistory = m_taa_seed_history;
+
+		const u32 vendorId = xrDX12::CDx12Device::Instance().GetCaps().vendorId;
+		CNativeUpscalerManager::Instance().Evaluate(
+			m_native_gfx, ps_r4_upscaler, ps_r4_upscaler_quality, vendorId, uin);
+		m_taa_seed_history = false;
+
+		if (isScaledMain && rt_upscaled_pos && rt_upscaled_pos->pSurface)
+		{
+			auto* heatRt = (rt_Heat && rt_Heat->pSurface) ? rt_Heat->pSurface->renderTarget : nullptr;
+			auto* dstHeatRt = (rt_upscaled_heat && rt_upscaled_heat->pSurface) ? rt_upscaled_heat->pSurface->renderTarget : nullptr;
+			m_native_gfx->UpscalePosAndHeat(posRt, heatRt, rt_upscaled_pos->pSurface->renderTarget, dstHeatRt,
+				DisplayWidth, DisplayHeight);
+		}
+		return;
+	}
+
+	if (ps_r4_native_graphics != 0 || !RImplementation.o.ssfx_taa || !s_ssfx_taa || !s_ssfx_taa->E[0] || !s_ssfx_taa->E[1] || !s_ssfx_taa->E[2])
+		return;
+
+	if (m_taa_seed_history)
+	{
+		m_taa_seed_history = false;
+		copy_rt(rt_ssfx_prev_frame, rt_Generic_0);
+	}
+
+	u32 Offset = 0;
+	const u32 C = color_rgba(255, 255, 255, 255);
+	const float w = float(Device.m_rt_view.dwWidth);
+	const float h = float(Device.m_rt_view.dwHeight);
+
+	auto emitQuad = [&]()
+	{
+		FVF::TL* pv = static_cast<FVF::TL*>(RCache.Vertex.Lock(4, g_combine->vb_stride, Offset));
+		pv->set(0, h, EPS_S, 1.0f, C, 0.0f, 1.0f); ++pv;
+		pv->set(0, 0, EPS_S, 1.0f, C, 0.0f, 0.0f); ++pv;
+		pv->set(w, h, EPS_S, 1.0f, C, 1.0f, 1.0f); ++pv;
+		pv->set(w, 0, EPS_S, 1.0f, C, 1.0f, 0.0f); ++pv;
+		RCache.Vertex.Unlock(4, g_combine->vb_stride);
+		RCache.set_Geometry(g_combine);
+		RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+	};
+
+	u_setrt(rt_ssfx_accum, nullptr, nullptr, nullptr);
+	RCache.set_CullMode(CULL_NONE);
+	RCache.set_Stencil(FALSE);
+	RCache.set_Element(s_ssfx_taa->E[0]);
+	emitQuad();
+	copy_rt(rt_ssfx_taa, rt_ssfx_accum);
+
+	u_setrt(rt_Color, nullptr, nullptr, nullptr);
+	RCache.set_CullMode(CULL_NONE);
+	RCache.set_Stencil(FALSE);
+	RCache.set_Element(s_ssfx_taa->E[1]);
+	emitQuad();
+	copy_rt(rt_ssfx_prev_frame, rt_Color);
+
+	u_setrt(rt_Generic_0, nullptr, nullptr, nullptr);
+	RCache.set_CullMode(CULL_NONE);
+	RCache.set_Stencil(FALSE);
+	RCache.set_Element(s_ssfx_taa->E[2]);
+	RCache.set_c("taa_setup", ps_ssfx_taa);
+	emitQuad();
+}
+
 void CRenderTarget::phase_menu_pp() { RImplementation.render_menu(); }
 void CRenderTarget::phase_copy_to_backbuffer(const ref_rt& /*src*/) {}

@@ -38,8 +38,7 @@ public:
 		xrDX12::CDx12NativeTexture3D& stbnTex,
 		const xrDX12::NativePass::SSrvBind& dynLightsSrv,
 		u32 dynLightCount,
-		u32 width, u32 height,
-		bool ssgiActive);
+		u32 width, u32 height);
 
 	void ApplyToAccumulator(
 		xrDX12::CDx12RenderTarget* accumRt,

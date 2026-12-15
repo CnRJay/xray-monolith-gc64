@@ -416,6 +416,21 @@ void dx10StateManager::SetDepthEnable(u32 Enable)
 	st.depthStencil.DepthEnable = Enable ? TRUE : FALSE;
 }
 
+void dx10StateManager::SetDepthWriteEnable(u32 Enable)
+{
+	xrDX12::CDx12Backend::Instance().SetDepthWriteEnable(Enable != 0);
+}
+
+void dx10StateManager::SetBlendDesc(const D3D_BLEND_DESC& desc)
+{
+	xrDX12::CDx12Backend::Instance().SetBlendDesc(desc);
+}
+
+void dx10StateManager::SetBlendFactor(const float rgba[4])
+{
+	xrDX12::CDx12Backend::Instance().SetBlendFactor(rgba);
+}
+
 void dx10StateManager::SetColorWriteEnable(u32 WriteMask)
 {
 	auto& st = xrDX12::CDx12Backend::Instance().MutableState();

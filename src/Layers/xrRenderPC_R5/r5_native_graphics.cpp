@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "r5_native_graphics.h"
 #include "r5.h"
+#include "r5_upscaler.h"
 #include "../xrRenderDX12/dx12_device.h"
 #include "../xrRenderDX12/dx12_backend.h"
 #include "../xrRenderDX12/dx12_pso_cache.h"
@@ -246,6 +247,15 @@ void CNativeGraphics::Destroy()
 	m_histBuf.Destroy();
 	m_exposureOutTex.Destroy();
 
+	m_upscaleMvTex.Destroy();
+	m_upscaleReactTex.Destroy();
+	m_upscaleOutTex.Destroy();
+	m_upscaleInW = 0;
+	m_upscaleInH = 0;
+	m_upscaleOutW = 0;
+	m_upscaleOutH = 0;
+	m_upscaleOutFmt = DXGI_FORMAT_UNKNOWN;
+
 	m_shared.reset();
 
 	m_shadersReady = false;
@@ -366,6 +376,7 @@ bool CNativeGraphics::EnsureShaders()
 	st->csSsrTrace        = CompileShader("native_ssr_trace.cs", EShaderStage::Compute);
 	st->csSsrResolve      = CompileShader("native_ssr_resolve.cs", EShaderStage::Compute);
 	st->csTaa             = CompileShader("native_taa.cs", EShaderStage::Compute);
+	st->csMvPrepare       = CompileShader("native_mv_prepare.cs", EShaderStage::Compute);
 	st->csBloomDown       = CompileShader("native_bloom_down.cs", EShaderStage::Compute);
 	st->csBloomUp         = CompileShader("native_bloom_up.cs", EShaderStage::Compute);
 	st->csHistBuild       = CompileShader("native_histogram_build.cs", EShaderStage::Compute);
@@ -376,6 +387,11 @@ bool CNativeGraphics::EnsureShaders()
 	st->psApply           = CompileShader("native_apply.ps", EShaderStage::Pixel);
 	st->psSsrApply        = CompileShader("native_ssr_apply.ps", EShaderStage::Pixel);
 	st->psRcasApply       = CompileShader("native_rcas_apply.ps", EShaderStage::Pixel);
+	st->psPosHeatUpscale  = CompileShader("native_pos_heat_upscale.ps", EShaderStage::Pixel);
+	{
+		const SShaderMacroDef depthMacro{ "DEPTH_ONLY", "1" };
+		st->psDepthUpscale = CompileShader("native_pos_heat_upscale.ps", EShaderStage::Pixel, &depthMacro, 1);
+	}
 	st->psBloomExport     = CompileShader("native_bloom_export.ps", EShaderStage::Pixel);
 	st->psExposureExport  = CompileShader("native_exposure_export.ps", EShaderStage::Pixel);
 
@@ -384,10 +400,11 @@ bool CNativeGraphics::EnsureShaders()
 
 	if (!st->csHiZBuild || !st->csHiZReduce || !st->csGtao || !st->csGtaoDenoise ||
 		!st->csContact || !st->csContactDenoise ||
-		!st->csSsrTrace || !st->csSsrResolve || !st->csTaa ||
+		!st->csSsrTrace || !st->csSsrResolve || !st->csTaa || !st->csMvPrepare ||
 		!st->csBloomDown || !st->csBloomUp || !st->csHistBuild || !st->csHistAdapt ||
 		!st->vsApply || !st->psApply || !st->psSsrApply ||
-		!st->psRcasApply || !st->psBloomExport || !st->psExposureExport || !st->psHudStamp)
+		!st->psRcasApply || !st->psPosHeatUpscale || !st->psDepthUpscale ||
+		!st->psBloomExport || !st->psExposureExport || !st->psHudStamp)
 	{
 		Msg("! [DX12 NATIVE_GFX] Failed to compile one or more core native shaders.");
 		Destroy();
@@ -962,6 +979,8 @@ void CNativeGraphics::DispatchSSR(CDx12RenderTarget* posRt, CDx12RenderTarget* d
 
 	static const float kSteps[3] = { 16.0f, 28.0f, 44.0f };
 	const int q = isSVP ? 0 : clampr(ps_r4_native_ssr_quality, 0, 2);
+	const float upscaleBudget = isSVP ? 1.0f : CNativeUpscalerManager::Instance().GetComputeScaleBudget(ps_r4_upscaler, ps_r4_upscaler_quality);
+	const float raySteps = _max(12.0f, floorf(kSteps[q] * upscaleBudget + 0.5f));
 
 	const float userInt = clampr(ps_r4_native_ssr_intensity, 0.0f, 2.0f);
 	const float worldInt = (ps_ssfx_ssr_2.x > 0.05f ? clampr(ps_ssfx_ssr_2.x, 0.2f, 2.5f) : 1.0f) * userInt;
@@ -976,7 +995,7 @@ void CNativeGraphics::DispatchSSR(CDx12RenderTarget* posRt, CDx12RenderTarget* d
 
 	m_cbData.vGtaoExtra.w = float(m_frameCounter & 63u);
 	m_cbData.vSsrParams.set(worldInt, skyInt, wpnInt, maxWpn);
-	m_cbData.vSsrConfig.set(kSteps[q], maxRough, temporal, envWeight);
+	m_cbData.vSsrConfig.set(raySteps, maxRough, temporal, envWeight);
 	m_cbData.vSsrEnv.set(hemiCol.x * 1.05f, hemiCol.y * 1.05f, hemiCol.z * 1.05f, rainDens);
 	m_cbData.vSsrFog.set(fogNear, 1.0f / _max(fogFar - fogNear, 1.0f), 140.0f, underground ? 1.0f : 0.0f);
 	m_cbData.vSkyColor.set(skyCol.x, skyCol.y, skyCol.z, 1.0f);
@@ -1043,7 +1062,7 @@ void CNativeGraphics::ApplySSRToScene(CDx12RenderTarget* sceneRt, u32 width, u32
 void CNativeGraphics::DispatchAndApplyTAA(CDx12RenderTarget* sceneRt, CDx12RenderTarget* posRt,
 	CDx12RenderTarget* mvRt, u32 width, u32 height, bool isSVP, bool seedHistory)
 {
-	if (!ps_r4_native_graphics || !ps_r4_native_taa || !m_hizBuiltThisFrame ||
+	if (!ps_r4_native_graphics || (!ps_r4_native_taa && ps_r4_upscaler < 2) || !m_hizBuiltThisFrame ||
 		!sceneRt || !posRt || !m_shared || !m_shared->csTaa || !m_shared->psRcasApply)
 		return;
 
@@ -1204,4 +1223,134 @@ bool CNativeGraphics::DispatchAndExportHistogramExposure(CDx12RenderTarget* bloo
 	}
 
 	return true;
+}
+
+bool CNativeGraphics::PrepareUpscalerMotionVectors(CDx12RenderTarget* posRt, CDx12RenderTarget* rawMvRt,
+	u32 renderW, u32 renderH,
+	CDx12NativeTexture2D** outMvTex, CDx12NativeTexture2D** outReactTex)
+{
+	if (outMvTex) *outMvTex = nullptr;
+	if (outReactTex) *outReactTex = nullptr;
+	if (!posRt || !posRt->IsValid() || renderW == 0 || renderH == 0)
+		return false;
+	if (!EnsureShaders() || !m_shared || !m_shared->csMvPrepare)
+		return false;
+
+	if (m_upscaleInW != renderW || m_upscaleInH != renderH || !m_upscaleMvTex.IsValid() || !m_upscaleReactTex.IsValid())
+	{
+		m_upscaleMvTex.Destroy();
+		m_upscaleReactTex.Destroy();
+		m_upscaleInW = 0;
+		m_upscaleInH = 0;
+
+		if (!m_upscaleMvTex.Create("NativeUpscaleMV", renderW, renderH, DXGI_FORMAT_R16G16_FLOAT, 1, true) ||
+			!m_upscaleReactTex.Create("NativeUpscaleReact", renderW, renderH, DXGI_FORMAT_R8_UNORM, 1, true))
+		{
+			m_upscaleMvTex.Destroy();
+			m_upscaleReactTex.Destroy();
+			return false;
+		}
+		m_upscaleInW = renderW;
+		m_upscaleInH = renderH;
+	}
+
+	const auto& RV = Device.m_rt_view;
+	Fmatrix prevVp;
+	prevVp.mul(RV.mProject_prev, RV.mView_prev);
+	m_cbData.mView = RV.mView;
+	m_cbData.mInvView = RV.mInvView;
+	m_cbData.mProj = RV.mProject;
+	m_cbData.mPrevViewProj = prevVp;
+	m_cbData.vScreenParams.set(float(renderW), float(renderH), 1.0f / float(renderW), 1.0f / float(renderH));
+	m_cbData.vProjParams.set(RV.mProject._11, RV.mProject._22, RV.mProject._31, RV.mProject._32);
+	m_cbData.vMisc.w = RV.pda_3d_active ? 1.0f : 0.0f;
+
+	SSrvBind srvs[2] = { SSrvBind::FromRT(posRt), SSrvBind::FromRT(rawMvRt) };
+	SUavBind uavs[2] = { SUavBind::FromTex2D(m_upscaleMvTex), SUavBind::FromTex2D(m_upscaleReactTex) };
+	DispatchCS(m_shared->csMvPrepare.get(), UploadFrameCB(), {}, srvs, 2, uavs, 2, nullptr, 0,
+		(renderW + 7u) / 8u, (renderH + 7u) / 8u, 1u);
+
+	if (outMvTex) *outMvTex = &m_upscaleMvTex;
+	if (outReactTex) *outReactTex = &m_upscaleReactTex;
+	return true;
+}
+
+bool CNativeGraphics::EnsureUpscaleOutput(u32 displayW, u32 displayH, bool isHDR, CDx12NativeTexture2D** outTex)
+{
+	if (outTex) *outTex = nullptr;
+	if (displayW == 0 || displayH == 0 || !CDx12Device::Instance().IsFrameActive())
+		return false;
+
+	const DXGI_FORMAT targetFmt = isHDR ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
+	if (m_upscaleOutW != displayW || m_upscaleOutH != displayH || m_upscaleOutFmt != targetFmt || !m_upscaleOutTex.IsValid())
+	{
+		m_upscaleOutTex.Destroy();
+		m_upscaleOutW = 0;
+		m_upscaleOutH = 0;
+		m_upscaleOutFmt = DXGI_FORMAT_UNKNOWN;
+
+		if (!m_upscaleOutTex.Create("NativeUpscaleOut", displayW, displayH, targetFmt, 1, true, true, false))
+			return false;
+		m_upscaleOutW = displayW;
+		m_upscaleOutH = displayH;
+		m_upscaleOutFmt = targetFmt;
+	}
+
+	if (outTex) *outTex = &m_upscaleOutTex;
+	return true;
+}
+
+void CNativeGraphics::ApplyUpscaledColorWithRCAS(const SSrvBind& srcBind, CDx12RenderTarget* mvRt,
+	CDx12RenderTarget* dstRt, u32 displayW, u32 displayH, float sharpness)
+{
+	if (!srcBind.srv.IsValid() || !dstRt || displayW == 0 || displayH == 0)
+		return;
+	if (!EnsureShaders() || !m_shared || !m_shared->vsApply || !m_shared->psRcasApply)
+		return;
+
+	m_cbData.vScreenParams.set(float(displayW), float(displayH), 1.0f / float(displayW), 1.0f / float(displayH));
+	m_cbData.vTaaParams.set(1.0f, clampr(sharpness, 0.0f, 1.0f), 0.0f, 0.0f);
+	const SCbvSlice cb = UploadFrameCB();
+
+	CDx12RenderTarget* outRts[1] = { dstRt };
+	SSrvBind psSrvs[2] = { srcBind, SSrvBind::FromRT(mvRt) };
+	DrawFullscreenPS(m_shared->vsApply.get(), m_shared->psRcasApply.get(), cb, {},
+		outRts, 1, nullptr, displayW, displayH, psSrvs, 2, nullptr, 0, EBlendMode::Replace);
+}
+
+void CNativeGraphics::UpscalePosAndHeat(CDx12RenderTarget* posRt, CDx12RenderTarget* heatRt,
+	CDx12RenderTarget* dstPosRt, CDx12RenderTarget* dstHeatRt, u32 displayW, u32 displayH)
+{
+	if (!posRt || (!dstPosRt && !dstHeatRt) || displayW == 0 || displayH == 0)
+		return;
+	if (!EnsureShaders() || !m_shared || !m_shared->vsApply || !m_shared->psPosHeatUpscale)
+		return;
+
+	CDx12RenderTarget* outRts[2] = { dstPosRt, dstHeatRt };
+	const u32 rtvCount = dstHeatRt ? 2u : 1u;
+	SSrvBind psSrvs[2] = { SSrvBind::FromRT(posRt), SSrvBind::FromRT(heatRt) };
+	DrawFullscreenPS(m_shared->vsApply.get(), m_shared->psPosHeatUpscale.get(), {}, {},
+		outRts, rtvCount, nullptr, displayW, displayH, psSrvs, 2, nullptr, 0, EBlendMode::Replace);
+}
+
+void CNativeGraphics::CopyTextureToRtv(CDx12RenderTarget* dstRt, const SSrvBind& srcBind, u32 width, u32 height)
+{
+	if (!dstRt || !srcBind.srv.IsValid() || width == 0 || height == 0 || !EnsureShaders())
+		return;
+	DrawFullscreenApply(dstRt, srcBind, SSrvBind::Null(), SSrvBind::Null(), SSrvBind::Null(),
+		width, height, 6, EBlendMode::Replace);
+}
+
+void CNativeGraphics::CopyDepthToDsv(CDx12RenderTarget* srcDepthRt, ID3DDepthStencilView* dstDsv, u32 width, u32 height)
+{
+	if (!srcDepthRt || !srcDepthRt->IsValid() || !dstDsv || width == 0 || height == 0)
+		return;
+	if (!EnsureShaders() || !m_shared || !m_shared->vsApply || !m_shared->psDepthUpscale)
+		return;
+
+	SSrvBind psSrvs[1] = { SSrvBind::FromRT(srcDepthRt) };
+	DrawFullscreenPS(m_shared->vsApply.get(), m_shared->psDepthUpscale.get(), {}, {},
+		nullptr, 0, dstDsv->isSwapchainDepth ? nullptr : dstDsv->ownerRT,
+		width, height, psSrvs, 1, nullptr, 0, EBlendMode::Replace,
+		true, D3D12_COMPARISON_FUNC_ALWAYS, 0.0f, 1.0f, true, dstDsv->isSwapchainDepth);
 }

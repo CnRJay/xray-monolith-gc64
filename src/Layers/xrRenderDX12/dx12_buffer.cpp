@@ -45,6 +45,12 @@ namespace xrDX12
 			dev.GetSrvUavHeap().FreeDeferred(m_uavIndex, retireFenceValue);
 			m_uavIndex = {};
 		}
+		if (m_scalarUavIndex.IsValid())
+		{
+			dev.GetSrvUavHeap().FreeDeferred(m_scalarUavIndex, retireFenceValue);
+			m_scalarUavIndex = {};
+		}
+		m_state = D3D12_RESOURCE_STATE_COMMON;
 
 		if (m_alloc.IsValid())
 		{
@@ -285,6 +291,93 @@ namespace xrDX12
 				uav.Buffer.NumElements = elemCount;
 				uav.Buffer.StructureByteStride = elemStride;
 				dev.GetSrvUavHeap().WriteUav(d3d, m_uavIndex.index, m_alloc.resource, nullptr, &uav);
+			}
+		}
+
+		m_gpuAddr = m_alloc.resource->GetGPUVirtualAddress();
+		m_sizeBytes = totalBytes;
+		m_stride = elemStride;
+		return true;
+	}
+
+	bool CDx12Buffer::CreateTyped(uint32_t elemCount, DXGI_FORMAT format, bool allowUav, bool allowScalarUintUav,
+		const wchar_t* debugName)
+	{
+		if (elemCount == 0 || format == DXGI_FORMAT_UNKNOWN)
+			return false;
+
+		auto& dev = CDx12Device::Instance();
+		Destroy((m_alloc.IsValid() && dev.IsCreated() && dev.IsFrameActive()) ? dev.GetCurrentFrameFenceTarget() : 0);
+
+		ID3D12Device* d3d = dev.GetDevice();
+		if (!d3d)
+			return false;
+
+		const uint32_t elemStride = (format == DXGI_FORMAT_R32G32B32A32_FLOAT || format == DXGI_FORMAT_R32G32B32A32_UINT) ? 16u : 4u;
+		const uint64_t totalBytes = uint64_t(elemCount) * elemStride;
+
+		D3D12_RESOURCE_DESC desc{};
+		desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+		desc.Width = totalBytes;
+		desc.Height = 1;
+		desc.DepthOrArraySize = 1;
+		desc.MipLevels = 1;
+		desc.Format = DXGI_FORMAT_UNKNOWN;
+		desc.SampleDesc.Count = 1;
+		desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+		desc.Flags = allowUav ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
+
+		m_state = D3D12_RESOURCE_STATE_COMMON;
+		if (!CDx12Allocator::Instance().CreateResource(desc, D3D12_HEAP_TYPE_DEFAULT, m_state, nullptr, m_alloc, debugName))
+			return false;
+
+		auto& srvHeap = dev.GetSrvUavHeap();
+		m_srvIndex = srvHeap.Allocate();
+		if (!m_srvIndex.IsValid())
+		{
+			Destroy(0);
+			return false;
+		}
+		D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+		srv.Format = format;
+		srv.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+		srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+		srv.Buffer.FirstElement = 0;
+		srv.Buffer.NumElements = elemCount;
+		srv.Buffer.StructureByteStride = 0;
+		srvHeap.WriteSrv(d3d, m_srvIndex.index, m_alloc.resource, &srv);
+
+		if (allowUav)
+		{
+			m_uavIndex = srvHeap.Allocate();
+			if (!m_uavIndex.IsValid())
+			{
+				Destroy(0);
+				return false;
+			}
+			D3D12_UNORDERED_ACCESS_VIEW_DESC uav{};
+			uav.Format = format;
+			uav.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+			uav.Buffer.FirstElement = 0;
+			uav.Buffer.NumElements = elemCount;
+			uav.Buffer.StructureByteStride = 0;
+			srvHeap.WriteUav(d3d, m_uavIndex.index, m_alloc.resource, nullptr, &uav);
+
+			if (allowScalarUintUav && elemStride == 16u)
+			{
+				m_scalarUavIndex = srvHeap.Allocate();
+				if (!m_scalarUavIndex.IsValid())
+				{
+					Destroy(0);
+					return false;
+				}
+				D3D12_UNORDERED_ACCESS_VIEW_DESC suav{};
+				suav.Format = DXGI_FORMAT_R32_UINT;
+				suav.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+				suav.Buffer.FirstElement = 0;
+				suav.Buffer.NumElements = elemCount * 4u;
+				suav.Buffer.StructureByteStride = 0;
+				srvHeap.WriteUav(d3d, m_scalarUavIndex.index, m_alloc.resource, nullptr, &suav);
 			}
 		}
 

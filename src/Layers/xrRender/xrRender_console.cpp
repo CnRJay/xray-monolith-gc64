@@ -15,6 +15,7 @@
 #include "../xrRenderPC_R4/r4_meshlet_culler.h"
 #include "../xrRenderPC_R4/r4_dxc_compiler.h"
 #elif RENDER == R_R5
+#include "../xrRenderPC_R4/r4_shader_cache.h"
 #include "../xrRenderPC_R4/r4_dxc_compiler.h"
 #endif
 
@@ -1866,7 +1867,6 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_shader_cache", &ps_r4_shader_cache, 0, 1);
 	CMD4(CCC_Integer, "r4_shader_prewarm", &ps_r4_shader_prewarm, 0, 1);
 #if RENDER == R_R4 || RENDER == R_R5
-#if RENDER == R_R4
 	{
 		class CCC_ShaderCacheClear : public IConsole_Command
 		{
@@ -1880,7 +1880,6 @@ void xrRender_initconsole()
 		};
 		CMD1(CCC_ShaderCacheClear, "r4_shader_cache_clear");
 	}
-#endif
 	CMD4(CCC_Integer, "r4_tex_stream", &ps_r4_tex_stream, 0, 1);
 	CMD4(CCC_Integer, "r4_tex_stream_budget_mb", &ps_r4_tex_stream_budget_mb, 0, 24576);
 	CMD4(CCC_Integer, "r4_tex_stream_upload_mb", &ps_r4_tex_stream_upload_mb, 1, 64);

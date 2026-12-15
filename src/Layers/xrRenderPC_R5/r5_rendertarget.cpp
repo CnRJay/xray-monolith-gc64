@@ -28,6 +28,7 @@
 #include "../xrRenderPC_R4/blender_luminance.h"
 #include "../xrRenderPC_R4/blender_combine.h"
 #include "../xrRenderPC_R4/blender_smaa.h"
+#include "../xrRenderDX10/DX10 Rain/dx10RainBlender.h"
 #include "../xrRenderDX12/dx12_shader.h"
 
 CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
@@ -41,8 +42,20 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 {
 	if (isMain)
 	{
+		DisplayWidth = std::max(xrDX12::CDx12Device::Instance().GetWidth(), 1u);
+		DisplayHeight = std::max(xrDX12::CDx12Device::Instance().GetHeight(), 1u);
 		baseRT = HW.secret_pBaseRT;
 		baseZB = HW.secret_pBaseZB;
+		if (IsScaled())
+		{
+			rt_scaledDepth.create("$user$scaled_depth", dwWidth, dwHeight, D3DFMT_D24S8);
+			if (rt_scaledDepth && rt_scaledDepth->pZRT)
+			{
+				baseZB = rt_scaledDepth->pZRT;
+				Msg("* [UPSCALER DX12] Allocated scaled main depth buffer (%ux%u -> display %ux%u).",
+					dwWidth, dwHeight, DisplayWidth, DisplayHeight);
+			}
+		}
 	}
 	else
 	{
@@ -100,15 +113,26 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 	const u32 smapSize = RImplementation.o.smapsize ? RImplementation.o.smapsize : 2048u;
 	if (isMain)
 	{
+		const u32 dispW = DisplayWidth > 0 ? DisplayWidth : dwWidth;
+		const u32 dispH = DisplayHeight > 0 ? DisplayHeight : dwHeight;
 		rt_smap_depth.create(r2_RT_smap_depth, smapSize, smapSize, D3DFMT_D24S8);
 		rt_smap_depth_far.create("$user$smap_depth_far", smapSize, smapSize, D3DFMT_D24S8);
-		rt_ui_pda.create(r2_RT_ui, dwWidth, dwHeight, D3DFMT_A8R8G8B8);
+		// 3D PDA UI is copied directly from the swapchain backbuffer, so keep rt_ui_pda at native display resolution
+		rt_ui_pda.create(r2_RT_ui, dispW, dispH, D3DFMT_A8R8G8B8);
 		rt_tempzb.create("$user$temp_zb", dwWidth, dwHeight, D3DFMT_D24S8);
 		createMappedRT(rt_secondVP, r2_RT_secondVP, dwWidth, dwHeight, ldrFmt);
+
+		// Display-resolution upscaler & 3DSS targets
+		rt_scene_aa.create(r2_RT_scene_aa, dispW, dispH, ldrFmt, 1, true);
+		rt_scene_final.create(r2_RT_scene_final, dispW, dispH, ldrFmt);
+		rt_upscaled_pos.create(r2_RT_upscaled_pos, dispW, dispH, D3DFMT_A16B16G16R16F);
+		rt_upscaled_heat.create(r2_RT_upscaled_heat, dispW, dispH, D3DFMT_A8R8G8B8);
+		rt_3dssmask.create(r2_RT_3dssmask, dwWidth, dwHeight, D3DFMT_A8R8G8B8);
 	}
 	else
 	{
 		createMappedRT(rt_secondVP, r2_RT_secondVP, dwWidth, dwHeight, ldrFmt);
+		m_svp_nb_mip_rt.create("$user$svp_nb_mip", dwWidth, dwHeight, ldrFmt, 1, false, true);
 		if (RImplementation.TargetMain)
 			rt_smap_depth = RImplementation.TargetMain->rt_smap_depth;
 	}
@@ -125,23 +149,65 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 	createMappedRT(rt_blur_h_8,    r2_RT_blur_h_8,   std::max(dwWidth / 8, 1u), std::max(dwHeight / 8, 1u), D3DFMT_A8R8G8B8);
 	createMappedRT(rt_blur_8,      r2_RT_blur_8,     std::max(dwWidth / 8, 1u), std::max(dwHeight / 8, 1u), D3DFMT_A8R8G8B8);
 
+	// Per-viewport SSS 24 / Screen Space Shaders RTs (mapped cleanly for Main + True PIP SVP)
+	createMappedRT(rt_ssfx_taa,            r2_RT_ssfx_taa,            dwWidth, dwHeight, D3DFMT_A16B16G16R16F);
+	createMappedRT(rt_ssfx_prev_frame,     r2_RT_ssfx_prev_frame,     dwWidth, dwHeight, ldrFmt);
+	createMappedRT(rt_ssfx,                r2_RT_ssfx,                dwWidth, dwHeight, D3DFMT_A8R8G8B8);
+	createMappedRT(rt_ssfx_temp,           r2_RT_ssfx_temp,           dwWidth, dwHeight, D3DFMT_A8R8G8B8);
+	createMappedRT(rt_ssfx_temp2,          r2_RT_ssfx_temp2,          dwWidth, dwHeight, D3DFMT_A8R8G8B8);
+	createMappedRT(rt_ssfx_temp3,          r2_RT_ssfx_temp3,          dwWidth, dwHeight, D3DFMT_A8R8G8B8);
+	createMappedRT(rt_ssfx_accum,          r2_RT_ssfx_accum,          dwWidth, dwHeight, D3DFMT_A16B16G16R16F);
+	createMappedRT(rt_ssfx_ssr,            r2_RT_ssfx_ssr,            dwWidth, dwHeight, D3DFMT_A8R8G8B8);
+	createMappedRT(rt_ssfx_water,          r2_RT_ssfx_water,          dwWidth, dwHeight, D3DFMT_A8R8G8B8);
+	createMappedRT(rt_ssfx_ao,             r2_RT_ssfx_ao,             dwWidth, dwHeight, D3DFMT_A8R8G8B8);
+	createMappedRT(rt_ssfx_il,             r2_RT_ssfx_il,             dwWidth, dwHeight, D3DFMT_A8R8G8B8);
+	createMappedRT(rt_ssfx_sss,            r2_RT_ssfx_sss,            dwWidth, dwHeight, D3DFMT_A8R8G8B8);
+	createMappedRT(rt_ssfx_sss_ext,        r2_RT_ssfx_sss_ext,        dwWidth, dwHeight, D3DFMT_A8R8G8B8);
+	createMappedRT(rt_ssfx_sss_ext2,       r2_RT_ssfx_sss_ext2,       dwWidth, dwHeight, D3DFMT_A8R8G8B8);
+	createMappedRT(rt_ssfx_sss_tmp,        r2_RT_ssfx_sss_tmp,        dwWidth, dwHeight, D3DFMT_A8R8G8B8);
+	createMappedRT(rt_ssfx_volumetric,     r2_RT_ssfx_volumetric,     std::max(dwWidth / 8, 1u), std::max(dwHeight / 8, 1u), D3DFMT_A16B16G16R16F);
+	createMappedRT(rt_ssfx_volumetric_tmp, r2_RT_ssfx_volumetric_tmp, std::max(dwWidth / 8, 1u), std::max(dwHeight / 8, 1u), D3DFMT_A16B16G16R16F);
+	createMappedRT(rt_ssfx_rain,           r2_RT_ssfx_rain,           std::max(dwWidth / 8, 1u), std::max(dwHeight / 8, 1u), D3DFMT_A8R8G8B8);
+	createMappedRT(rt_ssfx_prevPos,        r2_RT_ssfx_prevPos,        dwWidth, dwHeight, D3DFMT_A16B16G16R16F);
+	if (RImplementation.o.ssfx_special_pos)
+		createMappedRT(rt_ssfx_pos_special, r2_RT_ssfx_pos_special, dwWidth, dwHeight, D3DFMT_A16B16G16R16F);
+
+	if (RImplementation.o.ssfx_bloom)
+	{
+		createMappedRT(rt_ssfx_bloom1,         r2_RT_ssfx_bloom1,         std::max(dwWidth / 2,  1u), std::max(dwHeight / 2,  1u), D3DFMT_A16B16G16R16F);
+		createMappedRT(rt_ssfx_bloom_emissive, r2_RT_ssfx_bloom_emissive, dwWidth,                    dwHeight,                    D3DFMT_A8R8G8B8);
+		createMappedRT(rt_ssfx_bloom_lens,     r2_RT_ssfx_bloom_lens,     std::max(dwWidth / 4,  1u), std::max(dwHeight / 4,  1u), D3DFMT_A8R8G8B8);
+		createMappedRT(rt_ssfx_bloom_tmp2,     r2_RT_ssfx_bloom_tmp2,     std::max(dwWidth / 2,  1u), std::max(dwHeight / 2,  1u), D3DFMT_A16B16G16R16F);
+		createMappedRT(rt_ssfx_bloom_tmp4,     r2_RT_ssfx_bloom_tmp4,     std::max(dwWidth / 4,  1u), std::max(dwHeight / 4,  1u), D3DFMT_A16B16G16R16F);
+		createMappedRT(rt_ssfx_bloom_tmp8,     r2_RT_ssfx_bloom_tmp8,     std::max(dwWidth / 8,  1u), std::max(dwHeight / 8,  1u), D3DFMT_A16B16G16R16F);
+		createMappedRT(rt_ssfx_bloom_tmp16,    r2_RT_ssfx_bloom_tmp16,    std::max(dwWidth / 16, 1u), std::max(dwHeight / 16, 1u), D3DFMT_A16B16G16R16F);
+		createMappedRT(rt_ssfx_bloom_tmp32,    r2_RT_ssfx_bloom_tmp32,    std::max(dwWidth / 32, 1u), std::max(dwHeight / 32, 1u), D3DFMT_A16B16G16R16F);
+		createMappedRT(rt_ssfx_bloom_tmp64,    r2_RT_ssfx_bloom_tmp64,    std::max(dwWidth / 64, 1u), std::max(dwHeight / 64, 1u), D3DFMT_A16B16G16R16F);
+		createMappedRT(rt_ssfx_bloom_tmp32_2,  r2_RT_ssfx_bloom_tmp32_2,  std::max(dwWidth / 32, 1u), std::max(dwHeight / 32, 1u), D3DFMT_A16B16G16R16F);
+		createMappedRT(rt_ssfx_bloom_tmp16_2,  r2_RT_ssfx_bloom_tmp16_2,  std::max(dwWidth / 16, 1u), std::max(dwHeight / 16, 1u), D3DFMT_A16B16G16R16F);
+		createMappedRT(rt_ssfx_bloom_tmp8_2,   r2_RT_ssfx_bloom_tmp8_2,   std::max(dwWidth / 8,  1u), std::max(dwHeight / 8,  1u), D3DFMT_A16B16G16R16F);
+		createMappedRT(rt_ssfx_bloom_tmp4_2,   r2_RT_ssfx_bloom_tmp4_2,   std::max(dwWidth / 4,  1u), std::max(dwHeight / 4,  1u), D3DFMT_A16B16G16R16F);
+	}
+	else
+	{
+		createMappedRT(rt_ssfx_bloom1, r2_RT_ssfx_bloom1, BLOOM_size_X, BLOOM_size_Y, D3DFMT_A8R8G8B8);
+	}
+
 	// Neutral mod-compat & main-only RTs
 	if (isMain)
 	{
 		rt_fakescope.create(r2_RT_scopert, dwWidth, dwHeight, D3DFMT_A8R8G8B8);
 		rt_ssao_temp.create(r2_RT_ssao_temp, 4, 4, D3DFMT_R16F);
 		rt_half_depth.create(r2_RT_half_depth, 4, 4, D3DFMT_R32F);
-		rt_ssfx.create("$user$ssfx", dwWidth, dwHeight, D3DFMT_A8R8G8B8);
-		rt_ssfx_temp.create("$user$ssfx_temp", dwWidth, dwHeight, D3DFMT_A8R8G8B8);
-		rt_ssfx_temp2.create("$user$ssfx_temp2", dwWidth, dwHeight, D3DFMT_A8R8G8B8);
-		rt_ssfx_temp3.create("$user$ssfx_temp3", dwWidth, dwHeight, D3DFMT_A8R8G8B8);
-		rt_ssfx_ao.create("$user$ssfx_ao", std::max(dwWidth / 2, 1u), std::max(dwHeight / 2, 1u), D3DFMT_A8R8G8B8);
-		rt_ssfx_il.create("$user$ssfx_il", std::max(dwWidth / 2, 1u), std::max(dwHeight / 2, 1u), D3DFMT_A8R8G8B8);
-		rt_ssfx_ssr.create("$user$ssfx_ssr", std::max(dwWidth / 2, 1u), std::max(dwHeight / 2, 1u), D3DFMT_A8R8G8B8);
-		rt_ssfx_water.create("$user$ssfx_water", dwWidth, dwHeight, D3DFMT_A8R8G8B8);
-		rt_ssfx_sss.create(r2_RT_ssfx_sss, 4, 4, D3DFMT_A8R8G8B8);
-		rt_ssfx_sss_tmp.create(r2_RT_ssfx_sss_tmp, 4, 4, D3DFMT_A8R8G8B8);
-		rt_ssfx_bloom1.create(r2_RT_ssfx_bloom1, BLOOM_size_X, BLOOM_size_Y, D3DFMT_A8R8G8B8);
+
+		// Shared world-space animated/baked SSS24 textures (Main only; SVP samples same stock $user$ names)
+		const bool wavesBuild = (RImplementation.o.ssfx_water_waves_build != 0);
+		rt_ssfx_water_waves.create(r2_RT_ssfx_water_waves, wavesBuild ? 256u : 512u, wavesBuild ? 256u : 512u, D3DFMT_A8R8G8B8, 1, false, wavesBuild);
+		rt_ssfx_water_waves_tmp.create(r2_RT_ssfx_water_waves_tmp, 256u, 256u, D3DFMT_A8R8G8B8, 1, false, false);
+		rt_ssfx_rain_ripples.create(r2_RT_ssfx_rain_ripples, 512u, 512u, D3DFMT_G16R16F, 1, false, true);
+		rt_ssfx_rain_ripples_prev.create(r2_RT_ssfx_rain_ripples_prev, 512u, 512u, D3DFMT_G16R16F, 1, false, false);
+		if (RImplementation.o.ssfx_terrain && RImplementation.o.ssfx_terrain_build)
+			rt_ssfx_terrain_height.create(r2_RT_ssfx_terrain_h, 2048u, 2048u, D3DFMT_A8R8G8B8, 1, false, true);
 
 		// Anti-Aliasing RTs: SMAA scratch
 		rt_smaa_edgetex.create(r2_RT_smaa_edgetex, dwWidth, dwHeight, D3DFMT_A8R8G8B8);
@@ -179,6 +245,23 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 	b_heatvision      = xr_new<CBlender_heatvision>();
 	b_lut             = xr_new<CBlender_lut>();
 	b_smaa            = xr_new<CBlender_smaa>();
+
+	// SSS 24 blenders
+	b_ssfx_fog_scattering   = xr_new<CBlender_ssfx_fog_scattering>();
+	b_ssfx_motion_blur      = xr_new<CBlender_ssfx_motion_blur>();
+	b_ssfx_taa              = xr_new<CBlender_ssfx_taa>();
+	b_ssfx_rain             = xr_new<CBlender_ssfx_rain>();
+	b_ssfx_water_blur       = xr_new<CBlender_ssfx_water_blur>();
+	b_ssfx_bloom            = xr_new<CBlender_ssfx_bloom_build>();
+	b_ssfx_bloom_lens       = xr_new<CBlender_ssfx_bloom_lens>();
+	b_ssfx_bloom_downsample = xr_new<CBlender_ssfx_bloom_downsample>();
+	b_ssfx_bloom_upsample   = xr_new<CBlender_ssfx_bloom_upsample>();
+	b_ssfx_sss_ext          = xr_new<CBlender_ssfx_sss_ext>();
+	b_ssfx_sss              = xr_new<CBlender_ssfx_sss>();
+	b_ssfx_ssr              = xr_new<CBlender_ssfx_ssr>();
+	b_ssfx_volumetric_blur  = xr_new<CBlender_ssfx_volumetric_blur>();
+	b_ssfx_ao               = xr_new<CBlender_ssfx_ao>();
+	b_ssfx_terrain          = xr_new<CBlender_ssfx_terrain>();
 
 	// Procedural material 3D LUT + jitter noise textures (must exist before shader creation)
 	if (isMain)
@@ -252,6 +335,54 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 	s_menu.create("distort");
 	s_postprocess.create("postprocess");
 
+	// Deferred rain & volumetric shaders
+	{
+		CBlender_rain rainBlender;
+		s_rain.create(&rainBlender, "null");
+	}
+	if (RImplementation.o.advancedpp)
+	{
+		s_accum_direct_volumetric.create("accum_volumetric_sun_nomsaa");
+		s_accum_volume.create("accum_volumetric", "lights\\lights_spot01");
+		s_combine_volumetric.create("combine_volumetric");
+	}
+
+	// SSS 24 / Screen Space Shaders (only compile installed modules)
+	if (RImplementation.o.ssfx_special_pos)
+		s_ssfx_special_pos.create("ssfx_special_pos");
+	if (RImplementation.o.ssfx_fog)
+		s_ssfx_fog_scattering.create(b_ssfx_fog_scattering, "ssfx_fog_scattering");
+	if (RImplementation.o.ssfx_motionblur)
+		s_ssfx_motion_blur.create(b_ssfx_motion_blur, "ssfx_motion_blur");
+	if (RImplementation.o.ssfx_taa)
+		s_ssfx_taa.create(b_ssfx_taa, "ssfx_taa");
+	if (RImplementation.o.ssfx_rain || RImplementation.o.ssfx_rain_ripples)
+		s_ssfx_rain.create(b_ssfx_rain, "ssfx_rain");
+	if (RImplementation.o.ssfx_bloom)
+	{
+		s_ssfx_bloom.create(b_ssfx_bloom, "ssfx_bloom");
+		s_ssfx_bloom_lens.create(b_ssfx_bloom_lens, "ssfx_bloom_flares");
+		s_ssfx_bloom_downsample.create(b_ssfx_bloom_downsample, "ssfx_bloom_downsample");
+		s_ssfx_bloom_upsample.create(b_ssfx_bloom_upsample, "ssfx_bloom_upsample");
+	}
+	if (RImplementation.o.ssfx_sss)
+	{
+		s_ssfx_sss_ext.create(b_ssfx_sss_ext, "ssfx_sss_ext");
+		s_ssfx_sss.create(b_ssfx_sss, "ssfx_sss");
+	}
+	if (RImplementation.o.ssfx_ssr)
+		s_ssfx_ssr.create(b_ssfx_ssr, "ssfx_ssr");
+	if (RImplementation.o.ssfx_volumetric)
+		s_ssfx_volumetric_blur.create(b_ssfx_volumetric_blur, "ssfx_volumetric_blur");
+	if (RImplementation.o.ssfx_water)
+	{
+		s_ssfx_water_ssr.create("ssfx_water_ssr");
+		s_ssfx_water.create("ssfx_water");
+		s_ssfx_water_blur.create(b_ssfx_water_blur, "ssfx_water_blur");
+	}
+	if (RImplementation.o.ssfx_ao || RImplementation.o.ssfx_il)
+		s_ssfx_ao.create(b_ssfx_ao, "ssfx_ao");
+
 	if (isMain)
 	{
 		const s32 saved_skinning = Engine.External.GetSkinningMode();
@@ -289,6 +420,21 @@ CRenderTarget::~CRenderTarget()
 	accum_spot_geom_destroy();
 	accum_volumetric_geom_destroy();
 
+	xr_delete(b_ssfx_terrain);
+	xr_delete(b_ssfx_ao);
+	xr_delete(b_ssfx_volumetric_blur);
+	xr_delete(b_ssfx_ssr);
+	xr_delete(b_ssfx_sss);
+	xr_delete(b_ssfx_sss_ext);
+	xr_delete(b_ssfx_bloom_upsample);
+	xr_delete(b_ssfx_bloom_downsample);
+	xr_delete(b_ssfx_bloom_lens);
+	xr_delete(b_ssfx_bloom);
+	xr_delete(b_ssfx_water_blur);
+	xr_delete(b_ssfx_rain);
+	xr_delete(b_ssfx_taa);
+	xr_delete(b_ssfx_motion_blur);
+	xr_delete(b_ssfx_fog_scattering);
 	xr_delete(b_smaa);
 	xr_delete(b_lut);
 	xr_delete(b_heatvision);
@@ -316,13 +462,38 @@ void CRenderTarget::SetActive(bool force)
 	if (isMain)
 	{
 		baseRT = HW.secret_pBaseRT;
-		baseZB = HW.secret_pBaseZB;
+		baseZB = (rt_scaledDepth && rt_scaledDepth->pZRT) ? rt_scaledDepth->pZRT : HW.secret_pBaseZB;
 	}
 	HW.pBaseRT = baseRT;
 	HW.pBaseZB = baseZB;
 
 	if (!force && RImplementation.Target == this)
 	{
+		if (dwWidth != Width || dwHeight != Height)
+		{
+			auto& RV = Device.m_rt_view;
+			dwWidth = Width;
+			dwHeight = Height;
+			RV.dwWidth = Width;
+			RV.dwHeight = Height;
+			RV.fASPECT = float(Height) / float(std::max(Width, 1u));
+			RV.fWidth_2 = float(Width >> 1);
+			RV.fHeight_2 = float(Height >> 1);
+			if (!CRenderThread::IsOnRenderThread())
+			{
+				Device.dwWidth = Width;
+				Device.dwHeight = Height;
+				Device.fASPECT = RV.fASPECT;
+				Device.fWidth_2 = RV.fWidth_2;
+				Device.fHeight_2 = RV.fHeight_2;
+			}
+			set_viewport_size(HW.pContext, float(Width), float(Height));
+			RCache.set_RT(baseRT, 0);
+			RCache.set_RT(nullptr, 1);
+			RCache.set_RT(nullptr, 2);
+			RCache.set_RT(nullptr, 3);
+			RCache.set_ZB(baseZB);
+		}
 		for (auto& kv : RenderTargetRemaps)
 		{
 			if (kv.first && kv.second && kv.second->pSurface)
@@ -345,6 +516,8 @@ void CRenderTarget::SetActive(bool force)
 	RImplementation.Target = this;
 	RImplementation.ViewBase.CreateFromMatrix(RV.mFullTransform, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
 
+	dwWidth = Width;
+	dwHeight = Height;
 	RV.dwWidth = Width;
 	RV.dwHeight = Height;
 	RV.fASPECT = float(Height) / float(std::max(Width, 1u));
@@ -369,15 +542,50 @@ void CRenderTarget::SetActive(bool force)
 	RCache.MarkRTDirty();
 }
 
+ID3D12Resource* CRenderTarget::GetHardwareDepthResource() const
+{
+	if (rt_scaledDepth && rt_scaledDepth->pSurface && rt_scaledDepth->pSurface->renderTarget)
+		return rt_scaledDepth->pSurface->renderTarget->GetResource();
+	if (isMain)
+		return xrDX12::CDx12Device::Instance().GetMainDepthResource();
+	if (rt_baseZB && rt_baseZB->pSurface && rt_baseZB->pSurface->renderTarget)
+		return rt_baseZB->pSurface->renderTarget->GetResource();
+	return nullptr;
+}
+
 void CRenderTarget::SwitchToDisplayResolution()
 {
-	Width = DisplayWidth;
-	Height = DisplayHeight;
-	dwWidth = DisplayWidth;
-	dwHeight = DisplayHeight;
-	RCache.set_RT(HW.secret_pBaseRT);
-	RCache.set_ZB(HW.secret_pBaseZB);
-	set_viewport_size(HW.pContext, float(DisplayWidth), float(DisplayHeight));
+	const u32 dw = DisplayWidth > 0 ? DisplayWidth : std::max(xrDX12::CDx12Device::Instance().GetWidth(), 1u);
+	const u32 dh = DisplayHeight > 0 ? DisplayHeight : std::max(xrDX12::CDx12Device::Instance().GetHeight(), 1u);
+
+	baseRT = HW.secret_pBaseRT;
+	baseZB = HW.secret_pBaseZB;
+	HW.pBaseRT = baseRT;
+	HW.pBaseZB = baseZB;
+	dwWidth = dw;
+	dwHeight = dh;
+
+	auto& RV = Device.m_rt_view;
+	RV.dwWidth = dw;
+	RV.dwHeight = dh;
+	RV.fASPECT = float(dh) / float(std::max(dw, 1u));
+	RV.fWidth_2 = float(dw >> 1);
+	RV.fHeight_2 = float(dh >> 1);
+	if (!CRenderThread::IsOnRenderThread())
+	{
+		Device.dwWidth = dw;
+		Device.dwHeight = dh;
+		Device.fASPECT = RV.fASPECT;
+		Device.fWidth_2 = RV.fWidth_2;
+		Device.fHeight_2 = RV.fHeight_2;
+	}
+
+	set_viewport_size(HW.pContext, float(dw), float(dh));
+	RCache.set_RT(baseRT, 0);
+	RCache.set_RT(nullptr, 1);
+	RCache.set_RT(nullptr, 2);
+	RCache.set_RT(nullptr, 3);
+	RCache.set_ZB(baseZB);
 }
 
 void CRenderTarget::SwitchToRenderResolution()
@@ -724,9 +932,26 @@ void CRenderTarget::ensure_neutral_rts_cleared()
 	clear_rt_neutral(rt_ssfx_il, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_ssfx_ssr, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_ssfx_water, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_water_waves, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_water_waves_tmp, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_rain, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_rain_ripples, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_rain_ripples_prev, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_terrain_height, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_volumetric, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_volumetric_tmp, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_accum, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_prevPos, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_pos_special, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_taa, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_prev_frame, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_ssfx_sss, 1.0f, 1.0f, 1.0f, 1.0f);
+	clear_rt_neutral(rt_ssfx_sss_ext, 1.0f, 1.0f, 1.0f, 1.0f);
+	clear_rt_neutral(rt_ssfx_sss_ext2, 1.0f, 1.0f, 1.0f, 1.0f);
 	clear_rt_neutral(rt_ssfx_sss_tmp, 1.0f, 1.0f, 1.0f, 1.0f);
 	clear_rt_neutral(rt_ssfx_bloom1, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_bloom_emissive, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_bloom_lens, 0.0f, 0.0f, 0.0f, 0.0f);
 }
 
 void CRenderTarget::InvalidateNativeHistory()

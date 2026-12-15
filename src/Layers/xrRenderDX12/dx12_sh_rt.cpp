@@ -16,6 +16,7 @@ CRT::CRT()
 	fmt = D3DFMT_UNKNOWN;
 	_order = 0;
 	m_useUAV = false;
+	m_hasMips = false;
 }
 
 CRT::~CRT()
@@ -37,6 +38,7 @@ void CRT::create(LPCSTR Name, u32 w, u32 h, D3DFORMAT f, u32 /*SampleCount*/, bo
 	dwHeight = h;
 	fmt = f;
 	m_useUAV = useUAV;
+	m_hasMips = mips;
 
 	const bool isDepth = xrDX12::IsDepthD3DFORMAT(fmt);
 	const DXGI_FORMAT dxgiFmt = xrDX12::ConvertD3DFORMAT(fmt);
@@ -122,7 +124,7 @@ void CRT::reset_begin()
 void CRT::reset_end()
 {
 	if (cName.size() && dwWidth > 0 && dwHeight > 0)
-		create(*cName, dwWidth, dwHeight, fmt, 1, m_useUAV);
+		create(*cName, dwWidth, dwHeight, fmt, 1, m_useUAV, m_hasMips);
 }
 
 void resptrcode_crt::create(LPCSTR Name, u32 w, u32 h, D3DFORMAT f, u32 SampleCount, bool useUAV, bool mips)

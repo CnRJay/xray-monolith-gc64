@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "r5.h"
+#include "../xrRenderPC_R4/r4_shader_cache.h"
 #include "../xrRender/ResourceManager.h"
 #include "../xrRender/FBasicVisual.h"
 #include "../xrRender/dxRenderDeviceRender.h"
@@ -305,7 +306,8 @@ void CRender::level_Load(IReader* fs)
 	dxRenderDeviceRender::Instance().Resources->DeferredLoad(TRUE);
 	IReader* chunk = nullptr;
 
-	// 1. Level Shaders
+	// 1. Level Shaders (parallel TBB pre-warm of previously seen permutations first)
+	CDX11ShaderCache::Instance().PrewarmManifest(ComputeShaderSettingsSignature());
 	g_pGamePersistent->LoadTitle();
 	{
 		chunk = fs->open_chunk(fsL_SHADERS);
@@ -372,6 +374,28 @@ void CRender::level_Load(IReader* fs)
 		// 5. Grass / Details
 		g_pGamePersistent->LoadTitle();
 		Details->Load();
+
+		// Recreate per-level SSS24 water flowmap & terrain 4-layer height build shaders
+		if (o.ssfx_water)
+		{
+			if (TargetMain)
+			{
+				TargetMain->s_ssfx_water.destroy();
+				TargetMain->s_ssfx_water.create("ssfx_water");
+			}
+			if (TargetSVP)
+			{
+				TargetSVP->s_ssfx_water.destroy();
+				TargetSVP->s_ssfx_water.create("ssfx_water");
+			}
+		}
+
+		if (o.ssfx_terrain && o.ssfx_terrain_build && MapTextures[0][0] && TargetMain && TargetMain->b_ssfx_terrain)
+		{
+			UpdateSSFXTerrain_Textures = true;
+			TargetMain->s_ssfx_terrain.destroy();
+			TargetMain->s_ssfx_terrain.create(TargetMain->b_ssfx_terrain, "ssfx_terrain_build");
+		}
 	}
 
 	// 6. Sectors & Portals
@@ -384,6 +408,7 @@ void CRender::level_Load(IReader* fs)
 	// 8. Lights
 	LoadLights(fs);
 
+	CDX11ShaderCache::Instance().FlushIfDirty();
 	pApp->LoadEnd();
 	b_loaded = TRUE;
 
@@ -401,6 +426,10 @@ void CRender::level_Unload()
 
 	GMBase.clear();
 	GMBaseSVP.clear();
+	GMRainWet.clear();
+	UpdateSSFXTerrain_Textures = false;
+	if (TargetMain)
+		TargetMain->s_ssfx_terrain.destroy();
 	for (sun::cascade& cascade : m_sun_cascades)
 		cascade.GMCascade.clear();
 	m_cascade2_cache.valid = false;

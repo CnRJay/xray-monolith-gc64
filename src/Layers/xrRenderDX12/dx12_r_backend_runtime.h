@@ -320,6 +320,17 @@ IC void CBackend::Compute(UINT ThreadGroupCountX, UINT ThreadGroupCountY, UINT T
 	xrDX12::CDx12Backend::Instance().DispatchModCompat(cs, ThreadGroupCountX, ThreadGroupCountY, ThreadGroupCountZ);
 }
 
+IC void CBackend::ComputeIndirect(ID3DBuffer* args, u32 offset)
+{
+	if (!args || !args->GetResource())
+		return;
+	stat.calls++;
+	SRVSManager.Apply();
+	StateManager.Apply();
+	constants.flush();
+	xrDX12::CDx12Backend::Instance().DispatchModCompatIndirect(cs, args->GetResource(), offset);
+}
+
 IC void CBackend::Render(D3DPRIMITIVETYPE T, u32 baseV, u32 startV, u32 countV, u32 startI, u32 PC)
 {
 	if (PC == 0) return;

@@ -326,7 +326,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 	// HUD rendering
 	if (i_mask[CDSGraphManager::fl_hud])
 	{
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 		if (sh->flags.bAfterUpscaling && !i_mask[CDSGraphManager::fl_cam] && !RImplementation.o.dx10_msaa &&
 			ps_r2_nightvision == 0 && ps_r2_heatvision == 0)
 		{

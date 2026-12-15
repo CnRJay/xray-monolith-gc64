@@ -6,6 +6,7 @@
 #include "../xrRender/ShaderResourceTraits.h"
 #include "dx12_buffer_utils.h"
 #include "dx12_cbuffer_compat.h"
+#include "../../xrEngine/shader_bus.h"
 
 void fix_texture_name(LPSTR fn);
 
@@ -155,6 +156,18 @@ SState* CResourceManager::_CreateState(SimulatorStates& state_code)
 	s->dwFlags |= xr_resource_flagged::RF_REGISTERED;
 	s->state = ID3DState::Create(state_code);
 	s->state_code = state_code;
+	const bool blend = state_code.get_RS(D3DRS_ALPHABLENDENABLE, FALSE) != FALSE;
+	const u32 dst = state_code.get_RS(D3DRS_DESTBLEND, D3DBLEND_ZERO);
+	s->bus_additive = blend && dst == D3DBLEND_ONE;
+	const u32 src = state_code.get_RS(D3DRS_SRCBLEND, D3DBLEND_ONE);
+	if (s->bus_additive && src == D3DBLEND_ONE)
+		s->bus_add_source = SState::bus_add_one;
+	else if (s->bus_additive && src == D3DBLEND_SRCALPHA)
+		s->bus_add_source = SState::bus_add_alpha;
+	s->bus_alpha_blend = blend && dst == D3DBLEND_INVSRCALPHA;
+	s->bus_zwrite = state_code.get_RS(D3DRS_ZENABLE, TRUE) != FALSE
+		&& state_code.get_RS(D3DRS_ZFUNC, D3DCMP_LESSEQUAL) != D3DCMP_ALWAYS
+		&& state_code.get_RS(D3DRS_ZWRITEENABLE, TRUE) != FALSE;
 	v_states.push_back(s);
 	return s;
 }
@@ -183,6 +196,7 @@ SPass* CResourceManager::_CreatePass(const SPass& proto)
 	P->dwFlags |= xr_resource_flagged::RF_REGISTERED;
 	P->state = proto.state;
 	P->ps = proto.ps;
+	P->bus_aref = proto.ps._get() && strstr(proto.ps->cName.c_str(), "_aref");
 	P->vs = proto.vs;
 	P->gs = proto.gs;
 	P->hs = proto.hs;
@@ -191,6 +205,12 @@ SPass* CResourceManager::_CreatePass(const SPass& proto)
 	P->constants = proto.constants;
 	P->T = proto.T;
 	P->C = proto.C;
+	if (P->constants._get())
+	{
+		for (const ref_constant& C : P->constants->table)
+			if (C->type == RC_dx10texture && 0 == strncmp(C->name.c_str(), "bus_engine_", 11))
+				ShaderBus::count_pass_texture(C->name.c_str(), true);
+	}
 	v_passes.push_back(P);
 	return P;
 }
@@ -198,6 +218,12 @@ SPass* CResourceManager::_CreatePass(const SPass& proto)
 void CResourceManager::_DeletePass(const SPass* P)
 {
 	if (0 == (P->dwFlags & xr_resource_flagged::RF_REGISTERED)) return;
+	if (P->constants._get())
+	{
+		for (const ref_constant& C : P->constants->table)
+			if (C->type == RC_dx10texture && 0 == strncmp(C->name.c_str(), "bus_engine_", 11))
+				ShaderBus::count_pass_texture(C->name.c_str(), false);
+	}
 	xrCriticalSectionGuard guard(creationGuard);
 	reclaim(v_passes, P);
 }

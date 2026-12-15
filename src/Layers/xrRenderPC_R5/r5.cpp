@@ -3,6 +3,8 @@
 #include "r5_ui_render.h"
 #include "r5_native_wind.h"
 #include "r5_gpu_grass_cull.h"
+#include "../xrRenderPC_R4/r4_shader_cache.h"
+#include "../xrRenderPC_R4/svp_stats.h"
 #include "../xrRenderDX12/dx12_device.h"
 #include "../xrRenderDX12/dx12_rt.h"
 #include "../xrRenderDX12/dx12_backend.h"
@@ -227,12 +229,28 @@ void CRender::create()
 	o.ssfx_ao            = shaderExists("ssfx_ao.ps");
 	o.ssfx_il            = shaderExists("ssfx_il.ps");
 	o.ssfx_sss           = shaderExists("ssfx_sss.ps");
-	o.ssfx_bloom         = shaderExists("ssfx_bloom.ps");
-	o.ssfx_taa           = 0;
-	o.ssfx_fog           = shaderExists("ssfx_fog_scattering.ps");
-	o.ssfx_motionblur    = shaderExists("ssfx_motion_blur.ps");
-	o.ssfx_motionvectors = shaderExists("screenspace_mvectors.h");
-	o.ssfx_glass         = shaderExists("ssfx_glass.ps");
+	o.ssfx_bloom             = shaderExists("ssfx_bloom.ps");
+	o.ssfx_taa               = shaderExists("ssfx_taa.ps");
+	o.ssfx_fog               = shaderExists("ssfx_fog_scattering.ps");
+	o.ssfx_motionblur        = shaderExists("ssfx_motion_blur.ps");
+	o.ssfx_motionvectors     = shaderExists("screenspace_mvectors.h");
+	o.ssfx_glass             = shaderExists("ssfx_glass.ps");
+	o.ssfx_special_pos       = shaderExists("ssfx_special_pos.ps");
+	o.ssfx_terrain_build     = shaderExists("ssfx_terrain_build.ps");
+	o.ssfx_rain_ripples      = (shaderExists("ssfx_rain_ripples.ps") && shaderExists("ssfx_rain_ripples_build.ps")) ? 1u : 0u;
+	o.ssfx_water_waves_build = shaderExists("ssfx_water_waves_build.ps");
+
+	Msg("- Supports SSS UPDATE 24 (DX12 R5)");
+	Msg("- SSS CORE INSTALLED %i", o.ssfx_core);
+	Msg("- SSS RAIN SHADER INSTALLED %i (RIPPLES %i)", o.ssfx_rain, o.ssfx_rain_ripples);
+	Msg("- SSS TERRAIN SHADER INSTALLED %i (HEIGHT BUILD %i)", o.ssfx_terrain, o.ssfx_terrain_build);
+	Msg("- SSS WATER SHADER INSTALLED %i (WAVES BUILD %i)", o.ssfx_water, o.ssfx_water_waves_build);
+	Msg("- SSS AO SHADER INSTALLED %i (SPECIAL POS %i)", o.ssfx_ao, o.ssfx_special_pos);
+	Msg("- SSS IL=%i SSR=%i SSS=%i BLOOM=%i FOG=%i VOL=%i MBLUR=%i TAA=%i",
+		o.ssfx_il, o.ssfx_ssr, o.ssfx_sss, o.ssfx_bloom, o.ssfx_fog, o.ssfx_volumetric, o.ssfx_motionblur, o.ssfx_taa);
+
+	CDX11ShaderCache::Instance().Initialize();
+	CDX11ShaderCache::Instance().PrewarmNativeShaders();
 
 	o.forcegloss = FALSE;
 	o.forcegloss_v = 0.0f;
@@ -259,6 +277,7 @@ void CRender::create()
 
 	GMBase.initialize();
 	GMBaseSVP.initialize();
+	GMRainWet.initialize();
 	Device.ModelDefferClear = xr_make_delegate(Models, &CModelPool::DeleteQueuedDeffer);
 
 	Msg("* [DX12 R5] CRender::create complete (smap=%u, ssfx_core=%d)", u32(o.smapsize), int(o.ssfx_core));
@@ -268,8 +287,11 @@ void CRender::destroy()
 {
 	Device.seqFrame.Remove(this);
 	Device.ModelDefferClear = nullptr;
+	svp_stats::release();
+	CDX11ShaderCache::Instance().Shutdown();
 	GMBase.destroy();
 	GMBaseSVP.destroy();
+	GMRainWet.destroy();
 	deleteTargets();
 	CGpuGrassCuller::Instance().Destroy();
 	xr_delete(Wallmarks);
@@ -299,6 +321,8 @@ void CRender::deleteTargets()
 void CRender::reset_begin()
 {
 	xrDX12::CDx12Device::Instance().FlushAllQueues();
+	svp_stats::release();
+	CDX11ShaderCache::Instance().OnDeviceReset();
 	CGpuGrassCuller::Instance().Destroy();
 	deleteTargets();
 	HWOCC.occq_destroy();
@@ -354,6 +378,12 @@ void CRender::OnFrame()
 {
 	if (Models)
 		Models->DeleteQueue();
+	if (details_reload_pending)
+	{
+		details_reload_pending = false;
+		if (b_loaded)
+			details_reload(Details);
+	}
 	if (!Device.IsDecoupledRenderBusy())
 	{
 		for (IRenderVisual* v : m_deferredDeletes)
@@ -528,6 +558,17 @@ void CRender::ResetSVPHistory()
 		TargetSVP->Matrix_current.set(Device.matrices[1].mProject);
 		TargetSVP->Matrix_previous.set(Device.matrices[1].mProject);
 		TargetSVP->Position_previous.set(Device.m_SecondViewport.svp_cam_pos);
+
+		// Invalid depth rejects every old screen-space sample across SSFX history buffers
+		TargetSVP->clear_rt_neutral(TargetSVP->rt_ssfx_prevPos, 0.f, 0.f, -0.001f, 0.f);
+		TargetSVP->clear_rt_neutral(TargetSVP->rt_ssfx_ao, 1.f, 1.f, 1.f, 1.f);
+		TargetSVP->clear_rt_neutral(TargetSVP->rt_ssfx_il, 0.f, 0.f, 0.f, 0.f);
+		TargetSVP->clear_rt_neutral(TargetSVP->rt_ssfx_ssr, 0.f, 0.f, 0.f, 0.f);
+		if (TargetSVP->rt_ssfx_water && g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
+		{
+			const Fvector3& fc = g_pGamePersistent->Environment().CurrentEnv->fog_color;
+			TargetSVP->clear_rt_neutral(TargetSVP->rt_ssfx_water, fc.x, fc.y, fc.z, 1.f);
+		}
 	}
 	Device.m_SecondViewport.dlss_reset_next = true;
 }

@@ -39,6 +39,10 @@ namespace xrDX12
 		bool CreateStructured(uint32_t elemCount, uint32_t elemStride, bool allowUav,
 			const void* initialData = nullptr, const wchar_t* debugName = nullptr);
 
+		// Create GPU-local Typed Buffer (e.g. Buffer<float4> / RWBuffer<uint4> + optional scalar R32_UINT UAV)
+		bool CreateTyped(uint32_t elemCount, DXGI_FORMAT format, bool allowUav, bool allowScalarUintUav = false,
+			const wchar_t* debugName = nullptr);
+
 		void Destroy(uint64_t retireFenceValue = 0);
 
 		ID3D12Resource*           GetResource() const { return m_alloc.resource; }
@@ -49,6 +53,9 @@ namespace xrDX12
 		void*                     GetMappedPtr() const { return m_mappedPtr; }
 		SDescriptorIndex          GetSrvIndex() const { return m_srvIndex; }
 		SDescriptorIndex          GetUavIndex() const { return m_uavIndex; }
+		SDescriptorIndex          GetScalarUavIndex() const { return m_scalarUavIndex; }
+		D3D12_RESOURCE_STATES     GetState() const { return m_state; }
+		void                      SetState(D3D12_RESOURCE_STATES st) { m_state = st; }
 		bool                      IsValid() const { return m_alloc.IsValid(); }
 
 		void UpdateDynamic(const void* data, uint64_t sizeBytes, uint64_t dstOffset = 0)
@@ -74,6 +81,8 @@ namespace xrDX12
 		void*                     m_mappedPtr = nullptr;
 		SDescriptorIndex          m_srvIndex;
 		SDescriptorIndex          m_uavIndex;
+		SDescriptorIndex          m_scalarUavIndex;
+		D3D12_RESOURCE_STATES     m_state = D3D12_RESOURCE_STATE_COMMON;
 	};
 
 	// Converts legacy X-Ray D3DVERTEXELEMENT9 declarations into DX12 D3D12_INPUT_ELEMENT_DESC

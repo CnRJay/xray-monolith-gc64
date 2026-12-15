@@ -55,6 +55,7 @@ public:
 		u32 ssfx_motionvectors : 1;
 		u32 ssfx_glass : 1;
 		u32 ssfx_special_pos : 1;
+		u32 ssfx_terrain_build : 1;
 		u32 ssfx_rain_ripples : 1;
 		u32 ssfx_water_waves_build : 1;
 
@@ -162,6 +163,7 @@ public:
 	CModelPool* Models = nullptr;
 	CWallmarksEngine* Wallmarks = nullptr;
 	string64 MapTextures[4] = {};
+	bool UpdateSSFXTerrain_Textures = false;
 
 	CRenderTarget* Target = nullptr;
 	CRenderTarget* TargetMain = nullptr;
@@ -213,6 +215,11 @@ public:
 		u32(STYPE_RENDERABLE + STYPE_PARTICLE + STYPE_LIGHTSOURCE),
 		{ true, true, true, true, false, false, false });
 
+	CFrustum rainwet_cull_frustum;
+	Fvector3 rainwet_cull_COP{ 0, 0, 0 };
+	Fmatrix  rainwet_cull_xform = Fidentity;
+	CDSGraphManager GMRainWet = CDSGraphManager(u32(0), u32(STYPE_RENDERABLE), { true, false, false, false, true, false, false });
+
 	IC CDSGraphManager& ActiveGM() { return Device.m_SecondViewport.IsSVPFrame() ? GMBaseSVP : GMBase; }
 
 	xr_task_group main_task_static, main_task_dynamic, sun_cascades_task;
@@ -245,6 +252,10 @@ public:
 	void render_lights_shadowmaps(light_Package& LP);
 	void render_lights(light_Package& LP);
 	void render_menu();
+	bool is_raining();
+	void extract_rain_smap();
+	void shadowmap_rain_submit();
+	void render_rain();
 
 	void render_sun_cascade(u32 cascade_ind);
 	void init_cacades();
@@ -261,6 +272,7 @@ public:
 	bool    m_rt_menu_pp = false;
 	BOOL    m_rt_bSUN = FALSE;
 	bool    m_rt_svp = false;
+	bool    m_rt_rain = false;
 	bool    m_rt_sun_cascade_reused[3]{};
 	Fmatrix m_rt_sun_light_view[3]{};
 	Fmatrix m_rt_sun_light_proj[3]{};
@@ -371,6 +383,7 @@ public:
 	virtual IRender_Target* getTarget() override;
 	void SetMatrices(Fmatrix view, Fmatrix projection, Fmatrix projection_hud);
 	void EnsureTargetSVP();
+	void EnsureMainRenderScale();
 	void deriveScopeLens();
 	void ResetSVPHistory();
 
@@ -450,6 +463,7 @@ public:
 
 	void addShaderOption(const char* name, const char* value);
 	void clearAllShaderOptions() { m_ShaderOptions.clear(); }
+	u64 ComputeShaderSettingsSignature() const;
 
 protected:
 	virtual void ScreenshotImpl(ScreenshotMode mode, LPCSTR name, CMemoryWriter* memory_writer) override;
@@ -460,6 +474,7 @@ private:
 	bool m_bHudMode = false;
 	xr_vector<IRenderVisual*> m_deferredDeletes;
 	bool m_bLevelLoaded = false;
+	float m_lastAppliedMipBias = 0.0f;
 };
 
 extern CRender RImplementation;

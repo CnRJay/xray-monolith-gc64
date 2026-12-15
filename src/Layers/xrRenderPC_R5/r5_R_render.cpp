@@ -5,7 +5,9 @@
 #include "r5_native_lighting.h"
 #include "r5_volumetric_froxels.h"
 #include "r5_native_wind.h"
+#include "r5_upscaler.h"
 #include "../xrRenderPC_R4/svp_camera.h"
+#include "../xrRenderPC_R4/svp_stats.h"
 #include "../xrRenderDX12/dx12_device.h"
 #include "../xrRenderDX12/dx12_allocator.h"
 #include "../xrRenderDX12/dx12_backend.h"
@@ -14,10 +16,67 @@
 #include "../xrRender/CHudInitializer.h"
 #include "../xrRender/SkeletonCustom.h"
 #include "../xrRender/FBasicVisual.h"
+#include "../xrRender/R_sun_support.h"
 #include "../../Include/xrRender/UIRender.h"
 #include "../../xrEngine/igame_persistent.h"
 #include "../../xrEngine/environment.h"
 #include "../../xrEngine/customhud.h"
+#include "../../xrEngine/shader_bus.h"
+
+// Mirror 3DSS v5+ Shader Bus lanes into legacy C++ s3ds_param_* / markswitch_* globals
+// so True PIP C++ logic stays in sync when 3DSS writes exclusively to bus_s3ds_* lanes.
+static void SyncS3DSFromShaderBus()
+{
+	Fvector4 ready{};
+	if (!ShaderBus::get("s3ds_ready", ready) || ready.x <= 0.5f)
+		return;
+
+	extern Fvector4 ps_s3ds_param_1;
+	extern Fvector4 ps_s3ds_param_2;
+	extern Fvector4 ps_s3ds_param_3;
+	extern Fvector4 ps_s3ds_param_4;
+	extern int ps_markswitch_current;
+	extern int ps_markswitch_count;
+	extern Fvector4 ps_markswitch_color;
+
+	Fvector4 v{};
+	if (ShaderBus::get("s3ds_optics", v))
+		ps_s3ds_param_1 = v;
+
+	Fvector4 lens{}, zoom{};
+	const bool hasLens = ShaderBus::get("s3ds_lens", lens);
+	const bool hasZoom = ShaderBus::get("s3ds_zoom", zoom);
+	if (hasLens || hasZoom)
+	{
+		if (hasLens)
+		{
+			ps_s3ds_param_2.x = lens.x;
+			ps_s3ds_param_2.y = lens.y;
+			ps_s3ds_param_2.z = lens.z;
+		}
+		if (hasZoom)
+		{
+			float mas = zoom.y;
+			clamp(mas, 0.f, 9.f);
+			ps_s3ds_param_2.w = zoom.x + mas * 0.001f;
+		}
+	}
+
+	if (ShaderBus::get("s3ds_image", v))
+		ps_s3ds_param_3.set(floorf(v.x), floorf(v.y), v.z, v.w);
+
+	if (ShaderBus::get("s3ds_lenscolor", v))
+		ps_s3ds_param_4 = v;
+
+	if (ShaderBus::get("s3ds_marks", v))
+	{
+		ps_markswitch_current = (int)floorf(v.x + 0.5f);
+		ps_markswitch_count = (int)floorf(v.y + 0.5f);
+	}
+
+	if (ShaderBus::get("s3ds_mark", v))
+		ps_markswitch_color = v;
+}
 
 #include <tbb/task_group.h>
 #include <algorithm>
@@ -144,23 +203,42 @@ void CRender::render_menu()
 		return;
 	}
 
-	// Pass 1: Main menu UI -> rt_Generic_0
-	Target->u_setrt(Target->rt_Generic_0, nullptr, nullptr, Target->baseZB);
-	if (g_pGamePersistent)
-		g_pGamePersistent->OnRenderPPUI_main();
+	// Pass 1: Main menu UI -> rt_scene_aa (display res) when scaled, else rt_Generic_0
+	const bool scaledMenu = (TargetMain && TargetMain->IsScaled() && TargetMain->rt_scene_aa);
+	static const shared_str s_rtNameGeneric0(r2_RT_generic0);
+	if (scaledMenu)
+	{
+		TargetMain->SwitchToDisplayResolution();
+		Target->u_setrt(TargetMain->rt_scene_aa, nullptr, nullptr, HW.secret_pBaseZB);
+		if (g_pGamePersistent)
+			g_pGamePersistent->OnRenderPPUI_main();
+	}
+	else
+	{
+		Target->u_setrt(Target->rt_Generic_0, nullptr, nullptr, Target->baseZB);
+		if (g_pGamePersistent)
+			g_pGamePersistent->OnRenderPPUI_main();
+	}
 
 	// Pass 2: Menu distortion overlay -> rt_Generic_1 (cleared to neutral 127/255)
 	{
-		Target->u_setrt(Target->rt_Generic_1, nullptr, nullptr, Target->baseZB);
+		ID3DDepthStencilView* distortZb = (scaledMenu && TargetMain->rt_scaledDepth)
+			? TargetMain->rt_scaledDepth->pZRT : Target->baseZB;
+		Target->u_setrt(Target->rt_Generic_1, nullptr, nullptr, distortZb);
 		Target->clear_rt_neutral(Target->rt_Generic_1, 127.0f / 255.0f, 127.0f / 255.0f, 0.0f, 127.0f / 255.0f);
 		if (g_pGamePersistent)
 			g_pGamePersistent->OnRenderPPUI_PP();
 	}
 
 	// Pass 3: Composite menu + distortion onto swapchain backbuffer
-	const u32 dispW = (Target->DisplayWidth > 0) ? Target->DisplayWidth : Device.dwWidth;
-	const u32 dispH = (Target->DisplayHeight > 0) ? Target->DisplayHeight : Device.dwHeight;
-	Target->u_setrt(dispW, dispH, Target->baseRT, nullptr, nullptr, Target->baseZB);
+	const u32 dispW = (TargetMain && TargetMain->DisplayWidth > 0) ? TargetMain->DisplayWidth : Device.dwWidth;
+	const u32 dispH = (TargetMain && TargetMain->DisplayHeight > 0) ? TargetMain->DisplayHeight : Device.dwHeight;
+	if (scaledMenu)
+	{
+		TargetMain->SwitchToDisplayResolution();
+		RCache.override_Texture(s_rtNameGeneric0, TargetMain->rt_scene_aa->pTexture);
+	}
+	Target->u_setrt(dispW, dispH, HW.secret_pBaseRT, nullptr, nullptr, HW.secret_pBaseZB);
 	RCache.set_Shader(Target->s_menu);
 	RCache.set_Geometry(Target->g_combine);
 
@@ -180,6 +258,63 @@ void CRender::render_menu()
 	pv->set(float(_w + EPS), EPS,             d_Z, d_W, C, p1.x, p0.y); ++pv;
 	RCache.Vertex.Unlock(4, Target->g_combine->vb_stride);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+
+	if (scaledMenu && TargetMain->rt_Generic_0 && TargetMain->rt_Generic_0->pTexture)
+		RCache.override_Texture(s_rtNameGeneric0, TargetMain->rt_Generic_0->pTexture);
+}
+
+void CRender::EnsureMainRenderScale()
+{
+	if (!TargetMain)
+		return;
+
+	const u32 dispW = std::max(xrDX12::CDx12Device::Instance().GetWidth(), 1u);
+	const u32 dispH = std::max(xrDX12::CDx12Device::Instance().GetHeight(), 1u);
+	if (dispW == 0 || dispH == 0)
+		return;
+
+	u32 renderW = dispW;
+	u32 renderH = dispH;
+	if (ps_r4_native_graphics && ps_r4_upscaler >= 2)
+		CNativeUpscalerManager::Instance().ComputeOptimalRenderExtent(ps_r4_upscaler, ps_r4_upscaler_quality, dispW, dispH, renderW, renderH);
+
+	float targetBias = ps_r__tf_Mipbias;
+	if (ps_r4_upscaler_automipmap && renderW < dispW)
+	{
+		const float ratio = float(renderW) / float(dispW);
+		const float scaleBias = log2f(ratio);
+		targetBias = clampr(_min(ps_r__tf_Mipbias + scaleBias, scaleBias - 0.5f), -3.0f, 0.0f);
+	}
+	if (_abs(targetBias - m_lastAppliedMipBias) > 1e-3f)
+	{
+		if (Device.IsDecoupledRenderBusy())
+			Device.FlushRenderThread();
+		xrDX12::CDx12SamplerCache::Instance().SetMipLODBias(targetBias);
+		m_lastAppliedMipBias = targetBias;
+	}
+
+	if (TargetMain->Width == renderW && TargetMain->Height == renderH &&
+		TargetMain->DisplayWidth == dispW && TargetMain->DisplayHeight == dispH)
+		return;
+
+	if (Device.IsDecoupledRenderBusy())
+		Device.FlushRenderThread();
+	xrDX12::CDx12Device::Instance().FlushAllQueues();
+
+	Msg("* [UPSCALER DX12] Rebuilding main render target for dynamic scale: %ux%u -> display %ux%u (mode=%d quality=%d)",
+		renderW, renderH, dispW, dispH, ps_r4_upscaler, ps_r4_upscaler_quality);
+
+	RCache.clear_TextureOverrides();
+	RCache.Invalidate();
+	CStreamlineManager::Instance().DisableFrameGeneration();
+	CStreamlineManager::Instance().FreeViewportResources(0);
+	CFsr3Manager::Instance().ReleaseContext();
+
+	xr_delete(TargetMain);
+	TargetMain = xr_new<CRenderTarget>(renderW, renderH, true);
+	Target = TargetMain;
+	TargetMain->SetActive(true);
+	TargetMain->SwitchToDisplayResolution();
 }
 
 void CRender::ExtractFrame()
@@ -191,6 +326,7 @@ void CRender::ExtractFrame()
 	m_rt_menu_pp = false;
 	m_rt_bSUN = FALSE;
 	m_rt_svp = false;
+	m_rt_rain = false;
 
 	// Safe quiescent window: drain any deferred light/visual deletions from prior frame
 	if (!v_all_lights_dque.empty())
@@ -228,6 +364,7 @@ void CRender::ExtractFrame()
 
 	if (m_bFirstFrameAfterReset)
 	{
+		UpdateSSFXTerrain_Textures = true;
 		for (light* L : v_all_lights)
 			if (L) L->m_moving_frames = 0;
 		m_bFirstFrameAfterReset = false;
@@ -236,6 +373,7 @@ void CRender::ExtractFrame()
 		return;
 	}
 
+	EnsureMainRenderScale();
 	Calculate();
 
 	// Lock optic config for this frame
@@ -254,16 +392,32 @@ void CRender::ExtractFrame()
 		envRen.SyncSkyTextures(g_pGamePersistent->Environment());
 	}
 
-	// Frustum + Sun Cascades + HOM / Intel MOC + Details
+	// Frustum + Sun Cascades + Rain Wet-Surface SMAP + HOM / Intel MOC + Details
 	ViewBase.CreateFromMatrix(Device.mFullTransform, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
 	if (bSUN)
 		extract_sun_cascades();
+	if (ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF) && is_raining())
+	{
+		extract_rain_smap();
+		m_rt_rain = true;
+	}
 	HOM.MT_RENDER();
 
 	if (Details && psDeviceFlags.is(rsDetails) && !Details->IsMTCalcRegistered())
 		Details->MT_CALC();
 
 	// Traverse sectors & capture main render graph (parallel static + dynamic)
+	CDSGraphManager::bus_live_bits = ShaderBus::mask_live_bits(&CDSGraphManager::bus_layer_bits, &CDSGraphManager::bus_hidden_bits, &CDSGraphManager::bus_forward_bits);
+	GMBase.bus_mask_on = CDSGraphManager::bus_live_bits && TargetMain && TargetMain->rt_bus_mask && !Device.m_SecondViewport.IsSVPFrame();
+	if (!GMBase.bus_mask_on || !TargetMain->rt_bus_mask_layer)
+		CDSGraphManager::bus_layer_bits = 0;
+	if (!GMBase.bus_mask_on || !TargetMain->rt_bus_cover_mask)
+	{
+		CDSGraphManager::bus_hidden_bits = 0;
+		CDSGraphManager::bus_forward_bits = 0;
+	}
+	SyncS3DSFromShaderBus();
+
 	phase = PHASE_NORMAL;
 	GMBase.traverse(pLastSector, ViewBase, Device.vCameraPosition, Device.mFullTransform);
 	if (ps_r4_parallel_cull && !PortalTraverseDbg_Enabled())
@@ -302,7 +456,7 @@ void CRender::ExtractFrame()
 	static bool s_prev_svp = false;
 	static u32 s_disc_epoch = 0;
 	const bool disc_swap = (svp && Device.m_SecondViewport.svp_optic_epoch != s_disc_epoch);
-	if ((!svp && s_prev_svp) || disc_swap)
+	if ((svp && !s_prev_svp) || disc_swap)
 		Device.m_SecondViewport.svp_disc_applied = Device.m_SecondViewport.svp_disc_px;
 	s_disc_epoch = Device.m_SecondViewport.svp_optic_epoch;
 	const bool svp_edge = (svp != s_prev_svp);
@@ -425,21 +579,32 @@ void CRender::RenderSubmit()
 	light* sunLight = static_cast<light*>(Lights.sun_adapted._get());
 
 	auto& dxDev = xrDX12::CDx12Device::Instance();
+#if XRCORE_PROFILER == PROFILER_OPTICK
+	OPTICK_GPU_CONTEXT(dxDev.GetCommandList());
+	OPTICK_GPU_EVENT("DX12 RenderSubmit");
+#endif
 	dxDev.WriteGpuTimestamp(TS_FrameBegin);
+	svp_stats::frame_begin();
+	svp_stats::section_begin(svp_stats::SEC_FRAME);
 
 	// 1. Main Viewport G-Buffer Pass
 	TargetMain->SetActive(true);
+	TargetMain->phase_bus(ShaderBus::stage_frame);
+	svp_stats::section_begin(svp_stats::SEC_MAIN_GBUFFER);
 	renderGBuffer(!svp, true);
+	svp_stats::section_end(svp_stats::SEC_MAIN_GBUFFER);
 	dxDev.WriteGpuTimestamp(TS_GBuf1End);
 
 	// 3. Optional True PIP SVP G-Buffer Replay
 	if (svp && TargetSVP)
 	{
 		TargetSVP->SetActive(true);
+		svp_stats::section_begin(svp_stats::SEC_SVP_GBUFFER);
 		renderGBuffer(true, true);
 		TargetMain->svp_objective_hud_report();
 		if (ps_r__svp_corner_mask && !o.dx10_msaa)
 			TargetSVP->stamp_svp_corner_mask();
+		svp_stats::section_end(svp_stats::SEC_SVP_GBUFFER);
 		TargetMain->SetActive(true);
 	}
 
@@ -450,9 +615,12 @@ void CRender::RenderSubmit()
 		Device.m_SecondViewport.dual_accum = [this](const std::function<void()>& accum)
 		{
 			TargetSVP->SetActive(true);
+			svp_stats::note_svp_blend();
+			svp_stats::section_begin(svp_stats::SEC_SVP_LIGHTS);
 			Device.m_SecondViewport.force_svp_sss = (ps_r__svp_sss_sun != 0);
 			accum();
 			Device.m_SecondViewport.force_svp_sss = false;
+			svp_stats::section_end(svp_stats::SEC_SVP_LIGHTS);
 			TargetMain->SetActive(true);
 		};
 	}
@@ -477,6 +645,8 @@ void CRender::RenderSubmit()
 
 	if (bSUN)
 	{
+		svp_stats::note_sun();
+		svp_stats::section_begin(svp_stats::SEC_MAIN_LIGHTS);
 		render_sun_cascades();
 
 		// Standalone Hi-Z Contact Shadow apply onto direct sun accumulator when no shader pass reads rt_ssfx_sss
@@ -497,12 +667,14 @@ void CRender::RenderSubmit()
 					TargetSVP->m_native_gfx->GetWidth(), TargetSVP->m_native_gfx->GetHeight());
 			}
 		}
+		svp_stats::section_end(svp_stats::SEC_MAIN_LIGHTS);
 	}
 
 	// Emissive geometry writes directly to accumulator (SVP replay first so main can clear)
 	if (svp && TargetSVP && ps_r__svp_emissive)
 	{
 		TargetSVP->SetActive(true);
+		svp_stats::section_begin(svp_stats::SEC_SVP_EMISSIVE);
 		TargetSVP->phase_accumulator();
 		RCache.set_xform_project(Device.m_rt_view.mProject);
 		RCache.set_xform_view(Device.m_rt_view.mView);
@@ -517,30 +689,36 @@ void CRender::RenderSubmit()
 		}
 		GMBase.r_dsgraph_render_emissive(false);
 		CDSGraphManager::svp_cull_end();
+		svp_stats::section_end(svp_stats::SEC_SVP_EMISSIVE);
 		TargetMain->SetActive(true);
 	}
 
 	TargetMain->phase_accumulator();
+	svp_stats::section_begin(svp_stats::SEC_MAIN_EMISSIVE);
 	RCache.set_xform_view(Device.m_rt_view.mView);
 	RCache.set_xform_project(Device.m_rt_view.mProject);
 	RCache.set_Stencil(TRUE, D3DCMP_ALWAYS, 0x01, 0xff, 0xff, D3DSTENCILOP_KEEP, D3DSTENCILOP_REPLACE, D3DSTENCILOP_KEEP);
 	RCache.set_CullMode(CULL_CCW);
 	RCache.set_ColorWriteEnable();
 	GMBase.r_dsgraph_render_emissive(true);
+	svp_stats::section_end(svp_stats::SEC_MAIN_EMISSIVE);
 	dxDev.WriteGpuTimestamp(TS_SunEnd);
 
 	// Capture frame light counts before render_lights clears the packages
 	const u32 dbgLP = u32(LP_normal.v_point.size() + LP_pending.v_point.size());
 	const u32 dbgLS = u32(LP_normal.v_spot.size() + LP_pending.v_spot.size());
 	const u32 dbgLSh = u32(LP_normal.v_shadowed.size() + LP_pending.v_shadowed.size());
+	svp_stats::note_main_lights(dbgLP + dbgLS + dbgLSh, dbgLSh);
 
 	// Dynamic lights + Clustered Grid + Shadowed PBR + Froxel dynamic lights
 	s_frameClusterPts.clear();
 	s_frameClusterSpots.clear();
 	s_frameClusterShadowed.clear();
+	svp_stats::section_begin(svp_stats::SEC_MAIN_LIGHTS);
 	render_lights(LP_normal);
 	render_lights(LP_pending);
 	DispatchNativeLightClusters_R5(s_frameClusterPts, s_frameClusterSpots, s_frameClusterShadowed);
+	svp_stats::section_end(svp_stats::SEC_MAIN_LIGHTS);
 	s_frameClusterPts.clear();
 	s_frameClusterSpots.clear();
 	s_frameClusterShadowed.clear();
@@ -548,7 +726,8 @@ void CRender::RenderSubmit()
 	dxDev.WriteGpuTimestamp(TS_DynLEnd);
 
 	// Solve 3D Froxel Volumetric Fog & Lighting once on TargetMain BEFORE SVP combine
-	if (ps_r4_native_graphics && ps_r4_volumetric_froxels && TargetMain->m_froxels)
+	const bool native_froxels_active = (ps_r4_native_graphics && ps_r4_volumetric_froxels && TargetMain->m_froxels);
+	if (native_froxels_active)
 	{
 		const auto windSrv = (TargetMain->m_native_wind && TargetMain->m_native_wind->IsReady())
 			? TargetMain->m_native_wind->GetWindFieldSrvBind()
@@ -558,11 +737,22 @@ void CRender::RenderSubmit()
 			: Fvector4{ 0.f, 0.f, 128.f, 0.f };
 		TargetMain->m_froxels->DispatchVolumePasses(windSrv, windOrigin);
 	}
+	else if (o.ssfx_volumetric)
+	{
+		if (svp && TargetSVP && !ps_r__svp_skip_volumetric)
+		{
+			TargetSVP->SetActive(true);
+			TargetSVP->phase_ssfx_volumetric_blur();
+			TargetMain->SetActive(true);
+		}
+		TargetMain->phase_ssfx_volumetric_blur();
+	}
 
 	// 5. True PIP SVP Combine + Capture + Hybrid Reflex -> TargetSVP->rt_secondVP
 	if (svp && TargetSVP)
 	{
 		TargetSVP->SetActive(true);
+		svp_stats::section_begin(svp_stats::SEC_SVP_COMBINE);
 		phase = PHASE_NORMAL;
 		TargetSVP->phase_combine();
 		TargetSVP->phase_svp_capture();
@@ -579,14 +769,17 @@ void CRender::RenderSubmit()
 				Device.m_SecondViewport.svp_reflex_capture_session = Device.GetRenderSVPSession();
 			}
 		}
+		svp_stats::section_end(svp_stats::SEC_SVP_COMBINE);
 		TargetMain->SetActive(true);
 	}
 
 	// 6. Main Combine + Sky + Forward + True PIP Reticle + Tonemap -> Swapchain Backbuffer
 	TargetMain->SetActive(true);
+	svp_stats::section_begin(svp_stats::SEC_MAIN_COMBINE);
 	phase = PHASE_NORMAL;
 	TargetMain->phase_combine();
 	TargetMain->phase_scope_debug();
+	svp_stats::section_end(svp_stats::SEC_MAIN_COMBINE);
 	dxDev.WriteGpuTimestamp(TS_Comb2End);
 
 	if (Details)
@@ -618,6 +811,9 @@ void CRender::RenderSubmit()
 
 	// Restore backbuffer binding for 2D UI/Console/ImGui
 	dxDev.BindBackBuffer();
+	svp_stats::section_end(svp_stats::SEC_FRAME);
+	svp_stats::frame_end(svp);
+	svp_stats::draw_overlay();
 	g_rt_bone_arena.end_frame();
 
 	// Periodic zero-stall GPU pass timing summary (averaged over completed frames)
@@ -695,7 +891,10 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 	// Part 0: Opaque static + dynamic level geometry (priority 0 only; priority 1 is forward alpha/particles!)
 	Target->phase_scene_begin();
 	GMBase.r_dsgraph_render_static(0, clearGraph);
-	GMBase.r_dsgraph_render_dynamic(0, clearGraph);
+	const bool busMaskRuns = (Target == TargetMain) && GMBase.bus_mask_runs();
+	if (busMaskRuns)
+		GMBase.r_dsgraph_bus_keep_xforms();
+	GMBase.r_dsgraph_render_dynamic(0, clearGraph && !busMaskRuns);
 	Target->disable_aniso();
 
 	// Legacy 3DSS (r__svpscope 0) depth snapshot for scope Z-write restoration
@@ -735,8 +934,31 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		}
 	}
 
-	// Part 1: HUD (player hands, weapons, backpack, optics) + LODs + Grass + Wallmarks
+	// Part 1: LODs + Grass + Pre-HUD SpecialPos Snapshot + HUD (player hands, weapons, backpack, optics)
 	Target->phase_scene_begin();
+	GMBase.r_dsgraph_render_lods(true, clearGraph);
+
+	if (Details && !(svp_pass && ps_r__svp_skip_grass))
+	{
+		extern bool g_svp_defer_detail_clear;
+		g_svp_defer_detail_clear = (!svp_pass && !clearGraph && !ps_r__svp_skip_grass);
+		if (svp_pass)
+			Details->hw_Run_Begin_Scope(svp_full);
+		Details->Render();
+		if (svp_pass)
+			Details->hw_Run_End();
+		g_svp_defer_detail_clear = false;
+	}
+
+	// SSS24: Snapshot world+grass depth/position (pre-HUD) into rt_Accumulator for phase_ssfx_special_pos()
+	const bool nativeGtaoHere = (ps_r4_native_graphics && ps_r4_native_gtao && Target->m_native_gfx);
+	const bool nativeContactHere = (ps_r4_native_graphics && ps_r4_native_contact_shadows && Target->m_native_gfx);
+	const bool need_ssfx_special_pos = (o.ssfx_special_pos && Target->s_ssfx_special_pos && Target->rt_ssfx_pos_special)
+		&& ((!nativeGtaoHere && o.ssfx_ao && ps_ssfx_ao.y > 0.0f)
+			|| (!nativeContactHere && o.ssfx_sss && (ps_ssfx_sss_quality.z > 0.0f || ps_ssfx_sss_quality.w > 0.0f)));
+	if (need_ssfx_special_pos && Target->rt_Position && Target->rt_Accumulator)
+		Target->copy_rt(Target->rt_Accumulator, Target->rt_Position);
+
 	if (Target == TargetMain)
 	{
 		if (!preExtracted)
@@ -818,19 +1040,8 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		}
 	}
 
-	GMBase.r_dsgraph_render_lods(true, clearGraph);
-
-	if (Details && !(svp_pass && ps_r__svp_skip_grass))
-	{
-		extern bool g_svp_defer_detail_clear;
-		g_svp_defer_detail_clear = (!svp_pass && !clearGraph && !ps_r__svp_skip_grass);
-		if (svp_pass)
-			Details->hw_Run_Begin_Scope(svp_full);
-		Details->Render();
-		if (svp_pass)
-			Details->hw_Run_End();
-		g_svp_defer_detail_clear = false;
-	}
+	if (Target == TargetMain && GMBase.bus_mask_runs())
+		GMBase.r_dsgraph_render_bus_mask(clearGraph);
 
 	Target->phase_scene_end();
 
@@ -847,6 +1058,28 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		Target->phase_wallmarks();
 		Wallmarks->Render();
 	}
+
+	// SSS24: Build packed No-HUD depth + MatID buffer when an active consumer needs it
+	if (need_ssfx_special_pos)
+		Target->phase_ssfx_special_pos();
+
+	// SSS24: Bake 4-layer terrain height map into mipmapped $user$ssfx_terrain_h once per level/reset
+	if (!svp_pass && o.ssfx_terrain && o.ssfx_terrain_build &&
+		UpdateSSFXTerrain_Textures && Target->s_ssfx_terrain && Target->rt_ssfx_terrain_height)
+	{
+		UpdateSSFXTerrain_Textures = false;
+		Target->phase_ssfx_build_terrain();
+	}
+
+	// Deferred dynamic wet surfaces (rain occlusion SMAP + normal/gloss patching)
+	if (ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF) && m_rt_rain)
+	{
+		if (Target == TargetMain)
+			shadowmap_rain_submit();
+		render_rain();
+	}
+
+	Target->phase_bus(ShaderBus::stage_gbuffer);
 
 	// Update per-viewport previous/current matrices for SSR/SSDO/motion reprojection
 	{
@@ -871,6 +1104,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 
 	// Native DX12 Tier 0: HUD Mask Stamp + Hi-Z Depth Pyramid + GPU Wind + Contact Shadows
 	const bool allow_contact_vp = (!svp_pass || ps_r__svp_sss_sun != 0);
+	bool native_contact_handled = false;
 	if (ps_r4_native_graphics && Target->m_native_gfx && Target->rt_Position && Target->rt_Position->pSurface)
 	{
 		auto* posRt = Target->rt_Position->pSurface->renderTarget;
@@ -889,12 +1123,49 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		{
 			const bool sunActive = ps_r2_ls_flags.test(R2FLAG_SUN) && Lights.sun_adapted != nullptr;
 			Target->m_native_gfx->DispatchContactShadows(posRt, mvRt, sunActive, svp_pass);
-			if (Target->m_native_gfx->HasContactShadowsThisFrame() && o.ssfx_sss &&
-				Target->rt_ssfx_sss && Target->rt_ssfx_sss->pSurface)
+			if (Target->m_native_gfx->HasContactShadowsThisFrame())
 			{
-				Target->m_native_gfx->ExportContactShadows(
-					Target->rt_ssfx_sss->pSurface->renderTarget, Target->Width, Target->Height);
+				native_contact_handled = true;
+				if (o.ssfx_sss && Target->rt_ssfx_sss && Target->rt_ssfx_sss->pSurface)
+				{
+					Target->m_native_gfx->ExportContactShadows(
+						Target->rt_ssfx_sss->pSurface->renderTarget, Target->Width, Target->Height);
+				}
 			}
+		}
+	}
+
+	// Legacy screen-space shadows fallback (strict mutual exclusion with Native Contact Shadows)
+	if (o.ssfx_sss && allow_contact_vp && Target->s_ssfx_sss)
+	{
+		static bool sss_rendered = false;
+		static bool sss_extended_rendered = false;
+
+		if (!native_contact_handled)
+		{
+			if (ps_ssfx_sss_quality.z > 0.0f)
+			{
+				Target->phase_ssfx_sss();
+				sss_rendered = true;
+			}
+			else if (sss_rendered)
+			{
+				sss_rendered = false;
+				Target->clear_rt_neutral(Target->rt_ssfx_sss, 1.0f, 1.0f, 1.0f, 1.0f);
+			}
+		}
+
+		if (!native_contact_handled && ps_ssfx_sss_quality.w > 0.0f && Target->s_ssfx_sss_ext)
+		{
+			Target->phase_ssfx_sss_ext(LP_normal);
+			Target->m_ssfx_sss_ext_valid = true;
+			sss_extended_rendered = true;
+		}
+		else if (sss_extended_rendered)
+		{
+			sss_extended_rendered = false;
+			Target->m_ssfx_sss_ext_valid = false;
+			Target->clear_rt_neutral(Target->rt_ssfx_sss_tmp, 1.0f, 1.0f, 1.0f, 1.0f);
 		}
 	}
 }
@@ -909,14 +1180,16 @@ void CRender::render_forward()
 	// (Water is rendered just before forward pass inside phase_combine via Native PBR Water or fallback;
 	//  3DSS / True PIP scopes & reflex sights are composited in phase_3DSSReticle inside phase_combine)
 	GMBase.r_dsgraph_render_static(1, fwd_clear);
+	const bool busFwd = (Target == TargetMain) && GMBase.bus_mask_runs();
+	if (busFwd)
+		GMBase.r_dsgraph_bus_keep_forward();
 	GMBase.r_dsgraph_render_dynamic(1, fwd_clear);
 	GMBase.fade_render();
 	GMBase.r_dsgraph_render_sorted(false);
+	if (busFwd)
+		GMBase.r_dsgraph_render_bus_forward();
 
-	// Rain & weather effects
-	if (g_pGamePersistent)
-		g_pGamePersistent->Environment().RenderLast();
-
+	// Rain & weather effects are rendered before forward in phase_combine (matches R4 & SSS rain refraction)
 	// HUD sorted translucents
 	GMBase.r_dsgraph_render_sorted_hud();
 
@@ -1421,4 +1694,204 @@ void CRender::render_indirect(light* L)
 {
 	if (L && Target)
 		Target->accum_reflected(L);
+}
+
+// ----------------------------------------------------------------------------
+// Deferred Dynamic Wet Surfaces (Rain Occlusion SMAP + Normal/Gloss Patching)
+// ----------------------------------------------------------------------------
+bool CRender::is_raining()
+{
+	if (!g_pGamePersistent || !g_pGamePersistent->Environment().CurrentEnv)
+		return false;
+	float fRainFactor = 0.0f;
+	if (ps_ssfx_gloss_method == 0)
+		fRainFactor = Device.m_rt_env.valid ? Device.m_rt_env.rain_density : g_pGamePersistent->Environment().CurrentEnv->rain_density;
+	else
+		fRainFactor = Device.m_rt_env.valid ? Device.m_rt_env.wetness_factor : g_pGamePersistent->Environment().wetness_factor;
+	return fRainFactor >= EPS_L;
+}
+
+void CRender::extract_rain_smap()
+{
+	if (!Lights.rain_light || !pOutdoorSector)
+		return;
+
+	static const Fvector3 corners[8] = {
+		{-1, -1, 0}, {-1, -1, +1},
+		{-1, +1, +1}, {-1, +1, 0},
+		{+1, +1, +1}, {+1, +1, 0},
+		{+1, -1, +1}, {+1, -1, 0}
+	};
+	static const int facetable[6][4] = {
+		{0, 3, 5, 7}, {1, 2, 3, 0},
+		{6, 7, 5, 4}, {4, 2, 1, 6},
+		{3, 2, 4, 5}, {1, 0, 7, 6},
+	};
+	auto wformLocal = [](const Fmatrix& m, const Fvector3& v) -> Fvector3
+	{
+		Fvector4 r;
+		r.x = v.x * m._11 + v.y * m._21 + v.z * m._31 + m._41;
+		r.y = v.x * m._12 + v.y * m._22 + v.z * m._32 + m._42;
+		r.z = v.x * m._13 + v.y * m._23 + v.z * m._33 + m._43;
+		r.w = v.x * m._14 + v.y * m._24 + v.z * m._34 + m._44;
+		const float invW = (_abs(r.w) > EPS_S) ? (1.0f / r.w) : 1.0f;
+		return Fvector3().set(r.x * invW, r.y * invW, r.z * invW);
+	};
+	auto buildOrthoOffCenterLH = [](Fmatrix& out, float l, float r, float b, float t, float zn, float zf)
+	{
+		out.identity();
+		out._11 = 2.0f / (r - l);
+		out._22 = 2.0f / (t - b);
+		out._33 = 1.0f / (zf - zn);
+		out._41 = (l + r) / (l - r);
+		out._42 = (t + b) / (b - t);
+		out._43 = zn / (zn - zf);
+		out._44 = 1.0f;
+	};
+
+	const float tweak_rain_COP_initial_offs = 1200.f;
+	const float tweak_rain_ortho_xform_initial_offs = 1000.f;
+	const float source_offset = 10000.f;
+
+	light& RainLight = *Lights.rain_light;
+	RainLight.direction.set(0.0f, -1.0f, 0.0f);
+	RainLight.position.set(Device.vCameraPosition.x, Device.vCameraPosition.y + source_offset, Device.vCameraPosition.z);
+
+	const float fRainFar = ps_r3_dyn_wet_surf_far;
+	Fmatrix ex_project, ex_full, ex_full_inverse;
+	ex_project.build_projection(deg2rad(Device.fFOV), Device.fASPECT, VIEWPORT_NEAR, fRainFar);
+	ex_full.mul(ex_project, Device.mView);
+	ex_full_inverse.invert(ex_full);
+
+	const float H = fRainFar;
+	const float a = tanf(deg2rad(Device.fFOV) * 0.5f);
+	const float c = tanf(deg2rad(Device.fFOV * Device.fASPECT) * 0.5f);
+	const float fBoundingSphereRadius = (H * H * (1.0f + a * a + c * c)) / (2.0f * H);
+
+	xr_vector<Fplane> cull_planes;
+	{
+		FPU::m64r();
+		typedef DumbConvexVolume<false> t_volume;
+		static t_volume hull;
+		hull.polys.clear();
+		hull.edges.clear();
+		hull.points.clear();
+		for (int p = 0; p < 8; ++p)
+			hull.points.push_back(wformLocal(ex_full_inverse, corners[p]));
+		for (int pl = 0; pl < 6; ++pl)
+		{
+			hull.polys.push_back(t_volume::_poly());
+			for (int pt = 0; pt < 4; ++pt)
+				hull.polys.back().points.push_back(facetable[pl][pt]);
+		}
+		hull.compute_caster_model(cull_planes, RainLight.direction);
+
+		rainwet_cull_COP.mad(Device.vCameraPosition, RainLight.direction, -tweak_rain_COP_initial_offs);
+		rainwet_cull_COP.x += fBoundingSphereRadius * Device.vCameraDirection.x;
+		rainwet_cull_COP.z += fBoundingSphereRadius * Device.vCameraDirection.z;
+
+		rainwet_cull_frustum._clear();
+		for (u32 p = 0; p < cull_planes.size(); ++p)
+			rainwet_cull_frustum._add(cull_planes[p]);
+
+		Fmatrix mdir_View, mdir_Project;
+		Fvector L_dir, L_up, L_right, L_pos;
+		L_pos.set(RainLight.position);
+		L_dir.set(RainLight.direction).normalize();
+		L_right.set(1, 0, 0);
+		if (_abs(L_right.dotproduct(L_dir)) > 0.99f) L_right.set(0, 0, 1);
+		L_up.crossproduct(L_dir, L_right).normalize();
+		L_right.crossproduct(L_up, L_dir).normalize();
+		mdir_View.build_camera_dir(L_pos, L_dir, L_up);
+
+		Fbox bb;
+		bb.invalidate();
+		for (int it = 0; it < 8; ++it)
+			bb.modify(wformLocal(mdir_View, hull.points[it]));
+		bb.grow(EPS);
+
+		const float offX = fBoundingSphereRadius * Device.vCameraDirection.x;
+		const float offZ = fBoundingSphereRadius * Device.vCameraDirection.z;
+		bb.min.x = -fBoundingSphereRadius + offX;
+		bb.max.x = fBoundingSphereRadius + offX;
+		bb.min.y = -fBoundingSphereRadius + offZ;
+		bb.max.y = fBoundingSphereRadius + offZ;
+
+		buildOrthoOffCenterLH(mdir_Project, bb.min.x, bb.max.x, bb.min.y, bb.max.y,
+			bb.min.z - tweak_rain_ortho_xform_initial_offs,
+			bb.min.z + 2.0f * tweak_rain_ortho_xform_initial_offs);
+		rainwet_cull_xform.mul(mdir_Project, mdir_View);
+
+		const s32 limit = _min(s32(o.smapsize), ps_r3_dyn_wet_surf_sm_res);
+		const float view_dim = float(limit);
+		const float fTexelOffs = 0.5f / float(o.smapsize);
+		Fmatrix m_viewport = {
+			view_dim / 2.f, 0.0f, 0.0f, 0.0f,
+			0.0f, -view_dim / 2.f, 0.0f, 0.0f,
+			0.0f, 0.0f, 1.0f, 0.0f,
+			view_dim / 2.f + fTexelOffs, view_dim / 2.f + fTexelOffs, 0.0f, 1.0f
+		};
+		Fmatrix m_viewport_inv;
+		m_viewport_inv.invert(m_viewport);
+
+		const Fvector cam_proj = wformLocal(rainwet_cull_xform, Fvector().set(0, 0, 0));
+		Fvector cam_pixel = wformLocal(m_viewport, cam_proj);
+		cam_pixel.x = floorf(cam_pixel.x);
+		cam_pixel.y = floorf(cam_pixel.y);
+		const Fvector cam_snapped = wformLocal(m_viewport_inv, cam_pixel);
+		Fvector diff;
+		diff.sub(cam_snapped, cam_proj);
+		Fmatrix adjust;
+		adjust.translate(diff);
+		rainwet_cull_xform.mulA_44(adjust);
+
+		RainLight.X.D.minX = 0;
+		RainLight.X.D.maxX = limit;
+		RainLight.X.D.minY = 0;
+		RainLight.X.D.maxY = limit;
+		FPU::m24r();
+	}
+
+	phase = PHASE_SMAP;
+	GMRainWet.traverse(pOutdoorSector, rainwet_cull_frustum, rainwet_cull_COP, rainwet_cull_xform);
+	GMRainWet.r_dsgraph_capture_static();
+	RainLight.X.D.combine = rainwet_cull_xform;
+	phase = PHASE_NORMAL;
+}
+
+void CRender::shadowmap_rain_submit()
+{
+	if (!Lights.rain_light || !TargetMain || !TargetMain->rt_smap_depth)
+		return;
+	light& RainLight = *Lights.rain_light;
+	const bool bHasGeom = !GMRainWet.RGraph.mapStaticPasses[0][0].empty() ||
+		!GMRainWet.RGraph.mapDynamicPasses[0][0].empty() ||
+		!GMRainWet.RGraph.mapStaticPasses[1][0].empty() ||
+		!GMRainWet.RGraph.mapDynamicPasses[1][0].empty();
+	if (bHasGeom)
+	{
+		phase = PHASE_SMAP;
+		TargetMain->phase_smap_direct(&RainLight, TargetMain->rt_smap_depth, SE_SUN_RAIN_SMAP);
+		RCache.set_xform_world(Fidentity);
+		RCache.set_xform_view(Fidentity);
+		RCache.set_xform_project(RainLight.X.D.combine);
+		GMRainWet.r_dsgraph_render_graph(0);
+		phase = PHASE_NORMAL;
+	}
+	else
+	{
+		GMRainWet.clear();
+	}
+}
+
+void CRender::render_rain()
+{
+	if (!is_raining() || !Lights.rain_light || !Target)
+		return;
+	light& RainLight = *Lights.rain_light;
+	RCache.set_xform_world(Fidentity);
+	RCache.set_xform_view(Device.m_rt_view.mView);
+	RCache.set_xform_project(Device.m_rt_view.mProject);
+	Target->phase_rain();
+	Target->draw_rain(RainLight);
 }

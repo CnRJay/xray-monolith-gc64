@@ -1,9 +1,14 @@
 #include "stdafx.h"
 #include "dx12_rt.h"
 #include "dx12_device.h"
+#include "dx12_backend.h"
+#include "dx12_shader.h"
+#include "dx12_pso_cache.h"
+#include "dx12_state.h"
 
 #include <algorithm>
 #include <cstring>
+#include <memory>
 
 namespace xrDX12
 {
@@ -52,6 +57,18 @@ namespace xrDX12
 			dev.GetSrvUavHeap().FreeDeferred(m_uavIndex, retireFenceValue);
 			m_uavIndex = {};
 		}
+		for (uint32_t slot : m_mipRtvSlots)
+		{
+			if (slot != kInvalidDescriptor)
+				dev.GetRtvHeap().FreeDeferred(slot, retireFenceValue);
+		}
+		m_mipRtvSlots.clear();
+		for (auto& s : m_mipSrvs)
+		{
+			if (s.IsValid())
+				dev.GetSrvUavHeap().FreeDeferred(s, retireFenceValue);
+		}
+		m_mipSrvs.clear();
 		if (m_alloc.IsValid())
 		{
 			if (retireFenceValue > 0)
@@ -137,6 +154,36 @@ namespace xrDX12
 			uavDesc.Format = format;
 			uavDesc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
 			dev.GetSrvUavHeap().WriteUav(d3d, m_uavIndex.index, m_alloc.resource, nullptr, &uavDesc);
+		}
+
+		// Per-mip RTVs & SRVs for hardware-format-agnostic GenerateMips()
+		if (desc.MipLevels > 1)
+		{
+			m_mipRtvSlots.resize(desc.MipLevels, kInvalidDescriptor);
+			m_mipSrvs.resize(desc.MipLevels);
+			for (uint32_t m = 0; m < desc.MipLevels; ++m)
+			{
+				m_mipRtvSlots[m] = dev.GetRtvHeap().Allocate();
+				if (m_mipRtvSlots[m] != kInvalidDescriptor)
+				{
+					D3D12_RENDER_TARGET_VIEW_DESC mrd{};
+					mrd.Format = format;
+					mrd.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+					mrd.Texture2D.MipSlice = m;
+					d3d->CreateRenderTargetView(m_alloc.resource, &mrd, dev.GetRtvHeap().GetCpuHandle(m_mipRtvSlots[m]));
+				}
+				m_mipSrvs[m] = dev.GetSrvUavHeap().Allocate();
+				if (m_mipSrvs[m].IsValid())
+				{
+					D3D12_SHADER_RESOURCE_VIEW_DESC msd{};
+					msd.Format = format;
+					msd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+					msd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+					msd.Texture2D.MostDetailedMip = m;
+					msd.Texture2D.MipLevels = 1;
+					dev.GetSrvUavHeap().WriteSrv(d3d, m_mipSrvs[m].index, m_alloc.resource, &msd);
+				}
+			}
 		}
 
 		m_width = width;
@@ -301,6 +348,166 @@ namespace xrDX12
 		src.TransitionTo(cmdList, EResourceState::CopySrc);
 		TransitionTo(cmdList, EResourceState::CopyDst);
 		cmdList->CopyResource(m_alloc.resource, src.m_alloc.resource);
+	}
+
+	void CDx12RenderTarget::GenerateMips(ID3D12GraphicsCommandList* cmdList)
+	{
+		if (!cmdList || m_isDepth || !m_alloc.resource || m_mipLevels <= 1 ||
+			m_mipRtvSlots.size() < m_mipLevels || m_mipSrvs.size() < m_mipLevels)
+		{
+			return;
+		}
+
+		auto& dev = CDx12Device::Instance();
+		ID3D12Device* d3d = dev.GetDevice();
+		if (!d3d || !dev.IsFrameActive())
+			return;
+
+		// Lazily compile minimal fullscreen-triangle bilinear downsample VS + PS once per process
+		static std::unique_ptr<CDx12ShaderModule> s_mipVs;
+		static std::unique_ptr<CDx12ShaderModule> s_mipPs;
+		static bool s_mipInit = false;
+		if (!s_mipInit)
+		{
+			s_mipInit = true;
+			static const char kMipVs[] =
+				"struct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };\n"
+				"VSOut main(uint id : SV_VertexID) {\n"
+				"  VSOut o;\n"
+				"  o.uv = float2((id << 1) & 2, id & 2);\n"
+				"  o.pos = float4(o.uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 0.0f, 1.0f);\n"
+				"  return o;\n"
+				"}\n";
+			static const char kMipPs[] =
+				"Texture2D s_src : register(t0);\n"
+				"SamplerState smp : register(s0);\n"
+				"float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {\n"
+				"  return s_src.SampleLevel(smp, uv, 0);\n"
+				"}\n";
+			auto vs = std::make_unique<CDx12ShaderModule>();
+			auto ps = std::make_unique<CDx12ShaderModule>();
+			if (vs->CompileFXC("dx12_genmips.vs", kMipVs, sizeof(kMipVs) - 1, "main", EShaderStage::Vertex) &&
+				ps->CompileFXC("dx12_genmips.ps", kMipPs, sizeof(kMipPs) - 1, "main", EShaderStage::Pixel))
+			{
+				s_mipVs = std::move(vs);
+				s_mipPs = std::move(ps);
+			}
+		}
+		if (!s_mipVs || !s_mipPs)
+			return;
+
+		ID3D12RootSignature* rs = CDx12PsoCache::Instance().GetModCompatRootSig();
+		if (!rs)
+			return;
+
+		SPipelineStateDesc st = SPipelineStateDesc::Default();
+		st.rasterizer.CullMode = D3D12_CULL_MODE_NONE;
+		st.rasterizer.DepthClipEnable = FALSE;
+		st.depthStencil.DepthEnable = FALSE;
+		st.depthStencil.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+		st.depthStencil.StencilEnable = FALSE;
+
+		SGraphicsPsoKey key{};
+		key.vsHash = s_mipVs->GetHash();
+		key.psHash = s_mipPs->GetHash();
+		key.renderStateHash = st.ComputeHash() ^ (uint64_t(D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE) << 56) ^
+			(uint64_t(1u) << 48) ^ (uint64_t(m_format) * 0x9E3779B97F4A7C15ull);
+		key.rootSigKind = 0;
+
+		D3D12_GRAPHICS_PIPELINE_STATE_DESC psoDesc{};
+		psoDesc.pRootSignature = rs;
+		psoDesc.VS = s_mipVs->GetBytecode();
+		psoDesc.PS = s_mipPs->GetBytecode();
+		psoDesc.BlendState = st.blend;
+		psoDesc.SampleMask = UINT_MAX;
+		psoDesc.RasterizerState = st.rasterizer;
+		psoDesc.DepthStencilState = st.depthStencil;
+		psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+		psoDesc.NumRenderTargets = 1;
+		psoDesc.RTVFormats[0] = m_format;
+		psoDesc.DSVFormat = DXGI_FORMAT_UNKNOWN;
+		psoDesc.SampleDesc.Count = 1;
+
+		ID3D12PipelineState* pso = CDx12PsoCache::Instance().GetOrCreateGraphicsPso(key, psoDesc);
+		if (!pso)
+			return;
+
+		const D3D12_RESOURCE_STATES prevState = ToLegacyResourceState(m_state);
+		const D3D12_RESOURCE_STATES psSrvState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+
+		// Transition mip 0 -> PIXEL_SHADER_RESOURCE, and mips 1..N-1 -> RENDER_TARGET in one batch
+		std::vector<D3D12_RESOURCE_BARRIER> initBarriers;
+		initBarriers.reserve(m_mipLevels);
+		if (prevState != psSrvState)
+		{
+			D3D12_RESOURCE_BARRIER b{};
+			b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+			b.Transition.pResource = m_alloc.resource;
+			b.Transition.Subresource = 0;
+			b.Transition.StateBefore = prevState;
+			b.Transition.StateAfter = psSrvState;
+			initBarriers.push_back(b);
+		}
+		if (prevState != D3D12_RESOURCE_STATE_RENDER_TARGET)
+		{
+			for (uint32_t m = 1; m < m_mipLevels; ++m)
+			{
+				D3D12_RESOURCE_BARRIER b{};
+				b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+				b.Transition.pResource = m_alloc.resource;
+				b.Transition.Subresource = m;
+				b.Transition.StateBefore = prevState;
+				b.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+				initBarriers.push_back(b);
+			}
+		}
+		if (!initBarriers.empty())
+			cmdList->ResourceBarrier(static_cast<UINT>(initBarriers.size()), initBarriers.data());
+
+		auto& srvHeap = dev.GetSrvUavHeap();
+		auto& smpHeap = dev.GetSamplerHeap();
+		const uint32_t frameSlot = dev.GetFrameIndex();
+
+		cmdList->SetGraphicsRootSignature(rs);
+		cmdList->SetPipelineState(pso);
+		cmdList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+
+		// Bind linear-clamp sampler at s0 via ModCompat PS sampler table (Root Param 13)
+		// Allocate a 1-slot sampler handle directly from persistent kSamplerLinearClamp
+		cmdList->SetGraphicsRootDescriptorTable(13, smpHeap.GetGpuHandle(kSamplerLinearClamp));
+
+		for (uint32_t m = 1; m < m_mipLevels; ++m)
+		{
+			const uint32_t mw = std::max(m_width >> m, 1u);
+			const uint32_t mh = std::max(m_height >> m, 1u);
+			const D3D12_CPU_DESCRIPTOR_HANDLE rtv = dev.GetRtvHeap().GetCpuHandle(m_mipRtvSlots[m]);
+			cmdList->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+
+			D3D12_VIEWPORT vp{ 0.0f, 0.0f, float(mw), float(mh), 0.0f, 1.0f };
+			D3D12_RECT sc{ 0, 0, static_cast<LONG>(mw), static_cast<LONG>(mh) };
+			cmdList->RSSetViewports(1, &vp);
+			cmdList->RSSetScissorRects(1, &sc);
+
+			SDescriptorSlice srvSlice = srvHeap.AllocateFrameTable(frameSlot, 1);
+			if (srvSlice.IsValid())
+			{
+				srvHeap.CopyPersistentTo(d3d, srvSlice.cpuStart, m_mipSrvs[m - 1].index);
+				cmdList->SetGraphicsRootDescriptorTable(9, srvSlice.gpuStart);
+				cmdList->DrawInstanced(3, 1, 0, 0);
+			}
+
+			D3D12_RESOURCE_BARRIER done{};
+			done.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+			done.Transition.pResource = m_alloc.resource;
+			done.Transition.Subresource = m;
+			done.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+			done.Transition.StateAfter = psSrvState;
+			cmdList->ResourceBarrier(1, &done);
+		}
+
+		// All subresources 0..N-1 are now uniformly in PIXEL_SHADER_RESOURCE
+		m_state = EResourceState::ShaderResourcePS;
+		CDx12Backend::Instance().InvalidateBoundPipeline();
 	}
 
 	D3D12_CPU_DESCRIPTOR_HANDLE CDx12RenderTarget::GetRtvHandle() const

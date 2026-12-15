@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "r5.h"
+#include "../xrRenderPC_R4/r4_shader_cache.h"
 #include "../xrRenderDX12/dx12_shader.h"
 #include "../xrRenderDX12/dx12_pso_cache.h"
 #include "../xrRender/ResourceManager.h"
@@ -176,7 +177,13 @@ namespace
 			SVS* sh = static_cast<SVS*>(result);
 			sh->vs = mod;
 			if (SUCCEEDED(hrRefl) && refl)
+			{
 				sh->constants.parse(refl.Get(), dest);
+				D3D12_SIGNATURE_PARAMETER_DESC d{};
+				sh->bus_uv_first = SUCCEEDED(refl->GetOutputParameterDesc(0, &d)) &&
+					d.SemanticName && 0 == xr_strcmp(d.SemanticName, "TEXCOORD") && d.SemanticIndex == 0 && d.Register == 0 &&
+					(d.Mask & 3) == 3 && !(d.ReadWriteMask & 3);
+			}
 
 			// Create input signature blob for compatibility with SDeclaration
 			Microsoft::WRL::ComPtr<ID3DBlob> sigBlob;
@@ -189,7 +196,22 @@ namespace
 			SPS* sh = static_cast<SPS*>(result);
 			sh->ps = mod;
 			if (SUCCEEDED(hrRefl) && refl)
+			{
 				sh->constants.parse(refl.Get(), dest);
+				const R_constant* b = nullptr;
+				const R_constant* s = nullptr;
+				for (const ref_constant& c : sh->constants.table)
+				{
+					if (!xr_strcmp(c->name, "s_base")) b = c._get();
+					else if (!xr_strcmp(c->name, "smp_base")) s = c._get();
+				}
+				sh->bus_base = b && s && b->type == RC_dx10texture && s->type == RC_sampler;
+				if (sh->bus_base)
+				{
+					sh->bus_base_t = u8(b->samp.index);
+					sh->bus_base_s = u8(s->samp.index);
+				}
+			}
 			break;
 		}
 		case xrDX12::EShaderStage::Geometry:
@@ -362,7 +384,8 @@ HRESULT CRender::shader_compile(
 	xr_sprintf(c_ssfx_water, "%d", u8(std::min(std::max(ps_ssfx_water_quality.x, 0.0f), 4.0f)));
 	pushDef("SSFX_WATER_QUALITY", c_ssfx_water);
 
-	xr_sprintf(c_ssfx_water_parallax, "%d", u8(std::min(std::max(ps_ssfx_water_quality.y, 0.0f), 3.0f)));
+	const float minWaterParallax = o.ssfx_water_waves_build ? 1.0f : 0.0f;
+	xr_sprintf(c_ssfx_water_parallax, "%d", u8(std::min(std::max(ps_ssfx_water_quality.y, minWaterParallax), 3.0f)));
 	pushDef("SSFX_WATER_PARALLAX", c_ssfx_water_parallax);
 
 	xr_sprintf(c_ssfx_il, "%d", u8(std::min(std::max(ps_ssfx_il_quality, 0), 64)));
@@ -408,14 +431,35 @@ HRESULT CRender::shader_compile(
 		}
 	}
 
-	// Check DX12 disk shader cache first
-	const uint64_t keyHash = HashShaderKey(name, pTarget, pFunctionName, pSrcData, SrcDataLen, defines);
-	std::vector<uint8_t> cachedBytes;
-	if (ps_r4_shader_cache && TryLoadCachedDxbc(keyHash, cachedBytes))
+	// Use unified DX12 shader cache (shaders_cache\dx12_cache.bin + manifest for parallel TBB pre-warm)
+	const DWORD strictFlags = Flags | D3DCOMPILE_PACK_MATRIX_ROW_MAJOR | D3DCOMPILE_OPTIMIZATION_LEVEL3;
+	if (ps_r4_shader_cache && !r__shader_debug)
 	{
-		const HRESULT hr = PopulateShaderResult(name, pTarget, cachedBytes.data(), cachedBytes.size(), result);
-		if (SUCCEEDED(hr))
-			return S_OK;
+		std::vector<u8> bytecode;
+		ID3DBlob* pErrorBuf = nullptr;
+		const HRESULT hrCache = CDX11ShaderCache::Instance().CompileOrLoadFromSource(
+			name,
+			pSrcData,
+			SrcDataLen,
+			pFunctionName,
+			pTarget,
+			defines,
+			strictFlags,
+			ComputeShaderSettingsSignature(),
+			true,
+			bytecode,
+			&pErrorBuf);
+		if (SUCCEEDED(hrCache) && !bytecode.empty())
+		{
+			_RELEASE(pErrorBuf);
+			return PopulateShaderResult(name, pTarget, bytecode.data(), bytecode.size(), result);
+		}
+		Msg("! [DX12] FXC compile FAILED for '%s' (%s/%s): hr=0x%08X",
+			name ? name : "?", pTarget ? pTarget : "?", pFunctionName ? pFunctionName : "?", hrCache);
+		if (pErrorBuf && pErrorBuf->GetBufferSize() > 0)
+			Msg("! [DX12]   %s", static_cast<const char*>(pErrorBuf->GetBufferPointer()));
+		_RELEASE(pErrorBuf);
+		return hrCache;
 	}
 
 	CR5ShaderIncluder includer;
@@ -424,7 +468,6 @@ HRESULT CRender::shader_compile(
 
 	// Compile strict SM 5.0 first (avoids DX9 semantic aliasing like POSITION0 vs SV_Position in 3DSS scopes);
 	// fall back to D3DCOMPILE_ENABLE_BACKWARDS_COMPATIBILITY only for legacy DX9-syntax shaders.
-	const DWORD strictFlags = Flags | D3DCOMPILE_PACK_MATRIX_ROW_MAJOR | D3DCOMPILE_OPTIMIZATION_LEVEL3;
 	HRESULT hr = D3DCompile(
 		pSrcData,
 		SrcDataLen,
@@ -470,8 +513,35 @@ HRESULT CRender::shader_compile(
 		return hr;
 	}
 
-	if (ps_r4_shader_cache)
-		SaveCachedDxbc(keyHash, codeBlob->GetBufferPointer(), codeBlob->GetBufferSize());
-
 	return PopulateShaderResult(name, pTarget, codeBlob->GetBufferPointer(), codeBlob->GetBufferSize(), result);
+}
+
+u64 CRender::ComputeShaderSettingsSignature() const
+{
+	auto mix = [](u64 h, u64 v) -> u64
+	{
+		h ^= v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
+		h *= 0xBF58476D1CE4E5B9ull;
+		return h ^ (h >> 31);
+	};
+
+	u64 h = 0xCBF29CE484222325ull;
+	h = mix(h, 0x44583132ull); // 'DX12'
+	h = mix(h, u64(ShaderBus::version()));
+	h = mix(h, u64(o.smapsize) | (u64(o.sunstatic) << 16) | (u64(o.forceskinw) << 17) |
+	           (u64(o.advancedpp) << 18) | (u64(o.volumetricfog) << 19) | (u64(o.HW_smap) << 23) | (u64(o.HW_smap_PCF) << 24));
+	h = mix(h, u64(ps_r_sun_quality) | (u64(ps_r_ssao) << 8) | (u64(ps_r_sun_shafts) << 16) |
+	           (u64(ps_sunshafts_mode) << 24) | (u64(ps_smaa_quality) << 32));
+	h = mix(h, u64(ps_r2_ls_flags.get()));
+	h = mix(h, u64(ps_r2_ls_flags_ext.get()));
+	h = mix(h, u64(ps_r2_anomaly_flags.get()));
+	h = mix(h, u64(o.ssfx_core) | (u64(o.ssfx_rain) << 1) | (u64(o.ssfx_blood) << 2) |
+	           (u64(o.ssfx_branches) << 3) | (u64(o.ssfx_hud_raindrops) << 4) | (u64(o.ssfx_ssr) << 5) |
+	           (u64(o.ssfx_terrain) << 6) | (u64(o.ssfx_volumetric) << 7) | (u64(o.ssfx_water) << 8) |
+	           (u64(o.ssfx_ao) << 9) | (u64(o.ssfx_il) << 10) | (u64(o.ssfx_sss) << 11) |
+	           (u64(o.ssfx_bloom) << 12) | (u64(o.ssfx_taa) << 13) | (u64(o.ssfx_fog) << 14) |
+	           (u64(o.ssfx_motionblur) << 15) | (u64(o.ssfx_motionvectors) << 16) | (u64(o.ssfx_glass) << 17) |
+	           (u64(o.ssfx_special_pos) << 18) | (u64(o.ssfx_terrain_build) << 19) |
+	           (u64(o.ssfx_rain_ripples) << 20) | (u64(o.ssfx_water_waves_build) << 21));
+	return h;
 }

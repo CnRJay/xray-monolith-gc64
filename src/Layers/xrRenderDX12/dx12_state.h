@@ -37,12 +37,23 @@ namespace xrDX12
 		// Standard X-Ray named sampler lookup (smp_base, smp_rtlinear, smp_nofilter, smp_smap, smp_jitter, etc.)
 		SDescriptorIndex GetNamedSampler(const char* name);
 
+		// Dynamic negative mip-LOD bias for DLSS/FSR upscaling (rewrites cached wrap/aniso samplers)
+		void SetMipLODBias(float bias);
+		float GetMipLODBias() const { return m_mipLodBias; }
+
 	private:
 		CDx12SamplerCache() = default;
 
-		std::mutex                                 m_mutex;
-		std::unordered_map<uint64_t, SDescriptorIndex> m_cache;
-		SDescriptorIndex                           m_smapPcfSampler;
-		SDescriptorIndex                           m_smapPointSampler;
+		struct SCachedSampler
+		{
+			SDescriptorIndex   index;
+			D3D12_SAMPLER_DESC baseDesc{};
+		};
+
+		std::mutex                                    m_mutex;
+		std::unordered_map<uint64_t, SCachedSampler>  m_cache;
+		SDescriptorIndex                              m_smapPcfSampler;
+		SDescriptorIndex                              m_smapPointSampler;
+		float                                         m_mipLodBias = 0.0f;
 	};
 }

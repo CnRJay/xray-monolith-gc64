@@ -14,9 +14,9 @@ namespace xrDX12
 		m_persistentCapacity = persistentCapacity;
 		m_isSamplerHeap = isSamplerHeap;
 		const uint32_t ringTotal = totalCapacity - persistentCapacity;
-		// Reserve a 32-slot safety tail so compact descriptor table slices bound to 32-slot
+		// Reserve a 160-slot safety tail so compact descriptor table slices bound to 128-slot
 		// DESCRIPTORS_VOLATILE root ranges never overhang the physical end of the heap.
-		const uint32_t safeRingTotal = (!isSamplerHeap && ringTotal > 64) ? (ringTotal - 64) : ringTotal;
+		const uint32_t safeRingTotal = (!isSamplerHeap && ringTotal > 192) ? (ringTotal - 160) : ringTotal;
 		m_ringPerFrame = safeRingTotal / kMaxFramesInFlight;
 
 		D3D12_DESCRIPTOR_HEAP_DESC desc{};

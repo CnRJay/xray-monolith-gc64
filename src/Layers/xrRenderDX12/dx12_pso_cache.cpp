@@ -131,7 +131,7 @@ namespace xrDX12
 
 			D3D12_DESCRIPTOR_RANGE1 psSrvRange{};
 			psSrvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-			psSrvRange.NumDescriptors = 32; // t0..t31
+			psSrvRange.NumDescriptors = 128; // t0..t127 (full DX11 Shader Bus / ps-texture-slots parity)
 			psSrvRange.BaseShaderRegister = 0;
 			psSrvRange.Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE | D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE;
 
@@ -215,7 +215,7 @@ namespace xrDX12
 
 			D3D12_DESCRIPTOR_RANGE1 srvRange{};
 			srvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-			srvRange.NumDescriptors = 32;
+			srvRange.NumDescriptors = 128; // t0..t127
 			srvRange.BaseShaderRegister = 0;
 			srvRange.Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE | D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE;
 

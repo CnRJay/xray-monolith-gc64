@@ -324,7 +324,7 @@ namespace xrDX12
 			const SDescriptorIndex* samplers, uint32_t samplerCount,
 			uint32_t groupX, uint32_t groupY, uint32_t groupZ);
 
-		// Execute a Fullscreen Triangle PS pass (SV_VertexID, 3 verts) into 1 or 2 CDx12RenderTargets
+		// Execute a Fullscreen Triangle PS pass (SV_VertexID, 3 verts) into 0, 1 or 2 CDx12RenderTargets (optionally writing depth)
 		void DrawFullscreenPS(
 			const CDx12ShaderModule* vs,
 			const CDx12ShaderModule* ps,
@@ -338,7 +338,9 @@ namespace xrDX12
 			EBlendMode blendMode = EBlendMode::Replace,
 			bool depthTest = false,
 			D3D12_COMPARISON_FUNC depthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL,
-			float vpMinZ = 0.0f, float vpMaxZ = 1.0f);
+			float vpMinZ = 0.0f, float vpMaxZ = 1.0f,
+			bool depthWrite = false,
+			bool useSwapchainDsv = false);
 
 		// Restore RCache dirty flags after raw DX12 native passes so legacy draws rebind cleanly
 		void ResetRCacheAfterNativePass();

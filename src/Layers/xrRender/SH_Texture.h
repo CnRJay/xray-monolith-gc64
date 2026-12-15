@@ -67,7 +67,7 @@ public:
 #if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	ID3DShaderResourceView*				get_SRView() {return m_pSRView;}
 #endif
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	void								view_set(ID3DBaseTexture* surf, ID3DShaderResourceView* view);
 #endif	//	USE_DX10
 #if defined(USE_DX11)

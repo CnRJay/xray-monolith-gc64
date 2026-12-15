@@ -78,6 +78,10 @@ public:
 	void SetStencil(u32 Enable, u32 Func, u32 Ref, u32 Mask, u32 WriteMask, u32 Fail, u32 Pass, u32 ZFail);
 	void SetDepthFunc(u32 Func);
 	void SetDepthEnable(u32 Enable);
+	void SetDepthWriteEnable(u32 Enable);
+	void SetBlendDesc(const D3D_BLEND_DESC& desc);
+	void SetBlendFactor(const float rgba[4]);
+	void SetBlendFactor(float v) { const float f[4] = { v, v, v, v }; SetBlendFactor(f); }
 	void SetColorWriteEnable(u32 WriteMask);
 	void SetFillMode(u32 Mode);
 	void SetCullMode(u32 Mode);

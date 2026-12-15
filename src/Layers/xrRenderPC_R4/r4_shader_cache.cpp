@@ -2,6 +2,9 @@
 #include "r4_shader_cache.h"
 #include "../xrRender/xrRender_console.h"
 #include "../../xrEngine/x_ray.h"
+#if defined(USE_DX12)
+#include "../xrRenderDX12/dx12_device.h"
+#endif
 #include <tbb/parallel_for.h>
 #include <tbb/blocked_range.h>
 #include <algorithm>
@@ -239,6 +242,21 @@ void CDX11ShaderCache::QueryGpuSignature(u32& outVendor, u32& outDevice, u32& ou
 	outRevision = 0;
 	outDriverVer = 0;
 
+#if defined(USE_DX12)
+	if (IDXGIAdapter4* adapter = xrDX12::CDx12Device::Instance().GetAdapter())
+	{
+		DXGI_ADAPTER_DESC3 desc{};
+		if (SUCCEEDED(adapter->GetDesc3(&desc)))
+		{
+			outVendor = desc.VendorId;
+			outDevice = desc.DeviceId;
+			outRevision = desc.Revision;
+		}
+		LARGE_INTEGER umdVer{};
+		if (SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umdVer)))
+			outDriverVer = u64(umdVer.QuadPart);
+	}
+#else
 	if (HW.m_pAdapter)
 	{
 		DXGI_ADAPTER_DESC desc{};
@@ -254,6 +272,7 @@ void CDX11ShaderCache::QueryGpuSignature(u32& outVendor, u32& outDevice, u32& ou
 			outDriverVer = u64(umdVer.QuadPart);
 		}
 	}
+#endif
 }
 
 void CDX11ShaderCache::Initialize()
@@ -262,8 +281,13 @@ void CDX11ShaderCache::Initialize()
 		return;
 
 	xr_strcpy(m_shaderPathPrefix, ::Render ? ::Render->getShaderPath() : "r3\\");
+#if defined(USE_DX12)
+	FS.update_path(m_cacheFilePath, "$app_data_root$", "shaders_cache\\dx12_cache.bin");
+	FS.update_path(m_manifestFilePath, "$app_data_root$", "shaders_cache\\dx12_manifest.bin");
+#else
 	FS.update_path(m_cacheFilePath, "$app_data_root$", "shaders_cache\\dx11_cache.bin");
 	FS.update_path(m_manifestFilePath, "$app_data_root$", "shaders_cache\\dx11_manifest.bin");
+#endif
 
 	QueryGpuSignature(m_gpuVendorId, m_gpuDeviceId, m_gpuRevision, m_gpuDriverVer);
 	m_shaderBusVer = u32(ShaderBus::version());
@@ -891,6 +915,39 @@ HRESULT CDX11ShaderCache::CompileOrLoadFromSource(
 		&pShaderBuf,
 		ppErrorMsgs);
 
+#if defined(USE_DX12)
+	if ((FAILED(hr) || !pShaderBuf) && !(compileFlags & D3DCOMPILE_ENABLE_BACKWARDS_COMPATIBILITY))
+	{
+		ID3DBlob* compatBuf = nullptr;
+		ID3DBlob* compatErr = nullptr;
+		const HRESULT hrCompat = D3DCompile(
+			pSrcData,
+			srcDataLen,
+			"",
+			pDefines,
+			&includer,
+			pFunctionName,
+			pTarget,
+			compileFlags | D3DCOMPILE_ENABLE_BACKWARDS_COMPATIBILITY,
+			0,
+			&compatBuf,
+			&compatErr);
+		if (SUCCEEDED(hrCompat) && compatBuf)
+		{
+			_RELEASE(pShaderBuf);
+			if (ppErrorMsgs && *ppErrorMsgs) { (*ppErrorMsgs)->Release(); *ppErrorMsgs = nullptr; }
+			pShaderBuf = compatBuf;
+			if (ppErrorMsgs) *ppErrorMsgs = compatErr; else _RELEASE(compatErr);
+			hr = hrCompat;
+		}
+		else
+		{
+			_RELEASE(compatBuf);
+			_RELEASE(compatErr);
+		}
+	}
+#endif
+
 	if (SUCCEEDED(hr) && pShaderBuf)
 	{
 		const u8* ptr = static_cast<const u8*>(pShaderBuf->GetBufferPointer());
@@ -1107,6 +1164,10 @@ void CDX11ShaderCache::PrewarmNativeShaders()
 	// Preload all source files + #include trees on main thread to avoid USVFS thread contention
 	for (const SNativeJobDesc& d : kNativeList)
 	{
+#if defined(USE_DX12)
+		if (d.macroName && (strcmp(d.macroName, "USE_MSAA") == 0 || strcmp(d.macroName, "MSAA_SAMPLES") == 0))
+			continue;
+#endif
 		const std::string normPath = ResolveNativeRelPath(d.file);
 		PreloadFileTree(normPath, visitedFiles);
 		auto f = GetOrLoadSourceFile(normPath);
@@ -1280,7 +1341,11 @@ void CDX11ShaderCache::PrewarmManifest(u64 settingsSig)
 		totalJobs, alreadyCached);
 
 	// Preserve existing loading-screen header & tip so we restore them seamlessly afterwards
+#if defined(USE_DX12)
+	const bool canDrawUI = (!g_dedicated_server && pApp != nullptr && xrDX12::CDx12Device::Instance().IsCreated());
+#else
 	const bool canDrawUI = (!g_dedicated_server && pApp != nullptr && HW.pDevice != nullptr);
+#endif
 	string2048 savedHeader{}, savedTipNum{}, savedTip{};
 	if (canDrawUI)
 	{
@@ -1409,6 +1474,34 @@ void CDX11ShaderCache::PrewarmManifest(u64 settingsSig)
 // -----------------------------------------------------------------------------
 void CDX11ShaderCache::CleanupLegacyCacheDir()
 {
+#if defined(USE_DX12)
+	// Clean up legacy loose per-shader fxbc_*.bin and native_*.bin files in shaders_cache_dx12 (preserving pso_lib_v5.bin)
+	string_path dx12Dir;
+	FS.update_path(dx12Dir, "$app_data_root$", "shaders_cache_dx12");
+	u32 removed = 0;
+	const char* patterns[2] = { "\\fxbc_*.bin", "\\native_*.bin" };
+	for (const char* pat : patterns)
+	{
+		std::string pattern = std::string(dx12Dir) + pat;
+		WIN32_FIND_DATAA ffd{};
+		HANDLE hFind = FindFirstFileA(pattern.c_str(), &ffd);
+		if (hFind != INVALID_HANDLE_VALUE)
+		{
+			do
+			{
+				if (!(ffd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+				{
+					std::string file = std::string(dx12Dir) + "\\" + ffd.cFileName;
+					if (DeleteFileA(file.c_str()))
+						++removed;
+				}
+			} while (FindNextFileA(hFind, &ffd));
+			FindClose(hFind);
+		}
+	}
+	if (removed > 0)
+		Msg("* [ShaderCache] Migrated & removed %u legacy loose DX12 shader cache files.", removed);
+#else
 	string_path legacyDir;
 	FS.update_path(legacyDir, "$app_data_root$", "shaders_cache\\r4");
 
@@ -1424,6 +1517,7 @@ void CDX11ShaderCache::CleanupLegacyCacheDir()
 
 	DeleteDirectoryRecursive(legacyDir);
 	Msg("* [ShaderCache] Migrated & removed legacy loose shader cache directory: %s", legacyDir);
+#endif
 }
 
 bool CDX11ShaderCache::AtomicWriteFile(LPCSTR finalPath, const std::vector<u8>& bytes)

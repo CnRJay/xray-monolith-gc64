@@ -95,7 +95,13 @@ namespace
 		adopt_compiler& _ZB(bool _test, bool _write) { C->PassSET_ZB(_test, _write); return *this; }
 		adopt_compiler& _blend(bool _blend, u32 abSRC, u32 abDST) { C->PassSET_ablend_mode(_blend, abSRC, abDST); return *this; }
 		adopt_compiler& _aref(bool _aref, u32 aref) { C->PassSET_ablend_aref(_aref, aref); return *this; }
-		adopt_compiler& _dx10texture(LPCSTR _resname, LPCSTR _texname) { C->r_dx10Texture(_resname, _texname); return *this; }
+		adopt_compiler& _dx10texture(LPCSTR _resname, LPCSTR _texname)
+		{
+			if (_texname && 0 == xr_strcmp(_texname, "$user$ui"))
+				C->SH->flags.bAfterUpscaling = TRUE;
+			C->r_dx10Texture(_resname, _texname);
+			return *this;
+		}
 		adopt_dx10sampler _dx10sampler(LPCSTR _name) { return adopt_dx10sampler(C, C->r_dx10Sampler(_name)); }
 		adopt_compiler& _dx10color_write_enable(bool cR, bool cG, bool cB, bool cA) { C->r_ColorWriteEnable(cR, cG, cB, cA); return *this; }
 		adopt_compiler& _dx10Stencil(bool Enable, u32 Func, u32 Mask, u32 WriteMask, u32 Fail, u32 Pass, u32 ZFail)

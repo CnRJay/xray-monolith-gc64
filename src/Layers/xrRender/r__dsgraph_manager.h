@@ -119,7 +119,7 @@ public:
 	void r_dsgraph_render_graph(R_dsgraph::RenderQueueArray& queue, u32 _priority, bool _clear = true, bool static_geometry = true, u8 tree_filter = 0);
 	// copies the matrices of tagged queue 0 items so both draws use one value
 	void r_dsgraph_bus_keep_xforms();
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	// redraws the tagged priority 0 dynamic items into the shader bus mask and clears them when requested
 	void r_dsgraph_render_bus_mask(bool _clear = true);
 	// keeps the tagged queue 1 and sorted items before their draw clears them
@@ -212,7 +212,7 @@ public:
 #if defined(USE_DX11) || defined(USE_DX12)
 	void r_dsgraph_render_ScopeSorted();
 #endif
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	void r_dsgraph_render_hud_after_upscaling();
 #endif
 	void r_dsgraph_render_cam_ui();

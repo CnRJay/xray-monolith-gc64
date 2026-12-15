@@ -10,5 +10,6 @@ extern int ps_r5_debug_layer;
 extern int ps_r5_async_compute;
 extern int ps_r5_mesh_shaders;
 extern int ps_r5_enhanced_barriers;
+extern int ps_r5_dlss_fg;
 
 void xrRenderR5_initconsole();

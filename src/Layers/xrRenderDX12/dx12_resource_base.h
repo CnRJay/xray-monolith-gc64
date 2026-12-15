@@ -134,6 +134,13 @@ namespace xrDX12
 			return v;
 		}
 
+		static SDx12SrvView* FromPersistentSrv(SDescriptorIndex idx)
+		{
+			auto* v = new SDx12SrvView();
+			v->srvIndex = idx;
+			return v;
+		}
+
 		SDescriptorIndex GetLiveSrvIndex() const
 		{
 			if (ownerTex) return ownerTex->GetActiveSrvIndex();
@@ -255,6 +262,13 @@ namespace xrDX12
 				rt->AddRef();
 				v->uavIndex = rt->GetUavIndex();
 			}
+			return v;
+		}
+
+		static SDx12UavView* FromPersistentUav(SDescriptorIndex idx)
+		{
+			auto* v = new SDx12UavView();
+			v->uavIndex = idx;
 			return v;
 		}
 

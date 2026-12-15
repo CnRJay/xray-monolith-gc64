@@ -95,6 +95,22 @@ public:
 	void DispatchAndApplyTAA(xrDX12::CDx12RenderTarget* sceneRt, xrDX12::CDx12RenderTarget* posRt,
 		xrDX12::CDx12RenderTarget* mvRt, u32 width, u32 height, bool isSVP, bool seedHistory);
 
+	// Tier 4: Hardware Upscaler Helpers (DLSS 4.5 / FSR 3.1.2 DX12 — works even when r4_native_graphics == 0)
+	bool PrepareUpscalerMotionVectors(xrDX12::CDx12RenderTarget* posRt, xrDX12::CDx12RenderTarget* rawMvRt,
+		u32 renderW, u32 renderH,
+		xrDX12::CDx12NativeTexture2D** outMvTex, xrDX12::CDx12NativeTexture2D** outReactTex);
+	bool EnsureUpscaleOutput(u32 displayW, u32 displayH, bool isHDR,
+		xrDX12::CDx12NativeTexture2D** outTex);
+	void ApplyUpscaledColorWithRCAS(const xrDX12::NativePass::SSrvBind& srcBind, xrDX12::CDx12RenderTarget* mvRt,
+		xrDX12::CDx12RenderTarget* dstRt, u32 displayW, u32 displayH, float sharpness);
+	void UpscalePosAndHeat(xrDX12::CDx12RenderTarget* posRt, xrDX12::CDx12RenderTarget* heatRt,
+		xrDX12::CDx12RenderTarget* dstPosRt, xrDX12::CDx12RenderTarget* dstHeatRt,
+		u32 displayW, u32 displayH);
+	void CopyTextureToRtv(xrDX12::CDx12RenderTarget* dstRt, const xrDX12::NativePass::SSrvBind& srcBind,
+		u32 width, u32 height);
+	void CopyDepthToDsv(xrDX12::CDx12RenderTarget* srcDepthRt, ID3DDepthStencilView* dstDsv, u32 width, u32 height);
+	xrDX12::CDx12NativeTexture2D* GetExposureTex() { return m_exposureOutTex.IsValid() ? &m_exposureOutTex : nullptr; }
+
 	// Tier 4: Native Compute 6-Mip Karis Dual-Kawase Bloom composited additively onto scene
 	void DispatchAndExportBloom(xrDX12::CDx12RenderTarget* sceneRt, u32 dstWidth, u32 dstHeight, bool isSVP);
 
@@ -156,7 +172,10 @@ private:
 		std::unique_ptr<xrDX12::CDx12ShaderModule> psHudStamp;
 
 		std::unique_ptr<xrDX12::CDx12ShaderModule> csTaa;
+		std::unique_ptr<xrDX12::CDx12ShaderModule> csMvPrepare;
 		std::unique_ptr<xrDX12::CDx12ShaderModule> psRcasApply;
+		std::unique_ptr<xrDX12::CDx12ShaderModule> psPosHeatUpscale;
+		std::unique_ptr<xrDX12::CDx12ShaderModule> psDepthUpscale;
 
 		std::unique_ptr<xrDX12::CDx12ShaderModule> csBloomDown;
 		std::unique_ptr<xrDX12::CDx12ShaderModule> csBloomUp;
@@ -236,4 +255,14 @@ private:
 	xrDX12::CDx12NativeTexture2D m_taaHistoryTex[2];
 	xrDX12::CDx12NativeTexture2D m_bloomDownTex[BLOOM_MIPS];
 	xrDX12::CDx12NativeTexture2D m_bloomUpTex[BLOOM_MIPS - 1];
+
+	// Tier 4: Hardware Upscaler intermediate buffers (allocated on-demand, works even if r4_native_graphics == 0)
+	u32                          m_upscaleInW = 0;
+	u32                          m_upscaleInH = 0;
+	u32                          m_upscaleOutW = 0;
+	u32                          m_upscaleOutH = 0;
+	DXGI_FORMAT                  m_upscaleOutFmt = DXGI_FORMAT_UNKNOWN;
+	xrDX12::CDx12NativeTexture2D m_upscaleMvTex;
+	xrDX12::CDx12NativeTexture2D m_upscaleReactTex;
+	xrDX12::CDx12NativeTexture2D m_upscaleOutTex;
 };

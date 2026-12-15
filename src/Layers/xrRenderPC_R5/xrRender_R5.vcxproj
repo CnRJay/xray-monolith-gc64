@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" ToolsVersion="Current" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="ProfiledDX12|x64">
+      <Configuration>ProfiledDX12</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
     <ProjectConfiguration Include="Release|x64">
       <Configuration>Release</Configuration>
       <Platform>x64</Platform>
@@ -20,6 +24,13 @@
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <PreferredToolArchitecture>x64</PreferredToolArchitecture>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ProfiledDX12|x64'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>MultiByte</CharacterSet>
+    <WholeProgramOptimization>false</WholeProgramOptimization>
+    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
+  </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <ImportGroup Label="ExtensionSettings" />
   <ImportGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="PropertySheets">
@@ -27,8 +38,18 @@
     <Import Project="$(VCTargetsPath)Microsoft.CPP.UpgradeFromVC71.props" />
     <Import Project="$(SolutionDir)Common.props" />
   </ImportGroup>
+  <ImportGroup Condition="'$(Configuration)|$(Platform)'=='ProfiledDX12|x64'" Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+    <Import Project="$(VCTargetsPath)Microsoft.CPP.UpgradeFromVC71.props" />
+    <Import Project="$(SolutionDir)Common.props" />
+  </ImportGroup>
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <LinkIncremental>false</LinkIncremental>
+    <OutDir>$(xrGameDir)bin_dbg\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(xrIntDir)$(ProjectName)\</IntDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ProfiledDX12|x64'">
     <LinkIncremental>false</LinkIncremental>
     <OutDir>$(xrGameDir)bin_dbg\$(Platform)\$(Configuration)\</OutDir>
     <IntDir>$(xrIntDir)$(ProjectName)\</IntDir>
@@ -56,6 +77,27 @@
       <LanguageStandard>stdcpp17</LanguageStandard>
     </ClCompile>
   </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='ProfiledDX12|x64'">
+    <ClCompile>
+      <AdditionalIncludeDirectories>.;$(SolutionDir)Layers\xrRenderDX12\;$(SolutionDir)Layers\xrRender\;$(SolutionDir)Layers\xrRenderPC_R4\;$(SolutionDir)3rd party\D3D12MA\;$(SolutionDir)3rd party\imgui\;$(SolutionDir)3rd party\luajit-2\src\;$(SolutionDir)3rd party\luabind\;$(SolutionDir)xrCore;$(xrSdkDir)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>XRCORE_PROFILER;USE_DX12;WIN32;NDEBUG;_WINDOWS;_USRDLL;XRRENDER_R5_EXPORTS;_SECURE_SCL=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <EnableEnhancedInstructionSet>NotSet</EnableEnhancedInstructionSet>
+      <PrecompiledHeader>Use</PrecompiledHeader>
+      <PrecompiledHeaderFile>stdafx.h</PrecompiledHeaderFile>
+      <UndefinePreprocessorDefinitions>USE_LUAJIT_ONE</UndefinePreprocessorDefinitions>
+      <DisableSpecificWarnings>4005;4099;4100;4189;4324</DisableSpecificWarnings>
+      <ExceptionHandling>false</ExceptionHandling>
+      <Optimization>MaxSpeed</Optimization>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <OmitFramePointers>true</OmitFramePointers>
+      <EnableFiberSafeOptimizations>false</EnableFiberSafeOptimizations>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+      <StringPooling>true</StringPooling>
+      <FunctionLevelLinking>false</FunctionLevelLinking>
+      <WholeProgramOptimization>false</WholeProgramOptimization>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="stdafx.h" />
     <ClInclude Include="r5.h" />
@@ -64,6 +106,10 @@
     <ClInclude Include="r5_imgui_render.h" />
     <ClInclude Include="r5_rendertarget.h" />
     <ClInclude Include="r5_ui_render.h" />
+    <ClInclude Include="r5_streamline.h" />
+    <ClInclude Include="r5_reflex.h" />
+    <ClInclude Include="r5_fsr3.h" />
+    <ClInclude Include="r5_upscaler.h" />
     <ClInclude Include="..\xrRenderDX12\dx12_allocator.h" />
     <ClInclude Include="..\xrRenderDX12\dx12_backend.h" />
     <ClInclude Include="..\xrRenderDX12\dx12_buffer.h" />
@@ -88,6 +134,7 @@
   <ItemGroup>
     <ClCompile Include="stdafx.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Create</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='ProfiledDX12|x64'">Create</PrecompiledHeader>
     </ClCompile>
     <!-- R5 Renderer Core -->
     <ClCompile Include="xrRender_R5.cpp" />
@@ -110,6 +157,10 @@
     <ClCompile Include="r5_gpu_grass_cull.cpp" />
     <ClCompile Include="r5_shaders.cpp" />
     <ClCompile Include="r5_ui_render.cpp" />
+    <ClCompile Include="r5_streamline.cpp" />
+    <ClCompile Include="r5_fsr3.cpp">
+      <AdditionalIncludeDirectories>$(SolutionDir)3rd party\ffx_fsr3_dx12\include;$(SolutionDir)3rd party\ffx_fsr3_dx11\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
 
     <!-- Native DX12 RHI & Adapters -->
     <ClCompile Include="..\xrRenderDX12\dx12_allocator.cpp" />
@@ -149,10 +200,15 @@
     <ClCompile Include="..\xrRenderPC_R4\svp_nearblur.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\svp_nvg.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\svp_camera.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\svp_stats.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\r4_shader_cache.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\svp_physical_optics.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="..\xrRenderDX10\DX10 Rain\dx10RainBlender.cpp" />
+    <ClCompile Include="..\xrRender\dxRenderDeviceRender_bus.cpp" />
     <ClCompile Include="..\xrRender\rendertarget_phase_blur.cpp" />
+    <ClCompile Include="..\xrRender\rendertarget_phase_bus.cpp" />
     <ClCompile Include="..\xrRender\rendertarget_phase_dof.cpp" />
     <ClCompile Include="..\xrRender\rendertarget_phase_gasmask_drops.cpp" />
     <ClCompile Include="..\xrRender\rendertarget_phase_gasmask_dudv.cpp" />
@@ -306,6 +362,37 @@
     </ClCompile>
     <ClCompile Include="..\..\3rd party\meshoptimizer\overdrawoptimizer.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <!-- AMD FidelityFX FSR 3.1.2 DX12 Backend & Shared Upscaler SDK -->
+    <ClCompile Include="..\..\3rd party\ffx_fsr3_dx12\src\backends\dx12\ffx_dx12.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <AdditionalIncludeDirectories>$(SolutionDir)3rd party\ffx_fsr3_dx12\include;$(SolutionDir)3rd party\ffx_fsr3_dx11\include;$(SolutionDir)3rd party\ffx_fsr3_dx11\src\backends\shared;$(SolutionDir)3rd party\ffx_fsr3_dx11\src\shared;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="..\..\3rd party\ffx_fsr3_dx11\src\backends\shared\ffx_shader_blobs.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <AdditionalIncludeDirectories>$(SolutionDir)3rd party\ffx_fsr3_dx11\include;$(SolutionDir)3rd party\ffx_fsr3_dx11\src\backends\shared;$(SolutionDir)3rd party\ffx_fsr3_dx11\src\components;$(SolutionDir)3rd party\ffx_fsr3_dx11\shaders;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="..\..\3rd party\ffx_fsr3_dx11\src\backends\shared\blob_accessors\ffx_fsr3upscaler_shaderblobs.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <AdditionalIncludeDirectories>$(SolutionDir)3rd party\ffx_fsr3_dx11\include;$(SolutionDir)3rd party\ffx_fsr3_dx11\src\backends\shared;$(SolutionDir)3rd party\ffx_fsr3_dx11\src\components;$(SolutionDir)3rd party\ffx_fsr3_dx11\shaders;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="..\..\3rd party\ffx_fsr3_dx11\src\components\fsr3upscaler\ffx_fsr3upscaler.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <AdditionalIncludeDirectories>$(SolutionDir)3rd party\ffx_fsr3_dx11\include;$(SolutionDir)3rd party\ffx_fsr3_dx11\src\shared;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="..\..\3rd party\ffx_fsr3_dx11\src\shared\ffx_assert.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <AdditionalIncludeDirectories>$(SolutionDir)3rd party\ffx_fsr3_dx11\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="..\..\3rd party\ffx_fsr3_dx11\src\shared\ffx_object_management.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <AdditionalIncludeDirectories>$(SolutionDir)3rd party\ffx_fsr3_dx11\include;$(SolutionDir)3rd party\ffx_fsr3_dx11\src\shared;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

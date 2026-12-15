@@ -524,6 +524,7 @@ public:
 	ICF void ComputeIndirect(ID3D11Buffer* args, UINT offset);
 #elif defined(USE_DX12)
 	ICF void RenderInstancedIndirect(D3DPRIMITIVETYPE T, ID3D12Resource* argsBuf, u32 argsByteOffset);
+	IC void  ComputeIndirect(ID3DBuffer* args, u32 offset = 0);
 #endif
 #if defined(USE_DX11) || defined(USE_DX12)
 	ICF void Compute(UINT ThreadGroupCountX, UINT ThreadGroupCountY, UINT ThreadGroupCountZ);

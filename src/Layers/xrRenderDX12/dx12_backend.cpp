@@ -65,7 +65,7 @@ namespace xrDX12
 			dev.GetSrvUavHeap().WriteUav(d3d, m_nullUav.index, nullptr, nullptr, &uav);
 		}
 
-		// 4. Cached CommandSignature for DrawIndexedInstancedIndirect (20-byte D3D12_DRAW_INDEXED_ARGUMENTS)
+		// 4. Cached CommandSignatures for DrawIndexedInstancedIndirect & DispatchIndirect
 		{
 			D3D12_INDIRECT_ARGUMENT_DESC arg{};
 			arg.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
@@ -74,6 +74,15 @@ namespace xrDX12
 			sigDesc.NumArgumentDescs = 1;
 			sigDesc.pArgumentDescs = &arg;
 			d3d->CreateCommandSignature(&sigDesc, nullptr, IID_PPV_ARGS(&m_drawIndexedIndirectSig));
+		}
+		{
+			D3D12_INDIRECT_ARGUMENT_DESC arg{};
+			arg.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+			D3D12_COMMAND_SIGNATURE_DESC sigDesc{};
+			sigDesc.ByteStride = sizeof(D3D12_DISPATCH_ARGUMENTS);
+			sigDesc.NumArgumentDescs = 1;
+			sigDesc.pArgumentDescs = &arg;
+			d3d->CreateCommandSignature(&sigDesc, nullptr, IID_PPV_ARGS(&m_dispatchIndirectSig));
 		}
 
 		ClearResourceBindings();
@@ -95,6 +104,7 @@ namespace xrDX12
 			m_nullUav = {};
 		}
 		m_drawIndexedIndirectSig.Reset();
+		m_dispatchIndirectSig.Reset();
 		m_samplerTableCache.clear();
 		m_quadIb.Destroy(0);
 		m_nullCbv.Destroy(0);
@@ -431,6 +441,33 @@ namespace xrDX12
 		m_psoDirty = true;
 	}
 
+	void CDx12Backend::SetBlendDesc(const D3D12_BLEND_DESC& desc)
+	{
+		m_state.blend = desc;
+		m_psoDirty = true;
+	}
+
+	void CDx12Backend::SetBlendFactor(const float rgba[4])
+	{
+		if (!rgba)
+			return;
+		if (memcmp(m_blendFactor, rgba, sizeof(m_blendFactor)) != 0)
+		{
+			memcpy(m_blendFactor, rgba, sizeof(m_blendFactor));
+			m_blendFactorDirty = true;
+		}
+	}
+
+	void CDx12Backend::SetDepthWriteEnable(bool writeEnable)
+	{
+		const D3D12_DEPTH_WRITE_MASK mask = writeEnable ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
+		if (m_state.depthStencil.DepthWriteMask != mask)
+		{
+			m_state.depthStencil.DepthWriteMask = mask;
+			m_psoDirty = true;
+		}
+	}
+
 	void CDx12Backend::SetColorWriteMask(uint8_t mask)
 	{
 		if (m_state.blend.RenderTarget[0].RenderTargetWriteMask != mask)
@@ -586,6 +623,14 @@ namespace xrDX12
 	{
 		for (uint32_t s = 0; s < kNumStages; ++s)
 			SetStageSampler(static_cast<EShaderStage>(s), slot, smpIdx);
+	}
+
+	void CDx12Backend::CopyPsSamplerSlot(uint32_t srcSlot, uint32_t dstSlot)
+	{
+		if (srcSlot >= kMaxSamplers || dstSlot >= kMaxSamplers)
+			return;
+		const uint32_t psIdx = static_cast<uint32_t>(EShaderStage::Pixel);
+		SetStageSampler(EShaderStage::Pixel, dstSlot, m_samplers[psIdx][srcSlot]);
 	}
 
 	void CDx12Backend::SetUAV(uint32_t slot, SDescriptorIndex uavIdx, CDx12RenderTarget* rtOwner)
@@ -834,6 +879,12 @@ namespace xrDX12
 			m_psoDirty = false;
 		}
 
+		if (m_blendFactorDirty)
+		{
+			cmd->OMSetBlendFactor(m_blendFactor);
+			m_blendFactorDirty = false;
+		}
+
 		auto& srvHeap = dev.GetSrvUavHeap();
 		const uint32_t srvInc = srvHeap.GetDescriptorSize();
 		const D3D12_GPU_VIRTUAL_ADDRESS nullCbvAddr = m_nullCbv.GetGpuAddress();
@@ -1064,17 +1115,17 @@ namespace xrDX12
 		Draw(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, 3, 0, 1, 0);
 	}
 
-	void CDx12Backend::DispatchModCompat(const CDx12ShaderModule* cs, uint32_t groupX, uint32_t groupY, uint32_t groupZ)
+	bool CDx12Backend::PrepareComputeModCompat(const CDx12ShaderModule* cs)
 	{
 		auto& dev = CDx12Device::Instance();
-		if (!dev.IsFrameActive() || !cs || !cs->IsValid() || groupX == 0 || groupY == 0 || groupZ == 0)
-			return;
+		if (!dev.IsFrameActive() || !cs || !cs->IsValid())
+			return false;
 
 		ID3D12RootSignature* rs = CDx12PsoCache::Instance().GetModCompatComputeRootSig();
 		ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
 		ID3D12Device* d3d = dev.GetDevice();
 		if (!rs || !cmd || !d3d)
-			return;
+			return false;
 
 		const uint32_t reqCbv = std::min<uint32_t>(cs->GetRequiredCbvSlots(), kMaxCbvs);
 		const uint32_t reqSrv = std::min<uint32_t>(cs->GetRequiredSrvSlots(), kMaxPsSrvs);
@@ -1108,7 +1159,7 @@ namespace xrDX12
 
 		ID3D12PipelineState* pso = CDx12PsoCache::Instance().GetOrCreateComputePso(key, desc);
 		if (!pso)
-			return;
+			return false;
 
 		const uint32_t frameSlot = dev.GetFrameIndex();
 		auto& srvHeap = dev.GetSrvUavHeap();
@@ -1212,9 +1263,32 @@ namespace xrDX12
 			}
 		}
 
-		cmd->Dispatch(groupX, groupY, groupZ);
+		return true;
+	}
+
+	void CDx12Backend::DispatchModCompat(const CDx12ShaderModule* cs, uint32_t groupX, uint32_t groupY, uint32_t groupZ)
+	{
+		if (groupX == 0 || groupY == 0 || groupZ == 0)
+			return;
+		if (!PrepareComputeModCompat(cs))
+			return;
+
+		CDx12Device::Instance().GetCommandList()->Dispatch(groupX, groupY, groupZ);
 		++m_dispatches;
-		// Compute PSO overwrote the command list's bound pipeline state; force graphics PSO rebind.
+		m_boundPso = nullptr;
+		m_psoDirty = true;
+	}
+
+	void CDx12Backend::DispatchModCompatIndirect(const CDx12ShaderModule* cs, ID3D12Resource* argsBuf, uint64_t byteOffset)
+	{
+		if (!argsBuf || !m_dispatchIndirectSig)
+			return;
+		if (!PrepareComputeModCompat(cs))
+			return;
+
+		CDx12Device::Instance().GetCommandList()->ExecuteIndirect(
+			m_dispatchIndirectSig.Get(), 1, argsBuf, byteOffset, nullptr, 0);
+		++m_dispatches;
 		m_boundPso = nullptr;
 		m_psoDirty = true;
 	}

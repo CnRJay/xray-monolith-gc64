@@ -269,7 +269,7 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 				continue;
 		}
 		RCache.set_Element(item.pSE);
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 		if constexpr (BusMask)
 			bus_mask_apply(item.bus_tag);
 #endif
@@ -347,7 +347,7 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 
         for (auto& packet : queue)
         {
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
             u32 value = 0;
             if constexpr (BusMask)
             {
@@ -445,7 +445,7 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 #if defined(USE_DX11) || defined(USE_DX12)
 			RCache.LOD.set_LOD(LOD);
 #endif
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 			if constexpr (BusMask)
 				bus_mask_apply(value);
 #endif
@@ -460,14 +460,14 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 	}
 }
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 // tagged world draws redraw with the matrix values part 0 used
 static xr_vector<Fmatrix> bus_world_xforms;
 #endif
 
 void CDSGraphManager::r_dsgraph_bus_keep_xforms()
 {
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	bus_world_xforms.clear();
 	u32 count = 0;
 	for (u32 iPass = 0; iPass < SHADER_PASSES_MAX; ++iPass)
@@ -485,7 +485,7 @@ void CDSGraphManager::r_dsgraph_bus_keep_xforms()
 #endif
 }
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 void CDSGraphManager::r_dsgraph_render_bus_mask(bool _clear)
 {
 	PROF_EVENT("r_dsgraph_render_bus_mask", PROF_CAT(Rendering));
@@ -522,7 +522,7 @@ static void bus_leaf_render(const Item& item)
 	RImplementation.apply_lmaterial();
 
 	float LOD = calcLOD(item.ssa, item.pVisual->vis.sphere.R);
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 	RCache.LOD.set_LOD(LOD);
 #endif
 	item.pVisual->Render(LOD);
@@ -581,7 +581,7 @@ static void bus_forward_walk(Packets& packets, Sorted& sorted, Hidden& hidden)
 			continue;
 		RCache.set_States(packet.pState);
 		RCache.set_GS(packet.pGS);
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 		RCache.set_HS(packet.pHS);
 		RCache.set_DS(packet.pDS);
 #endif
@@ -732,7 +732,11 @@ void CDSGraphManager::r_dsgraph_render_bus_forward()
 				// hidden leaves on the layer cover through walls, so their depth starts empty
 				if (hidden)
 				{
+#if defined(USE_DX12)
+					T->clear_dsv(T->rt_bus_hidden_depth->pZRT, D3D12_CLEAR_FLAG_DEPTH, 1.f, 0);
+#else
 					HW.pContext->ClearDepthStencilView(T->rt_bus_hidden_depth->pZRT, D3D_CLEAR_DEPTH, 1.f, 0);
+#endif
 					bus_hidden_depth_pass(bus_hidden, T->rt_bus_cover_layer->pRT);
 					bus_hidden_redraw(bus_hidden);
 				}
@@ -839,7 +843,7 @@ void CDSGraphManager::r_dsgraph_add_bus_hidden()
 
 //////////////////////////////////////////////////////////////////////////
 // HUD render
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 // the redraw draws with the matrix values the list's own draw used
 static xr_vector<Fmatrix> bus_hud_xforms;
 #endif
@@ -899,7 +903,7 @@ void CDSGraphManager::r_dsgraph_render_hud(bool _clear)
 
 void CDSGraphManager::r_dsgraph_render_hud_mask(R_dsgraph::mapDSGraphItems<float, false>& list, bool _clear)
 {
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	bus_hud_xforms.clear();
 	bus_hud_xforms.reserve(list.size());
 	for (auto& item : list)
@@ -1000,7 +1004,7 @@ void CDSGraphManager::r_dsgraph_render_ScopeSorted()  //  Redotix99: for 3D Shad
 }
 #endif
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 void CDSGraphManager::r_dsgraph_render_hud_after_upscaling()
 {
 	if (RGraph.mapHUDAfterUpscaling.empty())
@@ -1097,7 +1101,9 @@ void CDSGraphManager::r_dsgraph_render_emissive(bool clear, bool renderHUD)
 
 void CDSGraphManager::r_dsgraph_render_water_ssr()
 {
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
+	if (!RImplementation.Target->s_ssfx_water_ssr)
+		return;
 	PROF_EVENT("r_dsgraph_render_water_ssr", PROF_CAT(Rendering));
 	std::sort(RGraph.mapWater.begin(), RGraph.mapWater.end());
 	// docked once, the LPCSTR overload builds a shared_str per name per item
@@ -1139,8 +1145,8 @@ void CDSGraphManager::r_dsgraph_render_water(bool clearGraph)
 		dxRender_Visual* V = N.pVisual;
 		VERIFY(V);
 
-#ifdef USE_DX11
-		if (RImplementation.o.ssfx_water)
+#if defined(USE_DX11) || defined(USE_DX12)
+		if (RImplementation.o.ssfx_water && RImplementation.Target->s_ssfx_water)
 		{
 			RCache.set_Shader(RImplementation.Target->s_ssfx_water);
 		}
@@ -1550,7 +1556,7 @@ void CDSGraphManager::r_dsgraph_capture_dynamic(CObject* O)
 					}
 				}
 			}
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 			// tagged objects the frame drew nowhere join the forward mask draw, in the main capture
 			if (i_mask[CDSGraphManager::fl_normal] && bus_hidden_bits)
 				r_dsgraph_add_bus_hidden();

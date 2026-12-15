@@ -105,6 +105,19 @@ namespace xrDX12
 		m_cache.clear();
 		m_smapPcfSampler = {};
 		m_smapPointSampler = {};
+		m_mipLodBias = 0.0f;
+	}
+
+	namespace
+	{
+		static bool IsSamplerEligibleForMipBias(const D3D12_SAMPLER_DESC& d)
+		{
+			if (d.MaxLOD <= 0.0f)
+				return false;
+			if (d.AddressU != D3D12_TEXTURE_ADDRESS_MODE_WRAP || d.AddressV != D3D12_TEXTURE_ADDRESS_MODE_WRAP)
+				return false;
+			return (d.Filter == D3D12_FILTER_ANISOTROPIC || d.Filter == D3D12_FILTER_MIN_MAG_MIP_LINEAR);
+		}
 	}
 
 	SDescriptorIndex CDx12SamplerCache::GetOrCreate(const D3D12_SAMPLER_DESC& desc)
@@ -114,7 +127,7 @@ namespace xrDX12
 		std::lock_guard<std::mutex> lock(m_mutex);
 		auto it = m_cache.find(hash);
 		if (it != m_cache.end())
-			return it->second;
+			return it->second.index;
 
 		auto& dev = CDx12Device::Instance();
 		if (!dev.IsCreated())
@@ -124,9 +137,55 @@ namespace xrDX12
 		if (!idx.IsValid())
 			return {};
 
-		dev.GetSamplerHeap().WriteSampler(dev.GetDevice(), idx.index, &desc);
-		m_cache.emplace(hash, idx);
+		D3D12_SAMPLER_DESC biased = desc;
+		if (IsSamplerEligibleForMipBias(biased))
+			biased.MipLODBias += m_mipLodBias;
+
+		dev.GetSamplerHeap().WriteSampler(dev.GetDevice(), idx.index, &biased);
+		m_cache.emplace(hash, SCachedSampler{ idx, desc });
 		return idx;
+	}
+
+	void CDx12SamplerCache::SetMipLODBias(float bias)
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		if (fabsf(bias - m_mipLodBias) < 1e-4f)
+			return;
+		m_mipLodBias = bias;
+
+		auto& dev = CDx12Device::Instance();
+		if (!dev.IsCreated() || !dev.GetDevice())
+			return;
+
+		// Only called on upscaler mode/resolution changes — flush queues before rewriting persistent sampler slots
+		dev.FlushAllQueues();
+		ID3D12Device* d3d = dev.GetDevice();
+		auto& heap = dev.GetSamplerHeap();
+
+		for (auto& kv : m_cache)
+		{
+			D3D12_SAMPLER_DESC d = kv.second.baseDesc;
+			if (IsSamplerEligibleForMipBias(d))
+			{
+				d.MipLODBias += m_mipLodBias;
+				heap.WriteSampler(d3d, kv.second.index.index, &d);
+			}
+		}
+
+		// Also update default persistent linear/aniso wrap samplers (kSamplerLinearWrap / kSamplerAnisoWrap)
+		D3D12_SAMPLER_DESC linWrap{};
+		linWrap.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+		linWrap.AddressU = linWrap.AddressV = linWrap.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+		linWrap.MipLODBias = m_mipLodBias;
+		linWrap.MaxAnisotropy = 1;
+		linWrap.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+		linWrap.MaxLOD = D3D12_FLOAT32_MAX;
+		heap.WriteSampler(d3d, kSamplerLinearWrap, &linWrap);
+
+		D3D12_SAMPLER_DESC anisoWrap = linWrap;
+		anisoWrap.Filter = D3D12_FILTER_ANISOTROPIC;
+		anisoWrap.MaxAnisotropy = 16;
+		heap.WriteSampler(d3d, kSamplerAnisoWrap, &anisoWrap);
 	}
 
 	SDescriptorIndex CDx12SamplerCache::GetNamedSampler(const char* name)

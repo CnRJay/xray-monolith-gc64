@@ -38,6 +38,7 @@ public:
 	D3DFORMAT fmt;
 #if defined(USE_DX12)
 	bool m_useUAV = false;
+	bool m_hasMips = false;
 #endif
 
 	u64 _order;

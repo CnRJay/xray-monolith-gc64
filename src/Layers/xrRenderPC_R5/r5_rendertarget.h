@@ -62,6 +62,23 @@ public:
 	IBlender* b_lut = nullptr;
 	IBlender* b_smaa = nullptr;
 
+	// SSS 24 blenders
+	IBlender* b_ssfx_fog_scattering = nullptr;
+	IBlender* b_ssfx_motion_blur = nullptr;
+	IBlender* b_ssfx_taa = nullptr;
+	IBlender* b_ssfx_rain = nullptr;
+	IBlender* b_ssfx_water_blur = nullptr;
+	IBlender* b_ssfx_bloom = nullptr;
+	IBlender* b_ssfx_bloom_lens = nullptr;
+	IBlender* b_ssfx_bloom_downsample = nullptr;
+	IBlender* b_ssfx_bloom_upsample = nullptr;
+	IBlender* b_ssfx_sss_ext = nullptr;
+	IBlender* b_ssfx_sss = nullptr;
+	IBlender* b_ssfx_ssr = nullptr;
+	IBlender* b_ssfx_volumetric_blur = nullptr;
+	IBlender* b_ssfx_ao = nullptr;
+	IBlender* b_ssfx_terrain = nullptr;
+
 	// MSAA stub slots (always nullptr in DX12, kept for shared light.cpp compatibility)
 	IBlender* b_accum_spot_msaa[8]{};
 	IBlender* b_accum_volumetric_msaa[8]{};
@@ -77,7 +94,16 @@ public:
 	ID3DDepthStencilView* baseZB = nullptr;
 	ref_rt rt_baseRT;
 	ref_rt rt_baseZB;
+	ref_rt rt_scaledDepth;
+	ref_rt m_svp_nb_mip_rt;
 	xr_vector<std::pair<ref_texture, ref_rt>> RenderTargetRemaps;
+
+	// Display-resolution upscaler & 3DSS targets (Main only)
+	ref_rt rt_scene_aa;
+	ref_rt rt_scene_final;
+	ref_rt rt_upscaled_pos;
+	ref_rt rt_upscaled_heat;
+	ref_rt rt_3dssmask;
 
 	// Core G-Buffer & Lighting RTs
 	ref_rt rt_Depth;
@@ -133,14 +159,57 @@ public:
 	ref_rt rt_ssfx_ssr;
 	ref_rt rt_ssfx_water;
 	ref_rt rt_ssfx_water_waves;
+	ref_rt rt_ssfx_water_waves_tmp;
 	ref_rt rt_ssfx_ao;
 	ref_rt rt_ssfx_il;
 	ref_rt rt_ssfx_sss;
+	ref_rt rt_ssfx_sss_ext;
+	ref_rt rt_ssfx_sss_ext2;
 	ref_rt rt_ssfx_sss_tmp;
 	ref_rt rt_ssfx_bloom1;
+	ref_rt rt_ssfx_bloom_emissive;
+	ref_rt rt_ssfx_bloom_lens;
+	ref_rt rt_ssfx_bloom_tmp2;
+	ref_rt rt_ssfx_bloom_tmp4;
+	ref_rt rt_ssfx_bloom_tmp8;
+	ref_rt rt_ssfx_bloom_tmp16;
+	ref_rt rt_ssfx_bloom_tmp32;
+	ref_rt rt_ssfx_bloom_tmp64;
+	ref_rt rt_ssfx_bloom_tmp32_2;
+	ref_rt rt_ssfx_bloom_tmp16_2;
+	ref_rt rt_ssfx_bloom_tmp8_2;
+	ref_rt rt_ssfx_bloom_tmp4_2;
+	ref_rt rt_ssfx_volumetric;
+	ref_rt rt_ssfx_volumetric_tmp;
+	ref_rt rt_ssfx_rain;
+	ref_rt rt_ssfx_rain_ripples;
+	ref_rt rt_ssfx_rain_ripples_prev;
+	ref_rt rt_ssfx_pos_special;
+	ref_rt rt_ssfx_prevPos;
+	ref_rt rt_ssfx_terrain_height;
 	ref_rt rt_ssfx_motion_vectors;
 	ref_rt rt_ssfx_taa;
 	ref_rt rt_ssfx_prev_frame;
+
+	// Shader Bus v8 mask, coverage, hidden depth & particle targets (lazily created in r__dsgraph_bus_mask.h)
+	ref_rt rt_bus_mask;
+	ref_rt rt_bus_object_id;
+	ref_rt rt_bus_mask_layer;
+	ref_rt rt_bus_particle_mask;
+	ref_rt rt_bus_cover_mask;
+	ref_rt rt_bus_cover_object_id;
+	ref_rt rt_bus_cover_layer;
+	ref_rt rt_bus_hidden_depth;
+	ref_shader s_bus_hidden_resolve;
+	ref_geom& bus_quad() { return g_combine; }
+	ref_ps s_bus_mask;
+	ref_ps s_bus_mask_particle;
+	ref_ps s_bus_mask_particle_add;
+	ref_ps s_bus_mask_particle_alpha_add;
+	ref_ps s_bus_mask_cutout;
+	ref_ps s_bus_mask_blend;
+	D3D12_BLEND_DESC bs_bus_mask{};
+	bool bs_bus_mask_ready = false;
 
 	// Shaders & Geometries
 	ref_shader s_occq;
@@ -166,6 +235,25 @@ public:
 	ref_shader s_heatvision;
 	ref_shader s_lut;
 	ref_shader s_smaa;
+	ref_shader s_rain;
+	ref_shader s_ssfx_fog_scattering;
+	ref_shader s_ssfx_motion_blur;
+	ref_shader s_ssfx_taa;
+	ref_shader s_ssfx_rain;
+	ref_shader s_ssfx_bloom;
+	ref_shader s_ssfx_bloom_lens;
+	ref_shader s_ssfx_bloom_downsample;
+	ref_shader s_ssfx_bloom_upsample;
+	ref_shader s_ssfx_sss_ext;
+	ref_shader s_ssfx_sss;
+	ref_shader s_ssfx_ssr;
+	ref_shader s_ssfx_volumetric_blur;
+	ref_shader s_ssfx_water_ssr;
+	ref_shader s_ssfx_water;
+	ref_shader s_ssfx_water_blur;
+	ref_shader s_ssfx_ao;
+	ref_shader s_ssfx_special_pos;
+	ref_shader s_ssfx_terrain;
 	ref_shader s_bloom_dbg_1;
 	ref_shader s_bloom_dbg_2;
 	ref_shader s_bloom_dbg_3;
@@ -264,6 +352,9 @@ public:
 
 	// Deferred frame state
 	bool     m_bHasActiveVolumetric = false;
+	bool     m_bHasActiveVolumetric_spot = false;
+	bool     m_ssfx_sss_ext_valid = false;
+	bool     m_lean_water_cleared = false;
 	bool     m_neutralRTsCleared = false;
 	Fmatrix  Matrix_previous = Fidentity;
 	Fmatrix  Matrix_current = Fidentity;
@@ -275,7 +366,9 @@ public:
 	~CRenderTarget() override;
 
 	void SetActive(bool force = false);
-	bool IsScaled() const { return m_isScaled; }
+	bool IsScaled() const { return DisplayWidth > 0 && DisplayHeight > 0 && (Width != DisplayWidth || Height != DisplayHeight); }
+	ID3D12Resource* GetHardwareDepthResource() const;
+	xrDX12::CDx12RenderTarget* GetScaledDepthRt() const { return (rt_scaledDepth && rt_scaledDepth->pSurface) ? rt_scaledDepth->pSurface->renderTarget : nullptr; }
 	void SwitchToDisplayResolution();
 	void SwitchToRenderResolution();
 	void EnsureScopeShaders();
@@ -371,6 +464,25 @@ public:
 	void phase_smaa();
 	void phase_combine_volumetric();
 	void phase_menu_pp();
+	void phase_bus(u32 stage);
+	void phase_rain();
+	void draw_rain(light& RainSetup);
+	void phase_ssfx_taa();
+	void phase_ssfx_motion_blur();
+	void phase_ssfx_fog_scattering();
+	void phase_ssfx_rain();
+	void phase_ssfx_bloom();
+	void phase_ssfx_sss();
+	void phase_ssfx_sss_ext(light_Package& LP);
+	void phase_ssfx_ssr();
+	void phase_ssfx_volumetric_blur();
+	void phase_ssfx_water_blur();
+	void phase_ssfx_water_waves();
+	void phase_ssfx_ao();
+	void phase_ssfx_il();
+	void phase_ssfx_special_pos();
+	void phase_ssfx_build_terrain();
+	void phase_ssfx_rain_ripples();
 	void phase_copy_to_backbuffer(const ref_rt& src);
 	void InvalidateNativeHistory();
 

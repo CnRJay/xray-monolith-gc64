@@ -185,7 +185,32 @@ void CRenderTarget::phase_blur()
 	///////////////////////////////////////////////////////////////////////////////////
 };
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
+
+#if defined(USE_DX12)
+#include "../xrRenderDX12/dx12_device.h"
+#include "../xrRenderDX12/dx12_rt.h"
+#define SSFX_COPY_RT(dst, src) copy_rt((dst), (src))
+#define SSFX_CLEAR_RT(rt, rgba) clear_rt_neutral((rt), (rgba)[0], (rgba)[1], (rgba)[2], (rgba)[3])
+#define SSFX_GEN_MIPS(rt) do { \
+	auto& _dev = xrDX12::CDx12Device::Instance(); \
+	if ((rt) && (rt)->pSurface && (rt)->pSurface->renderTarget && _dev.IsFrameActive() && _dev.GetCommandList()) { \
+		RCache.unbind_texture(&*(rt)->pTexture); \
+		(rt)->pSurface->renderTarget->GenerateMips(_dev.GetCommandList()); \
+	} \
+} while (0)
+#define SSFX_COPY_BEGIN(kind, bytes) ((void)0)
+#define SSFX_COPY_END(kind) ((void)0)
+#else
+#define SSFX_COPY_RT(dst, src) HW.pContext->CopyResource((dst)->pTexture->surface_get(), (src)->pTexture->surface_get())
+#define SSFX_CLEAR_RT(rt, rgba) HW.pContext->ClearRenderTargetView((rt)->pRT, (rgba))
+#define SSFX_GEN_MIPS(rt) do { \
+	if ((rt) && (rt)->pTexture && (rt)->pTexture->get_SRView()) \
+		HW.pContext->GenerateMips((rt)->pTexture->get_SRView()); \
+} while (0)
+#define SSFX_COPY_BEGIN(kind, bytes) svp_copy_begin((kind), (bytes))
+#define SSFX_COPY_END(kind) svp_copy_end((kind))
+#endif
 
 void CRenderTarget::phase_ssfx_ssr()
 {
@@ -257,9 +282,9 @@ void CRenderTarget::phase_ssfx_ssr()
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
 	// COPY SSR RESULT ( ACC ) ////////////////////////////////////////////
-	svp_copy_begin(SVP_CP_HIST, rt_copy_bytes(rt_ssfx_ssr));
-	HW.pContext->CopyResource(rt_ssfx_ssr->pTexture->surface_get(), rt_ssfx->pTexture->surface_get());
-	svp_copy_end(SVP_CP_HIST);
+	SSFX_COPY_BEGIN(SVP_CP_HIST, rt_copy_bytes(rt_ssfx_ssr));
+	SSFX_COPY_RT(rt_ssfx_ssr, rt_ssfx);
+	SSFX_COPY_END(SVP_CP_HIST);
 
 	// Disable/Enable Blur if the value is <= 0
 	//if (ps_ssfx_ssr.y > 0 || ps_ssfx_ssr.x > 1.0)
@@ -342,13 +367,13 @@ void CRenderTarget::phase_ssfx_volumetric_blur()
 	if (!m_bHasActiveVolumetric)
 	{
 		FLOAT ColorRGBA[4] = { 0.0, 0.0, 0.0, 0.0 };
-		HW.pContext->ClearRenderTargetView(rt_Generic_2->pRT, ColorRGBA);
+		SSFX_CLEAR_RT(rt_Generic_2, ColorRGBA);
 	}
 
 	if (!m_bHasActiveVolumetric_spot)
 	{
 		FLOAT ColorRGBA[4] = { 0.0, 0.0, 0.0, 0.0 };
-		HW.pContext->ClearRenderTargetView(rt_ssfx_volumetric->pRT, ColorRGBA);
+		SSFX_CLEAR_RT(rt_ssfx_volumetric, ColorRGBA);
 		return;
 	}
 
@@ -414,9 +439,9 @@ void CRenderTarget::phase_ssfx_volumetric_blur()
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
-	svp_copy_begin(SVP_CP_PASS, rt_copy_bytes(rt_Generic_2));
-	HW.pContext->CopyResource(rt_Generic_2->pTexture->surface_get(), rt_ssfx_accum->pTexture->surface_get());
-	svp_copy_end(SVP_CP_PASS);
+	SSFX_COPY_BEGIN(SVP_CP_PASS, rt_copy_bytes(rt_Generic_2));
+	SSFX_COPY_RT(rt_Generic_2, rt_ssfx_accum);
+	SSFX_COPY_END(SVP_CP_PASS);
 };
 
 void CRenderTarget::phase_ssfx_water_blur()
@@ -481,7 +506,7 @@ void CRenderTarget::phase_ssfx_water_blur()
 	}
 	else
 	{
-		HW.pContext->CopyResource(rt_ssfx_temp2->pTexture->surface_get(), rt_ssfx_temp->pTexture->surface_get());
+		SSFX_COPY_RT(rt_ssfx_temp2, rt_ssfx_temp);
 
 		u_setrt(rt_ssfx_temp, 0, 0, NULL);
 		RCache.set_CullMode(CULL_NONE);
@@ -522,7 +547,7 @@ void CRenderTarget::phase_ssfx_water_waves()
 	p0.set(0.0f, 0.0f);
 	p1.set(1.0f, 1.0f);
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	if (RImplementation.o.ssfx_water_waves_build && rt_ssfx_water_waves_tmp && rt_ssfx_water_waves)
 	{
 		set_viewport_size(HW.pContext, 256, 256);
@@ -561,8 +586,7 @@ void CRenderTarget::phase_ssfx_water_waves()
 		RCache.set_Geometry(g_combine);
 		RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
-		if (rt_ssfx_water_waves->pTexture && rt_ssfx_water_waves->pTexture->get_SRView())
-			HW.pContext->GenerateMips(rt_ssfx_water_waves->pTexture->get_SRView());
+		SSFX_GEN_MIPS(rt_ssfx_water_waves);
 
 		set_viewport_size(HW.pContext, float(w), float(h));
 		return;
@@ -592,7 +616,7 @@ void CRenderTarget::phase_ssfx_water_waves()
 	set_viewport_size(HW.pContext, float(w), float(h));
 };
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 void CRenderTarget::phase_ssfx_special_pos()
 {
 	if (!s_ssfx_special_pos || !rt_ssfx_pos_special)
@@ -649,8 +673,7 @@ void CRenderTarget::phase_ssfx_build_terrain()
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
-	if (rt_ssfx_terrain_height->pTexture && rt_ssfx_terrain_height->pTexture->get_SRView())
-		HW.pContext->GenerateMips(rt_ssfx_terrain_height->pTexture->get_SRView());
+	SSFX_GEN_MIPS(rt_ssfx_terrain_height);
 
 	set_viewport_size(HW.pContext, w, h);
 }
@@ -711,8 +734,7 @@ void CRenderTarget::phase_ssfx_rain_ripples()
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
-	if (rt_ssfx_rain_ripples->pTexture && rt_ssfx_rain_ripples->pTexture->get_SRView())
-		HW.pContext->GenerateMips(rt_ssfx_rain_ripples->pTexture->get_SRView());
+	SSFX_GEN_MIPS(rt_ssfx_rain_ripples);
 
 	set_viewport_size(HW.pContext, w, h);
 }
@@ -736,7 +758,7 @@ void CRenderTarget::phase_ssfx_sss()
 
 	// Buffer must be cleared for svp scissor hack
 	FLOAT ColorRGBA[4] = { 1.0, 1.0, 1.0, 1.0 };
-	HW.pContext->ClearRenderTargetView(rt_ssfx->pRT, ColorRGBA);
+	SSFX_CLEAR_RT(rt_ssfx, ColorRGBA);
 	u_setrt(rt_ssfx, nullptr, nullptr, nullptr);
 
 	RCache.set_CullMode(CULL_NONE);
@@ -807,9 +829,9 @@ void CRenderTarget::phase_ssfx_sss()
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
 
-	svp_copy_begin(SVP_CP_PASS, rt_copy_bytes(rt_ssfx_sss));
-	HW.pContext->CopyResource(rt_ssfx_sss->pTexture->surface_get(), rt_ssfx_temp2->pTexture->surface_get());
-	svp_copy_end(SVP_CP_PASS);
+	SSFX_COPY_BEGIN(SVP_CP_PASS, rt_copy_bytes(rt_ssfx_sss));
+	SSFX_COPY_RT(rt_ssfx_sss, rt_ssfx_temp2);
+	SSFX_COPY_END(SVP_CP_PASS);
 
 };
 
@@ -846,7 +868,7 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 
 	// Buffer must be cleared for svp scissor hack
 	FLOAT ColorRGBA[4] = { 1.0, 1.0, 1.0, 1.0 };
-	HW.pContext->ClearRenderTargetView(rt_ssfx_sss_tmp->pRT, ColorRGBA);
+	SSFX_CLEAR_RT(rt_ssfx_sss_tmp, ColorRGBA);
 	u_setrt(rt_ssfx_sss_tmp, nullptr, nullptr, nullptr);
 
 	RCache.set_CullMode(CULL_NONE);
@@ -1051,14 +1073,14 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
-	svp_copy_begin(SVP_CP_PASS, rt_copy_bytes(rt_ssfx_sss_ext));
-	HW.pContext->CopyResource(rt_ssfx_sss_ext->pTexture->surface_get(), rt_ssfx_sss_tmp->pTexture->surface_get());
-	svp_copy_end(SVP_CP_PASS);
+	SSFX_COPY_BEGIN(SVP_CP_PASS, rt_copy_bytes(rt_ssfx_sss_ext));
+	SSFX_COPY_RT(rt_ssfx_sss_ext, rt_ssfx_sss_tmp);
+	SSFX_COPY_END(SVP_CP_PASS);
 
 	// SSS Ext 2 -------------------------------------------------------
 
 	// Buffer must be cleared for svp scissor hack
-	HW.pContext->ClearRenderTargetView(rt_ssfx_sss_tmp->pRT, ColorRGBA);
+	SSFX_CLEAR_RT(rt_ssfx_sss_tmp, ColorRGBA);
 	u_setrt(rt_ssfx_sss_tmp, nullptr, nullptr, nullptr);
 
 	RCache.set_CullMode(CULL_NONE);
@@ -1083,14 +1105,14 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
-	svp_copy_begin(SVP_CP_PASS, rt_copy_bytes(rt_ssfx_sss_ext2));
-	HW.pContext->CopyResource(rt_ssfx_sss_ext2->pTexture->surface_get(), rt_ssfx_sss_tmp->pTexture->surface_get());
-	svp_copy_end(SVP_CP_PASS);
+	SSFX_COPY_BEGIN(SVP_CP_PASS, rt_copy_bytes(rt_ssfx_sss_ext2));
+	SSFX_COPY_RT(rt_ssfx_sss_ext2, rt_ssfx_sss_tmp);
+	SSFX_COPY_END(SVP_CP_PASS);
 
 	// Combine ---------------------------------------------------------
 
 	// Buffer must be cleared for svp scissor hack
-	HW.pContext->ClearRenderTargetView(rt_ssfx_sss_tmp->pRT, ColorRGBA);
+	SSFX_CLEAR_RT(rt_ssfx_sss_tmp, ColorRGBA);
 	u_setrt(rt_ssfx_sss_tmp, nullptr, nullptr, nullptr);
 
 	RCache.set_CullMode(CULL_NONE);

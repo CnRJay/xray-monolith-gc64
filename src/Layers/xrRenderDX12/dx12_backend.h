@@ -22,7 +22,7 @@ namespace xrDX12
 	public:
 		static constexpr uint32_t kMaxRtvs     = 8;
 		static constexpr uint32_t kMaxCbvs     = 14;
-		static constexpr uint32_t kMaxPsSrvs   = 32;
+		static constexpr uint32_t kMaxPsSrvs   = 128;
 		static constexpr uint32_t kMaxStageSrvs = 16;
 		static constexpr uint32_t kMaxSamplers = 16;
 		static constexpr uint32_t kMaxUavs     = 8;
@@ -40,6 +40,7 @@ namespace xrDX12
 		void SetRenderTargets(uint32_t count, CDx12RenderTarget* const* colorRts, CDx12RenderTarget* depthRt,
 			bool includeSwapchainBackbufferAtSlot0 = false, bool useSwapchainDepth = false);
 		void SetViewport(float x, float y, float w, float h, float minZ = 0.0f, float maxZ = 1.0f);
+		const D3D12_VIEWPORT& GetViewport() const { return m_viewport; }
 		void SetScissor(int left, int top, int right, int bottom);
 		void ResetScissor();
 
@@ -67,6 +68,9 @@ namespace xrDX12
 		void SetStencilRef(uint32_t ref);
 		void SetBlendState(bool enable, D3D12_BLEND src = D3D12_BLEND_SRC_ALPHA, D3D12_BLEND dst = D3D12_BLEND_INV_SRC_ALPHA,
 			D3D12_BLEND_OP op = D3D12_BLEND_OP_ADD, uint8_t writeMask = D3D12_COLOR_WRITE_ENABLE_ALL);
+		void SetBlendDesc(const D3D12_BLEND_DESC& desc);
+		void SetBlendFactor(const float rgba[4]);
+		void SetDepthWriteEnable(bool writeEnable);
 		void SetColorWriteMask(uint8_t mask);
 		SPipelineStateDesc& MutableState() { m_psoDirty = true; return m_state; }
 		const SPipelineStateDesc& GetState() const { return m_state; }
@@ -89,6 +93,7 @@ namespace xrDX12
 		void SetCsSRV(uint32_t slot, SDescriptorIndex srvIdx, CDx12RenderTarget* rtOwner = nullptr);
 		void SetStageSampler(EShaderStage stage, uint32_t slot, SDescriptorIndex smpIdx);
 		void SetSampler(uint32_t slot, SDescriptorIndex smpIdx); // Sets all stages
+		void CopyPsSamplerSlot(uint32_t srcSlot, uint32_t dstSlot);
 		void SetUAV(uint32_t slot, SDescriptorIndex uavIdx, CDx12RenderTarget* rtOwner = nullptr);
 		void ClearResourceBindings();
 
@@ -100,6 +105,7 @@ namespace xrDX12
 
 		// Legacy FXC SM 5.0 Compute Dispatch (Root Signature A-Compute)
 		void DispatchModCompat(const CDx12ShaderModule* cs, uint32_t groupX, uint32_t groupY, uint32_t groupZ);
+		void DispatchModCompatIndirect(const CDx12ShaderModule* cs, ID3D12Resource* argsBuf, uint64_t byteOffset);
 
 		// Native SM 6.6 Bindless Compute Dispatch (Root Signature B)
 		void DispatchBindless(const CDx12ShaderModule* cs,
@@ -119,6 +125,7 @@ namespace xrDX12
 		CDx12Backend() = default;
 
 		bool PrepareGraphicsDraw(D3D12_PRIMITIVE_TOPOLOGY topo);
+		bool PrepareComputeModCompat(const CDx12ShaderModule* cs);
 		D3D12_GPU_DESCRIPTOR_HANDLE GetOrCreateSamplerTable(const SDescriptorIndex samplers[kMaxSamplers]);
 		static D3D12_PRIMITIVE_TOPOLOGY_TYPE TopologyToType(D3D12_PRIMITIVE_TOPOLOGY topo);
 
@@ -128,6 +135,7 @@ namespace xrDX12
 		SDescriptorIndex m_nullSrv;
 		SDescriptorIndex m_nullUav;
 		Microsoft::WRL::ComPtr<ID3D12CommandSignature> m_drawIndexedIndirectSig;
+		Microsoft::WRL::ComPtr<ID3D12CommandSignature> m_dispatchIndirectSig;
 
 		// Persistent hash-cached 16-slot sampler tables (never overflows 2048 hardware cap)
 		std::unordered_map<uint64_t, D3D12_GPU_DESCRIPTOR_HANDLE> m_samplerTableCache;
@@ -180,6 +188,8 @@ namespace xrDX12
 		D3D12_RECT     m_scissor{ 0, 0, 1, 1 };
 		bool           m_viewportDirty = true;
 		bool           m_scissorDirty = true;
+		float          m_blendFactor[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+		bool           m_blendFactorDirty = false;
 
 		D3D12_VERTEX_BUFFER_VIEW m_cachedVbv{};
 		D3D12_INDEX_BUFFER_VIEW  m_cachedIbv{};

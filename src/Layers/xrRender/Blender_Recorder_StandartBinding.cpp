@@ -1288,12 +1288,8 @@ static class ssfx_jitter : public R_constant_setup
 #if defined(USE_DX11) || defined(USE_DX12)
 		// SVP renders unjittered; skip main jitter on SVP pass so its gbuffer decode stays exact.
 		const bool isSvpPass = (Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp);
-#if defined(USE_DX12)
-		const bool engineTemporalActive = (ps_r4_native_graphics != 0) && (ps_r4_native_taa != 0);
-#else
 		const bool engineTemporalActive = (ps_r4_native_graphics != 0) &&
 			((ps_r4_upscaler >= 2) || (ps_r4_upscaler == 1 && ps_r4_native_taa != 0));
-#endif
 		if (!isSvpPass)
 		{
 			const u32 f = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
@@ -1700,7 +1696,7 @@ static bool bus_fits_vector(R_constant* C)
 	return true;
 }
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 void bus_alias(LPSTR out, u32 size, LPCSTR id, bool buffer, bool uint_rows);
 
 // a slot past its stage's texture count would write past the backend's per-stage arrays
@@ -1710,7 +1706,7 @@ bool bus_slot_fits(u32 slot)
 		return slot < CBackend::mtMaxPixelShaderTextures;
 	if (slot < CTexture::rstGeometry)
 		return slot - CTexture::rstVertex < CBackend::mtMaxVertexShaderTextures;
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 	if (slot >= CTexture::rstCompute)
 		return slot - CTexture::rstCompute < CBackend::mtMaxComputeShaderTextures;
 #endif
@@ -1910,7 +1906,7 @@ void CBlender_Compile::SetMapping()
 		if (!cname || 0 != strncmp(cname, "bus_", 4))
 			continue;
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 		// a bus_ resource binds its lane's buffer or texture unless the .s binds that slot
 		if (C->type == RC_dx10texture)
 		{

@@ -42,6 +42,23 @@ bool CRenderTarget::svp_nearblur_pass()
 			if (t_svp_nearblur_src)
 				t_svp_nearblur_src->surface_set(m_svp_nb_mip_surf ? static_cast<ID3DBaseTexture*>(m_svp_nb_mip_surf) : (gen0Surf ? gen0Surf : rt_Generic_0->pSurface));
 			_RELEASE(gen0Surf);
+#elif defined(USE_DX12)
+			if (m_svp_nb_mip_rt && m_svp_nb_mip_rt->pSurface && m_svp_nb_mip_rt->pSurface->renderTarget &&
+				rt_Generic_0 && rt_Generic_0->pSurface && rt_Generic_0->pSurface->renderTarget)
+			{
+				copy_rt(m_svp_nb_mip_rt, rt_Generic_0);
+				if (ID3D12GraphicsCommandList* cmd = xrDX12::CDx12Device::Instance().GetCommandList())
+				{
+					RCache.unbind_texture(&*m_svp_nb_mip_rt->pTexture);
+					m_svp_nb_mip_rt->pSurface->renderTarget->GenerateMips(cmd);
+				}
+				if (t_svp_nearblur_src)
+					t_svp_nearblur_src->surface_set(m_svp_nb_mip_rt->pSurface);
+			}
+			else if (t_svp_nearblur_src)
+			{
+				t_svp_nearblur_src->surface_set(rt_Generic_0->pSurface);
+			}
 #else
 			if (t_svp_nearblur_src)
 				t_svp_nearblur_src->surface_set(rt_Generic_0->pSurface);
@@ -98,6 +115,9 @@ bool CRenderTarget::svp_nearblur_pass()
 					u32 mips = 0;
 #if defined(USE_DX11)
 					if (m_svp_nb_mip_surf) { D3D_TEXTURE2D_DESC d; m_svp_nb_mip_surf->GetDesc(&d); mips = d.MipLevels; }
+#elif defined(USE_DX12)
+					if (m_svp_nb_mip_rt && m_svp_nb_mip_rt->pSurface && m_svp_nb_mip_rt->pSurface->renderTarget)
+						mips = m_svp_nb_mip_rt->pSurface->renderTarget->GetMipLevels();
 #endif
 					PipMsg("[SVP-NB] maxR=%.0fpx g=%.4f lodk=%.4f scatter=%d mips=%u", maxR, g_dbg, g_dbg, ps_r__svp_nearblur_scatter, mips);
 				}
