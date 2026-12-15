@@ -805,7 +805,11 @@ void CEntityAlive::fill_hit_bone_surface_areas() const
 	VERIFY(!m_hit_bone_surface_areas_actual);
 
 	IKinematics* const kinematics = smart_cast<IKinematics*>(Visual());
-	VERIFY(kinematics);
+	if (!kinematics)
+	{
+		m_hit_bone_surface_areas.clear_not_free();
+		return;
+	}
 	VERIFY(kinematics->LL_BoneCount());
 
 	m_hit_bone_surface_areas.clear_not_free();
@@ -987,7 +991,8 @@ Fvector CEntityAlive::get_last_local_point_on_mesh(Fvector const& last_point, u1
 		return inherited::get_last_local_point_on_mesh(last_point, bone_id);
 
 	IKinematics* const kinematics = smart_cast<IKinematics*>(Visual());
-	VERIFY(kinematics);
+	if (!kinematics || bone_id >= kinematics->LL_BoneCount())
+		return inherited::get_last_local_point_on_mesh(last_point, u16(-1));
 
 	Fmatrix transform = kinematics->LL_GetTransform(bone_id);
 

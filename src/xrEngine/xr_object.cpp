@@ -539,9 +539,13 @@ Fvector CObject::get_last_local_point_on_mesh(Fvector const& local_point, u16 co
 
 	Fvector result;
 	// Fetch data
-	Fmatrix mE;
+	ICollisionForm* const cform = CFORM();
 	const Fmatrix& M = XFORM();
-	const Fbox& B = CFORM()->getBBox();
+	if (!cform)
+		return M.c;
+
+	Fmatrix mE;
+	const Fbox& B = cform->getBBox();
 
 	// Build OBB + Ellipse and X-form point
 	Fvector c, r;

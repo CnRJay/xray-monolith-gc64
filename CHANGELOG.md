@@ -30,6 +30,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed static objects and trees disappearing at certain angles when standing close to wall corners.
 - Fixed scope shader compilation crashes on the latest GAMMA update (with 3DSS v5.05 or without 3DSS installed) and synced 3DSS v5 Shader Bus optic parameters with True PIP.
 - Fixed crash when loading saves created on standard Modded Exes (non-GC64 LuaJIT) by transparently migrating legacy `CTime` / persisted Lua closures in `.scoc` files.
+- Fixed crash shortly after loading a save when background AI vision scans an object without a collision shape or during a visual swap.
 - Included upstream `xray-monolith` fixes for sound prefetch crashes, 3DSS ADS texture reloads, scope Z-buffer leaks, mutant ability/AI edge cases, and lazy Lua callback reordering.
 - Reduced frame hitches when switching tabs in the options menu.
 
