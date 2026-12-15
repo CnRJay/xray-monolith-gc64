@@ -17,6 +17,8 @@
 #elif RENDER == R_R5
 #include "../xrRenderPC_R4/r4_shader_cache.h"
 #include "../xrRenderPC_R4/r4_dxc_compiler.h"
+#include "../xrRenderPC_R5/r5_texture_streamer.h"
+#include "../xrRenderPC_R5/r5_meshlet_culler.h"
 #endif
 
 u32 ps_Preset = 2;
@@ -1885,7 +1887,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_tex_stream_upload_mb", &ps_r4_tex_stream_upload_mb, 1, 64);
 	CMD4(CCC_Integer, "r4_tex_stream_tail_res", &ps_r4_tex_stream_tail_res, 64, 256);
 	CMD4(CCC_Integer, "r4_tex_stream_stats", &ps_r4_tex_stream_stats, 0, 1);
-#if RENDER == R_R4
+#if (RENDER == R_R4) || (RENDER == R_R5)
 	{
 		class CCC_TexStreamDump : public IConsole_Command
 		{
@@ -1893,7 +1895,11 @@ void xrRender_initconsole()
 			CCC_TexStreamDump(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
 			virtual void Execute(LPCSTR) override
 			{
+#if RENDER == R_R4
 				CTextureStreamer::Instance().DumpStats();
+#else
+				CTextureStreamerDX12::Instance().DumpStats();
+#endif
 			}
 			virtual void Save(IWriter*) override {}
 		};
@@ -1906,7 +1912,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_meshlets", &ps_r4_meshlets, 0, 1);
 	CMD4(CCC_Integer, "r4_meshlets_hiz", &ps_r4_meshlets_hiz, 0, 1);
 	CMD4(CCC_Integer, "r4_meshlets_cone", &ps_r4_meshlets_cone, 0, 1);
-#if RENDER == R_R4
+#if (RENDER == R_R4) || (RENDER == R_R5)
 	{
 		class CCC_MeshletsDump : public IConsole_Command
 		{
@@ -1914,7 +1920,11 @@ void xrRender_initconsole()
 			CCC_MeshletsDump(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
 			virtual void Execute(LPCSTR) override
 			{
+#if RENDER == R_R4
 				CMeshletManager::Instance().RequestDumpStats();
+#else
+				CMeshletManagerDX12::Instance().RequestDumpStats();
+#endif
 			}
 			virtual void Save(IWriter*) override {}
 		};

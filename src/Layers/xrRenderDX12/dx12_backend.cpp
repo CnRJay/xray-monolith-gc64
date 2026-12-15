@@ -303,6 +303,7 @@ namespace xrDX12
 		m_numRtvs = validRtvs;
 		m_psoDirty = true;
 
+		dev.FlushBarriers(cmd);
 		cmd->OMSetRenderTargets(validRtvs, validRtvs > 0 ? rtvHandles : nullptr, FALSE, pDsv);
 
 		if (targetW > 0 && targetH > 0)
@@ -772,6 +773,9 @@ namespace xrDX12
 			}
 		}
 
+		// Flush all queued SRV transitions in a single batched/Enhanced barrier call
+		dev.FlushBarriers(cmd);
+
 		// 2. Bind ModCompat Root Signature if changed
 		if (m_boundRootSig != rs)
 		{
@@ -1132,22 +1136,18 @@ namespace xrDX12
 		const uint32_t reqUav = std::min<uint32_t>(cs->GetRequiredUavSlots(), kMaxUavs);
 		const uint32_t reqSmp = cs->GetRequiredSamplerSlots();
 
-		// Batch all SRV/UAV RT state transitions into a single ResourceBarrier call
-		D3D12_RESOURCE_BARRIER barriers[kMaxPsSrvs + kMaxUavs]{};
-		uint32_t barrierCount = 0;
+		// Batch all SRV/UAV RT state transitions through the device barrier batcher
 		for (uint32_t i = 0; i < reqSrv; ++i)
 		{
 			if (m_csSrvRts[i])
-				m_csSrvRts[i]->AppendTransition(barriers, barrierCount, kMaxPsSrvs + kMaxUavs,
-					m_csSrvRts[i]->IsDepth() ? EResourceState::DepthRead : EResourceState::ShaderResourceCS);
+				m_csSrvRts[i]->TransitionTo(cmd, m_csSrvRts[i]->IsDepth() ? EResourceState::DepthRead : EResourceState::ShaderResourceCS);
 		}
 		for (uint32_t i = 0; i < reqUav; ++i)
 		{
 			if (m_uavRts[i])
-				m_uavRts[i]->AppendTransition(barriers, barrierCount, kMaxPsSrvs + kMaxUavs, EResourceState::UnorderedAccess);
+				m_uavRts[i]->TransitionTo(cmd, EResourceState::UnorderedAccess);
 		}
-		if (barrierCount > 0)
-			cmd->ResourceBarrier(barrierCount, barriers);
+		dev.FlushBarriers(cmd);
 
 		SComputePsoKey key{};
 		key.csHash = cs->GetHash();
@@ -1329,9 +1329,56 @@ namespace xrDX12
 		if (passCbAddr != 0)
 			cmd->SetComputeRootConstantBufferView(2, passCbAddr);
 
+		dev.FlushBarriers(cmd);
 		cmd->Dispatch(groupX, groupY, groupZ);
 		++m_dispatches;
 		// Compute PSO overwrote the command list's bound pipeline state; force graphics PSO rebind.
+		m_boundPso = nullptr;
+		m_psoDirty = true;
+	}
+
+	void CDx12Backend::DispatchMeshBindless(ID3D12PipelineState* meshPso,
+		uint32_t groupX, uint32_t groupY, uint32_t groupZ,
+		const uint32_t rootConstants16[16],
+		D3D12_GPU_VIRTUAL_ADDRESS frameCbAddr,
+		D3D12_GPU_VIRTUAL_ADDRESS passCbAddr)
+	{
+		auto& dev = CDx12Device::Instance();
+		if (!dev.IsFrameActive() || !meshPso || groupX == 0 || groupY == 0 || groupZ == 0)
+			return;
+
+		ID3D12RootSignature* rs = CDx12PsoCache::Instance().GetBindlessRootSig();
+		ID3D12GraphicsCommandList7* cmd7 = dev.GetCommandList7();
+		if (!rs || !cmd7)
+			return;
+
+		dev.FlushBarriers(cmd7);
+
+		if (m_viewportDirty)
+		{
+			cmd7->RSSetViewports(1, &m_viewport);
+			m_viewportDirty = false;
+		}
+		if (m_scissorDirty)
+		{
+			cmd7->RSSetScissorRects(1, &m_scissor);
+			m_scissorDirty = false;
+		}
+
+		cmd7->SetGraphicsRootSignature(rs);
+		cmd7->SetPipelineState(meshPso);
+		if (rootConstants16)
+			cmd7->SetGraphicsRoot32BitConstants(0, 16, rootConstants16, 0);
+		if (frameCbAddr != 0)
+			cmd7->SetGraphicsRootConstantBufferView(1, frameCbAddr);
+		if (passCbAddr != 0)
+			cmd7->SetGraphicsRootConstantBufferView(2, passCbAddr);
+
+		cmd7->DispatchMesh(groupX, groupY, groupZ);
+		++m_drawCalls;
+
+		// Force ModCompat RootSig & PSO rebind on subsequent legacy draws
+		m_boundRootSig = nullptr;
 		m_boundPso = nullptr;
 		m_psoDirty = true;
 	}

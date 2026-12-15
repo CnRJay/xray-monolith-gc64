@@ -224,6 +224,7 @@ void CNativeGraphics::ReleaseSizeResources()
 	}
 	for (u32 m = 0; m < BLOOM_MIPS - 1; ++m)
 		m_bloomUpTex[m].Destroy();
+	m_scratchTransientHeap.Destroy(CDx12Device::Instance().GetCurrentFrameFenceTarget());
 
 	m_width = 0;
 	m_height = 0;
@@ -450,13 +451,9 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	const u32 halfH = (height + 1u) / 2u;
 
 	if (!m_hizTex.Create("NativeHiZ", width, height, DXGI_FORMAT_R16G16_FLOAT, mips, true, false, false) ||
-		!m_gtaoRawTex.Create("NativeGtaoRaw", halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) ||
 		!m_gtaoResolvedTex[0].Create("NativeGtaoRes0", width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) ||
 		!m_gtaoResolvedTex[1].Create("NativeGtaoRes1", width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) ||
-		!m_contactRawTex.Create("NativeContactRaw", width, height, DXGI_FORMAT_R8_UNORM, 1, true) ||
 		!m_contactResolvedTex.Create("NativeContactRes", width, height, DXGI_FORMAT_R8_UNORM, 1, true) ||
-		!m_ssrRawTex.Create("NativeSsrRaw", width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) ||
-		!m_ssrMetaTex.Create("NativeSsrMeta", width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 1, true) ||
 		!m_ssrResolvedTex[0].Create("NativeSsrRes0", width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) ||
 		!m_ssrResolvedTex[1].Create("NativeSsrRes1", width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) ||
 		!m_taaHistoryTex[0].Create("NativeTaaHist0", width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) ||
@@ -466,6 +463,23 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 		return false;
 	}
 
+	// Alias non-overlapping transient scratch textures on a single placed DEFAULT heap:
+	//   Group A: m_gtaoRawTex (offset 0)
+	//   Group B: m_contactRawTex (offset 0)
+	//   Group C: m_ssrRawTex (offset 0) + m_ssrMetaTex
+	//   Group D: m_bloomDownTex[0..5] + m_bloomUpTex[0..4] (offset 0)
+	auto alignUp = [](uint64_t v, uint64_t a) -> uint64_t { return (v + a - 1ull) & ~(a - 1ull); };
+	uint64_t aGtao = 0, aContact = 0, aSsrRaw = 0, aSsrMeta = 0;
+	const uint64_t szGtao    = CDx12NativeTexture2D::QueryAllocationInfo(halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true, aGtao);
+	const uint64_t szContact = CDx12NativeTexture2D::QueryAllocationInfo(width, height, DXGI_FORMAT_R8_UNORM, 1, true, aContact);
+	const uint64_t szSsrRaw  = CDx12NativeTexture2D::QueryAllocationInfo(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true, aSsrRaw);
+	const uint64_t szSsrMeta = CDx12NativeTexture2D::QueryAllocationInfo(width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 1, true, aSsrMeta);
+	const uint64_t offSsrMeta = alignUp(szSsrRaw, aSsrMeta);
+	const uint64_t endGroupC  = offSsrMeta + szSsrMeta;
+
+	uint64_t offBloomDown[BLOOM_MIPS]{};
+	uint64_t offBloomUp[BLOOM_MIPS - 1]{};
+	uint64_t curBloom = 0;
 	{
 		u32 bw = _max(1u, width / 2u);
 		u32 bh = _max(1u, height / 2u);
@@ -473,9 +487,78 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 		{
 			m_bloomW[m] = bw;
 			m_bloomH[m] = bh;
+			uint64_t al = 0;
+			const uint64_t sz = CDx12NativeTexture2D::QueryAllocationInfo(bw, bh, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true, al);
+			curBloom = alignUp(curBloom, al);
+			offBloomDown[m] = curBloom;
+			curBloom += sz;
+			if (m < BLOOM_MIPS - 1)
+			{
+				curBloom = alignUp(curBloom, al);
+				offBloomUp[m] = curBloom;
+				curBloom += sz;
+			}
+			bw = _max(1u, bw / 2u);
+			bh = _max(1u, bh / 2u);
+		}
+	}
+	const uint64_t endGroupD = curBloom;
+	const uint64_t heapBytes = std::max<uint64_t>({ szGtao, szContact, endGroupC, endGroupD });
+	const uint64_t logicalBytes = szGtao + szContact + endGroupC + endGroupD;
+
+	bool aliasedOk = (heapBytes > 0) && m_scratchTransientHeap.Create("NativeScratchTransientHeap", heapBytes);
+	if (aliasedOk)
+	{
+		aliasedOk =
+			m_gtaoRawTex.CreatePlaced(m_scratchTransientHeap, 0, "NativeGtaoRaw", halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) &&
+			m_contactRawTex.CreatePlaced(m_scratchTransientHeap, 0, "NativeContactRaw", width, height, DXGI_FORMAT_R8_UNORM, 1, true) &&
+			m_ssrRawTex.CreatePlaced(m_scratchTransientHeap, 0, "NativeSsrRaw", width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) &&
+			m_ssrMetaTex.CreatePlaced(m_scratchTransientHeap, offSsrMeta, "NativeSsrMeta", width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 1, true);
+		for (u32 m = 0; m < BLOOM_MIPS && aliasedOk; ++m)
+		{
 			char nm[64];
 			xr_sprintf(nm, "NativeBloomDown%u", m);
-			if (!m_bloomDownTex[m].Create(nm, bw, bh, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true))
+			aliasedOk = m_bloomDownTex[m].CreatePlaced(m_scratchTransientHeap, offBloomDown[m], nm,
+				m_bloomW[m], m_bloomH[m], DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true);
+			if (aliasedOk && m < BLOOM_MIPS - 1)
+			{
+				xr_sprintf(nm, "NativeBloomUp%u", m);
+				aliasedOk = m_bloomUpTex[m].CreatePlaced(m_scratchTransientHeap, offBloomUp[m], nm,
+					m_bloomW[m], m_bloomH[m], DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true);
+			}
+		}
+		if (aliasedOk)
+		{
+			m_scratchTransientHeap.ReportLogicalBytes(logicalBytes);
+		}
+		else
+		{
+			// Fallback to independent allocations if placed resource creation failed
+			m_gtaoRawTex.Destroy();
+			m_contactRawTex.Destroy();
+			m_ssrRawTex.Destroy();
+			m_ssrMetaTex.Destroy();
+			for (u32 m = 0; m < BLOOM_MIPS; ++m) m_bloomDownTex[m].Destroy();
+			for (u32 m = 0; m < BLOOM_MIPS - 1; ++m) m_bloomUpTex[m].Destroy();
+			m_scratchTransientHeap.Destroy(dev.GetCurrentFrameFenceTarget());
+		}
+	}
+
+	if (!aliasedOk)
+	{
+		if (!m_gtaoRawTex.Create("NativeGtaoRaw", halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) ||
+			!m_contactRawTex.Create("NativeContactRaw", width, height, DXGI_FORMAT_R8_UNORM, 1, true) ||
+			!m_ssrRawTex.Create("NativeSsrRaw", width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) ||
+			!m_ssrMetaTex.Create("NativeSsrMeta", width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 1, true))
+		{
+			ReleaseSizeResources();
+			return false;
+		}
+		for (u32 m = 0; m < BLOOM_MIPS; ++m)
+		{
+			char nm[64];
+			xr_sprintf(nm, "NativeBloomDown%u", m);
+			if (!m_bloomDownTex[m].Create(nm, m_bloomW[m], m_bloomH[m], DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true))
 			{
 				ReleaseSizeResources();
 				return false;
@@ -483,34 +566,35 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 			if (m < BLOOM_MIPS - 1)
 			{
 				xr_sprintf(nm, "NativeBloomUp%u", m);
-				if (!m_bloomUpTex[m].Create(nm, bw, bh, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true))
+				if (!m_bloomUpTex[m].Create(nm, m_bloomW[m], m_bloomH[m], DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true))
 				{
 					ReleaseSizeResources();
 					return false;
 				}
 			}
-			bw = _max(1u, bw / 2u);
-			bh = _max(1u, bh / 2u);
 		}
 	}
 
 	ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
-	m_gtaoRawTex.ClearUavFloat(cmd, 0.5f, 0.5f, 1.0f, 1.0f);
 	m_gtaoResolvedTex[0].ClearUavFloat(cmd, 0.5f, 0.5f, 1.0f, 1.0f);
 	m_gtaoResolvedTex[1].ClearUavFloat(cmd, 0.5f, 0.5f, 1.0f, 1.0f);
-	m_contactRawTex.ClearUavFloat(cmd, 1.0f, 1.0f, 1.0f, 1.0f);
 	m_contactResolvedTex.ClearUavFloat(cmd, 1.0f, 1.0f, 1.0f, 1.0f);
-	m_ssrRawTex.ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
-	m_ssrMetaTex.ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
 	m_ssrResolvedTex[0].ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
 	m_ssrResolvedTex[1].ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
 	m_taaHistoryTex[0].ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
 	m_taaHistoryTex[1].ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
-	for (u32 m = 0; m < BLOOM_MIPS; ++m)
+	if (!aliasedOk)
 	{
-		m_bloomDownTex[m].ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
-		if (m < BLOOM_MIPS - 1)
-			m_bloomUpTex[m].ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
+		m_gtaoRawTex.ClearUavFloat(cmd, 0.5f, 0.5f, 1.0f, 1.0f);
+		m_contactRawTex.ClearUavFloat(cmd, 1.0f, 1.0f, 1.0f, 1.0f);
+		m_ssrRawTex.ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
+		m_ssrMetaTex.ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
+		for (u32 m = 0; m < BLOOM_MIPS; ++m)
+		{
+			m_bloomDownTex[m].ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
+			if (m < BLOOM_MIPS - 1)
+				m_bloomUpTex[m].ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
+		}
 	}
 
 	m_width = width;
@@ -519,8 +603,11 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	m_halfHeight = halfH;
 	m_hizMipCount = mips;
 	InvalidateHistory();
-	Msg("* [DX12 NATIVE_GFX] Allocated Hi-Z (%ux%u, %u mips), XeGTAO (%ux%u raw), Contact Shadows, GGX SSR, TAA+RCAS, and 6-Mip Karis Bloom.",
-		width, height, mips, halfW, halfH);
+	Msg("* [DX12 NATIVE_GFX] Allocated Hi-Z (%ux%u, %u mips), XeGTAO (%ux%u raw), Contact Shadows, GGX SSR, TAA+RCAS, and 6-Mip Karis Bloom (Transient Heap: %.1f MB phys / %.1f MB logical, saved %.1f MB).",
+		width, height, mips, halfW, halfH,
+		double(m_scratchTransientHeap.GetHeapSizeBytes()) / (1024.0 * 1024.0),
+		double(m_scratchTransientHeap.GetLogicalBytes()) / (1024.0 * 1024.0),
+		double(m_scratchTransientHeap.GetSavedBytes()) / (1024.0 * 1024.0));
 	return true;
 }
 
@@ -664,23 +751,11 @@ void CNativeGraphics::BuildHiZPyramid(CDx12RenderTarget* posRt, u32 width, u32 h
 				(dstW + 7u) / 8u, (dstH + 7u) / 8u, 1u);
 		}
 
-		// Bring remaining UAV subresources (0..3 and N-1) to unified SRV state so m_hizTex state is uniform
-		D3D12_RESOURCE_BARRIER barriers[5]{};
+		// Bring remaining UAV subresources (0..3 and N-1) to unified SRV state via barrier batcher
 		const D3D12_RESOURCE_STATES srvAll = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 		for (u32 i = 0; i < 4u; ++i)
-		{
-			barriers[i].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-			barriers[i].Transition.pResource = m_hizTex.GetResource();
-			barriers[i].Transition.Subresource = i;
-			barriers[i].Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-			barriers[i].Transition.StateAfter = srvAll;
-		}
-		barriers[4].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-		barriers[4].Transition.pResource = m_hizTex.GetResource();
-		barriers[4].Transition.Subresource = m_hizMipCount - 1u;
-		barriers[4].Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-		barriers[4].Transition.StateAfter = srvAll;
-		cmd->ResourceBarrier(5, barriers);
+			m_hizTex.TransitionSubresource(cmd, i, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, srvAll);
+		m_hizTex.TransitionSubresource(cmd, m_hizMipCount - 1u, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, srvAll);
 		m_hizTex.SetTrackedState(srvAll);
 	}
 	else
@@ -785,6 +860,8 @@ void CNativeGraphics::DispatchContactShadows(CDx12RenderTarget* posRt, CDx12Rend
 
 	// Pass 1: Hi-Z Contact Shadow raymarch
 	{
+		if (m_contactRawTex.IsPlaced())
+			CDx12Device::Instance().QueueAliasingBarrier(CDx12Device::Instance().GetCommandList(), nullptr, m_contactRawTex.GetResource());
 		SSrvBind srvs[4] = {
 			SSrvBind::FromTex2D(m_hizTex),
 			SSrvBind::FromRT(posRt),
@@ -836,6 +913,8 @@ void CNativeGraphics::DispatchGTAO(CDx12RenderTarget* posRt, CDx12RenderTarget* 
 
 	// Pass 1: Half-res Intel XeGTAO horizon integration + Bent Normals
 	{
+		if (m_gtaoRawTex.IsPlaced())
+			CDx12Device::Instance().QueueAliasingBarrier(CDx12Device::Instance().GetCommandList(), nullptr, m_gtaoRawTex.GetResource());
 		SSrvBind srvs[4] = {
 			SSrvBind::FromTex2D(m_hizTex),
 			SSrvBind::FromRT(posRt),
@@ -1011,6 +1090,12 @@ void CNativeGraphics::DispatchSSR(CDx12RenderTarget* posRt, CDx12RenderTarget* d
 
 	// Pass 1: Stochastic GGX VNDF + Hi-Z Raymarch + World-Space Local Specular IBL Fallback
 	{
+		if (m_ssrRawTex.IsPlaced())
+		{
+			auto& dev = CDx12Device::Instance();
+			dev.QueueAliasingBarrier(dev.GetCommandList(), nullptr, m_ssrRawTex.GetResource());
+			dev.QueueAliasingBarrier(dev.GetCommandList(), nullptr, m_ssrMetaTex.GetResource());
+		}
 		const bool hasWgiIbl = (wgiSpecCb.IsValid() && wgiClip0Bind.srv.IsValid() && wgiClip1Bind.srv.IsValid() && !isSVP);
 		SSrvBind srvs[11] = {
 			SSrvBind::FromTex2D(m_hizTex),
@@ -1138,6 +1223,17 @@ void CNativeGraphics::DispatchAndExportBloom(CDx12RenderTarget* sceneRt, u32 dst
 	SDescriptorIndex smps[1] = { SmpLinearClamp() };
 
 	// 1. 6-Mip 13-tap Jimenez + Karis Downsample Pyramid (1/2 -> 1/64)
+	if (m_bloomDownTex[0].IsPlaced())
+	{
+		auto& dev = CDx12Device::Instance();
+		ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
+		for (u32 m = 0; m < BLOOM_MIPS; ++m)
+		{
+			dev.QueueAliasingBarrier(cmd, nullptr, m_bloomDownTex[m].GetResource());
+			if (m < BLOOM_MIPS - 1)
+				dev.QueueAliasingBarrier(cmd, nullptr, m_bloomUpTex[m].GetResource());
+		}
+	}
 	for (u32 m = 0; m < BLOOM_MIPS; ++m)
 	{
 		const u32 srcW = (m == 0) ? m_width : m_bloomW[m - 1];

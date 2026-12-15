@@ -70,6 +70,27 @@ namespace xrDX12
 		uint64_t msHash = 0;
 		uint64_t psHash = 0;
 		uint64_t renderStateHash = 0;
+
+		bool operator==(const SMeshShaderPsoKey& o) const
+		{
+			return asHash == o.asHash && msHash == o.msHash &&
+				psHash == o.psHash && renderStateHash == o.renderStateHash;
+		}
+	};
+
+	struct SMeshShaderPsoDesc
+	{
+		ID3D12RootSignature*  pRootSignature = nullptr;
+		D3D12_SHADER_BYTECODE AS{};
+		D3D12_SHADER_BYTECODE MS{};
+		D3D12_SHADER_BYTECODE PS{};
+		D3D12_BLEND_DESC      BlendState{};
+		UINT                  SampleMask = UINT_MAX;
+		D3D12_RASTERIZER_DESC RasterizerState{};
+		D3D12_DEPTH_STENCIL_DESC DepthStencilState{};
+		D3D12_RT_FORMAT_ARRAY RTVFormats{};
+		DXGI_FORMAT           DSVFormat = DXGI_FORMAT_UNKNOWN;
+		DXGI_SAMPLE_DESC      SampleDesc{ 1, 0 };
 	};
 
 	struct SComputePsoKey
@@ -99,6 +120,7 @@ namespace xrDX12
 
 		ID3D12PipelineState* GetOrCreateGraphicsPso(const SGraphicsPsoKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc);
 		ID3D12PipelineState* GetOrCreateComputePso(const SComputePsoKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC& desc);
+		ID3D12PipelineState* GetOrCreateMeshShaderPso(const SMeshShaderPsoKey& key, const SMeshShaderPsoDesc& desc);
 
 		static uint64_t HashBytes(const void* data, size_t size);
 
@@ -117,6 +139,10 @@ namespace xrDX12
 		{
 			size_t operator()(const SComputePsoKey& k) const;
 		};
+		struct SMeshKeyHash
+		{
+			size_t operator()(const SMeshShaderPsoKey& k) const;
+		};
 
 		bool CreateRootSignatures(bool supportsSm66Bindless);
 
@@ -132,6 +158,7 @@ namespace xrDX12
 		std::mutex m_mutex;
 		std::unordered_map<SGraphicsPsoKey, Microsoft::WRL::ComPtr<ID3D12PipelineState>, SGraphicsKeyHash> m_graphicsPsos;
 		std::unordered_map<SComputePsoKey, Microsoft::WRL::ComPtr<ID3D12PipelineState>, SComputeKeyHash>   m_computePsos;
+		std::unordered_map<SMeshShaderPsoKey, Microsoft::WRL::ComPtr<ID3D12PipelineState>, SMeshKeyHash>   m_meshPsos;
 
 		uint32_t m_graphicsPsoCount = 0;
 		uint32_t m_computePsoCount  = 0;

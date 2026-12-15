@@ -306,7 +306,7 @@ namespace xrDX12
 	{
 		if (!cmdList || !m_alloc.resource || m_state == targetState)
 			return;
-		CDx12Device::Instance().TransitionTexture(cmdList, m_alloc.resource, m_state, targetState);
+		CDx12Device::Instance().QueueTransition(cmdList, m_alloc.resource, m_state, targetState, m_isDepth);
 		m_state = targetState;
 	}
 
@@ -330,6 +330,7 @@ namespace xrDX12
 		if (!cmdList || m_isDepth || m_rtvSlot == kInvalidDescriptor)
 			return;
 		TransitionTo(cmdList, EResourceState::RenderTarget);
+		CDx12Device::Instance().FlushBarriers(cmdList);
 		cmdList->ClearRenderTargetView(GetRtvHandle(), rgba, 0, nullptr);
 	}
 
@@ -338,6 +339,7 @@ namespace xrDX12
 		if (!cmdList || !m_isDepth || m_dsvSlot == kInvalidDescriptor)
 			return;
 		TransitionTo(cmdList, EResourceState::DepthWrite);
+		CDx12Device::Instance().FlushBarriers(cmdList);
 		cmdList->ClearDepthStencilView(GetDsvHandle(), flags, depth, stencil, 0, nullptr);
 	}
 
@@ -347,6 +349,7 @@ namespace xrDX12
 			return;
 		src.TransitionTo(cmdList, EResourceState::CopySrc);
 		TransitionTo(cmdList, EResourceState::CopyDst);
+		CDx12Device::Instance().FlushBarriers(cmdList);
 		cmdList->CopyResource(m_alloc.resource, src.m_alloc.resource);
 	}
 
@@ -434,6 +437,9 @@ namespace xrDX12
 
 		const D3D12_RESOURCE_STATES prevState = ToLegacyResourceState(m_state);
 		const D3D12_RESOURCE_STATES psSrvState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+
+		// Flush any previously queued barriers before per-subresource mip generation
+		dev.FlushBarriers(cmdList);
 
 		// Transition mip 0 -> PIXEL_SHADER_RESOURCE, and mips 1..N-1 -> RENDER_TARGET in one batch
 		std::vector<D3D12_RESOURCE_BARRIER> initBarriers;

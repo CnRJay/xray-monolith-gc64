@@ -155,16 +155,19 @@
     <ClCompile Include="r5_volumetric_froxels.cpp" />
     <ClCompile Include="r5_native_wind.cpp" />
     <ClCompile Include="r5_gpu_grass_cull.cpp" />
+    <ClCompile Include="r5_texture_streamer.cpp" />
+    <ClCompile Include="r5_meshlet_culler.cpp" />
     <ClCompile Include="r5_shaders.cpp" />
     <ClCompile Include="r5_ui_render.cpp" />
     <ClCompile Include="r5_streamline.cpp" />
     <ClCompile Include="r5_fsr3.cpp">
-      <AdditionalIncludeDirectories>$(SolutionDir)3rd party\ffx_fsr3_dx12\include;$(SolutionDir)3rd party\ffx_fsr3_dx11\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)3rd party\ffx_api_dx12;$(SolutionDir)3rd party\ffx_fsr3_dx12\include;$(SolutionDir)3rd party\ffx_fsr3_dx11\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
 
     <!-- Native DX12 RHI & Adapters -->
     <ClCompile Include="..\xrRenderDX12\dx12_allocator.cpp" />
     <ClCompile Include="..\xrRenderDX12\dx12_backend.cpp" />
+    <ClCompile Include="..\xrRenderDX12\dx12_barriers.cpp" />
     <ClCompile Include="..\xrRenderDX12\dx12_blender_recorder.cpp" />
     <ClCompile Include="..\xrRenderDX12\dx12_buffer.cpp" />
     <ClCompile Include="..\xrRenderDX12\dx12_buffer_utils.cpp" />

@@ -1,0 +1,168 @@
+#pragma once
+
+#if defined(USE_DX12)
+
+#include "../xrRenderDX12/dx12_allocator.h"
+#include "../xrRenderDX12/dx12_texture.h"
+
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+class CTexture;
+
+// ============================================================================
+// Native DX12 Copy-Queue Asynchronous Texture Streamer (CTextureStreamerDX12)
+// ============================================================================
+// Mirrors CTextureStreamer's zero-overhead mip-tail + LRU budgeting policy
+// while executing all promoted mip-chain DMA uploads on EQueueType::Copy
+// (zero Direct-queue stalls, background CPU staging pack, fence-driven atomic
+// bindless SRV promotion, and instant zero-IO LRU demotion under VRAM pressure).
+
+class CTextureStreamerDX12
+{
+public:
+	static CTextureStreamerDX12& Instance();
+
+	// Called from CTexture::Load() when ps_r4_tex_stream != 0.
+	// Loads ONLY the tiny mip-tail (<= 128x128) on frame 1 and schedules Copy-Queue promotion on demand.
+	bool TryLoadTexture(CTexture* tex, LPCSTR rawName, std::shared_ptr<xrDX12::CDx12Texture>& outTex, u32& outMemBytes);
+
+	// Called from CTexture::Unload()
+	void UnregisterTexture(CTexture* tex);
+
+	// Called once per frame on the Render Thread
+	void Update(u32 curFrame);
+
+	// Cleanly drains IO worker & in-flight Copy Queue batches before device destroy
+	void DrainAndShutdown();
+
+	// Console command helper (`r4_tex_stream_dump`) + `r5_info` telemetry
+	void DumpStats();
+	void GetTelemetry(u32& outTracked, u32& outPromoted, u32& outCopyUploads, u64& outResidentBytes, u64& outSavedBytes);
+
+private:
+	CTextureStreamerDX12() = default;
+	~CTextureStreamerDX12();
+
+	struct SMipLayout
+	{
+		u32 width = 0;
+		u32 height = 0;
+		u32 rowPitch = 0;
+		u32 slicePitch = 0;
+		u64 fileOffset = 0;
+	};
+
+	struct SDdsInfo
+	{
+		u32         width = 0;
+		u32         height = 0;
+		u32         mipCount = 0;
+		DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+		u64         dataOffset = 0;
+		u64         fileSize = 0;
+		bool        isLooseFile = false;
+		SMipLayout  mips[16]{};
+	};
+
+	struct SStreamEntry
+	{
+		CTexture*                             tex = nullptr;
+		u64                                   generation = 0;
+		u32                                   listIdx = u32(-1);
+		std::string                           resolvedPath;
+		SDdsInfo                              dds{};
+		u32                                   minAllowedMip = 0;
+		u32                                   tailMip = 0;
+		u32                                   currentMip = 0;
+		u32                                   tailBytes = 0;
+		u32                                   hiBytes = 0;
+		std::shared_ptr<xrDX12::CDx12Texture> tailTex;
+		std::shared_ptr<xrDX12::CDx12Texture> hiTex;
+		u32                                   lastUsedFrame = 0;
+		u32                                   lastPromotedFrame = 0;
+		int                                   priorityBoost = 0;
+		bool                                  pinned = false;
+		bool                                  inFlight = false;
+		bool                                  alive = true;
+	};
+
+	struct SPromoteRequest
+	{
+		CTexture*   tex = nullptr;
+		u64         generation = 0;
+		std::string resolvedPath;
+		SDdsInfo    dds{};
+		u32         targetMip = 0;
+	};
+
+	struct SStagedPromotion
+	{
+		CTexture*                            tex = nullptr;
+		u64                                  generation = 0;
+		u32                                  targetMip = 0;
+		u32                                  width = 0;
+		u32                                  height = 0;
+		u32                                  subMipCount = 0;
+		DXGI_FORMAT                          format = DXGI_FORMAT_UNKNOWN;
+		u32                                  bytes = 0;
+		bool                                 ok = false;
+		xrDX12::SGpuAllocation               dstAlloc;
+		xrDX12::SGpuAllocation               stagingAlloc;
+		D3D12_PLACED_SUBRESOURCE_FOOTPRINT   footprints[16]{};
+	};
+
+	struct SInFlightCopyBatch
+	{
+		u64                            copyFence = 0;
+		std::vector<SStagedPromotion>  items;
+	};
+
+	void EnsureWorkerStarted();
+	void WorkerLoop();
+	void PollDxgiVramBudget(u32 curFrame);
+
+	static bool IsStreamableName(LPCSTR lowerName, int& outPriorityBoost);
+	static bool ResolveDdsPath(LPCSTR rawName, string_path& outResolved);
+	static bool ParseDdsHeader(LPCSTR resolvedPath, SDdsInfo& outInfo);
+	static bool ReadAndStageMipSlice(LPCSTR resolvedPath, const SDdsInfo& info, u32 firstMip, SStagedPromotion& outStaged);
+
+	std::mutex                              m_mutex;
+	std::unordered_map<CTexture*, SStreamEntry*> m_entries;
+	std::vector<SStreamEntry*>              m_entryList;
+	u64                                     m_nextGeneration = 1;
+
+	std::mutex                              m_queueMutex;
+	std::condition_variable                 m_queueCv;
+	std::deque<SPromoteRequest>             m_pendingJobs;
+	std::deque<SStagedPromotion>            m_stagedJobs;
+	std::vector<SInFlightCopyBatch>         m_inFlightCopies;
+	u32                                     m_inFlightCount = 0;
+
+	std::thread                             m_worker;
+	std::atomic<bool>                       m_workerStop{ false };
+	std::atomic<bool>                       m_workerRunning{ false };
+
+	u64 m_totalTailBytes = 0;
+	u64 m_totalHiBytes = 0;
+	u64 m_dxgiBudgetBytes = 0;
+	u64 m_dxgiUsageBytes = 0;
+	u64 m_effectivePoolBudgetBytes = 2048ull * 1024ull * 1024ull;
+	u32 m_lastVramPollFrame = 0;
+	u32 m_lastScanFrame = 0;
+	u32 m_lastStatsLogFrame = 0;
+	u32 m_totalPromotions = 0;
+	u32 m_totalDemotions = 0;
+	u32 m_totalCopyUploads = 0;
+	bool m_vramEmergency = false;
+};
+
+#endif // USE_DX12

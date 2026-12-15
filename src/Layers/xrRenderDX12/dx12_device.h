@@ -6,6 +6,7 @@
 
 #include "dx12_rhi_types.h"
 #include "dx12_descriptors.h"
+#include "dx12_barriers.h"
 
 #if defined(USE_DX12)
 #include <d3d12.h>
@@ -56,6 +57,20 @@ namespace xrDX12
 		ID3D12GraphicsCommandList* BeginUploadCommands(bool& outInlineOnFrame);
 		uint64_t                   EndUploadCommands(bool inlineOnFrame);
 
+		// Async Compute Queue overlap helpers (splits Direct list, runs AsyncCompute in parallel, syncs on demand)
+		bool                       IsAsyncComputeAvailable() const;
+		ID3D12GraphicsCommandList* BeginAsyncComputeFromDirect();
+		uint64_t                   EndAsyncCompute();
+		void                       SyncDirectAfterAsyncCompute();
+		bool                       HasPendingAsyncCompute() const { return m_pendingAsyncFence != 0; }
+		uint32_t                   GetLastFrameAsyncDispatches() const { return m_lastFrameAsyncDispatches; }
+		void                       NoteAsyncComputeDispatch() { ++m_asyncDispatchesThisFrame; }
+
+		// Non-blocking Copy Queue batch pool (used by CTextureStreamerDX12 for zero-stall DMA uploads)
+		static constexpr uint32_t  kCopyBatchSlots = 4;
+		ID3D12GraphicsCommandList* BeginAsyncCopyBatch(uint32_t& outSlot);
+		uint64_t                   EndAsyncCopyBatch(uint32_t slot);
+
 		// Video mode list population for X-Ray's vid_mode_token
 		void FillVidModeList();
 		void FreeVidModeList();
@@ -99,9 +114,27 @@ namespace xrDX12
 		CCpuDescriptorHeap&        GetRtvHeap() { return m_rtvHeap; }
 		CCpuDescriptorHeap&        GetDsvHeap() { return m_dsvHeap; }
 
-		// Transition helper (auto-selects Enhanced Barrier or Legacy ResourceBarrier)
+		// Batched & Enhanced Barrier API (coalesces consecutive barriers per command list)
+		bool                 IsEnhancedBarriersActive() const;
+		CDx12BarrierBatcher& GetDirectBarrierBatcher() { return m_directBarriers; }
+		CDx12BarrierBatcher& GetComputeBarrierBatcher() { return m_computeBarriers; }
+		const CDx12BarrierBatcher& GetDirectBarrierBatcher() const { return m_directBarriers; }
+		const CDx12BarrierBatcher& GetComputeBarrierBatcher() const { return m_computeBarriers; }
+
+		void QueueTransition(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* res,
+			D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after,
+			bool isBuffer = false, bool isDepth = false,
+			uint32_t subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES);
+		void QueueTransition(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* res,
+			EResourceState beforeState, EResourceState afterState,
+			bool isDepth = false, uint32_t subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES);
+		void QueueUavBarrier(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* res = nullptr);
+		void QueueAliasingBarrier(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* beforeRes, ID3D12Resource* afterRes);
+		void FlushBarriers(ID3D12GraphicsCommandList* cmdList);
+
+		// Transition helper (routes through per-command-list barrier batcher)
 		void TransitionTexture(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* res,
-			EResourceState beforeState, EResourceState afterState);
+			EResourceState beforeState, EResourceState afterState, bool isDepth = false);
 
 		// DXGI 1.4 live VRAM query
 		void QueryVramBudget(uint64_t& outUsageBytes, uint64_t& outBudgetBytes) const;
@@ -146,6 +179,26 @@ namespace xrDX12
 		Microsoft::WRL::ComPtr<ID3D12CommandAllocator>      m_directAllocators[kMaxFramesInFlight];
 		Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList>   m_directCmdList;
 		Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList7>  m_directCmdList7;
+
+		// Dedicated Async Compute Queue command contexts (per-frame allocators + cmd list)
+		Microsoft::WRL::ComPtr<ID3D12CommandAllocator>      m_computeAllocators[kMaxFramesInFlight];
+		Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList>   m_computeCmdList;
+		Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList7>  m_computeCmdList7;
+		std::atomic<uint64_t>                               m_computeFrameFenceValues[kMaxFramesInFlight]{};
+		uint64_t                                            m_pendingAsyncFence = 0;
+		bool                                                m_asyncComputeOpen = false;
+		uint32_t                                            m_asyncDispatchesThisFrame = 0;
+		uint32_t                                            m_lastFrameAsyncDispatches = 0;
+
+		// Non-blocking Copy Queue DMA batch ring
+		Microsoft::WRL::ComPtr<ID3D12CommandAllocator>      m_copyBatchAllocators[kCopyBatchSlots];
+		Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList>   m_copyBatchCmdLists[kCopyBatchSlots];
+		uint64_t                                            m_copyBatchFences[kCopyBatchSlots]{};
+		uint32_t                                            m_copyBatchCursor = 0;
+
+		// Per-queue barrier batchers
+		CDx12BarrierBatcher                                 m_directBarriers;
+		CDx12BarrierBatcher                                 m_computeBarriers;
 
 		// One-shot immediate command contexts (Direct & Copy)
 		Microsoft::WRL::ComPtr<ID3D12CommandAllocator>      m_immAllocators[3];

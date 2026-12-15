@@ -32,7 +32,8 @@ public:
 
 	void DispatchVolumePasses(
 		const xrDX12::NativePass::SSrvBind& windFieldSrv = xrDX12::NativePass::SSrvBind::Null(),
-		const Fvector4& windOriginParams = Fvector4{ 0.f, 0.f, 128.f, 0.f });
+		const Fvector4& windOriginParams = Fvector4{ 0.f, 0.f, 128.f, 0.f },
+		bool allowAsyncCompute = false);
 
 	void ApplyToScene(
 		xrDX12::CDx12RenderTarget* targetRt,

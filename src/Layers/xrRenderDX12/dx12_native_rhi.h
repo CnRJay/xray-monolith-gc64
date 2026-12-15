@@ -36,7 +36,13 @@ namespace xrDX12
 
 		bool Create(const char* name, uint32_t width, uint32_t height, DXGI_FORMAT format,
 			uint32_t mipLevels = 1, bool allowUav = true, bool allowRtv = false, bool isDepth = false);
+		bool CreatePlaced(CDx12TransientHeap& heap, uint64_t heapOffset, const char* name,
+			uint32_t width, uint32_t height, DXGI_FORMAT format,
+			uint32_t mipLevels = 1, bool allowUav = true);
 		void Destroy();
+
+		static uint64_t QueryAllocationInfo(uint32_t width, uint32_t height, DXGI_FORMAT format,
+			uint32_t mipLevels, bool allowUav, uint64_t& outAlignment);
 
 		void TransitionTo(ID3D12GraphicsCommandList* cmd, D3D12_RESOURCE_STATES target);
 		void TransitionSubresource(ID3D12GraphicsCommandList* cmd, uint32_t subresource,
@@ -49,9 +55,10 @@ namespace xrDX12
 		void CopyFromRT(ID3D12GraphicsCommandList* cmd, CDx12RenderTarget* srcRt);
 		void CopyToRT(ID3D12GraphicsCommandList* cmd, CDx12RenderTarget* dstRt);
 
-		bool                        IsValid() const { return m_alloc.IsValid(); }
+		bool                        IsValid() const { return m_placedRes != nullptr || m_alloc.IsValid(); }
+		bool                        IsPlaced() const { return m_placedRes != nullptr; }
 		bool                        IsDepth() const { return m_isDepth; }
-		ID3D12Resource*             GetResource() const { return m_alloc.resource; }
+		ID3D12Resource*             GetResource() const { return m_placedRes ? m_placedRes.Get() : m_alloc.resource; }
 		uint32_t                    GetWidth() const { return m_width; }
 		uint32_t                    GetHeight() const { return m_height; }
 		uint32_t                    GetMipLevels() const { return m_mipLevels; }
@@ -66,7 +73,10 @@ namespace xrDX12
 		D3D12_CPU_DESCRIPTOR_HANDLE GetDsvHandle() const;
 
 	private:
+		bool CreateViews(const char* name, DXGI_FORMAT format, DXGI_FORMAT dsvFmt, bool allowUav, bool allowRtv, bool isDepth);
+
 		SGpuAllocation                m_alloc;
+		Microsoft::WRL::ComPtr<ID3D12Resource> m_placedRes;
 		uint32_t                      m_width = 0;
 		uint32_t                      m_height = 0;
 		uint32_t                      m_mipLevels = 1;
@@ -186,6 +196,7 @@ namespace xrDX12
 			ID3D12Resource*        res = nullptr;
 			D3D12_RESOURCE_STATES* statePtr = nullptr;
 			bool                   isDepth = false;
+			bool                   isBuffer = false;
 
 			static SSrvBind Null() { return {}; }
 			static SSrvBind FromSrvView(const SDx12SrvView* v)
@@ -232,7 +243,7 @@ namespace xrDX12
 			static SSrvBind FromBuffer(CDx12NativeBuffer& buf)
 			{
 				SSrvBind b;
-				if (buf.IsValid()) { b.srv = buf.GetSrv(); b.res = buf.GetResource(); b.statePtr = buf.StatePtr(); }
+				if (buf.IsValid()) { b.srv = buf.GetSrv(); b.res = buf.GetResource(); b.statePtr = buf.StatePtr(); b.isBuffer = true; }
 				return b;
 			}
 		};
@@ -243,6 +254,7 @@ namespace xrDX12
 			CDx12RenderTarget*     rt = nullptr;
 			ID3D12Resource*        res = nullptr;
 			D3D12_RESOURCE_STATES* statePtr = nullptr;
+			bool                   isBuffer = false;
 
 			static SUavBind Null() { return {}; }
 			static SUavBind FromRT(CDx12RenderTarget* r)
@@ -266,7 +278,7 @@ namespace xrDX12
 			static SUavBind FromBuffer(CDx12NativeBuffer& buf)
 			{
 				SUavBind b;
-				if (buf.IsValid()) { b.uav = buf.GetUav(); b.res = buf.GetResource(); b.statePtr = buf.StatePtr(); }
+				if (buf.IsValid()) { b.uav = buf.GetUav(); b.res = buf.GetResource(); b.statePtr = buf.StatePtr(); b.isBuffer = true; }
 				return b;
 			}
 		};
@@ -314,7 +326,9 @@ namespace xrDX12
 		SDescriptorIndex SmpLinearWrap();
 		SDescriptorIndex SmpShadowCmp();
 
-		// Execute a Compute Shader pass with automatic transitions, UAV barrier, and clean unbind
+		// Execute a Compute Shader pass with automatic transitions, UAV barrier, and clean unbind.
+		// When overrideCmd != nullptr (e.g. AsyncCompute queue), records directly on overrideCmd
+		// without touching Direct queue render targets or CDx12Backend state.
 		void DispatchCS(
 			const CDx12ShaderModule* cs,
 			SCbvSlice cb0,
@@ -322,7 +336,8 @@ namespace xrDX12
 			const SSrvBind* srvs, uint32_t srvCount,
 			const SUavBind* uavs, uint32_t uavCount,
 			const SDescriptorIndex* samplers, uint32_t samplerCount,
-			uint32_t groupX, uint32_t groupY, uint32_t groupZ);
+			uint32_t groupX, uint32_t groupY, uint32_t groupZ,
+			ID3D12GraphicsCommandList* overrideCmd = nullptr);
 
 		// Execute a Fullscreen Triangle PS pass (SV_VertexID, 3 verts) into 0, 1 or 2 CDx12RenderTargets (optionally writing depth)
 		void DrawFullscreenPS(

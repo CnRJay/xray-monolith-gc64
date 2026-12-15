@@ -1,6 +1,9 @@
 #include "stdafx.h"
 #include "dx12_device.h"
+#include "dx12_backend.h"
 #include "../xrRenderPC_R5/r5_streamline.h"
+#include "../xrRenderPC_R5/r5_fsr3.h"
+#include "../xrRenderPC_R5/r5_console.h"
 #include "../../xrCore/profiler.h"
 
 #include <dxgidebug.h>
@@ -258,6 +261,11 @@ namespace xrDX12
 				D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&m_directAllocators[i]));
 			if (FAILED(hr))
 				return false;
+
+			hr = m_device->CreateCommandAllocator(
+				D3D12_COMMAND_LIST_TYPE_COMPUTE, IID_PPV_ARGS(&m_computeAllocators[i]));
+			if (FAILED(hr))
+				return false;
 		}
 
 		HRESULT hr = m_device->CreateCommandList(
@@ -267,6 +275,26 @@ namespace xrDX12
 		m_directCmdList->SetName(L"xrDX12_MainDirectCmdList");
 		m_directCmdList.As(&m_directCmdList7);
 		m_directCmdList->Close();
+
+		hr = m_device->CreateCommandList(
+			0, D3D12_COMMAND_LIST_TYPE_COMPUTE, m_computeAllocators[0].Get(), nullptr, IID_PPV_ARGS(&m_computeCmdList));
+		if (SUCCEEDED(hr) && m_computeCmdList)
+		{
+			m_computeCmdList->SetName(L"xrDX12_AsyncComputeCmdList");
+			m_computeCmdList.As(&m_computeCmdList7);
+			m_computeCmdList->Close();
+		}
+
+		for (uint32_t i = 0; i < kCopyBatchSlots; ++i)
+		{
+			m_copyBatchFences[i] = 0;
+			if (SUCCEEDED(m_device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_COPY, IID_PPV_ARGS(&m_copyBatchAllocators[i]))))
+			{
+				if (SUCCEEDED(m_device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_COPY, m_copyBatchAllocators[i].Get(), nullptr, IID_PPV_ARGS(&m_copyBatchCmdLists[i]))))
+					m_copyBatchCmdLists[i]->Close();
+			}
+		}
+		m_copyBatchCursor = 0;
 
 		const D3D12_COMMAND_LIST_TYPE types[3] = {
 			D3D12_COMMAND_LIST_TYPE_DIRECT,
@@ -478,6 +506,13 @@ namespace xrDX12
 				reinterpret_cast<void**>(m_queues[int(EQueueType::Direct)].queue.GetAddressOf()));
 		}
 
+		// Wrap swapchain with AMD FSR SDK v2.4.0 Frame Generation when Streamline DLSS-G did not claim the swapchain
+		if (!CStreamlineManager::Instance().IsDlssGSupported())
+		{
+			CFsr3Manager::Instance().AttachSwapChain(
+				m_device.Get(), m_swapChain.GetAddressOf(), m_queues[int(EQueueType::Direct)].queue.Get());
+		}
+
 #if XRCORE_PROFILER == PROFILER_OPTICK
 		{
 			ID3D12CommandQueue* optickQueues[2] = {
@@ -501,7 +536,14 @@ namespace xrDX12
 		{
 			m_frameFenceValues[i].store(0, std::memory_order_relaxed);
 			m_frameFenceTargets[i].store(0, std::memory_order_relaxed);
+			m_computeFrameFenceValues[i].store(0, std::memory_order_relaxed);
 		}
+		m_pendingAsyncFence = 0;
+		m_asyncComputeOpen = false;
+		m_asyncDispatchesThisFrame = 0;
+		m_lastFrameAsyncDispatches = 0;
+		m_directBarriers.ResetFrameStats();
+		m_computeBarriers.ResetFrameStats();
 		m_currentFrameFenceTarget.store(0, std::memory_order_relaxed);
 		m_lastDirectFenceSignaled.store(0, std::memory_order_relaxed);
 		m_frameIndex = 0;
@@ -516,6 +558,7 @@ namespace xrDX12
 		if (m_device)
 		{
 			FlushAllQueues();
+			CFsr3Manager::Instance().Shutdown();
 			CStreamlineManager::Instance().Shutdown();
 			if (m_debugLayerEnabled)
 				DrainDebugInfoQueue();
@@ -547,6 +590,7 @@ namespace xrDX12
 				m_backBufferRtvSlots[i] = kInvalidDescriptor;
 			}
 			m_directAllocators[i].Reset();
+			m_computeAllocators[i].Reset();
 		}
 		if (m_depthDsvSlot != kInvalidDescriptor)
 		{
@@ -556,6 +600,18 @@ namespace xrDX12
 
 		m_directCmdList7.Reset();
 		m_directCmdList.Reset();
+		m_computeCmdList7.Reset();
+		m_computeCmdList.Reset();
+		for (uint32_t i = 0; i < kCopyBatchSlots; ++i)
+		{
+			m_copyBatchCmdLists[i].Reset();
+			m_copyBatchAllocators[i].Reset();
+			m_copyBatchFences[i] = 0;
+		}
+		m_pendingAsyncFence = 0;
+		m_asyncComputeOpen = false;
+		m_directBarriers.DiscardPending();
+		m_computeBarriers.DiscardPending();
 
 		if (m_tsReadback)
 		{
@@ -633,6 +689,7 @@ namespace xrDX12
 		height = std::max(height, 1u);
 
 		FlushAllQueues();
+		CFsr3Manager::Instance().PreResize();
 		CStreamlineManager::Instance().DisableFrameGeneration();
 		CStreamlineManager::Instance().FreeViewportResources(0);
 		CStreamlineManager::Instance().FreeViewportResources(1);
@@ -657,7 +714,14 @@ namespace xrDX12
 		{
 			m_frameFenceValues[i].store(0, std::memory_order_relaxed);
 			m_frameFenceTargets[i].store(0, std::memory_order_relaxed);
+			m_computeFrameFenceValues[i].store(0, std::memory_order_relaxed);
 		}
+		m_pendingAsyncFence = 0;
+		m_asyncComputeOpen = false;
+		m_asyncDispatchesThisFrame = 0;
+		m_lastFrameAsyncDispatches = 0;
+		m_directBarriers.ResetFrameStats();
+		m_computeBarriers.ResetFrameStats();
 
 		return CreateSwapChainResources();
 	}
@@ -729,10 +793,19 @@ namespace xrDX12
 		if (m_frameActive.load(std::memory_order_acquire))
 			return true;
 
-		// Wait for the previous submission that used this frame slot
+		// Wait for the previous submission that used this frame slot (Direct + AsyncCompute)
 		const uint64_t waitVal = m_frameFenceValues[m_frameIndex].load(std::memory_order_acquire);
 		if (waitVal > 0)
 			WaitForCpu(EQueueType::Direct, waitVal);
+		const uint64_t waitComputeVal = m_computeFrameFenceValues[m_frameIndex].load(std::memory_order_acquire);
+		if (waitComputeVal > 0)
+			WaitForCpu(EQueueType::AsyncCompute, waitComputeVal);
+		m_pendingAsyncFence = 0;
+		m_asyncComputeOpen = false;
+		m_lastFrameAsyncDispatches = m_asyncDispatchesThisFrame;
+		m_asyncDispatchesThisFrame = 0;
+		m_directBarriers.ResetFrameStats();
+		m_computeBarriers.ResetFrameStats();
 
 		// Harvest GPU timestamps resolved by this now-completed frame slot (zero GPU stall)
 		if (m_tsMapped && m_frameTimestampWritten[m_frameIndex] > 0)
@@ -761,6 +834,8 @@ namespace xrDX12
 
 		m_directAllocators[m_frameIndex]->Reset();
 		m_directCmdList->Reset(m_directAllocators[m_frameIndex].Get(), nullptr);
+		if (m_computeAllocators[m_frameIndex])
+			m_computeAllocators[m_frameIndex]->Reset();
 
 		// Bind global shader-visible descriptor heaps once for the entire frame
 		ID3D12DescriptorHeap* heaps[2] = { m_srvUavHeap.GetHeap(), m_samplerHeap.GetHeap() };
@@ -769,6 +844,7 @@ namespace xrDX12
 		// Transition current swapchain backbuffer PRESENT -> RENDER_TARGET
 		TransitionTexture(m_directCmdList.Get(), m_backBuffers[m_backBufferIndex].Get(),
 			EResourceState::Present, EResourceState::RenderTarget);
+		FlushBarriers(m_directCmdList.Get());
 
 		BindBackBuffer();
 		m_frameThreadId = GetCurrentThreadId();
@@ -814,6 +890,10 @@ namespace xrDX12
 		if (!m_frameActive || !m_directCmdList || !m_swapChain)
 			return;
 
+		// Safety net: ensure any in-flight Async Compute work is synchronized before Present
+		if (m_pendingAsyncFence != 0)
+			SyncDirectAfterAsyncCompute();
+
 		// Resolve any GPU timestamps recorded this frame before closing the command list
 		if (m_tsQueryHeap && m_tsReadback && m_frameTimestampWritten[m_frameIndex] > 0)
 		{
@@ -824,9 +904,10 @@ namespace xrDX12
 				startIdx, cnt, m_tsReadback.Get(), uint64_t(startIdx) * sizeof(uint64_t));
 		}
 
-		// Transition current swapchain backbuffer RENDER_TARGET -> PRESENT
+		// Transition current swapchain backbuffer RENDER_TARGET -> PRESENT and flush all queued barriers
 		TransitionTexture(m_directCmdList.Get(), m_backBuffers[m_backBufferIndex].Get(),
 			EResourceState::RenderTarget, EResourceState::Present);
+		FlushBarriers(m_directCmdList.Get());
 
 		HRESULT hr = m_directCmdList->Close();
 		if (SUCCEEDED(hr))
@@ -1104,23 +1185,227 @@ namespace xrDX12
 		return m_dsvHeap.GetCpuHandle(m_depthDsvSlot);
 	}
 
-	void CDx12Device::TransitionTexture(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* res,
-		EResourceState beforeState, EResourceState afterState)
+	bool CDx12Device::IsEnhancedBarriersActive() const
+	{
+		return (ps_r5_enhanced_barriers != 0) && m_caps.supportsEnhancedBarrier && (m_directCmdList7 != nullptr);
+	}
+
+	bool CDx12Device::IsAsyncComputeAvailable() const
+	{
+		return (ps_r5_async_compute != 0) && m_frameActive.load(std::memory_order_acquire) &&
+			(m_computeCmdList != nullptr) && (m_queues[int(EQueueType::AsyncCompute)].queue != nullptr) &&
+			!m_asyncComputeOpen;
+	}
+
+	ID3D12GraphicsCommandList* CDx12Device::BeginAsyncComputeFromDirect()
+	{
+		if (!IsAsyncComputeAvailable() || !m_directCmdList || !m_computeAllocators[m_frameIndex])
+			return nullptr;
+
+		// 1. Flush Direct batch #1 so GPU can begin AsyncCompute work immediately after producer passes
+		FlushBarriers(m_directCmdList.Get());
+		if (FAILED(m_directCmdList->Close()))
+			return nullptr;
+		ID3D12CommandList* directLists[1] = { m_directCmdList.Get() };
+		m_queues[int(EQueueType::Direct)].queue->ExecuteCommandLists(1, directLists);
+		const uint64_t directFence = SignalQueue(EQueueType::Direct);
+
+		// 2. Immediately reopen Direct cmdList on the SAME per-frame allocator so Direct keeps recording in parallel
+		if (FAILED(m_directCmdList->Reset(m_directAllocators[m_frameIndex].Get(), nullptr)))
+			return nullptr;
+		ID3D12DescriptorHeap* heaps[2] = { m_srvUavHeap.GetHeap(), m_samplerHeap.GetHeap() };
+		m_directCmdList->SetDescriptorHeaps(2, heaps);
+		CDx12Backend::Instance().InvalidateBoundPipeline();
+
+		// 3. Make AsyncCompute queue wait on Direct's producer fence, then open AsyncCompute cmdList
+		WaitQueueOnFence(EQueueType::AsyncCompute, EQueueType::Direct, directFence);
+		if (FAILED(m_computeCmdList->Reset(m_computeAllocators[m_frameIndex].Get(), nullptr)))
+			return nullptr;
+		m_computeCmdList->SetDescriptorHeaps(2, heaps);
+		m_asyncComputeOpen = true;
+		return m_computeCmdList.Get();
+	}
+
+	uint64_t CDx12Device::EndAsyncCompute()
+	{
+		if (!m_asyncComputeOpen || !m_computeCmdList)
+			return 0;
+
+		FlushBarriers(m_computeCmdList.Get());
+		m_asyncComputeOpen = false;
+		if (FAILED(m_computeCmdList->Close()))
+			return 0;
+
+		ID3D12CommandList* computeLists[1] = { m_computeCmdList.Get() };
+		m_queues[int(EQueueType::AsyncCompute)].queue->ExecuteCommandLists(1, computeLists);
+		const uint64_t asyncFence = SignalQueue(EQueueType::AsyncCompute);
+		m_pendingAsyncFence = asyncFence;
+		m_computeFrameFenceValues[m_frameIndex].store(asyncFence, std::memory_order_release);
+		return asyncFence;
+	}
+
+	void CDx12Device::SyncDirectAfterAsyncCompute()
+	{
+		if (m_pendingAsyncFence == 0 || !m_frameActive.load(std::memory_order_acquire) || !m_directCmdList)
+			return;
+
+		// Flush overlapped Direct batch #2 so it runs concurrently with AsyncCompute before Direct waits
+		FlushBarriers(m_directCmdList.Get());
+		if (SUCCEEDED(m_directCmdList->Close()))
+		{
+			ID3D12CommandList* directLists[1] = { m_directCmdList.Get() };
+			m_queues[int(EQueueType::Direct)].queue->ExecuteCommandLists(1, directLists);
+		}
+
+		// Hardware GPU-side fence wait: Direct waits for AsyncCompute before reading Async outputs
+		WaitQueueOnFence(EQueueType::Direct, EQueueType::AsyncCompute, m_pendingAsyncFence);
+		m_pendingAsyncFence = 0;
+
+		// Reopen Direct cmdList on same per-frame allocator for consumer passes
+		if (SUCCEEDED(m_directCmdList->Reset(m_directAllocators[m_frameIndex].Get(), nullptr)))
+		{
+			ID3D12DescriptorHeap* heaps[2] = { m_srvUavHeap.GetHeap(), m_samplerHeap.GetHeap() };
+			m_directCmdList->SetDescriptorHeaps(2, heaps);
+		}
+		CDx12Backend::Instance().InvalidateBoundPipeline();
+	}
+
+	ID3D12GraphicsCommandList* CDx12Device::BeginAsyncCopyBatch(uint32_t& outSlot)
+	{
+		outSlot = 0;
+		if (!m_queues[int(EQueueType::Copy)].queue)
+			return nullptr;
+		const uint64_t completed = GetCompletedFence(EQueueType::Copy);
+		for (uint32_t attempt = 0; attempt < kCopyBatchSlots; ++attempt)
+		{
+			const uint32_t slot = (m_copyBatchCursor + attempt) % kCopyBatchSlots;
+			if (!m_copyBatchAllocators[slot] || !m_copyBatchCmdLists[slot])
+				continue;
+			if (m_copyBatchFences[slot] <= completed)
+			{
+				if (FAILED(m_copyBatchAllocators[slot]->Reset()))
+					continue;
+				if (FAILED(m_copyBatchCmdLists[slot]->Reset(m_copyBatchAllocators[slot].Get(), nullptr)))
+					continue;
+				m_copyBatchCursor = (slot + 1) % kCopyBatchSlots;
+				outSlot = slot;
+				return m_copyBatchCmdLists[slot].Get();
+			}
+		}
+		return nullptr; // All copy DMA slots busy — caller retries next frame with zero CPU stall
+	}
+
+	uint64_t CDx12Device::EndAsyncCopyBatch(uint32_t slot)
+	{
+		if (slot >= kCopyBatchSlots || !m_copyBatchCmdLists[slot])
+			return 0;
+		if (FAILED(m_copyBatchCmdLists[slot]->Close()))
+			return 0;
+		ID3D12CommandList* lists[1] = { m_copyBatchCmdLists[slot].Get() };
+		m_queues[int(EQueueType::Copy)].queue->ExecuteCommandLists(1, lists);
+		const uint64_t fenceVal = SignalQueue(EQueueType::Copy);
+		m_copyBatchFences[slot] = fenceVal;
+		return fenceVal;
+	}
+
+	void CDx12Device::QueueTransition(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* res,
+		D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after,
+		bool isBuffer, bool isDepth, uint32_t subresource)
+	{
+		if (!cmdList || !res || before == after)
+			return;
+		if (cmdList == m_directCmdList.Get())
+		{
+			m_directBarriers.QueueTransition(res, before, after, isBuffer, isDepth, subresource);
+		}
+		else if (cmdList == m_computeCmdList.Get())
+		{
+			m_computeBarriers.QueueTransition(res, before, after, isBuffer, isDepth, subresource);
+		}
+		else
+		{
+			D3D12_RESOURCE_BARRIER barrier{};
+			barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+			barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
+			barrier.Transition.pResource = res;
+			barrier.Transition.Subresource = subresource;
+			barrier.Transition.StateBefore = before;
+			barrier.Transition.StateAfter = after;
+			cmdList->ResourceBarrier(1, &barrier);
+		}
+	}
+
+	void CDx12Device::QueueTransition(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* res,
+		EResourceState beforeState, EResourceState afterState, bool isDepth, uint32_t subresource)
 	{
 		if (!cmdList || !res || beforeState == afterState)
 			return;
+		QueueTransition(cmdList, res, ToLegacyResourceState(beforeState), ToLegacyResourceState(afterState),
+			false, isDepth, subresource);
+	}
 
-		// Use legacy ResourceBarrier on committed/swapchain resources for rock-solid
-		// cross-driver & debug-layer validation; RenderGraph uses Enhanced Barriers
-		// on Enhanced-created placed resources.
-		D3D12_RESOURCE_BARRIER barrier{};
-		barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-		barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
-		barrier.Transition.pResource = res;
-		barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-		barrier.Transition.StateBefore = ToLegacyResourceState(beforeState);
-		barrier.Transition.StateAfter = ToLegacyResourceState(afterState);
-		cmdList->ResourceBarrier(1, &barrier);
+	void CDx12Device::QueueUavBarrier(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* res)
+	{
+		if (!cmdList)
+			return;
+		if (cmdList == m_directCmdList.Get())
+		{
+			m_directBarriers.QueueUav(res);
+		}
+		else if (cmdList == m_computeCmdList.Get())
+		{
+			m_computeBarriers.QueueUav(res);
+		}
+		else
+		{
+			D3D12_RESOURCE_BARRIER barrier{};
+			barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+			barrier.UAV.pResource = res;
+			cmdList->ResourceBarrier(1, &barrier);
+		}
+	}
+
+	void CDx12Device::QueueAliasingBarrier(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* beforeRes, ID3D12Resource* afterRes)
+	{
+		if (!cmdList)
+			return;
+		if (cmdList == m_directCmdList.Get())
+		{
+			m_directBarriers.QueueAliasing(beforeRes, afterRes);
+		}
+		else if (cmdList == m_computeCmdList.Get())
+		{
+			m_computeBarriers.QueueAliasing(beforeRes, afterRes);
+		}
+		else
+		{
+			D3D12_RESOURCE_BARRIER barrier{};
+			barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
+			barrier.Aliasing.pResourceBefore = beforeRes;
+			barrier.Aliasing.pResourceAfter = afterRes;
+			cmdList->ResourceBarrier(1, &barrier);
+		}
+	}
+
+	void CDx12Device::FlushBarriers(ID3D12GraphicsCommandList* cmdList)
+	{
+		if (!cmdList)
+			return;
+		const bool enhanced = IsEnhancedBarriersActive();
+		if (cmdList == m_directCmdList.Get())
+		{
+			m_directBarriers.Flush(cmdList, m_directCmdList7.Get(), enhanced, false);
+		}
+		else if (cmdList == m_computeCmdList.Get())
+		{
+			m_computeBarriers.Flush(cmdList, m_computeCmdList7.Get(), enhanced, true);
+		}
+	}
+
+	void CDx12Device::TransitionTexture(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* res,
+		EResourceState beforeState, EResourceState afterState, bool isDepth)
+	{
+		QueueTransition(cmdList, res, beforeState, afterState, isDepth);
 	}
 
 	void CDx12Device::QueryVramBudget(uint64_t& outUsageBytes, uint64_t& outBudgetBytes) const

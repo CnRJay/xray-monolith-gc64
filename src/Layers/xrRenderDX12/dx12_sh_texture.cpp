@@ -2,6 +2,7 @@
 #include "dx12_texture.h"
 #include "dx12_device.h"
 #include "dx12_backend.h"
+#include "../xrRenderPC_R5/r5_texture_streamer.h"
 #include "../xrRender/SH_Texture.h"
 #include "../xrRender/ResourceManager.h"
 #include "../xrRender/dxRenderDeviceRender.h"
@@ -142,7 +143,12 @@ void CTexture::Load()
 
 	Preload();
 
-	auto tex = xrDX12::CDx12TextureManager::Instance().Load(cName.c_str());
+	std::shared_ptr<xrDX12::CDx12Texture> tex;
+	u32 streamedBytes = 0;
+	if (!CTextureStreamerDX12::Instance().TryLoadTexture(this, cName.c_str(), tex, streamedBytes))
+	{
+		tex = xrDX12::CDx12TextureManager::Instance().Load(cName.c_str());
+	}
 	if (!tex)
 		tex = xrDX12::CDx12TextureManager::Instance().GetWhiteTexture();
 
@@ -151,7 +157,7 @@ void CTexture::Load()
 		auto* handle = xrDX12::SDx12ResourceHandle::FromTexture(tex);
 		surface_set(handle);
 		handle->Release();
-		const u64 actualBytes = tex->GetGpuAllocBytes();
+		const u64 actualBytes = streamedBytes ? u64(streamedBytes) : tex->GetGpuAllocBytes();
 		const u64 estBytes = actualBytes ? actualBytes : (static_cast<u64>(tex->GetWidth()) * static_cast<u64>(tex->GetHeight()));
 		flags.MemoryUsage = static_cast<u32>(std::min<u64>(estBytes, (1ull << 27) - 1ull));
 	}
@@ -166,6 +172,7 @@ void CTexture::PostLoad()
 
 void CTexture::Unload()
 {
+	CTextureStreamerDX12::Instance().UnregisterTexture(this);
 	flags.bLoaded = false;
 	flags.bLoading = false;
 	_RELEASE(m_pSRView);

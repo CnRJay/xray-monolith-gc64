@@ -114,6 +114,13 @@ namespace xrDX12
 			D3D12_GPU_VIRTUAL_ADDRESS frameCbAddr = 0,
 			D3D12_GPU_VIRTUAL_ADDRESS passCbAddr = 0);
 
+		// Native SM 6.6 Bindless Hardware Mesh Shader Dispatch (Root Signature B + DispatchMesh)
+		void DispatchMeshBindless(ID3D12PipelineState* meshPso,
+			uint32_t groupX, uint32_t groupY, uint32_t groupZ,
+			const uint32_t rootConstants16[16],
+			D3D12_GPU_VIRTUAL_ADDRESS frameCbAddr = 0,
+			D3D12_GPU_VIRTUAL_ADDRESS passCbAddr = 0);
+
 		// Stats
 		uint32_t GetFrameDrawCalls() const { return m_drawCalls; }
 		uint32_t GetFramePrimitives() const { return m_primitives; }

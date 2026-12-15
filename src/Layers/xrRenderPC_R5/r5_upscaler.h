@@ -108,6 +108,15 @@ public:
 
 		if (mode == UPSCALER_FSR2_RUNTIME && IsFsrRuntimeAvailable())
 		{
+			if (qual == UPSCALER_QUALITY_NATIVE)
+				return true;
+			u32 optW = displayW, optH = displayH;
+			if (CFsr3Manager::Instance().GetOptimalRenderExtent(displayW, displayH, qual, optW, optH))
+			{
+				outW = _min(displayW, _max(320u, optW & ~1u));
+				outH = _min(displayH, _max(180u, optH & ~1u));
+				return true;
+			}
 			ComputeRenderExtent(displayW, displayH, qual, outW, outH);
 			return true;
 		}
@@ -133,10 +142,12 @@ public:
 		m_dlssRuntimeFound = CStreamlineManager::Instance().IsDlssSupported();
 		m_fsrRuntimeFound = CFsr3Manager::Instance().IsAvailable();
 
-		Msg("* [UPSCALER DX12] Backends ready: Native Compute TAA+RCAS [Ready], NVIDIA Streamline DLSS 4.5 [%s], DLSS-FG [%s], AMD FSR 3.1.2 DX12 [%s].",
+		Msg("* [UPSCALER DX12] Backends ready: Native Compute TAA+RCAS [Ready], NVIDIA Streamline DLSS 4.5 [%s], DLSS-FG [%s], AMD %s [%s], FSR-FG [%s].",
 			m_dlssRuntimeFound ? "Active" : "Unavailable -> Fallback",
 			CStreamlineManager::Instance().IsDlssGSupported() ? "Ready" : "Unavailable",
-			m_fsrRuntimeFound ? "Active" : "Unavailable -> Fallback");
+			CFsr3Manager::Instance().GetActiveUpscalerVersion(),
+			m_fsrRuntimeFound ? "Active" : "Unavailable -> Fallback",
+			CFsr3Manager::Instance().IsFrameGenSupported() ? CFsr3Manager::Instance().GetActiveFrameGenVersion() : "Unavailable");
 	}
 
 	bool IsDlssRuntimeAvailable() const { return CStreamlineManager::Instance().IsDlssSupported(); }
@@ -236,9 +247,11 @@ public:
 				mvTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 				reactTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 				outTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+				dev.FlushBarriers(cmd);
 				auto* expTex = in.isHDR ? nativeGfx->GetExposureTex() : nullptr;
 				if (expTex)
 					expTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+				dev.FlushBarriers(cmd);
 
 				const auto& RV = Device.m_rt_view;
 				float jx = 0.0f, jy = 0.0f;
@@ -308,6 +321,7 @@ public:
 				mvTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 				reactTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 				outTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+				dev.FlushBarriers(cmd);
 
 				const auto& RV = Device.m_rt_view;
 				float jx = 0.0f, jy = 0.0f;

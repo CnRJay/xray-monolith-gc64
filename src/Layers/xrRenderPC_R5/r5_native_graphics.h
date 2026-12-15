@@ -244,6 +244,7 @@ private:
 	xrDX12::CDx12NativeTexture2D m_exposureOutTex;
 
 	// Per-target viewport-sized resources
+	xrDX12::CDx12TransientHeap   m_scratchTransientHeap;
 	xrDX12::CDx12NativeTexture2D m_hizTex;
 	xrDX12::CDx12NativeTexture2D m_gtaoRawTex;
 	xrDX12::CDx12NativeTexture2D m_gtaoResolvedTex[2];

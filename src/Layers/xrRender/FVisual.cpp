@@ -23,6 +23,8 @@
 #endif
 #if defined(USE_DX11)
 #include "../xrRenderPC_R4/r4_meshlet_culler.h"
+#elif defined(USE_DX12)
+#include "../xrRenderPC_R5/r5_meshlet_culler.h"
 #endif
 
 //////////////////////////////////////////////////////////////////////
@@ -238,6 +240,31 @@ void Fvisual::Render(float)
 		RCache.stat.r.s_static.add(vCount);
 		return;
 	}
+#elif RENDER == R_R5
+	if (ps_r4_meshlets)
+	{
+		auto& mm = CMeshletManagerDX12::Instance();
+		if (RImplementation.phase == CRender::PHASE_SMAP && m_meshletHwShadow && mm.IsHwShadowActive())
+		{
+			// Already rasterized in the single SM 6.6 Hardware AS/MS Mesh Shader pass
+			return;
+		}
+		if (m_meshletVisualId != u32(-1) &&
+			(RImplementation.phase == CRender::PHASE_NORMAL || RImplementation.phase == CRender::PHASE_SMAP) &&
+			!RCache.is_TessEnabled() &&
+			mm.IsCullActive())
+		{
+			RCache.set_Geometry(rm_geom);
+			RCache.RenderIndexedIndirectWithIB32(
+				D3DPT_TRIANGLELIST,
+				mm.GetCulledIBResource(),
+				mm.GetCulledIBByteSize(),
+				mm.GetIndirectArgsResource(),
+				mm.GetVisualArgsByteOffset(m_meshletVisualId));
+			RCache.stat.r.s_static.add(vCount);
+			return;
+		}
+	}
 #endif
 #if defined(USE_DX12)
 	// Fastpath shadow meshes contain POSITION0 only; alpha-tested shadow VS (e.g. shadow_direct_base_aref)
@@ -288,7 +315,8 @@ void Fvisual::Copy(dxRender_Visual* pSrc)
 	PCOPY(dwPrimitives);
 
 	PCOPY(m_fast);
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	m_meshletVisualId = u32(-1); // Only baked world-space static level meshes use meshlet culling
+	m_meshletHwShadow = false;
 #endif
 }

@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "r5.h"
+#include "r5_meshlet_culler.h"
 #include "../xrRenderPC_R4/r4_shader_cache.h"
 #include "../xrRender/ResourceManager.h"
 #include "../xrRender/FBasicVisual.h"
@@ -371,6 +372,9 @@ void CRender::level_Load(IReader* fs)
 			chunk->close();
 		}
 
+		// Build static level DX12 Meshlets (SM 6.6 HW AS/MS + CS ExecuteIndirect)
+		CMeshletManagerDX12::Instance().BuildFromVisuals(Visuals, nVB, nIB);
+
 		// 5. Grass / Details
 		g_pGamePersistent->LoadTitle();
 		Details->Load();
@@ -423,6 +427,7 @@ void CRender::level_Unload()
 
 	// Ensure GPU has finished reading level VB/IB/textures before releasing
 	xrDX12::CDx12Device::Instance().FlushAllQueues();
+	CMeshletManagerDX12::Instance().UnloadLevel();
 
 	GMBase.clear();
 	GMBaseSVP.clear();
@@ -510,6 +515,8 @@ void CRender::LoadBuffers(CStreamReader* base_fs, BOOL _alternative)
 	xr_vector<ID3DIndexBuffer*>& _IB = _alternative ? xIB : nIB;
 
 	const bool tree_reorder = !_alternative && !tree_ranges.empty();
+	if (!_alternative)
+		CMeshletManagerDX12::Instance().BeginLevelCapture();
 	CTimer tree_timer;
 	u32 tree_span_cursor = 0;
 	u32 tree_range_cursor = 0;
@@ -544,6 +551,8 @@ void CRender::LoadBuffers(CStreamReader* base_fs, BOOL _alternative)
 
 			BYTE* pData = xr_alloc<BYTE>(vCount * vSize);
 			fs->r(pData, vCount * vSize);
+			if (!_alternative)
+				CMeshletManagerDX12::Instance().CaptureVB(i, dcl, pData, vCount, vSize);
 			if (tree_reorder)
 			{
 				tree_timer.Start();
@@ -576,6 +585,8 @@ void CRender::LoadBuffers(CStreamReader* base_fs, BOOL _alternative)
 
 			BYTE* pData = xr_alloc<BYTE>(iCount * 2);
 			fs->r(pData, iCount * 2);
+			if (!_alternative)
+				CMeshletManagerDX12::Instance().CaptureIB(i, reinterpret_cast<const u16*>(pData), iCount);
 			if (tree_reorder)
 			{
 				tree_timer.Start();

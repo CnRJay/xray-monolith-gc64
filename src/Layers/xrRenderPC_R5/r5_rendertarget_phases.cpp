@@ -1651,6 +1651,8 @@ void CRenderTarget::phase_combine()
 		((!svp_pass && m_froxels) || (svp_pass && RImplementation.TargetMain && RImplementation.TargetMain->m_froxels)));
 	if (!_menu_pp && !(svp_pass && ps_r__svp_skip_volumetric) && native_froxels_active && gen0Rt && posRt && lum0Rt)
 	{
+		// Synchronize Direct queue with any in-flight Async Compute Froxel passes before sampling m_integratedTex
+		xrDX12::CDx12Device::Instance().SyncDirectAfterAsyncCompute();
 		if (!svp_pass && m_froxels)
 		{
 			m_froxels->ApplyToScene(gen0Rt, posRt, lum0Rt, Width, Height);
@@ -2108,6 +2110,7 @@ void CRenderTarget::phase_combine()
 						cmd->ResourceBarrier(1, &b);
 					}
 					mvTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+					dev.FlushBarriers(cmd);
 
 					slMgr.UpdateFrameGeneration(cmd, ps_r5_dlss_fg,
 						hudLessRes, D3D12_RESOURCE_STATE_RENDER_TARGET,
@@ -2138,6 +2141,97 @@ void CRenderTarget::phase_combine()
 			else if (slMgr.IsDlssGActive())
 			{
 				slMgr.DisableFrameGeneration();
+			}
+		}
+
+		// 5c. AMD FidelityFX FSR SDK v2.4.0 Frame Generation (mutually exclusive with DLSS-G)
+		auto& fsrMgr = CFsr3Manager::Instance();
+		if (fsrMgr.IsFrameGenSupported())
+		{
+			const bool wantFsrFg = (ps_r5_fsr_fg > 0 && !slMgr.IsDlssGActive() && !_menu_pp && m_native_gfx != nullptr);
+			if (wantFsrFg)
+			{
+				auto& dev = xrDX12::CDx12Device::Instance();
+				ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
+				auto* mvTex = CNativeUpscalerManager::Instance().GetLastPreparedMvTex();
+				if (!mvTex && rt_Position && rt_Position->pSurface)
+				{
+					auto* rawMvRt = (rt_ssfx_motion_vectors && rt_ssfx_motion_vectors->pSurface)
+						? rt_ssfx_motion_vectors->pSurface->renderTarget : nullptr;
+					xrDX12::CDx12NativeTexture2D* dummyReact = nullptr;
+					m_native_gfx->PrepareUpscalerMotionVectors(rt_Position->pSurface->renderTarget, rawMvRt,
+						Width, Height, &mvTex, &dummyReact);
+				}
+				ID3D12Resource* hudLessRes = dev.GetCurrentBackBuffer();
+				ID3D12Resource* depthRes = GetHardwareDepthResource();
+				if (cmd && hudLessRes && depthRes && mvTex && mvTex->IsValid())
+				{
+					auto* scaledDepthRt = GetScaledDepthRt();
+					if (scaledDepthRt)
+						scaledDepthRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceCS);
+					else
+					{
+						D3D12_RESOURCE_BARRIER b{};
+						b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+						b.Transition.pResource = depthRes;
+						b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+						b.Transition.StateBefore = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+						b.Transition.StateAfter = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+						cmd->ResourceBarrier(1, &b);
+					}
+					mvTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+					dev.FlushBarriers(cmd);
+
+					const auto& RV = Device.m_rt_view;
+					float jx = 0.0f, jy = 0.0f;
+					GetUpscalerHalton16Px(RV.dwFrame, jx, jy);
+
+					SFsrFrameGenInputs fgIn{};
+					fgIn.hudLessRes = hudLessRes;
+					fgIn.depthRes = depthRes;
+					fgIn.motionVecRes = mvTex->GetResource();
+					fgIn.renderWidth = Width;
+					fgIn.renderHeight = Height;
+					fgIn.displayWidth = DisplayWidth;
+					fgIn.displayHeight = DisplayHeight;
+					fgIn.backbufferFmt = dev.GetBackBufferFormat();
+					fgIn.jitterPx.set(jx, jy);
+					fgIn.frameTimeDeltaMs = _max(RV.fTimeDelta * 1000.0f, 1.0f);
+					fgIn.cameraNear = VIEWPORT_NEAR;
+					fgIn.cameraFar = Device.m_rt_env.valid ? Device.m_rt_env.far_plane :
+						(g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv ? g_pGamePersistent->Environment().CurrentEnv->far_plane : 1000.0f);
+					fgIn.cameraFovVerticalRad = deg2rad(RV.fFOV);
+					fgIn.camPos = RV.vCameraPosition;
+					fgIn.camUp = RV.vCameraTop;
+					fgIn.camRight = RV.vCameraRight;
+					fgIn.camFwd = RV.vCameraDirection;
+					fgIn.allowAsyncCompute = (ps_r5_async_compute != 0);
+					fgIn.resetHistory = m_taa_seed_history;
+
+					fsrMgr.UpdateFrameGeneration(cmd, true, fgIn);
+
+					if (scaledDepthRt)
+						scaledDepthRt->TransitionTo(cmd, xrDX12::EResourceState::DepthWrite);
+					else
+					{
+						D3D12_RESOURCE_BARRIER b{};
+						b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+						b.Transition.pResource = depthRes;
+						b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+						b.Transition.StateBefore = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+						b.Transition.StateAfter = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+						cmd->ResourceBarrier(1, &b);
+					}
+					ID3D12DescriptorHeap* heaps[2] = { dev.GetSrvUavHeap().GetHeap(), dev.GetSamplerHeap().GetHeap() };
+					cmd->SetDescriptorHeaps(2, heaps);
+					xrDX12::CDx12Backend::Instance().InvalidateBoundPipeline();
+					RCache.Invalidate(false);
+					RCache.MarkRTDirty();
+				}
+			}
+			else if (fsrMgr.IsFrameGenActive())
+			{
+				fsrMgr.DisableFrameGeneration();
 			}
 		}
 

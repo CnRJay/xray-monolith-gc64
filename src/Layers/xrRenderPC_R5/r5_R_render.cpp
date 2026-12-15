@@ -6,6 +6,9 @@
 #include "r5_volumetric_froxels.h"
 #include "r5_native_wind.h"
 #include "r5_upscaler.h"
+#include "r5_texture_streamer.h"
+#include "r5_meshlet_culler.h"
+#include "r5_console.h"
 #include "../xrRenderPC_R4/svp_camera.h"
 #include "../xrRenderPC_R4/svp_stats.h"
 #include "../xrRenderDX12/dx12_device.h"
@@ -584,6 +587,7 @@ void CRender::RenderSubmit()
 	OPTICK_GPU_EVENT("DX12 RenderSubmit");
 #endif
 	dxDev.WriteGpuTimestamp(TS_FrameBegin);
+	CTextureStreamerDX12::Instance().Update(Device.m_rt_view.dwFrame);
 	svp_stats::frame_begin();
 	svp_stats::section_begin(svp_stats::SEC_FRAME);
 
@@ -735,7 +739,7 @@ void CRender::RenderSubmit()
 		const Fvector4 windOrigin = (TargetMain->m_native_wind && TargetMain->m_native_wind->IsReady())
 			? TargetMain->m_native_wind->GetFieldOriginParams()
 			: Fvector4{ 0.f, 0.f, 128.f, 0.f };
-		TargetMain->m_froxels->DispatchVolumePasses(windSrv, windOrigin);
+		TargetMain->m_froxels->DispatchVolumePasses(windSrv, windOrigin, ps_r5_async_compute != 0);
 	}
 	else if (o.ssfx_volumetric)
 	{
@@ -889,8 +893,28 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 	Target->phase_scene_prepare();
 
 	// Part 0: Opaque static + dynamic level geometry (priority 0 only; priority 1 is forward alpha/particles!)
+	if (!svp_pass && ps_r4_meshlets && CMeshletManagerDX12::Instance().IsReady())
+	{
+		auto* ng = Target->m_native_gfx;
+		const bool hasPrevHiZ = (ng && ng->HasPrevHiZ() && ps_r4_meshlets_hiz != 0);
+		CMeshletManagerDX12::Instance().DispatchCull(
+			Device.m_rt_view.mFullTransform,
+			Device.m_rt_view.vCameraPosition,
+			false,
+			Fvector{ 0.f, -1.f, 0.f },
+			hasPrevHiZ ? ng->GetHiZSrvBind() : xrDX12::NativePass::SSrvBind::Null(),
+			hasPrevHiZ ? ng->GetPrevView() : Fidentity,
+			hasPrevHiZ ? ng->GetPrevProj() : Fidentity,
+			hasPrevHiZ ? ng->GetPrevViewProj() : Fidentity,
+			hasPrevHiZ ? ng->GetWidth() : 0u,
+			hasPrevHiZ ? ng->GetHeight() : 0u,
+			hasPrevHiZ ? ng->GetHiZMipCount() : 0u,
+			hasPrevHiZ,
+			ps_r4_meshlets_cone != 0);
+	}
 	Target->phase_scene_begin();
 	GMBase.r_dsgraph_render_static(0, clearGraph);
+	CMeshletManagerDX12::Instance().EndCullPass();
 	const bool busMaskRuns = (Target == TargetMain) && GMBase.bus_mask_runs();
 	if (busMaskRuns)
 		GMBase.r_dsgraph_bus_keep_xforms();
@@ -912,11 +936,13 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 			const D3D12_RESOURCE_DESC dDesc = dstRt->GetResource()->GetDesc();
 			if (sDesc.Width == dDesc.Width && sDesc.Height == dDesc.Height)
 			{
-				dev.TransitionTexture(cmd, srcDepth, xrDX12::EResourceState::DepthWrite, xrDX12::EResourceState::CopySrc);
+				dev.TransitionTexture(cmd, srcDepth, xrDX12::EResourceState::DepthWrite, xrDX12::EResourceState::CopySrc, true);
 				dstRt->TransitionTo(cmd, xrDX12::EResourceState::CopyDst);
+				dev.FlushBarriers(cmd);
 				cmd->CopyResource(dstRt->GetResource(), srcDepth);
-				dev.TransitionTexture(cmd, srcDepth, xrDX12::EResourceState::CopySrc, xrDX12::EResourceState::DepthWrite);
+				dev.TransitionTexture(cmd, srcDepth, xrDX12::EResourceState::CopySrc, xrDX12::EResourceState::DepthWrite, true);
 				dstRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourcePS);
+				dev.FlushBarriers(cmd);
 			}
 		}
 	}
@@ -1355,12 +1381,29 @@ void CRender::draw_sun_cascade_smap(u32 cascade_ind)
 	xrDX12::CDx12Backend::Instance().ResetScissor();
 	TargetMain->phase_smap_spot_clear(smapTarget);
 	TargetMain->phase_smap_direct(fuckingsun, smapTarget, subPhase);
+	auto* smapRtPtr = (smapTarget && smapTarget->pSurface) ? smapTarget->pSurface->renderTarget : nullptr;
+	if (ps_r4_meshlets && CMeshletManagerDX12::Instance().IsReady())
+	{
+		Fmatrix mLightVP;
+		mLightVP.mul(m_rt_sun_light_proj[cascade_ind], m_rt_sun_light_view[cascade_ind]);
+		const bool hwOk = CMeshletManagerDX12::Instance().DispatchShadowMeshShaders(
+			smapRtPtr, mLightVP, Device.m_rt_view.vCameraPosition, fuckingsun->direction, ps_r4_meshlets_cone != 0);
+		if (!hwOk)
+		{
+			CMeshletManagerDX12::Instance().DispatchCull(
+				mLightVP, Device.m_rt_view.vCameraPosition, true, fuckingsun->direction,
+				xrDX12::NativePass::SSrvBind::Null(), Fidentity, Fidentity, Fidentity, 0u, 0u, 0u,
+				false, ps_r4_meshlets_cone != 0);
+		}
+		TargetMain->phase_smap_direct(fuckingsun, smapTarget, subPhase);
+	}
 	RCache.set_CullMode(CULL_CCW);
 	RCache.arm_smap_null_ps(ps_r__smap_null_ps != 0);
 	RCache.set_xform_world(Fidentity);
 	RCache.set_xform_view(m_rt_sun_light_view[cascade_ind]);
 	RCache.set_xform_project(m_rt_sun_light_proj[cascade_ind]);
 	cascade.GMCascade.r_dsgraph_render_static(0, true);
+	CMeshletManagerDX12::Instance().EndCullPass();
 	cascade.GMCascade.r_dsgraph_render_dynamic(0, true);
 	RCache.arm_smap_null_ps(false);
 }

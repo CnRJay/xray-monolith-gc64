@@ -365,15 +365,16 @@ void CVolumetricFroxels::CollectDynamicLights(const xr_vector<light*>& points, c
 }
 
 void CVolumetricFroxels::DispatchVolumePasses(
-	const xrDX12::NativePass::SSrvBind& windFieldSrv, const Fvector4& windOriginParams)
+	const xrDX12::NativePass::SSrvBind& windFieldSrv, const Fvector4& windOriginParams, bool allowAsyncCompute)
 {
 	if (!m_frameActive)
 		return;
 
 	auto& dev = xrDX12::CDx12Device::Instance();
+	ID3D12GraphicsCommandList* directCmd = dev.GetCommandList();
 	const u32 numLights = (u32)m_collectedLights.size();
 	if (numLights > 0)
-		m_lightBuf.UploadData(dev.GetCommandList(), dev.GetFrameIndex(), m_collectedLights.data(), numLights * sizeof(SFroxelLightGPU));
+		m_lightBuf.UploadData(directCmd, dev.GetFrameIndex(), m_collectedLights.data(), numLights * sizeof(SFroxelLightGPU));
 
 	m_cbData.vCascadeAndLights.z = float(numLights);
 	if (windFieldSrv.srv.IsValid() && windOriginParams.z > 1.0f)
@@ -388,16 +389,39 @@ void CVolumetricFroxels::DispatchVolumePasses(
 	const u32 gy = (m_gridH + 7u) / 8u;
 	const u32 gz = (m_gridD + 3u) / 4u;
 
+	const u32 curIdx = m_historyIndex;
+	const u32 prevIdx = 1u - curIdx;
+
+	// Attempt hardware Async Compute overlap: Froxel Inject + Light + Integrate run on
+	// EQueueType::AsyncCompute while Direct runs GTAO, Combine_1, Sky, Water, Forward & SSR!
+	ID3D12GraphicsCommandList* execCmd = nullptr;
+	if (allowAsyncCompute && dev.IsAsyncComputeAvailable() && directCmd)
+	{
+		// Transition all cross-queue resources to COMMON on Direct before signaling Direct -> AsyncCompute
+		m_lightBuf.TransitionTo(directCmd, D3D12_RESOURCE_STATE_COMMON);
+		m_mediaTex.TransitionTo(directCmd, D3D12_RESOURCE_STATE_COMMON);
+		m_sunVisTex.TransitionTo(directCmd, D3D12_RESOURCE_STATE_COMMON);
+		m_spotAccumTex.TransitionTo(directCmd, D3D12_RESOURCE_STATE_COMMON);
+		m_lightTex[0].TransitionTo(directCmd, D3D12_RESOURCE_STATE_COMMON);
+		m_lightTex[1].TransitionTo(directCmd, D3D12_RESOURCE_STATE_COMMON);
+		m_integratedTex.TransitionTo(directCmd, D3D12_RESOURCE_STATE_COMMON);
+		if (windFieldSrv.res && windFieldSrv.statePtr && *windFieldSrv.statePtr != D3D12_RESOURCE_STATE_COMMON)
+		{
+			dev.QueueTransition(directCmd, windFieldSrv.res, *windFieldSrv.statePtr, D3D12_RESOURCE_STATE_COMMON,
+				windFieldSrv.isBuffer, windFieldSrv.isDepth);
+			*windFieldSrv.statePtr = D3D12_RESOURCE_STATE_COMMON;
+		}
+		execCmd = dev.BeginAsyncComputeFromDirect();
+	}
+
 	// Pass 1: Media injection
 	{
 		const SSrvBind srvs[2] = { windFieldSrv, SSrvBind::FromBuffer(m_lightBuf) };
 		const SUavBind uavs[1] = { SUavBind::FromTex3D(m_mediaTex) };
-		DispatchCS(m_csInject.get(), cbSlice, {}, srvs, 2, uavs, 1, smp, 1, gx, gy, gz);
+		DispatchCS(m_csInject.get(), cbSlice, {}, srvs, 2, uavs, 1, smp, 1, gx, gy, gz, execCmd);
 	}
 
 	// Pass 2: Unified volumetric lighting + temporal reprojection
-	const u32 curIdx = m_historyIndex;
-	const u32 prevIdx = 1u - curIdx;
 	{
 		const SSrvBind srvs[5] = {
 			SSrvBind::FromTex3D(m_mediaTex),
@@ -407,14 +431,33 @@ void CVolumetricFroxels::DispatchVolumePasses(
 			SSrvBind::FromBuffer(m_lightBuf)
 		};
 		const SUavBind uavs[1] = { SUavBind::FromTex3D(m_lightTex[curIdx]) };
-		DispatchCS(m_csLight.get(), cbSlice, {}, srvs, 5, uavs, 1, smp, 1, gx, gy, gz);
+		DispatchCS(m_csLight.get(), cbSlice, {}, srvs, 5, uavs, 1, smp, 1, gx, gy, gz, execCmd);
 	}
 
 	// Pass 3: Front-to-back transmittance integration
 	{
 		const SSrvBind srvs[1] = { SSrvBind::FromTex3D(m_lightTex[curIdx]) };
 		const SUavBind uavs[1] = { SUavBind::FromTex3D(m_integratedTex) };
-		DispatchCS(m_csIntegrate.get(), cbSlice, {}, srvs, 1, uavs, 1, nullptr, 0, gx, gy, 1u);
+		DispatchCS(m_csIntegrate.get(), cbSlice, {}, srvs, 1, uavs, 1, nullptr, 0, gx, gy, 1u, execCmd);
+	}
+
+	if (execCmd)
+	{
+		// Transition all cross-queue resources back to COMMON before handing back to Direct queue
+		m_lightBuf.TransitionTo(execCmd, D3D12_RESOURCE_STATE_COMMON);
+		m_mediaTex.TransitionTo(execCmd, D3D12_RESOURCE_STATE_COMMON);
+		m_sunVisTex.TransitionTo(execCmd, D3D12_RESOURCE_STATE_COMMON);
+		m_spotAccumTex.TransitionTo(execCmd, D3D12_RESOURCE_STATE_COMMON);
+		m_lightTex[0].TransitionTo(execCmd, D3D12_RESOURCE_STATE_COMMON);
+		m_lightTex[1].TransitionTo(execCmd, D3D12_RESOURCE_STATE_COMMON);
+		m_integratedTex.TransitionTo(execCmd, D3D12_RESOURCE_STATE_COMMON);
+		if (windFieldSrv.res && windFieldSrv.statePtr && *windFieldSrv.statePtr != D3D12_RESOURCE_STATE_COMMON)
+		{
+			dev.QueueTransition(execCmd, windFieldSrv.res, *windFieldSrv.statePtr, D3D12_RESOURCE_STATE_COMMON,
+				windFieldSrv.isBuffer, windFieldSrv.isDepth);
+			*windFieldSrv.statePtr = D3D12_RESOURCE_STATE_COMMON;
+		}
+		dev.EndAsyncCompute();
 	}
 
 	m_prevViewProj = m_cbData.mViewProj;

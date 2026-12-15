@@ -3,6 +3,8 @@
 #include "r5_ui_render.h"
 #include "r5_native_wind.h"
 #include "r5_gpu_grass_cull.h"
+#include "r5_texture_streamer.h"
+#include "r5_meshlet_culler.h"
 #include "../xrRenderPC_R4/r4_shader_cache.h"
 #include "../xrRenderPC_R4/svp_stats.h"
 #include "../xrRenderDX12/dx12_device.h"
@@ -293,6 +295,8 @@ void CRender::destroy()
 	GMBaseSVP.destroy();
 	GMRainWet.destroy();
 	deleteTargets();
+	CTextureStreamerDX12::Instance().DrainAndShutdown();
+	CMeshletManagerDX12::Instance().Destroy();
 	CGpuGrassCuller::Instance().Destroy();
 	xr_delete(Wallmarks);
 	xr_delete(Details);
@@ -629,6 +633,7 @@ void CRender::RenderToTarget(RRT target)
 
 	dev.TransitionTexture(cmd, srcBackBuf, xrDX12::EResourceState::RenderTarget, xrDX12::EResourceState::CopySrc);
 	dstRt->TransitionTo(cmd, xrDX12::EResourceState::CopyDst);
+	dev.FlushBarriers(cmd);
 
 	if (srcDesc.Width == dstDesc.Width && srcDesc.Height == dstDesc.Height && srcDesc.Format == dstDesc.Format)
 	{
@@ -658,6 +663,7 @@ void CRender::RenderToTarget(RRT target)
 
 	dev.TransitionTexture(cmd, srcBackBuf, xrDX12::EResourceState::CopySrc, xrDX12::EResourceState::RenderTarget);
 	dstRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourcePS);
+	dev.FlushBarriers(cmd);
 }
 void CRender::Statistics(CGameFont* /*F*/) {}
 

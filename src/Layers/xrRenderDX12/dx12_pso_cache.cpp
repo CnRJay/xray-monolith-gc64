@@ -45,6 +45,17 @@ namespace xrDX12
 		return static_cast<size_t>(k.csHash ^ (k.usesBindlessRootSig ? 0x9E3779B97F4A7C15ull : 0ull));
 	}
 
+	size_t CDx12PsoCache::SMeshKeyHash::operator()(const SMeshShaderPsoKey& k) const
+	{
+		uint64_t h = 14695981039346656037ull;
+		auto mix = [&](uint64_t v) { h ^= v; h *= 1099511628211ull; };
+		mix(k.asHash);
+		mix(k.msHash);
+		mix(k.psHash);
+		mix(k.renderStateHash);
+		return static_cast<size_t>(h);
+	}
+
 	bool CDx12PsoCache::CreateRootSignatures(bool supportsSm66Bindless)
 	{
 		// ---------------------------------------------------------------------
@@ -409,6 +420,7 @@ namespace xrDX12
 		std::lock_guard<std::mutex> lock(m_mutex);
 		m_graphicsPsos.clear();
 		m_computePsos.clear();
+		m_meshPsos.clear();
 		m_pipelineLib.Reset();
 		m_loadedLibBlob.clear();
 		m_uiRootSig.Reset();
@@ -518,6 +530,82 @@ namespace xrDX12
 		ID3D12PipelineState* raw = pso.Get();
 		m_computePsos.emplace(key, std::move(pso));
 		++m_computePsoCount;
+		return raw;
+	}
+
+	ID3D12PipelineState* CDx12PsoCache::GetOrCreateMeshShaderPso(const SMeshShaderPsoKey& key, const SMeshShaderPsoDesc& desc)
+	{
+		if (!m_device || !desc.pRootSignature || !desc.MS.pShaderBytecode || desc.MS.BytecodeLength == 0)
+			return nullptr;
+
+		std::lock_guard<std::mutex> lock(m_mutex);
+		auto it = m_meshPsos.find(key);
+		if (it != m_meshPsos.end())
+			return it->second.Get();
+
+		ComPtr<ID3D12Device2> dev2;
+		if (FAILED(m_device->QueryInterface(IID_PPV_ARGS(&dev2))) || !dev2)
+		{
+			m_meshPsos.emplace(key, nullptr);
+			return nullptr;
+		}
+
+		// Build standard 8-byte-aligned D3D12_PIPELINE_STATE_STREAM_DESC for AS + MS + PS
+		struct alignas(void*) SSubRootSig     { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_ROOT_SIGNATURE; ID3D12RootSignature* v = nullptr; };
+		struct alignas(void*) SSubAS          { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_AS; D3D12_SHADER_BYTECODE v{}; };
+		struct alignas(void*) SSubMS          { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_MS; D3D12_SHADER_BYTECODE v{}; };
+		struct alignas(void*) SSubPS          { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PS; D3D12_SHADER_BYTECODE v{}; };
+		struct alignas(void*) SSubBlend       { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_BLEND; D3D12_BLEND_DESC v{}; };
+		struct alignas(void*) SSubSampleMask  { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_MASK; UINT v = UINT_MAX; };
+		struct alignas(void*) SSubRaster      { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER; D3D12_RASTERIZER_DESC v{}; };
+		struct alignas(void*) SSubDepthSt     { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL; D3D12_DEPTH_STENCIL_DESC v{}; };
+		struct alignas(void*) SSubRtvFormats  { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS; D3D12_RT_FORMAT_ARRAY v{}; };
+		struct alignas(void*) SSubDsvFormat   { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL_FORMAT; DXGI_FORMAT v = DXGI_FORMAT_UNKNOWN; };
+		struct alignas(void*) SSubSampleDesc  { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE t = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_DESC; DXGI_SAMPLE_DESC v{ 1, 0 }; };
+
+		struct SMeshStream
+		{
+			SSubRootSig    rs;
+			SSubAS         as;
+			SSubMS         ms;
+			SSubPS         ps;
+			SSubBlend      blend;
+			SSubSampleMask sampleMask;
+			SSubRaster     raster;
+			SSubDepthSt    depthStencil;
+			SSubRtvFormats rtvFormats;
+			SSubDsvFormat  dsvFormat;
+			SSubSampleDesc sampleDesc;
+		} stream{};
+
+		stream.rs.v = desc.pRootSignature;
+		stream.as.v = desc.AS;
+		stream.ms.v = desc.MS;
+		stream.ps.v = desc.PS;
+		stream.blend.v = desc.BlendState;
+		stream.sampleMask.v = desc.SampleMask;
+		stream.raster.v = desc.RasterizerState;
+		stream.depthStencil.v = desc.DepthStencilState;
+		stream.rtvFormats.v = desc.RTVFormats;
+		stream.dsvFormat.v = desc.DSVFormat;
+		stream.sampleDesc.v = desc.SampleDesc;
+
+		D3D12_PIPELINE_STATE_STREAM_DESC streamDesc{};
+		streamDesc.SizeInBytes = sizeof(stream);
+		streamDesc.pPipelineStateSubobjectStream = &stream;
+
+		ComPtr<ID3D12PipelineState> pso;
+		const HRESULT hr = dev2->CreatePipelineState(&streamDesc, IID_PPV_ARGS(&pso));
+		if (FAILED(hr) || !pso)
+		{
+			Msg("! [DX12] CreatePipelineState(MeshShader AS/MS) failed: hr=0x%08X", hr);
+			m_meshPsos.emplace(key, nullptr);
+			return nullptr;
+		}
+
+		ID3D12PipelineState* raw = pso.Get();
+		m_meshPsos.emplace(key, std::move(pso));
+		++m_meshPsoCount;
 		return raw;
 	}
 }

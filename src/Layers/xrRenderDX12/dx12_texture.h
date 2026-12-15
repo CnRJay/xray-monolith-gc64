@@ -32,6 +32,13 @@ namespace xrDX12
 		bool CreateFromTheora(const char* ogmFullPath);
 		bool CreateFromSequence(const std::vector<std::shared_ptr<CDx12Texture>>& frames, uint32_t msPerFrame, bool cycled);
 
+		// Adopts an already-uploaded GPU texture (e.g. Copy Queue streamed mip chain) and creates its persistent SRV
+		bool InitFromUploadedResource(SGpuAllocation& alloc, uint32_t width, uint32_t height, uint32_t mipLevels, DXGI_FORMAT fmt);
+
+		// Zero-churn async streaming override: redirects GetActiveSrvIndex() / GetResource() to promoted hi-res texture
+		void SetStreamedOverride(const std::shared_ptr<CDx12Texture>& target) { m_streamOverride = target; }
+		const std::shared_ptr<CDx12Texture>& GetStreamedOverride() const { return m_streamOverride; }
+
 		void Destroy(uint64_t retireFenceValue = 0);
 
 		// Advances .seq or .ogm video frame (uploads new frame onto cmdList if needed)
@@ -44,16 +51,17 @@ namespace xrDX12
 		void VideoPlay(bool looped, uint32_t timeMs = 0xFFFFFFFFu);
 		void VideoStop();
 
-		uint32_t         GetWidth() const { return m_width; }
-		uint32_t         GetHeight() const { return m_height; }
-		uint32_t         GetMipLevels() const { return m_mipLevels; }
-		DXGI_FORMAT      GetFormat() const { return m_format; }
-		uint64_t         GetGpuAllocBytes() const { return m_gpuAlloc.sizeBytes; }
+		uint32_t         GetWidth() const { return m_streamOverride ? m_streamOverride->m_width : m_width; }
+		uint32_t         GetHeight() const { return m_streamOverride ? m_streamOverride->m_height : m_height; }
+		uint32_t         GetMipLevels() const { return m_streamOverride ? m_streamOverride->m_mipLevels : m_mipLevels; }
+		DXGI_FORMAT      GetFormat() const { return m_streamOverride ? m_streamOverride->m_format : m_format; }
+		uint64_t         GetGpuAllocBytes() const { return m_streamOverride ? m_streamOverride->m_gpuAlloc.sizeBytes : m_gpuAlloc.sizeBytes; }
 		SDescriptorIndex GetActiveSrvIndex() const;
-		ID3D12Resource*  GetResource() const { return m_gpuAlloc.resource; }
+		ID3D12Resource*  GetResource() const { return m_streamOverride ? m_streamOverride->m_gpuAlloc.resource : m_gpuAlloc.resource; }
 		bool             IsValid() const { return GetActiveSrvIndex().IsValid(); }
 
 	private:
+		std::shared_ptr<CDx12Texture>           m_streamOverride;
 		SGpuAllocation                          m_gpuAlloc;
 		SDescriptorIndex                        m_srvIndex;
 		uint32_t                                m_width = 0;

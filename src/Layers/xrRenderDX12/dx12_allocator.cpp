@@ -1,8 +1,16 @@
 #include "stdafx.h"
 #include "dx12_allocator.h"
+#include "dx12_device.h"
+
+#include <atomic>
 
 namespace xrDX12
 {
+	namespace
+	{
+		std::atomic<int64_t> g_transientPhysicalBytes{ 0 };
+		std::atomic<int64_t> g_transientLogicalBytes{ 0 };
+	}
 	CDx12Allocator& CDx12Allocator::Instance()
 	{
 		static CDx12Allocator s_instance;
@@ -78,6 +86,8 @@ namespace xrDX12
 			{
 				if (d.allocation)
 					d.allocation->Release();
+				if (d.comObject)
+					d.comObject->Release();
 			}
 			m_deferredReleases.clear();
 		}
@@ -164,10 +174,23 @@ namespace xrDX12
 		}
 
 		std::lock_guard<std::mutex> lock(m_mutex);
-		m_deferredReleases.push_back({ alloc.allocation, retireFenceValue });
+		m_deferredReleases.push_back({ alloc.allocation, nullptr, retireFenceValue });
 		alloc.allocation = nullptr;
 		alloc.resource = nullptr;
 		alloc.sizeBytes = 0;
+	}
+
+	void CDx12Allocator::DeferReleaseObject(IUnknown* obj, uint64_t retireFenceValue)
+	{
+		if (!obj)
+			return;
+		if (retireFenceValue == 0)
+		{
+			obj->Release();
+			return;
+		}
+		std::lock_guard<std::mutex> lock(m_mutex);
+		m_deferredReleases.push_back({ nullptr, obj, retireFenceValue });
 	}
 
 	void CDx12Allocator::ReclaimCompleted(uint64_t completedFenceValue)
@@ -180,6 +203,8 @@ namespace xrDX12
 			{
 				if (m_deferredReleases[i].allocation)
 					m_deferredReleases[i].allocation->Release();
+				if (m_deferredReleases[i].comObject)
+					m_deferredReleases[i].comObject->Release();
 			}
 			else
 			{
@@ -337,5 +362,117 @@ namespace xrDX12
 		outOverflowSlabs = static_cast<uint32_t>(ring.overflowSlabs.size());
 		for (const auto& slab : ring.overflowSlabs)
 			outBytes += slab.cursor;
+	}
+
+	// ========================================================================
+	// CDx12TransientHeap
+	// ========================================================================
+	bool CDx12TransientHeap::Create(const char* name, uint64_t sizeBytes, D3D12_HEAP_FLAGS flags)
+	{
+		auto& dev = CDx12Device::Instance();
+		Destroy(dev.IsCreated() ? dev.GetCurrentFrameFenceTarget() : 0);
+
+		ID3D12Device* d3d = dev.GetDevice();
+		if (!d3d || sizeBytes == 0)
+			return false;
+
+		const uint64_t alignedSize = (sizeBytes + D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT - 1ull) &
+			~(uint64_t(D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT) - 1ull);
+
+		D3D12_HEAP_DESC hd{};
+		hd.SizeInBytes = alignedSize;
+		hd.Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+		hd.Properties.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_UNKNOWN;
+		hd.Properties.MemoryPoolPreference = D3D12_MEMORY_POOL_UNKNOWN;
+		hd.Properties.CreationNodeMask = 1;
+		hd.Properties.VisibleNodeMask = 1;
+		hd.Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+		hd.Flags = flags | D3D12_HEAP_FLAG_CREATE_NOT_ZEROED;
+
+		HRESULT hr = d3d->CreateHeap(&hd, IID_PPV_ARGS(&m_heap));
+		if (FAILED(hr) || !m_heap)
+		{
+			// Retry without CREATE_NOT_ZEROED on older Windows 10 builds
+			hd.Flags = flags;
+			hr = d3d->CreateHeap(&hd, IID_PPV_ARGS(&m_heap));
+			if (FAILED(hr) || !m_heap)
+			{
+				Msg("! [DX12] CDx12TransientHeap::Create(%s, %llu bytes) failed: hr=0x%08X",
+					name ? name : "Transient", static_cast<unsigned long long>(alignedSize), hr);
+				return false;
+			}
+		}
+
+		if (name)
+		{
+			wchar_t wname[128]{};
+			MultiByteToWideChar(CP_UTF8, 0, name, -1, wname, 127);
+			m_heap->SetName(wname);
+		}
+
+		m_heapSizeBytes = alignedSize;
+		m_logicalBytes = 0;
+		g_transientPhysicalBytes.fetch_add(static_cast<int64_t>(m_heapSizeBytes), std::memory_order_relaxed);
+		return true;
+	}
+
+	void CDx12TransientHeap::Destroy(uint64_t retireFenceValue)
+	{
+		if (m_heapSizeBytes > 0)
+		{
+			g_transientPhysicalBytes.fetch_sub(static_cast<int64_t>(m_heapSizeBytes), std::memory_order_relaxed);
+			m_heapSizeBytes = 0;
+		}
+		if (m_logicalBytes > 0)
+		{
+			g_transientLogicalBytes.fetch_sub(static_cast<int64_t>(m_logicalBytes), std::memory_order_relaxed);
+			m_logicalBytes = 0;
+		}
+		if (m_heap)
+		{
+			ID3D12Heap* raw = m_heap.Detach();
+			CDx12Allocator::Instance().DeferReleaseObject(raw, retireFenceValue);
+		}
+	}
+
+	bool CDx12TransientHeap::CreatePlacedResource(
+		uint64_t heapOffset,
+		const D3D12_RESOURCE_DESC& desc,
+		D3D12_RESOURCE_STATES initialState,
+		const D3D12_CLEAR_VALUE* clearVal,
+		Microsoft::WRL::ComPtr<ID3D12Resource>& outRes,
+		const wchar_t* debugName)
+	{
+		outRes.Reset();
+		ID3D12Device* d3d = CDx12Device::Instance().GetDevice();
+		if (!d3d || !m_heap)
+			return false;
+
+		const HRESULT hr = d3d->CreatePlacedResource(
+			m_heap.Get(), heapOffset, &desc, initialState, clearVal, IID_PPV_ARGS(&outRes));
+		if (FAILED(hr) || !outRes)
+			return false;
+
+		if (debugName)
+			outRes->SetName(debugName);
+		return true;
+	}
+
+	void CDx12TransientHeap::ReportLogicalBytes(uint64_t totalUnaliasedBytes)
+	{
+		if (m_logicalBytes > 0)
+			g_transientLogicalBytes.fetch_sub(static_cast<int64_t>(m_logicalBytes), std::memory_order_relaxed);
+		m_logicalBytes = totalUnaliasedBytes;
+		if (m_logicalBytes > 0)
+			g_transientLogicalBytes.fetch_add(static_cast<int64_t>(m_logicalBytes), std::memory_order_relaxed);
+	}
+
+	void CDx12TransientHeap::GetGlobalStats(uint64_t& outPhysicalBytes, uint64_t& outLogicalBytes, uint64_t& outSavedBytes)
+	{
+		const int64_t phys = std::max<int64_t>(0, g_transientPhysicalBytes.load(std::memory_order_relaxed));
+		const int64_t logi = std::max<int64_t>(0, g_transientLogicalBytes.load(std::memory_order_relaxed));
+		outPhysicalBytes = static_cast<uint64_t>(phys);
+		outLogicalBytes = static_cast<uint64_t>(logi);
+		outSavedBytes = (outLogicalBytes > outPhysicalBytes) ? (outLogicalBytes - outPhysicalBytes) : 0;
 	}
 }

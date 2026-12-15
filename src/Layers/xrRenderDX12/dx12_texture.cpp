@@ -232,11 +232,13 @@ namespace xrDX12
 
 	CDx12Texture::~CDx12Texture()
 	{
-		Destroy(0);
+		auto& dev = CDx12Device::Instance();
+		Destroy(dev.IsCreated() ? dev.GetCurrentFrameFenceTarget() : 0);
 	}
 
 	void CDx12Texture::Destroy(uint64_t retireFenceValue)
 	{
+		m_streamOverride.reset();
 		if (m_theora)
 		{
 			xr_delete(m_theora);
@@ -265,8 +267,47 @@ namespace xrDX12
 		m_format = DXGI_FORMAT_UNKNOWN;
 	}
 
+	bool CDx12Texture::InitFromUploadedResource(SGpuAllocation& alloc, uint32_t width, uint32_t height, uint32_t mipLevels, DXGI_FORMAT fmt)
+	{
+		auto& dev = CDx12Device::Instance();
+		Destroy(dev.IsCreated() ? dev.GetCurrentFrameFenceTarget() : 0);
+
+		ID3D12Device* d3d = dev.GetDevice();
+		if (!d3d || !alloc.IsValid() || width == 0 || height == 0)
+			return false;
+
+		m_gpuAlloc = alloc;
+		alloc.allocation = nullptr;
+		alloc.resource = nullptr;
+		alloc.sizeBytes = 0;
+
+		m_width = width;
+		m_height = height;
+		m_mipLevels = std::max(mipLevels, 1u);
+		m_format = fmt;
+		m_state = EResourceState::ShaderResourceAll;
+
+		m_srvIndex = dev.GetSrvUavHeap().Allocate();
+		if (!m_srvIndex.IsValid())
+		{
+			Destroy(0);
+			return false;
+		}
+
+		D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+		srvDesc.Format = fmt;
+		srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+		srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+		srvDesc.Texture2D.MostDetailedMip = 0;
+		srvDesc.Texture2D.MipLevels = m_mipLevels;
+		dev.GetSrvUavHeap().WriteSrv(d3d, m_srvIndex.index, m_gpuAlloc.resource, &srvDesc);
+		return true;
+	}
+
 	SDescriptorIndex CDx12Texture::GetActiveSrvIndex() const
 	{
+		if (m_streamOverride)
+			return m_streamOverride->GetActiveSrvIndex();
 		if (!m_seqFrames.empty())
 		{
 			const uint32_t ms = (m_seqMsPerFrame > 0) ? m_seqMsPerFrame : 100;
@@ -1000,6 +1041,7 @@ namespace xrDX12
 		fp.Offset = slice.offset;
 
 		dev.TransitionTexture(cmdList, m_gpuAlloc.resource, m_state, EResourceState::CopyDst);
+		dev.FlushBarriers(cmdList);
 
 		D3D12_TEXTURE_COPY_LOCATION dstLoc{};
 		dstLoc.pResource = m_gpuAlloc.resource;

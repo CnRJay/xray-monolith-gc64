@@ -129,6 +129,80 @@ namespace xrDX12
 		if (!CDx12Allocator::Instance().CreateResource(desc, D3D12_HEAP_TYPE_DEFAULT, m_state, pClear, m_alloc, wname))
 			return false;
 
+		return CreateViews(name, format, dsvFmt, allowUav, allowRtv, isDepth);
+	}
+
+	uint64_t CDx12NativeTexture2D::QueryAllocationInfo(uint32_t width, uint32_t height, DXGI_FORMAT format,
+		uint32_t mipLevels, bool allowUav, uint64_t& outAlignment)
+	{
+		outAlignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+		ID3D12Device* d3d = CDx12Device::Instance().GetDevice();
+		if (!d3d || width == 0 || height == 0)
+			return 0;
+
+		D3D12_RESOURCE_DESC desc{};
+		desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+		desc.Width = width;
+		desc.Height = height;
+		desc.DepthOrArraySize = 1;
+		desc.MipLevels = static_cast<UINT16>(std::max(mipLevels, 1u));
+		desc.Format = format;
+		desc.SampleDesc.Count = 1;
+		desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+		desc.Flags = allowUav ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
+
+		const D3D12_RESOURCE_ALLOCATION_INFO info = d3d->GetResourceAllocationInfo(0, 1, &desc);
+		outAlignment = std::max<uint64_t>(info.Alignment, D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT);
+		return info.SizeInBytes;
+	}
+
+	bool CDx12NativeTexture2D::CreatePlaced(CDx12TransientHeap& heap, uint64_t heapOffset, const char* name,
+		uint32_t width, uint32_t height, DXGI_FORMAT format, uint32_t mipLevels, bool allowUav)
+	{
+		Destroy();
+
+		ID3D12Device* d3d = CDx12Device::Instance().GetDevice();
+		if (!d3d || !heap.IsValid() || width == 0 || height == 0)
+			return false;
+
+		m_width = width;
+		m_height = height;
+		m_mipLevels = std::max(mipLevels, 1u);
+		m_isDepth = false;
+		m_format = format;
+		m_srvFormat = format;
+
+		D3D12_RESOURCE_DESC desc{};
+		desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+		desc.Width = width;
+		desc.Height = height;
+		desc.DepthOrArraySize = 1;
+		desc.MipLevels = static_cast<UINT16>(m_mipLevels);
+		desc.Format = format;
+		desc.SampleDesc.Count = 1;
+		desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+		desc.Flags = allowUav ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
+
+		m_state = D3D12_RESOURCE_STATE_COMMON;
+		wchar_t wname[128]{};
+		if (name)
+			MultiByteToWideChar(CP_UTF8, 0, name, -1, wname, 127);
+
+		if (!heap.CreatePlacedResource(heapOffset, desc, m_state, nullptr, m_placedRes, wname))
+			return false;
+
+		return CreateViews(name, format, DXGI_FORMAT_UNKNOWN, allowUav, false, false);
+	}
+
+	bool CDx12NativeTexture2D::CreateViews(const char* /*name*/, DXGI_FORMAT format, DXGI_FORMAT dsvFmt,
+		bool allowUav, bool allowRtv, bool isDepth)
+	{
+		auto& dev = CDx12Device::Instance();
+		ID3D12Device* d3d = dev.GetDevice();
+		ID3D12Resource* res = GetResource();
+		if (!d3d || !res)
+			return false;
+
 		auto& srvHeap = dev.GetSrvUavHeap();
 
 		// Full-chain SRV
@@ -141,7 +215,7 @@ namespace xrDX12
 			sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
 			sd.Texture2D.MostDetailedMip = 0;
 			sd.Texture2D.MipLevels = m_mipLevels;
-			srvHeap.WriteSrv(d3d, m_srv.index, m_alloc.resource, &sd);
+			srvHeap.WriteSrv(d3d, m_srv.index, res, &sd);
 		}
 
 		// Per-mip SRVs (only when multi-mip)
@@ -159,7 +233,7 @@ namespace xrDX12
 					sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
 					sd.Texture2D.MostDetailedMip = m;
 					sd.Texture2D.MipLevels = 1;
-					srvHeap.WriteSrv(d3d, m_mipSrvs[m].index, m_alloc.resource, &sd);
+					srvHeap.WriteSrv(d3d, m_mipSrvs[m].index, res, &sd);
 				}
 			}
 		}
@@ -177,7 +251,7 @@ namespace xrDX12
 					ud.Format = format;
 					ud.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
 					ud.Texture2D.MipSlice = m;
-					srvHeap.WriteUav(d3d, m_mipUavs[m].index, m_alloc.resource, nullptr, &ud);
+					srvHeap.WriteUav(d3d, m_mipUavs[m].index, res, nullptr, &ud);
 				}
 			}
 		}
@@ -196,7 +270,7 @@ namespace xrDX12
 					rd.Format = format;
 					rd.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
 					rd.Texture2D.MipSlice = m;
-					d3d->CreateRenderTargetView(m_alloc.resource, &rd, rtvHeap.GetCpuHandle(m_rtvSlots[m]));
+					d3d->CreateRenderTargetView(res, &rd, rtvHeap.GetCpuHandle(m_rtvSlots[m]));
 				}
 			}
 		}
@@ -211,7 +285,7 @@ namespace xrDX12
 				D3D12_DEPTH_STENCIL_VIEW_DESC dd{};
 				dd.Format = dsvFmt;
 				dd.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
-				d3d->CreateDepthStencilView(m_alloc.resource, &dd, dsvHeap.GetCpuHandle(m_dsvSlot));
+				d3d->CreateDepthStencilView(res, &dd, dsvHeap.GetCpuHandle(m_dsvSlot));
 			}
 		}
 
@@ -239,6 +313,8 @@ namespace xrDX12
 			dev.GetDsvHeap().FreeDeferred(m_dsvSlot, retireFence);
 			m_dsvSlot = kInvalidDescriptor;
 		}
+		if (m_placedRes)
+			CDx12Allocator::Instance().DeferReleaseObject(m_placedRes.Detach(), retireFence);
 		if (m_alloc.IsValid())
 			CDx12Allocator::Instance().DeferRelease(m_alloc, retireFence);
 
@@ -249,105 +325,92 @@ namespace xrDX12
 
 	void CDx12NativeTexture2D::TransitionTo(ID3D12GraphicsCommandList* cmd, D3D12_RESOURCE_STATES target)
 	{
-		if (!cmd || !m_alloc.resource || m_state == target)
+		ID3D12Resource* res = GetResource();
+		if (!cmd || !res || m_state == target)
 			return;
-		D3D12_RESOURCE_BARRIER b{};
-		b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-		b.Transition.pResource = m_alloc.resource;
-		b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-		b.Transition.StateBefore = m_state;
-		b.Transition.StateAfter = target;
-		cmd->ResourceBarrier(1, &b);
+		CDx12Device::Instance().QueueTransition(cmd, res, m_state, target, false, m_isDepth);
 		m_state = target;
 	}
 
 	void CDx12NativeTexture2D::TransitionSubresource(ID3D12GraphicsCommandList* cmd, uint32_t subresource,
 		D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after)
 	{
-		if (!cmd || !m_alloc.resource || before == after)
+		ID3D12Resource* res = GetResource();
+		if (!cmd || !res || before == after)
 			return;
-		D3D12_RESOURCE_BARRIER b{};
-		b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-		b.Transition.pResource = m_alloc.resource;
-		b.Transition.Subresource = subresource;
-		b.Transition.StateBefore = before;
-		b.Transition.StateAfter = after;
-		cmd->ResourceBarrier(1, &b);
+		CDx12Device::Instance().QueueTransition(cmd, res, before, after, false, m_isDepth, subresource);
 	}
 
 	void CDx12NativeTexture2D::ClearUavFloat(ID3D12GraphicsCommandList* cmd, float r, float g, float b, float a, uint32_t mip)
 	{
-		if (!cmd || !m_alloc.resource || mip >= m_mipUavs.size() || !m_mipUavs[mip].IsValid())
+		ID3D12Resource* res = GetResource();
+		if (!cmd || !res || mip >= m_mipUavs.size() || !m_mipUavs[mip].IsValid())
 			return;
 		TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		CDx12Device::Instance().FlushBarriers(cmd);
 		auto& srvHeap = CDx12Device::Instance().GetSrvUavHeap();
 		const float vals[4] = { r, g, b, a };
 		cmd->ClearUnorderedAccessViewFloat(
 			srvHeap.GetGpuHandle(m_mipUavs[mip].index),
 			srvHeap.GetCpuMirrorHandle(m_mipUavs[mip].index),
-			m_alloc.resource, vals, 0, nullptr);
+			res, vals, 0, nullptr);
 	}
 
 	void CDx12NativeTexture2D::ClearColor(ID3D12GraphicsCommandList* cmd, const float rgba[4], uint32_t mip)
 	{
-		if (!cmd || !m_alloc.resource || mip >= m_rtvSlots.size() || m_rtvSlots[mip] == kInvalidDescriptor)
+		ID3D12Resource* res = GetResource();
+		if (!cmd || !res || mip >= m_rtvSlots.size() || m_rtvSlots[mip] == kInvalidDescriptor)
 			return;
 		TransitionTo(cmd, D3D12_RESOURCE_STATE_RENDER_TARGET);
+		CDx12Device::Instance().FlushBarriers(cmd);
 		cmd->ClearRenderTargetView(GetRtvHandle(mip), rgba, 0, nullptr);
 	}
 
 	void CDx12NativeTexture2D::ClearDepth(ID3D12GraphicsCommandList* cmd, float depth)
 	{
-		if (!cmd || !m_alloc.resource || m_dsvSlot == kInvalidDescriptor)
+		ID3D12Resource* res = GetResource();
+		if (!cmd || !res || m_dsvSlot == kInvalidDescriptor)
 			return;
 		TransitionTo(cmd, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+		CDx12Device::Instance().FlushBarriers(cmd);
 		cmd->ClearDepthStencilView(GetDsvHandle(), D3D12_CLEAR_FLAG_DEPTH, depth, 0, 0, nullptr);
 	}
 
 	void CDx12NativeTexture2D::CopyFrom(ID3D12GraphicsCommandList* cmd, ID3D12Resource* srcRes, D3D12_RESOURCE_STATES srcCurState)
 	{
-		if (!cmd || !m_alloc.resource || !srcRes)
+		ID3D12Resource* res = GetResource();
+		if (!cmd || !res || !srcRes)
 			return;
+		auto& dev = CDx12Device::Instance();
 		TransitionTo(cmd, D3D12_RESOURCE_STATE_COPY_DEST);
 		if (srcCurState != D3D12_RESOURCE_STATE_COPY_SOURCE)
-		{
-			D3D12_RESOURCE_BARRIER b{};
-			b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-			b.Transition.pResource = srcRes;
-			b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-			b.Transition.StateBefore = srcCurState;
-			b.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
-			cmd->ResourceBarrier(1, &b);
-		}
-		cmd->CopyResource(m_alloc.resource, srcRes);
+			dev.QueueTransition(cmd, srcRes, srcCurState, D3D12_RESOURCE_STATE_COPY_SOURCE, false, false);
+		dev.FlushBarriers(cmd);
+		cmd->CopyResource(res, srcRes);
 		if (srcCurState != D3D12_RESOURCE_STATE_COPY_SOURCE)
-		{
-			D3D12_RESOURCE_BARRIER b{};
-			b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-			b.Transition.pResource = srcRes;
-			b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-			b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
-			b.Transition.StateAfter = srcCurState;
-			cmd->ResourceBarrier(1, &b);
-		}
+			dev.QueueTransition(cmd, srcRes, D3D12_RESOURCE_STATE_COPY_SOURCE, srcCurState, false, false);
 	}
 
 	void CDx12NativeTexture2D::CopyFromRT(ID3D12GraphicsCommandList* cmd, CDx12RenderTarget* srcRt)
 	{
-		if (!cmd || !m_alloc.resource || !srcRt || !srcRt->IsValid())
+		ID3D12Resource* res = GetResource();
+		if (!cmd || !res || !srcRt || !srcRt->IsValid())
 			return;
 		srcRt->TransitionTo(cmd, EResourceState::CopySrc);
 		TransitionTo(cmd, D3D12_RESOURCE_STATE_COPY_DEST);
-		cmd->CopyResource(m_alloc.resource, srcRt->GetResource());
+		CDx12Device::Instance().FlushBarriers(cmd);
+		cmd->CopyResource(res, srcRt->GetResource());
 	}
 
 	void CDx12NativeTexture2D::CopyToRT(ID3D12GraphicsCommandList* cmd, CDx12RenderTarget* dstRt)
 	{
-		if (!cmd || !m_alloc.resource || !dstRt || !dstRt->IsValid())
+		ID3D12Resource* res = GetResource();
+		if (!cmd || !res || !dstRt || !dstRt->IsValid())
 			return;
 		TransitionTo(cmd, D3D12_RESOURCE_STATE_COPY_SOURCE);
 		dstRt->TransitionTo(cmd, EResourceState::CopyDst);
-		cmd->CopyResource(dstRt->GetResource(), m_alloc.resource);
+		CDx12Device::Instance().FlushBarriers(cmd);
+		cmd->CopyResource(dstRt->GetResource(), res);
 	}
 
 	D3D12_CPU_DESCRIPTOR_HANDLE CDx12NativeTexture2D::GetRtvHandle(uint32_t mip) const
@@ -451,13 +514,7 @@ namespace xrDX12
 	{
 		if (!cmd || !m_alloc.resource || m_state == target)
 			return;
-		D3D12_RESOURCE_BARRIER b{};
-		b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-		b.Transition.pResource = m_alloc.resource;
-		b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-		b.Transition.StateBefore = m_state;
-		b.Transition.StateAfter = target;
-		cmd->ResourceBarrier(1, &b);
+		CDx12Device::Instance().QueueTransition(cmd, m_alloc.resource, m_state, target, false, false);
 		m_state = target;
 	}
 
@@ -466,6 +523,7 @@ namespace xrDX12
 		if (!cmd || !m_alloc.resource || !m_uav.IsValid())
 			return;
 		TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		CDx12Device::Instance().FlushBarriers(cmd);
 		auto& srvHeap = CDx12Device::Instance().GetSrvUavHeap();
 		const float vals[4] = { r, g, b, a };
 		cmd->ClearUnorderedAccessViewFloat(
@@ -508,6 +566,7 @@ namespace xrDX12
 		}
 
 		TransitionTo(cmd, D3D12_RESOURCE_STATE_COPY_DEST);
+		CDx12Device::Instance().FlushBarriers(cmd);
 
 		D3D12_TEXTURE_COPY_LOCATION dstLoc{};
 		dstLoc.pResource = m_alloc.resource;
@@ -680,13 +739,7 @@ namespace xrDX12
 	{
 		if (!cmd || !m_alloc.resource || m_state == target)
 			return;
-		D3D12_RESOURCE_BARRIER b{};
-		b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-		b.Transition.pResource = m_alloc.resource;
-		b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-		b.Transition.StateBefore = m_state;
-		b.Transition.StateAfter = target;
-		cmd->ResourceBarrier(1, &b);
+		CDx12Device::Instance().QueueTransition(cmd, m_alloc.resource, m_state, target, true, false);
 		m_state = target;
 	}
 
@@ -700,6 +753,7 @@ namespace xrDX12
 			return false;
 		memcpy(slice.cpuPtr, data, static_cast<size_t>(copyLen));
 		TransitionTo(cmd, D3D12_RESOURCE_STATE_COPY_DEST);
+		CDx12Device::Instance().FlushBarriers(cmd);
 		cmd->CopyBufferRegion(m_alloc.resource, 0, slice.resource, slice.offset, copyLen);
 		return true;
 	}
@@ -709,6 +763,7 @@ namespace xrDX12
 		if (!cmd || !m_alloc.resource || !m_uav.IsValid())
 			return;
 		TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		CDx12Device::Instance().FlushBarriers(cmd);
 		auto& srvHeap = CDx12Device::Instance().GetSrvUavHeap();
 		const UINT vals[4] = { value, value, value, value };
 		cmd->ClearUnorderedAccessViewUint(
@@ -801,32 +856,162 @@ namespace xrDX12
 		SDescriptorIndex SmpLinearWrap()  { return CDx12SamplerCache::Instance().GetNamedSampler("smp_linear"); }
 		SDescriptorIndex SmpShadowCmp()   { return CDx12SamplerCache::Instance().GetNamedSampler("smp_smap"); }
 
-		static void AppendTransitionRaw(D3D12_RESOURCE_BARRIER* barriers, uint32_t& count, uint32_t maxBarriers,
-			ID3D12Resource* res, D3D12_RESOURCE_STATES* statePtr, D3D12_RESOURCE_STATES target)
-		{
-			if (!barriers || !res || !statePtr || *statePtr == target || count >= maxBarriers)
-				return;
-			D3D12_RESOURCE_BARRIER& b = barriers[count++];
-			b = {};
-			b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-			b.Transition.pResource = res;
-			b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-			b.Transition.StateBefore = *statePtr;
-			b.Transition.StateAfter = target;
-			*statePtr = target;
-		}
-
 		void DispatchCS(
 			const CDx12ShaderModule* cs,
 			SCbvSlice cb0, SCbvSlice cb1,
 			const SSrvBind* srvs, uint32_t srvCount,
 			const SUavBind* uavs, uint32_t uavCount,
 			const SDescriptorIndex* samplers, uint32_t samplerCount,
-			uint32_t groupX, uint32_t groupY, uint32_t groupZ)
+			uint32_t groupX, uint32_t groupY, uint32_t groupZ,
+			ID3D12GraphicsCommandList* overrideCmd)
 		{
 			auto& dev = CDx12Device::Instance();
 			if (!dev.IsFrameActive() || !cs || !cs->IsValid() || groupX == 0 || groupY == 0 || groupZ == 0)
 				return;
+
+			// Dedicated Async Compute Queue dispatch path (zero Direct queue / CDx12Backend mutations)
+			if (overrideCmd != nullptr && overrideCmd != dev.GetCommandList())
+			{
+				ID3D12RootSignature* rs = CDx12PsoCache::Instance().GetModCompatComputeRootSig();
+				ID3D12Device* d3d = dev.GetDevice();
+				if (!rs || !d3d)
+					return;
+
+				SComputePsoKey key{};
+				key.csHash = cs->GetHash();
+				key.usesBindlessRootSig = false;
+				D3D12_COMPUTE_PIPELINE_STATE_DESC psoDesc{};
+				psoDesc.pRootSignature = rs;
+				psoDesc.CS = cs->GetBytecode();
+				ID3D12PipelineState* pso = CDx12PsoCache::Instance().GetOrCreateComputePso(key, psoDesc);
+				if (!pso)
+					return;
+
+				for (uint32_t i = 0; i < srvCount; ++i)
+				{
+					const auto& s = srvs[i];
+					if (s.res && s.statePtr && *s.statePtr != D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)
+					{
+						dev.QueueTransition(overrideCmd, s.res, *s.statePtr,
+							D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, s.isBuffer, s.isDepth);
+						*s.statePtr = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+					}
+				}
+				for (uint32_t i = 0; i < uavCount; ++i)
+				{
+					const auto& u = uavs[i];
+					if (u.res && u.statePtr && *u.statePtr != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+					{
+						dev.QueueTransition(overrideCmd, u.res, *u.statePtr,
+							D3D12_RESOURCE_STATE_UNORDERED_ACCESS, u.isBuffer, false);
+						*u.statePtr = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+					}
+				}
+				dev.FlushBarriers(overrideCmd);
+
+				overrideCmd->SetComputeRootSignature(rs);
+				overrideCmd->SetPipelineState(pso);
+
+				const uint32_t frameSlot = dev.GetFrameIndex();
+				auto& srvHeap = dev.GetSrvUavHeap();
+				auto& smpHeap = dev.GetSamplerHeap();
+				auto& be = CDx12Backend::Instance();
+				const uint32_t srvInc = srvHeap.GetDescriptorSize();
+				const uint32_t reqCbv = std::min<uint32_t>(cs->GetRequiredCbvSlots(), CDx12Backend::kMaxCbvs);
+				const uint32_t reqSrv = std::min<uint32_t>(cs->GetRequiredSrvSlots(), CDx12Backend::kMaxPsSrvs);
+				const uint32_t reqUav = std::min<uint32_t>(cs->GetRequiredUavSlots(), CDx12Backend::kMaxUavs);
+				const uint32_t reqSmp = cs->GetRequiredSamplerSlots();
+
+				if (reqCbv > 0)
+				{
+					SDescriptorSlice slice = srvHeap.AllocateFrameTable(frameSlot, reqCbv);
+					if (slice.IsValid())
+					{
+						for (uint32_t i = 0; i < reqCbv; ++i)
+						{
+							D3D12_CONSTANT_BUFFER_VIEW_DESC cv{};
+							const SCbvSlice& c = (i == 0) ? cb0 : ((i == 1) ? cb1 : SCbvSlice{});
+							if (c.IsValid())
+							{
+								cv.BufferLocation = c.gpuAddr;
+								cv.SizeInBytes = c.sizeBytes;
+							}
+							else if (cb0.IsValid())
+							{
+								cv.BufferLocation = cb0.gpuAddr;
+								cv.SizeInBytes = cb0.sizeBytes;
+							}
+							D3D12_CPU_DESCRIPTOR_HANDLE dst = slice.cpuStart;
+							dst.ptr += SIZE_T(i) * srvInc;
+							d3d->CreateConstantBufferView(&cv, dst);
+						}
+						overrideCmd->SetComputeRootDescriptorTable(0, slice.gpuStart);
+					}
+				}
+				if (reqSrv > 0)
+				{
+					SDescriptorSlice slice = srvHeap.AllocateFrameTable(frameSlot, reqSrv);
+					if (slice.IsValid())
+					{
+						D3D12_CPU_DESCRIPTOR_HANDLE srcH[CDx12Backend::kMaxPsSrvs];
+						UINT srcSz[CDx12Backend::kMaxPsSrvs];
+						for (uint32_t i = 0; i < reqSrv; ++i)
+						{
+							const uint32_t idx = (i < srvCount && srvs[i].srv.IsValid()) ? srvs[i].srv.index : be.GetNullSrv().index;
+							srcH[i] = srvHeap.GetCpuMirrorHandle(idx);
+							srcSz[i] = 1;
+						}
+						UINT dstSz = reqSrv;
+						d3d->CopyDescriptors(1, &slice.cpuStart, &dstSz, reqSrv, srcH, srcSz, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+						overrideCmd->SetComputeRootDescriptorTable(1, slice.gpuStart);
+					}
+				}
+				if (reqSmp > 0)
+				{
+					SDescriptorSlice smpSlice = smpHeap.AllocateFrameTable(frameSlot, CDx12Backend::kMaxSamplers);
+					if (smpSlice.IsValid())
+					{
+						const uint32_t smpInc = smpHeap.GetDescriptorSize();
+						for (uint32_t i = 0; i < CDx12Backend::kMaxSamplers; ++i)
+						{
+							const uint32_t idx = (i < samplerCount && samplers && samplers[i].IsValid())
+								? samplers[i].index : kSamplerLinearClamp;
+							D3D12_CPU_DESCRIPTOR_HANDLE dst = smpSlice.cpuStart;
+							dst.ptr += SIZE_T(i) * smpInc;
+							smpHeap.CopyPersistentTo(d3d, dst, idx);
+						}
+						overrideCmd->SetComputeRootDescriptorTable(2, smpSlice.gpuStart);
+					}
+				}
+				if (reqUav > 0)
+				{
+					SDescriptorSlice slice = srvHeap.AllocateFrameTable(frameSlot, reqUav);
+					if (slice.IsValid())
+					{
+						D3D12_CPU_DESCRIPTOR_HANDLE srcH[CDx12Backend::kMaxUavs];
+						UINT srcSz[CDx12Backend::kMaxUavs];
+						for (uint32_t i = 0; i < reqUav; ++i)
+						{
+							const uint32_t idx = (i < uavCount && uavs[i].uav.IsValid()) ? uavs[i].uav.index : be.GetNullUav().index;
+							srcH[i] = srvHeap.GetCpuMirrorHandle(idx);
+							srcSz[i] = 1;
+						}
+						UINT dstSz = reqUav;
+						d3d->CopyDescriptors(1, &slice.cpuStart, &dstSz, reqUav, srcH, srcSz, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+						overrideCmd->SetComputeRootDescriptorTable(3, slice.gpuStart);
+					}
+				}
+
+				overrideCmd->Dispatch(groupX, groupY, groupZ);
+				dev.NoteAsyncComputeDispatch();
+
+				for (uint32_t i = 0; i < uavCount; ++i)
+				{
+					if (uavs[i].res)
+						dev.QueueUavBarrier(overrideCmd, uavs[i].res);
+				}
+				return;
+			}
 
 			ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
 			auto& be = CDx12Backend::Instance();
@@ -839,9 +1024,6 @@ namespace xrDX12
 			if (cb1.IsValid())
 				be.SetStageCBV(EShaderStage::Compute, 1, cb1.gpuAddr, cb1.sizeBytes);
 
-			D3D12_RESOURCE_BARRIER rawBarriers[40]{};
-			uint32_t rawBarrierCount = 0;
-
 			for (uint32_t i = 0; i < srvCount; ++i)
 			{
 				const auto& s = srvs[i];
@@ -852,8 +1034,14 @@ namespace xrDX12
 				else
 				{
 					if (s.res && s.statePtr)
-						AppendTransitionRaw(rawBarriers, rawBarrierCount, 40, s.res, s.statePtr,
-							D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+					{
+						const D3D12_RESOURCE_STATES target = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+						if (*s.statePtr != target)
+						{
+							dev.QueueTransition(cmd, s.res, *s.statePtr, target, s.isBuffer, s.isDepth);
+							*s.statePtr = target;
+						}
+					}
 					be.SetCsSRV(i, s.srv, nullptr);
 				}
 			}
@@ -868,34 +1056,28 @@ namespace xrDX12
 				else
 				{
 					if (u.res && u.statePtr)
-						AppendTransitionRaw(rawBarriers, rawBarrierCount, 40, u.res, u.statePtr, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+					{
+						if (*u.statePtr != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+						{
+							dev.QueueTransition(cmd, u.res, *u.statePtr, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, u.isBuffer, false);
+							*u.statePtr = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+						}
+					}
 					be.SetUAV(i, u.uav, nullptr);
 				}
 			}
-
-			if (rawBarrierCount > 0)
-				cmd->ResourceBarrier(rawBarrierCount, rawBarriers);
 
 			for (uint32_t i = 0; i < samplerCount; ++i)
 				be.SetStageSampler(EShaderStage::Compute, i, samplers[i]);
 
 			be.DispatchModCompat(cs, groupX, groupY, groupZ);
 
-			// Emit batched UAV barrier so subsequent reads/writes see compute output
-			D3D12_RESOURCE_BARRIER uavBarriers[8]{};
-			uint32_t ubCount = 0;
-			for (uint32_t i = 0; i < uavCount && ubCount < 8; ++i)
+			for (uint32_t i = 0; i < uavCount; ++i)
 			{
 				ID3D12Resource* r = uavs[i].rt ? uavs[i].rt->GetResource() : uavs[i].res;
 				if (r)
-				{
-					uavBarriers[ubCount].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-					uavBarriers[ubCount].UAV.pResource = r;
-					++ubCount;
-				}
+					dev.QueueUavBarrier(cmd, r);
 			}
-			if (ubCount > 0)
-				cmd->ResourceBarrier(ubCount, uavBarriers);
 
 			// Cleanly unbind CS slots
 			for (uint32_t i = 0; i < srvCount; ++i)
@@ -1023,8 +1205,6 @@ namespace xrDX12
 			if (cb1.IsValid())
 				be.SetStageCBV(EShaderStage::Pixel, 1, cb1.gpuAddr, cb1.sizeBytes);
 
-			D3D12_RESOURCE_BARRIER rawBarriers[32]{};
-			uint32_t rawBarrierCount = 0;
 			for (uint32_t i = 0; i < srvCount; ++i)
 			{
 				const auto& s = srvs[i];
@@ -1035,13 +1215,17 @@ namespace xrDX12
 				else
 				{
 					if (s.res && s.statePtr)
-						AppendTransitionRaw(rawBarriers, rawBarrierCount, 32, s.res, s.statePtr,
-							D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+					{
+						const D3D12_RESOURCE_STATES target = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+						if (*s.statePtr != target)
+						{
+							dev.QueueTransition(cmd, s.res, *s.statePtr, target, s.isBuffer, s.isDepth);
+							*s.statePtr = target;
+						}
+					}
 					be.SetPsSRV(i, s.srv, nullptr);
 				}
 			}
-			if (rawBarrierCount > 0)
-				cmd->ResourceBarrier(rawBarrierCount, rawBarriers);
 
 			for (uint32_t i = 0; i < samplerCount; ++i)
 				be.SetStageSampler(EShaderStage::Pixel, i, samplers[i]);

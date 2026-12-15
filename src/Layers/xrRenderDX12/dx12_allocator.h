@@ -66,8 +66,9 @@ namespace xrDX12
 			SGpuAllocation& outAlloc,
 			const wchar_t* debugName = nullptr);
 
-		// Defer release of a D3D12MA allocation until the GPU completes retireFenceValue
+		// Defer release of a D3D12MA allocation or raw COM object (placed resource / heap) until GPU completes retireFenceValue
 		void DeferRelease(SGpuAllocation& alloc, uint64_t retireFenceValue);
+		void DeferReleaseObject(IUnknown* obj, uint64_t retireFenceValue);
 		void ReclaimCompleted(uint64_t completedFenceValue);
 
 		// Per-frame linear upload ring for constant buffers (256B aligned), UI vertices, and indices
@@ -87,6 +88,7 @@ namespace xrDX12
 		struct SDeferredRelease
 		{
 			D3D12MA::Allocation* allocation = nullptr;
+			IUnknown*            comObject  = nullptr;
 			uint64_t             fenceValue = 0;
 		};
 
@@ -105,5 +107,48 @@ namespace xrDX12
 		mutable std::mutex            m_uploadMutex;
 		std::mutex                    m_mutex;
 		std::vector<SDeferredRelease> m_deferredReleases;
+	};
+
+	// ========================================================================
+	// Transient Placed-Heap Aliasing (CDx12TransientHeap)
+	// ========================================================================
+	// Places non-overlapping intermediate UAV/SRV scratch textures on a single
+	// DEFAULT ID3D12Heap so passes like XeGTAO, Contact Shadows, GGX SSR, and
+	// Karis Bloom share physical VRAM with zero visual difference.
+	class CDx12TransientHeap
+	{
+	public:
+		CDx12TransientHeap() = default;
+		~CDx12TransientHeap() { Destroy(0); }
+
+		CDx12TransientHeap(const CDx12TransientHeap&) = delete;
+		CDx12TransientHeap& operator=(const CDx12TransientHeap&) = delete;
+
+		bool Create(const char* name, uint64_t sizeBytes,
+			D3D12_HEAP_FLAGS flags = D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES);
+		void Destroy(uint64_t retireFenceValue = 0);
+
+		bool CreatePlacedResource(
+			uint64_t heapOffset,
+			const D3D12_RESOURCE_DESC& desc,
+			D3D12_RESOURCE_STATES initialState,
+			const D3D12_CLEAR_VALUE* clearVal,
+			Microsoft::WRL::ComPtr<ID3D12Resource>& outRes,
+			const wchar_t* debugName = nullptr);
+
+		void ReportLogicalBytes(uint64_t totalUnaliasedBytes);
+
+		bool         IsValid() const { return m_heap != nullptr; }
+		ID3D12Heap*  GetHeap() const { return m_heap.Get(); }
+		uint64_t     GetHeapSizeBytes() const { return m_heapSizeBytes; }
+		uint64_t     GetLogicalBytes() const { return m_logicalBytes; }
+		uint64_t     GetSavedBytes() const { return (m_logicalBytes > m_heapSizeBytes) ? (m_logicalBytes - m_heapSizeBytes) : 0; }
+
+		static void GetGlobalStats(uint64_t& outPhysicalBytes, uint64_t& outLogicalBytes, uint64_t& outSavedBytes);
+
+	private:
+		Microsoft::WRL::ComPtr<ID3D12Heap> m_heap;
+		uint64_t                           m_heapSizeBytes = 0;
+		uint64_t                           m_logicalBytes = 0;
 	};
 }
