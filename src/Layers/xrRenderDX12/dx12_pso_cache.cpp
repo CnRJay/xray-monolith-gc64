@@ -388,6 +388,7 @@ namespace xrDX12
 
 	void CDx12PsoCache::SaveLibraryToDisk()
 	{
+		std::lock_guard<std::mutex> lock(m_mutex);
 		if (!m_pipelineLib || !m_libDirty || m_cachePath.empty())
 			return;
 

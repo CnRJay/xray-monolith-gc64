@@ -308,6 +308,7 @@ void CRender::level_Load(IReader* fs)
 	CTimer loadTotalTimer, stageTimer;
 	loadTotalTimer.Start();
 	u32 msShaders = 0, msBuffers = 0, msVisuals = 0, msMeshlets = 0, msDetails = 0;
+	u32 msSectors = 0, msHom = 0, msLights = 0, msFlush = 0;
 
 	pApp->LoadBegin();
 	dxRenderDeviceRender::Instance().Resources->DeferredLoad(TRUE);
@@ -419,23 +420,32 @@ void CRender::level_Load(IReader* fs)
 	}
 
 	// 6. Sectors & Portals
+	stageTimer.Start();
 	g_pGamePersistent->LoadTitle();
 	LoadSectors(fs);
+	msSectors = stageTimer.GetElapsed_ms();
 
 	// 7. HOM / Intel MOC Occlusion
+	stageTimer.Start();
 	HOM.Load();
+	msHom = stageTimer.GetElapsed_ms();
 
 	// 8. Lights
+	stageTimer.Start();
 	LoadLights(fs);
+	msLights = stageTimer.GetElapsed_ms();
 
+	stageTimer.Start();
 	CDX11ShaderCache::Instance().FlushIfDirty();
 	xrDX12::CDx12Device::Instance().FlushUploadBatch(false);
 	xrDX12::CDx12PsoCache::Instance().SaveLibraryToDisk();
+	msFlush = stageTimer.GetElapsed_ms();
 	pApp->LoadEnd();
 	b_loaded = TRUE;
 
-	Msg("* [DX12 R5] Level loaded in %u ms (shaders=%u buffers=%u visuals=%u meshlets=%u details=%u): %u visuals, %u sectors, %u portals, %u shaders",
+	Msg("* [DX12 R5] Level loaded in %u ms (shaders=%u buffers=%u visuals=%u meshlets=%u details=%u sectors=%u hom=%u lights=%u flush=%u): %u visuals, %u sectors, %u portals, %u shaders",
 		loadTotalTimer.GetElapsed_ms(), msShaders, msBuffers, msVisuals, msMeshlets, msDetails,
+		msSectors, msHom, msLights, msFlush,
 		u32(Visuals.size()), u32(Sectors.size()), u32(Portals.size()), u32(Shaders.size()));
 }
 

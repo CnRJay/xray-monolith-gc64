@@ -96,6 +96,7 @@ namespace xrDX12
 		ID3D12GraphicsCommandList7* GetCommandList7() const { return m_directCmdList7.Get(); }
 
 		ID3D12Resource*             GetCurrentBackBuffer() const;
+		ID3D12Resource*             GetLastPresentedBackBuffer() const;
 		ID3D12Resource*             GetMainDepthResource() const { return m_depthBuffer.Get(); }
 		D3D12_CPU_DESCRIPTOR_HANDLE GetCurrentBackBufferRtv() const;
 		D3D12_CPU_DESCRIPTOR_HANDLE GetMainDepthDsv() const;
@@ -158,6 +159,7 @@ namespace xrDX12
 			Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue;
 			Microsoft::WRL::ComPtr<ID3D12Fence>        fence;
 			HANDLE                                     fenceEvent = nullptr;
+			std::mutex                                 waitMutex;
 			std::atomic<uint64_t>                      nextFenceValue{1};
 		};
 
@@ -248,6 +250,7 @@ namespace xrDX12
 		DXGI_ADAPTER_DESC3                                  m_adapterDesc{};
 		uint32_t                                            m_frameIndex = 0;
 		uint32_t                                            m_backBufferIndex = 0;
+		uint32_t                                            m_lastPresentedBackBufferIndex = 0;
 		uint64_t                                            m_globalFrameNumber = 0;
 		std::atomic<uint64_t>                               m_frameFenceValues[kMaxFramesInFlight]{};
 		std::atomic<uint64_t>                               m_frameFenceTargets[kMaxFramesInFlight]{};

@@ -15,11 +15,15 @@
 // xrRenderPC_R5 — Native DX12 F12 Screenshots & Savegame Thumbnails
 // ============================================================================
 
+extern u32 ps_r_screenshot_token;
+
 namespace
 {
 	using Microsoft::WRL::ComPtr;
 
 	constexpr u32 kGamesaveSize = 128;
+	constexpr u32 kMpSendWidth = 640;
+	constexpr u32 kMpSendHeight = 480;
 
 	void BoxResizeRGBA8(const u8* src, u32 srcW, u32 srcH, u8* dst, u32 dstW, u32 dstH)
 	{
@@ -88,8 +92,8 @@ namespace
 		if (FAILED(frame->SetSize(width, height)))
 			return false;
 
-		const bool isJpeg = (containerFormat == GUID_ContainerFormatJpeg) != 0;
-		WICPixelFormatGUID pixFmt = isJpeg ? GUID_WICPixelFormat24bppBGR : GUID_WICPixelFormat32bppBGRA;
+		const bool is24Bit = (containerFormat == GUID_ContainerFormatJpeg || containerFormat == GUID_ContainerFormatBmp) != 0;
+		WICPixelFormatGUID pixFmt = is24Bit ? GUID_WICPixelFormat24bppBGR : GUID_WICPixelFormat32bppBGRA;
 		if (FAILED(frame->SetPixelFormat(&pixFmt)))
 			return false;
 
@@ -367,23 +371,31 @@ void CRender::ScreenshotAsyncBegin()
 
 void CRender::ScreenshotAsyncEnd(CMemoryWriter& memory_writer)
 {
+	if (!CRenderThread::IsOnRenderThread())
+		Device.FlushRenderThread();
 	m_bMakeAsyncSS = false;
 	ScreenshotImpl(SM_FOR_GAMESAVE, nullptr, &memory_writer);
 }
 
 void CRender::TakeScreenshot(LPCSTR path, Fvector2 dimensions, DxEncoding /*encoding*/)
 {
-	if (!path || !path[0])
+	if (!Device.b_is_Ready || !path || !path[0])
 		return;
+	if (!CRenderThread::IsOnRenderThread())
+		Device.FlushRenderThread();
+
 	auto& dev = xrDX12::CDx12Device::Instance();
-	ID3D12Resource* bb = dev.GetCurrentBackBuffer();
+	if (!dev.IsCreated() || dev.IsFrameActive())
+		return;
+	ID3D12Resource* bb = dev.GetLastPresentedBackBuffer();
+	if (!bb)
+		bb = dev.GetCurrentBackBuffer();
 	if (!bb)
 		return;
 
 	uint32_t w = 0, h = 0;
 	std::vector<uint8_t> rgba;
-	const auto curState = dev.IsFrameActive() ? xrDX12::EResourceState::RenderTarget : xrDX12::EResourceState::Present;
-	if (!xrDX12::CDx12RenderTarget::ReadbackResourceToRGBA8(bb, curState, w, h, rgba))
+	if (!xrDX12::CDx12RenderTarget::ReadbackResourceToRGBA8(bb, xrDX12::EResourceState::Present, w, h, rgba))
 		return;
 
 	const u32 outW = (dimensions.x > 1.0f) ? static_cast<u32>(dimensions.x) : w;
@@ -411,23 +423,36 @@ void CRender::TakeScreenshot(LPCSTR path, Fvector2 dimensions, DxEncoding /*enco
 
 void CRender::ScreenshotImpl(ScreenshotMode mode, LPCSTR name, CMemoryWriter* memory_writer)
 {
+	if (!Device.b_is_Ready)
+		return;
+
+	// Drain any in-flight decoupled Render Thread frame before touching DX12 queues or swapchain backbuffer
+	// (prevents concurrent Direct queue / fence event deadlocks on F12 screenshots).
+	if (!CRenderThread::IsOnRenderThread())
+		Device.FlushRenderThread();
+
 	auto& dev = xrDX12::CDx12Device::Instance();
-	ID3D12Resource* bb = dev.GetCurrentBackBuffer();
+	if (!dev.IsCreated() || dev.IsFrameActive())
+		return;
+	ID3D12Resource* bb = dev.GetLastPresentedBackBuffer();
+	if (!bb)
+		bb = dev.GetCurrentBackBuffer();
 	if (!bb)
 		return;
 
 	uint32_t w = 0, h = 0;
 	std::vector<uint8_t> rgba;
-	const auto curState = dev.IsFrameActive() ? xrDX12::EResourceState::RenderTarget : xrDX12::EResourceState::Present;
-	if (!xrDX12::CDx12RenderTarget::ReadbackResourceToRGBA8(bb, curState, w, h, rgba))
+	if (!xrDX12::CDx12RenderTarget::ReadbackResourceToRGBA8(bb, xrDX12::EResourceState::Present, w, h, rgba))
 		return;
 
-	if (mode == SM_FOR_GAMESAVE)
+	if (mode == SM_FOR_GAMESAVE || mode == SM_FOR_MPSENDING)
 	{
-		std::vector<u8> thumb(size_t(kGamesaveSize) * kGamesaveSize * 4u);
-		BoxResizeRGBA8(rgba.data(), w, h, thumb.data(), kGamesaveSize, kGamesaveSize);
+		const u32 dstW = (mode == SM_FOR_GAMESAVE) ? kGamesaveSize : kMpSendWidth;
+		const u32 dstH = (mode == SM_FOR_GAMESAVE) ? kGamesaveSize : kMpSendHeight;
+		std::vector<u8> thumb(size_t(dstW) * dstH * 4u);
+		BoxResizeRGBA8(rgba.data(), w, h, thumb.data(), dstW, dstH);
 		std::vector<u8> dds;
-		if (EncodeDdsRGBA8(thumb.data(), kGamesaveSize, kGamesaveSize, dds))
+		if (EncodeDdsRGBA8(thumb.data(), dstW, dstH, dds))
 		{
 			if (memory_writer)
 			{
@@ -446,21 +471,28 @@ void CRender::ScreenshotImpl(ScreenshotMode mode, LPCSTR name, CMemoryWriter* me
 		return;
 	}
 
-	// Normal F12 screenshot -> $screenshots$/*.jpg or .png
+	// Normal F12 screenshot -> $screenshots$/*.jpg / .png / .bmp (matching DX11 ps_r_screenshot_token)
 	string_path buf;
+	const char* ext = (ps_r_screenshot_token == 0) ? "jpg" : ((ps_r_screenshot_token == 1) ? "png" : "bmp");
 	if (name && name[0])
+	{
 		xr_strcpy(buf, name);
+	}
 	else
 	{
-		SYSTEMTIME st{};
-		GetLocalTime(&st);
-		xr_sprintf(buf, "ss_dx12_%04u-%02u-%02u_%02u-%02u-%02u.jpg",
-			st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+		string64 t_stemp;
+		xr_sprintf(buf, sizeof(buf), "ss_%s_%s_(%s).%s",
+			Core.UserName, timestamp(t_stemp),
+			(g_pGameLevel) ? g_pGameLevel->name().c_str() : "mainmenu", ext);
 	}
 
-	const bool usePng = (strstr(buf, ".png") != nullptr) || (mode == SM_FOR_LEVELMAP);
+	const bool wantPng = (strstr(buf, ".png") != nullptr) || (mode == SM_FOR_LEVELMAP) || (mode == SM_FOR_CUBEMAP);
+	const bool wantBmp = (strstr(buf, ".bmp") != nullptr);
+	const GUID containerFmt = wantPng ? GUID_ContainerFormatPng
+		: (wantBmp ? GUID_ContainerFormatBmp : GUID_ContainerFormatJpeg);
+
 	std::vector<u8> encoded;
-	if (EncodeWIC(rgba.data(), w, h, usePng ? GUID_ContainerFormatPng : GUID_ContainerFormatJpeg, encoded))
+	if (EncodeWIC(rgba.data(), w, h, containerFmt, encoded))
 	{
 		if (memory_writer)
 		{

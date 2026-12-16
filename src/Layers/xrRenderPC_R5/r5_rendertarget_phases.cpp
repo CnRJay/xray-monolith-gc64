@@ -40,10 +40,10 @@ extern float ps_r2_tnmp_a, ps_r2_tnmp_b, ps_r2_tnmp_c, ps_r2_tnmp_d, ps_r2_tnmp_
 extern float ps_r2_tnmp_exposure, ps_r2_tnmp_gamma, ps_r2_tnmp_onoff;
 
 static const Fvector3 s_sunCorners[8] = {
-	{ -1, -1, 0.0f }, { -1, -1, +1.0f },
-	{ -1, +1, +1.0f }, { -1, +1, 0.0f },
-	{ +1, +1, +1.0f }, { +1, +1, 0.0f },
-	{ +1, -1, +1.0f }, { +1, -1, 0.0f }
+	{ -1, -1, 0.7f }, { -1, -1, +1.0f },
+	{ -1, +1, +1.0f }, { -1, +1, 0.7f },
+	{ +1, +1, +1.0f }, { +1, +1, 0.7f },
+	{ +1, -1, +1.0f }, { +1, -1, 0.7f }
 };
 
 static const u16 s_sunFaceTable[16][3] = {
@@ -386,7 +386,8 @@ void CRenderTarget::phase_occq()
 	u_setrt(Width, Height, nullptr, nullptr, nullptr, baseZB);
 	RCache.set_Shader(s_occq);
 	RCache.set_CullMode(CULL_CCW);
-	RCache.set_Stencil(TRUE, D3DCMP_LESSEQUAL, 0x01, 0xff, 0x00);
+	RCache.set_ZFunc(D3DCMP_LESSEQUAL);
+	RCache.set_Stencil(FALSE); // Count all depth-passing fragments (matches R4 phase_occq)
 	RCache.set_ColorWriteEnable(FALSE);
 }
 
@@ -642,21 +643,14 @@ void CRenderTarget::accum_direct_cascade(u32 sub_phase, Fmatrix& xform, Fmatrix&
 		CopyMemory(pib, s_sunFaceTable, 12 * 3 * sizeof(u16));
 		RCache.Index.Unlock(12 * 3);
 
-		// Tight light-NDC Z receiver slice so the cuboid never extends 320m past low-visibility far_plane
-		const u32 cIdx = (sub_phase == SE_SUN_NEAR) ? 0u : 1u;
-		const float z0 = RImplementation.m_sun_cascade_zrecv[cIdx].x;
-		const float z1 = RImplementation.m_sun_cascade_zrecv[cIdx].y;
-
 		Fvector4* pv = static_cast<Fvector4*>(RCache.Vertex.Lock(8, g_combine_cuboid.stride(), Offset));
 		Fmatrix inv_XDcombine;
 		inv_XDcombine.invert(xform);
 
 		for (u32 i = 0; i < 8; ++i)
 		{
-			Fvector3 corner = s_sunCorners[i];
-			corner.z = (corner.z < 0.5f) ? z0 : z1;
 			Fvector3 tmp_vec;
-			inv_XDcombine.transform(tmp_vec, corner);
+			inv_XDcombine.transform(tmp_vec, s_sunCorners[i]);
 			pv->set(tmp_vec.x, tmp_vec.y, tmp_vec.z, 1.0f);
 			++pv;
 		}
@@ -675,10 +669,8 @@ void CRenderTarget::accum_direct_cascade(u32 sub_phase, Fmatrix& xform, Fmatrix&
 	RCache.set_c("Ldynamic_color", L_clr.x, L_clr.y, L_clr.z, L_spec);
 	RCache.set_c("m_shadow", m_shadow);
 	RCache.set_c("m_sunmask", m_clouds_shadow);
-	{
-		const float cascadeId = (sub_phase == SE_SUN_NEAR) ? 0.0f : ((sub_phase == SE_SUN_MIDDLE) ? 1.0f : 2.0f);
-		RCache.set_c("m_cascade_id", cascadeId, 0.0f, 0.0f, 0.0f);
-	}
+	RCache.set_c("m_SMAP_res", float(RImplementation.o.smapsize), 0.0f, 0.0f, 0.0f);
+	RCache.set_c("m_cascade_id", float(sub_phase + 1), 0.0f, 0.0f, 0.0f);
 
 	if (sub_phase == SE_SUN_FAR)
 	{
@@ -987,7 +979,7 @@ void CRenderTarget::accum_spot(light* L)
 	const float fBiasSmap = 1.0f / float(RImplementation.o.smapsize);
 	RCache.set_c("smap_size", float(RImplementation.o.smapsize), fBiasSmap, 0.0f, 0.0f);
 
-	RCache.set_Stencil(TRUE, D3DCMP_EQUAL, dwLightMarkerID, 0xff, 0x00);
+	RCache.set_Stencil(TRUE, D3DCMP_LESSEQUAL, dwLightMarkerID, 0xff, 0x00);
 	draw_volume(L);
 
 	if (scissored)

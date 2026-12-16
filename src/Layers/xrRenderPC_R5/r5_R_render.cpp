@@ -25,6 +25,7 @@
 #include "../../xrEngine/environment.h"
 #include "../../xrEngine/customhud.h"
 #include "../../xrEngine/shader_bus.h"
+#include "../../xrEngine/xr_object.h"
 
 // Mirror 3DSS v5+ Shader Bus lanes into legacy C++ s3ds_param_* / markswitch_* globals
 // so True PIP C++ logic stays in sync when 3DSS writes exclusively to bus_s3ds_* lanes.
@@ -82,6 +83,8 @@ static void SyncS3DSFromShaderBus()
 }
 
 #include <tbb/task_group.h>
+#include <tbb/parallel_for.h>
+#include <tbb/blocked_range.h>
 #include <algorithm>
 #include <cmath>
 
@@ -92,6 +95,7 @@ static void SyncS3DSFromShaderBus()
 extern float OLES_SUN_LIMIT_27_01_07;
 extern int   ps_r4_parallel_cull;
 extern int   ps_r4_sun_cascade_cache;
+extern int   ps_r2_shadow_omnipart_vischeck;
 
 namespace
 {
@@ -154,8 +158,20 @@ namespace
 
 		for (light* L : pts) pushLight(L, false, false);
 		for (light* L : spots) pushLight(L, true, false);
+		static xr_vector<const void*> seenOmniParents;
+		seenOmniParents.clear();
 		for (light* L : shadowed)
-			pushLight(L, L && L->flags.type == IRender_Light::SPOT, true);
+		{
+			if (!L) continue;
+			if (L->flags.type == IRender_Light::OMNIPART)
+			{
+				const void* key = L->m_parent ? static_cast<const void*>(L->m_parent) : static_cast<const void*>(L);
+				if (std::find(seenOmniParents.begin(), seenOmniParents.end(), key) != seenOmniParents.end())
+					continue;
+				seenOmniParents.push_back(key);
+			}
+			pushLight(L, L->flags.type == IRender_Light::SPOT, true);
+		}
 
 		if (!gpuLights.empty())
 		{
@@ -545,15 +561,28 @@ void CRender::ExtractFrame()
 			}
 		}
 	};
+	// Merge LP_pending into LP_normal before visibility filtering & multi-batch shadow packing (matches R4)
+	if (!LP_pending.v_shadowed.empty())
+	{
+		LP_normal.v_shadowed.insert(LP_normal.v_shadowed.end(), LP_pending.v_shadowed.begin(), LP_pending.v_shadowed.end());
+		LP_pending.v_shadowed.clear();
+	}
+	if (!LP_pending.v_point.empty())
+	{
+		LP_normal.v_point.insert(LP_normal.v_point.end(), LP_pending.v_point.begin(), LP_pending.v_point.end());
+		LP_pending.v_point.clear();
+	}
+	if (!LP_pending.v_spot.empty())
+	{
+		LP_normal.v_spot.insert(LP_normal.v_spot.end(), LP_pending.v_spot.begin(), LP_pending.v_spot.end());
+		LP_pending.v_spot.clear();
+	}
+
 	collectOccq(LP_normal.v_shadowed);
 	collectOccq(LP_normal.v_point);
 	collectOccq(LP_normal.v_spot);
-	collectOccq(LP_pending.v_shadowed);
-	collectOccq(LP_pending.v_point);
-	collectOccq(LP_pending.v_spot);
 
 	extract_lights_shadowmaps(LP_normal);
-	extract_lights_shadowmaps(LP_pending);
 
 	phase = PHASE_NORMAL;
 	m_rt_bSUN = bSUN;
@@ -1015,6 +1044,8 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 	if (Target == TargetMain)
 	{
 		xrDX12::CDx12Device::Instance().WriteGpuTimestamp(TS_GBuf0End);
+		RCache.set_xform_view(Device.m_rt_view.mView);
+		RCache.set_xform_project(Device.m_rt_view.mProject);
 		Target->phase_occq();
 		if (!preExtracted)
 		{
@@ -1302,147 +1333,399 @@ void CRender::render_Reticle()
 }
 
 // ----------------------------------------------------------------------------
-// 3-Cascade Directional Sun Shadows (Extracted on Main Thread, Drawn on RT)
+// 3-Cascade Directional Sun Shadows (Exact R4 FixedConvexVolume Parity)
 // ----------------------------------------------------------------------------
+namespace
+{
+	constexpr float kSunCopInitialOffs = 1200.0f;
+
+	static const Fvector3 kSunFrustumCorners[8] = {
+		{ -1, -1, 0 }, { -1, -1, +1 },
+		{ -1, +1, +1 }, { -1, +1, 0 },
+		{ +1, +1, +1 }, { +1, +1, 0 },
+		{ +1, -1, +1 }, { +1, -1, 0 }
+	};
+	static const int kSunFrustumFaces[6][4] = {
+		{ 6, 7, 5, 4 }, { 1, 0, 7, 6 },
+		{ 1, 2, 3, 0 }, { 3, 2, 4, 5 },
+		{ 0, 3, 5, 7 }, { 1, 6, 4, 2 },
+	};
+
+	inline Fvector3 WformSun(const Fmatrix& m, const Fvector3& v)
+	{
+		Fvector4 r;
+		r.x = v.x * m._11 + v.y * m._21 + v.z * m._31 + m._41;
+		r.y = v.x * m._12 + v.y * m._22 + v.z * m._32 + m._42;
+		r.z = v.x * m._13 + v.y * m._23 + v.z * m._33 + m._43;
+		r.w = v.x * m._14 + v.y * m._24 + v.z * m._34 + m._44;
+		const float invW = (_abs(r.w) > EPS_S) ? (1.0f / r.w) : 1.0f;
+		return Fvector3{ r.x * invW, r.y * invW, r.z * invW };
+	}
+
+	inline void BuildOrthoOffCenterLH(Fmatrix& out, float l, float r, float b, float t, float zn, float zf)
+	{
+		out.identity();
+		out._11 = 2.0f / (r - l);
+		out._22 = 2.0f / (t - b);
+		out._33 = 1.0f / (zf - zn);
+		out._41 = (l + r) / (l - r);
+		out._42 = (t + b) / (b - t);
+		out._43 = zn / (zn - zf);
+		out._44 = 1.0f;
+	}
+
+	bool IsOmnipartFaceInFrustumR5(const light* L, const CFrustum& main_frustum, const CFrustum* svp_frustum)
+	{
+		Fvector face_center;
+		float face_radius;
+		const bool has_volumetric =
+			(ps_r4_volumetric_froxels != 0) ||
+			(RImplementation.o.advancedpp && ps_r2_ls_flags.is(R2FLAG_VOLUMETRIC_LIGHTS) &&
+				(L->flags.bVolumetric || ps_ssfx_volumetric.x > 0.f));
+		if (has_volumetric)
+		{
+			const float far_distance = L->range + EPS_S;
+			const float half_depth = far_distance * 0.5f;
+			const float p11 = _max(_abs(L->X.S.project._11), 0.1f);
+			const float p22 = _max(_abs(L->X.S.project._22), 0.1f);
+			const float half_width = far_distance / p11;
+			const float half_height = far_distance / p22;
+			face_center.mad(L->position, L->direction, half_depth);
+			face_radius = _sqrt(_sqr(half_width) + _sqr(half_height) + _sqr(half_depth));
+		}
+		else
+		{
+			face_center.mad(L->position, L->direction, L->range * 0.5f);
+			face_radius = L->range;
+		}
+		const float r_pad = face_radius * 1.01f + EPS_S;
+		if (main_frustum.testSphere_dirty(face_center, r_pad))
+			return true;
+		if (svp_frustum && svp_frustum->testSphere_dirty(face_center, r_pad))
+			return true;
+		return false;
+	}
+
+	bool CheckGrassShadowR5(light* L, const CFrustum& VB)
+	{
+		if (ps_ssfx_grass_shadows.x < 3 || !psDeviceFlags2.test(rsGrassShadow))
+			return false;
+		if (L->vis.distance > ps_ssfx_grass_shadows.z)
+			return false;
+		u32 mask = 0xff;
+		CFrustum frust = VB;
+		return frust.testSphere(L->position, L->range * 0.6f, mask) != fcvNone;
+	}
+
+	bool LightHasDecorObjectR5(const light* L)
+	{
+		for (int f = 0; f < 6; ++f)
+		{
+			if (L->decor_object[f] && !L->decor_object[f]->getDestroy())
+				return true;
+		}
+		return false;
+	}
+}
+
 void CRender::extract_sun_cascades()
 {
 	if (m_sun_cascades.empty())
 		init_cacades();
 
+	// Keep cascade sizes and biases dynamically synced with runtime ps_ssfx_shadow_cascades (GAMMA scripts update this after boot)
+	if (m_sun_cascades.size() >= 3)
+	{
+		const float s0 = _max(ps_ssfx_shadow_cascades.x, 8.0f);
+		const float s1 = _max(ps_ssfx_shadow_cascades.y, 20.0f);
+		const float s2 = _max(ps_ssfx_shadow_cascades.z, 60.0f);
+		if (_abs(m_sun_cascades[0].size - s0) > EPS || _abs(m_sun_cascades[1].size - s1) > EPS || _abs(m_sun_cascades[2].size - s2) > EPS)
+		{
+			const float fBias = -0.0000025f;
+			m_sun_cascades[0].size = s0; m_sun_cascades[0].bias = s0 * fBias;
+			m_sun_cascades[1].size = s1; m_sun_cascades[1].bias = s1 * fBias;
+			m_sun_cascades[2].size = s2; m_sun_cascades[2].bias = s2 * fBias;
+			m_cascade2_cache.valid = false;
+		}
+	}
+
 	light* fuckingsun = static_cast<light*>(Lights.sun_adapted._get());
 	if (!fuckingsun || !TargetMain || !TargetMain->rt_smap_depth)
 		return;
 
-	// Prepare all 3 sun cascades on Main Thread (PHASE_SMAP selects E[SE_R2_SHADOW]; parallel via TBB)
-	const u32 savedPhase = phase;
-	phase = PHASE_SMAP;
-	if (ps_r4_parallel_cull && m_sun_cascades.size() == 3)
+	const u32 cascadeCount = static_cast<u32>(m_sun_cascades.size());
+	xr_vector<u32> activeCascades;
+	activeCascades.reserve(cascadeCount);
+
+	// 1. Sequential chained FixedConvexVolume cascade setup (cascade[i+1].rays depends on cascade[i])
+	for (u32 i = 0; i < cascadeCount; ++i)
 	{
-		tbb::task_group tg;
-		for (u32 i = 0; i < 3; ++i)
-			tg.run([this, i]() { prepare_sun_cascade(i); });
-		tg.wait();
+		if (prepare_sun_cascade(i))
+			activeCascades.push_back(i);
 	}
-	else
+
+	// 2. Parallel TBB static shadow caster traversal + capture, followed by dynamic caster capture
+	if (!activeCascades.empty())
 	{
-		for (u32 i = 0; i < m_sun_cascades.size(); ++i)
-			prepare_sun_cascade(i);
+		const u32 savedPhase = phase;
+		phase = PHASE_SMAP;
+		CSector* rootSec = pOutdoorSector ? pOutdoorSector : pLastSector;
+
+		if (ps_r4_parallel_cull && !PortalTraverseDbg_Enabled() && activeCascades.size() >= 2)
+		{
+			tbb::parallel_for(tbb::blocked_range<size_t>(0, activeCascades.size(), 1),
+				[this, &activeCascades, rootSec](const tbb::blocked_range<size_t>& r)
+				{
+					for (size_t idx = r.begin(); idx < r.end(); ++idx)
+					{
+						sun::cascade& c = m_sun_cascades[activeCascades[idx]];
+						c.GMCascade.clear();
+						c.GMCascade.traverse(rootSec, c.cull_frustum, c.cull_COP, c.cull_xform);
+						c.GMCascade.r_dsgraph_capture_static();
+					}
+				});
+		}
+		else
+		{
+			for (u32 ci : activeCascades)
+			{
+				sun::cascade& c = m_sun_cascades[ci];
+				c.GMCascade.clear();
+				c.GMCascade.traverse(rootSec, c.cull_frustum, c.cull_COP, c.cull_xform);
+				c.GMCascade.r_dsgraph_capture_static();
+			}
+		}
+
+		for (u32 ci : activeCascades)
+			m_sun_cascades[ci].GMCascade.r_dsgraph_capture_dynamic();
+
+		phase = savedPhase;
 	}
-	phase = savedPhase;
 }
 
 bool CRender::prepare_sun_cascade(u32 cascade_ind)
 {
+	if (cascade_ind >= m_sun_cascades.size())
+		return false;
+
+	if (cascade_ind < Lights.sun_cascades.size())
+		Lights.sun_adapted = Lights.sun_cascades[cascade_ind];
 	light* fuckingsun = static_cast<light*>(Lights.sun_adapted._get());
-	if (!fuckingsun || cascade_ind >= m_sun_cascades.size())
+	if (!fuckingsun)
 		return false;
 
 	sun::cascade& cascade = m_sun_cascades[cascade_ind];
-	const float halfSize = cascade.size * 0.5f;
-	const float smapRes = float(o.smapsize ? o.smapsize : 2048u);
-
-	Fvector L_dir = fuckingsun->direction;
-	L_dir.normalize();
-	Fvector L_up{ 0.0f, 1.0f, 0.0f };
-	if (_abs(L_dir.dotproduct(L_up)) > 0.99f)
-		L_up.set(0.0f, 0.0f, 1.0f);
-	Fvector L_right;
-	L_right.crossproduct(L_up, L_dir).normalize();
-	L_up.crossproduct(L_dir, L_right).normalize();
-
-	Fvector center = Device.vCameraPosition;
-	center.mad(Device.vCameraDirection, halfSize * 0.4f);
-
-	const float worldUnitsPerTexel = cascade.size / smapRes;
-	Fmatrix mLightView;
-	mLightView.build_camera_dir(center, L_dir, L_up);
-	Fvector lsOrigin;
-	mLightView.transform_tiny(lsOrigin, Fvector{ 0, 0, 0 });
-	const float snapX = floorf(lsOrigin.x / worldUnitsPerTexel) * worldUnitsPerTexel - lsOrigin.x;
-	const float snapY = floorf(lsOrigin.y / worldUnitsPerTexel) * worldUnitsPerTexel - lsOrigin.y;
-	center.mad(L_right, -snapX);
-	center.mad(L_up, -snapY);
-
-	const bool useFarCacheRt = (cascade_ind == 2) && (TargetMain && TargetMain->rt_smap_depth_far != nullptr);
-	const u32 cacheCadence = (ps_r4_sun_cascade_cache <= 0) ? 1u : (ps_r4_sun_cascade_cache == 1 ? 4u : u32(ps_r4_sun_cascade_cache));
-
-	bool reuseCachedFar = false;
-	if (useFarCacheRt && cacheCadence > 1 && m_cascade2_cache.valid)
+	const bool isFarCascade = (cascade_ind == m_sun_cascades.size() - 1);
+	const bool useFarCache = isFarCascade && (ps_r4_sun_cascade_cache > 0) && TargetMain && TargetMain->rt_smap_depth_far;
+	if (useFarCache && m_cascade2_cache.valid)
 	{
+		const u32 maxAge = (ps_r4_sun_cascade_cache == 1) ? 4u : u32(ps_r4_sun_cascade_cache);
 		const u32 age = Device.dwFrame - m_cascade2_cache.last_frame;
-		const float camDistSq = m_cascade2_cache.cam_pos.distance_to_sqr(Device.vCameraPosition);
-		const float dirDot = m_cascade2_cache.cam_dir.dotproduct(Device.vCameraDirection);
-		const float sunDot = m_cascade2_cache.sun_dir.dotproduct(L_dir);
-		if (age < cacheCadence && camDistSq < 4.0f && dirDot > 0.998f && sunDot > 0.9999f)
-			reuseCachedFar = true;
+		const float camMoveSq = Device.vCameraPosition.distance_to_sqr(m_cascade2_cache.cam_pos);
+		const float sunDot = fuckingsun->direction.dotproduct(m_cascade2_cache.sun_dir);
+		if (age < maxAge && camMoveSq < 16.0f && sunDot > 0.99999f)
+		{
+			cascade.xform = m_cascade2_cache.xform;
+			cascade.cull_xform = m_cascade2_cache.xform;
+			fuckingsun->X.D.combine = m_cascade2_cache.xform;
+			m_rt_sun_cascade_reused[cascade_ind] = true;
+			return false;
+		}
 	}
 
-	m_rt_sun_cascade_reused[cascade_ind] = reuseCachedFar;
-	if (reuseCachedFar)
+	m_rt_sun_cascade_reused[cascade_ind] = false;
+
+	CFrustum& cull_frustum = cascade.cull_frustum;
+	xr_vector<Fplane> cull_planes;
+	Fvector3& cull_COP = cascade.cull_COP;
+	Fmatrix& cull_xform = cascade.cull_xform;
+
+	Fmatrix ex_full, ex_full_inverse;
+	ex_full.mul(Device.mProject, Device.mView);
+	ex_full_inverse.invert(ex_full);
+
 	{
-		cascade.xform = m_cascade2_cache.xform;
-		return false;
-	}
+		FPU::m64r();
 
-	const float upstreamDist = _max(cascade.size * 1.5f, 320.0f);
-	const float downstreamDist = _max(cascade.size * 1.0f, 80.0f);
-	const float depthRange = upstreamDist + downstreamDist;
-	Fvector lightPos = center;
-	lightPos.mad(L_dir, -upstreamDist);
+		cull_COP.mad(Device.vCameraPosition, fuckingsun->direction, -kSunCopInitialOffs);
 
-	const float recvHalfDepth = _max(halfSize * 1.5f, 25.0f);
-	const float invDepthSpan = 1.0f / _max(depthRange - 0.1f, 1.0f);
-	const float zNearRecv = clampr((upstreamDist - recvHalfDepth - 0.1f) * invDepthSpan, 0.0f, 0.95f);
-	const float zFarRecv = clampr((upstreamDist + recvHalfDepth - 0.1f) * invDepthSpan, zNearRecv + 0.05f, 1.0f);
-	if (cascade_ind < 3u)
-		m_sun_cascade_zrecv[cascade_ind].set(zNearRecv, zFarRecv);
+		Fmatrix mdir_View, mdir_Project;
+		Fvector L_dir, L_up, L_right, L_pos;
+		L_pos.set(fuckingsun->position);
+		L_dir.set(fuckingsun->direction).normalize();
+		L_right.set(1.0f, 0.0f, 0.0f);
+		if (_abs(L_right.dotproduct(L_dir)) > 0.99f)
+			L_right.set(0.0f, 0.0f, 1.0f);
+		L_up.crossproduct(L_dir, L_right).normalize();
+		L_right.crossproduct(L_up, L_dir).normalize();
+		mdir_View.build_camera_dir(L_pos, L_dir, L_up);
 
-	mLightView.build_camera_dir(lightPos, L_dir, L_up);
-	Fmatrix mLightProj;
-	mLightProj.build_projection_ortho(cascade.size, cascade.size, 0.1f, depthRange);
+		typedef FixedConvexVolume<false> t_cuboid;
+		static t_cuboid light_cuboid;
+		light_cuboid.view_frustum_rays.clear();
+		if (cascade_ind == 0 || cascade.reset_chain)
+		{
+			for (int p = 0; p < 4; ++p)
+			{
+				Fvector3 near_p = WformSun(ex_full_inverse, kSunFrustumCorners[kSunFrustumFaces[4][p]]);
+				Fvector3 edge_vec = WformSun(ex_full_inverse, kSunFrustumCorners[kSunFrustumFaces[5][p]]);
+				edge_vec.sub(near_p);
+				edge_vec.normalize();
+				light_cuboid.view_frustum_rays.push_back(sun::ray(near_p, edge_vec));
+			}
+		}
+		else
+		{
+			light_cuboid.view_frustum_rays = cascade.rays;
+		}
 
-	Fmatrix mCombined;
-	mCombined.mul(mLightProj, mLightView);
-	cascade.xform = mCombined;
-	cascade.cull_xform = mCombined;
-	m_rt_sun_light_view[cascade_ind] = mLightView;
-	m_rt_sun_light_proj[cascade_ind] = mLightProj;
+		light_cuboid.view_ray.P = Device.vCameraPosition;
+		light_cuboid.view_ray.D = Device.vCameraDirection;
+		light_cuboid.light_ray.P = L_pos;
+		light_cuboid.light_ray.D = L_dir;
 
-	// Build frustum and capture shadow casters (PHASE_SMAP selects E[SE_R2_SHADOW])
-	CFrustum cullFrustum;
-	cullFrustum.CreateFromMatrix(mCombined, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
-	cascade.GMCascade.clear();
-	cascade.GMCascade.traverse(pOutdoorSector ? pOutdoorSector : pLastSector, cullFrustum, lightPos, mCombined);
-	cascade.GMCascade.r_dsgraph_capture_static();
-	cascade.GMCascade.r_dsgraph_capture_dynamic();
+		Fplane light_top_plane;
+		light_top_plane.build_unit_normal(L_pos, L_dir);
+		const float dist = light_top_plane.classify(Device.vCameraPosition);
 
-	if (useFarCacheRt)
-	{
-		m_cascade2_cache.valid = true;
-		m_cascade2_cache.last_frame = Device.dwFrame;
-		m_cascade2_cache.xform = mCombined;
-		m_cascade2_cache.cam_pos = Device.vCameraPosition;
-		m_cascade2_cache.cam_dir = Device.vCameraDirection;
-		m_cascade2_cache.sun_dir = L_dir;
+		const float map_size = cascade.size;
+		BuildOrthoOffCenterLH(mdir_Project, -map_size * 0.5f, map_size * 0.5f, -map_size * 0.5f, map_size * 0.5f,
+			0.1f, _max(dist + map_size, 10.0f));
+
+		const float view_dim = float(o.smapsize ? o.smapsize : 2048u);
+		Fmatrix m_viewport = {
+			view_dim * 0.5f, 0.0f,             0.0f, 0.0f,
+			0.0f,           -view_dim * 0.5f,  0.0f, 0.0f,
+			0.0f,            0.0f,             1.0f, 0.0f,
+			view_dim * 0.5f, view_dim * 0.5f,  0.0f, 1.0f
+		};
+		Fmatrix m_viewport_inv;
+		m_viewport_inv.invert(m_viewport);
+
+		cull_xform.mul(mdir_Project, mdir_View);
+		Fmatrix cull_xform_inv;
+		cull_xform_inv.invert(cull_xform);
+
+		for (int p = 0; p < 8; ++p)
+			light_cuboid.light_cuboid_points[p] = WformSun(cull_xform_inv, kSunFrustumCorners[p]);
+
+		for (int plane = 0; plane < 4; ++plane)
+			for (int pt = 0; pt < 4; ++pt)
+				light_cuboid.light_cuboid_polys[plane].points[pt] = kSunFrustumFaces[plane][pt];
+
+		Fvector lightXZshift;
+		light_cuboid.compute_caster_model_fixed(cull_planes, lightXZshift, cascade.size, cascade.reset_chain);
+
+		if (cascade_ind < m_sun_cascades.size() - 1)
+			m_sun_cascades[cascade_ind + 1].rays = light_cuboid.view_frustum_rays;
+
+		Fvector cam_shifted = L_pos;
+		cam_shifted.add(lightXZshift);
+
+		mdir_View.identity();
+		mdir_View.build_camera_dir(cam_shifted, L_dir, L_up);
+		cull_xform.identity();
+		cull_xform.mul(mdir_Project, mdir_View);
+		cull_xform_inv.invert(cull_xform);
+
+		cull_frustum._clear();
+		for (u32 p = 0; p < cull_planes.size(); ++p)
+			cull_frustum._add(cull_planes[p]);
+
+		if (ps_r4_native_graphics && ps_r4_native_shadow_stab)
+		{
+			// Exact 1-texel world-space origin stabilization in light-clip space (matches R4 R_sun.cpp)
+			const float halfSmap = view_dim * 0.5f;
+			Fvector shadowOrigin = { 0.0f, 0.0f, 0.0f };
+			cull_xform.transform(shadowOrigin);
+			shadowOrigin.x *= halfSmap;
+			shadowOrigin.y *= halfSmap;
+
+			const float roundX = floorf(shadowOrigin.x + 0.5f);
+			const float roundY = floorf(shadowOrigin.y + 0.5f);
+			const float offsetX = (roundX - shadowOrigin.x) / halfSmap;
+			const float offsetY = (roundY - shadowOrigin.y) / halfSmap;
+
+			Fmatrix texelSnap;
+			texelSnap.translate(offsetX, offsetY, 0.0f);
+			cull_xform.mulA_44(texelSnap);
+		}
+		else
+		{
+			Fvector cam_proj = Device.vCameraPosition;
+			const float align_aim_step_coef = 4.0f;
+			cam_proj.set(floorf(cam_proj.x / align_aim_step_coef) + align_aim_step_coef * 0.5f,
+				floorf(cam_proj.y / align_aim_step_coef) + align_aim_step_coef * 0.5f,
+				floorf(cam_proj.z / align_aim_step_coef) + align_aim_step_coef * 0.5f);
+			cam_proj.mul(align_aim_step_coef);
+			Fvector cam_pixel = WformSun(cull_xform, cam_proj);
+			cam_pixel = WformSun(m_viewport, cam_pixel);
+			Fvector shift_proj = lightXZshift;
+			cull_xform.transform_dir(shift_proj);
+			m_viewport.transform_dir(shift_proj);
+
+			const float align_granularity = 4.0f;
+			shift_proj.x = shift_proj.x > 0.0f ? align_granularity : -align_granularity;
+			shift_proj.y = shift_proj.y > 0.0f ? align_granularity : -align_granularity;
+			shift_proj.z = 0.0f;
+
+			cam_pixel.x = (cam_pixel.x / align_granularity - floorf(cam_pixel.x / align_granularity)) * align_granularity;
+			cam_pixel.y = (cam_pixel.y / align_granularity - floorf(cam_pixel.y / align_granularity)) * align_granularity;
+			cam_pixel.z = 0.0f;
+			cam_pixel.sub(shift_proj);
+
+			m_viewport_inv.transform_dir(cam_pixel);
+			cull_xform_inv.transform_dir(cam_pixel);
+			Fvector diff = cam_pixel;
+			diff.mul(-1.0f);
+			Fmatrix adjust;
+			adjust.translate(diff);
+			cull_xform.mulB_44(adjust);
+		}
+
+		cascade.xform = cull_xform;
+		m_rt_sun_light_view[cascade_ind] = Fidentity;
+		m_rt_sun_light_proj[cascade_ind] = cull_xform;
+
+		const s32 limit = s32(o.smapsize) - 1;
+		fuckingsun->X.D.minX = 0;
+		fuckingsun->X.D.maxX = limit;
+		fuckingsun->X.D.minY = 0;
+		fuckingsun->X.D.maxY = limit;
+		fuckingsun->X.D.combine = cull_xform;
+
+		if (useFarCache)
+		{
+			m_cascade2_cache.valid = true;
+			m_cascade2_cache.last_frame = Device.dwFrame;
+			m_cascade2_cache.xform = cull_xform;
+			m_cascade2_cache.cam_pos = Device.vCameraPosition;
+			m_cascade2_cache.cam_dir = Device.vCameraDirection;
+			m_cascade2_cache.sun_dir = L_dir;
+		}
+
+		FPU::m24r();
 	}
 	return true;
 }
 
 void CRender::draw_sun_cascade_smap(u32 cascade_ind)
 {
+	if (cascade_ind < Lights.sun_cascades.size())
+		Lights.sun_adapted = Lights.sun_cascades[cascade_ind];
 	light* fuckingsun = static_cast<light*>(Lights.sun_adapted._get());
 	if (!fuckingsun || cascade_ind >= m_sun_cascades.size())
 		return;
 
 	sun::cascade& cascade = m_sun_cascades[cascade_ind];
 	const u32 subPhase = (cascade_ind == 0) ? SE_SUN_NEAR : (cascade_ind == 1 ? SE_SUN_MIDDLE : SE_SUN_FAR);
-	const bool useFarCacheRt = (cascade_ind == 2) && (TargetMain->rt_smap_depth_far != nullptr);
+	const bool useFarCacheRt = (cascade_ind == 2) && (ps_r4_sun_cascade_cache > 0) && (TargetMain->rt_smap_depth_far != nullptr);
 
 	fuckingsun->X.D.combine = cascade.xform;
 	fuckingsun->X.D.minX = 0;
-	fuckingsun->X.D.maxX = int(o.smapsize);
+	fuckingsun->X.D.maxX = s32(o.smapsize) - 1;
 	fuckingsun->X.D.minY = 0;
-	fuckingsun->X.D.maxY = int(o.smapsize);
+	fuckingsun->X.D.maxY = s32(o.smapsize) - 1;
 	fuckingsun->X.D.transluent = FALSE;
 
 	if (m_rt_sun_cascade_reused[cascade_ind])
@@ -1453,31 +1736,45 @@ void CRender::draw_sun_cascade_smap(u32 cascade_ind)
 	xrDX12::CDx12Backend::Instance().ResetScissor();
 	TargetMain->phase_smap_spot_clear(smapTarget);
 	TargetMain->phase_smap_direct(fuckingsun, smapTarget, subPhase);
-	auto* smapRtPtr = (smapTarget && smapTarget->pSurface) ? smapTarget->pSurface->renderTarget : nullptr;
-	if (ps_r4_meshlets && CMeshletManagerDX12::Instance().IsReady())
+
+	const bool hasDeferredShadows = !cascade.GMCascade.RGraph.mapStaticPasses[0][0].empty() ||
+		!cascade.GMCascade.RGraph.mapDynamicPasses[0][0].empty();
+	if (hasDeferredShadows)
 	{
-		Fmatrix mLightVP;
-		mLightVP.mul(m_rt_sun_light_proj[cascade_ind], m_rt_sun_light_view[cascade_ind]);
-		const bool hwOk = CMeshletManagerDX12::Instance().DispatchShadowMeshShaders(
-			smapRtPtr, mLightVP, Device.m_rt_view.vCameraPosition, fuckingsun->direction, ps_r4_meshlets_cone != 0);
-		if (!hwOk)
+		auto* smapRtPtr = (smapTarget && smapTarget->pSurface) ? smapTarget->pSurface->renderTarget : nullptr;
+		if (ps_r4_meshlets && CMeshletManagerDX12::Instance().IsReady() && !cascade.GMCascade.RGraph.mapStaticPasses[0][0].empty())
 		{
-			CMeshletManagerDX12::Instance().DispatchCull(
-				mLightVP, Device.m_rt_view.vCameraPosition, true, fuckingsun->direction,
-				xrDX12::NativePass::SSrvBind::Null(), Fidentity, Fidentity, Fidentity, 0u, 0u, 0u,
-				false, ps_r4_meshlets_cone != 0);
+			// Ortho frustum-only meshlet culling (cone cull disabled for shadow maps to match R4 R_sun.cpp)
+			const bool hwOk = CMeshletManagerDX12::Instance().DispatchShadowMeshShaders(
+				smapRtPtr, cascade.xform, Device.m_rt_view.vCameraPosition, fuckingsun->direction, false);
+			if (!hwOk)
+			{
+				CMeshletManagerDX12::Instance().DispatchCull(
+					cascade.xform, Device.m_rt_view.vCameraPosition, true, fuckingsun->direction,
+					xrDX12::NativePass::SSrvBind::Null(), Fidentity, Fidentity, Fidentity, 0u, 0u, 0u,
+					false, false);
+			}
+			TargetMain->phase_smap_direct(fuckingsun, smapTarget, subPhase);
 		}
-		TargetMain->phase_smap_direct(fuckingsun, smapTarget, subPhase);
+		RCache.set_CullMode(CULL_CCW);
+		RCache.arm_smap_null_ps(ps_r__smap_null_ps != 0);
+		RCache.set_xform_world(Fidentity);
+		RCache.set_xform_view(Fidentity);
+		RCache.set_xform_project(fuckingsun->X.D.combine);
+		cascade.GMCascade.r_dsgraph_render_static(0, true);
+		CMeshletManagerDX12::Instance().EndCullPass();
+		cascade.GMCascade.r_dsgraph_render_dynamic(0, true);
+		RCache.arm_smap_null_ps(false);
+
+		// Grass shadows into sun cascades (matches R4 R_sun.cpp)
+		if (Details && Details->dtFS && psDeviceFlags2.test(rsGrassShadow) && cascade_ind <= ps_ssfx_grass_shadows.x)
+		{
+			Details->fade_distance = dm_fade * dm_fade * ps_ssfx_grass_shadows.y;
+			Details->hw_Run_Begin(&cascade.cull_frustum, cascade_ind);
+			Details->Render();
+			Details->hw_Run_End();
+		}
 	}
-	RCache.set_CullMode(CULL_CCW);
-	RCache.arm_smap_null_ps(ps_r__smap_null_ps != 0);
-	RCache.set_xform_world(Fidentity);
-	RCache.set_xform_view(m_rt_sun_light_view[cascade_ind]);
-	RCache.set_xform_project(m_rt_sun_light_proj[cascade_ind]);
-	cascade.GMCascade.r_dsgraph_render_static(0, true);
-	CMeshletManagerDX12::Instance().EndCullPass();
-	cascade.GMCascade.r_dsgraph_render_dynamic(0, true);
-	RCache.arm_smap_null_ps(false);
 }
 
 void CRender::render_sun_cascades()
@@ -1506,13 +1803,15 @@ void CRender::render_sun_cascades()
 
 void CRender::render_sun_cascade(u32 cascade_ind)
 {
+	if (cascade_ind < Lights.sun_cascades.size())
+		Lights.sun_adapted = Lights.sun_cascades[cascade_ind];
 	light* fuckingsun = static_cast<light*>(Lights.sun_adapted._get());
 	if (!fuckingsun || cascade_ind >= m_sun_cascades.size())
 		return;
 
 	sun::cascade& cascade = m_sun_cascades[cascade_ind];
 	const u32 subPhase = (cascade_ind == 0) ? SE_SUN_NEAR : (cascade_ind == 1 ? SE_SUN_MIDDLE : SE_SUN_FAR);
-	const bool useFarCacheRt = (cascade_ind == 2) && (TargetMain->rt_smap_depth_far != nullptr);
+	const bool useFarCacheRt = (cascade_ind == 2) && (ps_r4_sun_cascade_cache > 0) && (TargetMain->rt_smap_depth_far != nullptr);
 
 	draw_sun_cascade_smap(cascade_ind);
 
@@ -1555,169 +1854,190 @@ void CRender::shadowmap_sun_cascades() {}
 void CRender::shadowmap_sun_cascade(u32 /*cascade_ind*/) {}
 
 // ----------------------------------------------------------------------------
-// Dynamic Lights (Extracted on Main Thread, Drawn on RT)
+// Dynamic Lights (Multi-Batch Shadow Atlases + OCCQ + Exact Sector Parity)
 // ----------------------------------------------------------------------------
 void CRender::extract_lights_shadowmaps(light_Package& LP)
 {
-	// Precompute transforms for all unshadowed lights on Main Thread
+	// 1. Visibility & OCCQ filtering (matches R4 lights_render.cpp: culls behind-wall lights before shadow packing)
+	CFrustum svp_frustum;
+	const CFrustum* p_svp_frustum = nullptr;
+	if (Device.m_SecondViewport.IsSVPActive())
+	{
+		Fmatrix svp_full;
+		svp_full.mul(Device.matrices[1].mProject, Device.matrices[1].mView);
+		svp_frustum.CreateFromMatrix(svp_full, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
+		p_svp_frustum = &svp_frustum;
+	}
+
+	const bool allow_omnipart_cull = !ps_r2_ls_flags.test(R2FLAG_GI);
+	if (!ps_r2_shadow_omnipart_vischeck)
+	{
+		// Update each omnipart parent once before per-face filtering (independent of face order in LP.v_shadowed)
+		for (light* L : LP.v_shadowed)
+		{
+			if (L && L->m_parent && L->m_parent->omnipart[0] == L)
+			{
+				L->m_parent->vis_update();
+				for (int f = 0; f < 6; ++f)
+				{
+					L->m_parent->omnipart[f]->vis.pending = L->m_parent->vis.pending;
+					L->m_parent->omnipart[f]->vis.visible = L->m_parent->vis.visible;
+				}
+			}
+		}
+	}
+
+	LP.v_shadowed.erase(std::remove_if(LP.v_shadowed.begin(), LP.v_shadowed.end(),
+		[this, allow_omnipart_cull, p_svp_frustum](light* L)
+		{
+			if (!L)
+				return true;
+			if (!L->m_parent || ps_r2_shadow_omnipart_vischeck)
+				L->vis_update();
+
+			if (!L->vis.visible)
+				return true;
+
+			if (!ViewBase.testSphere_dirty(L->position, L->range) &&
+				!(p_svp_frustum && p_svp_frustum->testSphere_dirty(L->position, L->range)))
+			{
+				return true;
+			}
+
+			L->xform_calc();
+			if (allow_omnipart_cull && L->flags.type == IRender_Light::OMNIPART &&
+				!IsOmnipartFaceInFrustumR5(L, ViewBase, p_svp_frustum))
+			{
+				return true;
+			}
+
+			L->optimize_smap_size();
+			return false;
+		}), LP.v_shadowed.end());
+
 	for (light* L : LP.v_point)
 	{
-		if (L && ViewBase.testSphere_dirty(L->position, L->range))
+		if (!L) continue;
+		L->vis_update();
+		if (L->vis.visible && (ViewBase.testSphere_dirty(L->position, L->range) ||
+			(p_svp_frustum && p_svp_frustum->testSphere_dirty(L->position, L->range))))
+		{
 			L->xform_calc();
+		}
+		else
+		{
+			L->vis.visible = false;
+		}
 	}
 	for (light* L : LP.v_spot)
 	{
-		if (L && ViewBase.testSphere_dirty(L->position, L->range))
+		if (!L) continue;
+		L->vis_update();
+		if (L->vis.visible && (ViewBase.testSphere_dirty(L->position, L->range) ||
+			(p_svp_frustum && p_svp_frustum->testSphere_dirty(L->position, L->range))))
+		{
 			L->xform_calc();
+		}
+		else
+		{
+			L->vis.visible = false;
+		}
 	}
 
 	if (LP.v_shadowed.empty() || !TargetMain || !TargetMain->rt_smap_depth)
 		return;
 
-	const Fvector camPos = Device.vCameraPosition;
-	std::stable_sort(LP.v_shadowed.begin(), LP.v_shadowed.end(), [&camPos](const light* a, const light* b)
+	// 2. Multi-batch shadow atlas packing (ZERO 24-light cap, ZERO unshadowed wall-bleed fallback!)
+	static xr_vector<light*> refactored;
+	refactored.clear();
+	xr_vector<light*>& source = LP.v_shadowed;
+	const u32 total = static_cast<u32>(source.size());
+	for (u16 smap_ID = 0; refactored.size() != total && !source.empty(); ++smap_ID)
 	{
-		if (!a || !b) return a != nullptr;
-		const float da = a->position.distance_to_sqr(camPos);
-		const float db = b->position.distance_to_sqr(camPos);
-		if (da != db) return da < db;
-		return a < b;
-	});
-
-	auto isLightConeVisible = [this](light* L) -> bool
-	{
-		if (!ViewBase.testSphere_dirty(L->position, L->range))
-			return false;
-		if (L->flags.type == IRender_Light::OMNIPART || L->flags.type == IRender_Light::SPOT)
+		LP_smap_pool.initialize(o.smapsize);
+		std::sort(source.begin(), source.end(), [](const light* a, const light* b) { return a->X.S.size > b->X.S.size; });
+		const size_t beforeCount = source.size();
+		source.erase(std::remove_if(source.begin(), source.end(), [this, smap_ID](light* L)
 		{
-			const float halfCone = clampr(L->cone * 0.5f, 0.05f, 1.45f);
-			const float extent = tanf(halfCone) * L->range;
-			Fvector dir = L->direction;
-			if (dir.square_magnitude() < EPS_S) return true;
-			dir.normalize();
-			Fvector right = L->right;
-			if (right.square_magnitude() < EPS_S)
+			SMAP_Rect R;
+			if (LP_smap_pool.push(R, L->X.S.size))
 			{
-				Fvector tmpUp{ 0.0f, 1.0f, 0.0f };
-				if (_abs(dir.dotproduct(tmpUp)) > 0.99f) tmpUp.set(0.0f, 0.0f, 1.0f);
-				right.crossproduct(tmpUp, dir).normalize();
+				L->X.S.posX = R.min.x;
+				L->X.S.posY = R.min.y;
+				L->vis.smap_ID = smap_ID;
+				refactored.push_back(L);
+				return true;
 			}
-			else
-			{
-				right.normalize();
-			}
-			Fvector up;
-			up.crossproduct(dir, right).normalize();
+			return false;
+		}), source.end());
+		if (source.size() == beforeCount)
+			break; // Safety against oversized light preventing progress
+	}
+	std::reverse(refactored.begin(), refactored.end());
+	LP.v_shadowed.swap(refactored);
 
-			Fbox bb;
-			bb.invalidate();
-			bb.modify(L->position);
-			Fvector baseCenter = L->position;
-			baseCenter.mad(dir, L->range);
-			for (int sx = -1; sx <= 1; sx += 2)
-			{
-				for (int sy = -1; sy <= 1; sy += 2)
-				{
-					Fvector c = baseCenter;
-					c.mad(right, float(sx) * extent);
-					c.mad(up, float(sy) * extent);
-					bb.modify(c);
-				}
-			}
-			u32 mask = 0xff;
-			if (ViewBase.testAABB(bb.data(), mask) == fcvNone)
-				return false;
-		}
-		return true;
-	};
-
-	LP_smap_pool.initialize(o.smapsize);
+	// 3. Parallel TBB static shadow caster culling from each light's actual spatial sector
+	//    (stationary lights with m_moving_frames >= 32 reuse their cached static shadow draw list, matching R4)
 	const u32 savedPhase = phase;
 	phase = PHASE_SMAP;
-	constexpr u32 kMaxShadowedLightsPerFrame = 24;
-	u32 renderedShadows = 0;
-
-	xr_vector<light*> activeLights;
-	activeLights.reserve(kMaxShadowedLightsPerFrame);
-
+	static xr_vector<light*> staticCullLights;
+	staticCullLights.clear();
+	staticCullLights.reserve(LP.v_shadowed.size());
 	for (light* L : LP.v_shadowed)
 	{
-		if (!L) continue;
-		L->X.S.size = 0;
-		L->xform_calc();
-		if (renderedShadows >= kMaxShadowedLightsPerFrame)
-			continue;
-		if (!isLightConeVisible(L))
-			continue;
-		L->optimize_smap_size();
-		SMAP_Rect rect;
-		if (!LP_smap_pool.push(rect, L->X.S.size))
-		{
-			L->X.S.size = 0;
-			continue;
-		}
-		L->X.S.posX = rect.min.x;
-		L->X.S.posY = rect.min.y;
-		++renderedShadows;
-		activeLights.push_back(L);
+		if (L && !LightHasDecorObjectR5(L) && L->m_moving_frames < 32u)
+			staticCullLights.push_back(L);
 	}
 
-	auto cullLight = [this](light* L)
+	auto cullStaticLight = [this](light* L)
 	{
-		CFrustum lightFrustum;
-		lightFrustum.CreateFromMatrix(L->X.S.combine, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
-		L->GMLight.clear();
-		CSector* startSec = pLastSector;
-		L->GMLight.traverse(startSec, lightFrustum, L->position, L->X.S.combine);
+		L->GMLight.RGraph.clear_static<false>();
+		CSector* startSec = (L->SpatialComponent && L->SpatialComponent->spatial.sector)
+			? static_cast<CSector*>(L->SpatialComponent->spatial.sector)
+			: (pLastSector ? pLastSector : pOutdoorSector);
+		L->GMLight.traverse(startSec, L->X.S.frustum, L->position, L->X.S.combine);
 		L->GMLight.r_dsgraph_capture_static();
-		L->GMLight.r_dsgraph_capture_dynamic();
+		L->m_moving_frames++;
 	};
 
-	if (ps_r4_parallel_cull && activeLights.size() >= 2)
+	if (ps_r4_parallel_cull && !PortalTraverseDbg_Enabled() && staticCullLights.size() >= 2)
 	{
-		tbb::task_group tg;
-		for (light* L : activeLights)
-			tg.run([L, &cullLight]() { cullLight(L); });
-		tg.wait();
+		tbb::parallel_for(tbb::blocked_range<size_t>(0, staticCullLights.size(), 1),
+			[&cullStaticLight](const tbb::blocked_range<size_t>& r)
+			{
+				for (size_t i = r.begin(); i < r.end(); ++i)
+					cullStaticLight(staticCullLights[i]);
+			});
 	}
 	else
 	{
-		for (light* L : activeLights)
-			cullLight(L);
+		for (light* L : staticCullLights)
+			cullStaticLight(L);
+	}
+
+	// 4. Dynamic shadow caster capture (respecting decor_object and ignore_object so lamps don't self-shadow)
+	for (light* L : LP.v_shadowed)
+	{
+		if (!L) continue;
+		if (LightHasDecorObjectR5(L))
+		{
+			L->GMLight.clear();
+			for (int f = 0; f < 6; ++f)
+			{
+				if (L->decor_object[f] && !L->decor_object[f]->getDestroy())
+					L->decor_object[f]->renderable_Render(&L->GMLight);
+			}
+		}
+		else
+		{
+			L->GMLight.r_dsgraph_capture_dynamic(L->ignore_object);
+		}
 	}
 
 	phase = savedPhase;
 }
 
-void CRender::render_lights_shadowmaps(light_Package& LP)
-{
-	if (LP.v_shadowed.empty() || !TargetMain || !TargetMain->rt_smap_depth)
-		return;
-
-	TargetMain->phase_smap_spot_clear(TargetMain->rt_smap_depth);
-
-	phase = PHASE_SMAP;
-	RCache.arm_smap_null_ps(ps_r__smap_null_ps != 0);
-
-	for (light* L : LP.v_shadowed)
-	{
-		if (!L || L->X.S.size == 0)
-			continue;
-		TargetMain->phase_smap_spot(L);
-		RCache.set_xform_world(Fidentity);
-		RCache.set_xform_view(L->X.S.view);
-		RCache.set_xform_project(L->X.S.project);
-		L->GMLight.r_dsgraph_render_static(0, true);
-		L->GMLight.r_dsgraph_render_dynamic(0, true);
-	}
-	RCache.arm_smap_null_ps(false);
-	xrDX12::CDx12Backend::Instance().ResetScissor();
-
-	phase = PHASE_NORMAL;
-	RCache.set_xform_world(Fidentity);
-	RCache.set_xform_view(Device.m_rt_view.mView);
-	RCache.set_xform_project(Device.m_rt_view.mProject);
-}
+void CRender::render_lights_shadowmaps(light_Package& /*LP*/) {}
 
 void CRender::render_lights(light_Package& LP)
 {
@@ -1733,47 +2053,89 @@ void CRender::render_lights(light_Package& LP)
 		if (ps_r4_volumetric_froxels && TargetMain->m_froxels)
 			TargetMain->m_froxels->CollectDynamicLights(LP.v_point, LP.v_spot);
 
-		for (light* L : LP.v_point)    if (L) s_frameClusterPts.push_back(L);
-		for (light* L : LP.v_spot)     if (L) s_frameClusterSpots.push_back(L);
-		for (light* L : LP.v_shadowed) if (L) s_frameClusterShadowed.push_back(L);
+		for (light* L : LP.v_point)    if (L && L->vis.visible) s_frameClusterPts.push_back(L);
+		for (light* L : LP.v_spot)     if (L && L->vis.visible) s_frameClusterSpots.push_back(L);
+		for (light* L : LP.v_shadowed) if (L && L->vis.visible) s_frameClusterShadowed.push_back(L);
 	}
 
-	// 1. Shadowed dynamic lights
-	if (!LP.v_shadowed.empty())
+	// 1. Shadowed dynamic lights (multi-batch atlas: every visible shadowed light gets a real shadow map)
+	if (!LP.v_shadowed.empty() && TargetMain && TargetMain->rt_smap_depth)
 	{
-		render_lights_shadowmaps(LP);
-
-		// Feed rendered shadowed spots into Froxels + Shadowed Dynamic Lights PBR before clearing
-		if (ps_r4_native_graphics && TargetMain && TargetMain->rt_smap_depth && TargetMain->rt_smap_depth->pSurface)
+		static xr_vector<light*> batchLights;
+		while (!LP.v_shadowed.empty())
 		{
-			xr_vector<light*> renderedSpots;
-			renderedSpots.reserve(LP.v_shadowed.size());
-			for (light* L : LP.v_shadowed)
-			{
-				if (L && L->X.S.size > 0)
-					renderedSpots.push_back(L);
-			}
-			if (!renderedSpots.empty())
-			{
-				auto* atlasRt = TargetMain->rt_smap_depth->pSurface->renderTarget;
-				if (ps_r4_volumetric_froxels && TargetMain->m_froxels)
-					TargetMain->m_froxels->AccumulateShadowedSpots(renderedSpots, atlasRt);
-			}
-		}
+			batchLights.clear();
+			const u16 sid = LP.v_shadowed.back()->vis.smap_ID;
 
-		for (light* L : LP.v_shadowed)
-		{
-			if (!L || !ViewBase.testSphere_dirty(L->position, L->range))
-				continue;
-			const BOOL savedShadow = L->flags.bShadow;
-			if (L->X.S.size == 0)
-				L->flags.bShadow = FALSE;
-			auto doLight = [&]() { Target->accum_spot(L); };
 			TargetMain->SetActive();
-			doLight();
-			if (Device.m_SecondViewport.dual_accum)
-				Device.m_SecondViewport.dual_accum(doLight);
-			L->flags.bShadow = savedShadow;
+			TargetMain->phase_smap_spot_clear(TargetMain->rt_smap_depth);
+			phase = PHASE_SMAP;
+			RCache.arm_smap_null_ps(ps_r__smap_null_ps != 0);
+
+			while (!LP.v_shadowed.empty() && LP.v_shadowed.back()->vis.smap_ID == sid)
+			{
+				light* L = LP.v_shadowed.back();
+				LP.v_shadowed.pop_back();
+				if (!L || L->X.S.size == 0)
+					continue;
+
+				const bool hasCasters =
+					!L->GMLight.RGraph.mapStaticPasses[0][0].empty() ||
+					!L->GMLight.RGraph.mapDynamicPasses[0][0].empty() ||
+					!L->GMLight.RGraph.mapStaticPasses[1][0].empty() ||
+					!L->GMLight.RGraph.mapDynamicPasses[1][0].empty() ||
+					!L->GMLight.RGraph.mapStaticSorted.Sorted.empty() ||
+					!L->GMLight.RGraph.mapDynamicSorted.Sorted.empty();
+
+				if (hasCasters)
+				{
+					TargetMain->phase_smap_spot(L);
+					RCache.set_xform_world(Fidentity);
+					RCache.set_xform_view(L->X.S.view);
+					RCache.set_xform_project(L->X.S.project);
+					L->GMLight.r_dsgraph_render_static(0, false);
+					L->GMLight.r_dsgraph_render_dynamic(0, true);
+
+					if (Details && Details->dtFS && CheckGrassShadowR5(L, ViewBase) && L->flags.bShadow && !LightHasDecorObjectR5(L))
+					{
+						Details->fade_distance = -1.0f;
+						Details->light_position.set(L->position);
+						Details->hw_Render(L);
+					}
+					L->X.S.transluent = FALSE;
+					batchLights.push_back(L);
+				}
+				else
+				{
+					// Even if no casters fell in this light's frustum, keep it lit (empty depth = unoccluded in atlas)
+					batchLights.push_back(L);
+				}
+			}
+
+			RCache.arm_smap_null_ps(false);
+			xrDX12::CDx12Backend::Instance().ResetScissor();
+			phase = PHASE_NORMAL;
+			RCache.set_xform_world(Fidentity);
+			RCache.set_xform_view(Device.m_rt_view.mView);
+			RCache.set_xform_project(Device.m_rt_view.mProject);
+
+			if (!batchLights.empty())
+			{
+				if (ps_r4_native_graphics && ps_r4_volumetric_froxels && TargetMain->m_froxels &&
+					TargetMain->rt_smap_depth->pSurface && TargetMain->rt_smap_depth->pSurface->renderTarget)
+				{
+					TargetMain->m_froxels->AccumulateShadowedSpots(batchLights, TargetMain->rt_smap_depth->pSurface->renderTarget);
+				}
+
+				for (light* L : batchLights)
+				{
+					auto doLight = [&]() { Target->accum_spot(L); };
+					TargetMain->SetActive();
+					doLight();
+					if (Device.m_SecondViewport.dual_accum)
+						Device.m_SecondViewport.dual_accum(doLight);
+				}
+			}
 		}
 		LP.v_shadowed.clear();
 	}
@@ -1781,7 +2143,7 @@ void CRender::render_lights(light_Package& LP)
 	// 2. Unshadowed point lights
 	for (light* L : LP.v_point)
 	{
-		if (!L || !ViewBase.testSphere_dirty(L->position, L->range))
+		if (!L || !L->vis.visible)
 			continue;
 		auto doLight = [&]() { Target->accum_point(L); };
 		TargetMain->SetActive();
@@ -1794,7 +2156,7 @@ void CRender::render_lights(light_Package& LP)
 	// 3. Unshadowed spot lights
 	for (light* L : LP.v_spot)
 	{
-		if (!L || !ViewBase.testSphere_dirty(L->position, L->range))
+		if (!L || !L->vis.visible)
 			continue;
 		auto doLight = [&]() { Target->accum_spot(L); };
 		TargetMain->SetActive();

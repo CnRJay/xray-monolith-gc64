@@ -15,10 +15,11 @@ IC HRESULT CreateQuery(ID3DQuery** ppQuery, D3DQUERYTYPE /*Type*/)
 
 IC HRESULT GetData(ID3DQuery* pQuery, void* pData, UINT DataSize, UINT /*Flags*/ = 0)
 {
+	const u64 val = pQuery ? pQuery->result : 1000ull;
 	if (pData && DataSize >= sizeof(u64))
-		*static_cast<u64*>(pData) = pQuery ? pQuery->result : 1;
+		*static_cast<u64*>(pData) = val;
 	else if (pData && DataSize >= sizeof(u32))
-		*static_cast<u32*>(pData) = pQuery ? static_cast<u32>(pQuery->result) : 1;
+		*static_cast<u32*>(pData) = static_cast<u32>(val);
 	return S_OK;
 }
 
@@ -29,7 +30,8 @@ IC HRESULT BeginQuery(ID3DQuery* /*pQuery*/)
 
 IC HRESULT EndQuery(ID3DQuery* pQuery)
 {
-	if (pQuery) pQuery->result = 1;
+	// Fail-open (> cullfragments=4 in light_vis.cpp) until native DX12 GPU OCCQ query heap is wired
+	if (pQuery) pQuery->result = 1000ull;
 	return S_OK;
 }
 

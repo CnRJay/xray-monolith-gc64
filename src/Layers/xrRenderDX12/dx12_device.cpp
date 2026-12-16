@@ -972,6 +972,7 @@ namespace xrDX12
 		if (syncInterval == 0 && m_caps.supportsTearing && m_windowed)
 			presentFlags |= DXGI_PRESENT_ALLOW_TEARING;
 
+		m_lastPresentedBackBufferIndex = m_backBufferIndex;
 		hr = m_swapChain->Present(syncInterval, presentFlags);
 #if XRCORE_PROFILER == PROFILER_OPTICK
 		OPTICK_GPU_FLIP(m_swapChain.Get());
@@ -1161,6 +1162,9 @@ namespace xrDX12
 		auto& q = m_queues[int(queue)];
 		if (!q.fence || fenceValue == 0)
 			return;
+		if (q.fence->GetCompletedValue() >= fenceValue)
+			return;
+		std::lock_guard<std::mutex> lock(q.waitMutex);
 		if (q.fence->GetCompletedValue() < fenceValue)
 		{
 			q.fence->SetEventOnCompletion(fenceValue, q.fenceEvent);
@@ -1318,6 +1322,12 @@ namespace xrDX12
 	ID3D12Resource* CDx12Device::GetCurrentBackBuffer() const
 	{
 		return m_backBuffers[m_backBufferIndex].Get();
+	}
+
+	ID3D12Resource* CDx12Device::GetLastPresentedBackBuffer() const
+	{
+		const uint32_t idx = (m_lastPresentedBackBufferIndex < kMaxFramesInFlight) ? m_lastPresentedBackBufferIndex : m_backBufferIndex;
+		return m_backBuffers[idx].Get();
 	}
 
 	D3D12_CPU_DESCRIPTOR_HANDLE CDx12Device::GetCurrentBackBufferRtv() const
