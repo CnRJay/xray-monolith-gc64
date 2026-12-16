@@ -109,27 +109,25 @@ Higher FPS, smoother combat, faster loading, 64-bit script memory, 3D volumetric
 
 | Average FPS | 1% Lows | Heavy Stutters (> 50 ms) | MO2 Startup Scan |
 | :---: | :---: | :---: | :---: |
-| **~+35-40%** | **~3x Higher** | **~28 -> 0** | **~3x Faster** |
-| `~97 -> ~136-154 FPS` | `~23 -> ~68 FPS` | `3,000-frame capture` | `~17.5 s -> ~5.2-6.3 s` |
+| **~+70-90%** | **~4.5-5.5x Higher** | **~28 -> 0** | **~3x Faster** |
+| `~97 -> ~163-187 FPS` | `~23 -> ~106-133 FPS` | `9,000-frame captures` | `~17.5 s -> ~5.2-6.3 s` |
 
 </div>
 
 > [!NOTE]
-> **Disclaimer:** These numbers are rough, non-exact reference figures from a single heavily modded **G.A.M.M.A.** test install (Ryzen 9 9950X3D, 1440p DX11, Rookie Village / Cordon AI combat, 3,000-frame Optick captures on `ProfiledDX11`). Actual performance **will vary depending on your CPU, GPU, resolution, settings, and modlist**. The standard `DX11` release build (without profiling) has slightly lower CPU overhead than `ProfiledDX11`.
+> **Disclaimer:** These numbers are rough, non-exact reference figures from a single heavily modded **G.A.M.M.A.** + **Atmospherics 2.69** + **SSS 24** test install (Ryzen 9 9950X3D, 1440p DX11, native resolution with TAA, 3,000-frame Optick captures per scene on `ProfiledDX11`). Actual performance **will vary depending on your CPU, GPU, resolution, settings, and modlist**. The standard `DX11` release build (without profiling) has slightly lower CPU/GPU overhead than `ProfiledDX11`, and enabling DLSS or FSR increases GPU-bound FPS further.
 
 <details>
 <summary><b>View Detailed Reference Tables</b></summary>
 <br />
 
-#### In-Game Frame Pacing (3,000-Frame Test Runs)
-| Metric | Earlier Baseline | Current Build (`ProfiledDX11`) | Approximate Change |
-| :--- | :---: | :---: | :---: |
-| **Average FPS** | ~97 FPS | **~136-154 FPS** | ~+35-40% FPS |
-| **Median FPS** | ~105 FPS | **~145 FPS** | ~+38% FPS |
-| **5% Lows** | ~56 FPS | **~99 FPS** | ~+40 FPS |
-| **1% Lows** | ~23 FPS | **~68 FPS** | ~3x smoother lows |
-| **Heavy Stutters (> 50 ms)** | ~28 per 3,000 frames | **0** | Removed in test runs |
-| **Combat Audio Overhead** | ~3.6 ms (up to ~14.5 ms) | **~0.05 ms** | ~70x faster in gunfights |
+#### In-Game Frame Pacing (v1.0.0 `ProfiledDX11`, 3,000 Frames Each)
+| Scene (1440p Native + TAA) | Average FPS | Median (p50) | 1% Lows (p99) | Spikes > 50 ms |
+| :--- | :---: | :---: | :---: | :---: |
+| **Earlier Baseline (Cordon)** | ~97 FPS (`~10.3 ms`) | ~105 FPS (`~9.5 ms`) | ~23 FPS (`~43 ms`) | ~28 |
+| **Cordon (Cloudy)** | **176.6 FPS** (`5.66 ms`) | **173.1 FPS** (`5.78 ms`) | **115.1 FPS** (`8.69 ms`) | **0** |
+| **Cordon (Heavy Storm)** | **162.7 FPS** (`6.14 ms`) | **159.5 FPS** (`6.27 ms`) | **105.8 FPS** (`9.45 ms`) | **0** |
+| **Rostok / 100 Rads Bar (Cloudy)** | **186.7 FPS** (`5.36 ms`) | **189.0 FPS** (`5.29 ms`) | **133.2 FPS** (`7.51 ms`) | **0** |
 
 #### Startup & Level Loading (G.A.M.M.A. via Mod Organizer 2, ~149k Files)
 | Load Stage | Before | After | Approximate Change |
@@ -137,6 +135,7 @@ Higher FPS, smoother combat, faster loading, 64-bit script memory, 3D volumetric
 | **Initial File/Mod Scan (`Init FileSystem`)** | ~17.5 s | **~5.2-6.3 s** | ~3x faster (~11-12 s saved) |
 | **Tree Geometry Prep (`TREE-IB`)** | ~73 ms | **~28-35 ms** | ~2.3x faster |
 | **Terrain Occlusion Build (`HOM`)** | ~119 ms | **~9 ms** | ~13x faster |
+| **Combat Audio Overhead** | ~3.6 ms (up to ~14.5 ms) | **~0.05 ms** | ~70x faster in gunfights |
 
 </details>
 
