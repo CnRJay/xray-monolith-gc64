@@ -298,10 +298,51 @@ void CDX11ShaderCache::Initialize()
 	m_manifestDirty.store(false, std::memory_order_relaxed);
 
 	CleanupLegacyCacheDir();
+	DetectGBufferEncoding();
 	LoadManifestFromDisk();
 	LoadCacheFromDisk();
 
 	m_initialized = true;
+}
+
+void CDX11ShaderCache::DetectGBufferEncoding()
+{
+	m_gbufStereographic = false;
+	m_gbufHemiSq = false;
+
+	const std::string gbufPath = ResolveNativeRelPath("gbuffer_stage.h");
+	auto file = GetOrLoadSourceFile(gbufPath);
+	if (file && file->exists && !file->bytes.empty())
+	{
+		const char* src = reinterpret_cast<const char*>(file->bytes.data());
+		if (strstr(src, "dot(norm, norm)") != nullptr &&
+			(strstr(src, "1.0f + k") != nullptr || strstr(src, "1.0 + k") != nullptr))
+		{
+			m_gbufStereographic = true;
+		}
+		if (strstr(src, "return he * he;") != nullptr)
+		{
+			m_gbufHemiSq = true;
+		}
+	}
+	Msg("* [ShaderCache] Active G-Buffer encoding: %s normals, %s hemi.",
+		m_gbufStereographic ? "stereographic" : "spherical",
+		m_gbufHemiSq ? "squared" : "linear");
+}
+
+void CDX11ShaderCache::BuildNativeMacros(const D3D_SHADER_MACRO* userDefines, std::vector<D3D_SHADER_MACRO>& outMacros) const
+{
+	outMacros.clear();
+	if (userDefines)
+	{
+		for (const D3D_SHADER_MACRO* m = userDefines; m->Name != nullptr; ++m)
+			outMacros.push_back(*m);
+	}
+	if (m_gbufStereographic)
+		outMacros.push_back({ "NATIVE_GBUF_STEREOGRAPHIC", "1" });
+	if (m_gbufHemiSq)
+		outMacros.push_back({ "NATIVE_GBUF_HEMI_SQ", "1" });
+	outMacros.push_back({ nullptr, nullptr });
 }
 
 void CDX11ShaderCache::Shutdown()
@@ -342,6 +383,7 @@ void CDX11ShaderCache::OnDeviceReset()
 		std::lock_guard<std::mutex> lock(m_vfsMutex);
 		m_sourceCache.clear();
 	}
+	DetectGBufferEncoding();
 	QueryGpuSignature(m_gpuVendorId, m_gpuDeviceId, m_gpuRevision, m_gpuDriverVer);
 	PrewarmNativeShaders();
 }
@@ -1035,12 +1077,16 @@ bool CDX11ShaderCache::CompileOrLoadFromFile(
 		? (compileFlags | D3DCOMPILE_DEBUG | D3DCOMPILE_SKIP_OPTIMIZATION)
 		: compileFlags;
 
+	std::vector<D3D_SHADER_MACRO> mergedMacros;
+	BuildNativeMacros(pDefines, mergedMacros);
+	const D3D_SHADER_MACRO* effectiveDefines = (mergedMacros.size() > 1) ? mergedMacros.data() : nullptr;
+
 	SKey key{};
 	if (useCache)
 	{
 		key = ComputeShaderKey(
 			file->bytes.data(), file->dataSize, file->includes, parentDir,
-			pEntryPoint, pTarget, pDefines, effectiveFlags);
+			pEntryPoint, pTarget, effectiveDefines, effectiveFlags);
 
 		std::vector<u8> cached;
 		if (LookupBytecode(key, cached))
@@ -1065,7 +1111,7 @@ bool CDX11ShaderCache::CompileOrLoadFromFile(
 		file->bytes.data(),
 		file->dataSize,
 		relPathOrName,
-		pDefines,
+		effectiveDefines,
 		&includer,
 		pEntryPoint,
 		pTarget,
@@ -1212,8 +1258,10 @@ void CDX11ShaderCache::PrewarmNativeShaders()
 			continue;
 
 		++totalExisting;
-		D3D_SHADER_MACRO macros[2] = { { d.macroName, d.macroVal }, { nullptr, nullptr } };
-		const D3D_SHADER_MACRO* pDefs = d.macroName ? macros : nullptr;
+		D3D_SHADER_MACRO baseMacros[2] = { { d.macroName, d.macroVal }, { nullptr, nullptr } };
+		std::vector<D3D_SHADER_MACRO> mergedMacros;
+		BuildNativeMacros(d.macroName ? baseMacros : nullptr, mergedMacros);
+		const D3D_SHADER_MACRO* pDefs = (mergedMacros.size() > 1) ? mergedMacros.data() : nullptr;
 		const std::string parentDir = GetDirPrefix(f->normRelPath);
 		const SKey key = ComputeShaderKey(
 			f->bytes.data(), f->dataSize, f->includes, parentDir,
@@ -1251,8 +1299,10 @@ void CDX11ShaderCache::PrewarmNativeShaders()
 			for (size_t i = r.begin(); i != r.end(); ++i)
 			{
 				const SCompiledJob& job = jobs[i];
-				D3D_SHADER_MACRO macros[2] = { { job.desc.macroName, job.desc.macroVal }, { nullptr, nullptr } };
-				const D3D_SHADER_MACRO* pDefs = job.desc.macroName ? macros : nullptr;
+				D3D_SHADER_MACRO baseMacros[2] = { { job.desc.macroName, job.desc.macroVal }, { nullptr, nullptr } };
+				std::vector<D3D_SHADER_MACRO> mergedMacros;
+				BuildNativeMacros(job.desc.macroName ? baseMacros : nullptr, mergedMacros);
+				const D3D_SHADER_MACRO* pDefs = (mergedMacros.size() > 1) ? mergedMacros.data() : nullptr;
 
 				CCachedShaderInclude includer(*this, job.parentDir);
 				ID3DBlob* blob = nullptr;

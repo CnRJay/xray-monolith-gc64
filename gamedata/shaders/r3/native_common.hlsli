@@ -36,25 +36,42 @@ static const float HIZ_SKY_DEPTH = 65000.0f;
 
 float3 UnpackGBufNormal(float2 enc)
 {
+#ifdef NATIVE_GBUF_STEREOGRAPHIC
+    float k = dot(enc, enc);
+    float3 n = float3(2.0f * enc, k - 1.0f) / (1.0f + k);
+    float lenSq = dot(n, n);
+    return (lenSq > 1e-6f) ? (n * rsqrt(lenSq)) : float3(0.0f, 0.0f, -1.0f);
+#else
     float2 theta;
     sincos(enc.x * 3.14159f, theta.x, theta.y);
     float2 phi = float2(sqrt(max(1.0f - enc.y * enc.y, 0.0f)), enc.y);
     float3 n = float3(theta.y * phi.x, theta.x * phi.x, phi.y);
     float lenSq = dot(n, n);
     return (lenSq > 1e-6f) ? (n * rsqrt(lenSq)) : float3(0.0f, 0.0f, -1.0f);
+#endif
 }
 
 float2 PackGBufNormal(float3 n)
 {
     float lenSq = dot(n, n);
     n = (lenSq > 1e-6f) ? (n * rsqrt(lenSq)) : float3(0.0f, 0.0f, -1.0f);
+#ifdef NATIVE_GBUF_STEREOGRAPHIC
+    n.xy = lerp(n.xy, float2(1.4142e-3f, 0.0f), step(0.999999f, n.z));
+    return n.xy / (1.0f - min(n.z, 0.999999f));
+#else
     float2 xy = (abs(n.x) + abs(n.y) < 1e-5f) ? float2(1e-5f, 0.0f) : n.xy;
     return float2(atan2(xy.y, xy.x) / 3.14159f, clamp(n.z, -1.0f, 1.0f));
+#endif
 }
 
 float UnpackGBufHemi(float mtlHemi)
 {
-    return float((asuint(mtlHemi) >> 13u) & 255u) * (1.0f / 254.8f);
+    float he = float((asuint(mtlHemi) >> 13u) & 255u) * (1.0f / 254.8f);
+#ifdef NATIVE_GBUF_HEMI_SQ
+    return he * he;
+#else
+    return he;
+#endif
 }
 
 float UnpackGBufMtl(float mtlHemi)

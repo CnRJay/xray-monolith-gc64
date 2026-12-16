@@ -177,7 +177,14 @@ void dxRenderDeviceRender::ValidateHW() {}
 void dxRenderDeviceRender::SetupStates() {}
 void dxRenderDeviceRender::overdrawBegin() {}
 void dxRenderDeviceRender::overdrawEnd() {}
-void dxRenderDeviceRender::OnAssetsChanged() {}
+void dxRenderDeviceRender::OnAssetsChanged()
+{
+	if (Resources)
+	{
+		Resources->m_textures_description.UnLoad();
+		Resources->m_textures_description.Load();
+	}
+}
 void dxRenderDeviceRender::LowLatencySimulationEnd()
 {
 	auto& dev = xrDX12::CDx12Device::Instance();

@@ -41,12 +41,19 @@ struct SWgiLight
 
 float3 WGI_UnpackNormal(float2 enc)
 {
+#ifdef NATIVE_GBUF_STEREOGRAPHIC
+    float k = dot(enc, enc);
+    float3 n = float3(2.0f * enc, k - 1.0f) / (1.0f + k);
+    float lenSq = dot(n, n);
+    return (lenSq > 1e-6f) ? (n * rsqrt(lenSq)) : float3(0.0f, 0.0f, -1.0f);
+#else
     float2 theta;
     sincos(enc.x * 3.14159f, theta.x, theta.y);
     float2 phi = float2(sqrt(max(1.0f - enc.y * enc.y, 0.0f)), enc.y);
     float3 n = float3(theta.y * phi.x, theta.x * phi.x, phi.y);
     float lenSq = dot(n, n);
     return (lenSq > 1e-6f) ? (n * rsqrt(lenSq)) : float3(0.0f, 0.0f, -1.0f);
+#endif
 }
 
 float3 WGI_ReconstructViewPos(float2 uv, float viewZ)

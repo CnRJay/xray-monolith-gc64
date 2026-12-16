@@ -562,7 +562,7 @@ void CResourceManager::Evict()
 }
 
 void CResourceManager::EvictStalledTextures() {
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
   if (!ps_r__tex_evict_enabled)
     return;
 #ifdef DEBUG

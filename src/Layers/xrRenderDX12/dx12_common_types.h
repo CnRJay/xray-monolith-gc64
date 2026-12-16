@@ -192,7 +192,7 @@ namespace xrDX12
 		switch (static_cast<u32>(fmt))
 		{
 		case D3DFMT_A8R8G8B8:
-		case D3DFMT_X8R8G8B8:       return DXGI_FORMAT_B8G8R8A8_UNORM;
+		case D3DFMT_X8R8G8B8:
 		case D3DFMT_A8B8G8R8:
 		case D3DFMT_X8B8G8R8:       return DXGI_FORMAT_R8G8B8A8_UNORM;
 		case D3DFMT_R16F:           return DXGI_FORMAT_R16_FLOAT;
@@ -209,7 +209,7 @@ namespace xrDX12
 		case D3DFMT_L16:            return DXGI_FORMAT_R16_UNORM;
 		case D3DFMT_V8U8:           return DXGI_FORMAT_R8G8_SNORM;
 		case D3DFMT_Q8W8V8U8:       return DXGI_FORMAT_R8G8B8A8_SNORM;
-		case D3DFMT_V16U16:         return DXGI_FORMAT_R16G16_SNORM;
+		case D3DFMT_V16U16:         return DXGI_FORMAT_R11G11B10_FLOAT;
 		case D3DFMT_D24S8:
 		case D3DFMT_D24X8:
 		case MAKEFOURCC('D','F','2','4'):

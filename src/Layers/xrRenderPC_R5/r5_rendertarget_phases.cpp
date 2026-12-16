@@ -1378,7 +1378,7 @@ void CRenderTarget::phase_combine()
 	}
 
 	clear_rt_neutral(rt_Generic_0, 0.0f, 0.0f, 0.0f, 0.0f);
-	clear_rt_neutral(rt_Generic_1, 127.0f / 255.0f, 127.0f / 255.0f, 0.0f, 127.0f / 255.0f);
+	clear_rt_neutral(rt_Generic_1, 0.0f, 0.0f, 0.0f, 0.0f);
 	u_setrt(rt_Generic_0, rt_Generic_1, rt_Heat, baseZB);
 	RCache.set_CullMode(CULL_NONE);
 	RCache.set_Stencil(FALSE);
@@ -1511,9 +1511,21 @@ void CRenderTarget::phase_combine()
 		if (hasWgiIbl)
 			wgiCb = xrDX12::NativePass::UploadCB(&wgiSrc->GetSpecFallbackCB(), sizeof(CNativeWorldGI::SWgiSpecFallbackCB));
 
+		auto ssrEnv0 = texSrvBind(t_envmap_0);
+		auto ssrEnv1 = texSrvBind(t_envmap_1);
+		if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv && g_pGamePersistent->Environment().CurrentEnv->m_pDescriptorMixer)
+		{
+			auto& envdescren = *reinterpret_cast<dxEnvDescriptorMixerRender*>(&*g_pGamePersistent->Environment().CurrentEnv->m_pDescriptorMixer);
+			const STextureList& sky_textures = (CRenderThread::IsOnRenderThread() && envdescren.rt_snapshot_valid)
+				? envdescren.rt_sky_r_textures : envdescren.sky_r_textures;
+			if (sky_textures.size() >= 1 && sky_textures[0].second && sky_textures[0].second->get_SRView())
+				ssrEnv0 = texSrvBind(sky_textures[0].second);
+			if (sky_textures.size() >= 2 && sky_textures[1].second && sky_textures[1].second->get_SRView())
+				ssrEnv1 = texSrvBind(sky_textures[1].second);
+		}
 		m_native_gfx->DispatchSSR(
 			posRt, colRt, genTmp, mvRt,
-			texSrvBind(t_envmap_0), texSrvBind(t_envmap_1), lum0Rt, svp_pass,
+			ssrEnv0, ssrEnv1, lum0Rt, svp_pass,
 			wgiCb,
 			hasWgiIbl ? wgiSrc->GetClipmapRadSrv(0) : xrDX12::NativePass::SSrvBind::Null(),
 			hasWgiIbl ? wgiSrc->GetClipmapRadSrv(1) : xrDX12::NativePass::SSrvBind::Null());

@@ -288,7 +288,7 @@ void CBlender_BmmD::Compile(CBlender_Compile& C)
 		C.r_dx10Texture("s_puddles_normal", "fx\\water_normal");
 		C.r_dx10Texture("s_puddles_perlin", "fx\\puddles_perlin");
 		C.r_dx10Texture("s_puddles_mask", strconcat(sizeof(mask), mask, C.L_textures[0].c_str(), "_puddles_mask"));
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 		if (RImplementation.o.ssfx_terrain && RImplementation.o.ssfx_rain_ripples)
 			C.r_dx10Texture("s_rainsplash", r2_RT_ssfx_rain_ripples);
 		else
