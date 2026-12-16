@@ -47,9 +47,6 @@ Higher FPS, smoother combat, faster loading, 64-bit script memory, 3D volumetric
 
 </div>
 
-> [!TIP]
-> **G.A.M.M.A. / MO2 Users:** This build is plug-and-play (including **3DSS**, **SSS 24**, and **Atmospherics 2.69** support). **Delete your existing `ANOMALY/gamedata/` folder first** (your MO2 mods live in `GAMMA/mods/`, not here), then extract our `bin/` and `gamedata/` into your Anomaly root folder and launch — no manual `shaders_cache` deletion needed.
-
 ---
 
 ## Highlights
@@ -153,7 +150,7 @@ Higher FPS, smoother combat, faster loading, 64-bit script memory, 3D volumetric
 
 ## Installation
 
-1. **Back up** your existing `bin/` and `gamedata/` folders in your Anomaly root directory (optional, in case you want to roll back — or required if you manually install loose mods into `ANOMALY/gamedata/` without MO2).
+1. **Back up** your existing `bin/` and `gamedata/` folders in your Anomaly root directory (optional, in case you want to roll back or required if you manually install loose mods into `ANOMALY/gamedata/` without MO2).
 2. **Delete your existing `ANOMALY/gamedata/` folder** (MO2 / G.A.M.M.A. users):
    - *All MO2 / G.A.M.M.A. mods live in `GAMMA/mods/`, not in `ANOMALY/gamedata/`. Deleting `ANOMALY/gamedata/` before extracting prevents leftover scripts or shaders from older engine builds or earlier betas (like removed scope/shader files) from causing conflicts.*
 3. **Download** the release `.zip` from the [Releases page](https://github.com/CnRJay/xray-monolith-gc64/releases):
