@@ -467,6 +467,48 @@ void CRenderTarget::SetActive(bool force)
 	HW.pBaseRT = baseRT;
 	HW.pBaseZB = baseZB;
 
+	auto syncGenericOverrides = [this]()
+	{
+		static const shared_str rtNameGeneric0(r2_RT_generic0);
+		static const shared_str rtNameGeneric(r2_RT_generic);
+		static const shared_str rtNameAlbedo(r2_RT_albedo);
+		static const shared_str rtNamePos(r2_RT_P);
+		static const shared_str rtNameSceneAA(r2_RT_scene_aa);
+		static const shared_str rtNameSceneFinal(r2_RT_scene_final);
+		static const shared_str rtNameUpscaledPos(r2_RT_upscaled_pos);
+		static const shared_str rtNameUpscaledHeat(r2_RT_upscaled_heat);
+		if (rt_Generic_0 && rt_Generic_0->pTexture)
+			RCache.override_Texture(rtNameGeneric0, rt_Generic_0->pTexture);
+		if (rt_Generic && rt_Generic->pTexture)
+			RCache.override_Texture(rtNameGeneric, rt_Generic->pTexture);
+		if (rt_Color && rt_Color->pTexture)
+			RCache.override_Texture(rtNameAlbedo, rt_Color->pTexture);
+		if (rt_Position && rt_Position->pTexture)
+			RCache.override_Texture(rtNamePos, rt_Position->pTexture);
+		if (isMain && !IsScaled())
+		{
+			if (rt_Generic_0 && rt_Generic_0->pTexture)
+				RCache.override_Texture(rtNameSceneAA, rt_Generic_0->pTexture);
+			if (rt_Position && rt_Position->pTexture)
+				RCache.override_Texture(rtNameUpscaledPos, rt_Position->pTexture);
+			if (rt_Heat && rt_Heat->pTexture)
+				RCache.override_Texture(rtNameUpscaledHeat, rt_Heat->pTexture);
+			if (rt_Color && rt_Color->pTexture)
+				RCache.override_Texture(rtNameSceneFinal, rt_Color->pTexture);
+		}
+		else if (isMain)
+		{
+			if (rt_scene_aa && rt_scene_aa->pTexture)
+				RCache.override_Texture(rtNameSceneAA, rt_scene_aa->pTexture);
+			if (rt_upscaled_pos && rt_upscaled_pos->pTexture)
+				RCache.override_Texture(rtNameUpscaledPos, rt_upscaled_pos->pTexture);
+			if (rt_upscaled_heat && rt_upscaled_heat->pTexture)
+				RCache.override_Texture(rtNameUpscaledHeat, rt_upscaled_heat->pTexture);
+			if (rt_scene_final && rt_scene_final->pTexture)
+				RCache.override_Texture(rtNameSceneFinal, rt_scene_final->pTexture);
+		}
+	};
+
 	if (!force && RImplementation.Target == this)
 	{
 		if (dwWidth != Width || dwHeight != Height)
@@ -499,6 +541,7 @@ void CRenderTarget::SetActive(bool force)
 			if (kv.first && kv.second && kv.second->pSurface)
 				kv.first->surface_set(kv.second->pSurface);
 		}
+		syncGenericOverrides();
 		RCache.MarkRTDirty();
 		return;
 	}
@@ -538,6 +581,7 @@ void CRenderTarget::SetActive(bool force)
 		if (kv.first && kv.second && kv.second->pSurface)
 			kv.first->surface_set(kv.second->pSurface);
 	}
+	syncGenericOverrides();
 	RCache.Invalidate(false);
 	RCache.MarkRTDirty();
 }

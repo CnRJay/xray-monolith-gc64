@@ -310,6 +310,22 @@ namespace xrDX12
 				return false;
 			m_immCmdLists[i]->Close();
 		}
+
+		for (uint32_t i = 0; i < kUploadBatchSlots; ++i)
+		{
+			m_uploadBatchFences[i] = 0;
+			if (FAILED(m_device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&m_uploadBatchAllocators[i]))))
+				return false;
+			if (FAILED(m_device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, m_uploadBatchAllocators[i].Get(), nullptr, IID_PPV_ARGS(&m_uploadBatchCmdLists[i]))))
+				return false;
+			m_uploadBatchCmdLists[i]->Close();
+		}
+		m_uploadBatchCursor = 0;
+		m_uploadBatchSlot = 0;
+		m_uploadBatchOpen = false;
+		m_uploadBatchOps = 0;
+		m_uploadBatchBytes = 0;
+		m_uploadBatchStaging.clear();
 		return true;
 	}
 
@@ -631,6 +647,19 @@ namespace xrDX12
 		for (uint32_t i = 0; i < kMaxFramesInFlight; ++i)
 			m_frameTimestampWritten[i] = 0;
 
+		for (uint32_t i = 0; i < kUploadBatchSlots; ++i)
+		{
+			m_uploadBatchCmdLists[i].Reset();
+			m_uploadBatchAllocators[i].Reset();
+			m_uploadBatchFences[i] = 0;
+		}
+		for (auto& s : m_uploadBatchStaging)
+			s.Reset();
+		m_uploadBatchStaging.clear();
+		m_uploadBatchOpen = false;
+		m_uploadBatchOps = 0;
+		m_uploadBatchBytes = 0;
+
 		for (int i = 0; i < 3; ++i)
 		{
 			m_immFenceValues[i] = 0;
@@ -794,6 +823,9 @@ namespace xrDX12
 
 		if (m_frameActive.load(std::memory_order_acquire))
 			return true;
+
+		// Submit any pending startup/load/background texture & buffer upload batch before recording the frame
+		FlushUploadBatch(false);
 
 		// Wait for the previous submission that used this frame slot (Direct + AsyncCompute)
 		const uint64_t waitVal = m_frameFenceValues[m_frameIndex].load(std::memory_order_acquire);
@@ -1138,6 +1170,7 @@ namespace xrDX12
 
 	void CDx12Device::FlushAllQueues()
 	{
+		FlushUploadBatch(false);
 		for (int i = 0; i < 3; ++i)
 		{
 			if (m_queues[i].queue && m_queues[i].fence)
@@ -1173,22 +1206,108 @@ namespace xrDX12
 		return fenceVal;
 	}
 
+	void CDx12Device::FlushUploadBatchLocked(bool waitForCpu)
+	{
+		if (!m_uploadBatchOpen)
+			return;
+
+		const uint32_t slot = m_uploadBatchSlot;
+		ID3D12GraphicsCommandList* cmd = m_uploadBatchCmdLists[slot].Get();
+		m_uploadBatchOpen = false;
+		m_uploadBatchOps = 0;
+		m_uploadBatchBytes = 0;
+
+		uint64_t signaled = 0;
+		if (cmd && SUCCEEDED(cmd->Close()))
+		{
+			ID3D12CommandList* lists[1] = { cmd };
+			m_queues[int(EQueueType::Direct)].queue->ExecuteCommandLists(1, lists);
+			signaled = SignalQueue(EQueueType::Direct);
+			m_uploadBatchFences[slot] = signaled;
+			if (waitForCpu && signaled > 0)
+				WaitForCpu(EQueueType::Direct, signaled);
+		}
+		else
+		{
+			Msg("! [DX12] FlushUploadBatchLocked: Close() failed (slot=%u)", slot);
+		}
+
+		auto& alloc = CDx12Allocator::Instance();
+		for (auto& s : m_uploadBatchStaging)
+			alloc.DeferRelease(s, signaled);
+		m_uploadBatchStaging.clear();
+		alloc.ReclaimCompleted(GetSafeReclaimFence());
+
+		m_uploadBatchCursor = (slot + 1) % kUploadBatchSlots;
+	}
+
+	void CDx12Device::FlushUploadBatch(bool waitForCpu)
+	{
+		std::lock_guard<std::mutex> lock(m_uploadBatchMutex);
+		FlushUploadBatchLocked(waitForCpu);
+	}
+
 	ID3D12GraphicsCommandList* CDx12Device::BeginUploadCommands(bool& outInlineOnFrame)
 	{
-		if (m_frameActive && m_directCmdList && m_frameThreadId == GetCurrentThreadId())
+		if (m_frameActive.load(std::memory_order_acquire) && m_directCmdList && m_frameThreadId == GetCurrentThreadId())
 		{
 			outInlineOnFrame = true;
 			return m_directCmdList.Get();
 		}
+
 		outInlineOnFrame = false;
-		return BeginImmediateCommands(EQueueType::Direct);
+		m_uploadBatchMutex.lock();
+		if (!m_uploadBatchOpen)
+		{
+			const uint32_t slot = m_uploadBatchCursor;
+			if (!m_uploadBatchAllocators[slot] || !m_uploadBatchCmdLists[slot])
+			{
+				m_uploadBatchMutex.unlock();
+				return nullptr;
+			}
+			const uint64_t slotFence = m_uploadBatchFences[slot];
+			if (slotFence > 0 && GetCompletedFence(EQueueType::Direct) < slotFence)
+				WaitForCpu(EQueueType::Direct, slotFence);
+
+			if (FAILED(m_uploadBatchAllocators[slot]->Reset()) ||
+				FAILED(m_uploadBatchCmdLists[slot]->Reset(m_uploadBatchAllocators[slot].Get(), nullptr)))
+			{
+				m_uploadBatchMutex.unlock();
+				return nullptr;
+			}
+			m_uploadBatchSlot = slot;
+			m_uploadBatchOpen = true;
+			m_uploadBatchOps = 0;
+			m_uploadBatchBytes = 0;
+		}
+		return m_uploadBatchCmdLists[m_uploadBatchSlot].Get();
 	}
 
-	uint64_t CDx12Device::EndUploadCommands(bool inlineOnFrame)
+	void CDx12Device::EndUploadCommands(bool inlineOnFrame, SGpuAllocation& stagingAlloc, uint64_t stagingBytes)
 	{
 		if (inlineOnFrame)
-			return GetCurrentFrameFenceTarget();
-		return EndImmediateCommands(EQueueType::Direct, false);
+		{
+			CDx12Allocator::Instance().DeferRelease(stagingAlloc, GetCurrentFrameFenceTarget());
+			return;
+		}
+
+		if (stagingAlloc.IsValid())
+		{
+			m_uploadBatchStaging.push_back(stagingAlloc);
+			stagingAlloc.allocation = nullptr;
+			stagingAlloc.resource = nullptr;
+			stagingAlloc.sizeBytes = 0;
+		}
+
+		++m_uploadBatchOps;
+		m_uploadBatchBytes += stagingBytes;
+
+		constexpr uint32_t kMaxBatchOps = 64u;
+		constexpr uint64_t kMaxBatchBytes = 32ull * 1024ull * 1024ull;
+		if (m_uploadBatchOps >= kMaxBatchOps || m_uploadBatchBytes >= kMaxBatchBytes)
+			FlushUploadBatchLocked(false);
+
+		m_uploadBatchMutex.unlock();
 	}
 
 	ID3D12CommandQueue* CDx12Device::GetQueue(EQueueType q) const

@@ -209,6 +209,10 @@ void CRender::render_menu()
 	// Pass 1: Main menu UI -> rt_scene_aa (display res) when scaled, else rt_Generic_0
 	const bool scaledMenu = (TargetMain && TargetMain->IsScaled() && TargetMain->rt_scene_aa);
 	static const shared_str s_rtNameGeneric0(r2_RT_generic0);
+	static const shared_str s_rtNameSceneAA(r2_RT_scene_aa);
+	ref_rt& menuColorRt = scaledMenu ? TargetMain->rt_scene_aa : Target->rt_Generic_0;
+	if (!g_pGameLevel)
+		Target->clear_rt_neutral(menuColorRt, 0.0f, 0.0f, 0.0f, 0.0f);
 	if (scaledMenu)
 	{
 		TargetMain->SwitchToDisplayResolution();
@@ -234,12 +238,20 @@ void CRender::render_menu()
 	}
 
 	// Pass 3: Composite menu + distortion onto swapchain backbuffer
+	// Note: stock distort.s reads $user$generic0 while SSS 24 distort.s reads $user$scene_aa;
+	// bind both aliases to the actual Pass 1 target so menu works identically across all shader packs and upscaler modes.
 	const u32 dispW = (TargetMain && TargetMain->DisplayWidth > 0) ? TargetMain->DisplayWidth : Device.dwWidth;
 	const u32 dispH = (TargetMain && TargetMain->DisplayHeight > 0) ? TargetMain->DisplayHeight : Device.dwHeight;
 	if (scaledMenu)
 	{
 		TargetMain->SwitchToDisplayResolution();
 		RCache.override_Texture(s_rtNameGeneric0, TargetMain->rt_scene_aa->pTexture);
+		RCache.override_Texture(s_rtNameSceneAA, TargetMain->rt_scene_aa->pTexture);
+	}
+	else if (Target->rt_Generic_0 && Target->rt_Generic_0->pTexture)
+	{
+		RCache.override_Texture(s_rtNameGeneric0, Target->rt_Generic_0->pTexture);
+		RCache.override_Texture(s_rtNameSceneAA, Target->rt_Generic_0->pTexture);
 	}
 	Target->u_setrt(dispW, dispH, HW.secret_pBaseRT, nullptr, nullptr, HW.secret_pBaseZB);
 	RCache.set_Shader(Target->s_menu);

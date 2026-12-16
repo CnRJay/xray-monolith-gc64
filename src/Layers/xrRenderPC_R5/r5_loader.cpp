@@ -7,6 +7,8 @@
 #include "../xrRender/dxRenderDeviceRender.h"
 #include "../xrRenderDX12/dx12_buffer_utils.h"
 #include "../xrRenderDX12/dx12_texture.h"
+#include "../xrRenderDX12/dx12_device.h"
+#include "../xrRenderDX12/dx12_pso_cache.h"
 #include "../../xrEngine/fmesh.h"
 #include "../../xrEngine/xrLevel.h"
 #include "../../xrEngine/x_ray.h"
@@ -303,11 +305,16 @@ void CRender::level_Load(IReader* fs)
 	R_ASSERT(0 != g_pGameLevel);
 	R_ASSERT(!b_loaded);
 
+	CTimer loadTotalTimer, stageTimer;
+	loadTotalTimer.Start();
+	u32 msShaders = 0, msBuffers = 0, msVisuals = 0, msMeshlets = 0, msDetails = 0;
+
 	pApp->LoadBegin();
 	dxRenderDeviceRender::Instance().Resources->DeferredLoad(TRUE);
 	IReader* chunk = nullptr;
 
 	// 1. Level Shaders (parallel TBB pre-warm of previously seen permutations first)
+	stageTimer.Start();
 	CDX11ShaderCache::Instance().PrewarmManifest(ComputeShaderSettingsSignature());
 	g_pGamePersistent->LoadTitle();
 	{
@@ -330,6 +337,7 @@ void CRender::level_Load(IReader* fs)
 		}
 		chunk->close();
 	}
+	msShaders = stageTimer.GetElapsed_ms();
 
 	// 2. Components
 	xr_delete(Wallmarks);
@@ -344,6 +352,7 @@ void CRender::level_Load(IReader* fs)
 			tree_ib_prescan(fs);
 
 		// 3. Static Level Geometry (VB, IB, SWI)
+		stageTimer.Start();
 		g_pGamePersistent->LoadTitle();
 		{
 			CStreamReader* geom = FS.rs_open("$level$", "level.geom");
@@ -362,8 +371,10 @@ void CRender::level_Load(IReader* fs)
 				FS.r_close(geom);
 			}
 		}
+		msBuffers = stageTimer.GetElapsed_ms();
 
 		// 4. Visuals
+		stageTimer.Start();
 		g_pGamePersistent->LoadTitle();
 		chunk = fs->open_chunk(fsL_VISUALS);
 		if (chunk)
@@ -371,13 +382,18 @@ void CRender::level_Load(IReader* fs)
 			LoadVisuals(chunk);
 			chunk->close();
 		}
+		msVisuals = stageTimer.GetElapsed_ms();
 
 		// Build static level DX12 Meshlets (SM 6.6 HW AS/MS + CS ExecuteIndirect)
+		stageTimer.Start();
 		CMeshletManagerDX12::Instance().BuildFromVisuals(Visuals, nVB, nIB);
+		msMeshlets = stageTimer.GetElapsed_ms();
 
 		// 5. Grass / Details
+		stageTimer.Start();
 		g_pGamePersistent->LoadTitle();
 		Details->Load();
+		msDetails = stageTimer.GetElapsed_ms();
 
 		// Recreate per-level SSS24 water flowmap & terrain 4-layer height build shaders
 		if (o.ssfx_water)
@@ -413,10 +429,13 @@ void CRender::level_Load(IReader* fs)
 	LoadLights(fs);
 
 	CDX11ShaderCache::Instance().FlushIfDirty();
+	xrDX12::CDx12Device::Instance().FlushUploadBatch(false);
+	xrDX12::CDx12PsoCache::Instance().SaveLibraryToDisk();
 	pApp->LoadEnd();
 	b_loaded = TRUE;
 
-	Msg("* [DX12 R5] Level loaded: %u visuals, %u sectors, %u portals, %u shaders",
+	Msg("* [DX12 R5] Level loaded in %u ms (shaders=%u buffers=%u visuals=%u meshlets=%u details=%u): %u visuals, %u sectors, %u portals, %u shaders",
+		loadTotalTimer.GetElapsed_ms(), msShaders, msBuffers, msVisuals, msMeshlets, msDetails,
 		u32(Visuals.size()), u32(Sectors.size()), u32(Portals.size()), u32(Shaders.size()));
 }
 

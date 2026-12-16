@@ -116,8 +116,7 @@ namespace
 		buf.TransitionTo(cmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 		dev.FlushBarriers(cmd);
 
-		const uint64_t retireFence = dev.EndUploadCommands(inlineOnFrame);
-		xrDX12::CDx12Allocator::Instance().DeferRelease(staging, retireFence);
+		dev.EndUploadCommands(inlineOnFrame, staging, totalBytes);
 		return true;
 	}
 } // namespace

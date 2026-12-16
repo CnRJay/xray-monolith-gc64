@@ -405,7 +405,9 @@ void dxRenderDeviceRender::DeferredLoad(BOOL E)
 
 void dxRenderDeviceRender::ResourcesDeferredUpload()
 {
-	if (Resources) Resources->DeferredUpload();
+	if (Resources)
+		Resources->DeferredUpload();
+	xrDX12::CDx12Device::Instance().FlushUploadBatch(false);
 }
 
 void dxRenderDeviceRender::ResourcesDeferredUnload()

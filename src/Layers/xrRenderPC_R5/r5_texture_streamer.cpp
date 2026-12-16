@@ -611,8 +611,7 @@ bool CTextureStreamerDX12::TryLoadTexture(CTexture* tex, LPCSTR rawName, std::sh
 	}
 	dev.TransitionTexture(cmd, tailStaged.dstAlloc.resource, xrDX12::EResourceState::CopyDst, xrDX12::EResourceState::ShaderResourceAll);
 	dev.FlushBarriers(cmd);
-	const uint64_t retireFence = dev.EndUploadCommands(inlineOnFrame);
-	xrDX12::CDx12Allocator::Instance().DeferRelease(tailStaged.stagingAlloc, retireFence);
+	dev.EndUploadCommands(inlineOnFrame, tailStaged.stagingAlloc, tailStaged.bytes);
 
 	auto tailTex = std::make_shared<xrDX12::CDx12Texture>();
 	if (!tailTex->InitFromUploadedResource(tailStaged.dstAlloc, tailStaged.width, tailStaged.height, tailStaged.subMipCount, tailStaged.format))

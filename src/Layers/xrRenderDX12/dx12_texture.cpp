@@ -375,6 +375,12 @@ namespace xrDX12
 
 		bool inlineOnFrame = false;
 		ID3D12GraphicsCommandList* cmd = dev.BeginUploadCommands(inlineOnFrame);
+		if (!cmd)
+		{
+			staging.Reset();
+			m_gpuAlloc.Reset();
+			return false;
+		}
 		dev.QueueTransition(cmd, m_gpuAlloc.resource, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
 		dev.FlushBarriers(cmd);
 		D3D12_TEXTURE_COPY_LOCATION dstLoc{};
@@ -390,11 +396,7 @@ namespace xrDX12
 		cmd->CopyTextureRegion(&dstLoc, 0, 0, 0, &srcLoc, nullptr);
 		dev.TransitionTexture(cmd, m_gpuAlloc.resource, EResourceState::CopyDst, EResourceState::ShaderResourceAll);
 		dev.FlushBarriers(cmd);
-		const uint64_t retireFence = dev.EndUploadCommands(inlineOnFrame);
-
-		alloc.DeferRelease(staging, retireFence);
-		if (!inlineOnFrame)
-			alloc.ReclaimCompleted(dev.GetSafeReclaimFence());
+		dev.EndUploadCommands(inlineOnFrame, staging, totalBytes);
 
 		m_srvIndex = dev.GetSrvUavHeap().Allocate();
 		if (!m_srvIndex.IsValid())
@@ -473,6 +475,12 @@ namespace xrDX12
 
 		bool inlineOnFrame = false;
 		ID3D12GraphicsCommandList* cmd = dev.BeginUploadCommands(inlineOnFrame);
+		if (!cmd)
+		{
+			staging.Reset();
+			m_gpuAlloc.Reset();
+			return false;
+		}
 		dev.QueueTransition(cmd, m_gpuAlloc.resource, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
 		dev.FlushBarriers(cmd);
 		D3D12_TEXTURE_COPY_LOCATION dstLoc{};
@@ -488,11 +496,7 @@ namespace xrDX12
 		cmd->CopyTextureRegion(&dstLoc, 0, 0, 0, &srcLoc, nullptr);
 		dev.TransitionTexture(cmd, m_gpuAlloc.resource, EResourceState::CopyDst, EResourceState::ShaderResourceAll);
 		dev.FlushBarriers(cmd);
-		const uint64_t retireFence = dev.EndUploadCommands(inlineOnFrame);
-
-		alloc.DeferRelease(staging, retireFence);
-		if (!inlineOnFrame)
-			alloc.ReclaimCompleted(dev.GetSafeReclaimFence());
+		dev.EndUploadCommands(inlineOnFrame, staging, totalBytes);
 
 		m_srvIndex = dev.GetSrvUavHeap().Allocate();
 		if (!m_srvIndex.IsValid())
@@ -619,8 +623,20 @@ namespace xrDX12
 		{
 			extern int psTextureLOD;
 			uint32_t maxDimCap = 4096u; // Always step 8K atlases down to 4K (-75% VRAM per texture)
-			uint64_t vramUsed = 0, vramBudget = 0;
-			dev.QueryVramBudget(vramUsed, vramBudget);
+			static std::atomic<uint64_t> s_lastVramQueryTick{ 0 };
+			static std::atomic<uint64_t> s_cachedVramUsed{ 0 };
+			static std::atomic<uint64_t> s_cachedVramBudget{ 0 };
+			const uint64_t nowTick = GetTickCount64();
+			const uint64_t prevTick = s_lastVramQueryTick.load(std::memory_order_relaxed);
+			uint64_t vramUsed = s_cachedVramUsed.load(std::memory_order_relaxed);
+			uint64_t vramBudget = s_cachedVramBudget.load(std::memory_order_relaxed);
+			if (vramBudget == 0 || (nowTick - prevTick) >= 250ull)
+			{
+				dev.QueryVramBudget(vramUsed, vramBudget);
+				s_cachedVramUsed.store(vramUsed, std::memory_order_relaxed);
+				s_cachedVramBudget.store(vramBudget, std::memory_order_relaxed);
+				s_lastVramQueryTick.store(nowTick, std::memory_order_relaxed);
+			}
 			if (vramBudget > 0)
 			{
 				const double pct = double(vramUsed) / double(vramBudget);
@@ -848,6 +864,12 @@ namespace xrDX12
 
 		bool inlineOnFrame = false;
 		ID3D12GraphicsCommandList* cmd = dev.BeginUploadCommands(inlineOnFrame);
+		if (!cmd)
+		{
+			staging.Reset();
+			m_gpuAlloc.Reset();
+			return false;
+		}
 		dev.QueueTransition(cmd, m_gpuAlloc.resource, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
 		dev.FlushBarriers(cmd);
 		for (uint32_t subIdx = 0; subIdx < totalSubresources; ++subIdx)
@@ -866,11 +888,7 @@ namespace xrDX12
 		}
 		dev.TransitionTexture(cmd, m_gpuAlloc.resource, EResourceState::CopyDst, EResourceState::ShaderResourceAll);
 		dev.FlushBarriers(cmd);
-		const uint64_t retireFence = dev.EndUploadCommands(inlineOnFrame);
-
-		alloc.DeferRelease(staging, retireFence);
-		if (!inlineOnFrame)
-			alloc.ReclaimCompleted(dev.GetSafeReclaimFence());
+		dev.EndUploadCommands(inlineOnFrame, staging, totalBytes);
 
 		m_srvIndex = dev.GetSrvUavHeap().Allocate();
 		if (!m_srvIndex.IsValid())
@@ -939,8 +957,8 @@ namespace xrDX12
 
 		theora->Play(TRUE, Device.dwTimeContinual);
 
-		const uint32_t texW = theora->Width(false);
-		const uint32_t texH = theora->Height(false);
+		const uint32_t texW = theora->Width(true);
+		const uint32_t texH = theora->Height(true);
 		if (texW == 0 || texH == 0)
 		{
 			xr_delete(theora);
@@ -966,7 +984,7 @@ namespace xrDX12
 		texDesc.SampleDesc.Count = 1;
 		texDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
 
-		if (!alloc.CreateResource(texDesc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr, m_gpuAlloc, L"xrDX12_TheoraVideo"))
+		if (!alloc.CreateResource(texDesc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON, nullptr, m_gpuAlloc, L"xrDX12_TheoraVideo"))
 		{
 			xr_delete(theora);
 			return false;
@@ -994,7 +1012,7 @@ namespace xrDX12
 		m_height = theora->Height(true);
 		m_mipLevels = 1;
 		m_format = texDesc.Format;
-		m_state = EResourceState::ShaderResourcePS;
+		m_state = EResourceState::Undefined;
 		m_videoScratch.assign(size_t(texW) * texH, 0xFF000000u);
 		return true;
 	}
@@ -1026,9 +1044,8 @@ namespace xrDX12
 		if (!m_theora->Update(t) && m_videoLastUploadedFrame != 0xFFFFFFFFu)
 			return;
 
-		const uint32_t realW = m_theora->Width(true);
 		int pos = 0;
-		m_theora->DecompressFrame(m_videoScratch.data(), m_videoTexW - realW, pos);
+		m_theora->DecompressFrame(m_videoScratch.data(), 0, pos);
 
 		auto& dev = CDx12Device::Instance();
 		D3D12_RESOURCE_DESC desc = m_gpuAlloc.resource->GetDesc();
@@ -1064,6 +1081,7 @@ namespace xrDX12
 
 		cmdList->CopyTextureRegion(&dstLoc, 0, 0, 0, &srcLoc, nullptr);
 		dev.TransitionTexture(cmdList, m_gpuAlloc.resource, EResourceState::CopyDst, EResourceState::ShaderResourcePS);
+		dev.FlushBarriers(cmdList);
 		m_state = EResourceState::ShaderResourcePS;
 		m_videoLastUploadedFrame = Device.dwFrame;
 	}

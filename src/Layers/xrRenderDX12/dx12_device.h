@@ -5,6 +5,7 @@
 // ============================================================================
 
 #include "dx12_rhi_types.h"
+#include "dx12_allocator.h"
 #include "dx12_descriptors.h"
 #include "dx12_barriers.h"
 
@@ -53,9 +54,12 @@ namespace xrDX12
 		uint64_t                   EndImmediateCommands(EQueueType queue = EQueueType::Direct, bool waitForCpu = true);
 
 		// Zero-stall upload helper: records directly onto the active frame command list when called
-		// on the frame thread during a frame (zero GPU wait!), or uses pipelined immediate submit otherwise.
+		// on the frame thread during a frame (zero GPU wait!), or batches into an 8-slot async Direct
+		// upload pool outside frames (submits every 64 ops / 32 MB with zero per-resource CPU stall).
+		static constexpr uint32_t  kUploadBatchSlots = 8;
 		ID3D12GraphicsCommandList* BeginUploadCommands(bool& outInlineOnFrame);
-		uint64_t                   EndUploadCommands(bool inlineOnFrame);
+		void                       EndUploadCommands(bool inlineOnFrame, SGpuAllocation& stagingAlloc, uint64_t stagingBytes = 0);
+		void                       FlushUploadBatch(bool waitForCpu = false);
 
 		// Async Compute Queue overlap helpers (splits Direct list, runs AsyncCompute in parallel, syncs on demand)
 		bool                       IsAsyncComputeAvailable() const;
@@ -167,6 +171,7 @@ namespace xrDX12
 		bool CreateCommandContexts();
 		void CreateTimestampProfiler();
 		void DrainDebugInfoQueue();
+		void FlushUploadBatchLocked(bool waitForCpu);
 
 		Microsoft::WRL::ComPtr<IDXGIFactory6>               m_factory;
 		Microsoft::WRL::ComPtr<IDXGIAdapter4>               m_adapter;
@@ -207,6 +212,18 @@ namespace xrDX12
 		uint64_t                                            m_immFenceValues[3]{};
 		std::mutex                                          m_immMutex;
 		uint32_t                                            m_frameThreadId = 0;
+
+		// Rotating async upload batch pool (eliminates per-texture / per-buffer GPU fence stalls on load)
+		Microsoft::WRL::ComPtr<ID3D12CommandAllocator>      m_uploadBatchAllocators[kUploadBatchSlots];
+		Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList>   m_uploadBatchCmdLists[kUploadBatchSlots];
+		uint64_t                                            m_uploadBatchFences[kUploadBatchSlots]{};
+		uint32_t                                            m_uploadBatchCursor = 0;
+		uint32_t                                            m_uploadBatchSlot = 0;
+		bool                                                m_uploadBatchOpen = false;
+		uint32_t                                            m_uploadBatchOps = 0;
+		uint64_t                                            m_uploadBatchBytes = 0;
+		std::vector<SGpuAllocation>                         m_uploadBatchStaging;
+		std::mutex                                          m_uploadBatchMutex;
 
 		// Swapchain backbuffers & main DSV
 		Microsoft::WRL::ComPtr<ID3D12Resource>              m_backBuffers[kMaxFramesInFlight];

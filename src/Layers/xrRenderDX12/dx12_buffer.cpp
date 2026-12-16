@@ -105,14 +105,17 @@ namespace xrDX12
 
 			bool inlineOnFrame = false;
 			ID3D12GraphicsCommandList* cmd = dev.BeginUploadCommands(inlineOnFrame);
+			if (!cmd)
+			{
+				staging.Reset();
+				m_alloc.Reset();
+				return false;
+			}
 			cmd->CopyBufferRegion(m_alloc.resource, 0, staging.resource, 0, sizeBytes);
 			dev.QueueTransition(cmd, m_alloc.resource, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_GENERIC_READ, true, false);
 			dev.FlushBarriers(cmd);
 
-			const uint64_t retireFence = dev.EndUploadCommands(inlineOnFrame);
-			alloc.DeferRelease(staging, retireFence);
-			if (!inlineOnFrame)
-				alloc.ReclaimCompleted(dev.GetSafeReclaimFence());
+			dev.EndUploadCommands(inlineOnFrame, staging, sizeBytes);
 		}
 
 		m_gpuAddr = m_alloc.resource->GetGPUVirtualAddress();
@@ -244,14 +247,17 @@ namespace xrDX12
 
 			bool inlineOnFrame = false;
 			ID3D12GraphicsCommandList* cmd = dev.BeginUploadCommands(inlineOnFrame);
+			if (!cmd)
+			{
+				staging.Reset();
+				m_alloc.Reset();
+				return false;
+			}
 			cmd->CopyBufferRegion(m_alloc.resource, 0, staging.resource, 0, totalBytes);
 			dev.QueueTransition(cmd, m_alloc.resource, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_GENERIC_READ, true, false);
 			dev.FlushBarriers(cmd);
 
-			const uint64_t retireFence = dev.EndUploadCommands(inlineOnFrame);
-			alloc.DeferRelease(staging, retireFence);
-			if (!inlineOnFrame)
-				alloc.ReclaimCompleted(dev.GetSafeReclaimFence());
+			dev.EndUploadCommands(inlineOnFrame, staging, totalBytes);
 		}
 
 		m_srvIndex = dev.GetSrvUavHeap().Allocate();

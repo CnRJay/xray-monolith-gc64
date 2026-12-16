@@ -172,6 +172,8 @@ bool CRender::is_sun()
 
 void CRender::create()
 {
+	CTimer createTimer;
+	createTimer.Start();
 	Device.seqFrame.Add(this, REG_PRIORITY_HIGH + 0x12345678);
 
 	// Must assign shared_str names here (after Core._initialize() creates g_pStringContainer);
@@ -275,7 +277,10 @@ void CRender::create()
 	HWOCC.occq_create(occq_size);
 	Models = xr_new<CModelPool>();
 
+	CTimer targetTimer;
+	targetTimer.Start();
 	initializeTargets();
+	const u32 targetMs = targetTimer.GetElapsed_ms();
 	init_cacades();
 
 	GMBase.initialize();
@@ -283,7 +288,10 @@ void CRender::create()
 	GMRainWet.initialize();
 	Device.ModelDefferClear = xr_make_delegate(Models, &CModelPool::DeleteQueuedDeffer);
 
-	Msg("* [DX12 R5] CRender::create complete (smap=%u, ssfx_core=%d)", u32(o.smapsize), int(o.ssfx_core));
+	CDX11ShaderCache::Instance().FlushIfDirty();
+	xrDX12::CDx12Device::Instance().FlushUploadBatch(false);
+	Msg("* [DX12 R5] CRender::create complete in %u ms (targets=%u ms, smap=%u, ssfx_core=%d)",
+		createTimer.GetElapsed_ms(), targetMs, u32(o.smapsize), int(o.ssfx_core));
 }
 
 void CRender::destroy()
