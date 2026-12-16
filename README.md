@@ -192,7 +192,7 @@ Everything works out of the box with recommended defaults. To tweak visuals or t
 | `r__mt_details` | `0-1` | `1` | Multithreaded grass visibility |
 | `r4_post_pingpong` | `0-1` | `1` | Faster post-processing without extra texture copies |
 | `r4_cbuffer_skip_unchanged` | `0-1` | `1` | Skips redundant shader constant uploads |
-| `lua_parallel_gc_trigger_mb` | `8-512` | `16` | Script memory growth (MB) before a background cleanup cycle |
+| `lua_parallel_gc_trigger_mb` | `8-512` | `96` | Script memory growth (MB) before a background cleanup cycle |
 | `lua_parallel_gc_budget_us` | `100-5000` | `1500` | Max time per frame (microseconds) spent on background script cleanup |
 
 </details>
@@ -240,7 +240,7 @@ You can toggle major features off live in the console (<code>~</code>) without r
 <details>
 <summary><b>How do I record a performance profile for a bug report?</b></summary>
 <br />
-Download the <code>ProfiledDX11</code> build, open the console (<code>~</code>), and run <code>prof_capture 600</code>. The trace saves to <code>appdata/logs/optick.opt</code> and can be opened in Optick.
+Download the <code>ProfiledDX11</code> build, open the console (<code>~</code>), and run <code>prof_capture 600</code> (or <code>prof_capture 600 mytag</code>). The trace saves to <code>appdata/logs/optick_&lt;level&gt;_&lt;weather&gt;_&lt;hour&gt;_&lt;timestamp&gt;.opt</code> and can be opened in Optick.
 </details>
 
 ---
