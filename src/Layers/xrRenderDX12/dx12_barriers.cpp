@@ -24,11 +24,12 @@ namespace xrDX12
 			//  - Buffers ignore layout completely (mapped to D3D12_BUFFER_BARRIER).
 			if (state == D3D12_RESOURCE_STATE_COMMON) // == D3D12_RESOURCE_STATE_PRESENT
 			{
-				if (isBefore)
-					return { isComputeQueue ? D3D12_BARRIER_SYNC_COMPUTE_SHADING : D3D12_BARRIER_SYNC_ALL,
-							 D3D12_BARRIER_ACCESS_COMMON,
-							 D3D12_BARRIER_LAYOUT_COMMON };
-				return { D3D12_BARRIER_SYNC_NONE, D3D12_BARRIER_ACCESS_NO_ACCESS, D3D12_BARRIER_LAYOUT_COMMON };
+				// Use SYNC_ALL + ACCESS_COMMON for both before and after so transitioning a resource
+				// to COMMON prior to legacy-barrier SDK interop (Streamline DLSS / AMD FSR) on the
+				// same command list never triggers D3D12 ID=1417 (access after SYNC_NONE).
+				return { isComputeQueue ? D3D12_BARRIER_SYNC_COMPUTE_SHADING : D3D12_BARRIER_SYNC_ALL,
+						 D3D12_BARRIER_ACCESS_COMMON,
+						 D3D12_BARRIER_LAYOUT_COMMON };
 			}
 
 			if (state == D3D12_RESOURCE_STATE_RENDER_TARGET)
@@ -78,12 +79,16 @@ namespace xrDX12
 			{
 				D3D12_BARRIER_SYNC sync = D3D12_BARRIER_SYNC_DEPTH_STENCIL;
 				D3D12_BARRIER_ACCESS acc = D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ;
+				D3D12_BARRIER_LAYOUT lay = D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_READ;
 				if ((state & (D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)) != 0)
 				{
 					sync |= D3D12_BARRIER_SYNC_ALL_SHADING;
 					acc |= D3D12_BARRIER_ACCESS_SHADER_RESOURCE;
+					// D3D12 Enhanced Barriers spec: DEPTH_STENCIL_READ + SHADER_RESOURCE requires DIRECT_QUEUE_GENERIC_READ
+					// (plain GENERIC_READ does not permit DEPTH_STENCIL_READ access).
+					lay = D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ;
 				}
-				return { sync, acc, D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_READ };
+				return { sync, acc, lay };
 			}
 
 			if ((state & (D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)) != 0)
@@ -100,9 +105,11 @@ namespace xrDX12
 					if (state & D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)
 						sync |= D3D12_BARRIER_SYNC_NON_PIXEL_SHADING;
 				}
+				// D3D12 Enhanced Barriers spec: SHADER_RESOURCE access requires LAYOUT_SHADER_RESOURCE
+				// (even for depth/stencil textures; LAYOUT_DEPTH_STENCIL_READ is incompatible with ACCESS_SHADER_RESOURCE).
 				const D3D12_BARRIER_LAYOUT lay = isBuffer
 					? D3D12_BARRIER_LAYOUT_COMMON
-					: (isDepth ? D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_READ : D3D12_BARRIER_LAYOUT_SHADER_RESOURCE);
+					: D3D12_BARRIER_LAYOUT_SHADER_RESOURCE;
 				return { sync, D3D12_BARRIER_ACCESS_SHADER_RESOURCE, lay };
 			}
 
@@ -111,7 +118,7 @@ namespace xrDX12
 				return { isComputeQueue ? (D3D12_BARRIER_SYNC_COMPUTE_SHADING | D3D12_BARRIER_SYNC_COPY)
 										: D3D12_BARRIER_SYNC_ALL,
 						 D3D12_BARRIER_ACCESS_COMMON,
-						 D3D12_BARRIER_LAYOUT_GENERIC_READ };
+						 (isDepth && !isComputeQueue) ? D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ : D3D12_BARRIER_LAYOUT_GENERIC_READ };
 			}
 
 			return { isComputeQueue ? D3D12_BARRIER_SYNC_COMPUTE_SHADING : D3D12_BARRIER_SYNC_ALL,
@@ -226,19 +233,7 @@ namespace xrDX12
 
 		++m_curFrameStats.flushCalls;
 
-		// Check if any aliasing barrier is present; placed resources created via CreatePlacedResource
-		// emit legacy ALIASING barriers cleanly before any state transitions on the newly active alias.
-		bool hasAliasing = false;
-		for (const auto& p : m_pending)
-		{
-			if (p.kind == EKind::Aliasing)
-			{
-				hasAliasing = true;
-				break;
-			}
-		}
-
-		if (allowEnhanced && cmd7 != nullptr && !hasAliasing)
+		if (allowEnhanced && cmd7 != nullptr)
 		{
 			D3D12_TEXTURE_BARRIER texBarriers[64]{};
 			D3D12_BUFFER_BARRIER  bufBarriers[32]{};
@@ -246,6 +241,7 @@ namespace xrDX12
 			uint32_t texCount = 0;
 			uint32_t bufCount = 0;
 			bool hasUavGlobal = false;
+			bool hasAliasingGlobal = false;
 
 			auto flushEnhancedChunk = [&]()
 			{
@@ -265,7 +261,20 @@ namespace xrDX12
 					groups[numGroups].pBufferBarriers = bufBarriers;
 					++numGroups;
 				}
-				if (hasUavGlobal)
+				if (hasAliasingGlobal)
+				{
+					globalBarrier.SyncBefore = isComputeQueue
+						? (D3D12_BARRIER_SYNC_COMPUTE_SHADING | D3D12_BARRIER_SYNC_COPY)
+						: D3D12_BARRIER_SYNC_ALL;
+					globalBarrier.SyncAfter = globalBarrier.SyncBefore;
+					globalBarrier.AccessBefore = D3D12_BARRIER_ACCESS_COMMON;
+					globalBarrier.AccessAfter = D3D12_BARRIER_ACCESS_COMMON;
+					groups[numGroups].Type = D3D12_BARRIER_TYPE_GLOBAL;
+					groups[numGroups].NumBarriers = 1;
+					groups[numGroups].pGlobalBarriers = &globalBarrier;
+					++numGroups;
+				}
+				else if (hasUavGlobal)
 				{
 					globalBarrier.SyncBefore = isComputeQueue
 						? D3D12_BARRIER_SYNC_COMPUTE_SHADING
@@ -286,10 +295,21 @@ namespace xrDX12
 				texCount = 0;
 				bufCount = 0;
 				hasUavGlobal = false;
+				hasAliasingGlobal = false;
 			};
 
 			for (const auto& p : m_pending)
 			{
+				if (p.kind == EKind::Aliasing)
+				{
+					// Flush any prior barriers, then emit global execution+cache flush for aliased placed resources
+					// without ever falling back to legacy barriers (avoids Enhanced/Legacy layout mixing ID=1350).
+					if (texCount > 0 || bufCount > 0 || hasUavGlobal)
+						flushEnhancedChunk();
+					hasAliasingGlobal = true;
+					flushEnhancedChunk();
+					continue;
+				}
 				if (p.kind == EKind::Uav)
 				{
 					hasUavGlobal = true;

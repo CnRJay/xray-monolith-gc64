@@ -209,24 +209,28 @@ public:
 			RCache.MarkRTDirty();
 		};
 
-		auto transitionDepth = [&](D3D12_RESOURCE_STATES beforeOrTarget, bool restoreToDepthWrite)
+		auto transitionDepthToCommon = [&]()
 		{
 			if (in.depthRt)
 			{
-				in.depthRt->TransitionTo(cmd, restoreToDepthWrite
-					? xrDX12::EResourceState::DepthWrite
-					: xrDX12::EResourceState::ShaderResourceCS);
+				in.depthRt->TransitionTo(cmd, xrDX12::EResourceState::Undefined);
 			}
 			else if (in.depthRes)
 			{
-				D3D12_RESOURCE_BARRIER b{};
-				b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-				b.Transition.pResource = in.depthRes;
-				b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-				b.Transition.StateBefore = restoreToDepthWrite ? D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_DEPTH_WRITE;
-				b.Transition.StateAfter = beforeOrTarget;
-				cmd->ResourceBarrier(1, &b);
+				dev.QueueTransition(cmd, in.depthRes, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_COMMON, false, true);
 			}
+		};
+		auto restoreDepthFromCommon = [&]()
+		{
+			if (in.depthRt)
+			{
+				in.depthRt->TransitionTo(cmd, xrDX12::EResourceState::DepthWrite);
+			}
+			else if (in.depthRes)
+			{
+				dev.QueueTransition(cmd, in.depthRes, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_DEPTH_WRITE, false, true);
+			}
+			dev.FlushBarriers(cmd);
 		};
 
 		// 1. NVIDIA Streamline DX12 DLSS 4.5 / DLAA
@@ -242,15 +246,16 @@ public:
 				m_lastPreparedMvTex = mvTex;
 				xrDX12::CDx12Backend::Instance().SetRenderTargets(0, nullptr, nullptr);
 
-				in.colorInputRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceCS);
-				transitionDepth(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, false);
-				mvTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-				reactTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-				outTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-				dev.FlushBarriers(cmd);
+				// Transition all resources to COMMON via Enhanced Barriers before handing them to
+				// Streamline (which uses legacy ResourceBarrier internally and restores to declared state).
+				in.colorInputRt->TransitionTo(cmd, xrDX12::EResourceState::Undefined);
+				transitionDepthToCommon();
+				mvTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
+				reactTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
+				outTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
 				auto* expTex = in.isHDR ? nativeGfx->GetExposureTex() : nullptr;
 				if (expTex)
-					expTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+					expTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
 				dev.FlushBarriers(cmd);
 
 				const auto& RV = Device.m_rt_view;
@@ -264,6 +269,12 @@ public:
 				dlss.motionVecRes = mvTex->GetResource();
 				dlss.reactiveMaskRes = reactTex->GetResource();
 				dlss.exposureRes = expTex ? expTex->GetResource() : nullptr;
+				dlss.colorInputState = D3D12_RESOURCE_STATE_COMMON;
+				dlss.colorOutputState = D3D12_RESOURCE_STATE_COMMON;
+				dlss.depthState = D3D12_RESOURCE_STATE_COMMON;
+				dlss.motionVecState = D3D12_RESOURCE_STATE_COMMON;
+				dlss.reactiveMaskState = D3D12_RESOURCE_STATE_COMMON;
+				dlss.exposureState = D3D12_RESOURCE_STATE_COMMON;
 				dlss.viewportId = in.isSVP ? 1u : 0u;
 				dlss.frameIndex = in.frameIndex;
 				dlss.renderWidth = in.renderWidth;
@@ -290,7 +301,7 @@ public:
 				dlss.camFwd = RV.vCameraDirection;
 
 				const bool ok = CStreamlineManager::Instance().EvaluateDLSS(cmd, dlss);
-				transitionDepth(D3D12_RESOURCE_STATE_DEPTH_WRITE, true);
+				restoreDepthFromCommon();
 				restoreEngineHeapsAndState();
 
 				if (ok)
@@ -316,11 +327,13 @@ public:
 				m_lastPreparedMvTex = mvTex;
 				xrDX12::CDx12Backend::Instance().SetRenderTargets(0, nullptr, nullptr);
 
-				in.colorInputRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceCS);
-				transitionDepth(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, false);
-				mvTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-				reactTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-				outTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+				// Transition all resources to COMMON via Enhanced Barriers before handing them to
+				// FidelityFX FSR (which uses legacy ResourceBarrier internally and restores to declared state).
+				in.colorInputRt->TransitionTo(cmd, xrDX12::EResourceState::Undefined);
+				transitionDepthToCommon();
+				mvTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
+				reactTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
+				outTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
 				dev.FlushBarriers(cmd);
 
 				const auto& RV = Device.m_rt_view;
@@ -347,7 +360,7 @@ public:
 				fsr.resetHistory = in.resetHistory;
 
 				const bool ok = CFsr3Manager::Instance().EvaluateFSR3(cmd, fsr);
-				transitionDepth(D3D12_RESOURCE_STATE_DEPTH_WRITE, true);
+				restoreDepthFromCommon();
 				restoreEngineHeapsAndState();
 
 				if (ok)

@@ -106,14 +106,8 @@ namespace xrDX12
 			bool inlineOnFrame = false;
 			ID3D12GraphicsCommandList* cmd = dev.BeginUploadCommands(inlineOnFrame);
 			cmd->CopyBufferRegion(m_alloc.resource, 0, staging.resource, 0, sizeBytes);
-
-			D3D12_RESOURCE_BARRIER barrier{};
-			barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-			barrier.Transition.pResource = m_alloc.resource;
-			barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-			barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
-			barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_GENERIC_READ;
-			cmd->ResourceBarrier(1, &barrier);
+			dev.QueueTransition(cmd, m_alloc.resource, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_GENERIC_READ, true, false);
+			dev.FlushBarriers(cmd);
 
 			const uint64_t retireFence = dev.EndUploadCommands(inlineOnFrame);
 			alloc.DeferRelease(staging, retireFence);
@@ -251,14 +245,8 @@ namespace xrDX12
 			bool inlineOnFrame = false;
 			ID3D12GraphicsCommandList* cmd = dev.BeginUploadCommands(inlineOnFrame);
 			cmd->CopyBufferRegion(m_alloc.resource, 0, staging.resource, 0, totalBytes);
-
-			D3D12_RESOURCE_BARRIER barrier{};
-			barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-			barrier.Transition.pResource = m_alloc.resource;
-			barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-			barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
-			barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_GENERIC_READ;
-			cmd->ResourceBarrier(1, &barrier);
+			dev.QueueTransition(cmd, m_alloc.resource, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_GENERIC_READ, true, false);
+			dev.FlushBarriers(cmd);
 
 			const uint64_t retireFence = dev.EndUploadCommands(inlineOnFrame);
 			alloc.DeferRelease(staging, retireFence);

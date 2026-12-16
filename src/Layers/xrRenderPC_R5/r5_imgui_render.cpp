@@ -67,8 +67,9 @@ void dxImGuiRenderR5::Render(ImDrawData* data)
 	if (!cmd)
 		return;
 
-	// Ensure backbuffer RTV and shader-visible descriptor heaps are bound
-	dev.BindBackBuffer();
+	// Ensure backbuffer RTV, barriers, and shader-visible descriptor heaps are bound
+	xrDX12::CDx12Backend::Instance().SetBackBufferAsTarget();
+	dev.FlushBarriers(cmd);
 	ID3D12DescriptorHeap* heaps[2] = { dev.GetSrvUavHeap().GetHeap(), dev.GetSamplerHeap().GetHeap() };
 	cmd->SetDescriptorHeaps(2, heaps);
 

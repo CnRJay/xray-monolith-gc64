@@ -50,24 +50,33 @@ void CRT::create(LPCSTR Name, u32 w, u32 h, D3DFORMAT f, u32 /*SampleCount*/, bo
 	else
 	{
 		float clearCol[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-		if (0 == _stricmp(Name, "$user$generic1"))
+		auto matchBase = [&](const char* base) -> bool
+		{
+			const size_t blen = strlen(base);
+			return (0 == _strnicmp(Name, base, blen)) && (Name[blen] == '\0' || 0 == _stricmp(Name + blen, "_svp"));
+		};
+		if (matchBase("$user$generic1"))
 		{
 			clearCol[0] = 127.0f / 255.0f; clearCol[1] = 127.0f / 255.0f;
 			clearCol[2] = 0.0f;            clearCol[3] = 127.0f / 255.0f;
 		}
-		else if (0 == _stricmp(Name, "$user$lum_pool_0") || 0 == _stricmp(Name, "$user$lum_pool_1"))
+		else if (matchBase("$user$lum_pool_0") || matchBase("$user$lum_pool_1"))
 		{
 			clearCol[0] = clearCol[1] = clearCol[2] = clearCol[3] = 1.5f;
 		}
-		else if (0 == _stricmp(Name, "$user$ssao_temp") ||
-			0 == _stricmp(Name, "$user$ssfx_temp") ||
-			0 == _stricmp(Name, "$user$ssfx_ao") ||
-			0 == _stricmp(Name, "$user$ssfx_sss") ||
-			0 == _stricmp(Name, "$user$ssfx_sss_tmp"))
+		else if (matchBase("$user$ssao_temp") ||
+			matchBase("$user$ssfx_ao") ||
+			matchBase("$user$ssfx_sss") ||
+			matchBase("$user$ssfx_sss_ext") ||
+			matchBase("$user$ssfx_sss_ext2") ||
+			matchBase("$user$ssfx_sss_tmp"))
 		{
 			clearCol[0] = clearCol[1] = clearCol[2] = clearCol[3] = 1.0f;
 		}
-		else if (0 == _stricmp(Name, "$user$ssfx"))
+		else if (matchBase("$user$ssfx") ||
+			matchBase("$user$ssfx_temp") ||
+			matchBase("$user$ssfx_temp2") ||
+			matchBase("$user$ssfx_water"))
 		{
 			clearCol[3] = 1.0f;
 		}

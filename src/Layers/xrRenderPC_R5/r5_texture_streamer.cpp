@@ -593,6 +593,8 @@ bool CTextureStreamerDX12::TryLoadTexture(CTexture* tex, LPCSTR rawName, std::sh
 		return false;
 	}
 
+	dev.QueueTransition(cmd, tailStaged.dstAlloc.resource, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+	dev.FlushBarriers(cmd);
 	for (u32 m = 0; m < tailStaged.subMipCount; ++m)
 	{
 		D3D12_TEXTURE_COPY_LOCATION dstLoc{};

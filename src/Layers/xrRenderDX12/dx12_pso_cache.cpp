@@ -1,7 +1,10 @@
 #include "stdafx.h"
 #include "dx12_pso_cache.h"
 
+#include <d3dcompiler.h>
+#include <d3d12shader.h>
 #include <cstdio>
+#include <cstring>
 
 using Microsoft::WRL::ComPtr;
 
@@ -453,7 +456,101 @@ namespace xrDX12
 
 		if (!pso)
 		{
-			HRESULT hr = m_device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&pso));
+			// DX12 strict InputLayout validation: ensure every non-system VS input semantic is present
+			// in desc.InputLayout (e.g. legacy packed SHORT4 TEXCOORD0 carrying lightmap UV in .zw
+			// while the shader declares separate TEXCOORD0 + TEXCOORD1).
+			D3D12_GRAPHICS_PIPELINE_STATE_DESC effectiveDesc = desc;
+			std::vector<D3D12_INPUT_ELEMENT_DESC> paddedElems;
+			std::vector<std::string> ownedSemanticNames;
+			if (desc.VS.pShaderBytecode && desc.VS.BytecodeLength > 0 && desc.InputLayout.NumElements > 0)
+			{
+				ComPtr<ID3D12ShaderReflection> vsRefl;
+				if (SUCCEEDED(D3DReflect(desc.VS.pShaderBytecode, desc.VS.BytecodeLength, IID_PPV_ARGS(&vsRefl))) && vsRefl)
+				{
+					D3D12_SHADER_DESC sd{};
+					if (SUCCEEDED(vsRefl->GetDesc(&sd)) && sd.InputParameters > 0)
+					{
+						for (UINT p = 0; p < sd.InputParameters; ++p)
+						{
+							D3D12_SIGNATURE_PARAMETER_DESC param{};
+							if (FAILED(vsRefl->GetInputParameterDesc(p, &param)) || !param.SemanticName)
+								continue;
+							if (_strnicmp(param.SemanticName, "SV_", 3) == 0)
+								continue;
+							bool found = false;
+							for (UINT e = 0; e < desc.InputLayout.NumElements; ++e)
+							{
+								const auto& ie = desc.InputLayout.pInputElementDescs[e];
+								if (ie.SemanticName && _stricmp(ie.SemanticName, param.SemanticName) == 0 &&
+									ie.SemanticIndex == param.SemanticIndex)
+								{
+									found = true;
+									break;
+								}
+							}
+							if (!found)
+							{
+								if (paddedElems.empty())
+								{
+									paddedElems.assign(desc.InputLayout.pInputElementDescs,
+										desc.InputLayout.pInputElementDescs + desc.InputLayout.NumElements);
+									ownedSemanticNames.reserve(8);
+								}
+								ownedSemanticNames.emplace_back(param.SemanticName);
+								D3D12_INPUT_ELEMENT_DESC synth{};
+								synth.SemanticName = ownedSemanticNames.back().c_str();
+								synth.SemanticIndex = param.SemanticIndex;
+								synth.InputSlot = 0;
+								synth.AlignedByteOffset = 0;
+								synth.InputSlotClass = D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA;
+								synth.InstanceDataStepRate = 0;
+
+								// Packed SHORT4 TEXCOORD0 (.xy = base UV, .zw = lightmap UV) -> alias TEXCOORD1 to +4 bytes
+								bool aliasedPackedTc = false;
+								if (_stricmp(param.SemanticName, "TEXCOORD") == 0 && param.SemanticIndex == 1)
+								{
+									for (UINT e = 0; e < desc.InputLayout.NumElements; ++e)
+									{
+										const auto& ie = desc.InputLayout.pInputElementDescs[e];
+										if (ie.SemanticName && _stricmp(ie.SemanticName, "TEXCOORD") == 0 &&
+											ie.SemanticIndex == 0 &&
+											(ie.Format == DXGI_FORMAT_R16G16B16A16_SINT || ie.Format == DXGI_FORMAT_R16G16B16A16_SNORM))
+										{
+											synth.InputSlot = ie.InputSlot;
+											synth.AlignedByteOffset = ie.AlignedByteOffset + 4;
+											synth.Format = (ie.Format == DXGI_FORMAT_R16G16B16A16_SINT)
+												? DXGI_FORMAT_R16G16_SINT : DXGI_FORMAT_R16G16_SNORM;
+											aliasedPackedTc = true;
+											break;
+										}
+									}
+								}
+								if (!aliasedPackedTc)
+								{
+									if (param.ComponentType == D3D_REGISTER_COMPONENT_SINT32)
+										synth.Format = DXGI_FORMAT_R16G16_SINT;
+									else if (param.ComponentType == D3D_REGISTER_COMPONENT_UINT32)
+										synth.Format = DXGI_FORMAT_R8G8B8A8_UINT;
+									else
+										synth.Format = DXGI_FORMAT_R32G32B32_FLOAT;
+								}
+								paddedElems.push_back(synth);
+							}
+						}
+						if (!paddedElems.empty())
+						{
+							// Re-anchor semantic pointers in case vector reallocated
+							const size_t baseCount = desc.InputLayout.NumElements;
+							for (size_t i = 0; i < ownedSemanticNames.size(); ++i)
+								paddedElems[baseCount + i].SemanticName = ownedSemanticNames[i].c_str();
+							effectiveDesc.InputLayout.pInputElementDescs = paddedElems.data();
+							effectiveDesc.InputLayout.NumElements = static_cast<UINT>(paddedElems.size());
+						}
+					}
+				}
+			}
+
+			HRESULT hr = m_device->CreateGraphicsPipelineState(&effectiveDesc, IID_PPV_ARGS(&pso));
 			if (FAILED(hr) || !pso)
 			{
 				std::string layoutStr;

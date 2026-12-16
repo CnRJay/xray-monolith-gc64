@@ -861,6 +861,8 @@ void CRenderTarget::clear_dsv(ID3DDepthStencilView* dsv, D3D12_CLEAR_FLAGS flags
 		return;
 	if (dsv->isSwapchainDepth)
 	{
+		dev.EnsureMainDepthWrite();
+		dev.FlushBarriers(cmd);
 		cmd->ClearDepthStencilView(dev.GetMainDepthDsv(), flags, depth, stencil, 0, nullptr);
 	}
 	else if (dsv->ownerRT)
@@ -884,7 +886,11 @@ void CRenderTarget::copy_rt(const ref_rt& dst, const ref_rt& src)
 		return;
 	ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
 	if (cmd)
+	{
 		dstRt->CopyFrom(cmd, *srcRt);
+		// CopyFrom transitions srcRt/dstRt to CopySrc/CopyDst; force RCache to rebind/transition if either was cached as active RT
+		RCache.MarkRTDirty();
+	}
 }
 
 void CRenderTarget::ensure_neutral_rts_cleared()
@@ -903,6 +909,11 @@ void CRenderTarget::ensure_neutral_rts_cleared()
 	clear_rt_neutral(rt_Generic, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_Generic_2, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_Generic_temp, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_scene_aa, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_scene_final, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_upscaled_pos, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_upscaled_heat, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_3dssmask, 0.0f, 0.0f, 0.0f, 0.0f);
 
 	// Initialize shadow depth + stencil planes so DX12 NOT_ZEROED heaps are always valid
 	if (rt_smap_depth && rt_smap_depth->pZRT)
@@ -925,13 +936,13 @@ void CRenderTarget::ensure_neutral_rts_cleared()
 	clear_rt_neutral(rt_blur_h_8, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_blur_8, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_ssfx, 0.0f, 0.0f, 0.0f, 1.0f);
-	clear_rt_neutral(rt_ssfx_temp, 1.0f, 1.0f, 1.0f, 1.0f);
-	clear_rt_neutral(rt_ssfx_temp2, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_temp, 0.0f, 0.0f, 0.0f, 1.0f);
+	clear_rt_neutral(rt_ssfx_temp2, 0.0f, 0.0f, 0.0f, 1.0f);
 	clear_rt_neutral(rt_ssfx_temp3, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_ssfx_ao, 1.0f, 1.0f, 1.0f, 1.0f);
 	clear_rt_neutral(rt_ssfx_il, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_ssfx_ssr, 0.0f, 0.0f, 0.0f, 0.0f);
-	clear_rt_neutral(rt_ssfx_water, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_water, 0.0f, 0.0f, 0.0f, 1.0f);
 	clear_rt_neutral(rt_ssfx_water_waves, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_ssfx_water_waves_tmp, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_ssfx_rain, 0.0f, 0.0f, 0.0f, 0.0f);
@@ -952,6 +963,16 @@ void CRenderTarget::ensure_neutral_rts_cleared()
 	clear_rt_neutral(rt_ssfx_bloom1, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_ssfx_bloom_emissive, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_ssfx_bloom_lens, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_bloom_tmp2, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_bloom_tmp4, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_bloom_tmp8, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_bloom_tmp16, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_bloom_tmp32, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_bloom_tmp64, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_bloom_tmp32_2, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_bloom_tmp16_2, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_bloom_tmp8_2, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_ssfx_bloom_tmp4_2, 0.0f, 0.0f, 0.0f, 0.0f);
 }
 
 void CRenderTarget::InvalidateNativeHistory()

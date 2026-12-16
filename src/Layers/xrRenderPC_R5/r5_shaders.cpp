@@ -431,6 +431,42 @@ HRESULT CRender::shader_compile(
 		}
 	}
 
+	// DX12 strict VS->PS signature linkage compatibility:
+	// Some mod water vertex shaders declare `float3 position_w : TEXCOORD2` while the paired PS
+	// declares `float4 position_w : TEXCOORD2`. DX11 allows wider PS input masks, whereas DX12
+	// rejects PSO creation (ID=662). Promoting the VS output to float4 satisfies both float3 and float4 PS inputs.
+	std::string patchedSrc;
+	if (name && _stricmp(name, "ssfx_water") == 0 && pTarget && pTarget[0] == 'v' && pSrcData && SrcDataLen > 0)
+	{
+		patchedSrc.assign(reinterpret_cast<const char*>(pSrcData), SrcDataLen);
+		bool modified = false;
+		const size_t declPos = patchedSrc.find("position_w");
+		if (declPos != std::string::npos)
+		{
+			const size_t lineStart = patchedSrc.rfind('\n', declPos);
+			const size_t searchFrom = (lineStart == std::string::npos) ? 0 : (lineStart + 1);
+			const size_t f3Pos = patchedSrc.find("float3", searchFrom);
+			if (f3Pos != std::string::npos && f3Pos < declPos)
+			{
+				patchedSrc.replace(f3Pos, 6, "float4");
+				modified = true;
+			}
+		}
+		if (modified)
+		{
+			size_t assignPos = 0;
+			const char* kFrom = "o.position_w = P.xyz;";
+			const char* kTo   = "o.position_w = float4(P.xyz, 1.0);";
+			while ((assignPos = patchedSrc.find(kFrom, assignPos)) != std::string::npos)
+			{
+				patchedSrc.replace(assignPos, strlen(kFrom), kTo);
+				assignPos += strlen(kTo);
+			}
+			pSrcData = reinterpret_cast<DWORD const*>(patchedSrc.data());
+			SrcDataLen = static_cast<UINT>(patchedSrc.size());
+		}
+	}
+
 	// Use unified DX12 shader cache (shaders_cache\dx12_cache.bin + manifest for parallel TBB pre-warm)
 	const DWORD strictFlags = Flags | D3DCOMPILE_PACK_MATRIX_ROW_MAJOR | D3DCOMPILE_OPTIMIZATION_LEVEL3;
 	if (ps_r4_shader_cache && !r__shader_debug)

@@ -240,17 +240,23 @@ ID3D12PipelineState* dxUIRenderR5::GetUiPso(bool isLit, ER5UiBlendMode blend, D3
 		return nullptr;
 
 	auto& dev = xrDX12::CDx12Device::Instance();
+	auto& be = xrDX12::CDx12Backend::Instance();
 	auto& cache = xrDX12::CDx12PsoCache::Instance();
 	ID3D12RootSignature* rs = cache.GetUiRootSig();
 	if (!rs)
 		return nullptr;
+
+	const DXGI_FORMAT rtvFmt = (be.GetNumBoundRtvs() > 0 && be.GetBoundRtvFormat(0) != DXGI_FORMAT_UNKNOWN)
+		? be.GetBoundRtvFormat(0)
+		: dev.GetBackBufferFormat();
+	const DXGI_FORMAT dsvFmt = be.GetBoundDsvFormat();
 
 	xrDX12::SGraphicsPsoKey key{};
 	key.vsHash = isLit ? m_vsLITHash : m_vsTLHash;
 	key.psHash = m_psUiHash;
 	key.inputLayoutHash = isLit ? 2ull : 1ull;
 	key.renderStateHash = (uint64_t(blend) << 0) | (uint64_t(topoType) << 8) |
-		(uint64_t(cull) << 16) | (uint64_t(dev.GetBackBufferFormat()) << 24);
+		(uint64_t(cull) << 16) | (uint64_t(rtvFmt) << 24) | (uint64_t(dsvFmt) << 36);
 	key.rootSigKind = 2; // UI RootSig
 
 	static const D3D12_INPUT_ELEMENT_DESC kLayoutTL[3] = {
@@ -316,8 +322,8 @@ ID3D12PipelineState* dxUIRenderR5::GetUiPso(bool isLit, ER5UiBlendMode blend, D3
 	desc.InputLayout.NumElements = 3;
 	desc.PrimitiveTopologyType = topoType;
 	desc.NumRenderTargets = 1;
-	desc.RTVFormats[0] = dev.GetBackBufferFormat();
-	desc.DSVFormat = dev.GetDepthFormat();
+	desc.RTVFormats[0] = rtvFmt;
+	desc.DSVFormat = dsvFmt;
 	desc.SampleDesc.Count = 1;
 
 	return cache.GetOrCreateGraphicsPso(key, desc);
@@ -635,6 +641,11 @@ void dxUIRenderR5::DrawPrimTL(const std::shared_ptr<xrDX12::CDx12Texture>& texIn
 	ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
 	const uint32_t frameSlot = dev.GetFrameIndex();
 
+	// Flush any pending RCache RT/ZB binding (e.g. render_menu -> rt_Generic_0 / rt_scene_aa / rt_Generic_1)
+	// and backbuffer/RT transition barriers before selecting the RTV-format-matched PSO and drawing.
+	RCache.ApplyRTandZB();
+	dev.FlushBarriers(cmd);
+
 	auto tex = texIn ? texIn : xrDX12::CDx12TextureManager::Instance().GetWhiteTexture();
 	if (!tex)
 		return;
@@ -693,6 +704,11 @@ void dxUIRenderR5::DrawPrimLIT(const std::shared_ptr<xrDX12::CDx12Texture>& texI
 
 	ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
 	const uint32_t frameSlot = dev.GetFrameIndex();
+
+	// Flush any pending RCache RT/ZB binding (e.g. render_menu -> rt_Generic_0 / rt_scene_aa / rt_Generic_1)
+	// and backbuffer/RT transition barriers before selecting the RTV-format-matched PSO and drawing.
+	RCache.ApplyRTandZB();
+	dev.FlushBarriers(cmd);
 
 	auto tex = texIn ? texIn : xrDX12::CDx12TextureManager::Instance().GetWhiteTexture();
 	if (!tex)

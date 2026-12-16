@@ -200,7 +200,7 @@ void CRender::render_menu()
 	// Fallback if menu distort shader or RTs are unavailable
 	if (!Target->s_menu || !Target->rt_Generic_0 || !Target->rt_Generic_1)
 	{
-		xrDX12::CDx12Device::Instance().BindBackBuffer();
+		xrDX12::CDx12Backend::Instance().SetBackBufferAsTarget();
 		if (g_pGamePersistent)
 			g_pGamePersistent->OnRenderPPUI_main();
 		return;
@@ -313,6 +313,8 @@ void CRender::EnsureMainRenderScale()
 	CStreamlineManager::Instance().FreeViewportResources(0);
 	CFsr3Manager::Instance().ReleaseContext();
 
+	if (Target == TargetMain)
+		Target = nullptr;
 	xr_delete(TargetMain);
 	TargetMain = xr_new<CRenderTarget>(renderW, renderH, true);
 	Target = TargetMain;
@@ -323,6 +325,8 @@ void CRender::EnsureMainRenderScale()
 void CRender::ExtractFrame()
 {
 	PROF_EVENT("CRender::ExtractFrame", PROF_CAT(Visibility));
+
+	EnsureMainRenderScale();
 
 	m_rt_extracted = false;
 	m_rt_skip_scene = false;
@@ -376,7 +380,6 @@ void CRender::ExtractFrame()
 		return;
 	}
 
-	EnsureMainRenderScale();
 	Calculate();
 
 	// Lock optic config for this frame
@@ -504,10 +507,39 @@ void CRender::ExtractFrame()
 		EnsureTargetSVP();
 	TargetMain->svp_objective_hud_prepare(svp);
 
-	// Capture scene lights & pre-extract shadowed light frustum/graphs on Main Thread (zero CObject reads on RT)
+	// Capture scene lights & pre-extract shadowed light frustum/graphs on Main Thread (zero CObject reads on RT).
+	// GPU OCCQ queries are deferred until Render Thread finishes PART-0 depth fill and binds phase_occq().
 	LP_normal.clear();
 	LP_pending.clear();
+	m_rt_occq_lights.clear();
+	m_rt_defer_occq = true;
 	GMBase.r_dsgraph_capture_lights();
+	m_rt_defer_occq = false;
+
+	auto collectOccq = [this](const xr_vector<light*>& list)
+	{
+		for (light* L : list)
+		{
+			if (!L)
+				continue;
+			if (L->m_parent && !ps_r2_shadow_omnipart_vischeck)
+			{
+				if (L->m_parent->omnipart[0] == L)
+					m_rt_occq_lights.push_back(L->m_parent);
+			}
+			else
+			{
+				m_rt_occq_lights.push_back(L);
+			}
+		}
+	};
+	collectOccq(LP_normal.v_shadowed);
+	collectOccq(LP_normal.v_point);
+	collectOccq(LP_normal.v_spot);
+	collectOccq(LP_pending.v_shadowed);
+	collectOccq(LP_pending.v_point);
+	collectOccq(LP_pending.v_spot);
+
 	extract_lights_shadowmaps(LP_normal);
 	extract_lights_shadowmaps(LP_pending);
 
@@ -571,8 +603,17 @@ void CRender::RenderSubmit()
 	if (m_rt_skip_scene || !TargetMain)
 	{
 		if (TargetMain)
+		{
 			TargetMain->SwitchToDisplayResolution();
-		xrDX12::CDx12Device::Instance().BindBackBuffer();
+			const u32 dispW = (TargetMain->DisplayWidth > 0) ? TargetMain->DisplayWidth : Device.dwWidth;
+			const u32 dispH = (TargetMain->DisplayHeight > 0) ? TargetMain->DisplayHeight : Device.dwHeight;
+			TargetMain->u_setrt(dispW, dispH, HW.secret_pBaseRT, nullptr, nullptr, HW.secret_pBaseZB);
+			RCache.ApplyRTandZB();
+		}
+		else
+		{
+			xrDX12::CDx12Backend::Instance().SetBackBufferAsTarget();
+		}
 		g_rt_bone_arena.end_frame();
 		return;
 	}
@@ -740,6 +781,7 @@ void CRender::RenderSubmit()
 			? TargetMain->m_native_wind->GetFieldOriginParams()
 			: Fvector4{ 0.f, 0.f, 128.f, 0.f };
 		TargetMain->m_froxels->DispatchVolumePasses(windSrv, windOrigin, ps_r5_async_compute != 0);
+		RCache.MarkRTDirty();
 	}
 	else if (o.ssfx_volumetric)
 	{
@@ -813,8 +855,18 @@ void CRender::RenderSubmit()
 			GMBase.r_dsgraph_render_cam_ui();
 	}
 
-	// Restore backbuffer binding for 2D UI/Console/ImGui
-	dxDev.BindBackBuffer();
+	// Restore backbuffer binding for 2D UI/Console/ImGui (keep RCache + CDx12Backend in sync)
+	if (TargetMain)
+	{
+		const u32 dispW = (TargetMain->DisplayWidth > 0) ? TargetMain->DisplayWidth : Device.dwWidth;
+		const u32 dispH = (TargetMain->DisplayHeight > 0) ? TargetMain->DisplayHeight : Device.dwHeight;
+		TargetMain->u_setrt(dispW, dispH, HW.secret_pBaseRT, nullptr, nullptr, HW.secret_pBaseZB);
+		RCache.ApplyRTandZB();
+	}
+	else
+	{
+		xrDX12::CDx12Backend::Instance().SetBackBufferAsTarget();
+	}
 	svp_stats::section_end(svp_stats::SEC_FRAME);
 	svp_stats::frame_end(svp);
 	svp_stats::draw_overlay();
@@ -947,7 +999,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		}
 	}
 
-	// Light visibility capture (main view only; skipped if already captured in ExtractFrame)
+	// Light visibility capture (main view only; run deferred GPU OCCQ after PART-0 depth fill)
 	if (Target == TargetMain)
 	{
 		xrDX12::CDx12Device::Instance().WriteGpuTimestamp(TS_GBuf0End);
@@ -957,6 +1009,14 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 			LP_normal.clear();
 			LP_pending.clear();
 			GMBase.r_dsgraph_capture_lights();
+		}
+		else
+		{
+			for (light* L : m_rt_occq_lights)
+			{
+				if (L)
+					L->vis_prepare();
+			}
 		}
 	}
 

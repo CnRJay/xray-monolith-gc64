@@ -115,9 +115,28 @@ namespace xrDX12
 
 		D3D12_CLEAR_VALUE cv{};
 		cv.Format = format;
+		const D3D12_CLEAR_VALUE* pClearVal = &cv;
 		if (clearColor)
 		{
 			memcpy(cv.Color, clearColor, sizeof(cv.Color));
+		}
+		else if (m_name.find("generic1") != std::string::npos)
+		{
+			cv.Color[0] = 127.0f / 255.0f; cv.Color[1] = 127.0f / 255.0f; cv.Color[2] = 0.0f; cv.Color[3] = 127.0f / 255.0f;
+		}
+		else if (m_name.find("ssfx_sss") != std::string::npos || m_name.find("ssfx_ao") != std::string::npos ||
+			m_name.find("ssao_temp") != std::string::npos)
+		{
+			cv.Color[0] = 1.0f; cv.Color[1] = 1.0f; cv.Color[2] = 1.0f; cv.Color[3] = 1.0f;
+		}
+		else if (m_name.find("LUM_pool") != std::string::npos)
+		{
+			cv.Color[0] = 1.5f; cv.Color[1] = 1.5f; cv.Color[2] = 1.5f; cv.Color[3] = 1.5f;
+		}
+		else if (m_name == "$user$ssfx" || m_name == "$user$ssfx_temp" ||
+			m_name == "$user$ssfx_temp2" || m_name == "$user$ssfx_water")
+		{
+			cv.Color[0] = 0.0f; cv.Color[1] = 0.0f; cv.Color[2] = 0.0f; cv.Color[3] = 1.0f;
 		}
 		else
 		{
@@ -127,13 +146,20 @@ namespace xrDX12
 		wchar_t wname[128]{};
 		MultiByteToWideChar(CP_UTF8, 0, m_name.c_str(), -1, wname, 128);
 
+		// Create in COMMON so first Enhanced Barrier transition has zero legacy/enhanced interop conflicts (ID=1350)
 		if (!CDx12Allocator::Instance().CreateResource(
-			desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_RENDER_TARGET, &cv, m_alloc, wname))
+			desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON, pClearVal, m_alloc, wname))
 		{
 			return false;
 		}
 
 		m_rtvSlot = dev.GetRtvHeap().Allocate();
+		if (m_rtvSlot == kInvalidDescriptor)
+		{
+			Msg("! [DX12] CDx12RenderTarget::CreateColor('%s') failed: RTV heap exhausted!", m_name.c_str());
+			Destroy(0);
+			return false;
+		}
 		D3D12_RENDER_TARGET_VIEW_DESC rtvDesc{};
 		rtvDesc.Format = format;
 		rtvDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
@@ -192,7 +218,7 @@ namespace xrDX12
 		m_format = format;
 		m_srvFormat = format;
 		m_isDepth = false;
-		m_state = EResourceState::RenderTarget;
+		m_state = EResourceState::Undefined;
 		return true;
 	}
 
@@ -259,13 +285,20 @@ namespace xrDX12
 		wchar_t wname[128]{};
 		MultiByteToWideChar(CP_UTF8, 0, m_name.c_str(), -1, wname, 128);
 
+		// Create in COMMON so first Enhanced Barrier transition has zero legacy/enhanced interop conflicts (ID=1350)
 		if (!CDx12Allocator::Instance().CreateResource(
-			desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_DEPTH_WRITE, &cv, m_alloc, wname))
+			desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON, &cv, m_alloc, wname))
 		{
 			return false;
 		}
 
 		m_dsvSlot = dev.GetDsvHeap().Allocate();
+		if (m_dsvSlot == kInvalidDescriptor)
+		{
+			Msg("! [DX12] CDx12RenderTarget::CreateDepthStencil('%s') failed: DSV heap exhausted!", m_name.c_str());
+			Destroy(0);
+			return false;
+		}
 		D3D12_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
 		dsvDesc.Format = dsvFormat;
 		dsvDesc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
@@ -298,7 +331,7 @@ namespace xrDX12
 		m_format = dsvFormat;
 		m_srvFormat = depthSrvFormat;
 		m_isDepth = true;
-		m_state = EResourceState::DepthWrite;
+		m_state = EResourceState::Undefined;
 		return true;
 	}
 
@@ -331,7 +364,19 @@ namespace xrDX12
 			return;
 		TransitionTo(cmdList, EResourceState::RenderTarget);
 		CDx12Device::Instance().FlushBarriers(cmdList);
-		cmdList->ClearRenderTargetView(GetRtvHandle(), rgba, 0, nullptr);
+		if (m_mipLevels > 1 && m_mipRtvSlots.size() == m_mipLevels)
+		{
+			auto& rtvHeap = CDx12Device::Instance().GetRtvHeap();
+			for (uint32_t m = 0; m < m_mipLevels; ++m)
+			{
+				if (m_mipRtvSlots[m] != kInvalidDescriptor)
+					cmdList->ClearRenderTargetView(rtvHeap.GetCpuHandle(m_mipRtvSlots[m]), rgba, 0, nullptr);
+			}
+		}
+		else
+		{
+			cmdList->ClearRenderTargetView(GetRtvHandle(), rgba, 0, nullptr);
+		}
 	}
 
 	void CDx12RenderTarget::ClearDepthStencil(ID3D12GraphicsCommandList* cmdList, D3D12_CLEAR_FLAGS flags, float depth, uint8_t stencil)
@@ -442,33 +487,14 @@ namespace xrDX12
 		dev.FlushBarriers(cmdList);
 
 		// Transition mip 0 -> PIXEL_SHADER_RESOURCE, and mips 1..N-1 -> RENDER_TARGET in one batch
-		std::vector<D3D12_RESOURCE_BARRIER> initBarriers;
-		initBarriers.reserve(m_mipLevels);
 		if (prevState != psSrvState)
-		{
-			D3D12_RESOURCE_BARRIER b{};
-			b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-			b.Transition.pResource = m_alloc.resource;
-			b.Transition.Subresource = 0;
-			b.Transition.StateBefore = prevState;
-			b.Transition.StateAfter = psSrvState;
-			initBarriers.push_back(b);
-		}
+			dev.QueueTransition(cmdList, m_alloc.resource, prevState, psSrvState, false, false, 0);
 		if (prevState != D3D12_RESOURCE_STATE_RENDER_TARGET)
 		{
 			for (uint32_t m = 1; m < m_mipLevels; ++m)
-			{
-				D3D12_RESOURCE_BARRIER b{};
-				b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-				b.Transition.pResource = m_alloc.resource;
-				b.Transition.Subresource = m;
-				b.Transition.StateBefore = prevState;
-				b.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
-				initBarriers.push_back(b);
-			}
+				dev.QueueTransition(cmdList, m_alloc.resource, prevState, D3D12_RESOURCE_STATE_RENDER_TARGET, false, false, m);
 		}
-		if (!initBarriers.empty())
-			cmdList->ResourceBarrier(static_cast<UINT>(initBarriers.size()), initBarriers.data());
+		dev.FlushBarriers(cmdList);
 
 		auto& srvHeap = dev.GetSrvUavHeap();
 		auto& smpHeap = dev.GetSamplerHeap();
@@ -502,13 +528,8 @@ namespace xrDX12
 				cmdList->DrawInstanced(3, 1, 0, 0);
 			}
 
-			D3D12_RESOURCE_BARRIER done{};
-			done.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-			done.Transition.pResource = m_alloc.resource;
-			done.Transition.Subresource = m;
-			done.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
-			done.Transition.StateAfter = psSrvState;
-			cmdList->ResourceBarrier(1, &done);
+			dev.QueueTransition(cmdList, m_alloc.resource, D3D12_RESOURCE_STATE_RENDER_TARGET, psSrvState, false, false, m);
+			dev.FlushBarriers(cmdList);
 		}
 
 		// All subresources 0..N-1 are now uniformly in PIXEL_SHADER_RESOURCE

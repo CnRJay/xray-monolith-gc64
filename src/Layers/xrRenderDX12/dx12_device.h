@@ -135,6 +135,7 @@ namespace xrDX12
 		// Transition helper (routes through per-command-list barrier batcher)
 		void TransitionTexture(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* res,
 			EResourceState beforeState, EResourceState afterState, bool isDepth = false);
+		void EnsureMainDepthWrite();
 
 		// DXGI 1.4 live VRAM query
 		void QueryVramBudget(uint64_t& outUsageBytes, uint64_t& outBudgetBytes) const;
@@ -212,6 +213,7 @@ namespace xrDX12
 		uint32_t                                            m_backBufferRtvSlots[kMaxFramesInFlight] = { kInvalidDescriptor, kInvalidDescriptor, kInvalidDescriptor };
 		Microsoft::WRL::ComPtr<ID3D12Resource>              m_depthBuffer;
 		uint32_t                                            m_depthDsvSlot = kInvalidDescriptor;
+		bool                                                m_depthNeedsInitialTransition = false;
 
 		HANDLE                                              m_frameLatencyWaitable = nullptr;
 		std::atomic<bool>                                   m_waitableTokenHeld{ false };

@@ -207,9 +207,9 @@ namespace xrDX12
 			return false;
 		if (!m_samplerHeap.Init(m_device.Get(), kBindlessSamplerCapacity, kPersistentSamplerCapacity, true))
 			return false;
-		if (!m_rtvHeap.Init(m_device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 256))
+		if (!m_rtvHeap.Init(m_device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 2048))
 			return false;
-		if (!m_dsvHeap.Init(m_device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 64))
+		if (!m_dsvHeap.Init(m_device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 256))
 			return false;
 
 		PopulateDefaultSamplers();
@@ -350,14 +350,16 @@ namespace xrDX12
 		clearVal.DepthStencil.Depth = 1.0f;
 		clearVal.DepthStencil.Stencil = 0;
 
+		// Create in COMMON so first Enhanced Barrier transition has zero legacy/enhanced interop conflicts (ID=1350)
 		HRESULT hr = m_device->CreateCommittedResource(
 			&heapProps, D3D12_HEAP_FLAG_NONE, &depthDesc,
-			D3D12_RESOURCE_STATE_DEPTH_WRITE, &clearVal,
+			D3D12_RESOURCE_STATE_COMMON, &clearVal,
 			IID_PPV_ARGS(&m_depthBuffer));
 		if (FAILED(hr))
 			return false;
 
 		m_depthBuffer->SetName(L"xrDX12_MainDepthStencil");
+		m_depthNeedsInitialTransition = true;
 
 		if (m_depthDsvSlot == kInvalidDescriptor)
 			m_depthDsvSlot = m_dsvHeap.Allocate();
@@ -832,8 +834,10 @@ namespace xrDX12
 		m_currentFrameFenceTarget.store(targetFence, std::memory_order_release);
 		m_frameFenceTargets[m_frameIndex].store(targetFence, std::memory_order_release);
 
-		m_directAllocators[m_frameIndex]->Reset();
-		m_directCmdList->Reset(m_directAllocators[m_frameIndex].Get(), nullptr);
+		HRESULT hrAlloc = m_directAllocators[m_frameIndex]->Reset();
+		HRESULT hrList = m_directCmdList->Reset(m_directAllocators[m_frameIndex].Get(), nullptr);
+		if (FAILED(hrAlloc) || FAILED(hrList))
+			Msg("! [DX12-FRAME] BeginFrame Reset FAILED (alloc=0x%08X list=0x%08X slot=%u)", hrAlloc, hrList, m_frameIndex);
 		if (m_computeAllocators[m_frameIndex])
 			m_computeAllocators[m_frameIndex]->Reset();
 
@@ -841,10 +845,11 @@ namespace xrDX12
 		ID3D12DescriptorHeap* heaps[2] = { m_srvUavHeap.GetHeap(), m_samplerHeap.GetHeap() };
 		m_directCmdList->SetDescriptorHeaps(2, heaps);
 
-		// Transition current swapchain backbuffer PRESENT -> RENDER_TARGET
+		// Queue current swapchain backbuffer PRESENT -> RENDER_TARGET transition lazily.
+		// Flushed before the first Clear/Draw/SetRenderTargets; coalesces to a no-op if the frame has no GPU work
+		// (prevents D3D12 Enhanced Barrier warning ID=1356 on empty startup/splash frames).
 		TransitionTexture(m_directCmdList.Get(), m_backBuffers[m_backBufferIndex].Get(),
 			EResourceState::Present, EResourceState::RenderTarget);
-		FlushBarriers(m_directCmdList.Get());
 
 		BindBackBuffer();
 		m_frameThreadId = GetCurrentThreadId();
@@ -874,11 +879,23 @@ namespace xrDX12
 		m_directCmdList->RSSetScissorRects(1, &scissor);
 	}
 
+	void CDx12Device::EnsureMainDepthWrite()
+	{
+		if (m_depthNeedsInitialTransition && m_depthBuffer && m_directCmdList && m_frameActive.load(std::memory_order_acquire))
+		{
+			TransitionTexture(m_directCmdList.Get(), m_depthBuffer.Get(),
+				EResourceState::Undefined, EResourceState::DepthWrite, true);
+			m_depthNeedsInitialTransition = false;
+		}
+	}
+
 	void CDx12Device::ClearBackBuffer(const float rgba[4], float depth, uint8_t stencil)
 	{
 		if (!m_frameActive || !m_directCmdList)
 			return;
 
+		EnsureMainDepthWrite();
+		FlushBarriers(m_directCmdList.Get());
 		const D3D12_CPU_DESCRIPTOR_HANDLE rtv = GetCurrentBackBufferRtv();
 		const D3D12_CPU_DESCRIPTOR_HANDLE dsv = GetMainDepthDsv();
 		m_directCmdList->ClearRenderTargetView(rtv, rgba, 0, nullptr);
@@ -914,6 +931,10 @@ namespace xrDX12
 		{
 			ID3D12CommandList* lists[1] = { m_directCmdList.Get() };
 			m_queues[int(EQueueType::Direct)].queue->ExecuteCommandLists(1, lists);
+		}
+		else
+		{
+			Msg("! [DX12-FRAME] EndFrameAndPresent m_directCmdList->Close() FAILED hr=0x%08X (slot=%u)", hr, m_frameIndex);
 		}
 
 		if (syncInterval == 0 && m_caps.supportsTearing && m_windowed)
@@ -1064,7 +1085,12 @@ namespace xrDX12
 	uint64_t CDx12Device::GetCurrentFrameFenceTarget() const
 	{
 		if (m_frameActive.load(std::memory_order_acquire))
-			return m_currentFrameFenceTarget.load(std::memory_order_acquire);
+		{
+			// Always return the CURRENT nextFenceValue for Direct (not the stale BeginFrame snapshot),
+			// because mid-frame AsyncCompute splits or background immediate uploads advance nextFenceValue
+			// and EndFrameAndPresent() will signal a value >= any nextFenceValue observed during the frame.
+			return m_queues[int(EQueueType::Direct)].nextFenceValue.load(std::memory_order_acquire);
+		}
 		return m_lastDirectFenceSignaled.load(std::memory_order_acquire);
 	}
 
@@ -1202,25 +1228,46 @@ namespace xrDX12
 		if (!IsAsyncComputeAvailable() || !m_directCmdList || !m_computeAllocators[m_frameIndex])
 			return nullptr;
 
+		if (m_debugLayerEnabled)
+			DrainDebugInfoQueue();
+
 		// 1. Flush Direct batch #1 so GPU can begin AsyncCompute work immediately after producer passes
 		FlushBarriers(m_directCmdList.Get());
-		if (FAILED(m_directCmdList->Close()))
+		HRESULT hr = m_directCmdList->Close();
+		if (FAILED(hr))
+		{
+			Msg("! [DX12-ASYNC] BeginAsyncComputeFromDirect: m_directCmdList->Close() FAILED hr=0x%08X", hr);
+			if (m_debugLayerEnabled)
+				DrainDebugInfoQueue();
 			return nullptr;
+		}
 		ID3D12CommandList* directLists[1] = { m_directCmdList.Get() };
 		m_queues[int(EQueueType::Direct)].queue->ExecuteCommandLists(1, directLists);
 		const uint64_t directFence = SignalQueue(EQueueType::Direct);
 
 		// 2. Immediately reopen Direct cmdList on the SAME per-frame allocator so Direct keeps recording in parallel
-		if (FAILED(m_directCmdList->Reset(m_directAllocators[m_frameIndex].Get(), nullptr)))
+		hr = m_directCmdList->Reset(m_directAllocators[m_frameIndex].Get(), nullptr);
+		if (FAILED(hr))
+		{
+			Msg("! [DX12-ASYNC] BeginAsyncComputeFromDirect: m_directCmdList->Reset() FAILED hr=0x%08X", hr);
+			if (m_debugLayerEnabled)
+				DrainDebugInfoQueue();
 			return nullptr;
+		}
 		ID3D12DescriptorHeap* heaps[2] = { m_srvUavHeap.GetHeap(), m_samplerHeap.GetHeap() };
 		m_directCmdList->SetDescriptorHeaps(2, heaps);
 		CDx12Backend::Instance().InvalidateBoundPipeline();
 
 		// 3. Make AsyncCompute queue wait on Direct's producer fence, then open AsyncCompute cmdList
 		WaitQueueOnFence(EQueueType::AsyncCompute, EQueueType::Direct, directFence);
-		if (FAILED(m_computeCmdList->Reset(m_computeAllocators[m_frameIndex].Get(), nullptr)))
+		hr = m_computeCmdList->Reset(m_computeAllocators[m_frameIndex].Get(), nullptr);
+		if (FAILED(hr))
+		{
+			Msg("! [DX12-ASYNC] BeginAsyncComputeFromDirect: m_computeCmdList->Reset() FAILED hr=0x%08X", hr);
+			if (m_debugLayerEnabled)
+				DrainDebugInfoQueue();
 			return nullptr;
+		}
 		m_computeCmdList->SetDescriptorHeaps(2, heaps);
 		m_asyncComputeOpen = true;
 		return m_computeCmdList.Get();
@@ -1233,8 +1280,14 @@ namespace xrDX12
 
 		FlushBarriers(m_computeCmdList.Get());
 		m_asyncComputeOpen = false;
-		if (FAILED(m_computeCmdList->Close()))
+		HRESULT hr = m_computeCmdList->Close();
+		if (FAILED(hr))
+		{
+			Msg("! [DX12-ASYNC] EndAsyncCompute: m_computeCmdList->Close() FAILED hr=0x%08X", hr);
+			if (m_debugLayerEnabled)
+				DrainDebugInfoQueue();
 			return 0;
+		}
 
 		ID3D12CommandList* computeLists[1] = { m_computeCmdList.Get() };
 		m_queues[int(EQueueType::AsyncCompute)].queue->ExecuteCommandLists(1, computeLists);
@@ -1251,10 +1304,17 @@ namespace xrDX12
 
 		// Flush overlapped Direct batch #2 so it runs concurrently with AsyncCompute before Direct waits
 		FlushBarriers(m_directCmdList.Get());
-		if (SUCCEEDED(m_directCmdList->Close()))
+		HRESULT hr = m_directCmdList->Close();
+		if (SUCCEEDED(hr))
 		{
 			ID3D12CommandList* directLists[1] = { m_directCmdList.Get() };
 			m_queues[int(EQueueType::Direct)].queue->ExecuteCommandLists(1, directLists);
+		}
+		else
+		{
+			Msg("! [DX12-ASYNC] SyncDirectAfterAsyncCompute: m_directCmdList->Close() FAILED hr=0x%08X", hr);
+			if (m_debugLayerEnabled)
+				DrainDebugInfoQueue();
 		}
 
 		// Hardware GPU-side fence wait: Direct waits for AsyncCompute before reading Async outputs
@@ -1262,10 +1322,17 @@ namespace xrDX12
 		m_pendingAsyncFence = 0;
 
 		// Reopen Direct cmdList on same per-frame allocator for consumer passes
-		if (SUCCEEDED(m_directCmdList->Reset(m_directAllocators[m_frameIndex].Get(), nullptr)))
+		hr = m_directCmdList->Reset(m_directAllocators[m_frameIndex].Get(), nullptr);
+		if (SUCCEEDED(hr))
 		{
 			ID3D12DescriptorHeap* heaps[2] = { m_srvUavHeap.GetHeap(), m_samplerHeap.GetHeap() };
 			m_directCmdList->SetDescriptorHeaps(2, heaps);
+		}
+		else
+		{
+			Msg("! [DX12-ASYNC] SyncDirectAfterAsyncCompute: m_directCmdList->Reset() FAILED hr=0x%08X", hr);
+			if (m_debugLayerEnabled)
+				DrainDebugInfoQueue();
 		}
 		CDx12Backend::Instance().InvalidateBoundPipeline();
 	}

@@ -555,13 +555,13 @@ bool CFsr3Manager::EvaluateFSR3(ID3D12GraphicsCommandList* cmd, const SFsr3Dispa
 		ffxDispatchDescUpscale dd{};
 		dd.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
 		dd.commandList = cmd;
-		dd.color = ffxApiGetResourceDX12(in.colorInputRes, FFX_API_RESOURCE_STATE_COMPUTE_READ);
-		dd.depth = ffxApiGetResourceDX12(in.depthRes, FFX_API_RESOURCE_STATE_COMPUTE_READ);
-		dd.motionVectors = ffxApiGetResourceDX12(in.motionVecRes, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+		dd.color = ffxApiGetResourceDX12(in.colorInputRes, FFX_API_RESOURCE_STATE_COMMON);
+		dd.depth = ffxApiGetResourceDX12(in.depthRes, FFX_API_RESOURCE_STATE_COMMON);
+		dd.motionVectors = ffxApiGetResourceDX12(in.motionVecRes, FFX_API_RESOURCE_STATE_COMMON);
 		dd.reactive = in.reactiveMaskRes
-			? ffxApiGetResourceDX12(in.reactiveMaskRes, FFX_API_RESOURCE_STATE_COMPUTE_READ)
+			? ffxApiGetResourceDX12(in.reactiveMaskRes, FFX_API_RESOURCE_STATE_COMMON)
 			: FfxApiResource{};
-		dd.output = ffxApiGetResourceDX12(in.colorOutputRes, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
+		dd.output = ffxApiGetResourceDX12(in.colorOutputRes, FFX_API_RESOURCE_STATE_COMMON);
 		dd.jitterOffset = { in.jitterPx.x, -in.jitterPx.y };
 		dd.motionVectorScale = { -float(in.renderWidth), -float(in.renderHeight) };
 		dd.renderSize = { in.renderWidth, in.renderHeight };
@@ -591,9 +591,11 @@ bool CFsr3Manager::EvaluateFSR3(ID3D12GraphicsCommandList* cmd, const SFsr3Dispa
 	if (!EnsureLegacyContext(in.renderWidth, in.renderHeight, in.displayWidth, in.displayHeight, in.isHDR))
 		return false;
 
-	m_dilatedDepthTex.TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-	m_dilatedMvTex.TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-	m_reconstructedDepthTex.TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+	// All inputs & shared dilation textures enter/exit built-in FSR 3.1.2 in COMMON so its
+	// internal legacy ResourceBarrier calls interop cleanly with our Enhanced Barriers.
+	m_dilatedDepthTex.TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
+	m_dilatedMvTex.TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
+	m_reconstructedDepthTex.TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
 	xrDX12::CDx12Device::Instance().FlushBarriers(cmd);
 
 	auto wrapRes = [](ID3D12Resource* res, const wchar_t* name, FfxResourceStates state, DXGI_FORMAT overrideFmt = DXGI_FORMAT_UNKNOWN) -> FfxResource
@@ -608,14 +610,14 @@ bool CFsr3Manager::EvaluateFSR3(ID3D12GraphicsCommandList* cmd, const SFsr3Dispa
 
 	FfxFsr3UpscalerDispatchDescription dd{};
 	dd.commandList = ffxGetCommandListDX12(cmd);
-	dd.color = wrapRes(in.colorInputRes, L"FSR3_InputColor", FFX_RESOURCE_STATE_COMPUTE_READ);
-	dd.depth = wrapRes(in.depthRes, L"FSR3_InputDepth", FFX_RESOURCE_STATE_COMPUTE_READ, DXGI_FORMAT_R24_UNORM_X8_TYPELESS);
-	dd.motionVectors = wrapRes(in.motionVecRes, L"FSR3_InputMotionVectors", FFX_RESOURCE_STATE_COMPUTE_READ);
-	dd.reactive = wrapRes(in.reactiveMaskRes, L"FSR3_InputReactiveMask", FFX_RESOURCE_STATE_COMPUTE_READ);
-	dd.dilatedDepth = wrapRes(m_dilatedDepthTex.GetResource(), L"FSR3_DilatedDepth", FFX_RESOURCE_STATE_UNORDERED_ACCESS);
-	dd.dilatedMotionVectors = wrapRes(m_dilatedMvTex.GetResource(), L"FSR3_DilatedMV", FFX_RESOURCE_STATE_UNORDERED_ACCESS);
-	dd.reconstructedPrevNearestDepth = wrapRes(m_reconstructedDepthTex.GetResource(), L"FSR3_ReconstructedDepth", FFX_RESOURCE_STATE_UNORDERED_ACCESS);
-	dd.output = wrapRes(in.colorOutputRes, L"FSR3_OutputColor", FFX_RESOURCE_STATE_UNORDERED_ACCESS);
+	dd.color = wrapRes(in.colorInputRes, L"FSR3_InputColor", FFX_RESOURCE_STATE_COMMON);
+	dd.depth = wrapRes(in.depthRes, L"FSR3_InputDepth", FFX_RESOURCE_STATE_COMMON, DXGI_FORMAT_R24_UNORM_X8_TYPELESS);
+	dd.motionVectors = wrapRes(in.motionVecRes, L"FSR3_InputMotionVectors", FFX_RESOURCE_STATE_COMMON);
+	dd.reactive = wrapRes(in.reactiveMaskRes, L"FSR3_InputReactiveMask", FFX_RESOURCE_STATE_COMMON);
+	dd.dilatedDepth = wrapRes(m_dilatedDepthTex.GetResource(), L"FSR3_DilatedDepth", FFX_RESOURCE_STATE_COMMON);
+	dd.dilatedMotionVectors = wrapRes(m_dilatedMvTex.GetResource(), L"FSR3_DilatedMV", FFX_RESOURCE_STATE_COMMON);
+	dd.reconstructedPrevNearestDepth = wrapRes(m_reconstructedDepthTex.GetResource(), L"FSR3_ReconstructedDepth", FFX_RESOURCE_STATE_COMMON);
+	dd.output = wrapRes(in.colorOutputRes, L"FSR3_OutputColor", FFX_RESOURCE_STATE_COMMON);
 
 	dd.jitterOffset.x = in.jitterPx.x;
 	dd.jitterOffset.y = -in.jitterPx.y;

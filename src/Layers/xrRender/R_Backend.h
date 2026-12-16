@@ -616,12 +616,18 @@ private:
 #endif
 
 #if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
+#ifdef USE_DX12
+public:
+	void ApplyRTandZB();
+#endif
 private:
 	//	DirectX 10 internal functionality
 	//void CreateConstantBuffers();
 	//void DestroyConstantBuffers();
 	void ApplyVertexLayout();
+#ifndef USE_DX12
 	void ApplyRTandZB();
+#endif
 	void ApplyPrimitieTopology(D3D_PRIMITIVE_TOPOLOGY Topology);
 	bool CBuffersNeedUpdate(ref_cbuffer buf1[MaxCBuffers], ref_cbuffer buf2[MaxCBuffers], u32& uiMin, u32& uiMax);
 

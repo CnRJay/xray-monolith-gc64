@@ -273,6 +273,8 @@ public:
 	BOOL    m_rt_bSUN = FALSE;
 	bool    m_rt_svp = false;
 	bool    m_rt_rain = false;
+	bool    m_rt_defer_occq = false;
+	xr_vector<light*> m_rt_occq_lights;
 	bool    m_rt_sun_cascade_reused[3]{};
 	Fmatrix m_rt_sun_light_view[3]{};
 	Fmatrix m_rt_sun_light_proj[3]{};

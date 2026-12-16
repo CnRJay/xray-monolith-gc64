@@ -276,6 +276,7 @@ namespace xrDX12
 
 		if (useSwapchainDepth)
 		{
+			dev.EnsureMainDepthWrite();
 			dsvHandle = dev.GetDepthDsv();
 			pDsv = &dsvHandle;
 			m_dsvFormat = dev.GetDepthFormat();
@@ -714,7 +715,16 @@ namespace xrDX12
 
 		const uint32_t frameSlot = dev.GetFrameIndex();
 
-		// 1. Transition any bound RenderTarget SRVs to ShaderResource state (never transition an active RTV/DSV!)
+		// 1. Ensure active RTVs/DSV are in writable states (guards against CopyFrom/CopyToRT changing state
+		//    on a target still cached as bound), then transition any bound SRVs to ShaderResource state.
+		for (uint32_t r = 0; r < m_numRtvs; ++r)
+		{
+			if (m_activeRtvs[r])
+				m_activeRtvs[r]->TransitionTo(cmd, EResourceState::RenderTarget);
+		}
+		if (m_activeDepthRt)
+			m_activeDepthRt->TransitionTo(cmd, EResourceState::DepthWrite);
+
 		auto isActiveTarget = [&](const CDx12RenderTarget* rt) -> bool
 		{
 			if (!rt) return false;

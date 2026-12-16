@@ -349,7 +349,7 @@ namespace xrDX12
 		texDesc.SampleDesc.Count = 1;
 		texDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
 
-		if (!alloc.CreateResource(texDesc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, m_gpuAlloc, debugName))
+		if (!alloc.CreateResource(texDesc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON, nullptr, m_gpuAlloc, debugName))
 			return false;
 
 		D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
@@ -375,6 +375,8 @@ namespace xrDX12
 
 		bool inlineOnFrame = false;
 		ID3D12GraphicsCommandList* cmd = dev.BeginUploadCommands(inlineOnFrame);
+		dev.QueueTransition(cmd, m_gpuAlloc.resource, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+		dev.FlushBarriers(cmd);
 		D3D12_TEXTURE_COPY_LOCATION dstLoc{};
 		dstLoc.pResource = m_gpuAlloc.resource;
 		dstLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
@@ -387,6 +389,7 @@ namespace xrDX12
 
 		cmd->CopyTextureRegion(&dstLoc, 0, 0, 0, &srcLoc, nullptr);
 		dev.TransitionTexture(cmd, m_gpuAlloc.resource, EResourceState::CopyDst, EResourceState::ShaderResourceAll);
+		dev.FlushBarriers(cmd);
 		const uint64_t retireFence = dev.EndUploadCommands(inlineOnFrame);
 
 		alloc.DeferRelease(staging, retireFence);
@@ -438,7 +441,7 @@ namespace xrDX12
 		texDesc.SampleDesc.Count = 1;
 		texDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
 
-		if (!alloc.CreateResource(texDesc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, m_gpuAlloc, debugName))
+		if (!alloc.CreateResource(texDesc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON, nullptr, m_gpuAlloc, debugName))
 			return false;
 
 		D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
@@ -470,6 +473,8 @@ namespace xrDX12
 
 		bool inlineOnFrame = false;
 		ID3D12GraphicsCommandList* cmd = dev.BeginUploadCommands(inlineOnFrame);
+		dev.QueueTransition(cmd, m_gpuAlloc.resource, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+		dev.FlushBarriers(cmd);
 		D3D12_TEXTURE_COPY_LOCATION dstLoc{};
 		dstLoc.pResource = m_gpuAlloc.resource;
 		dstLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
@@ -482,6 +487,7 @@ namespace xrDX12
 
 		cmd->CopyTextureRegion(&dstLoc, 0, 0, 0, &srcLoc, nullptr);
 		dev.TransitionTexture(cmd, m_gpuAlloc.resource, EResourceState::CopyDst, EResourceState::ShaderResourceAll);
+		dev.FlushBarriers(cmd);
 		const uint64_t retireFence = dev.EndUploadCommands(inlineOnFrame);
 
 		alloc.DeferRelease(staging, retireFence);
@@ -666,7 +672,7 @@ namespace xrDX12
 		texDesc.SampleDesc.Count = 1;
 		texDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
 
-		if (!alloc.CreateResource(texDesc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, m_gpuAlloc, debugName))
+		if (!alloc.CreateResource(texDesc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON, nullptr, m_gpuAlloc, debugName))
 			return false;
 
 		const uint32_t totalSubresources = mipCount * arraySize;
@@ -842,6 +848,8 @@ namespace xrDX12
 
 		bool inlineOnFrame = false;
 		ID3D12GraphicsCommandList* cmd = dev.BeginUploadCommands(inlineOnFrame);
+		dev.QueueTransition(cmd, m_gpuAlloc.resource, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+		dev.FlushBarriers(cmd);
 		for (uint32_t subIdx = 0; subIdx < totalSubresources; ++subIdx)
 		{
 			D3D12_TEXTURE_COPY_LOCATION dstLoc{};
@@ -857,6 +865,7 @@ namespace xrDX12
 			cmd->CopyTextureRegion(&dstLoc, 0, 0, 0, &srcLoc, nullptr);
 		}
 		dev.TransitionTexture(cmd, m_gpuAlloc.resource, EResourceState::CopyDst, EResourceState::ShaderResourceAll);
+		dev.FlushBarriers(cmd);
 		const uint64_t retireFence = dev.EndUploadCommands(inlineOnFrame);
 
 		alloc.DeferRelease(staging, retireFence);

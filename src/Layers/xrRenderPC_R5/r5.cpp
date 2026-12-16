@@ -5,6 +5,7 @@
 #include "r5_gpu_grass_cull.h"
 #include "r5_texture_streamer.h"
 #include "r5_meshlet_culler.h"
+#include "r5_upscaler.h"
 #include "../xrRenderPC_R4/r4_shader_cache.h"
 #include "../xrRenderPC_R4/svp_stats.h"
 #include "../xrRenderDX12/dx12_device.h"
@@ -308,11 +309,16 @@ void CRender::destroy()
 void CRender::initializeTargets()
 {
 	deleteTargets();
-	const u32 w = std::max(Device.dwWidth, 1u);
-	const u32 h = std::max(Device.dwHeight, 1u);
-	TargetMain = xr_new<CRenderTarget>(w, h, true);
+	const u32 dispW = std::max(xrDX12::CDx12Device::Instance().GetWidth(), std::max(Device.dwWidth, 1u));
+	const u32 dispH = std::max(xrDX12::CDx12Device::Instance().GetHeight(), std::max(Device.dwHeight, 1u));
+	u32 renderW = dispW;
+	u32 renderH = dispH;
+	if (ps_r4_native_graphics && ps_r4_upscaler >= 2)
+		CNativeUpscalerManager::Instance().ComputeOptimalRenderExtent(ps_r4_upscaler, ps_r4_upscaler_quality, dispW, dispH, renderW, renderH);
+	TargetMain = xr_new<CRenderTarget>(renderW, renderH, true);
 	Target = TargetMain;
 	Target->SetActive();
+	Target->SwitchToDisplayResolution();
 }
 
 void CRender::deleteTargets()

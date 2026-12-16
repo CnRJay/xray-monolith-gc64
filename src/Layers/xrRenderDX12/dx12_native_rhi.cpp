@@ -121,7 +121,8 @@ namespace xrDX12
 			pClear = &clearVal;
 		}
 
-		m_state = isDepth ? D3D12_RESOURCE_STATE_DEPTH_WRITE : D3D12_RESOURCE_STATE_COMMON;
+		// Create in COMMON so first Enhanced Barrier transition has zero legacy/enhanced interop conflicts (ID=1350)
+		m_state = D3D12_RESOURCE_STATE_COMMON;
 		wchar_t wname[128]{};
 		if (name)
 			MultiByteToWideChar(CP_UTF8, 0, name, -1, wname, 127);

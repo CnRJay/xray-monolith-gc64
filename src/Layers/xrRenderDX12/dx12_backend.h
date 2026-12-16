@@ -39,6 +39,11 @@ namespace xrDX12
 		void SetBackBufferAsTarget();
 		void SetRenderTargets(uint32_t count, CDx12RenderTarget* const* colorRts, CDx12RenderTarget* depthRt,
 			bool includeSwapchainBackbufferAtSlot0 = false, bool useSwapchainDepth = false);
+		uint32_t GetNumBoundRtvs() const { return m_numRtvs; }
+		DXGI_FORMAT GetBoundRtvFormat(uint32_t slot = 0) const { return (slot < kMaxRtvs) ? m_rtvFormats[slot] : DXGI_FORMAT_UNKNOWN; }
+		DXGI_FORMAT GetBoundDsvFormat() const { return m_dsvFormat; }
+		uint32_t GetRtWidth() const { return m_rtWidth; }
+		uint32_t GetRtHeight() const { return m_rtHeight; }
 		void SetViewport(float x, float y, float w, float h, float minZ = 0.0f, float maxZ = 1.0f);
 		const D3D12_VIEWPORT& GetViewport() const { return m_viewport; }
 		void SetScissor(int left, int top, int right, int bottom);

@@ -2,7 +2,7 @@
 #include "light.h"
 #include "QueryHelper.h"
 #include "../../xrEngine/cl_intersect.h"
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 #include "../../xrGame/debug_renderer.h"
 #endif
 
@@ -12,7 +12,7 @@ const u32 delay_large_min = 10;
 const u32 delay_large_max = 20;
 const u32 cullfragments = 4;
 
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 void light::vis_prepare()
 {
 	PIX_EVENT(LIGHT_PREPARE);

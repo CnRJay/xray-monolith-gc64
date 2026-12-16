@@ -296,7 +296,13 @@ void CRenderTarget::draw_volume(light* L)
 
 void CRenderTarget::draw_occq_volume(light* L)
 {
-	draw_volume(L);
+	// Match R4: use conservative spatial bounding sphere for all light types in occlusion queries
+	Fmatrix xform;
+	xform.scale(L->SpatialComponent->spatial.sphere.R, L->SpatialComponent->spatial.sphere.R, L->SpatialComponent->spatial.sphere.R);
+	xform.c = L->SpatialComponent->spatial.sphere.P;
+	RCache.set_xform_world(xform);
+	RCache.set_Geometry(g_accum_point);
+	RCache.Render(D3DPT_TRIANGLELIST, 0, 0, DU_SPHERE_NUMVERTEX, 0, DU_SPHERE_NUMFACES);
 }
 
 // ----------------------------------------------------------------------------
@@ -1653,6 +1659,7 @@ void CRenderTarget::phase_combine()
 	{
 		// Synchronize Direct queue with any in-flight Async Compute Froxel passes before sampling m_integratedTex
 		xrDX12::CDx12Device::Instance().SyncDirectAfterAsyncCompute();
+		RCache.MarkRTDirty();
 		if (!svp_pass && m_froxels)
 		{
 			m_froxels->ApplyToScene(gen0Rt, posRt, lum0Rt, Width, Height);
@@ -2100,15 +2107,7 @@ void CRenderTarget::phase_combine()
 					if (scaledDepthRt)
 						scaledDepthRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceCS);
 					else
-					{
-						D3D12_RESOURCE_BARRIER b{};
-						b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-						b.Transition.pResource = depthRes;
-						b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-						b.Transition.StateBefore = D3D12_RESOURCE_STATE_DEPTH_WRITE;
-						b.Transition.StateAfter = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-						cmd->ResourceBarrier(1, &b);
-					}
+						dev.QueueTransition(cmd, depthRes, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, false, true);
 					mvTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 					dev.FlushBarriers(cmd);
 
@@ -2122,15 +2121,8 @@ void CRenderTarget::phase_combine()
 					if (scaledDepthRt)
 						scaledDepthRt->TransitionTo(cmd, xrDX12::EResourceState::DepthWrite);
 					else
-					{
-						D3D12_RESOURCE_BARRIER b{};
-						b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-						b.Transition.pResource = depthRes;
-						b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-						b.Transition.StateBefore = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-						b.Transition.StateAfter = D3D12_RESOURCE_STATE_DEPTH_WRITE;
-						cmd->ResourceBarrier(1, &b);
-					}
+						dev.QueueTransition(cmd, depthRes, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE, false, true);
+					dev.FlushBarriers(cmd);
 					ID3D12DescriptorHeap* heaps[2] = { dev.GetSrvUavHeap().GetHeap(), dev.GetSamplerHeap().GetHeap() };
 					cmd->SetDescriptorHeaps(2, heaps);
 					xrDX12::CDx12Backend::Instance().InvalidateBoundPipeline();
@@ -2170,15 +2162,7 @@ void CRenderTarget::phase_combine()
 					if (scaledDepthRt)
 						scaledDepthRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceCS);
 					else
-					{
-						D3D12_RESOURCE_BARRIER b{};
-						b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-						b.Transition.pResource = depthRes;
-						b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-						b.Transition.StateBefore = D3D12_RESOURCE_STATE_DEPTH_WRITE;
-						b.Transition.StateAfter = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-						cmd->ResourceBarrier(1, &b);
-					}
+						dev.QueueTransition(cmd, depthRes, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, false, true);
 					mvTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 					dev.FlushBarriers(cmd);
 
@@ -2213,15 +2197,8 @@ void CRenderTarget::phase_combine()
 					if (scaledDepthRt)
 						scaledDepthRt->TransitionTo(cmd, xrDX12::EResourceState::DepthWrite);
 					else
-					{
-						D3D12_RESOURCE_BARRIER b{};
-						b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-						b.Transition.pResource = depthRes;
-						b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-						b.Transition.StateBefore = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-						b.Transition.StateAfter = D3D12_RESOURCE_STATE_DEPTH_WRITE;
-						cmd->ResourceBarrier(1, &b);
-					}
+						dev.QueueTransition(cmd, depthRes, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE, false, true);
+					dev.FlushBarriers(cmd);
 					ID3D12DescriptorHeap* heaps[2] = { dev.GetSrvUavHeap().GetHeap(), dev.GetSamplerHeap().GetHeap() };
 					cmd->SetDescriptorHeaps(2, heaps);
 					xrDX12::CDx12Backend::Instance().InvalidateBoundPipeline();
