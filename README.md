@@ -87,6 +87,16 @@ Higher FPS, smoother combat, faster loading, 64-bit script memory, 3D volumetric
   </tr>
   <tr>
     <td width="50%" valign="top">
+      <h3>NVIDIA DLSS 4.5, AMD FSR 3.1 &amp; Reflex</h3>
+      Bundled official <b>NVIDIA DLSS 4.5 / DLAA</b> + <b>Reflex</b> and built-in <b>AMD FSR 3.1.2</b> + Native TAA/RCAS with live resolution scaling. UI, HUD, 3D PDAs, and True PIP scope lenses stay at 100% native display resolution.
+    </td>
+    <td width="50%" valign="top">
+      <h3>Native Compute Graphics &amp; GPU Streaming</h3>
+      World-Space 3D GI, half-res XeGTAO, Hi-Z Contact Shadows, fast GGX SSR, Karis Bloom, GPU grass &amp; meshlet culling, mip-level texture streaming, unified auto-rebuilding shader cache, and a <b>1,048,575</b> object ID limit.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
       <h3>Modern CPU Acceleration</h3>
       Automatically detects and uses <b>AVX2</b> and <b>AVX-512</b> on supported CPUs for faster visibility culling and character animations, while still running cleanly on older 64-bit CPUs.
     </td>
@@ -167,10 +177,12 @@ If you are installing or updating **Screen Space Shaders 24** or **Atmospherics 
 
 ## Console Settings
 
-Everything works out of the box with recommended defaults. To tweak visuals or test settings live, press `~` in-game or edit `user.ltx`:
+Everything works out of the box with recommended defaults. Most graphics and upscaling options can be adjusted directly in-game under **`Options -> Modded EXEs -> Visual`** (**Next-Gen Graphics** and **Upscaling & Latency**), or live in the console (`~`) / `user.ltx`:
 
 | Command | Range | Default | What It Controls |
 | :--- | :---: | :---: | :--- |
+| `r4_native_graphics` | `0-1` | `1` | Master switch for Native DX11 Compute Graphics (`0` = classic rendering) |
+| `r4_upscaler` | `0-3` | `1` | Anti-aliasing / upscaler (`0` = Off, `1` = Native TAA, `2` = DLSS, `3` = FSR 3.1) |
 | `r__mt_decouple` | `0-1` | `1` | Dedicated render thread (FPS and frame-pacing boost) |
 | `r4_volumetric_froxels` | `0-1` | `1` | 3D volumetric fog & lighting (`0` = fallback) |
 | `r4_volumetric_quality` | `0-2` | `1` | Volumetric fog quality (`0` = low, `1` = medium, `2` = high) |
@@ -185,6 +197,10 @@ Everything works out of the box with recommended defaults. To tweak visuals or t
 
 | Command | Range | Default | What It Controls |
 | :--- | :---: | :---: | :--- |
+| `r4_tex_stream` | `0-1` | `1` | Mip-level texture streaming with automatic VRAM budgeting |
+| `r4_gpu_grass_cull` | `0-1` | `1` | GPU compute frustum + Hi-Z indirect grass culling |
+| `r4_meshlets` | `0-1` | `1` | 128-triangle static level meshlet culling |
+| `r4_low_latency` | `0-1` | `1` | Waitable swapchain low-latency presentation |
 | `r4_volumetric_temporal` | `0.0-0.96` | `0.90` | Temporal smoothing for volumetric fog (`0` = off) |
 | `r4_sun_cascade_cache` | `0-8` | `1` | Caches distant sun shadows across frames (`0` = off) |
 | `r4_parallel_cull` | `0-1` | `1` | Multithreaded shadow and scene culling |
@@ -229,10 +245,12 @@ Check that both <code>bin/</code> and <code>gamedata/</code> from the release zi
 <br />
 You can toggle major features off live in the console (<code>~</code>) without restarting:
 <ul>
+  <li><code>r4_native_graphics 0</code> - Revert to classic DX11 rendering (disables all native compute passes)</li>
+  <li><code>r4_upscaler 0</code> - Disable TAA / DLSS / FSR upscaling</li>
   <li><code>r__mt_decouple 0</code> - Turn off the decoupled render thread</li>
   <li><code>r4_volumetric_froxels 0</code> - Turn off 3D volumetric fog</li>
-  <li><code>r4_post_pingpong 0</code> - Turn off post-process target ping-ponging</li>
-  <li><code>r4_sun_cascade_cache 0</code> - Turn off distant sun shadow caching</li>
+  <li><code>r4_tex_stream 0</code> - Disable mip-level texture streaming</li>
+  <li><code>r4_meshlets 0</code> - Disable static meshlet culling</li>
 </ul>
 </details>
 
@@ -284,7 +302,7 @@ Download the <code>ProfiledDX11</code> build, open the console (<code>~</code>),
 - **Original True PIP Concept**: [m22spencer](https://github.com/m22spencer/xray-monolith)
 - **Quark Engine**: Big thanks to [Quark Engine](https://github.com/quark-engine-stalker/quark-engine) for inspiration and several of the CPU, threading, shadow caching, AI/scheduler, audio, Lua/Luabind, and SIMD performance improvements.
 - **OpenXRay Team**: [OpenXRay](https://github.com/openxray)
-- **Libraries**: [Intel oneTBB](https://github.com/oneapi-src/oneTBB), [Intel Masked Occlusion Culling](https://github.com/GameTechDev/MaskedOcclusionCulling), [LuaJIT](https://luajit.org/), [meshoptimizer](https://github.com/zeux/meshoptimizer), [Optick](https://github.com/bombomby/optick)
+- **Libraries**: [NVIDIA Streamline / DLSS](https://github.com/NVIDIA-RTX/Streamline), [AMD FidelityFX FSR 3.1](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK), [Intel oneTBB](https://github.com/oneapi-src/oneTBB), [Intel Masked Occlusion Culling](https://github.com/GameTechDev/MaskedOcclusionCulling), [LuaJIT](https://luajit.org/), [meshoptimizer](https://github.com/zeux/meshoptimizer), [Optick](https://github.com/bombomby/optick)
 
 Contents of this repository are licensed under a custom GSC Game World proprietary license for non-commercial use. See [License.txt](./License.txt) for full terms.
 
