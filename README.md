@@ -88,11 +88,11 @@ Higher FPS, smoother combat, faster loading, 64-bit script memory, 3D volumetric
   <tr>
     <td width="50%" valign="top">
       <h3>NVIDIA DLSS 4.5, AMD FSR 3.1 &amp; Reflex</h3>
-      Bundled official <b>NVIDIA DLSS 4.5 / DLAA</b> + <b>Reflex</b> and built-in <b>AMD FSR 3.1.2</b> + Native TAA/RCAS with live resolution scaling. UI, HUD, 3D PDAs, and True PIP scope lenses stay at 100% native display resolution.
+      Built-in <b>NVIDIA DLSS 4.5 / DLAA</b>, <b>Reflex</b>, <b>AMD FSR 3.1.2</b>, and Native TAA with live resolution scaling. Menus, HUD, 3D PDAs, and PIP scopes stay sharp at full native resolution.
     </td>
     <td width="50%" valign="top">
-      <h3>Native Compute Graphics &amp; GPU Streaming</h3>
-      World-Space 3D GI, half-res XeGTAO, Hi-Z Contact Shadows, fast GGX SSR, Karis Bloom, GPU grass &amp; meshlet culling, mip-level texture streaming, unified auto-rebuilding shader cache, and a <b>1,048,575</b> object ID limit.
+      <h3>Upgraded Lighting &amp; Lower VRAM Use</h3>
+      Built-in bounce lighting, ambient occlusion, contact shadows, reflections, bloom, faster grass and world culling, texture streaming to save VRAM, an automatic shader cache, and a <b>1,048,575</b> item/object limit.
     </td>
   </tr>
   <tr>
@@ -181,7 +181,7 @@ Everything works out of the box with recommended defaults. Most graphics and ups
 
 | Command | Range | Default | What It Controls |
 | :--- | :---: | :---: | :--- |
-| `r4_native_graphics` | `0-1` | `1` | Master switch for Native DX11 Compute Graphics (`0` = classic rendering) |
+| `r4_native_graphics` | `0-1` | `1` | Master switch for built-in graphics effects (`0` = classic rendering) |
 | `r4_upscaler` | `0-3` | `1` | Anti-aliasing / upscaler (`0` = Off, `1` = Native TAA, `2` = DLSS, `3` = FSR 3.1) |
 | `r__mt_decouple` | `0-1` | `1` | Dedicated render thread (FPS and frame-pacing boost) |
 | `r4_volumetric_froxels` | `0-1` | `1` | 3D volumetric fog & lighting (`0` = fallback) |
@@ -197,10 +197,10 @@ Everything works out of the box with recommended defaults. Most graphics and ups
 
 | Command | Range | Default | What It Controls |
 | :--- | :---: | :---: | :--- |
-| `r4_tex_stream` | `0-1` | `1` | Mip-level texture streaming with automatic VRAM budgeting |
-| `r4_gpu_grass_cull` | `0-1` | `1` | GPU compute frustum + Hi-Z indirect grass culling |
-| `r4_meshlets` | `0-1` | `1` | 128-triangle static level meshlet culling |
-| `r4_low_latency` | `0-1` | `1` | Waitable swapchain low-latency presentation |
+| `r4_tex_stream` | `0-1` | `1` | Texture streaming to save VRAM |
+| `r4_gpu_grass_cull` | `0-1` | `1` | Faster GPU grass culling |
+| `r4_meshlets` | `0-1` | `1` | Faster world geometry culling |
+| `r4_low_latency` | `0-1` | `1` | Lower input lag frame pacing |
 | `r4_volumetric_temporal` | `0.0-0.96` | `0.90` | Temporal smoothing for volumetric fog (`0` = off) |
 | `r4_sun_cascade_cache` | `0-8` | `1` | Caches distant sun shadows across frames (`0` = off) |
 | `r4_parallel_cull` | `0-1` | `1` | Multithreaded shadow and scene culling |
@@ -245,12 +245,12 @@ Check that both <code>bin/</code> and <code>gamedata/</code> from the release zi
 <br />
 You can toggle major features off live in the console (<code>~</code>) without restarting:
 <ul>
-  <li><code>r4_native_graphics 0</code> - Revert to classic DX11 rendering (disables all native compute passes)</li>
-  <li><code>r4_upscaler 0</code> - Disable TAA / DLSS / FSR upscaling</li>
+  <li><code>r4_native_graphics 0</code> - Turn off built-in graphics effects (back to classic DX11)</li>
+  <li><code>r4_upscaler 0</code> - Turn off TAA / DLSS / FSR</li>
   <li><code>r__mt_decouple 0</code> - Turn off the decoupled render thread</li>
   <li><code>r4_volumetric_froxels 0</code> - Turn off 3D volumetric fog</li>
-  <li><code>r4_tex_stream 0</code> - Disable mip-level texture streaming</li>
-  <li><code>r4_meshlets 0</code> - Disable static meshlet culling</li>
+  <li><code>r4_tex_stream 0</code> - Turn off texture streaming</li>
+  <li><code>r4_meshlets 0</code> - Turn off world geometry culling</li>
 </ul>
 </details>
 

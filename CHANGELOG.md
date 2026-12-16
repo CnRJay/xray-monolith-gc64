@@ -8,34 +8,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [1.0.0] - 2026-12-16
 
-Official **1.0** release of **X-Ray Monolith: Next Gen (DX11)** for S.T.A.L.K.E.R. Anomaly 1.5.3 — engineered from the ground up for heavily modded setups like **G.A.M.M.A.** with higher FPS, smoother combat, faster loading, 64-bit script memory, native DX11 compute graphics, DLSS 4.5 / FSR 3.1, and True PIP scopes.
+First official 1.0 release for Anomaly 1.5.3 (DX11). Built for big modpacks like G.A.M.M.A. with higher FPS, smoother combat, faster loading, 64-bit script memory, DLSS/FSR, upgraded lighting, and True PIP scopes.
 
-### Engine & Performance
-- **Dedicated Decoupled Render Thread (`r__mt_decouple`)**: Runs game logic and DirectX 11 rendering in parallel across separate threads for higher average FPS and dramatically smoother frame pacing.
-- **64-Bit LuaJIT 2.1 (`GC64`)**: Built directly into `AnomalyDX11.exe`, removing the legacy 2 GB script memory crash limit, with hysteresis-based time-budgeted incremental GC, faster Lua/Luabind calls, and automatic migration for existing saves from standard Modded Exes.
-- **16x Higher Object & Item Limit (1,048,575 IDs)**: Expands simultaneous object/item IDs past 1 million with full legacy save and `65534` script compatibility.
-- **CPU, Threading & Combat Overhaul**: Automatic CPU topology placement (AMD X3D V-Cache CCDs & Intel P/E-cores), unified TBB worker pool, runtime AVX2 / AVX-512 acceleration (visibility culling, Intel Masked Occlusion Culling, math, skinning), parallel physics & particles, adaptive AI/scheduler/combat budgeting, spread-out squad spawns (`spawn_antifreeze_budget_ms`), and smoother OpenAL audio streaming with cached occlusion.
-- **Much Faster Startup & Loading**: Parallel VFS/MO2 file scanning, binary particle cache, faster config/script/XML/audio loading, and a unified DX11 shader cache with multithreaded pre-warming (no more manual `shaders_cache` deletion).
-- **GPU Pipeline & Streaming**: Built-in 32-byte GPU grass instancing + GPU grass culling (`r4_gpu_grass_cull`), 128-triangle static level meshlet culling (`r4_meshlets`), persistent GPU static light shadow caching (`r4_static_shadow_cache`), mip-level texture streaming (`r4_tex_stream`) with automatic VRAM budgeting, low-latency waitable swapchain (`r4_low_latency`) + high-precision frame pacer (`r__framelimit`), and DX11 constant-buffer / post-process ping-pong / far sun shadow caching optimizations.
+**Performance & Engine:**
+- Dedicated render thread (`r__mt_decouple`) so the game and graphics run on separate CPU threads at the same time.
+- 64-bit LuaJIT 2.1 (`GC64`) built into the exe. Gets rid of the old 2 GB script memory crash limit, smooths out script stutters, and auto-loads older Modded Exes saves.
+- Raised the object and item ID limit from 65,535 to over 1 million so long playthroughs and big modpacks don't run out of IDs.
+- Better CPU and firefight performance: uses AMD X3D V-Cache / Intel P-cores automatically, uses AVX2 / AVX-512 when available, runs physics and particles in parallel, spreads out squad spawns, and smooths out AI and audio overhead.
+- Much faster startup and save loading (~35-40% faster on G.A.M.M.A.) plus a unified DX11 shader cache that rebuilds changed shaders on its own. You don't need to delete `shaders_cache` anymore.
+- Built-in GPU grass rendering and culling, faster world geometry culling, static light shadow caching, texture streaming to keep VRAM down, and lower input lag (`r4_low_latency`).
 
-### Graphics, Lighting & Upscaling
-- **NVIDIA DLSS 4.5 / DLAA, AMD FSR 3.1.2, Native TAA + RCAS & NVIDIA Reflex (`r4_upscaler`, `r4_reflex`)**: Bundled official Streamline & DLSS DLLs + built-in FSR 3.1.2 with live resolution scaling, automatic fast CNN Preset E on upscaled DLSS modes (Transformer Preset K on DLAA), and 100% native display-resolution UI, HUD, 3D PDA, and crisp scope sight pictures.
-- **3D Froxel Volumetric Fog & Lighting (`r4_volumetric_froxels`)**: GPU compute 3D volumetric fog supporting sun god rays, shadowed spotlights, campfires, anomalies, dynamic point lights, and weather height fog.
-- **World-Space 3D GI, Half-Res XeGTAO & Contact Shadows (`r4_native_world_gi`, `r4_native_gtao`, `r4_native_contact_shadows`)**: Multi-bounce indirect lighting, half-res XeGTAO with full-res edge-aware upsampling, fine screen-space contact shadows, and shimmer-free sun shadow stabilization (`r4_native_shadow_stab`).
-- **Hi-Z GGX Reflections, Bloom, Exposure & Dynamic Weather (`r4_native_ssr`, `r4_native_bloom`, `r4_native_exposure`, `r4_clustered_lights`, `r4_native_rain`, `r4_native_wind`)**: Fast puddle/wet-surface reflections with Atmos 2.69 / SSS 24 puddle decoding, 6-mip Karis bloom, 256-bin histogram auto-exposure, dynamic lighting on storm rain/smoke/campfire plumes, and a live GPU wind field reacting to explosions, blowouts, and gunshots.
+**Graphics & Upscaling:**
+- Built-in NVIDIA DLSS 4.5 / DLAA, NVIDIA Reflex, AMD FSR 3.1.2, and Native TAA with live resolution scaling. Menus, HUD, 3D PDAs, and scope lenses stay at full native resolution.
+- 3D volumetric fog and lighting (`r4_volumetric_froxels`) with sunbeams, flashlights, campfires, anomalies, and weather fog.
+- Built-in bounce lighting, ambient occlusion, contact shadows, puddle/wet-surface reflections, bloom, auto-exposure, dynamic lighting on storm rain/smoke/campfires, and a live wind system that reacts to explosions and gunshots.
 
-### Scopes, Modpacks & Tools
-- **Physical Objective-Camera True PIP Scopes**: Integrated physical aperture/eyebox dual-render optics (from `TheLostInPlace`) with continuous barrel/handguard rendering, hybrid optics support, TAA/DLSS lens exclusion, in-game optic workbench, and live perf overlay (`r__svp_stats`).
-- **Out-of-the-Box Modpack Support**: Full compatibility with **G.A.M.M.A.**, **Screen Space Shaders 24 Release**, **Atmospherics 2.69 Release**, **3DSS v5**, **Wearable Devices**, and **Beef's NVG**, plus automatic one-time `user.ltx` config migration.
-- **Synced with Latest Upstream `xray-monolith` (`dev-mt`)**: Shader Bus v8 (object/HUD/particle/layer masks, GPU readbacks, multi-stage passes), ImPlot Lua bindings, Wearable Devices HUD v2 ordering, `details_reload`, HDR10 screenshot saving, OpenAL loudness metering, and expanded script APIs.
-- **New Menus, Modern Freecam & Profiling**: Dedicated *Next-Gen Graphics* and *Upscaling & Latency* option pages with one-click presets (`r4_native_preset`), overhauled smooth `freecam` / photo mode (world freeze, HUD toggle, FOV zoom, roll, teleport), and timestamped self-labeled `prof_capture` Optick traces.
+**Scopes, Mods & Tools:**
+- True PIP scopes (`TheLostInPlace`) with proper eye relief, hybrid optics, and an in-game optic editor.
+- Plug-and-play support for G.A.M.M.A., Screen Space Shaders 24, Atmospherics 2.69, 3DSS v5, Wearable Devices, and Beef's NVG.
+- Synced with the latest upstream `xray-monolith` (`dev-mt`, Shader Bus v8, ImPlot, `details_reload`, HDR10 screenshots, and new script APIs).
+- New in-game *Next-Gen Graphics* and *Upscaling & Latency* menus, smoother `freecam` / photo mode (world freeze, HUD toggle, FOV zoom, teleport), and timestamped `prof_capture` files.
 
-### Notable Fixes
-- Eliminated 2 GB LuaJIT Out-Of-Memory crashes, 65,535 object ID limit crashes, multi-second save-load heap stalls, and AMD RX 9000 (RDNA 4) save-load freezes.
-- Fixed crashes from legacy Modded Exes saves, trader restocks/item duping/UI refreshes, background AI vision on missing collision shapes, script wallmarks, and `lua_use_functor_cache 1`.
-- Fixed cut-off/missing inventory, weapon, knife, and 2D script sounds, plus first-person legs (`g_legs 1`) geometry glitches.
-- Fixed 3D PDA and wearable device screens under dynamic upscaling, shrunk console UI under DLSS/FSR, and older Linux/Wine/Proton `d3dcompiler_47.dll` (`error X4580`) shader compile failures.
-- Included latest upstream `xray-monolith` fixes for sound prefetch, 3DSS scopes, mutant/AI edge cases, and Lua callbacks.
+**Fixes:**
+- Fixed 2 GB LuaJIT memory crashes, 65,535 object ID crashes, long save-load freezes, and AMD RX 9000 load freezes.
+- Fixed crashes from older Modded Exes saves, trader restocks/item duping, AI vision, script decals, and `lua_use_functor_cache 1`.
+- Fixed cut-off inventory, weapon, knife, and script sounds, plus `g_legs 1` body glitches.
+- Fixed 3D PDA and wearable device screens with upscaling, shrunk console UI under DLSS/FSR, and shader compile errors (`X4580`) on older Linux/Wine/Proton setups.
+- Included latest upstream `xray-monolith` fixes for sound prefetch, 3DSS scopes, mutant/AI bugs, and Lua callbacks.
 
 ---
 
