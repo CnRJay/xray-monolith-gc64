@@ -1026,7 +1026,6 @@ HRESULT CDX11ShaderCache::CompileOrLoadFromSource(
 		}
 	}
 #endif
-
 	if (SUCCEEDED(hr) && pShaderBuf)
 	{
 		const u8* ptr = static_cast<const u8*>(pShaderBuf->GetBufferPointer());

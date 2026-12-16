@@ -47,9 +47,6 @@ Higher FPS, smoother combat, faster loading, 64-bit script memory, 3D volumetric
 
 </div>
 
-> [!TIP]
-> **G.A.M.M.A. / MO2 Users:** This build is plug-and-play (including **3DSS**, **SSS 24**, and **Atmospherics 2.69** support). **Delete your existing `ANOMALY/gamedata/` folder first** (your MO2 mods live in `GAMMA/mods/`, not here), then extract our `bin/` and `gamedata/` into your Anomaly root folder and launch — no manual `shaders_cache` deletion needed.
-
 ---
 
 ## Highlights
@@ -87,6 +84,16 @@ Higher FPS, smoother combat, faster loading, 64-bit script memory, 3D volumetric
   </tr>
   <tr>
     <td width="50%" valign="top">
+      <h3>NVIDIA DLSS 4.5, AMD FSR 3.1 &amp; Reflex</h3>
+      Built-in <b>NVIDIA DLSS 4.5 / DLAA</b>, <b>Reflex</b>, <b>AMD FSR 3.1.2</b>, and Native TAA with live resolution scaling. Menus, HUD, 3D PDAs, and PIP scopes stay sharp at full native resolution.
+    </td>
+    <td width="50%" valign="top">
+      <h3>Upgraded Lighting &amp; Lower VRAM Use</h3>
+      Built-in bounce lighting, ambient occlusion, contact shadows, reflections, bloom, faster grass and world culling, texture streaming to save VRAM, an automatic shader cache, and a <b>1,048,575</b> item/object limit.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
       <h3>Modern CPU Acceleration</h3>
       Automatically detects and uses <b>AVX2</b> and <b>AVX-512</b> on supported CPUs for faster visibility culling and character animations, while still running cleanly on older 64-bit CPUs.
     </td>
@@ -109,27 +116,25 @@ Higher FPS, smoother combat, faster loading, 64-bit script memory, 3D volumetric
 
 | Average FPS | 1% Lows | Heavy Stutters (> 50 ms) | MO2 Startup Scan |
 | :---: | :---: | :---: | :---: |
-| **~+35-40%** | **~3x Higher** | **~28 -> 0** | **~3x Faster** |
-| `~97 -> ~136-154 FPS` | `~23 -> ~68 FPS` | `3,000-frame capture` | `~17.5 s -> ~5.2-6.3 s` |
+| **~+70-90%** | **~4.5-5.5x Higher** | **~28 -> 0** | **~3x Faster** |
+| `~97 -> ~163-187 FPS` | `~23 -> ~106-133 FPS` | `9,000-frame captures` | `~17.5 s -> ~5.2-6.3 s` |
 
 </div>
 
 > [!NOTE]
-> **Disclaimer:** These numbers are rough, non-exact reference figures from a single heavily modded **G.A.M.M.A.** test install (Ryzen 9 9950X3D, 1440p DX11, Rookie Village / Cordon AI combat, 3,000-frame Optick captures on `ProfiledDX11`). Actual performance **will vary depending on your CPU, GPU, resolution, settings, and modlist**. The standard `DX11` release build (without profiling) has slightly lower CPU overhead than `ProfiledDX11`.
+> **Disclaimer:** These numbers are rough, non-exact reference figures from a single heavily modded **G.A.M.M.A.** + **Atmospherics 2.69** + **SSS 24** test install (Ryzen 9 9950X3D, 1440p DX11, native resolution with TAA, 3,000-frame Optick captures per scene on `ProfiledDX11`). Actual performance **will vary depending on your CPU, GPU, resolution, settings, and modlist**. The standard `DX11` release build (without profiling) has slightly lower CPU/GPU overhead than `ProfiledDX11`, and enabling DLSS or FSR increases GPU-bound FPS further.
 
 <details>
 <summary><b>View Detailed Reference Tables</b></summary>
 <br />
 
-#### In-Game Frame Pacing (3,000-Frame Test Runs)
-| Metric | Earlier Baseline | Current Build (`ProfiledDX11`) | Approximate Change |
-| :--- | :---: | :---: | :---: |
-| **Average FPS** | ~97 FPS | **~136-154 FPS** | ~+35-40% FPS |
-| **Median FPS** | ~105 FPS | **~145 FPS** | ~+38% FPS |
-| **5% Lows** | ~56 FPS | **~99 FPS** | ~+40 FPS |
-| **1% Lows** | ~23 FPS | **~68 FPS** | ~3x smoother lows |
-| **Heavy Stutters (> 50 ms)** | ~28 per 3,000 frames | **0** | Removed in test runs |
-| **Combat Audio Overhead** | ~3.6 ms (up to ~14.5 ms) | **~0.05 ms** | ~70x faster in gunfights |
+#### In-Game Frame Pacing (v1.0.0 `ProfiledDX11`, 3,000 Frames Each)
+| Scene (1440p Native + TAA) | Average FPS | Median (p50) | 1% Lows (p99) | Spikes > 50 ms |
+| :--- | :---: | :---: | :---: | :---: |
+| **Earlier Baseline (Cordon)** | ~97 FPS (`~10.3 ms`) | ~105 FPS (`~9.5 ms`) | ~23 FPS (`~43 ms`) | ~28 |
+| **Cordon (Cloudy)** | **176.6 FPS** (`5.66 ms`) | **173.1 FPS** (`5.78 ms`) | **115.1 FPS** (`8.69 ms`) | **0** |
+| **Cordon (Heavy Storm)** | **162.7 FPS** (`6.14 ms`) | **159.5 FPS** (`6.27 ms`) | **105.8 FPS** (`9.45 ms`) | **0** |
+| **Rostok / 100 Rads Bar (Cloudy)** | **186.7 FPS** (`5.36 ms`) | **189.0 FPS** (`5.29 ms`) | **133.2 FPS** (`7.51 ms`) | **0** |
 
 #### Startup & Level Loading (G.A.M.M.A. via Mod Organizer 2, ~149k Files)
 | Load Stage | Before | After | Approximate Change |
@@ -137,6 +142,7 @@ Higher FPS, smoother combat, faster loading, 64-bit script memory, 3D volumetric
 | **Initial File/Mod Scan (`Init FileSystem`)** | ~17.5 s | **~5.2-6.3 s** | ~3x faster (~11-12 s saved) |
 | **Tree Geometry Prep (`TREE-IB`)** | ~73 ms | **~28-35 ms** | ~2.3x faster |
 | **Terrain Occlusion Build (`HOM`)** | ~119 ms | **~9 ms** | ~13x faster |
+| **Combat Audio Overhead** | ~3.6 ms (up to ~14.5 ms) | **~0.05 ms** | ~70x faster in gunfights |
 
 </details>
 
@@ -144,7 +150,7 @@ Higher FPS, smoother combat, faster loading, 64-bit script memory, 3D volumetric
 
 ## Installation
 
-1. **Back up** your existing `bin/` and `gamedata/` folders in your Anomaly root directory (optional, in case you want to roll back — or required if you manually install loose mods into `ANOMALY/gamedata/` without MO2).
+1. **Back up** your existing `bin/` and `gamedata/` folders in your Anomaly root directory (optional, in case you want to roll back or required if you manually install loose mods into `ANOMALY/gamedata/` without MO2).
 2. **Delete your existing `ANOMALY/gamedata/` folder** (MO2 / G.A.M.M.A. users):
    - *All MO2 / G.A.M.M.A. mods live in `GAMMA/mods/`, not in `ANOMALY/gamedata/`. Deleting `ANOMALY/gamedata/` before extracting prevents leftover scripts or shaders from older engine builds or earlier betas (like removed scope/shader files) from causing conflicts.*
 3. **Download** the release `.zip` from the [Releases page](https://github.com/CnRJay/xray-monolith-gc64/releases):
@@ -168,10 +174,12 @@ If you are installing or updating **Screen Space Shaders 24** or **Atmospherics 
 
 ## Console Settings
 
-Everything works out of the box with recommended defaults. To tweak visuals or test settings live, press `~` in-game or edit `user.ltx`:
+Everything works out of the box with recommended defaults. Most graphics and upscaling options can be adjusted directly in-game under **`Options -> Modded EXEs -> Visual`** (**Next-Gen Graphics** and **Upscaling & Latency**), or live in the console (`~`) / `user.ltx`:
 
 | Command | Range | Default | What It Controls |
 | :--- | :---: | :---: | :--- |
+| `r4_native_graphics` | `0-1` | `1` | Master switch for built-in graphics effects (`0` = classic rendering) |
+| `r4_upscaler` | `0-3` | `1` | Anti-aliasing / upscaler (`0` = Off, `1` = Native TAA, `2` = DLSS, `3` = FSR 3.1) |
 | `r__mt_decouple` | `0-1` | `1` | Dedicated render thread (FPS and frame-pacing boost) |
 | `r4_volumetric_froxels` | `0-1` | `1` | 3D volumetric fog & lighting (`0` = fallback) |
 | `r4_volumetric_quality` | `0-2` | `1` | Volumetric fog quality (`0` = low, `1` = medium, `2` = high) |
@@ -186,13 +194,17 @@ Everything works out of the box with recommended defaults. To tweak visuals or t
 
 | Command | Range | Default | What It Controls |
 | :--- | :---: | :---: | :--- |
+| `r4_tex_stream` | `0-1` | `1` | Texture streaming to save VRAM |
+| `r4_gpu_grass_cull` | `0-1` | `1` | Faster GPU grass culling |
+| `r4_meshlets` | `0-1` | `1` | Faster world geometry culling |
+| `r4_low_latency` | `0-1` | `1` | Lower input lag frame pacing |
 | `r4_volumetric_temporal` | `0.0-0.96` | `0.90` | Temporal smoothing for volumetric fog (`0` = off) |
 | `r4_sun_cascade_cache` | `0-8` | `1` | Caches distant sun shadows across frames (`0` = off) |
 | `r4_parallel_cull` | `0-1` | `1` | Multithreaded shadow and scene culling |
 | `r__mt_details` | `0-1` | `1` | Multithreaded grass visibility |
 | `r4_post_pingpong` | `0-1` | `1` | Faster post-processing without extra texture copies |
 | `r4_cbuffer_skip_unchanged` | `0-1` | `1` | Skips redundant shader constant uploads |
-| `lua_parallel_gc_trigger_mb` | `8-512` | `16` | Script memory growth (MB) before a background cleanup cycle |
+| `lua_parallel_gc_trigger_mb` | `8-512` | `96` | Script memory growth (MB) before a background cleanup cycle |
 | `lua_parallel_gc_budget_us` | `100-5000` | `1500` | Max time per frame (microseconds) spent on background script cleanup |
 
 </details>
@@ -230,17 +242,19 @@ Check that both <code>bin/</code> and <code>gamedata/</code> from the release zi
 <br />
 You can toggle major features off live in the console (<code>~</code>) without restarting:
 <ul>
+  <li><code>r4_native_graphics 0</code> - Turn off built-in graphics effects (back to classic DX11)</li>
+  <li><code>r4_upscaler 0</code> - Turn off TAA / DLSS / FSR</li>
   <li><code>r__mt_decouple 0</code> - Turn off the decoupled render thread</li>
   <li><code>r4_volumetric_froxels 0</code> - Turn off 3D volumetric fog</li>
-  <li><code>r4_post_pingpong 0</code> - Turn off post-process target ping-ponging</li>
-  <li><code>r4_sun_cascade_cache 0</code> - Turn off distant sun shadow caching</li>
+  <li><code>r4_tex_stream 0</code> - Turn off texture streaming</li>
+  <li><code>r4_meshlets 0</code> - Turn off world geometry culling</li>
 </ul>
 </details>
 
 <details>
 <summary><b>How do I record a performance profile for a bug report?</b></summary>
 <br />
-Download the <code>ProfiledDX11</code> build, open the console (<code>~</code>), and run <code>prof_capture 600</code>. The trace saves to <code>appdata/logs/optick.opt</code> and can be opened in Optick.
+Download the <code>ProfiledDX11</code> build, open the console (<code>~</code>), and run <code>prof_capture 600</code> (or <code>prof_capture 600 mytag</code>). The trace saves to <code>appdata/logs/optick_&lt;level&gt;_&lt;weather&gt;_&lt;hour&gt;_&lt;timestamp&gt;.opt</code> and can be opened in Optick.
 </details>
 
 ---
@@ -285,7 +299,7 @@ Download the <code>ProfiledDX11</code> build, open the console (<code>~</code>),
 - **Original True PIP Concept**: [m22spencer](https://github.com/m22spencer/xray-monolith)
 - **Quark Engine**: Big thanks to [Quark Engine](https://github.com/quark-engine-stalker/quark-engine) for inspiration and several of the CPU, threading, shadow caching, AI/scheduler, audio, Lua/Luabind, and SIMD performance improvements.
 - **OpenXRay Team**: [OpenXRay](https://github.com/openxray)
-- **Libraries**: [Intel oneTBB](https://github.com/oneapi-src/oneTBB), [Intel Masked Occlusion Culling](https://github.com/GameTechDev/MaskedOcclusionCulling), [LuaJIT](https://luajit.org/), [meshoptimizer](https://github.com/zeux/meshoptimizer), [Optick](https://github.com/bombomby/optick)
+- **Libraries**: [NVIDIA Streamline / DLSS](https://github.com/NVIDIA-RTX/Streamline), [AMD FidelityFX FSR 3.1](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK), [Intel oneTBB](https://github.com/oneapi-src/oneTBB), [Intel Masked Occlusion Culling](https://github.com/GameTechDev/MaskedOcclusionCulling), [LuaJIT](https://luajit.org/), [meshoptimizer](https://github.com/zeux/meshoptimizer), [Optick](https://github.com/bombomby/optick)
 
 Contents of this repository are licensed under a custom GSC Game World proprietary license for non-commercial use. See [License.txt](./License.txt) for full terms.
 
