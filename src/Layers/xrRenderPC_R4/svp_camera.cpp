@@ -522,15 +522,24 @@ bool svpCamera()
 	// the magnification of the scope (1X 4X etc)
 	float scope_magnification = fov_aim / deg2rad(svp_fov);
 
-	// flat screen optic (binocular), the panel is a see-through window so the svp fov is the
-	// panel's angular subtense at the weapon zoom, magnification then tracks the stock look
+	// flat screen optic (binocular / flat thermal), the panel is a see-through window so the svp fov is
+	// the panel's angular subtense at the weapon zoom. use the actual flat-panel half-width (svp_panel_ax_w)
+	// rather than the bounding-sphere diagonal (svp_disc_px), which overstates a square panel by sqrt(2)
 	extern int ps_r__svp_flat_window;
 	extern Fvector4 ps_s3ds_param_3;
 	const bool flat_optic = ps_r__svp_flat_window && (int)ps_s3ds_param_3.y == 8;
-	const bool flat_window = flat_optic && Device.m_SecondViewport.svp_disc_px > 1.f;
+	float flat_panel_p = 0.f;
+	if (flat_optic)
+	{
+		const float panel_half_w = params.svp_panel_flat ? params.svp_panel_ax_w.magnitude() : 0.f;
+		if (panel_half_w > params.eyepiece.radius * 0.35f && lens_depth > EPS && _valid(mm.mProjectHud._22))
+			flat_panel_p = _min((panel_half_w * mm.mProjectHud._22) / lens_depth, 1.5f);
+		else if (Device.m_SecondViewport.svp_disc_px > 1.f)
+			flat_panel_p = _min(Device.m_SecondViewport.svp_disc_px / (float)Device.dwHeight, 1.5f);
+	}
+	const bool flat_window = flat_optic && (flat_panel_p > 1e-4f);
 	auto window_fov = [&](float zdeg) {
-		const float p = _min(Device.m_SecondViewport.svp_disc_px / (float)Device.dwHeight, 1.5f);
-		return 2.f * atanf(p * tanf(deg2rad(zdeg) * 0.5f));
+		return 2.f * atanf(flat_panel_p * tanf(deg2rad(zdeg) * 0.5f));
 	};
 	if (flat_window)
 	{
@@ -661,16 +670,16 @@ bool svpCamera()
 
 	// the fov we render at to get the correct zoom, the eyepiece-fit ratio scales the vFov
 	float vFov = 2.0f * atan(tan(fov * 0.5f) / (ratio_use * scope_magnification));
-	// flat window renders exactly the panel subtense (tan-correct, the mag division is not)
+	// flat window renders exactly the panel subtense (tan-correct)
 	if (flat_window)
 	{
 		if (params.svp_authored_mag)
 		{
-			// authored mag flat optic renders the floor panel subtense then the optical mag crops in
-			const Fvector4& fovp = g_pGamePersistent->m_pGShaderConstants->hud_fov_params;
-			const float fscale = rad2deg(fov_aim) / 75.f;
-			const float yscale = (_abs(fovp.y - fovp.x) < 0.01f) ? fscale : 1.f;
-			vFov = window_fov(fovp.y * yscale) / scope_magnification;
+			// authored mag flat optic (e.g. ECHO 1-2x, T12 1x, DRS 1x):
+			// 1x matches the world outside the panel 1:1 at live main fov,
+			// and higher clicks divide tan(vFov/2) by the optical magnification
+			const float mag = _max(scope_magnification, EPS);
+			vFov = 2.f * atanf((flat_panel_p * tanf(fov * 0.5f)) / mag);
 		}
 		else
 			vFov = fov / scope_magnification;

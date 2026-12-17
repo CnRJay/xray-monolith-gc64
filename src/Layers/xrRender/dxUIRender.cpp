@@ -54,6 +54,24 @@ void dxUIRender::EndRecord()
 	m_rec_has_cull = false;
 }
 
+void dxUIRender::RecordUI3DDirect(u32 batch_idx)
+{
+	if (m_recording_bucket < 0)
+		return;
+
+	UICmdBucket& b = m_buckets[m_recording_bucket];
+	UICmd cmd{};
+	cmd.type = UICmd::cmdDrawUI3DDirect;
+	cmd.int_arg = static_cast<int>(batch_idx);
+	b.cmds.push_back(cmd);
+
+	// 3D icon replay mutates RCache shader/alpha/cull state; force next 2D draw to re-emit them.
+	m_recorded_shader = nullptr;
+	m_rec_has_shader = false;
+	m_rec_has_aref = false;
+	m_rec_has_cull = false;
+}
+
 void dxUIRender::RecordFontQuads(const ref_shader& shader, const FVF::TL* verts, u32 count)
 {
 	if (m_recording_bucket < 0 || !verts || count == 0)
@@ -210,6 +228,11 @@ void dxUIRender::Replay(int bucket)
 			RCache.Render(D3DPT_TRIANGLELIST, lockOffset, 0, cmd.vert_count, 0, cmd.vert_count / 2);
 			break;
 		}
+
+		case UICmd::cmdDrawUI3DDirect:
+			if (::Render)
+				::Render->ReplayUI3DDirect(static_cast<u32>(cmd.int_arg));
+			break;
 		}
 	}
 

@@ -483,6 +483,9 @@ public:
 	bool BeginUI3DIconAtlas() override;
 	void BeginUI3DIconAtlasItem() override;
 	void EndUI3DIconAtlas() override;
+	void FlushUI3DIconAtlas() override;
+	void ReplayUI3DDirect(u32 batch_idx) override;
+	void EndDecoupledFrame() override;
 
 	void renderGBuffer(bool clearGraph, bool preExtracted = false);
 	void renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted = false);
@@ -509,6 +512,10 @@ public:
 	xr_vector<light*> m_rt_shadowed_lights;
 	xr_vector<light*> m_rt_point_lights;
 	xr_vector<light*> m_rt_spot_lights;
+	bool m_ui3d_atlas_pending = false;
+	bool m_ui3d_atlas_deferred = false;
+	CDSGraphManager::SUI3DIconBatch m_ui3d_atlas_batch;
+	xr_vector<CDSGraphManager::SUI3DIconBatch> m_ui3d_direct_batches;
 	virtual void Screenshot(ScreenshotMode mode = SM_NORMAL, LPCSTR name = 0);
 	virtual void Screenshot(ScreenshotMode mode, CMemoryWriter& memory_writer);
 	virtual void ScreenshotAsyncBegin();

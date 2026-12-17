@@ -977,6 +977,7 @@ void CRenderDevice::on_idle()
 			const auto state = m_pRender->GetDeviceState();
 			if (state == IRenderDeviceRender::dsNeedReset)
 			{
+				::Render->EndDecoupledFrame();
 				m_rt_needs_reset.store(true, std::memory_order_release);
 				Statistic->RenderTOTAL_Real.End();
 				Statistic->RenderTOTAL_Real.FrameEnd();
@@ -984,6 +985,7 @@ void CRenderDevice::on_idle()
 			}
 			if (state != IRenderDeviceRender::dsOK)
 			{
+				::Render->EndDecoupledFrame();
 				Statistic->RenderTOTAL_Real.End();
 				Statistic->RenderTOTAL_Real.FrameEnd();
 				return;
@@ -1015,11 +1017,13 @@ void CRenderDevice::on_idle()
 					render_reshade_effects();
 				}
 
+				::Render->FlushUI3DIconAtlas();
 				UIRender->Replay(1);
 				::Render->FlushDebugRender();
 				m_imgui.RenderCaptured();
 			}
 
+			::Render->EndDecoupledFrame();
 			g_bRendering = false;
 			if (g_SASH.IsBenchmarkRunning())
 				g_SASH.DisplayFrame(m_rt_view.fTimeGlobal);

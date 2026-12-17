@@ -464,6 +464,9 @@ public:
 	virtual bool BeginUI3DIconAtlas() { return false; }
 	virtual void BeginUI3DIconAtlasItem() {}
 	virtual void EndUI3DIconAtlas() {}
+	virtual void FlushUI3DIconAtlas() {}
+	virtual void ReplayUI3DDirect(u32 /*batch_idx*/) {}
+	virtual void EndDecoupledFrame() {}
 
 	virtual void Screenshot(ScreenshotMode mode = SM_NORMAL, LPCSTR name = 0) = 0;
 	virtual void Screenshot(ScreenshotMode mode, CMemoryWriter& memory_writer) = 0;

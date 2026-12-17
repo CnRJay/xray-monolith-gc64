@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [1.0.1] - 2026-12-16
+
+Hotfix release for scopes, swamp water, and 3D inventory weapon icons.
+
+**Fixes:**
+- Fixed invisible 3D weapon icons in the inventory (such as with Attachable Tacticoolness / OWC) when decoupled rendering is enabled, in both direct mode and atlas mode (`r4_atlas 0` and `r4_atlas 1`).
+- Fixed flat-screen thermal scopes like the ECHO 1-2x30mm showing a circular cutout in the corners and appearing too zoomed out at 1x/2x.
+- Fixed oversized/zoomed reticles on dual focal plane LPVO scopes like the March-F Shorty.
+- Fixed bright grey puddle reflections bleeding through shallow water in Great Swamps when using SSS 24 water.
+
+---
+
 ## [1.0.0] - 2026-12-16
 
 First official 1.0 release for Anomaly 1.5.3 (DX11). Built for big modpacks like G.A.M.M.A. with higher FPS, smoother combat, faster loading, 64-bit script memory, DLSS/FSR, upgraded lighting, and True PIP scopes.

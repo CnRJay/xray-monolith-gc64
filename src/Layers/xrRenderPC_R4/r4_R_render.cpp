@@ -585,7 +585,6 @@ void CRender::RenderSubmit()
 	if (m_rt_menu_pp)
 	{
 		render_menu();
-		g_rt_bone_arena.end_frame();
 		return;
 	}
 
@@ -595,7 +594,6 @@ void CRender::RenderSubmit()
 			TargetMain->SwitchToDisplayResolution();
 		else
 			Target->u_setrt(Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, HW.secret_pBaseRT, NULL, NULL, HW.secret_pBaseZB);
-		g_rt_bone_arena.end_frame();
 		return;
 	}
 
@@ -667,8 +665,6 @@ void CRender::RenderSubmit()
 	svp_stats::section_end(svp_stats::SEC_FRAME);
 	svp_stats::frame_end(svp);
 	svp_stats::draw_overlay();
-
-	g_rt_bone_arena.end_frame();
 }
 
 void CRender::CaptureDebugRender()
@@ -1694,11 +1690,42 @@ Fmatrix ui_3d_icon_full_transform_saved;
 
 void CRender::RenderUI3DDirect()
 {
+	if (UIRender && UIRender->IsRecording())
+	{
+		const u32 batch_idx = static_cast<u32>(m_ui3d_direct_batches.size());
+		m_ui3d_direct_batches.emplace_back();
+		GMUI3D.r_dsgraph_capture_ui_3d(m_ui3d_direct_batches.back(), Device.mView, Device.mProject3DIcons);
+		UIRender->RecordUI3DDirect(batch_idx);
+		return;
+	}
+
 	HW.pContext->ClearDepthStencilView(HW.pBaseZB, D3D_CLEAR_DEPTH | D3D_CLEAR_STENCIL, 1.0f, 0);
 
 	RCache.set_Z(FALSE);
 	RCache.set_RT(HW.pBaseRT, 0);
 	GMUI3D.r_dsgraph_render_ui_3d();
+}
+
+void CRender::ReplayUI3DDirect(u32 batch_idx)
+{
+	if (batch_idx >= m_ui3d_direct_batches.size() || !Target)
+		return;
+
+	const u32 dispW = (TargetMain && TargetMain->DisplayWidth > 0) ? TargetMain->DisplayWidth : Device.dwWidth;
+	const u32 dispH = (TargetMain && TargetMain->DisplayHeight > 0) ? TargetMain->DisplayHeight : Device.dwHeight;
+	Target->u_setrt(dispW, dispH, HW.pBaseRT, nullptr, nullptr, HW.pBaseZB);
+	Target->set_viewport_size(HW.pContext, float(dispW), float(dispH));
+	HW.pContext->ClearDepthStencilView(HW.pBaseZB, D3D_CLEAR_DEPTH | D3D_CLEAR_STENCIL, 1.0f, 0);
+
+	RCache.set_Z(FALSE);
+	GMUI3D.r_dsgraph_render_ui_3d_batch(m_ui3d_direct_batches[batch_idx]);
+
+	Target->u_setrt(dispW, dispH, HW.pBaseRT, nullptr, nullptr, HW.pBaseZB);
+	Target->set_viewport_size(HW.pContext, float(dispW), float(dispH));
+	RCache.set_Z(FALSE);
+	RCache.set_Stencil(FALSE);
+	RCache.set_ColorWriteEnable();
+	RCache.set_CullMode(CULL_CCW);
 }
 
 bool CRender::GetUI3DIconAtlasInfo(u32& width, u32& height, float& resolution)
@@ -1717,13 +1744,26 @@ bool CRender::BeginUI3DIconAtlas()
 		return false;
 
 	ui_3d_icon_atlas_active = true;
+	const u32 width = Target->rt_ui_3d_icons->dwWidth;
+	const u32 height = Target->rt_ui_3d_icons->dwHeight;
+	Fmatrix atlas_proj;
+	atlas_proj.build_projection_ortho(UI_3D_ICON_ORTHO_HEIGHT * float(width) / float(height),
+		UI_3D_ICON_ORTHO_HEIGHT, UI_3D_ICON_NEAR_PLANE, UI_3D_ICON_FAR_PLANE);
+
+	if (UIRender && UIRender->IsRecording())
+	{
+		m_ui3d_atlas_deferred = true;
+		m_ui3d_atlas_batch.clear();
+		m_ui3d_atlas_batch.view = Device.mView;
+		m_ui3d_atlas_batch.project = atlas_proj;
+		return true;
+	}
+
+	m_ui3d_atlas_deferred = false;
 	ui_3d_icon_project_saved = Device.mProject3DIcons;
 	ui_3d_icon_full_transform_saved = Device.mFullTransform3DIcons;
 
-	const u32 width = Target->rt_ui_3d_icons->dwWidth;
-	const u32 height = Target->rt_ui_3d_icons->dwHeight;
-	Device.mProject3DIcons.build_projection_ortho(UI_3D_ICON_ORTHO_HEIGHT * float(width) / float(height),
-		UI_3D_ICON_ORTHO_HEIGHT, UI_3D_ICON_NEAR_PLANE, UI_3D_ICON_FAR_PLANE);
+	Device.mProject3DIcons = atlas_proj;
 	Device.mFullTransform3DIcons.mul(Device.mProject3DIcons, Device.mView);
 
 	const ref_rt& raw = Target->rt_ui_3d_icons_raw_msaa ?
@@ -1747,6 +1787,15 @@ void CRender::EndUI3DIconAtlas()
 	if (!ui_3d_icon_atlas_active)
 		return;
 
+	if (m_ui3d_atlas_deferred)
+	{
+		GMUI3D.r_dsgraph_capture_ui_3d(m_ui3d_atlas_batch, m_ui3d_atlas_batch.view, m_ui3d_atlas_batch.project);
+		m_ui3d_atlas_pending = true;
+		m_ui3d_atlas_deferred = false;
+		ui_3d_icon_atlas_active = false;
+		return;
+	}
+
 	RCache.set_Z(FALSE);
 	GMUI3D.r_dsgraph_render_ui_3d();
 
@@ -1763,6 +1812,63 @@ void CRender::EndUI3DIconAtlas()
 	Target->set_viewport_size(HW.pContext, float(Device.dwWidth), float(Device.dwHeight));
 	RCache.set_Z(FALSE);
 	ui_3d_icon_atlas_active = false;
+}
+
+void CRender::FlushUI3DIconAtlas()
+{
+	if (!m_ui3d_atlas_pending)
+		return;
+	m_ui3d_atlas_pending = false;
+
+	if (!ps_r4_atlas || !Target || !Target->rt_ui_3d_icons || !Target->rt_ui_3d_icons_raw || !Target->rt_ui_3d_icons_depth)
+	{
+		m_ui3d_atlas_batch.clear();
+		return;
+	}
+
+	RCache.set_Scissor(nullptr);
+	StateManager.OverrideScissoring(FALSE, TRUE);
+	RCache.set_Stencil(FALSE);
+	RCache.set_ColorWriteEnable();
+
+	const u32 width = Target->rt_ui_3d_icons->dwWidth;
+	const u32 height = Target->rt_ui_3d_icons->dwHeight;
+	const ref_rt& raw = Target->rt_ui_3d_icons_raw_msaa ?
+		Target->rt_ui_3d_icons_raw_msaa : Target->rt_ui_3d_icons_raw;
+	Target->u_setrt(raw, nullptr, nullptr, Target->rt_ui_3d_icons_depth->pZRT);
+	Target->set_viewport_size(HW.pContext, width, height);
+
+	const float clear_color[4] = {0.f, 0.f, 0.f, 0.f};
+	HW.pContext->ClearRenderTargetView(raw->pRT, clear_color);
+	HW.pContext->ClearDepthStencilView(Target->rt_ui_3d_icons_depth->pZRT,
+		D3D_CLEAR_DEPTH | D3D_CLEAR_STENCIL, 1.f, 0);
+
+	RCache.set_Z(FALSE);
+	GMUI3D.r_dsgraph_render_ui_3d_batch(m_ui3d_atlas_batch);
+
+	Target->u_setrt(width, height, nullptr, nullptr, nullptr, nullptr);
+	if (Target->rt_ui_3d_icons_raw_msaa)
+		HW.pContext->ResolveSubresource(Target->rt_ui_3d_icons_raw->pSurface, 0,
+			Target->rt_ui_3d_icons_raw_msaa->pSurface, 0, DXGI_FORMAT_R8G8B8A8_UNORM);
+	Target->phase_ui_3d_icons_postprocess();
+
+	const u32 dispW = (TargetMain && TargetMain->DisplayWidth > 0) ? TargetMain->DisplayWidth : Device.dwWidth;
+	const u32 dispH = (TargetMain && TargetMain->DisplayHeight > 0) ? TargetMain->DisplayHeight : Device.dwHeight;
+	Target->u_setrt(dispW, dispH, HW.pBaseRT, nullptr, nullptr, HW.pBaseZB);
+	Target->set_viewport_size(HW.pContext, float(dispW), float(dispH));
+	RCache.set_Z(FALSE);
+	RCache.set_Stencil(FALSE);
+	RCache.set_ColorWriteEnable();
+	RCache.set_CullMode(CULL_CCW);
+}
+
+void CRender::EndDecoupledFrame()
+{
+	m_ui3d_atlas_pending = false;
+	m_ui3d_atlas_deferred = false;
+	m_ui3d_atlas_batch.clear();
+	m_ui3d_direct_batches.clear();
+	g_rt_bone_arena.end_frame();
 }
 
 void CRender::render_forward()

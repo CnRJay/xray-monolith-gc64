@@ -44,6 +44,7 @@ public:
 	virtual void EndRecord() override;
 	virtual void Replay(int bucket) override;
 	virtual bool IsRecording() const override { return m_recording_bucket >= 0; }
+	virtual void RecordUI3DDirect(u32 batch_idx) override;
 
 	void RecordFontQuads(const ref_shader& shader, const FVF::TL* verts, u32 count);
 
@@ -60,6 +61,7 @@ private:
 			cmdDrawTL,
 			cmdDrawLIT,
 			cmdDrawFontQuads,
+			cmdDrawUI3DDirect,
 		};
 		Type type = cmdSetShader;
 		u8 prim_type = 0;

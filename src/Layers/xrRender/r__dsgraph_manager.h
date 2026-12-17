@@ -21,8 +21,28 @@ public:
 	{
 		if (i_mask[fl_normal]) renderable_ui.push_back(object);
 	}
+	struct SUI3DIconBatch
+	{
+		decltype(RGraph.mapUI3D) mapUI3D;
+		decltype(RGraph.mapUI3DEmissive) mapUI3DEmissive;
+		decltype(RGraph.mapUI3DSorted) mapUI3DSorted;
+		xr_list<Fmatrix> owned_transforms;
+		Fmatrix view = Fidentity;
+		Fmatrix project = Fidentity;
+
+		void clear()
+		{
+			mapUI3D.clear();
+			mapUI3DEmissive.clear();
+			mapUI3DSorted.clear();
+			owned_transforms.clear();
+		}
+	};
+
 	void r_dsgraph_render_ui();
 	void r_dsgraph_render_ui_3d();
+	void r_dsgraph_capture_ui_3d(SUI3DIconBatch& out, const Fmatrix& view, const Fmatrix& project);
+	void r_dsgraph_render_ui_3d_batch(SUI3DIconBatch& batch);
 	u32										i_options;		// input:	culling options
 	u32										i_doptions;
 	Fvector									i_vBase;		// input:	"view" point
