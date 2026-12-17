@@ -72,12 +72,17 @@ public:
 		bool sunEnabled, bool isSVP);
 	void ExportContactShadows(xrDX12::CDx12RenderTarget* dstRt, u32 width, u32 height);
 	void ApplyContactShadowsToAccumulator(xrDX12::CDx12RenderTarget* accumRt, u32 width, u32 height);
+	void ExportExternalContactShadow(xrDX12::CDx12RenderTarget* dstRt, const xrDX12::NativePass::SSrvBind& srcBind, u32 width, u32 height);
+	void ApplyExternalContactShadowToAccumulator(xrDX12::CDx12RenderTarget* accumRt, const xrDX12::NativePass::SSrvBind& srcBind, u32 width, u32 height);
 	void ApplyNightContactShadowsToScene(xrDX12::CDx12RenderTarget* sceneRt, xrDX12::CDx12RenderTarget* posRt,
 		u32 width, u32 height);
 
 	// Tier 2: Intel XeGTAO + Bent Normals
 	void DispatchGTAO(xrDX12::CDx12RenderTarget* posRt, xrDX12::CDx12RenderTarget* mvRt, bool isSVP);
 	void ExportGTAO(xrDX12::CDx12RenderTarget* dstRt, u32 width, u32 height);
+	void ExportExternalAO(xrDX12::CDx12RenderTarget* dstRt, const xrDX12::NativePass::SSrvBind& srcBind, u32 width, u32 height);
+	void ApplyExternalAOStandalone(xrDX12::CDx12RenderTarget* sceneRt, const xrDX12::NativePass::SSrvBind& srcBind,
+		xrDX12::CDx12RenderTarget* posRt, xrDX12::CDx12RenderTarget* diffuseRt, xrDX12::CDx12RenderTarget* accumRt, u32 width, u32 height);
 	void ApplyGTAOStandalone(xrDX12::CDx12RenderTarget* sceneRt, xrDX12::CDx12RenderTarget* posRt,
 		xrDX12::CDx12RenderTarget* diffuseRt, xrDX12::CDx12RenderTarget* accumRt, u32 width, u32 height);
 

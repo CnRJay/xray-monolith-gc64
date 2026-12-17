@@ -56,7 +56,7 @@
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <ClCompile>
-      <AdditionalIncludeDirectories>.;$(SolutionDir)Layers\xrRenderDX12\;$(SolutionDir)Layers\xrRender\;$(SolutionDir)Layers\xrRenderPC_R4\;$(SolutionDir)3rd party\D3D12MA\;$(SolutionDir)3rd party\imgui\;$(SolutionDir)3rd party\luajit-2\src\;$(SolutionDir)3rd party\luabind\;$(SolutionDir)xrCore;$(xrSdkDir)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>.;$(SolutionDir)Layers\xrRenderDX12\;$(SolutionDir)Layers\xrRender\;$(SolutionDir)Layers\xrRenderPC_R4\;$(SolutionDir)3rd party\D3D12MA\;$(SolutionDir)3rd party\directstorage\include\;$(SolutionDir)3rd party\imgui\;$(SolutionDir)3rd party\luajit-2\src\;$(SolutionDir)3rd party\luabind\;$(SolutionDir)xrCore;$(xrSdkDir)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>USE_DX12;WIN32;NDEBUG;_WINDOWS;_USRDLL;XRRENDER_R5_EXPORTS;_SECURE_SCL=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <EnableEnhancedInstructionSet>AdvancedVectorExtensions</EnableEnhancedInstructionSet>
       <PrecompiledHeader>Use</PrecompiledHeader>
@@ -80,7 +80,7 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='ProfiledDX12|x64'">
     <ClCompile>
-      <AdditionalIncludeDirectories>.;$(SolutionDir)Layers\xrRenderDX12\;$(SolutionDir)Layers\xrRender\;$(SolutionDir)Layers\xrRenderPC_R4\;$(SolutionDir)3rd party\D3D12MA\;$(SolutionDir)3rd party\imgui\;$(SolutionDir)3rd party\luajit-2\src\;$(SolutionDir)3rd party\luabind\;$(SolutionDir)xrCore;$(xrSdkDir)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>.;$(SolutionDir)Layers\xrRenderDX12\;$(SolutionDir)Layers\xrRender\;$(SolutionDir)Layers\xrRenderPC_R4\;$(SolutionDir)3rd party\D3D12MA\;$(SolutionDir)3rd party\directstorage\include\;$(SolutionDir)3rd party\imgui\;$(SolutionDir)3rd party\luajit-2\src\;$(SolutionDir)3rd party\luabind\;$(SolutionDir)xrCore;$(xrSdkDir)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>XRCORE_PROFILER;USE_DX12;WIN32;NDEBUG;_WINDOWS;_USRDLL;XRRENDER_R5_EXPORTS;_SECURE_SCL=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <EnableEnhancedInstructionSet>NotSet</EnableEnhancedInstructionSet>
       <PrecompiledHeader>Use</PrecompiledHeader>
@@ -111,7 +111,10 @@
     <ClInclude Include="r5_reflex.h" />
     <ClInclude Include="r5_fsr3.h" />
     <ClInclude Include="r5_upscaler.h" />
+    <ClInclude Include="r5_sampler_feedback.h" />
+    <ClInclude Include="r5_dxr.h" />
     <ClInclude Include="..\xrRenderDX12\dx12_allocator.h" />
+    <ClInclude Include="..\xrRenderDX12\dx12_directstorage.h" />
     <ClInclude Include="..\xrRenderDX12\dx12_backend.h" />
     <ClInclude Include="..\xrRenderDX12\dx12_buffer.h" />
     <ClInclude Include="..\xrRenderDX12\dx12_buffer_utils.h" />
@@ -158,6 +161,8 @@
     <ClCompile Include="r5_gpu_grass_cull.cpp" />
     <ClCompile Include="r5_texture_streamer.cpp" />
     <ClCompile Include="r5_meshlet_culler.cpp" />
+    <ClCompile Include="r5_sampler_feedback.cpp" />
+    <ClCompile Include="r5_dxr.cpp" />
     <ClCompile Include="r5_shaders.cpp" />
     <ClCompile Include="r5_ui_render.cpp" />
     <ClCompile Include="r5_streamline.cpp" />
@@ -178,6 +183,7 @@
     <ClCompile Include="..\xrRenderDX12\dx12_descriptors.cpp" />
     <ClCompile Include="..\xrRenderDX12\dx12_detail_manager_vs.cpp" />
     <ClCompile Include="..\xrRenderDX12\dx12_device.cpp" />
+    <ClCompile Include="..\xrRenderDX12\dx12_directstorage.cpp" />
     <ClCompile Include="..\xrRenderDX12\dx12_hw_facade.cpp" />
     <ClCompile Include="..\xrRenderDX12\dx12_native_rhi.cpp" />
     <ClCompile Include="..\xrRenderDX12\dx12_pso_cache.cpp" />

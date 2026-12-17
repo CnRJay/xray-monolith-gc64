@@ -4,6 +4,7 @@
 
 #include "../xrRenderDX12/dx12_allocator.h"
 #include "../xrRenderDX12/dx12_texture.h"
+#include "../xrRenderDX12/dx12_directstorage.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -48,6 +49,18 @@ public:
 	void DumpStats();
 	void GetTelemetry(u32& outTracked, u32& outPromoted, u32& outCopyUploads, u64& outResidentBytes, u64& outSavedBytes);
 
+	// Called by CSamplerFeedbackManagerDX12 (Step 3) with GPU-measured min-mip demand
+	void UpdateSamplerFeedbackDemand(CTexture* tex, u32 desiredMinMip, u32 curFrame);
+
+	// Snapshot active promoted textures for Sampler Feedback monitoring
+	struct SFeedbackCandidate
+	{
+		CTexture*                             tex = nullptr;
+		std::shared_ptr<xrDX12::CDx12Texture> gpuTex;
+		u32                                   baseMipCount = 1;
+	};
+	void CollectSamplerFeedbackCandidates(std::vector<SFeedbackCandidate>& outList, u32 maxCount);
+
 private:
 	CTextureStreamerDX12() = default;
 	~CTextureStreamerDX12();
@@ -89,6 +102,8 @@ private:
 		std::shared_ptr<xrDX12::CDx12Texture> hiTex;
 		u32                                   lastUsedFrame = 0;
 		u32                                   lastPromotedFrame = 0;
+		u32                                   feedbackMinMip = 0;
+		u32                                   feedbackLastFrame = 0;
 		int                                   priorityBoost = 0;
 		bool                                  pinned = false;
 		bool                                  inFlight = false;
@@ -104,6 +119,24 @@ private:
 		u32         targetMip = 0;
 	};
 
+	struct SDsFileMipReq
+	{
+		u32 subresource = 0;
+		u64 fileOffset = 0;
+		u32 byteSize = 0;
+		u32 width = 0;
+		u32 height = 0;
+	};
+
+	struct SDsMemMipReq
+	{
+		u32 subresource = 0;
+		u32 memOffset = 0;
+		u32 byteSize = 0;
+		u32 width = 0;
+		u32 height = 0;
+	};
+
 	struct SStagedPromotion
 	{
 		CTexture*                            tex = nullptr;
@@ -115,14 +148,28 @@ private:
 		DXGI_FORMAT                          format = DXGI_FORMAT_UNKNOWN;
 		u32                                  bytes = 0;
 		bool                                 ok = false;
+		bool                                 useDirectStorage = false;
 		xrDX12::SGpuAllocation               dstAlloc;
 		xrDX12::SGpuAllocation               stagingAlloc;
 		D3D12_PLACED_SUBRESOURCE_FOOTPRINT   footprints[16]{};
+
+		// DirectStorage NVMe file + memory payload (zero CPU staging for aligned top mips!)
+		Microsoft::WRL::ComPtr<IDStorageFile> dsFile;
+		std::vector<SDsFileMipReq>            dsFileMips;
+		std::vector<SDsMemMipReq>             dsMemMips;
+		std::vector<u8>                       dsMemBuffer;
 	};
 
 	struct SInFlightCopyBatch
 	{
 		u64                            copyFence = 0;
+		std::vector<SStagedPromotion>  items;
+	};
+
+	struct SInFlightDsBatch
+	{
+		u64                            fileFence = 0;
+		u64                            memFence = 0;
 		std::vector<SStagedPromotion>  items;
 	};
 
@@ -134,6 +181,7 @@ private:
 	static bool ResolveDdsPath(LPCSTR rawName, string_path& outResolved);
 	static bool ParseDdsHeader(LPCSTR resolvedPath, SDdsInfo& outInfo);
 	static bool ReadAndStageMipSlice(LPCSTR resolvedPath, const SDdsInfo& info, u32 firstMip, SStagedPromotion& outStaged);
+	static bool PrepareDirectStorageMipSlice(LPCSTR resolvedPath, const SDdsInfo& info, u32 firstMip, SStagedPromotion& outStaged);
 
 	std::mutex                              m_mutex;
 	std::unordered_map<CTexture*, SStreamEntry*> m_entries;
@@ -145,6 +193,7 @@ private:
 	std::deque<SPromoteRequest>             m_pendingJobs;
 	std::deque<SStagedPromotion>            m_stagedJobs;
 	std::vector<SInFlightCopyBatch>         m_inFlightCopies;
+	std::vector<SInFlightDsBatch>           m_inFlightDs;
 	u32                                     m_inFlightCount = 0;
 
 	std::thread                             m_worker;
@@ -162,6 +211,7 @@ private:
 	u32 m_totalPromotions = 0;
 	u32 m_totalDemotions = 0;
 	u32 m_totalCopyUploads = 0;
+	u32 m_totalDsUploads = 0;
 	bool m_vramEmergency = false;
 };
 

@@ -27,7 +27,7 @@ float4 scope_custom_reticle(Scope S) {
 
 	float2 t_field = svp_reticle_t_field(S, V_tangent.xy);
 	float2 reticle_lens_tc = project(S.tc0, t_field, RETICLE_PROJECT, RETICLE_SIZE);
-	bool scale_ffp = (FFP != 0) || RETICLE_TYPE == RT_GIPERON || RETICLE_TYPE == RT_DFP || RETICLE_TYPE == RT_DFP_ALT;
+	bool scale_ffp = (FFP != 0) || RETICLE_TYPE == RT_GIPERON;
 	float2 reticle_tc = project(S.tc0, t_field, RETICLE_PROJECT, RETICLE_SIZE * (scale_ffp ? current_zoom : 1.0));
 
 	if (RETICLE_TYPE == RT_SCREEN || RETICLE_TYPE == RT_FLAT_SCREEN) {

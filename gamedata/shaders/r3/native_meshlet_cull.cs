@@ -65,24 +65,27 @@ bool IsMeshletOccludedByPrevHiZ(float3 sphereCenter, float radius)
         return false;
 
     float4 prevView = mul(float4(sphereCenter, 1.0f), mPrevView);
-    float closestZ = prevView.z - radius - 0.65f;
+    float zNear = prevView.z - radius;
+    float closestZ = zNear - 0.65f;
     if (closestZ <= 0.45f)
         return false;
 
-    float4 prevClip = mul(float4(sphereCenter, 1.0f), mPrevViewProj);
-    if (prevClip.w <= 0.1f)
-        return false;
+    // Exact conservative NDC bounds of the view-space cube enclosing the bounding sphere.
+    // Dividing by prevView.z instead of zNear underestimates nearby indoor walls/doorways by 2-3x.
+    float zFar = prevView.z + radius;
+    float xMin = prevView.x - radius;
+    float xMax = prevView.x + radius;
+    float yMin = prevView.y - radius;
+    float yMax = prevView.y + radius;
 
-    float invW = 1.0f / prevClip.w;
-    float2 ndc = prevClip.xy * invW;
-    float2 uvCenter = float2(ndc.x * 0.5f + 0.5f, 0.5f - ndc.y * 0.5f);
+    float ndcMinX = vPrevProjScale.x * ((xMin < 0.0f) ? (xMin / zNear) : (xMin / zFar));
+    float ndcMaxX = vPrevProjScale.x * ((xMax > 0.0f) ? (xMax / zNear) : (xMax / zFar));
+    float ndcMinY = vPrevProjScale.y * ((yMin < 0.0f) ? (yMin / zNear) : (yMin / zFar));
+    float ndcMaxY = vPrevProjScale.y * ((yMax > 0.0f) ? (yMax / zNear) : (yMax / zFar));
 
-    float2 uvRad = float2(
-        (radius * vPrevProjScale.x) / max(prevView.z, 0.5f) * 0.5f,
-        (radius * vPrevProjScale.y) / max(prevView.z, 0.5f) * 0.5f);
-
-    float2 uvMin = uvCenter - uvRad;
-    float2 uvMax = uvCenter + uvRad;
+    float2 invHiZRes = 1.0f / max(vHiZParams.xy, float2(1.0f, 1.0f));
+    float2 uvMin = float2(ndcMinX * 0.5f + 0.5f, 0.5f - ndcMaxY * 0.5f) - invHiZRes;
+    float2 uvMax = float2(ndcMaxX * 0.5f + 0.5f, 0.5f - ndcMinY * 0.5f) + invHiZRes;
 
     // Conservative disocclusion rule: pass if touching or outside previous screen bounds
     if (uvMin.x < 0.002f || uvMin.y < 0.002f || uvMax.x > 0.998f || uvMax.y > 0.998f)
@@ -96,12 +99,26 @@ bool IsMeshletOccludedByPrevHiZ(float3 sphereCenter, float radius)
     int2 pMin = clamp(int2(floor(uvMin * float2(mipDims))), int2(0, 0), mipDims - 1);
     int2 pMax = clamp(int2(floor(uvMax * float2(mipDims))), int2(0, 0), mipDims - 1);
 
-    float z00 = t_prevHiZ.Load(int3(pMin.x, pMin.y, mip)).y;
-    float z10 = t_prevHiZ.Load(int3(pMax.x, pMin.y, mip)).y;
-    float z01 = t_prevHiZ.Load(int3(pMin.x, pMax.y, mip)).y;
-    float z11 = t_prevHiZ.Load(int3(pMax.x, pMax.y, mip)).y;
+    // Never skip interior texels (e.g. a narrow doorway between two walls): bump mip when > 2x2
+    if ((pMax.x - pMin.x > 1 || pMax.y - pMin.y > 1) && mip < maxMip)
+    {
+        mip += 1;
+        mipDims = max(int2(int(vHiZParams.x) >> mip, int(vHiZParams.y) >> mip), int2(1, 1));
+        pMin = clamp(int2(floor(uvMin * float2(mipDims))), int2(0, 0), mipDims - 1);
+        pMax = clamp(int2(floor(uvMax * float2(mipDims))), int2(0, 0), mipDims - 1);
+    }
 
-    float maxOccluderZ = max(max(z00, z10), max(z01, z11));
+    float maxOccluderZ = 0.0f;
+    [loop]
+    for (int py = pMin.y; py <= pMax.y; ++py)
+    {
+        [loop]
+        for (int px = pMin.x; px <= pMax.x; ++px)
+        {
+            maxOccluderZ = max(maxOccluderZ, t_prevHiZ.Load(int3(px, py, mip)).y);
+        }
+    }
+
     return closestZ > maxOccluderZ;
 }
 

@@ -443,6 +443,9 @@ public:
 	virtual bool BeginUI3DIconAtlas() override;
 	virtual void BeginUI3DIconAtlasItem() override;
 	virtual void EndUI3DIconAtlas() override;
+	virtual void FlushUI3DIconAtlas() override;
+	virtual void ReplayUI3DDirect(u32 batch_idx) override;
+	virtual void EndDecoupledFrame() override;
 	virtual void OnFrame() override;
 
 	virtual void Screenshot(ScreenshotMode mode = SM_NORMAL, LPCSTR name = 0) override;
@@ -473,6 +476,10 @@ protected:
 private:
 	xr_vector<D3D_SHADER_MACRO> m_ShaderOptions;
 	s32 m_skinning = -1;
+	bool m_ui3d_atlas_pending = false;
+	bool m_ui3d_atlas_deferred = false;
+	CDSGraphManager::SUI3DIconBatch m_ui3d_atlas_batch;
+	xr_vector<CDSGraphManager::SUI3DIconBatch> m_ui3d_direct_batches;
 	bool m_bHudMode = false;
 	xr_vector<IRenderVisual*> m_deferredDeletes;
 	bool m_bLevelLoaded = false;

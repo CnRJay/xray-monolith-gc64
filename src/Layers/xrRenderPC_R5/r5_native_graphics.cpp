@@ -979,6 +979,22 @@ void CNativeGraphics::ExportGTAO(CDx12RenderTarget* dstRt, u32 width, u32 height
 		SSrvBind::Null(), SSrvBind::Null(), SSrvBind::Null(), width, height, 0, EBlendMode::Replace);
 }
 
+void CNativeGraphics::ExportExternalAO(CDx12RenderTarget* dstRt, const SSrvBind& srcBind, u32 width, u32 height)
+{
+	if (!dstRt || !srcBind.srv.IsValid())
+		return;
+	DrawFullscreenApply(dstRt, srcBind, SSrvBind::Null(), SSrvBind::Null(), SSrvBind::Null(), width, height, 0, EBlendMode::Replace);
+}
+
+void CNativeGraphics::ApplyExternalAOStandalone(CDx12RenderTarget* sceneRt, const SSrvBind& srcBind,
+	CDx12RenderTarget* posRt, CDx12RenderTarget* diffuseRt, CDx12RenderTarget* accumRt, u32 width, u32 height)
+{
+	if (!sceneRt || !srcBind.srv.IsValid())
+		return;
+	DrawFullscreenApply(sceneRt, srcBind, SSrvBind::FromRT(posRt), SSrvBind::FromRT(diffuseRt), SSrvBind::FromRT(accumRt),
+		width, height, 1, EBlendMode::Multiply);
+}
+
 void CNativeGraphics::ApplyGTAOStandalone(CDx12RenderTarget* sceneRt, CDx12RenderTarget* posRt,
 	CDx12RenderTarget* diffuseRt, CDx12RenderTarget* accumRt, u32 width, u32 height)
 {
@@ -1003,6 +1019,20 @@ void CNativeGraphics::ApplyContactShadowsToAccumulator(CDx12RenderTarget* accumR
 		return;
 	DrawFullscreenApply(accumRt, SSrvBind::FromTex2D(m_contactResolvedTex),
 		SSrvBind::Null(), SSrvBind::Null(), SSrvBind::Null(), width, height, 3, EBlendMode::Multiply);
+}
+
+void CNativeGraphics::ExportExternalContactShadow(CDx12RenderTarget* dstRt, const SSrvBind& srcBind, u32 width, u32 height)
+{
+	if (!dstRt || !srcBind.srv.IsValid())
+		return;
+	DrawFullscreenApply(dstRt, srcBind, SSrvBind::Null(), SSrvBind::Null(), SSrvBind::Null(), width, height, 2, EBlendMode::Replace);
+}
+
+void CNativeGraphics::ApplyExternalContactShadowToAccumulator(CDx12RenderTarget* accumRt, const SSrvBind& srcBind, u32 width, u32 height)
+{
+	if (!accumRt || !srcBind.srv.IsValid())
+		return;
+	DrawFullscreenApply(accumRt, srcBind, SSrvBind::Null(), SSrvBind::Null(), SSrvBind::Null(), width, height, 3, EBlendMode::Multiply);
 }
 
 void CNativeGraphics::ApplyNightContactShadowsToScene(CDx12RenderTarget* sceneRt, CDx12RenderTarget* posRt, u32 width, u32 height)

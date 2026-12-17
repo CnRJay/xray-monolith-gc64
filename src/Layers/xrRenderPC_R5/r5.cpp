@@ -212,7 +212,7 @@ void CRender::create()
 	o.dx11_enable_tessellation = 0;
 	o.ssao_hdao = 0;
 	o.ssao_hbao = 0;
-	o.dx11_hdr10 = 0;
+	o.dx11_hdr10 = xrDX12::CDx12Device::Instance().IsHdr10Active() ? 1 : 0;
 
 	// Detect optional shader-pack feature files in $game_shaders$ (100% parity with R4)
 	Engine.External.SetSkinningMode();
@@ -435,12 +435,46 @@ namespace
 
 void CRender::RenderUI3DDirect()
 {
+	if (UIRender && UIRender->IsRecording())
+	{
+		const u32 batch_idx = static_cast<u32>(m_ui3d_direct_batches.size());
+		m_ui3d_direct_batches.emplace_back();
+		GMUI3D.r_dsgraph_capture_ui_3d(m_ui3d_direct_batches.back(), Device.mView, Device.mProject3DIcons);
+		UIRender->RecordUI3DDirect(batch_idx);
+		return;
+	}
+
 	if (TargetMain && HW.pBaseZB)
 		TargetMain->clear_dsv(HW.pBaseZB, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0);
 
 	RCache.set_Z(FALSE);
 	RCache.set_RT(HW.pBaseRT, 0);
 	GMUI3D.r_dsgraph_render_ui_3d();
+}
+
+void CRender::ReplayUI3DDirect(u32 batch_idx)
+{
+	if (batch_idx >= m_ui3d_direct_batches.size() || !Target)
+		return;
+
+	const u32 dispW = (TargetMain && TargetMain->DisplayWidth > 0) ? TargetMain->DisplayWidth : Device.dwWidth;
+	const u32 dispH = (TargetMain && TargetMain->DisplayHeight > 0) ? TargetMain->DisplayHeight : Device.dwHeight;
+	Target->u_setrt(dispW, dispH, HW.secret_pBaseRT, nullptr, nullptr, HW.secret_pBaseZB);
+	RCache.ApplyRTandZB();
+	Target->set_viewport_size(HW.pContext, float(dispW), float(dispH));
+	if (HW.secret_pBaseZB)
+		Target->clear_dsv(HW.secret_pBaseZB, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0);
+
+	RCache.set_Z(FALSE);
+	GMUI3D.r_dsgraph_render_ui_3d_batch(m_ui3d_direct_batches[batch_idx]);
+
+	Target->u_setrt(dispW, dispH, HW.secret_pBaseRT, nullptr, nullptr, HW.secret_pBaseZB);
+	RCache.ApplyRTandZB();
+	Target->set_viewport_size(HW.pContext, float(dispW), float(dispH));
+	RCache.set_Z(FALSE);
+	RCache.set_Stencil(FALSE);
+	RCache.set_ColorWriteEnable();
+	RCache.set_CullMode(CULL_CCW);
 }
 
 bool CRender::GetUI3DIconAtlasInfo(u32& width, u32& height, float& resolution)
@@ -460,13 +494,26 @@ bool CRender::BeginUI3DIconAtlas()
 		return false;
 
 	s_ui3dIconAtlasActive = true;
+	const u32 width = Target->rt_ui_3d_icons->dwWidth;
+	const u32 height = Target->rt_ui_3d_icons->dwHeight;
+	Fmatrix atlas_proj;
+	atlas_proj.build_projection_ortho(UI_3D_ICON_ORTHO_HEIGHT * float(width) / float(height),
+		UI_3D_ICON_ORTHO_HEIGHT, UI_3D_ICON_NEAR_PLANE, UI_3D_ICON_FAR_PLANE);
+
+	if (UIRender && UIRender->IsRecording())
+	{
+		m_ui3d_atlas_deferred = true;
+		m_ui3d_atlas_batch.clear();
+		m_ui3d_atlas_batch.view = Device.mView;
+		m_ui3d_atlas_batch.project = atlas_proj;
+		return true;
+	}
+
+	m_ui3d_atlas_deferred = false;
 	s_ui3dIconProjectSaved = Device.mProject3DIcons;
 	s_ui3dIconFullTransformSaved = Device.mFullTransform3DIcons;
 
-	const u32 width = Target->rt_ui_3d_icons->dwWidth;
-	const u32 height = Target->rt_ui_3d_icons->dwHeight;
-	Device.mProject3DIcons.build_projection_ortho(UI_3D_ICON_ORTHO_HEIGHT * float(width) / float(height),
-		UI_3D_ICON_ORTHO_HEIGHT, UI_3D_ICON_NEAR_PLANE, UI_3D_ICON_FAR_PLANE);
+	Device.mProject3DIcons = atlas_proj;
 	Device.mFullTransform3DIcons.mul(Device.mProject3DIcons, Device.mView);
 
 	Target->u_setrt(Target->rt_ui_3d_icons_raw, nullptr, nullptr, Target->rt_ui_3d_icons_depth->pZRT);
@@ -485,6 +532,15 @@ void CRender::EndUI3DIconAtlas()
 	if (!s_ui3dIconAtlasActive)
 		return;
 
+	if (m_ui3d_atlas_deferred)
+	{
+		GMUI3D.r_dsgraph_capture_ui_3d(m_ui3d_atlas_batch, m_ui3d_atlas_batch.view, m_ui3d_atlas_batch.project);
+		m_ui3d_atlas_pending = true;
+		m_ui3d_atlas_deferred = false;
+		s_ui3dIconAtlasActive = false;
+		return;
+	}
+
 	RCache.set_Z(FALSE);
 	GMUI3D.r_dsgraph_render_ui_3d();
 
@@ -498,6 +554,54 @@ void CRender::EndUI3DIconAtlas()
 	s_ui3dIconAtlasActive = false;
 }
 
+void CRender::FlushUI3DIconAtlas()
+{
+	if (!m_ui3d_atlas_pending)
+		return;
+	m_ui3d_atlas_pending = false;
+
+	if (!ps_r4_atlas || !Target || !Target->rt_ui_3d_icons || !Target->rt_ui_3d_icons_raw || !Target->rt_ui_3d_icons_depth)
+	{
+		m_ui3d_atlas_batch.clear();
+		return;
+	}
+
+	RCache.set_Scissor(nullptr);
+	RCache.set_Stencil(FALSE);
+	RCache.set_ColorWriteEnable();
+
+	const u32 width = Target->rt_ui_3d_icons->dwWidth;
+	const u32 height = Target->rt_ui_3d_icons->dwHeight;
+	Target->u_setrt(Target->rt_ui_3d_icons_raw, nullptr, nullptr, Target->rt_ui_3d_icons_depth->pZRT);
+	Target->set_viewport_size(HW.pContext, float(width), float(height));
+	Target->clear_rt_neutral(Target->rt_ui_3d_icons_raw, 0.f, 0.f, 0.f, 0.f);
+	Target->clear_dsv(Target->rt_ui_3d_icons_depth->pZRT, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.f, 0);
+
+	RCache.set_Z(FALSE);
+	GMUI3D.r_dsgraph_render_ui_3d_batch(m_ui3d_atlas_batch);
+
+	Target->phase_ui_3d_icons_postprocess();
+
+	const u32 dispW = (TargetMain && TargetMain->DisplayWidth > 0) ? TargetMain->DisplayWidth : Device.dwWidth;
+	const u32 dispH = (TargetMain && TargetMain->DisplayHeight > 0) ? TargetMain->DisplayHeight : Device.dwHeight;
+	Target->u_setrt(dispW, dispH, HW.secret_pBaseRT, nullptr, nullptr, HW.secret_pBaseZB);
+	RCache.ApplyRTandZB();
+	Target->set_viewport_size(HW.pContext, float(dispW), float(dispH));
+	RCache.set_Z(FALSE);
+	RCache.set_Stencil(FALSE);
+	RCache.set_ColorWriteEnable();
+	RCache.set_CullMode(CULL_CCW);
+}
+
+void CRender::EndDecoupledFrame()
+{
+	m_ui3d_atlas_pending = false;
+	m_ui3d_atlas_deferred = false;
+	m_ui3d_atlas_batch.clear();
+	m_ui3d_direct_batches.clear();
+	g_rt_bone_arena.end_frame();
+}
+
 void CRender::SetMatrices(Fmatrix view, Fmatrix projection, Fmatrix projection_hud)
 {
 	auto& RV = Device.m_rt_view;
@@ -508,9 +612,9 @@ void CRender::SetMatrices(Fmatrix view, Fmatrix projection, Fmatrix projection_h
 	RV.mFullTransformHud.mul(RV.mProjectHud, RV.mView);
 
 	RV.mInvView.invert(view);
-	RV.mInvProject.invert(projection);
-	RV.mInvProjectHud.invert(projection_hud);
-	RV.mInvFullTransform.invert(RV.mFullTransform);
+	D3DXMatrixInverse(reinterpret_cast<D3DXMATRIX*>(&RV.mInvProject), nullptr, reinterpret_cast<const D3DXMATRIX*>(&projection));
+	D3DXMatrixInverse(reinterpret_cast<D3DXMATRIX*>(&RV.mInvProjectHud), nullptr, reinterpret_cast<const D3DXMATRIX*>(&projection_hud));
+	D3DXMatrixInverse(reinterpret_cast<D3DXMATRIX*>(&RV.mInvFullTransform), nullptr, reinterpret_cast<const D3DXMATRIX*>(&RV.mFullTransform));
 
 	RV.mInvView.transform(RV.vCameraPosition.set(0, 0, 0));
 	RV.mInvView.transform_dir(RV.vCameraDirection.set(0, 0, 1));

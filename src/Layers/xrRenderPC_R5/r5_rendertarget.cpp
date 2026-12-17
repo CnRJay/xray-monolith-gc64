@@ -874,8 +874,8 @@ void CRenderTarget::phase_ui_3d_icons_postprocess()
 	if (!rt_ui_3d_icons || !s_ui_3d_icons_postprocess || !s_ui_3d_icons_postprocess->E[0])
 		return;
 
-	const float w = float(Device.dwWidth);
-	const float h = float(Device.dwHeight);
+	const float w = float(Device.m_rt_view.dwWidth ? Device.m_rt_view.dwWidth : Device.dwWidth);
+	const float h = float(Device.m_rt_view.dwHeight ? Device.m_rt_view.dwHeight : Device.dwHeight);
 	const u32 color = color_rgba(255, 255, 255, 255);
 	u32 offset = 0;
 

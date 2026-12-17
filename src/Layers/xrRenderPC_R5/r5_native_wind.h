@@ -19,7 +19,7 @@ public:
 
 	void Destroy();
 	void PushShockwave(const Fvector& worldPos, float maxRadius, float strength);
-	void Update(const SR5ViewContext& vc);
+	void Update(const SR5ViewContext& vc, bool allowAsyncCompute = false, ID3D12GraphicsCommandList* overrideCmdList = nullptr);
 
 	xrDX12::NativePass::SSrvBind GetWindFieldSrvBind()
 	{

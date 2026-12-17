@@ -75,6 +75,19 @@ namespace xrDX12
 		ID3D12GraphicsCommandList* BeginAsyncCopyBatch(uint32_t& outSlot);
 		uint64_t                   EndAsyncCopyBatch(uint32_t slot);
 
+		// Multi-Threaded DX12 Worker Command List Pool (parallel CPU command recording -> batched ExecuteCommandLists)
+		static constexpr uint32_t  kMaxWorkerCmdLists = 4;
+		bool                       IsMtCmdListAvailable() const;
+		ID3D12GraphicsCommandList* BeginWorkerCommandList(uint32_t slot);
+		void                       EndWorkerCommandList(uint32_t slot);
+		void                       SubmitWorkerCommandLists(const uint32_t* slots, uint32_t count);
+		uint32_t                   GetLastFrameMtWorkerLists() const { return m_lastFrameMtWorkerLists; }
+
+		// Native HDR10 DX12 Swapchain detection & live toggle
+		bool                       IsHdr10Supported() const { return m_hdr10Supported; }
+		bool                       IsHdr10Active() const { return m_hdr10Active; }
+		void                       SyncHdr10State();
+
 		// Video mode list population for X-Ray's vid_mode_token
 		void FillVidModeList();
 		void FreeVidModeList();
@@ -86,6 +99,7 @@ namespace xrDX12
 		bool IsFullscreen() const { return !m_windowed; }
 
 		ID3D12Device*               GetDevice() const { return m_device.Get(); }
+		ID3D12Device5*              GetDevice5() const { return m_device5.Get(); }
 		ID3D12Device8*              GetDevice8() const { return m_device8.Get(); }
 		ID3D12Device10*             GetDevice10() const { return m_device10.Get(); }
 		IDXGIAdapter4*              GetAdapter() const { return m_adapter.Get(); }
@@ -165,6 +179,8 @@ namespace xrDX12
 
 		bool SelectAdapterAndOutput(void* hTargetMonitor);
 		void DetectCapabilities();
+		void DetectHdr10OutputSupport();
+		void ApplySwapChainColorSpace();
 		bool CreateQueues();
 		bool CreateDescriptorHeaps();
 		void PopulateDefaultSamplers();
@@ -179,6 +195,7 @@ namespace xrDX12
 		Microsoft::WRL::ComPtr<IDXGIAdapter4>               m_adapter;
 		Microsoft::WRL::ComPtr<IDXGIOutput>                 m_output;
 		Microsoft::WRL::ComPtr<ID3D12Device>                m_device;
+		Microsoft::WRL::ComPtr<ID3D12Device5>               m_device5;
 		Microsoft::WRL::ComPtr<ID3D12Device8>               m_device8;
 		Microsoft::WRL::ComPtr<ID3D12Device10>              m_device10;
 		Microsoft::WRL::ComPtr<IDXGISwapChain4>             m_swapChain;
@@ -207,6 +224,15 @@ namespace xrDX12
 		// Per-queue barrier batchers
 		CDx12BarrierBatcher                                 m_directBarriers;
 		CDx12BarrierBatcher                                 m_computeBarriers;
+
+		// Multi-threaded Direct worker command list pool
+		Microsoft::WRL::ComPtr<ID3D12CommandAllocator>      m_workerAllocators[kMaxFramesInFlight][kMaxWorkerCmdLists];
+		Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList>   m_workerCmdLists[kMaxWorkerCmdLists];
+		Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList7>  m_workerCmdLists7[kMaxWorkerCmdLists];
+		CDx12BarrierBatcher                                 m_workerBarriers[kMaxWorkerCmdLists];
+		bool                                                m_workerCmdOpen[kMaxWorkerCmdLists]{};
+		uint32_t                                            m_mtWorkerListsThisFrame = 0;
+		uint32_t                                            m_lastFrameMtWorkerLists = 0;
 
 		// One-shot immediate command contexts (Direct & Copy)
 		Microsoft::WRL::ComPtr<ID3D12CommandAllocator>      m_immAllocators[3];
@@ -245,6 +271,8 @@ namespace xrDX12
 		bool                                                m_deviceRemoved = false;
 		DXGI_FORMAT                                         m_backBufferFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 		DXGI_FORMAT                                         m_depthFormat = DXGI_FORMAT_D24_UNORM_S8_UINT;
+		bool                                                m_hdr10Supported = false;
+		bool                                                m_hdr10Active = false;
 
 		SDeviceCapabilities                                 m_caps{};
 		DXGI_ADAPTER_DESC3                                  m_adapterDesc{};

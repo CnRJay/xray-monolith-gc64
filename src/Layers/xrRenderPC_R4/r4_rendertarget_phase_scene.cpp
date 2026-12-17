@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "svp_optics.h"
 
 // startup
 void CRenderTarget::phase_scene_prepare()
@@ -31,7 +32,13 @@ void CRenderTarget::phase_scene_prepare()
 
 		// Pre-populate depth=0 in the 4 outer corners of the square SVP target outside the lens circle.
 		// Early-Z rejects geometry fragments and leaves stencil=0 so deferred lighting skips them too.
-		if (Device.true_pip_on && Device.m_SecondViewport.IsSVPFrame())
+		// Skip on non-square targets, digital/flat-screen optics (RT_SCREEN=6, RT_FLAT_SCREEN=8), or
+		// active thermal displays whose image fills the entire rectangular panel including the corners.
+		extern Fvector4 ps_s3ds_param_3;
+		const int svp_rtype = (int)ps_s3ds_param_3.y;
+		const bool svp_is_panel = (Device.m_rt_view.dwWidth != Device.m_rt_view.dwHeight) ||
+			(svp_rtype == 6) || (svp_rtype == 8) || svp_thermal_overlay_active();
+		if (Device.true_pip_on && Device.m_SecondViewport.IsSVPFrame() && !svp_is_panel)
 		{
 			constexpr int kSegsPerCorner = 8;
 			constexpr int kTris = 4 * kSegsPerCorner;

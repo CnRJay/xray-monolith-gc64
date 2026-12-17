@@ -1577,15 +1577,34 @@ void CDSGraphManager::r_dsgraph_capture(bool lights, bool dynamic, CObject* O)
 		r_dsgraph_capture_dynamic(O);
 }
 
-void CDSGraphManager::r_dsgraph_render_ui_3d()
+void CDSGraphManager::r_dsgraph_capture_ui_3d(SUI3DIconBatch& out, const Fmatrix& view, const Fmatrix& project)
+{
+    out.clear();
+    out.mapUI3D.swap(RGraph.mapUI3D);
+    out.mapUI3DEmissive.swap(RGraph.mapUI3DEmissive);
+    out.mapUI3DSorted.swap(RGraph.mapUI3DSorted);
+    out.owned_transforms.splice(out.owned_transforms.end(), owned_transforms);
+    out.view = view;
+    out.project = project;
+}
+
+static void render_ui_3d_graphs(
+    decltype(R_dsgraph::DynamicSceneRgraph::mapUI3D)& mapUI3D,
+    decltype(R_dsgraph::DynamicSceneRgraph::mapUI3DEmissive)& mapUI3DEmissive,
+    decltype(R_dsgraph::DynamicSceneRgraph::mapUI3DSorted)& mapUI3DSorted,
+    xr_list<Fmatrix>& owned_transforms,
+    const Fmatrix& view,
+    const Fmatrix& project)
 {
     const Fmatrix saved_world = RCache.get_xform_world();
     const Fmatrix saved_view = RCache.get_xform_view();
     const Fmatrix saved_project = RCache.get_xform_project();
-    const Fmatrix saved_full = Device.mFullTransform;
-    Device.mFullTransform = Device.mFullTransform3DIcons;
-    RCache.set_xform_view(Device.mView);
-    RCache.set_xform_project(Device.mProject3DIcons);
+    const bool on_rt = CRenderThread::IsOnRenderThread();
+    Fmatrix& full_ref = on_rt ? Device.m_rt_view.mFullTransform : Device.mFullTransform;
+    const Fmatrix saved_full = full_ref;
+    full_ref.mul(project, view);
+    RCache.set_xform_view(view);
+    RCache.set_xform_project(project);
     auto render_icons = [&](auto& graph, bool material_shader = false)
     {
         std::sort(graph.begin(), graph.end());
@@ -1595,7 +1614,7 @@ void CDSGraphManager::r_dsgraph_render_ui_3d()
             VERIFY(visual && visual->shader._get());
             if (material_shader)
             {
-                // DX11 sorted icons use main's selected mesh material and distance-based LOD.
+                // DX11/DX12 sorted icons use main's selected mesh material and distance-based LOD.
                 RCache.set_Element(item.pSE);
                 RCache.set_xform_world(*item.pMatrix);
                 RImplementation.apply_object(item.pObject);
@@ -1615,20 +1634,32 @@ void CDSGraphManager::r_dsgraph_render_ui_3d()
         }
         graph.clear();
     };
-    render_icons(RGraph.mapUI3D);
+    render_icons(mapUI3D);
 #if RENDER != R_R1
-    render_icons(RGraph.mapUI3DEmissive);
+    render_icons(mapUI3DEmissive);
 #endif
 #if RENDER == R_R4 || RENDER == R_R5
-    render_icons(RGraph.mapUI3DSorted, true);
+    render_icons(mapUI3DSorted, true);
 #else
-    render_icons(RGraph.mapUI3DSorted);
+    render_icons(mapUI3DSorted);
 #endif
     owned_transforms.clear();
-    Device.mFullTransform = saved_full;
+    full_ref = saved_full;
     RCache.set_xform_world(saved_world);
     RCache.set_xform_view(saved_view);
     RCache.set_xform_project(saved_project);
+}
+
+void CDSGraphManager::r_dsgraph_render_ui_3d()
+{
+    render_ui_3d_graphs(RGraph.mapUI3D, RGraph.mapUI3DEmissive, RGraph.mapUI3DSorted,
+        owned_transforms, Device.mView, Device.mProject3DIcons);
+}
+
+void CDSGraphManager::r_dsgraph_render_ui_3d_batch(SUI3DIconBatch& batch)
+{
+    render_ui_3d_graphs(batch.mapUI3D, batch.mapUI3DEmissive, batch.mapUI3DSorted,
+        batch.owned_transforms, batch.view, batch.project);
 }
 
 void CDSGraphManager::r_dsgraph_render_ui()

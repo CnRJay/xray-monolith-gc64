@@ -1650,6 +1650,9 @@
 	<string id="ui_mm_upscaling_header_taa">
 		<text>Built-In Anti-Aliasing Settings</text>
 	</string>
+	<string id="ui_mm_upscaling_header_fg">
+		<text>Frame Generation (DX12)</text>
+	</string>
 
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_upscaler">
 		<text>Upscaling &amp; Anti-Aliasing</text>
@@ -1719,6 +1722,18 @@
 	</string>
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_taa_sharpness_desc">
 		<text>Controls how sharp fine textures and edges look after anti-aliasing. Set to 0 for no extra sharpening.\nDefault: 0.45. (r4_native_rcas_sharpness)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r5_dlss_fg">
+		<text>NVIDIA DLSS Frame Generation</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r5_dlss_fg_desc">
+		<text>Generates extra frames using AI on NVIDIA RTX 40/50 GPUs (DX12 only). Automatically enables NVIDIA Reflex for low latency. Requires sl.dlss_g.dll and nvngx_dlssg.dll in bin/.\n \n- On (2x): Doubles framerate (RTX 40/50).\n- Auto: Enables automatically when GPU-bound.\n- 3x / 4x Multi Frame Gen: RTX 50 series (automatically caps to 2x on RTX 40).\nDefault: Off. (r5_dlss_fg)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r5_fsr_fg">
+		<text>AMD FSR Frame Generation</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r5_fsr_fg_desc">
+		<text>Generates extra frames on any DX12 GPU (AMD, NVIDIA, or Intel) and works alongside DLSS, FSR, or Built-In AA. Requires AMD FidelityFX SDK v2.4 DX12 DLLs (amd_fidelityfx_loader_dx12.dll) in bin/. Automatically paused if NVIDIA DLSS Frame Generation is active.\nDefault: Off. (r5_fsr_fg)</text>
 	</string>
 
 	<!-- Next-Gen Graphics Page -->
@@ -2105,6 +2120,18 @@
 	</string>
 	<string id="ui_mm_lst_native_dlss_preset_m">
 		<text>Preset M (Perf Detail)</text>
+	</string>
+	<string id="ui_mm_lst_native_dlss_fg_2x">
+		<text>On (2x)</text>
+	</string>
+	<string id="ui_mm_lst_native_dlss_fg_auto">
+		<text>Auto</text>
+	</string>
+	<string id="ui_mm_lst_native_dlss_fg_3x">
+		<text>3x Multi Frame Gen (RTX 50)</text>
+	</string>
+	<string id="ui_mm_lst_native_dlss_fg_4x">
+		<text>4x Multi Frame Gen (RTX 50)</text>
 	</string>
 	<string id="ui_mm_lst_native_q_low">
 		<text>Low</text>

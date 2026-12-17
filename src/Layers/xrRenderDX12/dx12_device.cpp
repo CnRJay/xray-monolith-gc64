@@ -1,10 +1,13 @@
 #include "stdafx.h"
 #include "dx12_device.h"
 #include "dx12_backend.h"
+#include "dx12_directstorage.h"
 #include "../xrRenderPC_R5/r5_streamline.h"
 #include "../xrRenderPC_R5/r5_fsr3.h"
 #include "../xrRenderPC_R5/r5_console.h"
 #include "../../xrCore/profiler.h"
+
+extern int ps_r4_hdr10_on;
 
 #include <dxgidebug.h>
 #include <algorithm>
@@ -159,6 +162,63 @@ namespace xrDX12
 			int(m_caps.supportsTearing));
 	}
 
+	void CDx12Device::DetectHdr10OutputSupport()
+	{
+		m_hdr10Supported = false;
+		if (!m_output)
+			return;
+		ComPtr<IDXGIOutput6> out6;
+		if (SUCCEEDED(m_output.As(&out6)) && out6)
+		{
+			DXGI_OUTPUT_DESC1 d1{};
+			if (SUCCEEDED(out6->GetDesc1(&d1)))
+			{
+				m_hdr10Supported = (d1.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
+				Msg("* [DX12] Output HDR10 capable: %s (MaxLuminance=%.0f nits)",
+					m_hdr10Supported ? "YES" : "NO", d1.MaxLuminance);
+			}
+		}
+	}
+
+	void CDx12Device::ApplySwapChainColorSpace()
+	{
+		m_hdr10Active = false;
+		if (!m_swapChain)
+			return;
+
+		const bool wantHdr10 = (ps_r4_hdr10_on != 0) && m_hdr10Supported &&
+			(m_backBufferFormat == DXGI_FORMAT_R10G10B10A2_UNORM);
+		const DXGI_COLOR_SPACE_TYPE targetCs = wantHdr10
+			? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
+			: DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+
+		UINT csSupport = 0;
+		if (SUCCEEDED(m_swapChain->CheckColorSpaceSupport(targetCs, &csSupport)) &&
+			(csSupport & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) != 0)
+		{
+			if (SUCCEEDED(m_swapChain->SetColorSpace1(targetCs)))
+			{
+				m_hdr10Active = wantHdr10;
+				Msg("* [DX12] Swapchain ColorSpace set to %s (fmt=%u)",
+					m_hdr10Active ? "HDR10 (BT.2020 ST.2084)" : "SDR (sRGB BT.709)",
+					unsigned(m_backBufferFormat));
+			}
+		}
+	}
+
+	void CDx12Device::SyncHdr10State()
+	{
+		if (!m_device || !m_swapChain || m_frameActive.load(std::memory_order_acquire))
+			return;
+		const bool wantHdr10 = (ps_r4_hdr10_on != 0) && m_hdr10Supported;
+		const DXGI_FORMAT desiredFmt = wantHdr10 ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM;
+		if (desiredFmt != m_backBufferFormat || wantHdr10 != m_hdr10Active)
+		{
+			m_backBufferFormat = desiredFmt;
+			Resize(m_width, m_height, m_windowed);
+		}
+	}
+
 	bool CDx12Device::CreateQueues()
 	{
 		const D3D12_COMMAND_LIST_TYPE types[3] = {
@@ -266,6 +326,27 @@ namespace xrDX12
 				D3D12_COMMAND_LIST_TYPE_COMPUTE, IID_PPV_ARGS(&m_computeAllocators[i]));
 			if (FAILED(hr))
 				return false;
+
+			for (uint32_t w = 0; w < kMaxWorkerCmdLists; ++w)
+			{
+				m_device->CreateCommandAllocator(
+					D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&m_workerAllocators[i][w]));
+			}
+		}
+
+		for (uint32_t w = 0; w < kMaxWorkerCmdLists; ++w)
+		{
+			m_workerCmdOpen[w] = false;
+			if (m_workerAllocators[0][w] &&
+				SUCCEEDED(m_device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+					m_workerAllocators[0][w].Get(), nullptr, IID_PPV_ARGS(&m_workerCmdLists[w]))))
+			{
+				wchar_t nm[48];
+				swprintf_s(nm, L"xrDX12_WorkerDirectCmdList_%u", w);
+				m_workerCmdLists[w]->SetName(nm);
+				m_workerCmdLists[w].As(&m_workerCmdLists7[w]);
+				m_workerCmdLists[w]->Close();
+			}
 		}
 
 		HRESULT hr = m_device->CreateCommandList(
@@ -446,6 +527,7 @@ namespace xrDX12
 			return false;
 		}
 		m_device->SetName(L"xrDX12_Device");
+		m_device.As(&m_device5);
 		m_device.As(&m_device8);
 		m_device.As(&m_device10);
 
@@ -470,6 +552,15 @@ namespace xrDX12
 		}
 
 		DetectCapabilities();
+		DetectHdr10OutputSupport();
+
+		// Initialize Microsoft DirectStorage (NVMe BypassIO File Queue + Memory Queue)
+		if (ps_r5_directstorage != 0)
+			m_caps.supportsDirectStorage = CDx12DirectStorage::Instance().Init(m_device.Get());
+
+		m_backBufferFormat = (ps_r4_hdr10_on != 0 && m_hdr10Supported)
+			? DXGI_FORMAT_R10G10B10A2_UNORM
+			: DXGI_FORMAT_R8G8B8A8_UNORM;
 
 		if (!CreateQueues())
 			return false;
@@ -544,6 +635,7 @@ namespace xrDX12
 		m_swapChain->SetMaximumFrameLatency(2);
 		m_frameLatencyWaitable = m_swapChain->GetFrameLatencyWaitableObject();
 		m_waitableTokenHeld.store(false, std::memory_order_release);
+		ApplySwapChainColorSpace();
 
 		if (!CreateSwapChainResources())
 			return false;
@@ -576,6 +668,7 @@ namespace xrDX12
 		if (m_device)
 		{
 			FlushAllQueues();
+			CDx12DirectStorage::Instance().Shutdown();
 			CFsr3Manager::Instance().Shutdown();
 			CStreamlineManager::Instance().Shutdown();
 			if (m_debugLayerEnabled)
@@ -609,6 +702,15 @@ namespace xrDX12
 			}
 			m_directAllocators[i].Reset();
 			m_computeAllocators[i].Reset();
+			for (uint32_t w = 0; w < kMaxWorkerCmdLists; ++w)
+				m_workerAllocators[i][w].Reset();
+		}
+		for (uint32_t w = 0; w < kMaxWorkerCmdLists; ++w)
+		{
+			m_workerCmdLists7[w].Reset();
+			m_workerCmdLists[w].Reset();
+			m_workerBarriers[w].DiscardPending();
+			m_workerCmdOpen[w] = false;
 		}
 		if (m_depthDsvSlot != kInvalidDescriptor)
 		{
@@ -681,6 +783,7 @@ namespace xrDX12
 
 		m_device10.Reset();
 		m_device8.Reset();
+		m_device5.Reset();
 		m_device.Reset();
 		m_output.Reset();
 		m_adapter.Reset();
@@ -730,12 +833,18 @@ namespace xrDX12
 		if (m_caps.supportsTearing)
 			flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
 
+		DetectHdr10OutputSupport();
+		m_backBufferFormat = (ps_r4_hdr10_on != 0 && m_hdr10Supported)
+			? DXGI_FORMAT_R10G10B10A2_UNORM
+			: DXGI_FORMAT_R8G8B8A8_UNORM;
+
 		HRESULT hr = m_swapChain->ResizeBuffers(kMaxFramesInFlight, width, height, m_backBufferFormat, flags);
 		if (FAILED(hr))
 		{
 			Msg("! [DX12] ResizeBuffers(%ux%u) failed: hr=0x%08X", width, height, hr);
 			return false;
 		}
+		ApplySwapChainColorSpace();
 
 		m_width = width;
 		m_height = height;
@@ -824,6 +933,8 @@ namespace xrDX12
 		if (m_frameActive.load(std::memory_order_acquire))
 			return true;
 
+		SyncHdr10State();
+
 		// Submit any pending startup/load/background texture & buffer upload batch before recording the frame
 		FlushUploadBatch(false);
 
@@ -838,8 +949,15 @@ namespace xrDX12
 		m_asyncComputeOpen = false;
 		m_lastFrameAsyncDispatches = m_asyncDispatchesThisFrame;
 		m_asyncDispatchesThisFrame = 0;
+		m_lastFrameMtWorkerLists = m_mtWorkerListsThisFrame;
+		m_mtWorkerListsThisFrame = 0;
 		m_directBarriers.ResetFrameStats();
 		m_computeBarriers.ResetFrameStats();
+		for (uint32_t w = 0; w < kMaxWorkerCmdLists; ++w)
+		{
+			m_workerBarriers[w].ResetFrameStats();
+			m_workerCmdOpen[w] = false;
+		}
 
 		// Harvest GPU timestamps resolved by this now-completed frame slot (zero GPU stall)
 		if (m_tsMapped && m_frameTimestampWritten[m_frameIndex] > 0)
@@ -872,6 +990,11 @@ namespace xrDX12
 			Msg("! [DX12-FRAME] BeginFrame Reset FAILED (alloc=0x%08X list=0x%08X slot=%u)", hrAlloc, hrList, m_frameIndex);
 		if (m_computeAllocators[m_frameIndex])
 			m_computeAllocators[m_frameIndex]->Reset();
+		for (uint32_t w = 0; w < kMaxWorkerCmdLists; ++w)
+		{
+			if (m_workerAllocators[m_frameIndex][w])
+				m_workerAllocators[m_frameIndex][w]->Reset();
+		}
 
 		// Bind global shader-visible descriptor heaps once for the entire frame
 		ID3D12DescriptorHeap* heaps[2] = { m_srvUavHeap.GetHeap(), m_samplerHeap.GetHeap() };
@@ -1504,6 +1627,71 @@ namespace xrDX12
 		return fenceVal;
 	}
 
+	bool CDx12Device::IsMtCmdListAvailable() const
+	{
+		return (ps_r5_mt_cmdlist != 0) && m_frameActive.load(std::memory_order_acquire) &&
+			(m_workerCmdLists[0] != nullptr) && (m_workerAllocators[m_frameIndex][0] != nullptr);
+	}
+
+	ID3D12GraphicsCommandList* CDx12Device::BeginWorkerCommandList(uint32_t slot)
+	{
+		if (slot >= kMaxWorkerCmdLists || !m_frameActive.load(std::memory_order_acquire) ||
+			!m_workerCmdLists[slot] || !m_workerAllocators[m_frameIndex][slot] || m_workerCmdOpen[slot])
+			return nullptr;
+
+		HRESULT hr = m_workerCmdLists[slot]->Reset(m_workerAllocators[m_frameIndex][slot].Get(), nullptr);
+		if (FAILED(hr))
+			return nullptr;
+
+		ID3D12DescriptorHeap* heaps[2] = { m_srvUavHeap.GetHeap(), m_samplerHeap.GetHeap() };
+		m_workerCmdLists[slot]->SetDescriptorHeaps(2, heaps);
+		m_workerCmdOpen[slot] = true;
+		return m_workerCmdLists[slot].Get();
+	}
+
+	void CDx12Device::EndWorkerCommandList(uint32_t slot)
+	{
+		if (slot >= kMaxWorkerCmdLists || !m_workerCmdOpen[slot] || !m_workerCmdLists[slot])
+			return;
+		FlushBarriers(m_workerCmdLists[slot].Get());
+		m_workerCmdLists[slot]->Close();
+		m_workerCmdOpen[slot] = false;
+	}
+
+	void CDx12Device::SubmitWorkerCommandLists(const uint32_t* slots, uint32_t count)
+	{
+		if (!slots || count == 0 || !m_frameActive.load(std::memory_order_acquire) || !m_directCmdList)
+			return;
+
+		FlushBarriers(m_directCmdList.Get());
+		if (FAILED(m_directCmdList->Close()))
+			return;
+
+		ID3D12CommandList* batch[1 + kMaxWorkerCmdLists]{};
+		uint32_t batchCount = 0;
+		batch[batchCount++] = m_directCmdList.Get();
+
+		for (uint32_t i = 0; i < count && batchCount < (1u + kMaxWorkerCmdLists); ++i)
+		{
+			const uint32_t s = slots[i];
+			if (s < kMaxWorkerCmdLists && m_workerCmdLists[s] && !m_workerCmdOpen[s])
+			{
+				batch[batchCount++] = m_workerCmdLists[s].Get();
+				++m_mtWorkerListsThisFrame;
+			}
+		}
+
+		m_queues[int(EQueueType::Direct)].queue->ExecuteCommandLists(batchCount, batch);
+
+		// Immediately reopen main Direct cmdList on same per-frame allocator
+		if (SUCCEEDED(m_directCmdList->Reset(m_directAllocators[m_frameIndex].Get(), nullptr)))
+		{
+			ID3D12DescriptorHeap* heaps[2] = { m_srvUavHeap.GetHeap(), m_samplerHeap.GetHeap() };
+			m_directCmdList->SetDescriptorHeaps(2, heaps);
+		}
+		CDx12Backend::Instance().InvalidateBoundPipeline();
+	}
+
 	void CDx12Device::QueueTransition(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* res,
 		D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after,
 		bool isBuffer, bool isDepth, uint32_t subresource)
@@ -1520,6 +1708,14 @@ namespace xrDX12
 		}
 		else
 		{
+			for (uint32_t w = 0; w < kMaxWorkerCmdLists; ++w)
+			{
+				if (cmdList == m_workerCmdLists[w].Get())
+				{
+					m_workerBarriers[w].QueueTransition(res, before, after, isBuffer, isDepth, subresource);
+					return;
+				}
+			}
 			D3D12_RESOURCE_BARRIER barrier{};
 			barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
 			barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
@@ -1554,6 +1750,14 @@ namespace xrDX12
 		}
 		else
 		{
+			for (uint32_t w = 0; w < kMaxWorkerCmdLists; ++w)
+			{
+				if (cmdList == m_workerCmdLists[w].Get())
+				{
+					m_workerBarriers[w].QueueUav(res);
+					return;
+				}
+			}
 			D3D12_RESOURCE_BARRIER barrier{};
 			barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
 			barrier.UAV.pResource = res;
@@ -1595,6 +1799,17 @@ namespace xrDX12
 		else if (cmdList == m_computeCmdList.Get())
 		{
 			m_computeBarriers.Flush(cmdList, m_computeCmdList7.Get(), enhanced, true);
+		}
+		else
+		{
+			for (uint32_t w = 0; w < kMaxWorkerCmdLists; ++w)
+			{
+				if (cmdList == m_workerCmdLists[w].Get())
+				{
+					m_workerBarriers[w].Flush(cmdList, m_workerCmdLists7[w].Get(), enhanced, false);
+					return;
+				}
+			}
 		}
 	}
 

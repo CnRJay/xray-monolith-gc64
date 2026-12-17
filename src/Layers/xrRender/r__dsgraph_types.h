@@ -249,8 +249,8 @@ namespace R_dsgraph
 
 		mapDSGraphItems<float, false> mapUI3D;
 		mapDSGraphItems<float, false> mapUI3DEmissive;
-#if RENDER == R_R4
-		// Main draws DX11 material-sorted icons front to back.
+#if RENDER == R_R4 || RENDER == R_R5
+		// Main draws DX11/DX12 material-sorted icons front to back.
 		mapDSGraphItems<float, false> mapUI3DSorted;
 #else
 		mapDSGraphItems<float, true> mapUI3DSorted;

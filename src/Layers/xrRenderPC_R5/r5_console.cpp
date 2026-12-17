@@ -1,12 +1,16 @@
 #include "stdafx.h"
 #include "r5_console.h"
 #include "r5_fsr3.h"
+#include "r5_streamline.h"
 #include "r5_texture_streamer.h"
 #include "r5_meshlet_culler.h"
+#include "r5_sampler_feedback.h"
+#include "r5_dxr.h"
 #include "../xrRenderDX12/dx12_device.h"
 #include "../xrRenderDX12/dx12_allocator.h"
 #include "../xrRenderDX12/dx12_pso_cache.h"
 #include "../xrRenderDX12/dx12_texture.h"
+#include "../xrRenderDX12/dx12_directstorage.h"
 #include "../xrRenderPC_R4/r4_dxc_compiler.h"
 
 #include <atomic>
@@ -21,7 +25,14 @@ bool             g_svp_defer_detail_clear = false;
 int ps_r5_debug_layer = 0;
 int ps_r5_async_compute = 1;
 int ps_r5_mesh_shaders = 1;
+int ps_r5_mesh_zprepass = 1;
 int ps_r5_enhanced_barriers = 1;
+int ps_r5_directstorage = 1;
+int ps_r5_sampler_feedback = 1;
+int ps_r5_mt_cmdlist = 1;
+int ps_r5_dxr = 1;
+int ps_r5_dxr_shadows = 1;
+int ps_r5_dxr_ao = 0;
 int ps_r5_dlss_fg = 0;
 int ps_r5_fsr_fg = 0;
 
@@ -46,16 +57,33 @@ namespace
 			u32 tsTracked = 0, tsPromoted = 0, tsCopyUploads = 0;
 			u64 tsResBytes = 0, tsSavedBytes = 0;
 			CTextureStreamerDX12::Instance().GetTelemetry(tsTracked, tsPromoted, tsCopyUploads, tsResBytes, tsSavedBytes);
-			u32 mCs = 0, mHw = 0, mVis = 0, mHwDisp = 0;
+
+			bool dsAvail = false;
+			uint32_t dsFileReqs = 0, dsMemReqs = 0;
+			uint64_t dsFileBytes = 0, dsMemBytes = 0;
+			xrDX12::CDx12DirectStorage::Instance().GetTelemetry(dsAvail, dsFileReqs, dsMemReqs, dsFileBytes, dsMemBytes);
+
+			bool sfReady = false;
+			u32 sfPairs = 0, sfResolves = 0, sfUpdates = 0;
+			CSamplerFeedbackManagerDX12::Instance().GetTelemetry(sfReady, sfPairs, sfResolves, sfUpdates);
+
+			bool dxrReady = false;
+			u32 dxrTris = 0, dxrShDisp = 0, dxrAoDisp = 0;
+			uint64_t dxrBytes = 0;
+			CDxrManagerDX12::Instance().GetTelemetry(dxrReady, dxrTris, dxrBytes, dxrShDisp, dxrAoDisp);
+
+			u32 mCs = 0, mHw = 0, mVis = 0, mHwDisp = 0, mZPreDisp = 0;
 			bool mHwReady = false;
-			CMeshletManagerDX12::Instance().GetTelemetry(mCs, mHw, mVis, mHwReady, mHwDisp);
+			CMeshletManagerDX12::Instance().GetTelemetry(mCs, mHw, mVis, mHwReady, mHwDisp, &mZPreDisp);
 
 			Msg("* [DX12 R5] GPU: %s", caps.adapterName);
-			Msg("* [DX12 R5] Resolution: %ux%u | BackBuffers: %u | Tearing: %d",
-				dev.GetWidth(), dev.GetHeight(), xrDX12::kMaxFramesInFlight, int(caps.supportsTearing));
-			Msg("* [DX12 R5] Caps: SM6.6=%d EnhancedBarriers=%d MeshShaders=%d SamplerFeedback=%d DXR1.1=%d",
+			Msg("* [DX12 R5] Resolution: %ux%u | BackBuffers: %u | Tearing: %d | HDR10: %s (Capable=%d)",
+				dev.GetWidth(), dev.GetHeight(), xrDX12::kMaxFramesInFlight, int(caps.supportsTearing),
+				dev.IsHdr10Active() ? "ACTIVE" : "SDR", int(dev.IsHdr10Supported()));
+			Msg("* [DX12 R5] Caps: SM6.6=%d EnhancedBarriers=%d MeshShaders=%d SamplerFeedback=%d DXR1.1=%d DirectStorage=%d",
 				int(caps.supportsShaderModel66), int(caps.supportsEnhancedBarrier),
-				int(caps.supportsMeshShaders), int(caps.supportsSamplerFeedback), int(caps.supportsRaytracing11));
+				int(caps.supportsMeshShaders), int(caps.supportsSamplerFeedback),
+				int(caps.supportsRaytracing11), int(dsAvail));
 			Msg("* [DX12 R5] VRAM: %.1f / %.1f MB | D3D12MA: %.1f MB | TransientHeap: %.1f MB phys (saved %.1f MB) | Textures: %u",
 				double(used) / (1024.0 * 1024.0), double(budget) / (1024.0 * 1024.0),
 				double(maUsed) / (1024.0 * 1024.0),
@@ -68,14 +96,23 @@ namespace
 				xrDX12::CDx12PsoCache::Instance().GetCachedMeshShaderCount(),
 				bStats.barriersQueued, bStats.barriersCoalesced, bStats.flushCalls,
 				dev.IsEnhancedBarriersActive() ? "ON" : "LEGACY");
-			Msg("* [DX12 R5] AsyncCompute: %s (%u dispatches/frame) | CopyQueue TexStream: %u tracked (%u full, %u DMA uploads, saved %.1f MB)",
+			Msg("* [DX12 R5] AsyncCompute: %s (%u dispatches/frame) | MT CmdLists: %s (%u worker lists/frame)",
 				dev.IsAsyncComputeAvailable() ? "ACTIVE" : "OFF", dev.GetLastFrameAsyncDispatches(),
-				tsTracked, tsPromoted, tsCopyUploads, double(tsSavedBytes) / (1024.0 * 1024.0));
-			Msg("* [DX12 R5] Meshlets: %u CS / %u HW AS+MS (%u visuals, HW_MS=%s, dispatches=%u) | AMD FSR: %s (FG=%s)",
-				mCs, mHw, mVis, mHwReady ? "READY" : "CS_FALLBACK", mHwDisp,
+				(ps_r5_mt_cmdlist != 0) ? "ON" : "OFF", dev.GetLastFrameMtWorkerLists());
+			Msg("* [DX12 R5] TexStream: %u tracked (%u full, %u uploads, saved %.1f MB) | DirectStorage: %s (%u file %.1fMB, %u mem %.1fMB)",
+				tsTracked, tsPromoted, tsCopyUploads, double(tsSavedBytes) / (1024.0 * 1024.0),
+				(dsAvail && ps_r5_directstorage) ? "ACTIVE" : "OFF",
+				dsFileReqs, double(dsFileBytes) / (1024.0 * 1024.0),
+				dsMemReqs, double(dsMemBytes) / (1024.0 * 1024.0));
+			Msg("* [DX12 R5] SamplerFeedback: %s (%u pairs, %u resolves, %u mip updates) | DXR 1.1: %s (%u tris, %.1f MB, shDisp=%u aoDisp=%u)",
+				(sfReady && ps_r5_sampler_feedback) ? "ACTIVE" : "OFF", sfPairs, sfResolves, sfUpdates,
+				(dxrReady && ps_r5_dxr) ? "ACTIVE" : "OFF", dxrTris, double(dxrBytes) / (1024.0 * 1024.0), dxrShDisp, dxrAoDisp);
+			Msg("* [DX12 R5] Meshlets: %u CS / %u HW AS+MS (%u visuals, HW_MS=%s, shDisp=%u, zPreDisp=%u)",
+				mCs, mHw, mVis, mHwReady ? "READY" : "CS_FALLBACK", mHwDisp, mZPreDisp);
+			Msg("* [DX12 R5] Upscalers: NVIDIA DLSS-G=%s | AMD FSR: %s (FG=%s) | DXC SM 6.6: %s (%s)",
+				CStreamlineManager::Instance().IsDlssGActive() ? "ACTIVE" : (CStreamlineManager::Instance().IsDlssGSupported() ? "READY" : "OFF"),
 				CFsr3Manager::Instance().GetActiveUpscalerVersion(),
-				CFsr3Manager::Instance().IsFrameGenActive() ? "ACTIVE" : (CFsr3Manager::Instance().IsFrameGenSupported() ? "READY" : "OFF"));
-			Msg("* [DX12 R5] DXC SM 6.6 Compiler: %s (%s)",
+				CFsr3Manager::Instance().IsFrameGenActive() ? "ACTIVE" : (CFsr3Manager::Instance().IsFrameGenSupported() ? "READY" : "OFF"),
 				xrShaderCompiler::IsDxcAvailable() ? "READY" : "UNAVAILABLE",
 				xrShaderCompiler::GetLoadedDxcPath() ? xrShaderCompiler::GetLoadedDxcPath() : "none");
 		}
@@ -107,7 +144,14 @@ void xrRenderR5_initconsole()
 	CMD1(CCC_R5DxcTest, "r5_dxc_test");
 	CMD4(CCC_Integer, "r5_async_compute", &ps_r5_async_compute, 0, 1);
 	CMD4(CCC_Integer, "r5_mesh_shaders", &ps_r5_mesh_shaders, 0, 1);
+	CMD4(CCC_Integer, "r5_mesh_zprepass", &ps_r5_mesh_zprepass, 0, 1);
 	CMD4(CCC_Integer, "r5_enhanced_barriers", &ps_r5_enhanced_barriers, 0, 1);
+	CMD4(CCC_Integer, "r5_directstorage", &ps_r5_directstorage, 0, 1);
+	CMD4(CCC_Integer, "r5_sampler_feedback", &ps_r5_sampler_feedback, 0, 1);
+	CMD4(CCC_Integer, "r5_mt_cmdlist", &ps_r5_mt_cmdlist, 0, 1);
+	CMD4(CCC_Integer, "r5_dxr", &ps_r5_dxr, 0, 1);
+	CMD4(CCC_Integer, "r5_dxr_shadows", &ps_r5_dxr_shadows, 0, 1);
+	CMD4(CCC_Integer, "r5_dxr_ao", &ps_r5_dxr_ao, 0, 1);
 	CMD4(CCC_Integer, "r5_dlss_fg", &ps_r5_dlss_fg, 0, 4);
 	CMD4(CCC_Integer, "r5_fsr_fg", &ps_r5_fsr_fg, 0, 1);
 }

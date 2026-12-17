@@ -510,10 +510,10 @@ void CRenderTarget::phase_scope_debug()
 // every downstream >=1 test (lights, combine, wallmarks) skips them, no shader or accum edits
 void CRenderTarget::stamp_svp_corner_mask()
 {
-	// square rt only, a flat panel fills the whole rect and has no dead corner
-	extern int ps_r__svp_flat_window;
+	// square round-ocular rt only; flat/digital/thermal panels fill the whole rect and have no dead corners
 	extern Fvector4 ps_s3ds_param_3;
-	if (Width != Height || (ps_r__svp_flat_window && (int)ps_s3ds_param_3.y == 8))
+	const int svp_rtype = (int)ps_s3ds_param_3.y;
+	if (Width != Height || svp_rtype == 6 || svp_rtype == 8 || svp_thermal_overlay_active())
 		return;
 
 	// corner-triangle leg, a quarter of the side stays clear of the inscribed disc edge

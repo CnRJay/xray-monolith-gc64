@@ -105,6 +105,7 @@ public:
 	void EndRecord() override;
 	void Replay(int bucket) override;
 	bool IsRecording() const override { return m_recordingBucket >= 0; }
+	void RecordUI3DDirect(u32 batch_idx) override;
 
 	// Helpers used by dxFontRenderR5, dxConsoleRenderR5, dxApplicationRenderR5
 	void DrawQuadsTL(const std::shared_ptr<xrDX12::CDx12Texture>& tex,
@@ -132,7 +133,8 @@ private:
 			SetCullMode,
 			DrawTL,
 			DrawLIT,
-			DrawFontQuads
+			DrawFontQuads,
+			DrawUI3DDirect
 		};
 		EType                                 type = DrawTL;
 		u8                                    primType = 0;

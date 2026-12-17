@@ -3,6 +3,9 @@
 #if defined(USE_DX12)
 
 #include "r5_meshlet_culler.h"
+#include "r5.h"
+#include "r5_dxr.h"
+#include "r5_sampler_feedback.h"
 #include "r5_console.h"
 #include "../xrRenderPC_R4/r4_dxc_compiler.h"
 #include "../xrRenderDX12/dx12_device.h"
@@ -186,12 +189,16 @@ void CMeshletManagerDX12::UnloadLevel()
 	m_hwPositionsBuf.Destroy();
 	m_hwVertIndicesBuf.Destroy();
 	m_hwPrimIndicesBuf.Destroy();
+	CDxrManagerDX12::Instance().UnloadLevel();
+	CSamplerFeedbackManagerDX12::Instance().OnLevelUnload();
 	FreeCaptureData();
 }
 
 void CMeshletManagerDX12::Destroy()
 {
 	UnloadLevel();
+	CDxrManagerDX12::Instance().Destroy();
+	CSamplerFeedbackManagerDX12::Instance().Destroy();
 	m_csClearArgs.reset();
 	m_csCullMeshlets.reset();
 	m_asShadow.reset();
@@ -690,6 +697,32 @@ void CMeshletManagerDX12::BuildFromVisuals(
 		{
 			for (auto& j : jobs) j.fv->m_meshletHwShadow = false;
 		}
+
+		// Build DXR 1.1 static level BLAS + TLAS from the exact same opaque solid world geometry
+		if (xrDX12::CDx12Device::Instance().GetCaps().supportsRaytracing11)
+		{
+			std::vector<u32> dxrIndices;
+			dxrIndices.reserve(allHwPrimIndices.size() * 3u);
+			for (const auto& hm : allHwMeshlets)
+			{
+				const u32 vOff = hm.packed[0];
+				const u32 pOff = hm.packed[1];
+				const u32 tCnt = hm.packed[3];
+				for (u32 t = 0; t < tCnt; ++t)
+				{
+					const u32 pk = allHwPrimIndices[pOff + t];
+					dxrIndices.push_back(allHwVertIndices[vOff + (pk & 0xFFu)]);
+					dxrIndices.push_back(allHwVertIndices[vOff + ((pk >> 8u) & 0xFFu)]);
+					dxrIndices.push_back(allHwVertIndices[vOff + ((pk >> 16u) & 0xFFu)]);
+				}
+			}
+			if (!dxrIndices.empty())
+			{
+				CDxrManagerDX12::Instance().BuildStaticLevelAS(
+					allHwPositions.data(), u32(allHwPositions.size()),
+					dxrIndices.data(), u32(dxrIndices.size()));
+			}
+		}
 	}
 
 	m_meshletCount = u32(allMeshlets.size());
@@ -787,9 +820,13 @@ bool CMeshletManagerDX12::DispatchShadowMeshShaders(
 
 	SHwMeshPassCB cb{};
 	cb.mViewProj = viewProj;
+	cb.mPrevView = Fidentity;
+	cb.mPrevViewProj = Fidentity;
 	ExtractFrustumPlanes(viewProj, cb.vFrustumPlanes);
 	cb.vCameraPos.set(camPos.x, camPos.y, camPos.z, 0.0f);
 	cb.vLightDir.set(lightDir.x, lightDir.y, lightDir.z, 0.0f);
+	cb.vHiZParams.set(0.0f, 0.0f, 0.0f, 0.0f);
+	cb.vPrevProjScale.set(0.0f, 0.0f, 0.0f, 0.0f);
 	const auto cbSlice = xrDX12::NativePass::UploadCB(&cb, sizeof(cb));
 
 	uint32_t rootConsts[16]{};
@@ -799,11 +836,145 @@ bool CMeshletManagerDX12::DispatchShadowMeshShaders(
 	rootConsts[3] = m_hwPrimIndicesBuf.GetSrv().index;
 	rootConsts[4] = m_hwMeshletCount;
 	rootConsts[5] = (enableConeCull ? 1u : 0u) | 2u; // ortho directional sun cascade
+	rootConsts[6] = 0u;
 
 	const uint32_t asGroups = (m_hwMeshletCount + 31u) / 32u;
 	be.DispatchMeshBindless(meshPso, asGroups, 1u, 1u, rootConsts, cbSlice.gpuAddr);
 	++m_hwMeshDispatchCount;
 	m_hwShadowActive = true;
+	return true;
+}
+
+bool CMeshletManagerDX12::DispatchGBufferZPrepassMeshShaders(
+	ID3DDepthStencilView* depthDsv,
+	u32 width,
+	u32 height,
+	const Fmatrix& viewProj,
+	const Fvector& camPos,
+	const xrDX12::NativePass::SSrvBind& prevHiZBind,
+	const Fmatrix& prevView,
+	const Fmatrix& prevProj,
+	const Fmatrix& prevViewProj,
+	u32 hizWidth,
+	u32 hizHeight,
+	u32 hizMipCount,
+	bool enableHiZ,
+	bool enableConeCull)
+{
+	if (!ps_r4_meshlets || !ps_r5_mesh_shaders || !ps_r5_mesh_zprepass ||
+		!m_levelReady || !depthDsv || width == 0 || height == 0 || m_hwMeshletCount == 0)
+		return false;
+	if (!EnsureHwMeshShaders())
+		return false;
+
+	auto& dev = xrDX12::CDx12Device::Instance();
+	if (!dev.IsFrameActive())
+		return false;
+	ID3D12RootSignature* rs = xrDX12::CDx12PsoCache::Instance().GetBindlessRootSig();
+	if (!rs)
+		return false;
+
+	PROF_EVENT("CMeshletManagerDX12::DispatchGBufferZPrepassMeshShaders", PROF_CAT(Rendering));
+
+	const DXGI_FORMAT dsvFormat = depthDsv->isSwapchainDepth
+		? dev.GetDepthFormat()
+		: (depthDsv->ownerRT ? depthDsv->ownerRT->GetFormat() : dev.GetDepthFormat());
+
+	// Depth-only Z-Prepass: writes frontmost opaque static depth WITHOUT touching stencil (0x00),
+	// so the subsequent ModCompat G-Buffer pass stamps stencil 0x01 and executes SSS24/Atmospherics
+	// pixel shaders ONLY for visible frontmost fragments via hardware Early-Z!
+	// Apply a small positive depth bias so +/- 1-2 ULP FP differences between DXIL MSMain and FXC VS
+	// never reject frontmost G-Buffer surfaces while still rejecting occluded background geometry.
+	xrDX12::SPipelineStateDesc st = xrDX12::SPipelineStateDesc::Default();
+	st.rasterizer.CullMode = D3D12_CULL_MODE_BACK;
+	st.rasterizer.DepthClipEnable = TRUE;
+	st.rasterizer.DepthBias = 16;
+	st.rasterizer.SlopeScaledDepthBias = 1.5f;
+	st.rasterizer.DepthBiasClamp = 0.001f;
+	st.depthStencil.DepthEnable = TRUE;
+	st.depthStencil.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+	st.depthStencil.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+	st.depthStencil.StencilEnable = FALSE;
+
+	xrDX12::SMeshShaderPsoKey key{};
+	key.asHash = m_asShadow->GetHash();
+	key.msHash = m_msShadow->GetHash();
+	key.psHash = 0;
+	key.renderStateHash = st.ComputeHash() ^ (uint64_t(dsvFormat) * 0x9E3779B97F4A7C15ull) ^ 0x5A5A5A5Aull;
+
+	xrDX12::SMeshShaderPsoDesc psoDesc{};
+	psoDesc.pRootSignature = rs;
+	psoDesc.AS = m_asShadow->GetBytecode();
+	psoDesc.MS = m_msShadow->GetBytecode();
+	psoDesc.BlendState = st.blend;
+	psoDesc.SampleMask = UINT_MAX;
+	psoDesc.RasterizerState = st.rasterizer;
+	psoDesc.DepthStencilState = st.depthStencil;
+	psoDesc.RTVFormats.NumRenderTargets = 0;
+	psoDesc.DSVFormat = dsvFormat;
+	psoDesc.SampleDesc = { 1, 0 };
+
+	ID3D12PipelineState* meshPso = xrDX12::CDx12PsoCache::Instance().GetOrCreateMeshShaderPso(key, psoDesc);
+	if (!meshPso)
+		return false;
+
+	auto& be = xrDX12::CDx12Backend::Instance();
+	be.SetRenderTargets(0, nullptr, depthDsv->isSwapchainDepth ? nullptr : depthDsv->ownerRT,
+		false, depthDsv->isSwapchainDepth);
+	be.SetViewport(0.0f, 0.0f, float(width), float(height), 0.0f, 1.0f);
+	be.SetScissor(0, 0, int(width), int(height));
+
+	const bool useHiZ = (enableHiZ && prevHiZBind.srv.IsValid() && hizWidth > 0 && hizHeight > 0 && hizMipCount > 0);
+
+	// Compute exact clip-space TAA jitter matching Blender_Recorder_StandartBinding (ssfx_jitter)
+	// so Z-Prepass matches SSS 24 / Native TAA / DLSS / FSR vertex shader positions bit-for-bit.
+	float jitterX = 0.0f, jitterY = 0.0f;
+	if (RImplementation.o.ssfx_core)
+	{
+		const bool engineTemporalActive = (ps_r4_native_graphics != 0) &&
+			((ps_r4_upscaler >= 2) || (ps_r4_upscaler == 1 && ps_r4_native_taa != 0));
+		const u32 f = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
+		const u32 jw = Device.m_rt_view.dwWidth ? Device.m_rt_view.dwWidth : width;
+		const u32 jh = Device.m_rt_view.dwHeight ? Device.m_rt_view.dwHeight : height;
+		if (engineTemporalActive)
+		{
+			float jx = 0.0f, jy = 0.0f;
+			GetUpscalerHalton16Px(f, jx, jy);
+			jitterX = jx * (2.0f / float(std::max(jw, 1u)));
+			jitterY = jy * (2.0f / float(std::max(jh, 1u)));
+		}
+		else if (ps_r4_native_graphics == 0 && ps_ssfx_taa.x > 0.0f && RImplementation.o.ssfx_taa)
+		{
+			static const Fvector2 kTaaOffset[4] = { { 0.0f, -1.0f }, { -1.0f, 0.0f }, { 1.0f, 0.0f }, { 0.0f, 1.0f } };
+			jitterX = kTaaOffset[f % 4].x / float(std::max(jw, 1u));
+			jitterY = kTaaOffset[f % 4].y / float(std::max(jh, 1u));
+		}
+	}
+
+	SHwMeshPassCB cb{};
+	cb.mViewProj = viewProj;
+	cb.mPrevView = prevView;
+	cb.mPrevViewProj = prevViewProj;
+	ExtractFrustumPlanes(viewProj, cb.vFrustumPlanes);
+	cb.vCameraPos.set(camPos.x, camPos.y, camPos.z, 0.0f);
+	cb.vLightDir.set(0.0f, -1.0f, 0.0f, 0.0f);
+	cb.vHiZParams.set(float(hizWidth), float(hizHeight), float(hizMipCount > 0 ? (hizMipCount - 1u) : 0u), useHiZ ? 1.0f : 0.0f);
+	cb.vPrevProjScale.set(_abs(prevProj._11), _abs(prevProj._22), jitterX, jitterY);
+	const auto cbSlice = xrDX12::NativePass::UploadCB(&cb, sizeof(cb));
+
+	uint32_t rootConsts[16]{};
+	rootConsts[0] = m_hwMeshletBuf.GetSrv().index;
+	rootConsts[1] = m_hwPositionsBuf.GetSrv().index;
+	rootConsts[2] = m_hwVertIndicesBuf.GetSrv().index;
+	rootConsts[3] = m_hwPrimIndicesBuf.GetSrv().index;
+	rootConsts[4] = m_hwMeshletCount;
+	rootConsts[5] = (enableConeCull ? 1u : 0u) | (useHiZ ? 4u : 0u); // perspective + optional prev Hi-Z cull
+	rootConsts[6] = useHiZ ? prevHiZBind.srv.index : 0u;
+
+	const uint32_t asGroups = (m_hwMeshletCount + 31u) / 32u;
+	be.DispatchMeshBindless(meshPso, asGroups, 1u, 1u, rootConsts, cbSlice.gpuAddr);
+	xrDX12::NativePass::ResetRCacheAfterNativePass();
+	++m_hwZPrepassDispatchCount;
 	return true;
 }
 

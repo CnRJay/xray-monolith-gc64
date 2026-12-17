@@ -8,6 +8,8 @@
 #include "r5_upscaler.h"
 #include "r5_texture_streamer.h"
 #include "r5_meshlet_culler.h"
+#include "r5_sampler_feedback.h"
+#include "r5_dxr.h"
 #include "r5_console.h"
 #include "../xrRenderPC_R4/svp_camera.h"
 #include "../xrRenderPC_R4/svp_stats.h"
@@ -637,7 +639,6 @@ void CRender::RenderSubmit()
 	if (m_rt_menu_pp)
 	{
 		render_menu();
-		g_rt_bone_arena.end_frame();
 		return;
 	}
 
@@ -655,7 +656,6 @@ void CRender::RenderSubmit()
 		{
 			xrDX12::CDx12Backend::Instance().SetBackBufferAsTarget();
 		}
-		g_rt_bone_arena.end_frame();
 		return;
 	}
 
@@ -735,17 +735,25 @@ void CRender::RenderSubmit()
 		svp_stats::section_begin(svp_stats::SEC_MAIN_LIGHTS);
 		render_sun_cascades();
 
-		// Standalone Hi-Z Contact Shadow apply onto direct sun accumulator when no shader pass reads rt_ssfx_sss
-		if (ps_r4_native_graphics && ps_r4_native_contact_shadows && !o.ssfx_sss)
+		// Standalone Hi-Z / DXR 1.1 Contact Shadow apply onto direct sun accumulator when no shader pass reads rt_ssfx_sss
+		if (ps_r4_native_graphics && !o.ssfx_sss)
 		{
-			if (TargetMain->m_native_gfx && TargetMain->m_native_gfx->HasContactShadowsThisFrame() &&
+			if (CDxrManagerDX12::Instance().HasShadowsThisFrame() &&
+				TargetMain->m_native_gfx && TargetMain->rt_Accumulator && TargetMain->rt_Accumulator->pSurface)
+			{
+				TargetMain->m_native_gfx->ApplyExternalContactShadowToAccumulator(
+					TargetMain->rt_Accumulator->pSurface->renderTarget,
+					CDxrManagerDX12::Instance().GetShadowSrvBind(),
+					TargetMain->m_native_gfx->GetWidth(), TargetMain->m_native_gfx->GetHeight());
+			}
+			else if (ps_r4_native_contact_shadows && TargetMain->m_native_gfx && TargetMain->m_native_gfx->HasContactShadowsThisFrame() &&
 				TargetMain->rt_Accumulator && TargetMain->rt_Accumulator->pSurface)
 			{
 				TargetMain->m_native_gfx->ApplyContactShadowsToAccumulator(
 					TargetMain->rt_Accumulator->pSurface->renderTarget,
 					TargetMain->m_native_gfx->GetWidth(), TargetMain->m_native_gfx->GetHeight());
 			}
-			if (svp && TargetSVP && TargetSVP->m_native_gfx && TargetSVP->m_native_gfx->HasContactShadowsThisFrame() &&
+			if (ps_r4_native_contact_shadows && svp && TargetSVP && TargetSVP->m_native_gfx && TargetSVP->m_native_gfx->HasContactShadowsThisFrame() &&
 				TargetSVP->rt_Accumulator && TargetSVP->rt_Accumulator->pSurface)
 			{
 				TargetSVP->m_native_gfx->ApplyContactShadowsToAccumulator(
@@ -810,6 +818,13 @@ void CRender::RenderSubmit()
 	s_frameClusterShadowed.clear();
 	Device.m_SecondViewport.dual_accum = nullptr;
 	dxDev.WriteGpuTimestamp(TS_DynLEnd);
+
+	// Synchronize any earlier Async Compute work (e.g., Native Wind Field overlapping Sun/Lights) before Froxels reads windFieldSrv
+	if (dxDev.HasPendingAsyncCompute())
+	{
+		dxDev.SyncDirectAfterAsyncCompute();
+		RCache.MarkRTDirty();
+	}
 
 	// Solve 3D Froxel Volumetric Fog & Lighting once on TargetMain BEFORE SVP combine
 	const bool native_froxels_active = (ps_r4_native_graphics && ps_r4_volumetric_froxels && TargetMain->m_froxels);
@@ -911,7 +926,6 @@ void CRender::RenderSubmit()
 	svp_stats::section_end(svp_stats::SEC_FRAME);
 	svp_stats::frame_end(svp);
 	svp_stats::draw_overlay();
-	g_rt_bone_arena.end_frame();
 
 	// Periodic zero-stall GPU pass timing summary (averaged over completed frames)
 	{
@@ -990,12 +1004,35 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 	{
 		auto* ng = Target->m_native_gfx;
 		const bool hasPrevHiZ = (ng && ng->HasPrevHiZ() && ps_r4_meshlets_hiz != 0);
+		const auto prevHiZBind = hasPrevHiZ ? ng->GetHiZSrvBind() : xrDX12::NativePass::SSrvBind::Null();
+
+		// Tier 1: Hardware AS/MS Mesh Shader Depth Z-Prepass cuts G-Buffer pixel shader overdraw via Early-Z
+		if (ps_r5_mesh_shaders && ps_r5_mesh_zprepass && Target->baseZB)
+		{
+			CMeshletManagerDX12::Instance().DispatchGBufferZPrepassMeshShaders(
+				Target->baseZB,
+				Target->Width,
+				Target->Height,
+				Device.m_rt_view.mFullTransform,
+				Device.m_rt_view.vCameraPosition,
+				prevHiZBind,
+				hasPrevHiZ ? ng->GetPrevView() : Fidentity,
+				hasPrevHiZ ? ng->GetPrevProj() : Fidentity,
+				hasPrevHiZ ? ng->GetPrevViewProj() : Fidentity,
+				hasPrevHiZ ? ng->GetWidth() : 0u,
+				hasPrevHiZ ? ng->GetHeight() : 0u,
+				hasPrevHiZ ? ng->GetHiZMipCount() : 0u,
+				hasPrevHiZ,
+				ps_r4_meshlets_cone != 0);
+		}
+
+		// Tier 2: CS Meshlet Cluster Culler + ExecuteIndirect for ModCompat G-Buffer pixel shaders
 		CMeshletManagerDX12::Instance().DispatchCull(
 			Device.m_rt_view.mFullTransform,
 			Device.m_rt_view.vCameraPosition,
 			false,
 			Fvector{ 0.f, -1.f, 0.f },
-			hasPrevHiZ ? ng->GetHiZSrvBind() : xrDX12::NativePass::SSrvBind::Null(),
+			prevHiZBind,
 			hasPrevHiZ ? ng->GetPrevView() : Fidentity,
 			hasPrevHiZ ? ng->GetPrevProj() : Fidentity,
 			hasPrevHiZ ? ng->GetPrevViewProj() : Fidentity,
@@ -1231,11 +1268,15 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		}
 	}
 
-	// Native DX12 Tier 0: HUD Mask Stamp + Hi-Z Depth Pyramid + GPU Wind + Contact Shadows
+	// Native DX12 Tier 0: HUD Mask Stamp + Hi-Z Depth Pyramid + Async Wind + DXR 1.1 / Contact Shadows + MT Sampler Feedback
 	const bool allow_contact_vp = (!svp_pass || ps_r__svp_sss_sun != 0);
 	bool native_contact_handled = false;
+	if (!svp_pass)
+		CDxrManagerDX12::Instance().ResetFrameFlags();
+
 	if (ps_r4_native_graphics && Target->m_native_gfx && Target->rt_Position && Target->rt_Position->pSurface)
 	{
+		auto& dxDev = xrDX12::CDx12Device::Instance();
 		auto* posRt = Target->rt_Position->pSurface->renderTarget;
 		auto* mvRt = (Target->rt_ssfx_motion_vectors && Target->rt_ssfx_motion_vectors->pSurface)
 			? Target->rt_ssfx_motion_vectors->pSurface->renderTarget : nullptr;
@@ -1245,21 +1286,129 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 
 		Target->m_native_gfx->BuildHiZPyramid(posRt, Target->Width, Target->Height, svp_pass);
 
+		// Expanded Async Compute: run 256x256 GPU Wind Field on Async Compute Queue overlapping Sun Cascades + Dynamic Lights
 		if (!svp_pass && Target->m_native_wind && Target->m_native_gfx->HasHiZThisFrame())
-			Target->m_native_wind->Update(Target->m_native_gfx->GetViewContext());
+			Target->m_native_wind->Update(Target->m_native_gfx->GetViewContext(), ps_r5_async_compute != 0);
 
-		if (ps_r4_native_contact_shadows && allow_contact_vp && Target->m_native_gfx->HasHiZThisFrame())
+		const bool sunActive = ps_r2_ls_flags.test(R2FLAG_SUN) && Lights.sun_adapted != nullptr;
+		const bool wantDxrShadows = (!svp_pass && allow_contact_vp && sunActive && ps_r5_dxr && ps_r5_dxr_shadows &&
+			Target->m_native_gfx->HasHiZThisFrame() && CDxrManagerDX12::Instance().IsReady());
+		const bool wantDxrAo = (!svp_pass && ps_r5_dxr && ps_r5_dxr_ao &&
+			Target->m_native_gfx->HasHiZThisFrame() && CDxrManagerDX12::Instance().IsReady());
+		const bool wantSamplerFb = (!svp_pass && ps_r4_tex_stream && ps_r5_sampler_feedback &&
+			dxDev.GetCaps().supportsSamplerFeedback);
+
+		// Multi-Threaded DX12 Command List Recording: record independent Sampler Feedback / DXR AO passes
+		// concurrently on TBB worker command lists while the main thread records DXR Sun Shadows / Contact Shadows!
+		const bool useMtWorkers = (!svp_pass && dxDev.IsMtCmdListAvailable() && (wantSamplerFb || wantDxrAo));
+		if (useMtWorkers)
 		{
-			const bool sunActive = ps_r2_ls_flags.test(R2FLAG_SUN) && Lights.sun_adapted != nullptr;
-			Target->m_native_gfx->DispatchContactShadows(posRt, mvRt, sunActive, svp_pass);
-			if (Target->m_native_gfx->HasContactShadowsThisFrame())
+			// Pre-transition shared read-only inputs on Main thread so workers never mutate tracked state concurrently
+			ID3D12GraphicsCommandList* mainCmd = dxDev.GetCommandList();
+			if (mainCmd)
 			{
-				native_contact_handled = true;
-				if (o.ssfx_sss && Target->rt_ssfx_sss && Target->rt_ssfx_sss->pSurface)
+				posRt->TransitionTo(mainCmd, xrDX12::EResourceState::ShaderResourceAll);
+				if (mvRt && mvRt->IsValid())
+					mvRt->TransitionTo(mainCmd, xrDX12::EResourceState::ShaderResourceAll);
+				if (auto* stbn = Target->m_native_gfx->GetSTBNTex(); stbn && stbn->IsValid())
+					stbn->TransitionTo(mainCmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+				dxDev.FlushBarriers(mainCmd);
+			}
+
+			uint32_t activeSlots[2]{};
+			uint32_t activeCount = 0;
+			ID3D12GraphicsCommandList* worker0 = wantSamplerFb ? dxDev.BeginWorkerCommandList(0) : nullptr;
+			ID3D12GraphicsCommandList* worker1 = wantDxrAo ? dxDev.BeginWorkerCommandList(1) : nullptr;
+
+			tbb::task_group mtCmdTasks;
+			if (worker0)
+			{
+				activeSlots[activeCount++] = 0;
+				const float fovRad = deg2rad(Device.m_rt_view.fFOV);
+				const u32 curFrame = Device.m_rt_view.dwFrame;
+				mtCmdTasks.run([posRt, w = Target->Width, h = Target->Height, fovRad, curFrame, worker0]()
 				{
-					Target->m_native_gfx->ExportContactShadows(
-						Target->rt_ssfx_sss->pSurface->renderTarget, Target->Width, Target->Height);
+					CSamplerFeedbackManagerDX12::Instance().UpdateAndDispatch(posRt, w, h, fovRad, curFrame, worker0);
+					xrDX12::CDx12Device::Instance().EndWorkerCommandList(0);
+				});
+			}
+			if (worker1)
+			{
+				activeSlots[activeCount++] = 1;
+				auto* stbn = Target->m_native_gfx->GetSTBNTex();
+				const SR5ViewContext vc = Target->m_native_gfx->GetViewContext();
+				mtCmdTasks.run([posRt, mvRt, stbn, vc, w = Target->Width, h = Target->Height, worker1]()
+				{
+					CDxrManagerDX12::Instance().DispatchRayTracedAO(posRt, mvRt, stbn, vc, w, h, worker1);
+					xrDX12::CDx12Device::Instance().EndWorkerCommandList(1);
+				});
+			}
+
+			// Main thread concurrently records DXR RT Sun Shadows OR Hi-Z Contact Shadows on m_directCmdList
+			if (wantDxrShadows)
+			{
+				if (CDxrManagerDX12::Instance().DispatchRayTracedShadows(
+					posRt, mvRt, Target->m_native_gfx->GetSTBNTex(),
+					Target->m_native_gfx->GetViewContext(), Target->Width, Target->Height))
+				{
+					native_contact_handled = true;
 				}
+			}
+			else if (ps_r4_native_contact_shadows && allow_contact_vp && Target->m_native_gfx->HasHiZThisFrame())
+			{
+				Target->m_native_gfx->DispatchContactShadows(posRt, mvRt, sunActive, svp_pass);
+				if (Target->m_native_gfx->HasContactShadowsThisFrame())
+					native_contact_handled = true;
+			}
+
+			mtCmdTasks.wait();
+			if (activeCount > 0)
+				dxDev.SubmitWorkerCommandLists(activeSlots, activeCount);
+		}
+		else
+		{
+			if (wantSamplerFb)
+			{
+				CSamplerFeedbackManagerDX12::Instance().UpdateAndDispatch(
+					posRt, Target->Width, Target->Height, deg2rad(Device.m_rt_view.fFOV), Device.m_rt_view.dwFrame);
+			}
+			if (wantDxrAo)
+			{
+				CDxrManagerDX12::Instance().DispatchRayTracedAO(
+					posRt, mvRt, Target->m_native_gfx->GetSTBNTex(),
+					Target->m_native_gfx->GetViewContext(), Target->Width, Target->Height);
+			}
+			if (wantDxrShadows)
+			{
+				if (CDxrManagerDX12::Instance().DispatchRayTracedShadows(
+					posRt, mvRt, Target->m_native_gfx->GetSTBNTex(),
+					Target->m_native_gfx->GetViewContext(), Target->Width, Target->Height))
+				{
+					native_contact_handled = true;
+				}
+			}
+			else if (ps_r4_native_contact_shadows && allow_contact_vp && Target->m_native_gfx->HasHiZThisFrame())
+			{
+				Target->m_native_gfx->DispatchContactShadows(posRt, mvRt, sunActive, svp_pass);
+				if (Target->m_native_gfx->HasContactShadowsThisFrame())
+					native_contact_handled = true;
+			}
+		}
+
+		// Export DXR RT Sun Shadows OR Hi-Z Contact Shadows to rt_ssfx_sss (strict mutual exclusion!)
+		if (native_contact_handled && o.ssfx_sss && Target->rt_ssfx_sss && Target->rt_ssfx_sss->pSurface)
+		{
+			if (CDxrManagerDX12::Instance().HasShadowsThisFrame() && !svp_pass)
+			{
+				Target->m_native_gfx->ExportExternalContactShadow(
+					Target->rt_ssfx_sss->pSurface->renderTarget,
+					CDxrManagerDX12::Instance().GetShadowSrvBind(),
+					Target->Width, Target->Height);
+			}
+			else if (Target->m_native_gfx->HasContactShadowsThisFrame())
+			{
+				Target->m_native_gfx->ExportContactShadows(
+					Target->rt_ssfx_sss->pSurface->renderTarget, Target->Width, Target->Height);
 			}
 		}
 	}
@@ -1542,7 +1691,7 @@ bool CRender::prepare_sun_cascade(u32 cascade_ind)
 
 	Fmatrix ex_full, ex_full_inverse;
 	ex_full.mul(Device.mProject, Device.mView);
-	ex_full_inverse.invert(ex_full);
+	D3DXMatrixInverse(reinterpret_cast<D3DXMATRIX*>(&ex_full_inverse), nullptr, reinterpret_cast<const D3DXMATRIX*>(&ex_full));
 
 	{
 		FPU::m64r();
@@ -2238,7 +2387,7 @@ void CRender::extract_rain_smap()
 	Fmatrix ex_project, ex_full, ex_full_inverse;
 	ex_project.build_projection(deg2rad(Device.fFOV), Device.fASPECT, VIEWPORT_NEAR, fRainFar);
 	ex_full.mul(ex_project, Device.mView);
-	ex_full_inverse.invert(ex_full);
+	D3DXMatrixInverse(reinterpret_cast<D3DXMATRIX*>(&ex_full_inverse), nullptr, reinterpret_cast<const D3DXMATRIX*>(&ex_full));
 
 	const float H = fRainFar;
 	const float a = tanf(deg2rad(Device.fFOV) * 0.5f);

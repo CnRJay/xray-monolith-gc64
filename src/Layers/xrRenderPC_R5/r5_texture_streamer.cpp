@@ -3,7 +3,9 @@
 #if defined(USE_DX12)
 
 #include "r5_texture_streamer.h"
+#include "r5_console.h"
 #include "../xrRenderDX12/dx12_device.h"
+#include "../xrRenderDX12/dx12_directstorage.h"
 #include "../xrRender/SH_Texture.h"
 #include "../xrRender/xrRender_console.h"
 #include "../../xrCore/profiler.h"
@@ -208,6 +210,7 @@ void CTextureStreamerDX12::DrainAndShutdown()
 	}
 
 	auto& dev = xrDX12::CDx12Device::Instance();
+	xrDX12::CDx12DirectStorage::Instance().FlushAll();
 	if (dev.IsCreated())
 		dev.FlushAllQueues();
 
@@ -217,6 +220,7 @@ void CTextureStreamerDX12::DrainAndShutdown()
 		{
 			st.stagingAlloc.Reset();
 			st.dstAlloc.Reset();
+			st.dsFile.Reset();
 		}
 		m_stagedJobs.clear();
 		for (auto& batch : m_inFlightCopies)
@@ -228,6 +232,15 @@ void CTextureStreamerDX12::DrainAndShutdown()
 			}
 		}
 		m_inFlightCopies.clear();
+		for (auto& batch : m_inFlightDs)
+		{
+			for (auto& item : batch.items)
+			{
+				item.dstAlloc.Reset();
+				item.dsFile.Reset();
+			}
+		}
+		m_inFlightDs.clear();
 		m_pendingJobs.clear();
 		m_inFlightCount = 0;
 	}
@@ -539,6 +552,194 @@ bool CTextureStreamerDX12::ReadAndStageMipSlice(LPCSTR resolvedPath, const SDdsI
 	return true;
 }
 
+bool CTextureStreamerDX12::PrepareDirectStorageMipSlice(LPCSTR resolvedPath, const SDdsInfo& info, u32 firstMip, SStagedPromotion& outStaged)
+{
+	auto& ds = xrDX12::CDx12DirectStorage::Instance();
+	auto& dev = xrDX12::CDx12Device::Instance();
+	ID3D12Device* d3d = dev.GetDevice();
+	if (!d3d || !ds.IsAvailable() || firstMip >= info.mipCount)
+		return false;
+
+	const u32 subMipCount = info.mipCount - firstMip;
+	const u64 sliceStart = info.mips[firstMip].fileOffset;
+	const u64 sliceEnd = info.mips[info.mipCount - 1].fileOffset + info.mips[info.mipCount - 1].slicePitch;
+	if (sliceEnd <= sliceStart || sliceEnd > info.fileSize)
+		return false;
+	const u64 totalBytes64 = sliceEnd - sliceStart;
+	if (totalBytes64 > 60ull * 1024ull * 1024ull) // stay within 64 MB DirectStorage staging buffer
+		return false;
+
+	D3D12_RESOURCE_DESC texDesc{};
+	texDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+	texDesc.Width = info.mips[firstMip].width;
+	texDesc.Height = info.mips[firstMip].height;
+	texDesc.DepthOrArraySize = 1;
+	texDesc.MipLevels = static_cast<UINT16>(subMipCount);
+	texDesc.Format = info.format;
+	texDesc.SampleDesc.Count = 1;
+	texDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+
+	UINT numRows[16]{};
+	UINT64 rowSizeBytes[16]{};
+	UINT64 stagingTotalBytes = 0;
+	d3d->GetCopyableFootprints(&texDesc, 0, subMipCount, 0, outStaged.footprints, numRows, rowSizeBytes, &stagingTotalBytes);
+
+	// DirectStorage requires destination texture to be in D3D12_RESOURCE_STATE_COMMON
+	if (!xrDX12::CDx12Allocator::Instance().CreateResource(
+		texDesc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON, nullptr, outStaged.dstAlloc, L"xrDX12_DS_StreamedTex"))
+	{
+		return false;
+	}
+
+	bool isBC = false;
+	u32 bpb = 0;
+	GetFormatMetrics(info.format, isBC, bpb);
+
+	Microsoft::WRL::ComPtr<IDStorageFile> dsFile;
+	const bool canUseFileQueue = info.isLooseFile && ds.OpenFile(resolvedPath, dsFile);
+
+	outStaged.dsFileMips.clear();
+	outStaged.dsMemMips.clear();
+	outStaged.dsMemBuffer.clear();
+
+	// Classify each mip: mips whose DDS rowPitch matches D3D12's 256-byte aligned RowPitch
+	// can be streamed DIRECTLY from NVMe -> GPU VRAM via DirectStorage File Queue (zero CPU read/copy!).
+	u32 firstMemMip = subMipCount;
+	for (u32 i = 0; i < subMipCount; ++i)
+	{
+		const SMipLayout& ml = info.mips[firstMip + i];
+		const UINT fpRowPitch = outStaged.footprints[i].Footprint.RowPitch;
+		const u32 fpMipBytes = fpRowPitch * numRows[i];
+		const u32 regW = isBC ? std::max(4u, (ml.width + 3u) & ~3u) : ml.width;
+		const u32 regH = isBC ? std::max(4u, (ml.height + 3u) & ~3u) : ml.height;
+
+		if (canUseFileQueue && ml.rowPitch == fpRowPitch && ml.slicePitch == fpMipBytes &&
+			(!isBC || (ml.width >= 4u && ml.height >= 4u)))
+		{
+			SDsFileMipReq fr{};
+			fr.subresource = i;
+			fr.fileOffset = ml.fileOffset;
+			fr.byteSize = ml.slicePitch;
+			fr.width = regW;
+			fr.height = regH;
+			outStaged.dsFileMips.push_back(fr);
+		}
+		else
+		{
+			if (firstMemMip == subMipCount)
+				firstMemMip = i;
+		}
+	}
+
+	// Read only the tiny unaligned tail mips (or full archive slice for .db* files) into a 256-byte row-aligned memory buffer
+	if (firstMemMip < subMipCount)
+	{
+		const u64 memSliceStart = info.mips[firstMip + firstMemMip].fileOffset;
+		const u64 memSliceEnd = sliceEnd;
+		const u32 rawMemBytes = u32(memSliceEnd - memSliceStart);
+		std::vector<u8> rawTail(rawMemBytes);
+
+		bool readOk = false;
+		if (info.isLooseFile)
+		{
+			HANDLE hFile = CreateFileA(resolvedPath, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+			if (hFile != INVALID_HANDLE_VALUE)
+			{
+				LARGE_INTEGER offset{};
+				offset.QuadPart = LONGLONG(memSliceStart);
+				if (SetFilePointerEx(hFile, offset, nullptr, FILE_BEGIN))
+				{
+					u32 remaining = rawMemBytes;
+					u8* dst = rawTail.data();
+					readOk = true;
+					while (remaining > 0)
+					{
+						DWORD chunkRead = 0;
+						if (!ReadFile(hFile, dst, remaining, &chunkRead, nullptr) || chunkRead == 0)
+						{
+							readOk = false;
+							break;
+						}
+						dst += chunkRead;
+						remaining -= chunkRead;
+					}
+				}
+				CloseHandle(hFile);
+			}
+		}
+		if (!readOk)
+		{
+			IReader* S = FS.r_open(resolvedPath);
+			if (!S) { outStaged.dstAlloc.Reset(); return false; }
+			if (u64(S->length()) < memSliceEnd) { FS.r_close(S); outStaged.dstAlloc.Reset(); return false; }
+			std::memcpy(rawTail.data(), static_cast<const u8*>(S->pointer()) + memSliceStart, rawMemBytes);
+			FS.r_close(S);
+		}
+
+		// Compute total footprint-aligned memory buffer size for non-file mips
+		u32 totalMemBuf = 0;
+		for (u32 i = 0; i < subMipCount; ++i)
+		{
+			// Skip mips already scheduled on File Queue
+			bool onFileQ = false;
+			for (const auto& fr : outStaged.dsFileMips)
+				if (fr.subresource == i) { onFileQ = true; break; }
+			if (onFileQ) continue;
+
+			const UINT fpRowPitch = outStaged.footprints[i].Footprint.RowPitch;
+			const u32 mipBytes = (numRows[i] > 1u)
+				? (fpRowPitch * (numRows[i] - 1u) + u32(rowSizeBytes[i]))
+				: u32(rowSizeBytes[i]);
+			const u32 paddedBytes = (mipBytes + 255u) & ~255u;
+			totalMemBuf += paddedBytes;
+		}
+
+		outStaged.dsMemBuffer.assign(totalMemBuf, 0u);
+		u32 cursor = 0;
+		for (u32 i = 0; i < subMipCount; ++i)
+		{
+			bool onFileQ = false;
+			for (const auto& fr : outStaged.dsFileMips)
+				if (fr.subresource == i) { onFileQ = true; break; }
+			if (onFileQ) continue;
+
+			const SMipLayout& ml = info.mips[firstMip + i];
+			const UINT fpRowPitch = outStaged.footprints[i].Footprint.RowPitch;
+			const u32 mipBytes = fpRowPitch * numRows[i];
+			if (cursor + mipBytes > outStaged.dsMemBuffer.size())
+				outStaged.dsMemBuffer.resize(cursor + mipBytes, 0u);
+
+			const u8* src = rawTail.data() + (ml.fileOffset - memSliceStart);
+			u8* dst = outStaged.dsMemBuffer.data() + cursor;
+			const size_t copyRow = static_cast<size_t>(std::min<UINT64>(ml.rowPitch, rowSizeBytes[i]));
+			for (UINT y = 0; y < numRows[i]; ++y)
+				std::memcpy(dst + size_t(y) * fpRowPitch, src + size_t(y) * ml.rowPitch, copyRow);
+
+			const u32 regW = isBC ? std::max(4u, (ml.width + 3u) & ~3u) : ml.width;
+			const u32 regH = isBC ? std::max(4u, (ml.height + 3u) & ~3u) : ml.height;
+
+			SDsMemMipReq mr{};
+			mr.subresource = i;
+			mr.memOffset = cursor;
+			mr.byteSize = mipBytes;
+			mr.width = regW;
+			mr.height = regH;
+			outStaged.dsMemMips.push_back(mr);
+			cursor += (mipBytes + 255u) & ~255u;
+		}
+	}
+
+	outStaged.dsFile = std::move(dsFile);
+	outStaged.useDirectStorage = true;
+	outStaged.width = info.mips[firstMip].width;
+	outStaged.height = info.mips[firstMip].height;
+	outStaged.subMipCount = subMipCount;
+	outStaged.format = info.format;
+	outStaged.bytes = u32(totalBytes64);
+	outStaged.ok = true;
+	return true;
+}
+
 bool CTextureStreamerDX12::TryLoadTexture(CTexture* tex, LPCSTR rawName, std::shared_ptr<xrDX12::CDx12Texture>& outTex, u32& outMemBytes)
 {
 	outTex.reset();
@@ -739,7 +940,11 @@ void CTextureStreamerDX12::WorkerLoop()
 		}
 
 		if (stillAlive)
-			ReadAndStageMipSlice(req.resolvedPath.c_str(), req.dds, req.targetMip, staged);
+		{
+			const bool tryDS = (ps_r5_directstorage != 0) && xrDX12::CDx12DirectStorage::Instance().IsAvailable();
+			if (!tryDS || !PrepareDirectStorageMipSlice(req.resolvedPath.c_str(), req.dds, req.targetMip, staged))
+				ReadAndStageMipSlice(req.resolvedPath.c_str(), req.dds, req.targetMip, staged);
+		}
 
 		{
 			std::lock_guard<std::mutex> qlock(m_queueMutex);
@@ -849,24 +1054,133 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 		m_inFlightCopies.resize(writeIdx);
 	}
 
-	// 2. Submit staged promotions onto dedicated Copy Queue (EQueueType::Copy)
+	// 1b. Harvest completed DirectStorage batches (zero CPU wait!) and promote bindless SRVs
+	auto& ds = xrDX12::CDx12DirectStorage::Instance();
+	if (!m_inFlightDs.empty())
+	{
+		ds.PollErrors();
+		const uint64_t compFile = ds.GetCompletedFileFence();
+		const uint64_t compMem = ds.GetCompletedMemoryFence();
+		std::lock_guard<std::mutex> lock(m_mutex);
+		size_t writeIdx = 0;
+		for (size_t bi = 0; bi < m_inFlightDs.size(); ++bi)
+		{
+			auto& batch = m_inFlightDs[bi];
+			if (batch.fileFence <= compFile && batch.memFence <= compMem)
+			{
+				for (auto& item : batch.items)
+				{
+					item.dsFile.Reset();
+					item.dsMemBuffer.clear();
+
+					auto it = m_entries.find(item.tex);
+					if (it == m_entries.end() || !it->second || !it->second->alive || it->second->generation != item.generation)
+					{
+						item.dstAlloc.Reset();
+						continue;
+					}
+
+					SStreamEntry* e = it->second;
+					e->inFlight = false;
+
+					if (!item.ok || !item.dstAlloc.IsValid())
+					{
+						item.dstAlloc.Reset();
+						continue;
+					}
+
+					auto newHiTex = std::make_shared<xrDX12::CDx12Texture>();
+					if (!newHiTex->InitFromUploadedResource(item.dstAlloc, item.width, item.height, item.subMipCount, item.format))
+					{
+						item.dstAlloc.Reset();
+						continue;
+					}
+
+					m_totalHiBytes = (m_totalHiBytes >= e->hiBytes) ? (m_totalHiBytes - e->hiBytes) : 0;
+					e->hiTex = std::move(newHiTex);
+					e->hiBytes = item.bytes;
+					e->currentMip = item.targetMip;
+					e->lastPromotedFrame = curFrame;
+					m_totalHiBytes += e->hiBytes;
+					++m_totalPromotions;
+					++promotedThisFrame;
+
+					if (e->tailTex)
+						e->tailTex->SetStreamedOverride(e->hiTex);
+					if (e->tex)
+						e->tex->flags.MemoryUsage = static_cast<u32>(std::min<u64>(e->hiBytes, (1ull << 27) - 1ull));
+				}
+			}
+			else
+			{
+				if (writeIdx != bi)
+					m_inFlightDs[writeIdx] = std::move(batch);
+				++writeIdx;
+			}
+		}
+		m_inFlightDs.resize(writeIdx);
+	}
+
+	// 2. Submit staged promotions onto DirectStorage or dedicated Copy Queue (EQueueType::Copy)
 	{
 		const u64 uploadBudgetBytes = u64(clampr(ps_r4_tex_stream_upload_mb, 1, 64)) * 1024ull * 1024ull;
 		std::vector<SStagedPromotion> toCopy;
+		std::vector<SStagedPromotion> toDs;
 		u64 batchBytes = 0;
 		{
 			std::lock_guard<std::mutex> qlock(m_queueMutex);
 			while (!m_stagedJobs.empty())
 			{
 				auto& front = m_stagedJobs.front();
-				if (!toCopy.empty() && (batchBytes + front.bytes) > uploadBudgetBytes)
+				if ((!toCopy.empty() || !toDs.empty()) && (batchBytes + front.bytes) > uploadBudgetBytes)
 					break;
 				if (m_inFlightCount > 0)
 					--m_inFlightCount;
 				batchBytes += front.bytes;
-				toCopy.push_back(std::move(front));
+				if (front.useDirectStorage)
+					toDs.push_back(std::move(front));
+				else
+					toCopy.push_back(std::move(front));
 				m_stagedJobs.pop_front();
 			}
+		}
+
+		// 2a. Submit DirectStorage NVMe/Memory DMA batch
+		if (!toDs.empty() && ds.IsAvailable())
+		{
+			SInFlightDsBatch dsBatch{};
+			dsBatch.items.reserve(toDs.size());
+			bool hasFileReqs = false;
+			bool hasMemReqs = false;
+			for (auto& item : toDs)
+			{
+				if (item.ok && item.dstAlloc.IsValid())
+				{
+					ID3D12Resource* dstRes = item.dstAlloc.resource;
+					if (item.dsFile)
+					{
+						for (const auto& fr : item.dsFileMips)
+						{
+							ds.EnqueueFileTextureRegion(item.dsFile.Get(), fr.fileOffset, fr.byteSize, dstRes, fr.subresource, fr.width, fr.height);
+							hasFileReqs = true;
+						}
+					}
+					if (!item.dsMemBuffer.empty())
+					{
+						for (const auto& mr : item.dsMemMips)
+						{
+							ds.EnqueueMemoryTextureRegion(item.dsMemBuffer.data() + mr.memOffset, mr.byteSize, dstRes, mr.subresource, mr.width, mr.height);
+							hasMemReqs = true;
+						}
+					}
+					++m_totalDsUploads;
+					++m_totalCopyUploads;
+				}
+				dsBatch.items.push_back(std::move(item));
+			}
+			dsBatch.fileFence = hasFileReqs ? ds.SubmitFileQueue() : 0;
+			dsBatch.memFence = hasMemReqs ? ds.SubmitMemoryQueue() : 0;
+			m_inFlightDs.push_back(std::move(dsBatch));
 		}
 
 		if (!toCopy.empty())
@@ -948,7 +1262,14 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 
 			if (!e->inFlight && e->currentMip > e->minAllowedMip && (e->pinned || (e->lastUsedFrame > 0 && age <= 24u)))
 			{
-				const int score = e->priorityBoost + (24 - int(std::min(age, 24u))) * 32 + int(e->currentMip - e->minAllowedMip) * 16;
+				// Boost promotion score when hardware Sampler Feedback reports crisp mip demand
+				int fbBonus = 0;
+				if (e->feedbackLastFrame > 0 && curFrame >= e->feedbackLastFrame && (curFrame - e->feedbackLastFrame) <= 60u)
+				{
+					if (e->feedbackMinMip < e->currentMip)
+						fbBonus = int(e->currentMip - e->feedbackMinMip) * 256;
+				}
+				const int score = e->priorityBoost + fbBonus + (24 - int(std::min(age, 24u))) * 32 + int(e->currentMip - e->minAllowedMip) * 16;
 				promoCandidates.push_back({ e, score, age });
 			}
 
@@ -1066,11 +1387,55 @@ void CTextureStreamerDX12::GetTelemetry(u32& outTracked, u32& outPromoted, u32& 
 	outSavedBytes = (fullEquiv > outResidentBytes) ? (fullEquiv - outResidentBytes) : 0;
 }
 
+void CTextureStreamerDX12::UpdateSamplerFeedbackDemand(CTexture* tex, u32 desiredMinMip, u32 curFrame)
+{
+	if (!tex)
+		return;
+	std::lock_guard<std::mutex> lock(m_mutex);
+	auto it = m_entries.find(tex);
+	if (it == m_entries.end() || !it->second || !it->second->alive)
+		return;
+	SStreamEntry* e = it->second;
+	e->feedbackMinMip = std::min(desiredMinMip, e->tailMip);
+	e->feedbackLastFrame = curFrame;
+	if (desiredMinMip < e->currentMip)
+		e->lastUsedFrame = std::max(e->lastUsedFrame, curFrame);
+}
+
+void CTextureStreamerDX12::CollectSamplerFeedbackCandidates(std::vector<SFeedbackCandidate>& outList, u32 maxCount)
+{
+	outList.clear();
+	if (maxCount == 0)
+		return;
+	std::lock_guard<std::mutex> lock(m_mutex);
+	outList.reserve(std::min<size_t>(maxCount, m_entryList.size()));
+	for (SStreamEntry* e : m_entryList)
+	{
+		if (!e || !e->alive || !e->tex)
+			continue;
+		auto gpuTex = e->hiTex ? e->hiTex : e->tailTex;
+		if (!gpuTex || !gpuTex->IsValid() || !gpuTex->GetResource())
+			continue;
+		SFeedbackCandidate c{};
+		c.tex = e->tex;
+		c.gpuTex = gpuTex;
+		c.baseMipCount = e->dds.mipCount;
+		outList.push_back(std::move(c));
+		if (outList.size() >= maxCount)
+			break;
+	}
+}
+
 void CTextureStreamerDX12::DumpStats()
 {
 	u32 tracked = 0, promoted = 0, copyUploads = 0;
 	u64 residentBytes = 0, savedBytes = 0;
 	GetTelemetry(tracked, promoted, copyUploads, residentBytes, savedBytes);
+
+	bool dsAvail = false;
+	uint32_t dsFileReqs = 0, dsMemReqs = 0;
+	uint64_t dsFileBytes = 0, dsMemBytes = 0;
+	xrDX12::CDx12DirectStorage::Instance().GetTelemetry(dsAvail, dsFileReqs, dsMemReqs, dsFileBytes, dsMemBytes);
 
 	const double resMB = double(residentBytes) / (1024.0 * 1024.0);
 	const double tailMB = double(m_totalTailBytes) / (1024.0 * 1024.0);
@@ -1080,10 +1445,14 @@ void CTextureStreamerDX12::DumpStats()
 	const double dxgiUseMB = double(m_dxgiUsageBytes) / (1024.0 * 1024.0);
 	const double dxgiBudMB = double(m_dxgiBudgetBytes) / (1024.0 * 1024.0);
 
-	Msg("* [DX12 CopyQueue TexStream] tracked=%u (full=%u, tail=%u) | resident=%.1f MB (tail=%.1f + hi=%.1f) / budget=%.0f MB | saved=%.1f MB | DXGI=%.0f/%.0f MB | copyUploads=%u promos=%u demos=%u",
+	Msg("* [DX12 TexStream] tracked=%u (full=%u, tail=%u) | resident=%.1f MB (tail=%.1f + hi=%.1f) / budget=%.0f MB | saved=%.1f MB | DXGI=%.0f/%.0f MB | uploads=%u (DirectStorage=%s: %u file %.1fMB, %u mem %.1fMB) promos=%u demos=%u",
 		tracked, promoted, (tracked >= promoted) ? (tracked - promoted) : 0u,
 		resMB, tailMB, hiMB, budgetMB, savedMB,
-		dxgiUseMB, dxgiBudMB, copyUploads, m_totalPromotions, m_totalDemotions);
+		dxgiUseMB, dxgiBudMB, copyUploads,
+		(dsAvail && ps_r5_directstorage) ? "ON" : "OFF",
+		dsFileReqs, double(dsFileBytes) / (1024.0 * 1024.0),
+		dsMemReqs, double(dsMemBytes) / (1024.0 * 1024.0),
+		m_totalPromotions, m_totalDemotions);
 }
 
 #endif // USE_DX12

@@ -23,7 +23,7 @@ void SR5ViewContext::Capture(u32 w, u32 h, bool svp, bool sunEnabled)
 	mInvView     = onRT ? Device.m_rt_view.mInvView : Device.mInvView;
 	mProj        = onRT ? Device.m_rt_view.mProject : Device.mProject;
 	mViewProj.mul(mProj, mView);
-	mInvViewProj.invert(mViewProj);
+	D3DXMatrixInverse(reinterpret_cast<D3DXMATRIX*>(&mInvViewProj), nullptr, reinterpret_cast<const D3DXMATRIX*>(&mViewProj));
 
 	vCameraPos = onRT ? Device.m_rt_view.vCameraPosition : Device.vCameraPosition;
 	vCameraDir = onRT ? Device.m_rt_view.vCameraDirection : Device.vCameraDirection;
@@ -127,7 +127,7 @@ bool CNativeWindField::EnsureResources()
 	return true;
 }
 
-void CNativeWindField::Update(const SR5ViewContext& vc)
+void CNativeWindField::Update(const SR5ViewContext& vc, bool allowAsyncCompute, ID3D12GraphicsCommandList* overrideCmdList)
 {
 	if (!ps_r4_native_graphics || !ps_r4_native_wind || ps_r4_native_wind_strength <= 0.001f || vc.isSVP)
 		return;
@@ -182,10 +182,32 @@ void CNativeWindField::Update(const SR5ViewContext& vc)
 	const u32 prevIdx = m_curIdx;
 	const u32 nextIdx = 1u - m_curIdx;
 
+	auto& dev = xrDX12::CDx12Device::Instance();
+	ID3D12GraphicsCommandList* execCmd = overrideCmdList;
+	bool openedAsync = false;
+	if (!execCmd && allowAsyncCompute && dev.IsAsyncComputeAvailable() && !dev.HasPendingAsyncCompute())
+	{
+		ID3D12GraphicsCommandList* directCmd = dev.GetCommandList();
+		if (directCmd)
+		{
+			m_fieldTex[prevIdx].TransitionTo(directCmd, D3D12_RESOURCE_STATE_COMMON);
+			m_fieldTex[nextIdx].TransitionTo(directCmd, D3D12_RESOURCE_STATE_COMMON);
+			execCmd = dev.BeginAsyncComputeFromDirect();
+			openedAsync = (execCmd != nullptr);
+		}
+	}
+
 	const auto cbSlice = xrDX12::NativePass::UploadCB(&cb, sizeof(cb));
 	const xrDX12::NativePass::SSrvBind srvs[1] = { xrDX12::NativePass::SSrvBind::FromTex2D(m_fieldTex[prevIdx]) };
 	const xrDX12::NativePass::SUavBind uavs[1] = { xrDX12::NativePass::SUavBind::FromTex2D(m_fieldTex[nextIdx]) };
-	xrDX12::NativePass::DispatchCS(m_csWind.get(), cbSlice, {}, srvs, 1, uavs, 1, nullptr, 0, FIELD_RES / 8, FIELD_RES / 8, 1);
+	xrDX12::NativePass::DispatchCS(m_csWind.get(), cbSlice, {}, srvs, 1, uavs, 1, nullptr, 0, FIELD_RES / 8, FIELD_RES / 8, 1, execCmd);
+
+	if (openedAsync)
+	{
+		m_fieldTex[prevIdx].TransitionTo(execCmd, D3D12_RESOURCE_STATE_COMMON);
+		m_fieldTex[nextIdx].TransitionTo(execCmd, D3D12_RESOURCE_STATE_COMMON);
+		dev.EndAsyncCompute();
+	}
 
 	m_curIdx = nextIdx;
 }

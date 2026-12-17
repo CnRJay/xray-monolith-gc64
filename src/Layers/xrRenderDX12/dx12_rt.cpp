@@ -622,6 +622,7 @@ namespace xrDX12
 		const bool isBGRA = (desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM || desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ||
 			desc.Format == DXGI_FORMAT_B8G8R8X8_UNORM);
 		const bool isFP16 = (desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT);
+		const bool isR10G10B10A2 = (desc.Format == DXGI_FORMAT_R10G10B10A2_UNORM);
 
 		auto halfToFloat = [](uint16_t h) -> float
 		{
@@ -660,6 +661,18 @@ namespace xrDX12
 					dRow[x * 4 + 0] = toU8(hRow[x * 4 + 0]);
 					dRow[x * 4 + 1] = toU8(hRow[x * 4 + 1]);
 					dRow[x * 4 + 2] = toU8(hRow[x * 4 + 2]);
+					dRow[x * 4 + 3] = 255;
+				}
+			}
+			else if (isR10G10B10A2)
+			{
+				const uint32_t* pRow = reinterpret_cast<const uint32_t*>(sRow);
+				for (uint32_t x = 0; x < outW; ++x)
+				{
+					const uint32_t pk = pRow[x];
+					dRow[x * 4 + 0] = static_cast<uint8_t>(((pk >>  0u) & 0x3FFu) * 255u / 1023u);
+					dRow[x * 4 + 1] = static_cast<uint8_t>(((pk >> 10u) & 0x3FFu) * 255u / 1023u);
+					dRow[x * 4 + 2] = static_cast<uint8_t>(((pk >> 20u) & 0x3FFu) * 255u / 1023u);
 					dRow[x * 4 + 3] = 255;
 				}
 			}
@@ -756,6 +769,7 @@ namespace xrDX12
 		const bool isBGRA = (desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM || desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ||
 			desc.Format == DXGI_FORMAT_B8G8R8X8_UNORM);
 		const bool isFP16 = (desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT);
+		const bool isR10G10B10A2 = (desc.Format == DXGI_FORMAT_R10G10B10A2_UNORM);
 		const bool isR32F = (desc.Format == DXGI_FORMAT_R32_FLOAT || desc.Format == DXGI_FORMAT_R32_TYPELESS);
 		const bool isD24S8 = (desc.Format == DXGI_FORMAT_R24G8_TYPELESS || desc.Format == DXGI_FORMAT_D24_UNORM_S8_UINT);
 

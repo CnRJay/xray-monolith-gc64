@@ -70,6 +70,7 @@ public:
 	virtual void EndRecord() {}
 	virtual void Replay(int /*bucket*/) {}
 	virtual bool IsRecording() const { return false; }
+	virtual void RecordUI3DDirect(u32 /*batch_idx*/) {}
 };
 
 #endif	//	UIRender_included

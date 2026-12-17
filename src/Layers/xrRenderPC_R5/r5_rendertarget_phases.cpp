@@ -8,6 +8,7 @@ void bus_readback_capture(u32 source, ID3DBaseTexture* res);
 #include "r5_native_lighting.h"
 #include "r5_native_world_gi.h"
 #include "r5_volumetric_froxels.h"
+#include "r5_dxr.h"
 #include "r5_upscaler.h"
 #include "r5_console.h"
 #include "../xrRenderDX12/dx12_device.h"
@@ -26,6 +27,7 @@ void bus_readback_capture(u32 source, ID3DBaseTexture* res);
 #include "../../xrEngine/igame_persistent.h"
 #include "../../xrEngine/environment.h"
 #include "../../xrEngine/svp_gameplay_cvars.h"
+#include "../xrRenderPC_R4/svp_optics.h"
 
 #include <cmath>
 #include <random>
@@ -320,8 +322,14 @@ void CRenderTarget::phase_scene_prepare()
 	clear_rt_neutral(rt_ssfx_motion_vectors, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_dsv(baseZB, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0);
 
-	// True PIP SVP circular early-Z corner mask (leaves stencil=0 outside r=0.55)
-	if (!isMain && Device.true_pip_on && Device.m_SecondViewport.IsSVPFrame() && s_occq && s_occq->E[3])
+	// True PIP SVP circular early-Z corner mask (leaves stencil=0 outside r=0.55).
+	// Skip on non-square targets, digital/flat-screen optics (RT_SCREEN=6, RT_FLAT_SCREEN=8), or
+	// active thermal displays whose image fills the entire rectangular panel including the corners.
+	extern Fvector4 ps_s3ds_param_3;
+	const int svp_rtype = (int)ps_s3ds_param_3.y;
+	const bool svp_is_panel = (Width != Height) ||
+		(svp_rtype == 6) || (svp_rtype == 8) || svp_thermal_overlay_active();
+	if (!isMain && Device.true_pip_on && Device.m_SecondViewport.IsSVPFrame() && !svp_is_panel && s_occq && s_occq->E[3])
 	{
 		constexpr int kSegsPerCorner = 8;
 		constexpr int kTris = 4 * kSegsPerCorner;
@@ -624,7 +632,8 @@ void CRenderTarget::accum_direct_cascade(u32 sub_phase, Fmatrix& xform, Fmatrix&
 		RCache.Index.Unlock(6);
 
 		Fmatrix invFull;
-		invFull.invert(GetActiveFullTransform());
+		const Fmatrix& fullXf = GetActiveFullTransform();
+		D3DXMatrixInverse(reinterpret_cast<D3DXMATRIX*>(&invFull), nullptr, reinterpret_cast<const D3DXMATRIX*>(&fullXf));
 		Fvector4* pv = static_cast<Fvector4*>(RCache.Vertex.Lock(4, g_combine_cuboid.stride(), Offset));
 		for (u32 i = 0; i < 4; ++i)
 		{
@@ -1306,7 +1315,9 @@ void CRenderTarget::phase_combine()
 		bus_readback_capture(ShaderBus::readback_light, rt_Accumulator ? rt_Accumulator->pSurface : nullptr);
 		phase_bus(ShaderBus::stage_lighting);
 	}
-	const bool use_native_gtao = (ps_r4_native_graphics && ps_r4_native_gtao && hasHiZ && posRt != nullptr);
+	const bool use_dxr_ao = (!svp_pass && ps_r4_native_graphics && ps_r5_dxr && ps_r5_dxr_ao &&
+		CDxrManagerDX12::Instance().HasAoThisFrame() && hasHiZ && posRt != nullptr);
+	const bool use_native_gtao = (!use_dxr_ao && ps_r4_native_graphics && ps_r4_native_gtao && hasHiZ && posRt != nullptr);
 	bool native_gtao_consumed_in_combine1 = false;
 	bool ssfx_PrevPos_Required = false;
 	if (!_menu_pp && (Device.true_pip_on || !svp_pass))
@@ -1314,7 +1325,24 @@ void CRenderTarget::phase_combine()
 		clear_rt_neutral(rt_ssfx_temp, 0.0f, 0.0f, 0.0f, 1.0f);
 		clear_rt_neutral(rt_ssfx_temp2, 0.0f, 0.0f, 0.0f, 1.0f);
 
-		if (use_native_gtao)
+		if (use_dxr_ao)
+		{
+			const auto dxrAoBind = CDxrManagerDX12::Instance().GetAoSrvBind();
+			if (RImplementation.o.ssfx_ao)
+			{
+				if (auto* t = rtPtr(rt_ssfx_temp)) m_native_gfx->ExportExternalAO(t, dxrAoBind, Width, Height);
+				native_gtao_consumed_in_combine1 = true;
+			}
+			else if (RImplementation.o.ssao_hdao && RImplementation.o.ssao_ultra && ps_r_ssao > 0)
+			{
+				if (auto* t = rtPtr(rt_ssao_temp))
+				{
+					m_native_gfx->ExportExternalAO(t, dxrAoBind, Width, Height);
+					native_gtao_consumed_in_combine1 = true;
+				}
+			}
+		}
+		else if (use_native_gtao)
 		{
 			m_native_gfx->DispatchGTAO(posRt, mvRt, svp_pass);
 			if (m_native_gfx->HasGtaoThisFrame())
@@ -1363,10 +1391,13 @@ void CRenderTarget::phase_combine()
 				*m_native_gfx->GetSTBNTex(),
 				dynLightsSrv, dynLightCount,
 				Width, Height);
-			if (m_native_world_gi->HasGIThisFrame() && m_native_gfx->GetGtaoSrvBind().srv.IsValid())
+			const auto aoForWgi = use_dxr_ao
+				? CDxrManagerDX12::Instance().GetAoSrvBind()
+				: m_native_gfx->GetGtaoSrvBind();
+			if (m_native_world_gi->HasGIThisFrame() && aoForWgi.srv.IsValid())
 			{
 				m_native_world_gi->ApplyToAccumulator(
-					accRt, posRt, colRt, m_native_gfx->GetGtaoSrvBind(), Width, Height);
+					accRt, posRt, colRt, aoForWgi, Width, Height);
 			}
 		}
 		else if (!svp_pass && RImplementation.o.ssfx_il && ps_ssfx_il.y > 0.0f && s_ssfx_ao)
@@ -1488,13 +1519,26 @@ void CRenderTarget::phase_combine()
 		RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 	}
 
-	// 2b. Standalone Jimenez multi-bounce colored XeGTAO when combine_1 did not read an AO RT
-	if (use_native_gtao && !native_gtao_consumed_in_combine1 && !_menu_pp && m_native_gfx->HasGtaoThisFrame() && gen0Rt)
+	// 2b. Standalone Jimenez multi-bounce colored XeGTAO / DXR AO when combine_1 did not read an AO RT
+	if (use_dxr_ao && !native_gtao_consumed_in_combine1 && !_menu_pp && gen0Rt)
+	{
+		m_native_gfx->ApplyExternalAOStandalone(gen0Rt, CDxrManagerDX12::Instance().GetAoSrvBind(), posRt, colRt, accRt, Width, Height);
+	}
+	else if (use_native_gtao && !native_gtao_consumed_in_combine1 && !_menu_pp && m_native_gfx->HasGtaoThisFrame() && gen0Rt)
 	{
 		m_native_gfx->ApplyGTAOStandalone(gen0Rt, posRt, colRt, accRt, Width, Height);
 	}
 
-	// Copy scene snapshot to rt_Generic_temp for SSR / refraction / water / scope shaders
+	// 2c. Night / underground dominant dynamic-light contact shadow grounding (before pre-SSR snapshot)
+	if (!_menu_pp && !svp_pass && ps_r4_native_graphics && ps_r4_native_contact_shadows &&
+		hasHiZ && gen0Rt && posRt && m_native_gfx->HasContactShadowsThisFrame() &&
+		!m_native_gfx->GetViewContext().sunActive)
+	{
+		m_native_gfx->ApplyNightContactShadowsToScene(gen0Rt, posRt, Width, Height);
+	}
+
+	// Copy pre-SSR scene snapshot to rt_Generic_temp for SSR and water refraction (matches stock
+	// SSS24 pipeline so wet/puddle SSR on submerged terrain never bleeds through shallow water).
 	copy_rt(rt_Generic_temp, rt_Generic_0);
 	bool gen0_dirty = false;
 
@@ -1542,15 +1586,6 @@ void CRenderTarget::phase_combine()
 		gen0_dirty = true;
 	}
 
-	// 2e. Night / underground dominant dynamic-light contact shadow grounding
-	if (!_menu_pp && !svp_pass && ps_r4_native_graphics && ps_r4_native_contact_shadows &&
-		hasHiZ && gen0Rt && posRt && m_native_gfx->HasContactShadowsThisFrame() &&
-		!m_native_gfx->GetViewContext().sunActive)
-	{
-		m_native_gfx->ApplyNightContactShadowsToScene(gen0Rt, posRt, Width, Height);
-		gen0_dirty = true;
-	}
-
 	// 2e2. SSS24 dynamic rain ripples simulation (once per frame on Main)
 	{
 		const bool need_ssfx_ripples = RImplementation.o.ssfx_water
@@ -1560,9 +1595,9 @@ void CRenderTarget::phase_combine()
 	}
 
 	// 2f. Water rendering (SSS 24 Water SSR + Blur + Waves + Draw)
+	// Note: rt_Generic_temp intentionally stays on the pre-SSR snapshot during water so
+	// ssfx_water refraction never picks up underwater terrain puddle SSR reflections.
 	{
-		if (gen0_dirty && !RImplementation.GMBase.RGraph.mapWater.empty())
-			copy_rt(rt_Generic_temp, rt_Generic_0);
 
 		RCache.set_Stencil(FALSE);
 		RCache.set_ColorWriteEnable();
@@ -1671,7 +1706,7 @@ void CRenderTarget::phase_combine()
 		else if (svp_pass && RImplementation.TargetMain && RImplementation.TargetMain->m_froxels)
 		{
 			Fmatrix svpInvVP;
-			svpInvVP.invert(mFull);
+			D3DXMatrixInverse(reinterpret_cast<D3DXMATRIX*>(&svpInvVP), nullptr, reinterpret_cast<const D3DXMATRIX*>(&mFull));
 			auto* mainLum0 = rtPtr(RImplementation.TargetMain->rt_LUM_pool[0]);
 			const Fvector camPos = GetActiveCamPos();
 			const Fvector camDir = GetActiveCamDir();

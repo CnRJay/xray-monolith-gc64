@@ -842,6 +842,19 @@ void dxUIRenderR5::EndRecord()
 	m_recordingBucket = -1;
 }
 
+void dxUIRenderR5::RecordUI3DDirect(u32 batch_idx)
+{
+	if (m_recordingBucket < 0)
+		return;
+	SUiCmd cmd{};
+	cmd.type = SUiCmd::DrawUI3DDirect;
+	cmd.intArg = static_cast<int>(batch_idx);
+	m_buckets[m_recordingBucket].cmds.push_back(cmd);
+	m_recShaderSet = false;
+	m_recAlphaRef = -1;
+	m_recCullSet = false;
+}
+
 void dxUIRenderR5::Replay(int bucket)
 {
 	if (bucket < 0 || bucket >= kNumBuckets)
@@ -893,6 +906,11 @@ void dxUIRenderR5::Replay(int bucket)
 			if (cmd.vertOffset + cmd.vertCount <= b.tlVerts.size())
 				DrawQuadsTL(cmd.tex, cmd.blend, cmd.invertAlpha, cmd.clampSampler,
 					b.tlVerts.data() + cmd.vertOffset, cmd.vertCount);
+			break;
+		case SUiCmd::DrawUI3DDirect:
+			if (::Render)
+				::Render->ReplayUI3DDirect(static_cast<u32>(cmd.intArg));
+			SetScissor(m_hasScissor ? &m_scissor : nullptr);
 			break;
 		}
 	}
