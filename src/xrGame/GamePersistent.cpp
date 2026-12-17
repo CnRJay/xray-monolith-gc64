@@ -902,6 +902,10 @@ void CGamePersistent::OnEvent(EVENT E, u64 P1, u64 P2)
 		if (g_tutorial2)
 			g_tutorial2->Stop();
 
+		// Stop all playing emitters (matching Disconnect) so pause-menu/script/level sounds
+		// cannot leak across same-level save reloads into gameplay.
+		::Sound->stop_emitters();
+
 		LPSTR saved_name = (LPSTR)(P1);
 
 		Level().remove_objects();
