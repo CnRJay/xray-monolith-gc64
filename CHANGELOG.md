@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 **Fixes:**
+- Fixed scripted animation calls crashing to desktop when a custom outfit or model is missing a requested animation cycle (logs an error instead of crashing).
 - Fixed DLSS/FSR settings resetting back to Screen Space Shaders 24 MCM values on game launch after changing them in the Modded Exes Upscaling menu.
 - Fixed indoor doorway and stairwell geometry briefly disappearing at certain viewing angles (such as the 100 Rads Bar entrance) due to overly aggressive occlusion culling.
 - Fixed multithreaded skeleton hitbox and visual-swap race conditions on save load that could cause bullets to miss or pass through characters, and fixed 32-bit object IDs getting truncated in script bullet callbacks on long saves.
