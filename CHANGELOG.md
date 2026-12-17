@@ -6,32 +6,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
-## [Unreleased]
+## [1.0.1] - 2026-12-17
+
+Bugfix release addressing post-1.0.0 reports across level transitions, AI, UI, scopes, shadows, and modpack compatibility.
 
 **Fixes:**
-- Fixed scripted animation calls crashing to desktop when a custom outfit or model is missing a requested animation cycle (logs an error instead of crashing).
-- Fixed DLSS/FSR settings resetting back to Screen Space Shaders 24 MCM values on game launch after changing them in the Modded Exes Upscaling menu.
-- Fixed indoor doorway and stairwell geometry briefly disappearing at certain viewing angles (such as the 100 Rads Bar entrance) due to overly aggressive occlusion culling.
-- Fixed multithreaded skeleton hitbox and visual-swap race conditions on save load that could cause bullets to miss or pass through characters, and fixed 32-bit object IDs getting truncated in script bullet callbacks on long saves.
-- Fixed the BHS HUD radiation bar staying empty even while taking radiation damage.
-- Fixed the player's equipment panel background turning transparent when transferring a single multi-use item (such as repair kits or vodka) in the inventory.
-- Fixed the held weapon shadow floating detached in front of the player's body shadow when first-person legs (`g_legs 1`) are enabled.
-- Fixed companions and nearby NPCs stopping or lagging behind when running out of view behind the player.
-- Fixed grass shadows disappearing or flickering when turning the camera left and right.
-- Fixed the weapon barrel and attachments disappearing inside True PIP scopes when aiming down at grass or nearby ground.
-- Fixed certain level transitions (such as Agroprom to Garbage, Agroprom to Yantar, and Dead City to Army Warehouses) immediately bouncing the player back to the previous level on load.
-
----
-
-## [1.0.1] - 2026-12-16
-
-Hotfix release for scopes, swamp water, and 3D inventory weapon icons.
-
-**Fixes:**
-- Fixed invisible 3D weapon icons in the inventory (such as with Attachable Tacticoolness / OWC) when decoupled rendering is enabled, in both direct mode and atlas mode (`r4_atlas 0` and `r4_atlas 1`).
-- Fixed flat-screen thermal scopes like the ECHO 1-2x30mm showing a circular cutout in the corners and appearing too zoomed out at 1x/2x.
-- Fixed oversized/zoomed reticles on dual focal plane LPVO scopes like the March-F Shorty.
-- Fixed bright grey puddle reflections bleeding through shallow water in Great Swamps when using SSS 24 water.
+- Fixed certain level transitions (Agroprom to Garbage, Agroprom to Yantar, Dead City to Army Warehouses) bouncing you right back to the previous level on load.
+- Fixed companions and nearby NPCs stopping or lagging behind when out of view behind the player.
+- Fixed hit registration issues on save load where bullets could pass through characters, and fixed high object IDs getting truncated in script bullet callbacks on long saves.
+- Fixed crashes when a custom outfit or mod requests a missing animation (now logs a warning instead of crashing).
+- Fixed the BHS HUD radiation bar staying empty while taking radiation damage.
+- Fixed the equipment panel background turning transparent when moving a single multi-use item (like repair kits or vodka) in the inventory.
+- Fixed invisible 3D weapon icons in the inventory (such as with Attachable Tacticoolness / OWC) with decoupled rendering enabled, in both direct and atlas modes (`r4_atlas 0` and `1`).
+- Fixed DLSS/FSR settings resetting back to Screen Space Shaders 24 MCM values on launch after changing them in the Modded Exes Upscaling menu.
+- Fixed weapon barrels and attachments disappearing inside True PIP scopes when aiming down at grass or nearby ground.
+- Fixed flat-screen thermal scopes (like the ECHO 1-2x30mm) showing a circular cutout in the corners and appearing too zoomed out, and fixed oversized reticles on dual focal plane scopes (like the March-F Shorty).
+- Fixed grass shadows disappearing or flickering while panning the camera left and right.
+- Fixed the held weapon shadow floating in front of your body shadow when first-person legs (`g_legs 1`) are enabled.
+- Fixed indoor doorway and stairwell walls briefly disappearing at certain viewing angles (such as the 100 Rads Bar entrance).
+- Fixed bright grey puddle reflections bleeding through shallow water in Great Swamps with SSS 24 water.
 
 ---
 
