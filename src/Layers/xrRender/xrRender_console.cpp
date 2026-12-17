@@ -1833,10 +1833,23 @@ void xrRender_initconsole()
 		};
 		CMD2(CCC_SimdAVX2, "r__simd_avx2", &ps_r__simd_avx2);
 	}
-	CMD4(CCC_Integer, "r4_upscaler", &ps_r4_upscaler, 0, 3);
-	CMD4(CCC_Integer, "r4_upscaler_quality", &ps_r4_upscaler_quality, 0, 4);
-	CMD4(CCC_Integer, "r4_dlss_preset", &ps_r4_dlss_preset, 0, 13);
-	CMD4(CCC_Integer, "r4_upscaler_automipmap", &ps_r4_upscaler_automipmap, 0, 1);
+	static bool s_r4_upscaler_configured = false;
+	{
+		class CCC_UpscalerInt : public CCC_Integer
+		{
+		public:
+			CCC_UpscalerInt(LPCSTR N, int* V, int mn, int mx) : CCC_Integer(N, V, mn, mx) {}
+			virtual void Execute(LPCSTR args) override
+			{
+				CCC_Integer::Execute(args);
+				s_r4_upscaler_configured = true;
+			}
+		};
+		Console->AddCommand(xr_new<CCC_UpscalerInt>("r4_upscaler", &ps_r4_upscaler, 0, 3));
+		Console->AddCommand(xr_new<CCC_UpscalerInt>("r4_upscaler_quality", &ps_r4_upscaler_quality, 0, 4));
+		Console->AddCommand(xr_new<CCC_UpscalerInt>("r4_dlss_preset", &ps_r4_dlss_preset, 0, 13));
+		Console->AddCommand(xr_new<CCC_UpscalerInt>("r4_upscaler_automipmap", &ps_r4_upscaler_automipmap, 0, 1));
+	}
 	CMD4(CCC_Integer, "r4_reflex", &ps_r4_reflex, 0, 2);
 	CMD4(CCC_Integer, "r4_low_latency", &ps_r4_low_latency, 0, 2);
 	CMD4(CCC_Integer, "r4_shader_cache", &ps_r4_shader_cache, 0, 1);
@@ -1934,7 +1947,11 @@ void xrRender_initconsole()
 						m_lastScriptVal = newVal;
 						if (m_isMasterUpscaler)
 						{
-							if (newVal != 0)
+							// Only inherit SSS 24 MCM's upscaler on startup if the user has not
+							// already configured r4_upscaler* in user.ltx or Modded EXEs Options.
+							// Once r4_upscaler* exists in user.ltx, ignore the initial on_game_start
+							// broadcast so SSS 24 MCM never resets DLSS/FSR settings on launch.
+							if (!s_r4_upscaler_configured && newVal != 0)
 							{
 								s_ssfx_upscaler_mcm_owned = true;
 								*m_val = newVal;

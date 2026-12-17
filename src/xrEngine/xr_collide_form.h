@@ -7,6 +7,7 @@
 class CObject;
 class CInifile;
 class script_attachment;
+class IRenderVisual;
 
 bool RAYvsOBB(const Fmatrix& IM, const Fvector& b_hsize, const Fvector& S, const Fvector& D, float& R, BOOL bCull);
 bool RAYvsSPHERE(const Fsphere& s_sphere, const Fvector& S, const Fvector& D, float& R, BOOL bCull);
@@ -159,6 +160,8 @@ public:
 	DEFINE_VECTOR(SElement, ElementVec, ElementVecIt);
 protected:
 	u64 vis_mask;
+	IRenderVisual* cached_visual;
+	IRenderVisual* cached_visual_tl;
 	ElementVec elements;
 
 	u32 dwFrame; // The model itself
