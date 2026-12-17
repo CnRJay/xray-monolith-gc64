@@ -13,6 +13,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed DLSS/FSR settings resetting back to Screen Space Shaders 24 MCM values on game launch after changing them in the Modded Exes Upscaling menu.
 - Fixed indoor doorway and stairwell geometry briefly disappearing at certain viewing angles (such as the 100 Rads Bar entrance) due to overly aggressive occlusion culling.
 - Fixed multithreaded skeleton hitbox and visual-swap race conditions on save load that could cause bullets to miss or pass through characters, and fixed 32-bit object IDs getting truncated in script bullet callbacks on long saves.
+- Fixed the BHS HUD radiation bar staying empty even while taking radiation damage.
+- Fixed the player's equipment panel background turning transparent when transferring a single multi-use item (such as repair kits or vodka) in the inventory.
+- Fixed the held weapon shadow floating detached in front of the player's body shadow when first-person legs (`g_legs 1`) are enabled.
+- Fixed companions and nearby NPCs stopping or lagging behind when running out of view behind the player.
+- Fixed grass shadows disappearing or flickering when turning the camera left and right.
+- Fixed the weapon barrel and attachments disappearing inside True PIP scopes when aiming down at grass or nearby ground.
+- Fixed certain level transitions (such as Agroprom to Garbage, Agroprom to Yantar, and Dead City to Army Warehouses) immediately bouncing the player back to the previous level on load.
 
 ---
 

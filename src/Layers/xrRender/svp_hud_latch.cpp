@@ -573,9 +573,12 @@ void CDSGraphManager::svp_classify_objective_hud(dxRender_Visual* visual, Fmatri
 void CDSGraphManager::r_dsgraph_render_hud_svp()
 {
 	PROF_EVENT("r_dsgraph_render_hud_svp");
-	// same camera and projection as the world, real depth so the scene occludes the weapon
-	// sliver and vice versa (rmNear depth-fronting belonged to the retired separate camera)
-	RImplementation.rmNormal();
+	// Keep the HUD near depth range [0, 0.02] set by the caller: the SVP world pass renders with
+	// world_near (0.20m) in [0, 1] while the weapon pass uses mProjectHud (near_plane down to 5mm).
+	// Resetting to rmNormal() here compared incompatible depth spaces and caused world/grass up to
+	// 40x farther away to Z-occlude the weapon barrel and attachments. Matches r_dsgraph_render_hud()
+	// and draw_reflex(true).
+	RImplementation.rmNear();
 	auto& graph = RGraph.mapHUD;
 	// an empty weapon list still has to publish, otherwise the camera reads stale and floors itself
 	if (!graph.empty() || svp_objective_hud_filter_ready())

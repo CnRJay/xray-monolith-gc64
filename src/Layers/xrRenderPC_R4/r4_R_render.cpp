@@ -1826,8 +1826,8 @@ void CRender::FlushUI3DIconAtlas()
 		return;
 	}
 
+	StateManager.OverrideScissoring(FALSE, FALSE);
 	RCache.set_Scissor(nullptr);
-	StateManager.OverrideScissoring(FALSE, TRUE);
 	RCache.set_Stencil(FALSE);
 	RCache.set_ColorWriteEnable();
 

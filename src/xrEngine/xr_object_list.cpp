@@ -134,6 +134,8 @@ void CObjectList::SingleUpdate(CObject* O)
 			O->UpdateCL_Debt += Device.fTimeDelta;
 			O->UpdateCL_DebtMs += Device.dwTimeDelta;
 			O->UpdateCL_Skipped();
+			if (!O->getDestroy())
+				O->MakeMeCrow();
 			return;
 		}
 		O->UpdateCL_Bucket = bucket;

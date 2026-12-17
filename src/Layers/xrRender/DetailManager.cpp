@@ -402,6 +402,17 @@ void CDetailManager::UpdateVisibleM()
 	const bool fastUpdate = !!ps_r2_ls_flags_ext.test(R2FLAGEXT_FAST_DETAILS_UPDATE);
 	const bool noScale = !!psDeviceFlags2.test(rsNoScale);
 	const u32 dwCC = dm_cache1_count * dm_cache1_count;
+#if RENDER == R_R4
+	// Keep nearby shadow-casting grass slots around the camera even outside the main frustum/HOM
+	// so panning left/right does not drop grass shadows off the screen; CGpuGrassCuller still
+	// frustum-culls off-screen instances on the GPU during the main G-Buffer pass.
+	float shadowCasterRadius = 0.f;
+	if (hw_instancing && ps_r4_gpu_grass_cull && psDeviceFlags2.test(rsGrassShadow) && ps_ssfx_grass_shadows.x >= 0.f)
+	{
+		const float grassShadowRange = dm_fade * _sqrt(_max(ps_ssfx_grass_shadows.y, 0.f));
+		shadowCasterRadius = _min(grassShadowRange, 32.f);
+	}
+#endif
 
 	// Extract frustum planes once for 8-wide AVX2 batch culling across CacheSlot1 sub-slots
 	_plane_simd viewPlanes[FRUSTUM_MAXPLANES];
@@ -433,8 +444,19 @@ void CDetailManager::UpdateVisibleM()
 			u32 res = View.testSphere(MS.vis.sphere.P, MS.vis.sphere.R, mask);
 			u32 mask_svp = 0xff;
 			u32 res_svp = bSVP ? ViewSVP.testSphere(MS.vis.sphere.P, MS.vis.sphere.R, mask_svp) : fcvNone;
+#if RENDER == R_R4
+			bool inShadowRing = false;
+			if (shadowCasterRadius > 0.f && fcvNone == res && fcvNone == res_svp)
+			{
+				const float rSum = shadowCasterRadius + MS.vis.sphere.R;
+				inShadowRing = (EYE.distance_to_sqr(MS.vis.sphere.P) <= rSum * rSum);
+			}
+			if (fcvNone == res && fcvNone == res_svp && !inShadowRing)
+				continue;
+#else
 			if (fcvNone == res && fcvNone == res_svp)
 				continue;
+#endif
 
 			// Pack non-empty sub-slots into SoA arrays for 8-wide AVX2 frustum + squared-distance evaluation
 			constexpr u32 MAX_BATCH = 64;
@@ -472,15 +494,30 @@ void CDetailManager::UpdateVisibleM()
 
 				const u32 slot_res = (fcvPartial == res) ? u32(visMain[_i]) : res;
 				const u32 slot_res_svp = (bSVP && fcvPartial == res_svp) ? u32(visSvp[_i]) : res_svp;
+#if RENDER == R_R4
+				bool slotShadowRing = false;
+				if (shadowCasterRadius > 0.f)
+				{
+					const float rSum = shadowCasterRadius + sr[_i];
+					slotShadowRing = (distSqArr[_i] <= rSum * rSum);
+				}
+				if (fcvNone == slot_res && fcvNone == slot_res_svp && !slotShadowRing)
+					continue;
+#else
 				if (fcvNone == slot_res && fcvNone == slot_res_svp)
 					continue;
+#endif
 #ifndef _EDITOR
 				{
 					extern int ps_r__svp_stats;
 					extern u32 svp_stats_hom_tested;
 					extern u32 svp_stats_hom_rejected;
 					if (ps_r__svp_stats) _InterlockedIncrement(reinterpret_cast<volatile long*>(&svp_stats_hom_tested));
-					if (!RImplementation.HOM.visible(S.vis))
+					if (!RImplementation.HOM.visible(S.vis)
+#if RENDER == R_R4
+						&& !slotShadowRing
+#endif
+					)
 					{
 						if (ps_r__svp_stats) _InterlockedIncrement(reinterpret_cast<volatile long*>(&svp_stats_hom_rejected));
 						continue;

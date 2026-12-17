@@ -612,6 +612,14 @@ BOOL CCF_Shape::Contact(CObject* O)
 	}
 	else return FALSE;
 
+	// Guard against NaN / +Inf object spheres bypassing all 6 plane rejection tests below.
+	if (!_valid(S.P) || !_valid(S.R))
+	{
+		Msg("! [CCF_Shape::Contact] rejecting non-finite sphere for '%s' (P=%.2f,%.2f,%.2f R=%.3f) against '%s'",
+			*O->cName(), S.P.x, S.P.y, S.P.z, S.R, Owner() ? *Owner()->cName() : "<null>");
+		return FALSE;
+	}
+
 	// Get our matrix
 	const Fmatrix& XF = Owner()->XFORM();
 

@@ -2358,7 +2358,12 @@ void CActor::renderable_Render(IDSGraphManager* DM)
                     {
                         auto& v = pItem->object();
                         if (needAdjust)
+                        {
+                            // Compute this frame's world transform before applying the shadow offset;
+                            // otherwise v.renderable_Render() -> UpdateXForm() overwrites the offset.
+                            pItem->UpdateXForm();
                             v.XFORM().c.mad(diff, m);
+                        }
                         v.renderable_Render(DM);
                     }
 
@@ -2374,11 +2379,11 @@ void CActor::renderable_Render(IDSGraphManager* DM)
                         }
                     }
 
-                    // Move bolt
+                    // Move bolt (skip if already adjusted as ActiveItem above)
                     if (inventory().GetActiveSlot() == BOLT_SLOT)
                     {
                         auto bI = inventory().ItemFromSlot(BOLT_SLOT);
-                        if (bI)
+                        if (bI && bI != pItem)
                         {
                             auto& v = bI->object();
                             if (needAdjust)
