@@ -104,6 +104,8 @@ void main(uint3 id : SV_DispatchThreadID)
 
         float horizonCos0 = lowHorizonCos0;
         float horizonCos1 = lowHorizonCos1;
+        uint valid0 = 0u;
+        uint valid1 = 0u;
 
         [loop]
         for (uint step = 0; step < stepsPerSlice; ++step)
@@ -119,6 +121,7 @@ void main(uint3 id : SV_DispatchThreadID)
             float2 uv0 = uv + uvOffset;
             if (all(uv0 > 0.001f) && all(uv0 < 0.999f))
             {
+                valid0++;
                 float sampleZ0 = HIZ_SKY_DEPTH;
                 if (isHud)
                 {
@@ -157,6 +160,7 @@ void main(uint3 id : SV_DispatchThreadID)
             float2 uv1 = uv - uvOffset;
             if (all(uv1 > 0.001f) && all(uv1 < 0.999f))
             {
+                valid1++;
                 float sampleZ1 = HIZ_SKY_DEPTH;
                 if (isHud)
                 {
@@ -195,6 +199,23 @@ void main(uint3 id : SV_DispatchThreadID)
         float h1 =  FastAcos(clamp(horizonCos0, -1.0f, 1.0f));
         h0 = n + max(h0 - n, -NATIVE_HALF_PI);
         h1 = n + min(h1 - n,  NATIVE_HALF_PI);
+
+        // When one half of the horizon slice exits off-screen at a screen border, mirror the tangent-relative
+        // occlusion angle from the in-bounds opposite side (exact for tilted normals; prevents bright border rims).
+        if (valid0 < valid1)
+        {
+            float clipFrac = float(valid1 - valid0) / float(stepsPerSlice);
+            float occ1 = saturate((h0 - (n - NATIVE_HALF_PI)) / NATIVE_HALF_PI);
+            float mirroredH1 = (n + NATIVE_HALF_PI) - occ1 * NATIVE_HALF_PI;
+            h1 = min(h1, lerp(n + NATIVE_HALF_PI, mirroredH1, clipFrac * 0.95f));
+        }
+        else if (valid1 < valid0)
+        {
+            float clipFrac = float(valid0 - valid1) / float(stepsPerSlice);
+            float occ0 = saturate(((n + NATIVE_HALF_PI) - h1) / NATIVE_HALF_PI);
+            float mirroredH0 = (n - NATIVE_HALF_PI) + occ0 * NATIVE_HALF_PI;
+            h0 = max(h0, lerp(n - NATIVE_HALF_PI, mirroredH0, clipFrac * 0.95f));
+        }
 
         float iarc0 = (cosNorm + 2.0f * h0 * sin(n) - cos(2.0f * h0 - n)) * 0.25f;
         float iarc1 = (cosNorm + 2.0f * h1 * sin(n) - cos(2.0f * h1 - n)) * 0.25f;

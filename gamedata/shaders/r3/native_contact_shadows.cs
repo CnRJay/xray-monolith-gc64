@@ -43,6 +43,9 @@ void main(uint3 id : SV_DispatchThreadID)
     }
 
     bool isHud = IsAtmosHudTag(hudMask);
+    float mtl = UnpackGBufMtl(gpos.w);
+    bool isFlora = !isHud && (IsFloraMtl(mtl) || IsAtmosFloraTag(hudMask));
+
     float2 uv = (float2(id.xy) + 0.5f) * vScreenParams.zw;
     float3 viewPos = ReconstructViewPos(uv, viewZ);
 
@@ -69,8 +72,10 @@ void main(uint3 id : SV_DispatchThreadID)
         toSun = normalize(-vSunDirView.xyz);
     }
 
+    // Two-sided flora (grass/ferns/foliage) is lit on both sides by accum_sun_near/far,
+    // so never skip backlit flora pixels when tracing contact shadows.
     float nDotL = dot(viewN, toSun);
-    if (nDotL <= 0.01f)
+    if (!isFlora && nDotL <= 0.01f)
     {
         g_ContactOut[id.xy] = 1.0f;
         return;
@@ -79,9 +84,9 @@ void main(uint3 id : SV_DispatchThreadID)
     // Distance-scaled ray length: tight & precise on HUD weapons/hands, proportional in the world
     float rayLen = isHud
         ? vContactParams.w
-        : (clamp(viewZ * 0.042f, 0.35f, isDynLight ? 0.85f : 3.0f) * vContactParams.x);
+        : (clamp(viewZ * 0.040f, 0.32f, isDynLight ? 0.80f : 2.2f) * vContactParams.x);
     if (isDynLight)
-        rayLen = min(rayLen, min(maxDynDist * 0.65f, 0.85f));
+        rayLen = min(rayLen, min(maxDynDist * 0.65f, 0.80f));
 
     // Prevent ray from crossing behind the near camera plane
     if (toSun.z < -1e-4f)
@@ -90,9 +95,10 @@ void main(uint3 id : SV_DispatchThreadID)
         rayLen = min(rayLen, maxToNear * 0.85f);
     }
 
-    // Normal offset bias prevents sloped-surface self-intersection
+    // Normal offset bias prevents sloped-surface self-intersection (use sun-facing normal for two-sided flora)
+    float3 biasN = (isFlora && nDotL < 0.0f) ? -viewN : viewN;
     float normalBias = isHud ? 0.0045f : (0.014f + viewZ * 0.0018f);
-    float3 rayOrigin = viewPos + viewN * normalBias;
+    float3 rayOrigin = viewPos + biasN * normalBias;
     float3 rayEnd = rayOrigin + toSun * rayLen;
 
     float3 startScr = ProjectViewPosToUV(rayOrigin);
@@ -100,7 +106,7 @@ void main(uint3 id : SV_DispatchThreadID)
     float3 rayDelta = endScr - startScr;
 
     // Cap maximum screen-space travel to avoid overly coarse steps when looking near the sun
-    float maxScreenTravel = isHud ? 0.14f : 0.22f;
+    float maxScreenTravel = isHud ? 0.14f : 0.18f;
     float screenLen = length(rayDelta.xy);
     if (screenLen > maxScreenTravel)
         rayDelta *= (maxScreenTravel / screenLen);
@@ -108,13 +114,11 @@ void main(uint3 id : SV_DispatchThreadID)
     uint numSteps = uint(clamp(vContactParams.y, 4.0f, 24.0f));
     float invSteps = 1.0f / float(numSteps);
 
-    // Use deterministic spatial STBN (frame 0) for both sun and dynamic-light contact shadows:
-    // the spatial bilateral denoiser has no temporal accumulation, so per-frame STBN rotation caused
-    // visible binary hit/miss strobing on 1-2 px thin geometry (ladders, roof caps, wooden signs).
+    // Deterministic spatial STBN (frame 0) avoids binary hit/miss strobing on 1-2 px thin geometry
     float4 noise = SampleSTBN(g_STBN, id.xy, 0u);
     float jitter = noise.z;
 
-    float baseThickness = isHud ? 0.028f : (vContactParams.z + viewZ * 0.022f);
+    float baseThickness = isHud ? 0.028f : (vContactParams.z + viewZ * 0.020f);
     float depthBias = isHud ? 0.003f : (0.010f + viewZ * 0.0015f);
 
     float occlusion = 0.0f;
@@ -122,10 +126,13 @@ void main(uint3 id : SV_DispatchThreadID)
     [loop]
     for (uint s = 0; s < numSteps; ++s)
     {
-        float t = (float(s) + 0.25f + jitter * 0.50f) * invSteps;
+        // Front-loaded step spacing starts ~1.2px from pixel center so border pixels still march in-bounds
+        // and tight grass-root / crevice contacts are resolved accurately.
+        float u = (float(s) + 0.12f + jitter * 0.36f) * invSteps;
+        float t = lerp(u, u * u, 0.45f);
         float3 cur = startScr + rayDelta * t;
 
-        if (any(cur.xy < 0.001f) || any(cur.xy > 0.999f) || cur.z <= 0.05f)
+        if (any(cur.xy < 0.0005f) || any(cur.xy > 0.9995f) || cur.z <= 0.05f)
             break;
 
         if (isHud)
@@ -143,10 +150,8 @@ void main(uint3 id : SV_DispatchThreadID)
                 float delta = cur.z - sampleZ;
                 if (delta > depthBias && delta < baseThickness)
                 {
-                    float rayFade = 1.0f - smoothstep(0.68f, 1.0f, t);
-                    float2 edge = min(cur.xy, 1.0f - cur.xy);
-                    float edgeFade = saturate(min(edge.x, edge.y) * 32.0f);
-                    occlusion = max(occlusion, rayFade * edgeFade);
+                    float rayFade = 1.0f - smoothstep(0.60f, 1.0f, t);
+                    occlusion = max(occlusion, rayFade);
                     if (occlusion > 0.98f)
                         break;
                 }
@@ -154,20 +159,17 @@ void main(uint3 id : SV_DispatchThreadID)
         }
         else
         {
-            // Use Hi-Z mip 1 for fast coarse rejection on mid-to-far steps, mip 0 for exact contact (HUD-excluded)
-            float coarseZ = g_HiZ.SampleLevel(g_SmpPoint, cur.xy, (s > 4u) ? 1.0f : 0.0f).x;
+            // Mip 0 for near steps, Hi-Z Mip 1 for outer steps so thin foliage/grass blades are caught reliably
+            float hizMip = (s <= 3u) ? 0.0f : 1.0f;
+            float coarseZ = g_HiZ.SampleLevel(g_SmpPoint, cur.xy, hizMip).x;
             if (coarseZ < cur.z - depthBias)
             {
-                float sampleZ = g_HiZ.SampleLevel(g_SmpPoint, cur.xy, 0.0f).x;
+                float sampleZ = (hizMip > 0.5f) ? g_HiZ.SampleLevel(g_SmpPoint, cur.xy, 0.0f).x : coarseZ;
                 float delta = cur.z - sampleZ;
                 if (delta > depthBias && delta < baseThickness)
                 {
-                    // Softly fade hits near ray end and screen borders for seamless cascade transition
-                    float rayFade = 1.0f - smoothstep(0.68f, 1.0f, t);
-                    float2 edge = min(cur.xy, 1.0f - cur.xy);
-                    float edgeFade = saturate(min(edge.x, edge.y) * 32.0f);
-                    float hitWeight = rayFade * edgeFade;
-                    occlusion = max(occlusion, hitWeight);
+                    float rayFade = 1.0f - smoothstep(0.66f, 1.0f, t);
+                    occlusion = max(occlusion, rayFade);
                     if (occlusion > 0.98f)
                         break;
                 }
@@ -176,7 +178,7 @@ void main(uint3 id : SV_DispatchThreadID)
     }
 
     // Soft grazing & distance fade
-    float grazingFade = smoothstep(0.01f, 0.14f, nDotL);
+    float grazingFade = isFlora ? 1.0f : smoothstep(0.01f, 0.14f, nDotL);
     float distFade = isHud ? 1.0f : (1.0f - smoothstep(130.0f, 180.0f, viewZ));
     float shadow = 1.0f - saturate(occlusion * vMisc.w * grazingFade * distFade);
     g_ContactOut[id.xy] = shadow;

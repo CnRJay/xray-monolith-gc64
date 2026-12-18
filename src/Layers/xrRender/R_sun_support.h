@@ -183,25 +183,27 @@ public:
 			Fplane plane;
 			plane.build(view_ray.P, perp_light_to_view);
 
-			float max_dist = -1000;
+			float max_dist = -1000.f;
 			for (u32 i = 0; i < view_frustum_rays.size(); ++i)
 				max_dist = _max(plane.classify(view_frustum_rays[i].P), max_dist);
 
-			for (u32 i = 0; i < view_frustum_rays.size(); ++i)
+			bool plane_valid = (max_dist > -1000.f);
+			for (u32 i = 0; plane_valid && i < view_frustum_rays.size(); ++i)
 			{
-				Fvector P = view_frustum_rays[i].P;
-				P.mad(view_frustum_rays[i].D, 5);
-
-				if (plane.classify(P) > max_dist)
+				// Every view frustum corner ray must head into (or stay parallel to) the
+				// non-culled half-space (dot(n, D) <= 0); otherwise this near-clip plane
+				// slices into the visible frustum and drops live shadow casters near screen edges.
+				if (plane.n.dotproduct(view_frustum_rays[i].D) > 0.f)
 				{
-					max_dist = 0.f;
+					plane_valid = false;
 					break;
 				}
 			}
 
-			if (max_dist > -1000)
+			if (plane_valid)
 			{
-				plane.d += max_dist;
+				// Shift plane outward so every near-plane corner satisfies plane.classify(P) <= 0
+				plane.d -= max_dist;
 				dest.push_back(plane);
 			}
 		}

@@ -247,9 +247,12 @@ void CNativeGraphics::ReleaseSizeResources()
 	_RELEASE(m_contactRawSrv);
 	_RELEASE(m_contactRawTex);
 
-	_RELEASE(m_contactResolvedUav);
-	_RELEASE(m_contactResolvedSrv);
-	_RELEASE(m_contactResolvedTex);
+	for (int i = 0; i < 2; ++i)
+	{
+		_RELEASE(m_contactResolvedUav[i]);
+		_RELEASE(m_contactResolvedSrv[i]);
+		_RELEASE(m_contactResolvedTex[i]);
+	}
 
 	_RELEASE(m_ssrRawUav);
 	_RELEASE(m_ssrRawSrv);
@@ -295,6 +298,7 @@ void CNativeGraphics::ReleaseSizeResources()
 	m_hizMipCount = 0;
 	m_prevViewProjValid = false;
 	m_historyValid = false;
+	m_contactHistoryValid = false;
 	m_ssrHistoryValid = false;
 	m_taaHistoryValid = false;
 	m_hizBuiltThisFrame = false;
@@ -937,9 +941,10 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 		return false;
 	}
 
-	// Contact Shadows buffers
+	// Contact Shadows buffers (raw R8_UNORM + double-buffered R16G16_FLOAT shadow & signed depth for temporal stability)
 	if (!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R8_UNORM, &m_contactRawTex, &m_contactRawSrv, &m_contactRawUav) ||
-		!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R8_UNORM, &m_contactResolvedTex, &m_contactResolvedSrv, &m_contactResolvedUav))
+		!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R16G16_FLOAT, &m_contactResolvedTex[0], &m_contactResolvedSrv[0], &m_contactResolvedUav[0]) ||
+		!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R16G16_FLOAT, &m_contactResolvedTex[1], &m_contactResolvedSrv[1], &m_contactResolvedUav[1]))
 	{
 		ReleaseSizeResources();
 		return false;
@@ -991,12 +996,14 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 
 	const FLOAT neutralGtao[4] = { 0.0f, 0.5f, 1.0f, 1.0f };
 	const FLOAT neutralShadow[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+	const FLOAT neutralContactHist[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
 	const FLOAT zero4[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 	HW.pContext->ClearUnorderedAccessViewFloat(m_gtaoRawUav, neutralGtao);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_gtaoResolvedUav[0], neutralGtao);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_gtaoResolvedUav[1], neutralGtao);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_contactRawUav, neutralShadow);
-	HW.pContext->ClearUnorderedAccessViewFloat(m_contactResolvedUav, neutralShadow);
+	HW.pContext->ClearUnorderedAccessViewFloat(m_contactResolvedUav[0], neutralContactHist);
+	HW.pContext->ClearUnorderedAccessViewFloat(m_contactResolvedUav[1], neutralContactHist);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_ssrRawUav, zero4);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_ssrMetaUav, zero4);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_ssrResolvedUav[0], zero4);
@@ -1018,6 +1025,7 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	m_hizMipCount = mips;
 	m_prevViewProjValid = false;
 	m_historyValid = false;
+	m_contactHistoryValid = false;
 	m_ssrHistoryValid = false;
 	m_taaHistoryValid = false;
 	Msg("* [NATIVE_GFX] Allocated Hi-Z (%ux%u, %u mips), XeGTAO, Contact Shadows, GGX SSR, TAA+RCAS, and 6-Mip Karis Bloom.",
@@ -1266,7 +1274,9 @@ void CNativeGraphics::DispatchContactShadows(ID3D11ShaderResourceView* posSrv, I
 	const float userLen = clampr(ps_r4_native_contact_shadows_len, 0.2f, 3.0f);
 	const float compatLen = (ps_ssfx_sss.x > 0.05f) ? clampr(ps_ssfx_sss.x, 0.35f, 2.5f) : 1.0f;
 
+	const float contactTemporal = (m_contactHistoryValid && !isSVP) ? 0.45f : 0.0f;
 	m_cbData.vSunDirView.set(sunDirView.x, sunDirView.y, sunDirView.z, sunActive);
+	m_cbData.vGtaoExtra.z = contactTemporal;
 	m_cbData.vGtaoExtra.w = float(m_frameCounter & 63u);
 	m_cbData.vContactParams.set(userLen * compatLen, kStepsByQuality[q], 0.055f, 0.18f * userLen);
 	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, 0.0f, 0.92f);
@@ -1293,13 +1303,16 @@ void CNativeGraphics::DispatchContactShadows(ID3D11ShaderResourceView* posSrv, I
 		UnbindComputeSlots();
 	}
 
-	// Pass 2: 3x3 depth+normal edge-preserving bilateral denoise
+	// Pass 2: 3x3 depth+normal edge-preserving bilateral denoise + border-aware temporal stabilization
+	const u32 prevIdx = m_contactCurrentIdx;
+	const u32 curIdx = 1u - prevIdx;
 	{
-		ID3D11ShaderResourceView* srvs[2] = { m_contactRawSrv, posSrv };
+		ID3D11ShaderResourceView* srvs[4] = { m_contactRawSrv, posSrv, m_contactResolvedSrv[prevIdx], motionVecSrv };
 		HW.pContext->CSSetShader(msaa ? m_csContactDenoiseMsaa : m_csContactDenoise, nullptr, 0);
 		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
-		HW.pContext->CSSetShaderResources(0, 2, srvs);
-		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_contactResolvedUav, nullptr);
+		HW.pContext->CSSetShaderResources(0, 4, srvs);
+		HW.pContext->CSSetSamplers(0, 1, &m_smpLinearClamp);
+		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_contactResolvedUav[curIdx], nullptr);
 		HW.pContext->Dispatch(gx, gy, 1u);
 		UnbindComputeSlots();
 	}
@@ -1308,6 +1321,8 @@ void CNativeGraphics::DispatchContactShadows(ID3D11ShaderResourceView* posSrv, I
 	for (auto* rtv : oldRtvs) _RELEASE(rtv);
 	_RELEASE(oldDsv);
 
+	m_contactCurrentIdx = curIdx;
+	m_contactHistoryValid = true;
 	m_contactBuiltThisFrame = true;
 }
 
@@ -1468,7 +1483,7 @@ void CNativeGraphics::ExportContactShadows(ID3D11RenderTargetView* dstRtv, u32 w
 	if (!m_contactBuiltThisFrame || !dstRtv)
 		return;
 	PIX_EVENT(NATIVE_CONTACT_EXPORT);
-	DrawFullscreenApply(dstRtv, m_contactResolvedSrv, nullptr, nullptr, nullptr, width, height, 2, 0, false);
+	DrawFullscreenApply(dstRtv, m_contactResolvedSrv[m_contactCurrentIdx], nullptr, nullptr, nullptr, width, height, 2, 0, false);
 }
 
 void CNativeGraphics::ApplyContactShadowsToAccumulator(ID3D11RenderTargetView* accumRtv, u32 width, u32 height)
@@ -1476,7 +1491,7 @@ void CNativeGraphics::ApplyContactShadowsToAccumulator(ID3D11RenderTargetView* a
 	if (!m_contactBuiltThisFrame || !accumRtv)
 		return;
 	PIX_EVENT(NATIVE_CONTACT_APPLY);
-	DrawFullscreenApply(accumRtv, m_contactResolvedSrv, nullptr, nullptr, nullptr, width, height, 3, 1, false);
+	DrawFullscreenApply(accumRtv, m_contactResolvedSrv[m_contactCurrentIdx], nullptr, nullptr, nullptr, width, height, 3, 1, false);
 }
 
 void CNativeGraphics::ApplyNightContactShadowsToScene(ID3D11RenderTargetView* sceneRtv, ID3D11ShaderResourceView* posSrv,
@@ -1485,7 +1500,7 @@ void CNativeGraphics::ApplyNightContactShadowsToScene(ID3D11RenderTargetView* sc
 	if (!m_contactBuiltThisFrame || !sceneRtv || !posSrv)
 		return;
 	PIX_EVENT(NATIVE_NIGHT_CONTACT_APPLY);
-	DrawFullscreenApply(sceneRtv, m_contactResolvedSrv, posSrv, nullptr, nullptr, width, height, 4, 1, msaa);
+	DrawFullscreenApply(sceneRtv, m_contactResolvedSrv[m_contactCurrentIdx], posSrv, nullptr, nullptr, width, height, 4, 1, msaa);
 }
 
 void CNativeGraphics::DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* diffuseSrv,
