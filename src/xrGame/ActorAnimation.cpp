@@ -25,8 +25,6 @@
 #include "CharacterPhysicsSupport.h"
 #include "PHMovementControl.h"
 
-BOOL g_prone_hitbox_fix = TRUE;
-
 static const float y_spin0_factor = 0.0f;
 static const float y_spin1_factor = 0.4f;
 static const float y_shoulder_factor = 0.4f;
@@ -47,7 +45,7 @@ void CActor::ProneRootCallback(CBoneInstance* B)
 {
 	CActor* A = static_cast<CActor*>(B->callback_param());
 	VERIFY(A);
-	if (!g_prone_hitbox_fix || (!A->g_Alive() && A->PPhysicsShell()) || A->Holder() || A->m_fProneFactor <= EPS_S)
+	if ((!A->g_Alive() && A->PPhysicsShell()) || A->Holder() || A->m_fProneFactor <= EPS_S)
 		return;
 
 	const float t = A->m_fProneFactor;
@@ -77,7 +75,7 @@ void CActor::ProneThighCallback(CBoneInstance* B)
 {
 	CActor* A = static_cast<CActor*>(B->callback_param());
 	VERIFY(A);
-	if (!g_prone_hitbox_fix || (!A->g_Alive() && A->PPhysicsShell()) || A->Holder() || A->m_fProneFactor <= EPS_S)
+	if ((!A->g_Alive() && A->PPhysicsShell()) || A->Holder() || A->m_fProneFactor <= EPS_S)
 		return;
 
 	// Step 1: self-level pitch in YZ (local +X = mTransform.i points hip -> knee) flat back along -Z.
@@ -104,7 +102,7 @@ void CActor::ProneCalfCallback(CBoneInstance* B)
 {
 	CActor* A = static_cast<CActor*>(B->callback_param());
 	VERIFY(A);
-	if (!g_prone_hitbox_fix || (!A->g_Alive() && A->PPhysicsShell()) || A->Holder() || A->m_fProneFactor <= EPS_S)
+	if ((!A->g_Alive() && A->PPhysicsShell()) || A->Holder() || A->m_fProneFactor <= EPS_S)
 		return;
 
 	// Step 1: self-level pitch in YZ (local +X = mTransform.i points knee -> ankle) flat back along -Z.
@@ -128,7 +126,7 @@ void CActor::ProneCalfCallback(CBoneInstance* B)
 
 bool CActor::IsPronePoseActive() const
 {
-	if (!g_prone_hitbox_fix || !g_Alive() || m_holder || (mstate_real & mcClimb))
+	if (!g_Alive() || m_holder || (mstate_real & mcClimb))
 		return false;
 	if (!(mstate_real & mcCrouch))
 		return false;
@@ -156,7 +154,7 @@ bool CActor::IsPronePoseActive() const
 void CActor::UpdatePronePose(float dt)
 {
 	const float prev = m_fProneFactor;
-	if (!g_prone_hitbox_fix || m_holder || (mstate_real & mcClimb) || (!g_Alive() && PPhysicsShell()))
+	if (m_holder || (mstate_real & mcClimb) || (!g_Alive() && PPhysicsShell()))
 	{
 		m_fProneFactor = 0.f;
 		m_fProneCrawlBlend = 0.f;

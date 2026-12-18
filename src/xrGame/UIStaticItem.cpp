@@ -75,6 +75,8 @@ void CUIStaticItem::RenderInternal(const Fvector2& in_pos)
 
 	Fvector2 ts;
 	UIRender->GetActiveTextureResolution(ts);
+	if (ts.x <= 0.0f || ts.y <= 0.0f)
+		return;
 
 	if (!uFlags.test(flValidSize))
 		SetSize(ts);
@@ -171,6 +173,8 @@ void CUIStaticItem::RenderInternal(float angle)
 	Fvector2 hp;
 
 	UIRender->GetActiveTextureResolution(ts);
+	if (ts.x <= 0.0f || ts.y <= 0.0f)
+		return;
 	hp.set(0.5f / ts.x, 0.5f / ts.y);
 
 	if (!uFlags.test(flValidSize))
@@ -292,6 +296,8 @@ void CUIStaticItem::RenderClipped(const Frect& clip_client_rect)
 	{
 		UIRender->SetShader(*hShader);
 		UIRender->GetActiveTextureResolution(ts);
+		if (ts.x <= 0.0f || ts.y <= 0.0f)
+			return;
 		shader_bound = true;
 		if (!uFlags.test(flValidTextureRect))
 			SetTextureRect(Frect().set(0, 0, ts.x, ts.y));
@@ -324,6 +330,8 @@ void CUIStaticItem::RenderClipped(const Frect& clip_client_rect)
 	{
 		UIRender->SetShader(*hShader);
 		UIRender->GetActiveTextureResolution(ts);
+		if (ts.x <= 0.0f || ts.y <= 0.0f)
+			return;
 		if (!uFlags.test(flValidTextureRect))
 			SetTextureRect(Frect().set(0, 0, ts.x, ts.y));
 	}
