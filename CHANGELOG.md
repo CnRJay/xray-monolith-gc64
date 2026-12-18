@@ -6,15 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
-## [Unreleased]
+## [1.0.3] - 2026-12-18
+
+**New**
+- Renamed graphics and upscaling menu options to standard game names (TAA, DLAA, FSR Native AA, Ambient Occlusion, Global Illumination, Contact Shadows, etc.)
 
 **Fixes**
-- Fixed missing visuals inside PIP scopes (bullet holes and wallmarks, dynamic rain wet surfaces, dynamic lights with `r__mt_decouple 0`, indirect lighting consistency, and faded portals/scripted 3D UI disappearing from the main view while scoped)
-- Fixed bright white edges on grass near screen borders and disappearing sun shadows near the edges of the screen when looking toward the sun
-- Fixed dark halos and ghosting trails around held weapons and moving characters with native ambient occlusion (`r4_native_gtao`) and native TAA (`r4_native_taa`)
-- Fixed oversharpened fence/roof edges and slightly soft distant textures when using TAA (fixed RCAS anti-ringing, tuned TAA blending, and added automatic mipmap bias for TAA/DLAA/FSR Native AA)
-- Fixed overly dark lighting and atmosphere on Atmospherics 2.69 and G.A.M.M.A. (fixed G-Buffer normal/hemi decoding, removed the low auto-exposure cap, restored `r2_sun_lumscale` for affected configs, and rebalanced AO and volumetric fog brightness)
-- Fixed heat/anomaly distortion blur and optional Atmospherics clarity sampling a blank blur buffer when native bloom and volumetric fog are enabled
+- Fixed bullet holes, wallmarks, rain wetness, and dynamic lights not showing up properly inside PIP scopes
+- Fixed bright white edges on grass near screen borders and sun shadows disappearing near screen edges when looking toward the sun
+- Fixed dark halos and ghosting trails around held weapons and moving characters with Ambient Occlusion and TAA
+- Fixed oversharpened fence and roof edges and slightly soft distant textures when using TAA
+- Fixed overly dark lighting and atmosphere on Atmospherics 2.69 and G.A.M.M.A.
+- Fixed heat/anomaly distortion blur and optional Atmospherics clarity looking blank when bloom and volumetric fog are on
 
 ---
 
