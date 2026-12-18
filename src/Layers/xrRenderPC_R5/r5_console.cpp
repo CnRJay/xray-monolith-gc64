@@ -21,7 +21,7 @@ u32              svp_stats_pkt_hit = 0;
 u32              svp_stats_pkt_miss = 0;
 bool             g_svp_defer_detail_clear = false;
 
-// DX12-specific cvars (ALL Ray Tracing options default OFF for public release)
+// DX12-specific cvars (Master r5_dxr defaults OFF for public release; core RT sub-toggles are pre-armed so enabling r5_dxr works in 1 click)
 int ps_r5_debug_layer = 0;
 int ps_r5_async_compute = 1;
 int ps_r5_mesh_shaders = 1;
@@ -31,11 +31,11 @@ int ps_r5_directstorage = 1;
 int ps_r5_sampler_feedback = 1;
 int ps_r5_mt_cmdlist = 1;
 int ps_r5_dxr = 0;
-int ps_r5_dxr_shadows = 0;
+int ps_r5_dxr_shadows = 1;
 int ps_r5_dxr_ao = 0;
-int ps_r5_dxr_reflections = 0;
-int ps_r5_dxr_gi = 0;
-int ps_r5_dxr_dyn_lights = 0;
+int ps_r5_dxr_reflections = 1;
+int ps_r5_dxr_gi = 1;
+int ps_r5_dxr_dyn_lights = 1;
 int ps_r5_dxr_dynamic_tlas = 0;
 int ps_r5_dxr_quality = 1;
 int ps_r5_gpu_driven_gbuf = 1;

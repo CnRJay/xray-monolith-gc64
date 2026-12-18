@@ -2245,25 +2245,25 @@
 		<text>Ray-Traced Sun Shadows</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_shadows_desc">
-		<text>Traces hardware ray-traced soft contact-hardening sun shadows across world geometry with zero shadow map acne.\nDefault: Off. (r5_dxr_shadows)</text>
+		<text>Traces hardware ray-traced soft contact-hardening sun shadows across world geometry with zero shadow map acne. Requires Hardware Ray Tracing (DXR) enabled.\nDefault: On when DXR is enabled. (r5_dxr_shadows)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_dyn_lights">
 		<text>Ray-Traced Dynamic Light Shadows</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_dyn_lights_desc">
-		<text>Replaces rasterized shadow maps for nearby campfires, lamps, and flashlights with smooth area-light ray-traced soft shadows and cuts shadow draw calls.\nDefault: Off. (r5_dxr_dyn_lights)</text>
+		<text>Replaces rasterized shadow maps for nearby campfires, lamps, and flashlights with smooth area-light ray-traced soft shadows and cuts shadow draw calls. Requires Hardware Ray Tracing (DXR) enabled.\nDefault: On when DXR is enabled. (r5_dxr_dyn_lights)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_reflections">
 		<text>Ray-Traced Reflections</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_reflections_desc">
-		<text>Combines screen-space reflections with hardware ray tracing, real hit-surface textures, and a world radiance cache for accurate off-screen reflections on puddles, wet asphalt, and metal surfaces.\nDefault: Off. (r5_dxr_reflections)</text>
+		<text>Combines screen-space reflections with hardware ray tracing, real hit-surface textures, and a world radiance cache for accurate off-screen reflections on puddles, wet asphalt, and metal surfaces. Requires Hardware Ray Tracing (DXR) enabled.\nDefault: On when DXR is enabled. (r5_dxr_reflections)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_gi">
 		<text>Ray-Traced Global Illumination</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_gi_desc">
-		<text>Uses hardware ray tracing with textured off-screen hit shading and a multi-bounce world radiance cache for realistic indirect lighting and color bleed with zero wall leaks.\nDefault: Off. (r5_dxr_gi)</text>
+		<text>Uses hardware ray tracing with textured off-screen hit shading and a multi-bounce world radiance cache for realistic indirect lighting and color bleed with zero wall leaks. Requires Hardware Ray Tracing (DXR) enabled.\nDefault: On when DXR is enabled. (r5_dxr_gi)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_ao">
 		<text>Ray-Traced Ambient Occlusion</text>
