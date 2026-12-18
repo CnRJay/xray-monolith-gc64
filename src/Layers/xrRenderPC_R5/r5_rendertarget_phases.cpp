@@ -403,6 +403,7 @@ void CRenderTarget::phase_wallmarks()
 {
 	u_setrt(rt_Color, nullptr, nullptr, baseZB);
 	RCache.set_Stencil(TRUE, D3DCMP_LESSEQUAL, 0x01, 0xff, 0x00);
+	RCache.set_CullMode(CULL_CCW);
 	RCache.set_ColorWriteEnable(D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
 }
 
@@ -1369,8 +1370,9 @@ void CRenderTarget::phase_combine()
 			phase_ssfx_ao();
 		}
 
-		const bool use_native_world_gi = (!svp_pass && ps_r4_native_graphics && ps_r4_native_world_gi &&
-			ps_r4_native_world_gi_intensity > 0.001f && m_native_world_gi && hasHiZ &&
+		const bool native_world_gi_enabled = (ps_r4_native_graphics && ps_r4_native_world_gi &&
+			ps_r4_native_world_gi_intensity > 0.001f);
+		const bool use_native_world_gi = (!svp_pass && native_world_gi_enabled && m_native_world_gi && hasHiZ &&
 			posRt && colRt && accRt && m_native_gfx->GetSTBNTex());
 		const bool use_dxr_gi = (use_native_world_gi && ps_r5_dxr && ps_r5_dxr_gi &&
 			CDxrManagerDX12::Instance().IsReady() && m_native_gfx->GetHiZTex() != nullptr);
@@ -1425,7 +1427,15 @@ void CRenderTarget::phase_combine()
 					accRt, posRt, colRt, aoForWgi, Width, Height);
 			}
 		}
-		else if (!svp_pass && RImplementation.o.ssfx_il && ps_ssfx_il.y > 0.0f && s_ssfx_ao)
+		else if (svp_pass && native_world_gi_enabled)
+		{
+			if (rt_ssfx_il && !m_ssfx_il_cleared)
+			{
+				clear_rt_neutral(rt_ssfx_il, 0.0f, 0.0f, 0.0f, 0.0f);
+				m_ssfx_il_cleared = true;
+			}
+		}
+		else if (RImplementation.o.ssfx_il && ps_ssfx_il.y > 0.0f && s_ssfx_ao)
 		{
 			ssfx_PrevPos_Required = true;
 			m_ssfx_il_cleared = false;
@@ -2164,8 +2174,8 @@ void CRenderTarget::phase_combine()
 		RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 	}
 
-	// Lens flares over final tonemapped frame
-	if (isMain && g_pGamePersistent && ps_r2_anomaly_flags.test(R2_AN_FLAG_FLARES) && ps_r2_heatvision == 0)
+	// Lens flares over final tonemapped frame (both main and SVP, matching DX11)
+	if (g_pGamePersistent && ps_r2_anomaly_flags.test(R2_AN_FLAG_FLARES) && ps_r2_heatvision == 0)
 		g_pGamePersistent->Environment().RenderFlares();
 
 	phase_bus(ShaderBus::stage_post);

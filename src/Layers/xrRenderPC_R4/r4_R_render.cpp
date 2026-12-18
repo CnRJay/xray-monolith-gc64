@@ -576,6 +576,10 @@ void CRender::ExtractFrame()
 
 	extract_lights_for_rt();
 
+	m_rt_rain = (ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF) && is_raining());
+	if (m_rt_rain)
+		extract_rain_smap();
+
 	phase = PHASE_NORMAL;
 	m_rt_bSUN = bSUN;
 	m_rt_svp = svp;
@@ -1270,7 +1274,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 			svp_stats::cpu_end(svp_stats::CPU_HUD);
 		}
 		Target->phase_scene_end();
-		if (GMBase.bus_mask_runs()) GMBase.r_dsgraph_render_bus_mask(clearGraph);
+		if (Target == TargetMain && GMBase.bus_mask_runs()) GMBase.r_dsgraph_render_bus_mask(clearGraph);
 	}
 
 	if (svp_cull)
@@ -1316,9 +1320,16 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		Target->phase_ssfx_build_terrain();
 	}
 
-	if (ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF))
+	if (ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF) && (!preExtracted || m_rt_rain))
 	{
 		PIX_EVENT(DEFER_RAIN);
+		if (Target == TargetMain)
+		{
+			if (preExtracted)
+				shadowmap_rain_submit();
+			else
+				shadowmap_rain();
+		}
 		render_rain();
 	}
 
@@ -1897,11 +1908,12 @@ void CRender::render_forward()
 		//	Igor: we don't want to render old lods on next frame.
 		GMBase.r_dsgraph_render_static(1, fwd_clear); // normal level, secondary priority
 		CParticlesAsync::Wait();
-		if (GMBase.bus_mask_runs()) GMBase.r_dsgraph_bus_keep_forward();
+		const bool busFwd = (Target == TargetMain) && GMBase.bus_mask_runs();
+		if (busFwd) GMBase.r_dsgraph_bus_keep_forward();
 		GMBase.r_dsgraph_render_dynamic(1, fwd_clear);
-		GMBase.fade_render(); // faded-portals
+		GMBase.fade_render(fwd_clear); // faded-portals
 		GMBase.r_dsgraph_render_sorted(false); // strict-sorted geoms
-		if (GMBase.bus_mask_runs()) GMBase.r_dsgraph_render_bus_forward();
+		if (busFwd) GMBase.r_dsgraph_render_bus_forward();
 		//g_pGamePersistent->Environment().RenderLast(); // rain/thunder-bolts (already drawn before render_forward in phase_combine)
 
 		// Item and camera attachment UI draws before the sorted HUD so nearer glass and the post chain cover it

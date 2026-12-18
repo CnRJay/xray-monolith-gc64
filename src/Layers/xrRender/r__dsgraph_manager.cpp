@@ -126,7 +126,7 @@ void CDSGraphManager::destroy		()
 }
 extern float r_ssaDISCARD			;
 extern float r_ssaLOD_A, r_ssaLOD_B ;
-void CDSGraphManager::fade_render	()
+void CDSGraphManager::fade_render	(bool _clear)
 {
 	xrCriticalSectionGuard guard(&P_CS);
 	if (!f_portals.size()) return;
@@ -186,6 +186,7 @@ void CDSGraphManager::fade_render	()
 	RCache.Render					(D3DPT_TRIANGLELIST,_offset,_pcount);
 	RCache.set_CullMode				(CULL_CCW);
 
-	// cleanup
-	f_portals.clear					();
+	// cleanup (keep shared list on SVP forward pass so main pass renders faded portals too)
+	if (_clear)
+		f_portals.clear				();
 }

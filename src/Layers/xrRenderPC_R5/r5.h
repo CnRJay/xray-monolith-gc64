@@ -220,7 +220,7 @@ public:
 	Fmatrix  rainwet_cull_xform = Fidentity;
 	CDSGraphManager GMRainWet = CDSGraphManager(u32(0), u32(STYPE_RENDERABLE), { true, false, false, false, true, false, false });
 
-	IC CDSGraphManager& ActiveGM() { return Device.m_SecondViewport.IsSVPFrame() ? GMBaseSVP : GMBase; }
+	IC CDSGraphManager& ActiveGM() { return GMBase; }
 
 	xr_task_group main_task_static, main_task_dynamic, sun_cascades_task;
 

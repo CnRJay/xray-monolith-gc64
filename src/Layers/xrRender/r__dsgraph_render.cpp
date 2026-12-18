@@ -1041,11 +1041,11 @@ void CDSGraphManager::r_dsgraph_render_cam_ui()
 // strict-sorted render
 void CDSGraphManager::r_dsgraph_render_sorted(bool render_hud)
 {
-	r_dsgraph_render_ui();
+	// combine order, only the last pass (main) clears the shared sorted/UI lists, else main loses them
+	const bool clear_sorted = svp_clear_shared_list(true);
+	r_dsgraph_render_ui(clear_sorted);
 	{
 		PROF_EVENT("r_dsgraph_render_sorted");
-		// combine order, only the last pass (main) clears the shared sorted list, else main loses translucents
-		const bool clear_sorted = svp_clear_shared_list(true);
 		r_dsgraph_render_graph_sorted(RGraph.mapStaticSorted.Sorted, clear_sorted);
 		r_dsgraph_render_graph_sorted(RGraph.mapDynamicSorted.Sorted, clear_sorted);
 		r_dsgraph_render_graph_sorted(RGraph.mapCustomFOVSorted.Sorted, clear_sorted);
@@ -1755,12 +1755,13 @@ void CDSGraphManager::r_dsgraph_render_ui_3d_batch(SUI3DIconBatch& batch)
         batch.owned_transforms, batch.view, batch.project);
 }
 
-void CDSGraphManager::r_dsgraph_render_ui()
+void CDSGraphManager::r_dsgraph_render_ui(bool _clear)
 {
 	// Capture may run on workers; UI drawing touches RCache and runs here on the render thread.
 	for (IRenderable* object : renderable_ui)
 		object->renderable_RenderUI();
-	renderable_ui.clear();
+	if (_clear)
+		renderable_ui.clear();
 }
 
 template void CDSGraphManager::r_dsgraph_render_graph<false>(RenderQueueArray&, u32, bool, bool, u8);

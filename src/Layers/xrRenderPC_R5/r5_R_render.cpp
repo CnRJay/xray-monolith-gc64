@@ -1614,7 +1614,7 @@ void CRender::render_forward()
 	if (busFwd)
 		GMBase.r_dsgraph_bus_keep_forward();
 	GMBase.r_dsgraph_render_dynamic(1, fwd_clear);
-	GMBase.fade_render();
+	GMBase.fade_render(fwd_clear);
 	GMBase.r_dsgraph_render_sorted(false);
 	if (busFwd)
 		GMBase.r_dsgraph_render_bus_forward();

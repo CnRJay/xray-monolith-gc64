@@ -219,7 +219,7 @@ public:
 	CDSGraphManager GMBaseSVP = CDSGraphManager(u32(CDSGraphManager::VQ_HOM + CDSGraphManager::VQ_SSA + CDSGraphManager::VQ_FADE),
 		u32(STYPE_RENDERABLE + STYPE_PARTICLE + STYPE_LIGHTSOURCE),
 		{ true,true,true,true,false,false,false });
-	IC CDSGraphManager& ActiveGM() { return Device.m_SecondViewport.IsSVPFrame() ? GMBaseSVP : GMBase; }
+	IC CDSGraphManager& ActiveGM() { return GMBase; }
 
 	xr_task_group												main_task_static, main_task_dynamic, sun_cascades_task, raimwet_task;
 
@@ -258,6 +258,8 @@ public:
 	void render_lights(light_Package& LP);
 	void render_menu();
 	bool is_raining();
+	void extract_rain_smap();
+	void shadowmap_rain_submit();
 	void shadowmap_rain();
 	void render_rain();
 
@@ -504,6 +506,7 @@ public:
 	bool m_rt_menu_pp = false;
 	BOOL m_rt_bSUN = FALSE;
 	bool m_rt_svp = false;
+	bool m_rt_rain = false;
 	u32 m_rt_gbuffer_frame = 0;
 	xr_vector<u8> m_rt_sun_needs_render;
 	bool m_rt_sun_need_shafts = false;
