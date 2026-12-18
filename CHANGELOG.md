@@ -8,15 +8,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [1.0.2] - 2026-12-17
 
-**New:**
-- Native engine-side prone fix: when going into low-crouch/prone, your character body, bullet hitboxes, shadow, and NPC line-of-sight now physically lie flat on the ground matching your camera height instead of leaving a crouched upper body sticking out above cover. Works on all outfits with no extra animation mods needed.
+**New**
+- Added native engine-side prone fix (your character body, bullet hitboxes, shadow, and NPC line-of-sight now physically lie flat when prone, works on all outfits with no extra mods needed)
+- Added True PIP support for 3-channel dual focal plane reticles and flipped-lens thermal scopes
 
-**Fixes:**
-- Fixed pause-menu music and script sounds leaking or overlapping into gameplay after loading a save on the same map.
-- Fixed inventory mods that hook container updates at script load time (such as Looting Takes Time Redux item silhouettes and loading spinners, and Mags Reloaded loading spinners) being overwritten on game start.
-- Fixed save-load crashes when a modpack update disables a mod whose saved objects still have leftover config entries (such as disabling First Person Visible Body in G.A.M.M.A. on an existing save). Orphaned objects with missing class registrations are now logged and skipped cleanly instead of crashing.
-- Fixed digital/thermal screen scopes (such as the EOTS-62/ThermX Eliminator and Gauss Rifle scope) showing black top/bottom bars and a shrunken reticle with True PIP on, and fixed thermal scopes rendering completely black when True PIP is off with DLSS/FSR upscaling enabled. Also added support for 3-channel dual focal plane reticles and flipped-lens thermal scopes under True PIP.
-- Fixed wet roads and puddles suddenly darkening like a moving shadow when looking down with native reflections (`r4_native_ssr`) enabled.
+**Fixes**
+- Fixed pause menu music and script sounds leaking or overlapping into gameplay after loading a save on the same map
+- Fixed Looting Takes Time Redux item silhouettes and loading spinners not showing up
+- Fixed Mags Reloaded magazine loading spinners not showing up
+- Fixed save-load crashes when a modpack update removes or disables a mod with leftover objects in an existing save (like disabling First Person Visible Body in G.A.M.M.A.)
+- Fixed digital/thermal screen scopes (EOTS-62/ThermX Eliminator, Gauss Rifle scope, etc.) showing black top/bottom bars and a shrunken reticle with True PIP on
+- Fixed thermal scopes rendering completely black when True PIP is off and DLSS/FSR upscaling is on
+- Fixed wet roads and puddles suddenly darkening when looking down with native reflections (`r4_native_ssr`) enabled
 
 ---
 
