@@ -976,9 +976,27 @@ void CRenderTarget::phase_combine()
 	const bool run_legacy_pp_bloom = (!RImplementation.o.ssfx_bloom && !native_bloom_active);
 	const bool scope_needs_blur = (scope_fake_enabled || Device.IsRenderSVPActive() || !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty());
 
+	// Atmospherics v2.69 combine_2_naa.ps samples s_blur_2 when USE_DISTORT + ATMOS_BLOOM_PHYS is active
+	// or if the user enables ATMOS_CLARITY in atmos_opt_clarity.h.
+	static int s_atmosClarityEnabled = -1;
+	if (s_atmosClarityEnabled < 0)
+	{
+		s_atmosClarityEnabled = 0;
+		string_path clarityPath;
+		strconcat(sizeof(clarityPath), clarityPath, ::Render->getShaderPath(), "atmos_opt_clarity.h");
+		if (IReader* R = FS.r_open("$game_shaders$", clarityPath))
+		{
+			xr_string src(static_cast<const char*>(R->pointer()), R->length());
+			FS.r_close(R);
+			if (src.find("ATMOS_CLARITY 1") != xr_string::npos || src.find("ATMOS_CLARITY\t1") != xr_string::npos)
+				s_atmosClarityEnabled = 1;
+		}
+	}
+	const bool atmos_needs_blur = (bDistort && RImplementation.o.ssfx_bloom) || (s_atmosClarityEnabled != 0);
+
 	// Only run the 6-pass pyramid phase_blur() when an active consumer actually reads rt_blur_2/4/8
-	// (legacy DoF, legacy fog scattering, NVG, legacy pp_bloom, or active scope shaders).
-	const bool need_phase_blur = (run_legacy_dof || run_legacy_fog_scat || run_legacy_pp_bloom || nvg_or_hv || scope_needs_blur);
+	// (legacy DoF, legacy fog scattering, NVG, legacy pp_bloom, active scope shaders, or Atmos distort/clarity).
+	const bool need_phase_blur = (run_legacy_dof || run_legacy_fog_scat || run_legacy_pp_bloom || nvg_or_hv || scope_needs_blur || atmos_needs_blur);
 	if (need_phase_blur && ((Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp) || !Device.m_SecondViewport.IsSVPFrame()))
 	{
 		tm_beg(svp_stats::SEC_C_BLUR);

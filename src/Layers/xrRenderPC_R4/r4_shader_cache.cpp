@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "r4_shader_cache.h"
+#include "r4_native_graphics.h"
 #include "../xrRender/xrRender_console.h"
 #include "../../xrEngine/x_ray.h"
 #include <tbb/parallel_for.h>
@@ -1055,76 +1056,95 @@ void CDX11ShaderCache::PrewarmNativeShaders()
 		LPCSTR macroName;
 		LPCSTR macroVal;
 		UINT flags;
+		bool useGBufMacros;
+	};
+
+	bool stereoNormals = false;
+	bool sqrtHemi = false;
+	CNativeGraphics::DetectGBufferEncoding(stereoNormals, sqrtHemi);
+
+	auto buildJobMacros = [&](const SNativeJobDesc& d, D3D_SHADER_MACRO outMacros[4]) -> const D3D_SHADER_MACRO*
+	{
+		u32 idx = 0;
+		if (d.macroName)
+			outMacros[idx++] = { d.macroName, d.macroVal };
+		if (d.useGBufMacros)
+		{
+			if (stereoNormals) outMacros[idx++] = { "GBUF_NORMAL_STEREOGRAPHIC", "1" };
+			if (sqrtHemi)      outMacros[idx++] = { "GBUF_HEMI_SQRT", "1" };
+		}
+		outMacros[idx] = { nullptr, nullptr };
+		return idx > 0 ? outMacros : nullptr;
 	};
 
 	static const SNativeJobDesc kNativeList[] = {
-		// CNativeGraphics CS (36)
-		{ "native_hiz_build.cs",               "cs_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "native_hiz_build.cs",               "cs_5_0", "USE_MSAA",       "1",     kNativeStrictFlags },
-		{ "native_hiz_reduce.cs",              "cs_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "native_gtao.cs",                    "cs_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "native_gtao.cs",                    "cs_5_0", "USE_MSAA",       "1",     kNativeStrictFlags },
-		{ "native_gtao_denoise.cs",            "cs_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "native_gtao_denoise.cs",            "cs_5_0", "USE_MSAA",       "1",     kNativeStrictFlags },
-		{ "native_contact_shadows.cs",         "cs_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "native_contact_shadows.cs",         "cs_5_0", "USE_MSAA",       "1",     kNativeStrictFlags },
-		{ "native_contact_shadows_denoise.cs", "cs_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "native_contact_shadows_denoise.cs", "cs_5_0", "USE_MSAA",       "1",     kNativeStrictFlags },
-		{ "native_ssr_trace.cs",               "cs_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "native_ssr_trace.cs",               "cs_5_0", "USE_MSAA",       "1",     kNativeStrictFlags },
-		{ "native_ssr_resolve.cs",             "cs_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "native_ssr_resolve.cs",             "cs_5_0", "USE_MSAA",       "1",     kNativeStrictFlags },
-		{ "native_taa.cs",                     "cs_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "native_taa.cs",                     "cs_5_0", "USE_MSAA",       "1",     kNativeStrictFlags },
-		{ "native_mv_prepare.cs",              "cs_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "native_mv_prepare.cs",              "cs_5_0", "USE_MSAA",       "1",     kNativeStrictFlags },
-		{ "native_bloom_down.cs",              "cs_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "native_bloom_up.cs",                "cs_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "native_histogram_build.cs",         "cs_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "native_histogram_adapt.cs",         "cs_5_0", nullptr,          nullptr, kNativeStrictFlags },
+		// CNativeGraphics CS (23)
+		{ "native_hiz_build.cs",               "cs_5_0", nullptr,          nullptr, kNativeStrictFlags, true  },
+		{ "native_hiz_build.cs",               "cs_5_0", "USE_MSAA",       "1",     kNativeStrictFlags, true  },
+		{ "native_hiz_reduce.cs",              "cs_5_0", nullptr,          nullptr, kNativeStrictFlags, true  },
+		{ "native_gtao.cs",                    "cs_5_0", nullptr,          nullptr, kNativeStrictFlags, true  },
+		{ "native_gtao.cs",                    "cs_5_0", "USE_MSAA",       "1",     kNativeStrictFlags, true  },
+		{ "native_gtao_denoise.cs",            "cs_5_0", nullptr,          nullptr, kNativeStrictFlags, true  },
+		{ "native_gtao_denoise.cs",            "cs_5_0", "USE_MSAA",       "1",     kNativeStrictFlags, true  },
+		{ "native_contact_shadows.cs",         "cs_5_0", nullptr,          nullptr, kNativeStrictFlags, true  },
+		{ "native_contact_shadows.cs",         "cs_5_0", "USE_MSAA",       "1",     kNativeStrictFlags, true  },
+		{ "native_contact_shadows_denoise.cs", "cs_5_0", nullptr,          nullptr, kNativeStrictFlags, true  },
+		{ "native_contact_shadows_denoise.cs", "cs_5_0", "USE_MSAA",       "1",     kNativeStrictFlags, true  },
+		{ "native_ssr_trace.cs",               "cs_5_0", nullptr,          nullptr, kNativeStrictFlags, true  },
+		{ "native_ssr_trace.cs",               "cs_5_0", "USE_MSAA",       "1",     kNativeStrictFlags, true  },
+		{ "native_ssr_resolve.cs",             "cs_5_0", nullptr,          nullptr, kNativeStrictFlags, true  },
+		{ "native_ssr_resolve.cs",             "cs_5_0", "USE_MSAA",       "1",     kNativeStrictFlags, true  },
+		{ "native_taa.cs",                     "cs_5_0", nullptr,          nullptr, kNativeStrictFlags, true  },
+		{ "native_taa.cs",                     "cs_5_0", "USE_MSAA",       "1",     kNativeStrictFlags, true  },
+		{ "native_mv_prepare.cs",              "cs_5_0", nullptr,          nullptr, kNativeStrictFlags, true  },
+		{ "native_mv_prepare.cs",              "cs_5_0", "USE_MSAA",       "1",     kNativeStrictFlags, true  },
+		{ "native_bloom_down.cs",              "cs_5_0", nullptr,          nullptr, kNativeStrictFlags, true  },
+		{ "native_bloom_up.cs",                "cs_5_0", nullptr,          nullptr, kNativeStrictFlags, true  },
+		{ "native_histogram_build.cs",         "cs_5_0", nullptr,          nullptr, kNativeStrictFlags, true  },
+		{ "native_histogram_adapt.cs",         "cs_5_0", nullptr,          nullptr, kNativeStrictFlags, true  },
 
 		// CNativeGraphics VS (1)
-		{ "native_apply.vs",                   "vs_5_0", nullptr,          nullptr, kNativeStrictFlags },
+		{ "native_apply.vs",                   "vs_5_0", nullptr,          nullptr, kNativeStrictFlags, false },
 
 		// CNativeGraphics PS (10)
-		{ "native_apply.ps",                   "ps_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "native_apply.ps",                   "ps_5_0", "USE_MSAA",       "1",     kNativeStrictFlags },
-		{ "native_ssr_apply.ps",               "ps_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "native_rcas_apply.ps",              "ps_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "native_rcas_apply.ps",              "ps_5_0", "USE_MSAA",       "1",     kNativeStrictFlags },
-		{ "native_pos_heat_upscale.ps",        "ps_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "native_pos_heat_upscale.ps",        "ps_5_0", "USE_MSAA",       "1",     kNativeStrictFlags },
-		{ "native_pos_heat_upscale.ps",        "ps_5_0", "DEPTH_ONLY",     "1",     kNativeStrictFlags },
-		{ "native_bloom_export.ps",            "ps_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "native_exposure_export.ps",         "ps_5_0", nullptr,          nullptr, kNativeStrictFlags },
+		{ "native_apply.ps",                   "ps_5_0", nullptr,          nullptr, kNativeStrictFlags, false },
+		{ "native_apply.ps",                   "ps_5_0", "USE_MSAA",       "1",     kNativeStrictFlags, false },
+		{ "native_ssr_apply.ps",               "ps_5_0", nullptr,          nullptr, kNativeStrictFlags, false },
+		{ "native_rcas_apply.ps",              "ps_5_0", nullptr,          nullptr, kNativeStrictFlags, false },
+		{ "native_rcas_apply.ps",              "ps_5_0", "USE_MSAA",       "1",     kNativeStrictFlags, false },
+		{ "native_pos_heat_upscale.ps",        "ps_5_0", nullptr,          nullptr, kNativeStrictFlags, false },
+		{ "native_pos_heat_upscale.ps",        "ps_5_0", "USE_MSAA",       "1",     kNativeStrictFlags, false },
+		{ "native_pos_heat_upscale.ps",        "ps_5_0", "DEPTH_ONLY",     "1",     kNativeStrictFlags, false },
+		{ "native_bloom_export.ps",            "ps_5_0", nullptr,          nullptr, kNativeStrictFlags, false },
+		{ "native_exposure_export.ps",         "ps_5_0", nullptr,          nullptr, kNativeStrictFlags, false },
 
 		// CNativeLighting (3)
-		{ "native_apply.vs",                   "vs_5_0", nullptr,          nullptr, kNativeFastFlags },
-		{ "native_light_cull.cs",              "cs_5_0", nullptr,          nullptr, kNativeFastFlags },
-		{ "native_forward_lights.ps",          "ps_5_0", nullptr,          nullptr, kNativeFastFlags },
+		{ "native_apply.vs",                   "vs_5_0", nullptr,          nullptr, kNativeFastFlags,   false },
+		{ "native_light_cull.cs",              "cs_5_0", nullptr,          nullptr, kNativeFastFlags,   false },
+		{ "native_forward_lights.ps",          "ps_5_0", nullptr,          nullptr, kNativeFastFlags,   false },
 
 		// CNativeWorldGI (8)
-		{ "native_gi_decay.cs",                "cs_5_0", nullptr,          nullptr, kNativeFastFlags },
-		{ "native_gi_inject.cs",               "cs_5_0", nullptr,          nullptr, kNativeFastFlags },
-		{ "native_gi_inject.cs",               "cs_5_0", "MSAA_SAMPLES",   "1",     kNativeFastFlags },
-		{ "native_gi_propagate.cs",            "cs_5_0", nullptr,          nullptr, kNativeFastFlags },
-		{ "native_gi_gather.cs",               "cs_5_0", nullptr,          nullptr, kNativeFastFlags },
-		{ "native_gi_gather.cs",               "cs_5_0", "MSAA_SAMPLES",   "1",     kNativeFastFlags },
-		{ "native_gi_apply.ps",                "ps_5_0", nullptr,          nullptr, kNativeFastFlags },
-		{ "native_gi_apply.ps",                "ps_5_0", "MSAA_SAMPLES",   "1",     kNativeFastFlags },
+		{ "native_gi_decay.cs",                "cs_5_0", nullptr,          nullptr, kNativeFastFlags,   true  },
+		{ "native_gi_inject.cs",               "cs_5_0", nullptr,          nullptr, kNativeFastFlags,   true  },
+		{ "native_gi_inject.cs",               "cs_5_0", "MSAA_SAMPLES",   "1",     kNativeFastFlags,   true  },
+		{ "native_gi_propagate.cs",            "cs_5_0", nullptr,          nullptr, kNativeFastFlags,   true  },
+		{ "native_gi_gather.cs",               "cs_5_0", nullptr,          nullptr, kNativeFastFlags,   true  },
+		{ "native_gi_gather.cs",               "cs_5_0", "MSAA_SAMPLES",   "1",     kNativeFastFlags,   true  },
+		{ "native_gi_apply.ps",                "ps_5_0", nullptr,          nullptr, kNativeFastFlags,   true  },
+		{ "native_gi_apply.ps",                "ps_5_0", "MSAA_SAMPLES",   "1",     kNativeFastFlags,   true  },
 
 		// CNativeWindField (1)
-		{ "native_wind_field.cs",              "cs_5_0", nullptr,          nullptr, kNativeFastFlags },
+		{ "native_wind_field.cs",              "cs_5_0", nullptr,          nullptr, kNativeFastFlags,   false },
 
 		// CVolumetricFroxels (8)
-		{ "froxel_sun_shadow.cs",              "cs_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "froxel_spot_shadow.cs",             "cs_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "froxel_inject.cs",                  "cs_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "froxel_light.cs",                   "cs_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "froxel_integrate.cs",               "cs_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "froxel_apply.vs",                   "vs_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "froxel_apply.ps",                   "ps_5_0", nullptr,          nullptr, kNativeStrictFlags },
-		{ "froxel_apply.ps",                   "ps_5_0", "USE_MSAA",       "1",     kNativeStrictFlags },
+		{ "froxel_sun_shadow.cs",              "cs_5_0", nullptr,          nullptr, kNativeStrictFlags, false },
+		{ "froxel_spot_shadow.cs",             "cs_5_0", nullptr,          nullptr, kNativeStrictFlags, false },
+		{ "froxel_inject.cs",                  "cs_5_0", nullptr,          nullptr, kNativeStrictFlags, false },
+		{ "froxel_light.cs",                   "cs_5_0", nullptr,          nullptr, kNativeStrictFlags, false },
+		{ "froxel_integrate.cs",               "cs_5_0", nullptr,          nullptr, kNativeStrictFlags, false },
+		{ "froxel_apply.vs",                   "vs_5_0", nullptr,          nullptr, kNativeStrictFlags, false },
+		{ "froxel_apply.ps",                   "ps_5_0", nullptr,          nullptr, kNativeStrictFlags, false },
+		{ "froxel_apply.ps",                   "ps_5_0", "USE_MSAA",       "1",     kNativeStrictFlags, false },
 	};
 
 	struct SCompiledJob
@@ -1151,8 +1171,8 @@ void CDX11ShaderCache::PrewarmNativeShaders()
 			continue;
 
 		++totalExisting;
-		D3D_SHADER_MACRO macros[2] = { { d.macroName, d.macroVal }, { nullptr, nullptr } };
-		const D3D_SHADER_MACRO* pDefs = d.macroName ? macros : nullptr;
+		D3D_SHADER_MACRO macros[4];
+		const D3D_SHADER_MACRO* pDefs = buildJobMacros(d, macros);
 		const std::string parentDir = GetDirPrefix(f->normRelPath);
 		const SKey key = ComputeShaderKey(
 			f->bytes.data(), f->dataSize, f->includes, parentDir,
@@ -1190,8 +1210,8 @@ void CDX11ShaderCache::PrewarmNativeShaders()
 			for (size_t i = r.begin(); i != r.end(); ++i)
 			{
 				const SCompiledJob& job = jobs[i];
-				D3D_SHADER_MACRO macros[2] = { { job.desc.macroName, job.desc.macroVal }, { nullptr, nullptr } };
-				const D3D_SHADER_MACRO* pDefs = job.desc.macroName ? macros : nullptr;
+				D3D_SHADER_MACRO macros[4];
+				const D3D_SHADER_MACRO* pDefs = buildJobMacros(job.desc, macros);
 
 				CCachedShaderInclude includer(*this, job.parentDir);
 				ID3DBlob* blob = nullptr;

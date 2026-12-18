@@ -1,9 +1,11 @@
 #include "native_common.hlsli"
 
 #ifdef USE_MSAA
-Texture2DMS<float4> g_Position : register(t0);
+Texture2DMS<float4> g_Position      : register(t0);
+Texture2DMS<float4> g_MotionVectors : register(t1);
 #else
-Texture2D<float4>   g_Position : register(t0);
+Texture2D<float4>   g_Position      : register(t0);
+Texture2D<float4>   g_MotionVectors : register(t1);
 #endif
 
 RWTexture2D<float2> g_HiZMip0 : register(u0);
@@ -29,12 +31,16 @@ void main(uint3 dispatchID : SV_DispatchThreadID, uint3 groupID : SV_GroupID, ui
 
 #ifdef USE_MSAA
     float rawZ = g_Position.Load(int2(clampedPix), 0).z;
+    float mvz  = g_MotionVectors.Load(int2(clampedPix), 0).b;
 #else
     float rawZ = g_Position.Load(int3(clampedPix, 0)).z;
+    float mvz  = g_MotionVectors.Load(int3(clampedPix, 0)).b;
 #endif
 
-    // Map sky (<= 0.001) and non-finite values to far sentinel inside FP16 range
-    float z = (rawZ <= 0.001f || isnan(rawZ) || isinf(rawZ)) ? HIZ_SKY_DEPTH : min(rawZ, HIZ_SKY_DEPTH);
+    // Map sky (<= 0.001), HUD weapons/hands, and non-finite values to far sentinel inside FP16 range
+    // so HUD viewmodels never pollute world Hi-Z mips or cast dark AO/shadow halos onto nearby walls/ground.
+    bool isHud = IsAtmosHudTag(mvz);
+    float z = (isHud || rawZ <= 0.001f || isnan(rawZ) || isinf(rawZ)) ? HIZ_SKY_DEPTH : min(rawZ, HIZ_SKY_DEPTH);
     float2 mm = float2(z, z);
 
     if (all(dispatchID.xy < srcDims))

@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [Unreleased]
+
+**Fixes**
+- Fixed dark halos and ghosting trails around held weapons and moving characters with native ambient occlusion (`r4_native_gtao`) and native TAA (`r4_native_taa`)
+- Fixed overly dark lighting and atmosphere on Atmospherics 2.69 and G.A.M.M.A. (fixed G-Buffer normal/hemi decoding, removed the low auto-exposure cap, restored `r2_sun_lumscale` for affected configs, and rebalanced AO and volumetric fog brightness)
+- Fixed heat/anomaly distortion blur and optional Atmospherics clarity sampling a blank blur buffer when native bloom and volumetric fog are enabled
+
+---
+
 ## [1.0.2] - 2026-12-17
 
 **New**

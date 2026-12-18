@@ -42,7 +42,7 @@ void main(uint3 id : SV_DispatchThreadID)
         return;
     }
 
-    bool isHud = (hudMask > 0.5f);
+    bool isHud = IsAtmosHudTag(hudMask);
     float2 uv = (float2(id.xy) + 0.5f) * vScreenParams.zw;
     float3 viewPos = ReconstructViewPos(uv, viewZ);
 
@@ -128,22 +128,49 @@ void main(uint3 id : SV_DispatchThreadID)
         if (any(cur.xy < 0.001f) || any(cur.xy > 0.999f) || cur.z <= 0.05f)
             break;
 
-        // Use Hi-Z mip 1 for fast coarse rejection on mid-to-far steps, mip 0 for exact contact
-        float coarseZ = g_HiZ.SampleLevel(g_SmpPoint, cur.xy, (s > 4u && !isHud) ? 1.0f : 0.0f).x;
-        if (coarseZ < cur.z - depthBias)
+        if (isHud)
         {
-            float sampleZ = g_HiZ.SampleLevel(g_SmpPoint, cur.xy, 0.0f).x;
-            float delta = cur.z - sampleZ;
-            if (delta > depthBias && delta < baseThickness)
+            int2 sp = clamp(int2(cur.xy * float2(dims)), int2(0, 0), int2(dims) - 1);
+#ifdef USE_MSAA
+            float sHud = g_MotionVectors.Load(sp, 0).b;
+            float sampleZ = g_Position.Load(sp, 0).z;
+#else
+            float sHud = g_MotionVectors.Load(int3(sp, 0)).b;
+            float sampleZ = g_Position.Load(int3(sp, 0)).z;
+#endif
+            if (IsAtmosHudTag(sHud) && sampleZ > 0.001f && !isnan(sampleZ) && !isinf(sampleZ))
             {
-                // Softly fade hits near ray end and screen borders for seamless cascade transition
-                float rayFade = 1.0f - smoothstep(0.68f, 1.0f, t);
-                float2 edge = min(cur.xy, 1.0f - cur.xy);
-                float edgeFade = saturate(min(edge.x, edge.y) * 32.0f);
-                float hitWeight = rayFade * edgeFade;
-                occlusion = max(occlusion, hitWeight);
-                if (occlusion > 0.98f)
-                    break;
+                float delta = cur.z - sampleZ;
+                if (delta > depthBias && delta < baseThickness)
+                {
+                    float rayFade = 1.0f - smoothstep(0.68f, 1.0f, t);
+                    float2 edge = min(cur.xy, 1.0f - cur.xy);
+                    float edgeFade = saturate(min(edge.x, edge.y) * 32.0f);
+                    occlusion = max(occlusion, rayFade * edgeFade);
+                    if (occlusion > 0.98f)
+                        break;
+                }
+            }
+        }
+        else
+        {
+            // Use Hi-Z mip 1 for fast coarse rejection on mid-to-far steps, mip 0 for exact contact (HUD-excluded)
+            float coarseZ = g_HiZ.SampleLevel(g_SmpPoint, cur.xy, (s > 4u) ? 1.0f : 0.0f).x;
+            if (coarseZ < cur.z - depthBias)
+            {
+                float sampleZ = g_HiZ.SampleLevel(g_SmpPoint, cur.xy, 0.0f).x;
+                float delta = cur.z - sampleZ;
+                if (delta > depthBias && delta < baseThickness)
+                {
+                    // Softly fade hits near ray end and screen borders for seamless cascade transition
+                    float rayFade = 1.0f - smoothstep(0.68f, 1.0f, t);
+                    float2 edge = min(cur.xy, 1.0f - cur.xy);
+                    float edgeFade = saturate(min(edge.x, edge.y) * 32.0f);
+                    float hitWeight = rayFade * edgeFade;
+                    occlusion = max(occlusion, hitWeight);
+                    if (occlusion > 0.98f)
+                        break;
+                }
             }
         }
     }

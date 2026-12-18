@@ -50,9 +50,9 @@ void main(uint3 id : SV_DispatchThreadID)
     if (nDotV < 0.0f)
         viewNormal = normalize(viewNormal - viewVec * (nDotV - 0.05f));
 
-    bool isHud = (hudMask > 0.5f);
+    bool isHud = IsAtmosHudTag(hudMask);
     float mtl = UnpackGBufMtl(gpos.w);
-    bool isFlora = !isHud && IsFloraMtl(mtl);
+    bool isFlora = !isHud && (IsFloraMtl(mtl) || IsAtmosFloraTag(hudMask));
 
     // World-space radius adapts tightly on HUD weapons/hands and keeps grounded self-occlusion on grass/bushes
     float worldRadius = isHud ? min(vGtaoParams.x * 0.14f, 0.16f) : (isFlora ? vGtaoParams.x * 0.78f : vGtaoParams.x);
@@ -119,7 +119,25 @@ void main(uint3 id : SV_DispatchThreadID)
             float2 uv0 = uv + uvOffset;
             if (all(uv0 > 0.001f) && all(uv0 < 0.999f))
             {
-                float sampleZ0 = g_HiZ.SampleLevel(g_SmpPoint, uv0, mip).x;
+                float sampleZ0 = HIZ_SKY_DEPTH;
+                if (isHud)
+                {
+                    int2 sp0 = clamp(int2(uv0 * float2(fullDims)), int2(0, 0), int2(fullDims) - 1);
+#ifdef USE_MSAA
+                    float sHud0 = g_MotionVectors.Load(sp0, 0).b;
+                    float sRaw0 = g_Position.Load(sp0, 0).z;
+#else
+                    float sHud0 = g_MotionVectors.Load(int3(sp0, 0)).b;
+                    float sRaw0 = g_Position.Load(int3(sp0, 0)).z;
+#endif
+                    if (IsAtmosHudTag(sHud0) && sRaw0 > 0.001f && !isnan(sRaw0) && !isinf(sRaw0))
+                        sampleZ0 = sRaw0;
+                }
+                else
+                {
+                    sampleZ0 = g_HiZ.SampleLevel(g_SmpPoint, uv0, mip).x;
+                }
+
                 if (sampleZ0 < HIZ_SKY_DEPTH - 1.0f)
                 {
                     float3 samplePos0 = ReconstructViewPos(uv0, sampleZ0);
@@ -139,7 +157,25 @@ void main(uint3 id : SV_DispatchThreadID)
             float2 uv1 = uv - uvOffset;
             if (all(uv1 > 0.001f) && all(uv1 < 0.999f))
             {
-                float sampleZ1 = g_HiZ.SampleLevel(g_SmpPoint, uv1, mip).x;
+                float sampleZ1 = HIZ_SKY_DEPTH;
+                if (isHud)
+                {
+                    int2 sp1 = clamp(int2(uv1 * float2(fullDims)), int2(0, 0), int2(fullDims) - 1);
+#ifdef USE_MSAA
+                    float sHud1 = g_MotionVectors.Load(sp1, 0).b;
+                    float sRaw1 = g_Position.Load(sp1, 0).z;
+#else
+                    float sHud1 = g_MotionVectors.Load(int3(sp1, 0)).b;
+                    float sRaw1 = g_Position.Load(int3(sp1, 0)).z;
+#endif
+                    if (IsAtmosHudTag(sHud1) && sRaw1 > 0.001f && !isnan(sRaw1) && !isinf(sRaw1))
+                        sampleZ1 = sRaw1;
+                }
+                else
+                {
+                    sampleZ1 = g_HiZ.SampleLevel(g_SmpPoint, uv1, mip).x;
+                }
+
                 if (sampleZ1 < HIZ_SKY_DEPTH - 1.0f)
                 {
                     float3 samplePos1 = ReconstructViewPos(uv1, sampleZ1);
@@ -174,12 +210,12 @@ void main(uint3 id : SV_DispatchThreadID)
 
     // Smooth distance fadeout near maxDist so AO never pops out
     float distFade = 1.0f - smoothstep(maxDist * 0.72f, maxDist, viewZ);
-    // Physically grounded AO depth matching classic SSS/Zone contrast: deep roots & canopies on grass/bushes
-    // without crushing thin blades to solid black.
-    float intensity = vGtaoParams.y * (isHud ? vGtaoExtra.y : (isFlora ? 1.05f : 1.45f));
+    // Physically grounded AO depth matching SSS/Atmospherics contrast without crushing shaded walls or foliage to black.
+    float intensity = vGtaoParams.y * (isHud ? (vGtaoExtra.y * 0.85f) : (isFlora ? 0.85f : 1.00f));
     visibility = lerp(1.0f, pow(max(visibility, 1e-4f), max(intensity, 0.01f)), distFade);
-    if (isFlora)
-        visibility = max(visibility, 0.20f);
+    float minOcc = clamp(vMisc.w, 0.14f, 0.45f);
+    float occFloor = isHud ? max(minOcc, 0.30f) : (isFlora ? max(minOcc, 0.26f) : minOcc);
+    visibility = max(visibility, occFloor);
 
     float3 bentNormal = (dot(bentNormalAccum, bentNormalAccum) > 1e-5f)
         ? normalize(bentNormalAccum)

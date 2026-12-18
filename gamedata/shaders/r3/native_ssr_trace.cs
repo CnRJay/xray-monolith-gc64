@@ -501,7 +501,7 @@ void main(uint3 id : SV_DispatchThreadID)
 #else
             float sampleHud = g_MotionVectors.Load(int3(samplePix, 0)).b;
 #endif
-            bool validOccluder = (sampleZ < HIZ_SKY_DEPTH - 1.0f) && (sampleHud <= 0.5f);
+            bool validOccluder = (sampleZ < HIZ_SKY_DEPTH - 1.0f) && !IsAtmosHudTag(sampleHud);
             float prevZ = 1.0f / max(startInvZ + deltaInvZ * prevT, 1e-5f);
             float stepZSpan = abs(curZ - prevZ);
             float thickness = (isPuddle ? 0.20f : 0.16f) + sampleZ * 0.045f + stepZSpan * 0.25f;
@@ -525,7 +525,7 @@ void main(uint3 id : SV_DispatchThreadID)
 #else
                     float midHud = g_MotionVectors.Load(int3(midPix, 0)).b;
 #endif
-                    if (midZ < midZRay && midHud <= 0.5f)
+                    if (midZ < midZRay && !IsAtmosHudTag(midHud))
                         hi = mid;
                     else
                         lo = mid;
@@ -540,7 +540,7 @@ void main(uint3 id : SV_DispatchThreadID)
 #else
                 float refHud = g_MotionVectors.Load(int3(refPix, 0)).b;
 #endif
-                if (refZ < HIZ_SKY_DEPTH - 1.0f && refHud <= 0.5f && abs(refZRay - refZ) < thickness * 1.4f)
+                if (refZ < HIZ_SKY_DEPTH - 1.0f && !IsAtmosHudTag(refHud) && abs(refZRay - refZ) < thickness * 1.4f)
                 {
                     // World-Y plane guard on puddles and wet horizontal roads: reject impossible below-surface self-intersections
                     bool aboveWater = true;
@@ -590,7 +590,13 @@ void main(uint3 id : SV_DispatchThreadID)
         if (all(skyProj.xy > 0.004f) && all(skyProj.xy < 0.996f))
         {
             float skyZ = g_HiZ.SampleLevel(g_SmpPoint, skyProj.xy, 0.0f).x;
-            if (skyZ >= HIZ_SKY_DEPTH * 0.5f)
+            uint2 skyPix = min(uint2(skyProj.xy * vScreenParams.xy), dims - 1u);
+#ifdef USE_MSAA
+            float skyHud = g_MotionVectors.Load(int2(skyPix), 0).b;
+#else
+            float skyHud = g_MotionVectors.Load(int3(skyPix, 0)).b;
+#endif
+            if (skyZ >= HIZ_SKY_DEPTH * 0.5f && !IsAtmosHudTag(skyHud))
             {
                 float3 liveSky = SampleSceneColorBilinear(skyProj.xy, dims);
                 if (!any(isnan(liveSky)) && !any(isinf(liveSky)))

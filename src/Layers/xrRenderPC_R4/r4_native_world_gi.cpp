@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "r4_native_world_gi.h"
+#include "r4_native_graphics.h"
 #include "r4_shader_cache.h"
 #include "../xrRender/xrRender_console.h"
 
@@ -15,12 +16,17 @@ namespace
 		}
 	}
 
-	ID3D11ComputeShader* CompileWgiCS(LPCSTR relPath, bool msaa)
+	ID3D11ComputeShader* CompileWgiCS(LPCSTR relPath, bool msaa, bool stereoNormals, bool sqrtHemi)
 	{
-		const D3D_SHADER_MACRO msaaMacros[] = { { "MSAA_SAMPLES", "1" }, { nullptr, nullptr } };
+		D3D_SHADER_MACRO macros[4]{};
+		u32 mi = 0;
+		if (msaa)          macros[mi++] = { "MSAA_SAMPLES", "1" };
+		if (stereoNormals) macros[mi++] = { "GBUF_NORMAL_STEREOGRAPHIC", "1" };
+		if (sqrtHemi)      macros[mi++] = { "GBUF_HEMI_SQRT", "1" };
+		macros[mi] = { nullptr, nullptr };
 		ID3DBlob* blob = nullptr;
 		if (!CDX11ShaderCache::Instance().CompileOrLoadFromFile(
-			relPath, "main", "cs_5_0", msaa ? msaaMacros : nullptr,
+			relPath, "main", "cs_5_0", mi > 0 ? macros : nullptr,
 			CDX11ShaderCache::kNativeFastFlags, &blob, "NativeWorldGI"))
 			return nullptr;
 		ID3D11ComputeShader* cs = nullptr;
@@ -29,12 +35,17 @@ namespace
 		return cs;
 	}
 
-	ID3D11PixelShader* CompileWgiPS(LPCSTR relPath, bool msaa)
+	ID3D11PixelShader* CompileWgiPS(LPCSTR relPath, bool msaa, bool stereoNormals, bool sqrtHemi)
 	{
-		const D3D_SHADER_MACRO msaaMacros[] = { { "MSAA_SAMPLES", "1" }, { nullptr, nullptr } };
+		D3D_SHADER_MACRO macros[4]{};
+		u32 mi = 0;
+		if (msaa)          macros[mi++] = { "MSAA_SAMPLES", "1" };
+		if (stereoNormals) macros[mi++] = { "GBUF_NORMAL_STEREOGRAPHIC", "1" };
+		if (sqrtHemi)      macros[mi++] = { "GBUF_HEMI_SQRT", "1" };
+		macros[mi] = { nullptr, nullptr };
 		ID3DBlob* blob = nullptr;
 		if (!CDX11ShaderCache::Instance().CompileOrLoadFromFile(
-			relPath, "main", "ps_5_0", msaa ? msaaMacros : nullptr,
+			relPath, "main", "ps_5_0", mi > 0 ? macros : nullptr,
 			CDX11ShaderCache::kNativeFastFlags, &blob, "NativeWorldGI"))
 			return nullptr;
 		ID3D11PixelShader* ps = nullptr;
@@ -210,15 +221,19 @@ bool CNativeWorldGI::EnsureResources()
 		}
 	}
 
+	bool stereoNormals = false;
+	bool sqrtHemi = false;
+	CNativeGraphics::DetectGBufferEncoding(stereoNormals, sqrtHemi);
+
 	m_vsFullscreen = CompileWgiVS("r3\\native_apply.vs");
-	m_csDecay = CompileWgiCS("r3\\native_gi_decay.cs", false);
-	m_csPropagate = CompileWgiCS("r3\\native_gi_propagate.cs", false);
-	m_csInject[0] = CompileWgiCS("r3\\native_gi_inject.cs", false);
-	m_csInject[1] = CompileWgiCS("r3\\native_gi_inject.cs", true);
-	m_csGather[0] = CompileWgiCS("r3\\native_gi_gather.cs", false);
-	m_csGather[1] = CompileWgiCS("r3\\native_gi_gather.cs", true);
-	m_psApply[0] = CompileWgiPS("r3\\native_gi_apply.ps", false);
-	m_psApply[1] = CompileWgiPS("r3\\native_gi_apply.ps", true);
+	m_csDecay = CompileWgiCS("r3\\native_gi_decay.cs", false, stereoNormals, sqrtHemi);
+	m_csPropagate = CompileWgiCS("r3\\native_gi_propagate.cs", false, stereoNormals, sqrtHemi);
+	m_csInject[0] = CompileWgiCS("r3\\native_gi_inject.cs", false, stereoNormals, sqrtHemi);
+	m_csInject[1] = CompileWgiCS("r3\\native_gi_inject.cs", true, stereoNormals, sqrtHemi);
+	m_csGather[0] = CompileWgiCS("r3\\native_gi_gather.cs", false, stereoNormals, sqrtHemi);
+	m_csGather[1] = CompileWgiCS("r3\\native_gi_gather.cs", true, stereoNormals, sqrtHemi);
+	m_psApply[0] = CompileWgiPS("r3\\native_gi_apply.ps", false, stereoNormals, sqrtHemi);
+	m_psApply[1] = CompileWgiPS("r3\\native_gi_apply.ps", true, stereoNormals, sqrtHemi);
 
 	m_ready = (m_vsFullscreen && m_csDecay && m_csPropagate && m_csInject[0] && m_csGather[0] && m_psApply[0]);
 	if (m_ready)

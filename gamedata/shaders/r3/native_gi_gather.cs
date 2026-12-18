@@ -70,7 +70,7 @@ void main(uint3 id : SV_DispatchThreadID)
         return;
     }
 
-    bool isHud = (hudM > 0.5f);
+    bool isHud = WGI_IsHudTag(hudM);
     float2 uv = (float2(fullPix) + 0.5f) * vScreenParams.zw;
     float3 viewPos = WGI_ReconstructViewPos(uv, viewZ);
     float3 viewN = WGI_UnpackNormal(gpos.xy);

@@ -1354,7 +1354,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 					Target->rt_ssfx_motion_vectors->pRT, depthDsv,
 					Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight);
 			}
-			Target->m_native_gfx->BuildHiZPyramid(posSrv, Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
+			Target->m_native_gfx->BuildHiZPyramid(posSrv, mvSrv, Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
 				RImplementation.o.dx10_msaa != 0, svp_pass);
 
 			if (!svp_pass && Target->m_native_wind && Target->m_native_gfx->HasHiZThisFrame())
