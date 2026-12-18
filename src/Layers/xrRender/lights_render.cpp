@@ -673,21 +673,7 @@ void CRender::render_lights(light_Package& LP)
 	static xr_vector<light*> renderedShadowed;
 	renderedShadowed.clear();
 
-	if (Device.m_SecondViewport.IsSVPActive())
-	{
-		PIX_EVENT(SHADOWED_LIGHTS);
-		Target->phase_accumulator();
-		if (!LP.v_shadowed.empty())
-		{
-			renderedShadowed.insert(renderedShadowed.end(), LP.v_shadowed.begin(), LP.v_shadowed.end());
-			PROF_EVENT("ACCUM_SPOT", PROF_CAT(Rendering));
-			PIX_EVENT(SPOT_LIGHTS_ACCUM_SH);
-			stats.ls_shadowed_rendered += (u32)LP.v_shadowed.size();
-			for (light* L : LP.v_shadowed)
-				accum_shadowed_light(L);
-		}
-	}
-	else if (!LP.v_shadowed.empty())
+	if (!LP.v_shadowed.empty())
 	{
 		PIX_EVENT(SHADOWED_LIGHTS);
 
@@ -831,8 +817,14 @@ void CRender::render_lights(light_Package& LP)
 				PIX_EVENT(SPOT_LIGHTS_ACCUM_SH);
 				Target->phase_accumulator();
 				stats.ls_shadowed_rendered += (u32)L_spot_s.size();
-				for (light* L : L_spot_s)
-					accum_shadowed_light(L);
+				auto accum_batch = [&]()
+				{
+					for (light* L : L_spot_s)
+						accum_shadowed_light(L);
+				};
+				accum_batch();
+				if (Device.m_SecondViewport.dual_accum)
+					Device.m_SecondViewport.dual_accum(accum_batch);
 			}
 		}
 	}
@@ -856,30 +848,42 @@ void CRender::render_lights(light_Package& LP)
 			PIX_EVENT(POINT_LIGHTS_ACCUM_UNSH);
 			if (!LP.v_point.empty())
 			{
-				for (light* L : LP.v_point)
+				auto accum_pts = [&]()
 				{
-					if (!L->vis.visible)
-						continue;
+					for (light* L : LP.v_point)
+					{
+						if (!L->vis.visible)
+							continue;
 
-					Target->accum_point(L);
-					++stats.ls_unshadowed_point_rendered;
-					render_indirect(L);
-				}
+						Target->accum_point(L);
+						++stats.ls_unshadowed_point_rendered;
+						render_indirect(L);
+					}
+				};
+				accum_pts();
+				if (Device.m_SecondViewport.dual_accum)
+					Device.m_SecondViewport.dual_accum(accum_pts);
 			}
 		}
 		{
 			PIX_EVENT(SPOT_LIGHTS_ACCUM_UNSH);
 			if (!LP.v_spot.empty())
 			{
-				for (light* L : LP.v_spot)
+				auto accum_spots = [&]()
 				{
-					if (!L->vis.visible)
-						continue;
+					for (light* L : LP.v_spot)
+					{
+						if (!L->vis.visible)
+							continue;
 
-					Target->accum_spot(L);
-					++stats.ls_unshadowed_spot_rendered;
-					render_indirect(L);
-				}
+						Target->accum_spot(L);
+						++stats.ls_unshadowed_spot_rendered;
+						render_indirect(L);
+					}
+				};
+				accum_spots();
+				if (Device.m_SecondViewport.dual_accum)
+					Device.m_SecondViewport.dual_accum(accum_spots);
 			}
 		}
 	}

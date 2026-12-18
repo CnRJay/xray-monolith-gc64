@@ -72,6 +72,7 @@ CWallmarksEngine::~CWallmarksEngine()
 
 void CWallmarksEngine::clear()
 {
+    xrCriticalSectionGuard g(lock);
     {
         for (auto p_it = marks.begin(); p_it != marks.end(); p_it++)
         {
@@ -486,7 +487,16 @@ void CWallmarksEngine::Render()
 
     if ((r_wallmarks_static || r_wallmarks_dynamic) && !marks.empty())
     {
-        const float ssaCLIP = r_ssaDISCARD * r_wallmarks_ssa_k;
+        float svp_ssa_boost = 1.0f;
+#if RENDER == R_R4 || RENDER == R_R5
+        if (Device.true_pip_on && Device.m_SecondViewport.IsSVPFrame() &&
+            RV.matrices[1].mProject._22 > EPS && RV.matrices[0].mProject._22 > EPS)
+        {
+            const float mag = clampr(RV.matrices[1].mProject._22 / RV.matrices[0].mProject._22, 1.0f, 16.0f);
+            svp_ssa_boost = mag * mag;
+        }
+#endif
+        const float ssaCLIP = (r_ssaDISCARD * r_wallmarks_ssa_k) / svp_ssa_boost;
         xrCriticalSectionGuard g(lock); // Physics may add wallmarks in parallel with rendering
 
         for (int i = 0; i < marks.size(); i++)
@@ -526,16 +536,15 @@ void CWallmarksEngine::Render()
                 PROF_EVENT("STATIC_WALLMARKS", PROF_CAT(VFX));
                 for (auto& [sector, static_vec] : slot->static_items)
                 {
-#if RENDER == R_R4
-                    if (!RImplementation.ActiveGM().is_sector_visible(static_cast<CSector*>(sector)))
-#else
+                    // True PIP shares GMBase between main and SVP passes; GMBaseSVP is never traversed.
                     if (!RImplementation.GMBase.is_sector_visible(static_cast<CSector*>(sector)))
-#endif
                         continue;
 
                     for (int j = 0; j < static_vec.size(); j++)
                     {
                         static_wallmark* W = static_vec[j];
+                        if (!W)
+                            continue;
                         if (!RImplementation.ViewBase.testSphere_dirty(W->bounds.P, W->bounds.R))
                             continue;
 
@@ -583,7 +592,7 @@ void CWallmarksEngine::Render()
                         continue;
 
                     Device.Statistic->RenderDUMP_WMD_Count++;
-                    float dst = RV.vCameraPosition.distance_to_sqr(W->m_Bounds.P);
+                    float dst = vCameraPosition.distance_to_sqr(W->m_Bounds.P);
                     float ssa = W->m_Bounds.R * W->m_Bounds.R / dst;
                     if (ssa < ssaCLIP)
                         continue;

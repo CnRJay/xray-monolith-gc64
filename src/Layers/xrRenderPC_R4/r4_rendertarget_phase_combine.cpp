@@ -220,11 +220,12 @@ void CRenderTarget::phase_combine()
 			}
 
 			// Global Illumination mutual exclusion:
-			// When World-Space 3D Radiance GI is active on main pass, legacy phase_ssfx_il() is skipped
-			// and rt_ssfx_il is cleared once so downstream shaders never read stale indirect lighting.
+			// When World-Space 3D Radiance GI is active, legacy phase_ssfx_il() is skipped on both main
+			// and SVP and rt_ssfx_il is cleared once so neither viewport reads stale indirect lighting.
 			const bool isSvpNow = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
-			const bool use_native_world_gi = (!isSvpNow && ps_r4_native_graphics && ps_r4_native_world_gi &&
-				ps_r4_native_world_gi_intensity > 0.001f && m_native_world_gi &&
+			const bool native_world_gi_enabled = (ps_r4_native_graphics && ps_r4_native_world_gi &&
+				ps_r4_native_world_gi_intensity > 0.001f);
+			const bool use_native_world_gi = (!isSvpNow && native_world_gi_enabled && m_native_world_gi &&
 				m_native_gfx && m_native_gfx->HasHiZThisFrame() && rt_Position && rt_Color && rt_Accumulator);
 
 			if (use_native_world_gi)
@@ -262,6 +263,15 @@ void CRenderTarget::phase_combine()
 						RImplementation.o.dx10_msaa != 0);
 				}
 				tm_end(svp_stats::SEC_C_IL);
+			}
+			else if (isSvpNow && native_world_gi_enabled)
+			{
+				if (rt_ssfx_il && !m_ssfx_il_cleared)
+				{
+					FLOAT ZeroIL[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+					HW.pContext->ClearRenderTargetView(rt_ssfx_il->pRT, ZeroIL);
+					m_ssfx_il_cleared = true;
+				}
 			}
 			else if (RImplementation.o.ssfx_il && ps_ssfx_il.y > 0)
 			{

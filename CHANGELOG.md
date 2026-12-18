@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 **Fixes**
+- Fixed missing visuals inside PIP scopes (bullet holes and wallmarks, dynamic rain wet surfaces, dynamic lights with `r__mt_decouple 0`, indirect lighting consistency, and faded portals/scripted 3D UI disappearing from the main view while scoped)
 - Fixed bright white edges on grass near screen borders and disappearing sun shadows near the edges of the screen when looking toward the sun
 - Fixed dark halos and ghosting trails around held weapons and moving characters with native ambient occlusion (`r4_native_gtao`) and native TAA (`r4_native_taa`)
 - Fixed oversharpened fence/roof edges and slightly soft distant textures when using TAA (fixed RCAS anti-ringing, tuned TAA blending, and added automatic mipmap bias for TAA/DLAA/FSR Native AA)

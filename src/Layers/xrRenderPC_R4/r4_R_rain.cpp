@@ -39,12 +39,12 @@ bool CRender::is_raining()
 	return true;
 }
 
-void CRender::shadowmap_rain()
+void CRender::extract_rain_smap()
 {
-	if (!is_raining())
+	if (!is_raining() || !Lights.rain_light || !pOutdoorSector)
 		return;
 
-	PIX_EVENT(RENDER_RAIN_SMAP);
+	PIX_EVENT(EXTRACT_RAIN_SMAP);
 
 	D3DXMATRIX m_LightViewProj;
 
@@ -218,27 +218,48 @@ void CRender::shadowmap_rain()
 
 	// Finalize & Cleanup
 	RainLight.X.D.combine = rainwet_cull_xform;
+	phase = PHASE_NORMAL;
+}
 
-	// Render shadow-map
-	//. !!! We should clip based on shrinked frustum (again)
+void CRender::shadowmap_rain_submit()
+{
+	if (!Lights.rain_light || !TargetMain || !TargetMain->rt_smap_depth)
+		return;
+
+	PIX_EVENT(RENDER_RAIN_SMAP);
+	light& RainLight = *Lights.rain_light;
+
+	// Render shadow-map into TargetMain->rt_smap_depth
+	bool bDeffered_Shadows = GMRainWet.RGraph.mapStaticPasses[0][0].size() || GMRainWet.RGraph.mapDynamicPasses[0][0].size();
+	bool bForward_Shadows = GMRainWet.RGraph.mapStaticPasses[1][0].size() || GMRainWet.RGraph.mapDynamicPasses[1][0].size() || GMRainWet.RGraph.mapStaticSorted.Sorted.size() || GMRainWet.RGraph.mapDynamicSorted.Sorted.size();
+	if (bDeffered_Shadows || bForward_Shadows)
 	{
-		bool bDeffered_Shadows = GMRainWet.RGraph.mapStaticPasses[0][0].size() || GMRainWet.RGraph.mapDynamicPasses[0][0].size();
-		bool bForward_Shadows = GMRainWet.RGraph.mapStaticPasses[1][0].size() || GMRainWet.RGraph.mapDynamicPasses[1][0].size() || GMRainWet.RGraph.mapStaticSorted.Sorted.size() || GMRainWet.RGraph.mapDynamicSorted.Sorted.size();
-		if(bDeffered_Shadows || bForward_Shadows)
-		{
-			Target->phase_smap_direct(&RainLight, Target->rt_smap_depth, SE_SUN_RAIN_SMAP);
-			RCache.set_xform_world(Fidentity);
-			RCache.set_xform_view(Fidentity);
-			RCache.set_xform_project(RainLight.X.D.combine);
-			GMRainWet.r_dsgraph_render_graph(0);
-		}
+		phase = PHASE_SMAP;
+		TargetMain->phase_smap_direct(&RainLight, TargetMain->rt_smap_depth, SE_SUN_RAIN_SMAP);
+		RCache.set_xform_world(Fidentity);
+		RCache.set_xform_view(Fidentity);
+		RCache.set_xform_project(RainLight.X.D.combine);
+		GMRainWet.r_dsgraph_render_graph(0);
+		phase = PHASE_NORMAL;
 	}
+	else
+	{
+		GMRainWet.clear();
+	}
+}
+
+void CRender::shadowmap_rain()
+{
+	if (!is_raining())
+		return;
+	extract_rain_smap();
+	shadowmap_rain_submit();
 }
 
 //////////////////////////////////////////////////////////////////////////
 void CRender::render_rain()
 {
-	if (!is_raining())
+	if (!is_raining() || !Lights.rain_light || !Target)
 		return;
 
 	PIX_EVENT(render_rain);
@@ -250,10 +271,11 @@ void CRender::render_rain()
 	RCache.set_xform_view(Device.m_rt_view.mView);
 	RCache.set_xform_project(Device.m_rt_view.mProject);
 
+	// Ensure SVP reads the rain occlusion depth map rendered on TargetMain
+	if (Target == TargetSVP)
+		share_main_smaps();
+
 	// Accumulate
-	auto old_surf = Target->rt_smap_depth->pTexture->surface_get();
-	Target->rt_smap_depth->pTexture->surface_set(Target->rt_smap_depth->pTexture->surface_get());
 	Target->phase_rain();
 	Target->draw_rain(RainLight);
-	Target->rt_smap_depth->pTexture->surface_set(old_surf);
 }

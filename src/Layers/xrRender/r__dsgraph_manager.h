@@ -39,7 +39,7 @@ public:
 		}
 	};
 
-	void r_dsgraph_render_ui();
+	void r_dsgraph_render_ui(bool _clear = true);
 	void r_dsgraph_render_ui_3d();
 	void r_dsgraph_capture_ui_3d(SUI3DIconBatch& out, const Fmatrix& view, const Fmatrix& project);
 	void r_dsgraph_render_ui_3d_batch(SUI3DIconBatch& batch);
@@ -116,7 +116,7 @@ public:
 		return false;
 	};
 	void fade_portal(CPortal* _p, float ssa);
-	void fade_render();
+	void fade_render(bool _clear = true);
 
 	virtual void set_Object(IRenderable* O = nullptr);
 
