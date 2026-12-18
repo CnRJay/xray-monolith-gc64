@@ -1149,6 +1149,17 @@ namespace xrDX12
 		++m_drawCalls;
 	}
 
+	void CDx12Backend::DrawIndexedIndirectMulti(D3D12_PRIMITIVE_TOPOLOGY topo, ID3D12Resource* argsBuf, uint64_t byteOffset, uint32_t maxCommandCount)
+	{
+		if (!argsBuf || !m_drawIndexedIndirectSig || maxCommandCount == 0)
+			return;
+		if (!PrepareGraphicsDraw(topo))
+			return;
+		CDx12Device::Instance().GetCommandList()->ExecuteIndirect(
+			m_drawIndexedIndirectSig.Get(), maxCommandCount, argsBuf, byteOffset, nullptr, 0);
+		++m_drawCalls;
+	}
+
 	void CDx12Backend::DrawFullscreenTriangle()
 	{
 		SetInputLayout(nullptr, 0, 0);

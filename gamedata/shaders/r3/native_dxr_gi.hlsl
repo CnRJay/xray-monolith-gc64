@@ -47,10 +47,7 @@ cbuffer DxrGiPassCB : register(b1)
 
 cbuffer DxrGiWgiCB : register(b2)
 {
-    float4 vWgiClip0Origin;  // xyz = origin, w = voxelXZ
-    float4 vWgiClip0Extra;   // x = voxelY, y = enabled, z = intensity, w = pad
-    float4 vWgiClip1Origin;  // xyz = origin, w = voxelXZ
-    float4 vWgiClip1Extra;   // x = voxelY, y = pad, z = pad, w = pad
+    DxrSceneCBData g_scene;
 };
 
 [numthreads(8, 8, 1)]
@@ -133,13 +130,54 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         ray.TMin = 0.05f;
         ray.TMax = maxRayDist;
 
-        RayQuery<RAY_FLAG_CULL_NON_OPAQUE> q;
-        q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFFu, ray);
-        q.Proceed();
+        bool hit = false;
+        uint hitInst = 0u;
+        uint hitPrim = 0u;
+        float2 hitBary = float2(0.0f, 0.0f);
+        float hitT = 0.0f;
 
-        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+        if (g_scene.vSceneFlags.z != 0u)
         {
-            float hitT = q.CommittedRayT();
+            RayQuery<RAY_FLAG_NONE> q;
+            q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFFu, ray);
+            while (q.Proceed())
+            {
+                if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
+                {
+                    if (DxrAlphaTestCandidate(
+                        q.CandidateInstanceID(), q.CandidatePrimitiveIndex(),
+                        q.CandidateTriangleBarycentrics(), g_scene, smpLinearWrap))
+                    {
+                        q.CommitNonOpaqueTriangleHit();
+                    }
+                }
+            }
+            if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+            {
+                hit = true;
+                hitInst = q.CommittedInstanceID();
+                hitPrim = q.CommittedPrimitiveIndex();
+                hitBary = q.CommittedTriangleBarycentrics();
+                hitT = q.CommittedRayT();
+            }
+        }
+        else
+        {
+            RayQuery<RAY_FLAG_CULL_NON_OPAQUE> q;
+            q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFFu, ray);
+            q.Proceed();
+            if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+            {
+                hit = true;
+                hitInst = q.CommittedInstanceID();
+                hitPrim = q.CommittedPrimitiveIndex();
+                hitBary = q.CommittedTriangleBarycentrics();
+                hitT = q.CommittedRayT();
+            }
+        }
+
+        if (hit)
+        {
             float3 hitWorld = origin + dir * hitT;
             float3 bounceRad = float3(0.0f, 0.0f, 0.0f);
             bool gotScreen = false;
@@ -154,24 +192,42 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                     float scrZ = hizTex.SampleLevel(smpPoint, proj.xy, 0.0f).x;
                     if (abs(scrZ - hitView.z) < max(0.45f, hitView.z * 0.09f))
                     {
-                        float3 hitAlbedo = pow(saturate(colTex.SampleLevel(smpLinear, proj.xy, 0.0f).rgb), 2.2f);
-                        float3 hitAccum  = max(accumTex.SampleLevel(smpLinear, proj.xy, 0.0f).rgb, 0.0f);
-                        bounceRad = min(hitAlbedo * hitAccum * 1.15f, float3(2.5f, 2.5f, 2.5f));
+                        float3 hitAccum = max(accumTex.SampleLevel(smpLinear, proj.xy, 0.0f).rgb, 0.0f);
+                        bool isPbrAccum = ((g_flags & 3u) != 0u);
+                        if (isPbrAccum)
+                        {
+                            bounceRad = min(hitAccum * 1.15f, float3(2.5f, 2.5f, 2.5f));
+                        }
+                        else
+                        {
+                            float3 hitAlbedo = pow(saturate(colTex.SampleLevel(smpLinear, proj.xy, 0.0f).rgb), 2.2f);
+                            bounceRad = min(hitAlbedo * hitAccum * 1.15f, float3(2.5f, 2.5f, 2.5f));
+                        }
                         gotScreen = true;
                     }
                 }
             }
 
-            // 2. Off-screen or multi-bounce radiance from the 3D World GI Radiance Clipmap cache
+            // 2. Off-screen DXR hit: shade REAL bindless hit-surface texture + Sun + dynamic lights + SHARC!
+            if (!gotScreen && g_scene.vSceneFlags.x != 0u)
+            {
+                float3 hitN;
+                bounceRad = DxrEvaluateHitSurface(
+                    tlas, hitInst, hitPrim, hitBary, hitWorld, dir, hitT,
+                    g_scene, smpLinearWrap, (quality >= 1u), hitN);
+            }
+
+            // 3. Multi-bounce fallback / blend with 3D World GI Radiance Clipmap cache
             if (vParams.w > 0.5f)
             {
                 float4 voxRad = DxrSampleWorldClipmap(
                     hitWorld - dir * 0.30f, clip0, clip1, smpLinearWrap,
-                    vWgiClip0Origin, vWgiClip0Extra, vWgiClip1Origin, vWgiClip1Extra);
-                if (!gotScreen)
+                    g_scene.vWgiClip0Origin, g_scene.vWgiClip0Extra,
+                    g_scene.vWgiClip1Origin, g_scene.vWgiClip1Extra);
+                if (!gotScreen && g_scene.vSceneFlags.x == 0u)
                     bounceRad = voxRad.rgb * 1.25f;
                 else
-                    bounceRad = max(bounceRad, voxRad.rgb * 0.65f);
+                    bounceRad = max(bounceRad, voxRad.rgb * 0.55f);
             }
 
             // Distance attenuation keeps local bounce rich and avoids distant washout

@@ -9,6 +9,11 @@
 
 #include "FBasicVisual.h"
 #include "CHudInitializer.h"
+#if RENDER == R_R5
+#include "FVisual.h"
+#include "../xrRenderPC_R5/r5_meshlet_culler.h"
+#include "../xrRenderPC_R5/r5_console.h"
+#endif
 
 #include "fhierrarhyvisual.h"
 #include "SkeletonCustom.h"
@@ -345,8 +350,43 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 		ID3DState* pState = nullptr;
 		STextureList* pTextures = nullptr;
 
-        for (auto& packet : queue)
+#if RENDER == R_R5
+		// Upgrade #4: GPU-Driven Multi-Draw ExecuteIndirect G-Buffer Static Batching
+		// Group equal-state static meshlet packets by (rm_geom, m_meshletVisualId) so consecutive
+		// visual IDs coalesce into a single multi-draw ExecuteIndirect() call with ZERO shader/PSO changes!
+		const bool allowGpuMultiDraw =
+			static_geometry && !BusMask && ps_r4_meshlets && ps_r5_gpu_driven_gbuf &&
+			(RImplementation.phase == CRender::PHASE_NORMAL || RImplementation.phase == CRender::PHASE_SMAP) &&
+			!RCache.is_TessEnabled() && CMeshletManagerDX12::Instance().IsCullActive();
+		if (allowGpuMultiDraw && queue.size() >= 2)
+		{
+			size_t runStart = 0;
+			while (runStart < queue.size())
+			{
+				const auto& k0 = queue[runStart].sortKey;
+				size_t runEnd = runStart + 1;
+				while (runEnd < queue.size() && queue[runEnd].sortKey == k0)
+					++runEnd;
+				if (runEnd - runStart >= 2)
+				{
+					std::sort(queue.begin() + runStart, queue.begin() + runEnd,
+						[](const R_dsgraph::RenderPacket& a, const R_dsgraph::RenderPacket& b)
+						{
+							const u32 ida = (a.item.pVisual && a.item.pVisual->Type == MT_NORMAL)
+								? static_cast<const Fvisual*>(a.item.pVisual)->m_meshletVisualId : u32(-1);
+							const u32 idb = (b.item.pVisual && b.item.pVisual->Type == MT_NORMAL)
+								? static_cast<const Fvisual*>(b.item.pVisual)->m_meshletVisualId : u32(-1);
+							return ida < idb;
+						});
+				}
+				runStart = runEnd;
+			}
+		}
+#endif
+
+        for (size_t pktIdx = 0; pktIdx < queue.size(); ++pktIdx)
         {
+            auto& packet = queue[pktIdx];
 #if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
             u32 value = 0;
             if constexpr (BusMask)
@@ -448,6 +488,59 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 #if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 			if constexpr (BusMask)
 				bus_mask_apply(value);
+#endif
+#if RENDER == R_R5
+			if (allowGpuMultiDraw && item.fov == 0.f && item.pVisual->Type == MT_NORMAL)
+			{
+				auto& mm = CMeshletManagerDX12::Instance();
+				Fvisual* fv0 = static_cast<Fvisual*>(item.pVisual);
+				const bool hwShadowSkip = (RImplementation.phase == CRender::PHASE_SMAP && fv0->m_meshletHwShadow && mm.IsHwShadowActive());
+				if (!hwShadowSkip && fv0->m_meshletVisualId != u32(-1))
+				{
+					u32 expectedNext = fv0->m_meshletVisualId + 1u;
+					u32 totalVerts = fv0->vCount;
+					size_t endIdx = pktIdx + 1;
+					while (endIdx < queue.size())
+					{
+						const auto& np = queue[endIdx];
+						if (np.pState != pState || np.pGS != pGS || np.pHS != pHS || np.pDS != pDS ||
+							np.pVS != pVS || np.pPS != pPS || np.pCS != pCS || np.pTextures != pTextures)
+							break;
+						if (np.item.fov != 0.f || !np.item.pVisual || np.item.pVisual->Type != MT_NORMAL)
+							break;
+						if (tree_filter == 2)
+							break;
+						if (svp_cull_reject(np.item.pVisual, np.item.pMatrix))
+							break;
+						if (s_svp_ssa_cull > 0.f && !np.item.pMatrix && np.item.ssa < s_svp_ssa_cull)
+							break;
+						const Fvisual* fvN = static_cast<const Fvisual*>(np.item.pVisual);
+						if (fvN->rm_geom._get() != fv0->rm_geom._get() || fvN->m_meshletVisualId != expectedNext)
+							break;
+						if (RImplementation.phase == CRender::PHASE_SMAP && fvN->m_meshletHwShadow && mm.IsHwShadowActive())
+							break;
+						totalVerts += fvN->vCount;
+						++expectedNext;
+						++endIdx;
+					}
+					const u32 runCount = static_cast<u32>(endIdx - pktIdx);
+					if (runCount >= 2u)
+					{
+						RCache.set_Geometry(fv0->rm_geom);
+						RCache.RenderIndexedIndirectMultiWithIB32(
+							D3DPT_TRIANGLELIST,
+							mm.GetCulledIBResource(),
+							mm.GetCulledIBByteSize(),
+							mm.GetIndirectArgsResource(),
+							mm.GetVisualArgsByteOffset(fv0->m_meshletVisualId),
+							runCount);
+						RCache.stat.r.s_static.add(totalVerts);
+						mm.RecordIndirectBatch(runCount);
+						pktIdx = endIdx - 1;
+						continue;
+					}
+				}
+			}
 #endif
 			item.pVisual->Render(LOD);
 		}

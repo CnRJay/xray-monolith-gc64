@@ -418,6 +418,28 @@ IC void CBackend::RenderIndexedIndirectWithIB32(D3DPRIMITIVETYPE T, ID3D12Resour
 	ib = nullptr;
 }
 
+IC void CBackend::RenderIndexedIndirectMultiWithIB32(D3DPRIMITIVETYPE T, ID3D12Resource* ib32, u32 ib32ByteSize, ID3D12Resource* argsBuf, u32 argsByteOffset, u32 commandCount)
+{
+	if (!ib32 || !argsBuf || ib32ByteSize == 0 || commandCount == 0) return;
+	D3D_PRIMITIVE_TOPOLOGY Topology = TranslateTopology(T);
+	if (hs != nullptr || ds != nullptr)
+		Topology = D3D_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST;
+
+	stat.calls++;
+
+	ApplyPrimitieTopology(Topology);
+	SRVSManager.Apply();
+	ApplyRTandZB();
+	ApplyVertexLayout();
+	StateManager.Apply();
+	constants.flush();
+
+	auto& be = xrDX12::CDx12Backend::Instance();
+	be.SetIndexBuffer(ib32->GetGPUVirtualAddress(), ib32ByteSize, DXGI_FORMAT_R32_UINT);
+	be.DrawIndexedIndirectMulti(Topology, argsBuf, argsByteOffset, commandCount);
+	ib = nullptr;
+}
+
 IC void CBackend::Render(D3DPRIMITIVETYPE T, u32 startV, u32 PC)
 {
 	if (T == D3DPT_TRIANGLEFAN || PC == 0)

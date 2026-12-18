@@ -107,9 +107,17 @@ public:
 	ID3D12Resource* GetIndirectArgsResource() const { return m_indirectArgsBuf.GetResource(); }
 	u32             GetVisualArgsByteOffset(u32 visualId) const { return visualId * 20u; }
 
+	void RecordIndirectBatch(u32 mergedDrawCount)
+	{
+		++m_indirectBatchesSubmitted;
+		m_indirectDrawsMerged += mergedDrawCount;
+	}
+
 	void RequestDumpStats() { m_dumpRequested.store(true, std::memory_order_release); }
 	void DumpStats();
-	void GetTelemetry(u32& outMeshlets, u32& outHwMeshlets, u32& outVisuals, bool& outHwReady, u32& outHwDispatches, u32* outZPrepassDispatches = nullptr) const
+	void GetTelemetry(
+		u32& outMeshlets, u32& outHwMeshlets, u32& outVisuals, bool& outHwReady, u32& outHwDispatches,
+		u32* outZPrepassDispatches = nullptr, u32* outIndirectBatches = nullptr, u32* outIndirectMerged = nullptr) const
 	{
 		outMeshlets = m_meshletCount;
 		outHwMeshlets = m_hwMeshletCount;
@@ -117,6 +125,8 @@ public:
 		outHwReady = IsHwMeshShadersReady();
 		outHwDispatches = m_hwMeshDispatchCount;
 		if (outZPrepassDispatches) *outZPrepassDispatches = m_hwZPrepassDispatchCount;
+		if (outIndirectBatches) *outIndirectBatches = m_indirectBatchesSubmitted;
+		if (outIndirectMerged) *outIndirectMerged = m_indirectDrawsMerged;
 	}
 
 private:
@@ -175,8 +185,9 @@ private:
 	void FreeCaptureData();
 	static void ExtractFrustumPlanes(const Fmatrix& vp, Fvector4 outPlanes[6]);
 
-	std::vector<std::vector<Fvector>> m_capPositions;
-	std::vector<std::vector<u16>>     m_capIndices;
+	std::vector<std::vector<Fvector>>  m_capPositions;
+	std::vector<std::vector<Fvector2>> m_capUVs;
+	std::vector<std::vector<u16>>      m_capIndices;
 
 	bool m_shadersAttempted = false;
 	bool m_shadersReady = false;
@@ -194,6 +205,8 @@ private:
 	u32 m_buildTimeMs = 0;
 	u32 m_hwMeshDispatchCount = 0;
 	u32 m_hwZPrepassDispatchCount = 0;
+	u32 m_indirectBatchesSubmitted = 0;
+	u32 m_indirectDrawsMerged = 0;
 
 	// Tier 2 CS Cull Shaders (FXC SM 5.0 or DXC SM 6.6)
 	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csClearArgs;

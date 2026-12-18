@@ -2,13 +2,61 @@
 #define NATIVE_DXR_COMMON_HLSLI
 
 // ============================================================================
-// Shared SM 6.6 DXIL Helpers for DXR 1.1 Inline RayQuery & DLSS-RR Guides
+// Shared SM 6.6 DXIL Helpers for DXR 1.1 Inline RayQuery, SHARC & DLSS-RR
 // ============================================================================
 // 100% compatible with vanilla Anomaly, SSS 24, and Atmospherics v2.69
 // (stereographic & spherical G-Buffer normals, sqrt & linear hemi, PBR slots).
 
 static const float DXR_PI = 3.14159265359f;
 static const float DXR_HIZ_SKY = 65000.0f;
+static const uint  DXR_SHARC_CAPACITY = 262144u;
+static const uint  DXR_SHARC_MASK     = 262143u;
+static const uint  DXR_INVALID_SRV    = 0xFFFFFFFFu;
+
+// 32-byte world-space DXR hit-surface vertex (matches CDxrManagerDX12::SDxrVertexGPU)
+struct DxrVertexGPU
+{
+    float3 pos;
+    uint   matId;
+    float2 uv;
+    uint   packedNormal; // Octahedral SNORM16x2
+    uint   pad;
+};
+
+// 16-byte DXR bindless hit-surface material (matches CDxrManagerDX12::SDxrMaterialGPU)
+struct DxrMaterialGPU
+{
+    uint  albedoSrvIdx;  // Live bindless SRV index (DXR_INVALID_SRV if none)
+    uint  flags;         // bit0=alphaTest, bit1=foliage, bit2=twoSided
+    float alphaRef;
+    float roughness;
+};
+
+// 64-byte world-space dynamic light (matches CDxrManagerDX12::SDxrWorldLightGPU)
+struct DxrWorldLightGPU
+{
+    float4 posRange;     // xyz = worldPos, w = range
+    float4 colorType;    // rgb = color (LOD-scaled), w = type (0=point, 1=spot)
+    float4 dirCone;      // xyz = worldDir (normalized), w = outerCos
+    float4 extra;        // x = invConeDelta, y = sourceRadius (m), z = isShadowed (0/1), w = specScale
+};
+
+// Shared b2 scene + WGI + SHARC + hit-surface CB (matches CDxrManagerDX12::SDxrSceneCB)
+struct DxrSceneCBData
+{
+    float4 vWgiClip0Origin;   // xyz = origin, w = voxelXZ (0.5)
+    float4 vWgiClip0Extra;    // x = voxelY (0.5), y = wgiEnabled (0/1), z = intensity, w = pad
+    float4 vWgiClip1Origin;   // xyz = origin, w = voxelXZ (2.0)
+    float4 vWgiClip1Extra;    // x = voxelY (1.5), y = pad, z = pad, w = pad
+
+    uint4  vGeomIndices;      // x = vertsSrvIdx, y = indicesSrvIdx, z = matsSrvIdx, w = foliageIdxOffset
+    uint4  vCacheIndices;     // x = sharcHashSrvIdx, y = sharcResolvedSrvIdx, z = worldLightsSrvIdx, w = worldLightCount
+    uint4  vSceneFlags;       // x = hasHitSurface (0/1), y = hasSharc (0/1), z = enableAlphaTest (0/1), w = frameIndex
+    float4 vCamPosPad;        // xyz = camera world pos, w = smpLinearWrapIdx (asfloat)
+    float4 vSunDirActive;     // xyz = dir TOWARD sun (world, normalized), w = sunActive (0/1)
+    float4 vSunColorUnder;    // rgb = sun radiance, w = isUnderground (0/1)
+    float4 vHemiColorPad;     // rgb = hemi/sky ambient radiance, w = pad
+};
 
 float3 DxrUnpackViewNormal(float2 enc, uint isStereo)
 {
@@ -25,6 +73,19 @@ float3 DxrUnpackViewNormal(float2 enc, uint isStereo)
     float3 n = float3(theta.y * phi.x, theta.x * phi.x, phi.y);
     float lenSq = dot(n, n);
     return (lenSq > 1e-6f) ? (n * rsqrt(lenSq)) : float3(0.0f, 0.0f, -1.0f);
+}
+
+float3 DxrUnpackOctNormal(uint packed)
+{
+    int ix = int(packed << 16u) >> 16;
+    int iy = int(packed) >> 16;
+    float2 f = clamp(float2(ix, iy) * (1.0f / 32767.0f), -1.0f, 1.0f);
+    float3 n = float3(f.x, f.y, 1.0f - abs(f.x) - abs(f.y));
+    float t = saturate(-n.z);
+    n.x += (n.x >= 0.0f) ? -t : t;
+    n.y += (n.y >= 0.0f) ? -t : t;
+    float lenSq = dot(n, n);
+    return (lenSq > 1e-6f) ? (n * rsqrt(lenSq)) : float3(0.0f, 1.0f, 0.0f);
 }
 
 float DxrUnpackHemi(float mtlHemi, uint isHemiSq)
@@ -191,6 +252,316 @@ float4 DxrSampleWorldClipmap(
         ? clip1.SampleLevel(smpLinearWrap, frac(worldPos / (vSize1 * float3(64.0f, 32.0f, 64.0f))), 0.0f)
         : float4(0.0f, 0.0f, 0.0f, 0.0f);
     return lerp(c1 * w1, c0, w0);
+}
+
+// ============================================================================
+// SHARC World-Space Spatial Hash Radiance Cache Helpers
+// ============================================================================
+uint DxrHashU32(uint x)
+{
+    x ^= x >> 16u;
+    x *= 0x7FEB352Du;
+    x ^= x >> 15u;
+    x *= 0x846CA68Bu;
+    x ^= x >> 16u;
+    return x;
+}
+
+uint DxrSharcComputeLod(float3 worldPos, float3 camPos)
+{
+    float dist = length(worldPos - camPos);
+    return clamp(uint(floor(log2(max(dist * 0.10f, 1.0f)))), 0u, 5u);
+}
+
+void DxrSharcBuildKey(float3 worldPos, float3 worldN, uint lod, out uint keyLo, out uint keyHi16, out uint slotBase)
+{
+    float cellSize = 0.50f * float(1u << lod);
+    int3 cell = int3(floor(worldPos / cellSize));
+    // Quantize normal to 6-axis + diagonal direction bucket (prevents thin-wall light bleeding!)
+    int3 nq = int3(round(worldN * 1.4f));
+    uint nCode = uint((nq.x + 2) & 7) | (uint((nq.y + 2) & 7) << 3u) | (uint((nq.z + 2) & 7) << 6u);
+
+    uint h0 = DxrHashU32(asuint(cell.x) * 73856093u ^ asuint(cell.y) * 19349663u ^ asuint(cell.z) * 83492791u ^ (lod * 2654435761u));
+    uint h1 = DxrHashU32((h0 ^ (nCode * 1664525u + 1013904223u)) + asuint(cell.z) * 374761393u);
+    keyLo = max(h0, 1u); // 0 reserved for empty bucket
+    keyHi16 = (h1 & 0xFFFFu);
+    slotBase = (h0 ^ (h1 >> 3u)) & DXR_SHARC_MASK;
+}
+
+float4 DxrSharcQueryLod(
+    float3 worldPos, float3 worldN, uint lod,
+    StructuredBuffer<uint2> sharcHash,
+    StructuredBuffer<float4> sharcResolved)
+{
+    uint keyLo, keyHi16, slotBase;
+    DxrSharcBuildKey(worldPos, worldN, lod, keyLo, keyHi16, slotBase);
+
+    [unroll]
+    for (uint probe = 0u; probe < 4u; ++probe)
+    {
+        uint idx = (slotBase + probe) & DXR_SHARC_MASK;
+        uint2 entry = sharcHash[idx];
+        if (entry.x == 0u)
+            return float4(0.0f, 0.0f, 0.0f, 0.0f);
+        if (entry.x == keyLo && (entry.y & 0xFFFFu) == keyHi16)
+            return sharcResolved[idx];
+    }
+    return float4(0.0f, 0.0f, 0.0f, 0.0f);
+}
+
+float4 DxrSharcQuery(float3 worldPos, float3 worldN, DxrSceneCBData scene)
+{
+    if (scene.vSceneFlags.y == 0u || scene.vCacheIndices.x == DXR_INVALID_SRV || scene.vCacheIndices.y == DXR_INVALID_SRV)
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+
+    StructuredBuffer<uint2>  sharcHash     = ResourceDescriptorHeap[scene.vCacheIndices.x];
+    StructuredBuffer<float4> sharcResolved = ResourceDescriptorHeap[scene.vCacheIndices.y];
+
+    uint lod = DxrSharcComputeLod(worldPos, scene.vCamPosPad.xyz);
+    float4 r = DxrSharcQueryLod(worldPos, worldN, lod, sharcHash, sharcResolved);
+    if (r.w > 0.05f)
+        return r;
+    if (lod < 5u)
+        return DxrSharcQueryLod(worldPos, worldN, lod + 1u, sharcHash, sharcResolved);
+    return float4(0.0f, 0.0f, 0.0f, 0.0f);
+}
+
+// ============================================================================
+// Alpha-Tested Foliage Candidate Triangle Test (InstanceID == 1)
+// ============================================================================
+bool DxrAlphaTestCandidate(
+    uint instId,
+    uint primIdx,
+    float2 bary,
+    DxrSceneCBData scene,
+    SamplerState smpLinearWrap)
+{
+    if (scene.vSceneFlags.x == 0u || scene.vGeomIndices.x == DXR_INVALID_SRV ||
+        scene.vGeomIndices.y == DXR_INVALID_SRV || scene.vGeomIndices.z == DXR_INVALID_SRV)
+        return true;
+    if (instId != 1u)
+        return true;
+
+    StructuredBuffer<DxrVertexGPU>   verts   = ResourceDescriptorHeap[scene.vGeomIndices.x];
+    StructuredBuffer<uint>           indices = ResourceDescriptorHeap[scene.vGeomIndices.y];
+    StructuredBuffer<DxrMaterialGPU> mats    = ResourceDescriptorHeap[scene.vGeomIndices.z];
+
+    uint baseIdx = scene.vGeomIndices.w + primIdx * 3u;
+    uint i0 = indices[baseIdx + 0u];
+    uint i1 = indices[baseIdx + 1u];
+    uint i2 = indices[baseIdx + 2u];
+
+    DxrVertexGPU v0 = verts[i0];
+    DxrVertexGPU v1 = verts[i1];
+    DxrVertexGPU v2 = verts[i2];
+
+    DxrMaterialGPU mat = mats[v0.matId];
+    if (mat.albedoSrvIdx == DXR_INVALID_SRV)
+        return true;
+
+    float w0 = 1.0f - bary.x - bary.y;
+    float2 uv = v0.uv * w0 + v1.uv * bary.x + v2.uv * bary.y;
+    Texture2D<float4> albedoTex = ResourceDescriptorHeap[NonUniformResourceIndex(mat.albedoSrvIdx)];
+    float alpha = albedoTex.SampleLevel(smpLinearWrap, uv, 0.5f).a;
+    return alpha >= max(mat.alphaRef, 0.35f);
+}
+
+// ============================================================================
+// Unified Shadow Ray Query (opaque fast-path OR alpha-tested foliage!)
+// ============================================================================
+bool DxrTraceShadowOccluded(
+    RaytracingAccelerationStructure tlas,
+    float3 origin,
+    float3 dir,
+    float tMin,
+    float tMax,
+    DxrSceneCBData scene,
+    SamplerState smpLinearWrap,
+    out float outHitT)
+{
+    RayDesc ray;
+    ray.Origin    = origin;
+    ray.Direction = dir;
+    ray.TMin      = tMin;
+    ray.TMax      = tMax;
+
+    if (scene.vSceneFlags.z != 0u)
+    {
+        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
+        q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFFu, ray);
+        while (q.Proceed())
+        {
+            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
+            {
+                if (DxrAlphaTestCandidate(
+                    q.CandidateInstanceID(),
+                    q.CandidatePrimitiveIndex(),
+                    q.CandidateTriangleBarycentrics(),
+                    scene, smpLinearWrap))
+                {
+                    q.CommitNonOpaqueTriangleHit();
+                }
+            }
+        }
+        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+        {
+            outHitT = q.CommittedRayT();
+            return true;
+        }
+        outHitT = tMax;
+        return false;
+    }
+
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_NON_OPAQUE> q;
+    q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFFu, ray);
+    q.Proceed();
+    if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+    {
+        outHitT = q.CommittedRayT();
+        return true;
+    }
+    outHitT = tMax;
+    return false;
+}
+
+// ============================================================================
+// Bindless Off-Screen Hit-Surface Material + Direct + SHARC Radiance Evaluator
+// ============================================================================
+// Evaluates true textured albedo, smooth normal, direct sun shadow ray,
+// top live nearby dynamic lights (campfires/lamps), and SHARC multi-bounce
+// radiance cache for any off-screen ray hit!
+float3 DxrEvaluateHitSurface(
+    RaytracingAccelerationStructure tlas,
+    uint instId,
+    uint primIdx,
+    float2 bary,
+    float3 hitWorldPos,
+    float3 rayDir,
+    float hitT,
+    DxrSceneCBData scene,
+    SamplerState smpLinearWrap,
+    bool traceSunShadow,
+    out float3 outHitNormal)
+{
+    float3 albedo = float3(0.32f, 0.31f, 0.29f);
+    float3 hitN = -rayDir;
+    bool isFoliage = false;
+
+    if (scene.vSceneFlags.x != 0u && instId <= 1u &&
+        scene.vGeomIndices.x != DXR_INVALID_SRV &&
+        scene.vGeomIndices.y != DXR_INVALID_SRV &&
+        scene.vGeomIndices.z != DXR_INVALID_SRV)
+    {
+        StructuredBuffer<DxrVertexGPU>   verts   = ResourceDescriptorHeap[scene.vGeomIndices.x];
+        StructuredBuffer<uint>           indices = ResourceDescriptorHeap[scene.vGeomIndices.y];
+        StructuredBuffer<DxrMaterialGPU> mats    = ResourceDescriptorHeap[scene.vGeomIndices.z];
+
+        uint baseIdx = ((instId == 1u) ? scene.vGeomIndices.w : 0u) + primIdx * 3u;
+        uint i0 = indices[baseIdx + 0u];
+        uint i1 = indices[baseIdx + 1u];
+        uint i2 = indices[baseIdx + 2u];
+
+        DxrVertexGPU v0 = verts[i0];
+        DxrVertexGPU v1 = verts[i1];
+        DxrVertexGPU v2 = verts[i2];
+
+        float w0 = 1.0f - bary.x - bary.y;
+        float2 uv = v0.uv * w0 + v1.uv * bary.x + v2.uv * bary.y;
+        float3 n0 = DxrUnpackOctNormal(v0.packedNormal);
+        float3 n1 = DxrUnpackOctNormal(v1.packedNormal);
+        float3 n2 = DxrUnpackOctNormal(v2.packedNormal);
+        float3 interpN = n0 * w0 + n1 * bary.x + n2 * bary.y;
+        float nLenSq = dot(interpN, interpN);
+        hitN = (nLenSq > 1e-5f) ? (interpN * rsqrt(nLenSq)) : float3(0.0f, 1.0f, 0.0f);
+
+        DxrMaterialGPU mat = mats[v0.matId];
+        isFoliage = ((mat.flags & 2u) != 0u);
+        if (dot(hitN, rayDir) > 0.0f)
+            hitN = -hitN;
+
+        if (mat.albedoSrvIdx != DXR_INVALID_SRV)
+        {
+            Texture2D<float4> albedoTex = ResourceDescriptorHeap[NonUniformResourceIndex(mat.albedoSrvIdx)];
+            float mip = clamp(log2(max(hitT * 0.55f, 1.0f)), 0.0f, 5.0f);
+            float3 srgb = saturate(albedoTex.SampleLevel(smpLinearWrap, uv, mip).rgb);
+            albedo = pow(srgb, 2.2f);
+        }
+    }
+    else
+    {
+        // Dynamic prop or NPC capsule proxy (instId >= 2): warm neutral outdoor fabric/metal proxy
+        hitN = normalize(float3(-rayDir.x, max(-rayDir.y, 0.35f), -rayDir.z));
+        albedo = float3(0.24f, 0.23f, 0.21f);
+    }
+
+    outHitNormal = hitN;
+
+    // 1. Direct Sun Lighting at the off-screen hit point (with 1 fast shadow ray!)
+    float3 directIrr = float3(0.0f, 0.0f, 0.0f);
+    if (scene.vSunDirActive.w > 0.5f && scene.vSunColorUnder.w < 0.5f)
+    {
+        float3 toSun = normalize(scene.vSunDirActive.xyz);
+        float ndl = isFoliage ? (abs(dot(hitN, toSun)) * 0.65f + 0.25f) : saturate(dot(hitN, toSun));
+        if (ndl > 0.005f)
+        {
+            float sunVis = 1.0f;
+            if (traceSunShadow)
+            {
+                float dummyT;
+                bool occluded = DxrTraceShadowOccluded(
+                    tlas, hitWorldPos + hitN * 0.08f, toSun, 0.04f, 140.0f,
+                    scene, smpLinearWrap, dummyT);
+                sunVis = occluded ? 0.0f : 1.0f;
+            }
+            directIrr += scene.vSunColorUnder.rgb * (ndl * sunVis * 1.15f);
+        }
+    }
+
+    // 2. Live Nearby World-Space Dynamic Lights (campfires, lamps, flashlights)
+    uint lightCount = min(scene.vCacheIndices.w, 32u);
+    if (lightCount > 0u && scene.vCacheIndices.z != DXR_INVALID_SRV)
+    {
+        StructuredBuffer<DxrWorldLightGPU> lights = ResourceDescriptorHeap[scene.vCacheIndices.z];
+        [loop]
+        for (uint li = 0u; li < lightCount; ++li)
+        {
+            DxrWorldLightGPU L = lights[li];
+            float3 toL = L.posRange.xyz - hitWorldPos;
+            float distSq = dot(toL, toL);
+            float rangeSq = L.posRange.w * L.posRange.w;
+            if (distSq >= rangeSq || distSq < 1e-4f)
+                continue;
+            float dist = sqrt(distSq);
+            float3 lDir = toL / dist;
+            float ndl = isFoliage ? (abs(dot(hitN, lDir)) * 0.6f + 0.2f) : saturate(dot(hitN, lDir));
+            if (ndl <= 0.002f)
+                continue;
+
+            float attLin = saturate(1.0f - max(distSq, 0.1f) / max(rangeSq * 0.9025f, 0.1f));
+            float att = pow(attLin, 2.2f);
+            if (L.colorType.w > 0.5f)
+            {
+                float spotCos = dot(-lDir, L.dirCone.xyz);
+                float spotAtt = saturate((spotCos - L.dirCone.w) * L.extra.x);
+                att *= spotAtt * spotAtt;
+            }
+            float3 linCol = pow(max(L.colorType.rgb, 0.0f), 2.2f);
+            directIrr += linCol * (ndl * att * (1.0f / DXR_PI));
+        }
+    }
+
+    // 3. SHARC Multi-Bounce World-Space Radiance Cache (prevents dark interiors & adds 2nd+ bounce!)
+    float4 sharc = DxrSharcQuery(hitWorldPos, hitN, scene);
+    float3 indirectIrr = sharc.rgb * saturate(sharc.w * 2.5f);
+
+    // 4. Calibrated Sky/Hemi Ambient Fallback when outdoor & SHARC has not warmed up yet
+    float upVis = saturate(hitN.y * 0.45f + 0.55f);
+    float3 hemiIrr = (scene.vSunColorUnder.w < 0.5f)
+        ? (scene.vHemiColorPad.rgb * upVis * 0.42f)
+        : (scene.vHemiColorPad.rgb * 0.12f);
+
+    float3 totalRad = albedo * (directIrr + max(indirectIrr, hemiIrr));
+    return clamp(totalRad, 0.0f, 6.0f);
 }
 
 #endif // NATIVE_DXR_COMMON_HLSLI

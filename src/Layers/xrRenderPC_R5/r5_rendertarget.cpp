@@ -92,7 +92,7 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 	const D3DFORMAT ldrFmt = RImplementation.o.dx11_hdr10 ? D3DFMT_A16B16G16R16F : D3DFMT_A8R8G8B8;
 	createMappedRT(rt_Position,         r2_RT_P,              dwWidth, dwHeight, D3DFMT_A16B16G16R16F);
 	createMappedRT(rt_Color,            r2_RT_albedo,         dwWidth, dwHeight, ldrFmt);
-	createMappedRT(rt_Accumulator,      r2_RT_accum,          dwWidth, dwHeight, D3DFMT_A16B16G16R16F);
+	createMappedRT(rt_Accumulator,      r2_RT_accum,          dwWidth, dwHeight, D3DFMT_A16B16G16R16F, true);
 	createMappedRT(rt_Generic_0,        r2_RT_generic0,       dwWidth, dwHeight, ldrFmt);
 	createMappedRT(rt_Generic_1,        r2_RT_generic1,       dwWidth, dwHeight, ldrFmt);
 	createMappedRT(rt_Generic,          r2_RT_generic,        dwWidth, dwHeight, ldrFmt);

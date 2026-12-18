@@ -7,18 +7,24 @@
 #include "../xrRenderDX12/dx12_native_rhi.h"
 #include "../xrRenderDX12/dx12_shader.h"
 #include "../xrRenderDX12/dx12_rt.h"
+#include "../xrRender/SH_Texture.h"
 
 #include <wrl/client.h>
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 // ============================================================================
-// Native DX12 DXR 1.1 Inline RayQuery & DLSS-RR Guide Manager (CDxrManagerDX12)
+// Native DX12 DXR 1.1 Inline RayQuery, SHARC & DLSS-RR Manager (CDxrManagerDX12)
 // ============================================================================
-// Builds compacted static level BLAS + TLAS on level_Load and executes SM 6.6
-// Inline RayQuery compute shaders with SVGF temporal/spatial denoising:
+// Builds compacted static opaque + alpha-tested foliage BLASes, hit-surface
+// bindless material tables, shared dynamic proxy BLASes, per-frame dynamic TLAS,
+// and executes SM 6.6 Inline RayQuery compute shaders with SVGF + SHARC:
+//   - Bindless Hit-Surface Material Shading + SHARC World Radiance Cache
+//   - Dynamic TLAS (posed NPC capsules + dynamic props) + Alpha-Tested Foliage
 //   - Hardware Ray-Traced Contact-Hardening Soft Sun Shadows (r5_dxr_shadows)
+//   - Hardware Ray-Traced Dynamic Light Soft Shadows         (r5_dxr_dyn_lights)
 //   - Hardware Ray-Traced Hemisphere AO + Bent Normals       (r5_dxr_ao)
 //   - Hardware Hybrid Ray-Traced Reflections + Hit Distance  (r5_dxr_reflections)
 //   - Hardware Hybrid Path-Traced Global Illumination        (r5_dxr_gi)
@@ -27,10 +33,65 @@
 class CDxrManagerDX12
 {
 public:
+	static constexpr u32 kSharcCapacity    = 262144u;
+	static constexpr u32 kMaxWorldLights   = 64u;
+	static constexpr u32 kMaxRtDynLights   = 32u;
+	static constexpr u32 kMaxDynInstances  = 256u; // 0=static, 1=foliage, 2..255=NPCs/props
+	static constexpr u32 kInvalidSrv       = 0xFFFFFFFFu;
+
+	// 32-byte world-space DXR hit-surface vertex (matches DxrVertexGPU in HLSL)
+	struct alignas(16) SDxrVertexGPU
+	{
+		Fvector  pos;
+		u32      matId;
+		Fvector2 uv;
+		u32      packedNormal;
+		u32      pad;
+	};
+
+	// 16-byte DXR bindless hit-surface material (matches DxrMaterialGPU in HLSL)
+	struct alignas(16) SDxrMaterialGPU
+	{
+		u32   albedoSrvIdx;
+		u32   flags;      // bit0=alphaTest, bit1=foliage, bit2=twoSided
+		float alphaRef;
+		float roughness;
+	};
+
+	// CPU-side material entry holding live ref_texture (refreshed for CTextureStreamer promotions)
+	struct SDxrMaterialInit
+	{
+		ref_texture tex;
+		u32         flags = 0u;
+		float       alphaRef = 0.45f;
+		float       roughness = 0.65f;
+	};
+
+	// 64-byte world-space dynamic light (matches DxrWorldLightGPU in HLSL)
+	struct alignas(16) SDxrWorldLightGPU
+	{
+		Fvector4 posRange;   // xyz = worldPos, w = range
+		Fvector4 colorType;  // rgb = color, w = type (0=point, 1=spot)
+		Fvector4 dirCone;    // xyz = worldDir, w = outerCos
+		Fvector4 extra;      // x = invConeDelta, y = sourceRadius (m), z = isShadowed, w = specScale
+	};
+
+	// Dynamic TLAS instance descriptor (NPC bone capsule or prop OBB proxy)
+	struct SDxrDynamicInstance
+	{
+		Fmatrix xform;
+		u8      proxyType = 0; // 0 = capsule (NPC/mutant), 1 = box (prop/door/vehicle)
+	};
+
 	static CDxrManagerDX12& Instance();
 
-	// Builds compacted static level BLAS + single-instance TLAS from flattened opaque world triangles
-	bool BuildStaticLevelAS(const Fvector* positions, u32 posCount, const u32* indices, u32 idxCount);
+	// Builds compacted static opaque BLAS (+ optional alpha-tested foliage BLAS) and bindless hit-surface tables
+	bool BuildStaticLevelAS(
+		const SDxrVertexGPU* opaqueVerts, u32 opaqueVertCount,
+		const u32* opaqueIndices, u32 opaqueIdxCount,
+		const SDxrVertexGPU* foliageVerts, u32 foliageVertCount,
+		const u32* foliageIndices, u32 foliageIdxCount,
+		const std::vector<SDxrMaterialInit>& materials);
 
 	void UnloadLevel();
 	void Destroy();
@@ -41,10 +102,42 @@ public:
 		m_aoHistValid = false;
 		m_reflHistValid = false;
 		m_giHistValid = false;
+		m_sharcNeedsClear = true;
 	}
 
-	// Pre-allocates viewport-sized DXR/SVGF textures on the main thread before any worker command lists run
-	bool PrepareFrame(u32 width, u32 height) { return EnsureSizeResources(width, height); }
+	// Pre-allocates viewport-sized DXR/SVGF textures + refreshes live bindless material SRVs on the main thread
+	bool PrepareFrame(u32 width, u32 height, u32 frameIndex = 0u);
+
+	// Rebuilds per-frame dynamic TLAS (when r5_dxr_dynamic_tlas != 0) or selects static TLAS
+	void UpdateDynamicTLAS(const std::vector<SDxrDynamicInstance>& dynInstances, u32 frameIndex);
+
+	// Uploads active world-space dynamic lights for off-screen DXR hit-surface shading & SHARC
+	void UpdateWorldLights(const SDxrWorldLightGPU* lights, u32 lightCount);
+
+	// Updates SHARC world-space radiance hash cache from live G-Buffer + 1/16th screen bounce rays
+	bool DispatchSharcUpdate(
+		xrDX12::CDx12RenderTarget* posRt,
+		xrDX12::CDx12RenderTarget* colRt,
+		xrDX12::CDx12RenderTarget* accumRt,
+		xrDX12::CDx12RenderTarget* mvRt,
+		xrDX12::CDx12NativeTexture3D* stbnTex,
+		const SR5ViewContext& vc,
+		u32 width,
+		u32 height);
+
+	// Traces area-light soft RayQuery shadows for shadowed dynamic point/spot lights and adds into rt_Accumulator
+	bool DispatchRayTracedDynamicLights(
+		xrDX12::CDx12RenderTarget* posRt,
+		xrDX12::CDx12RenderTarget* colRt,
+		xrDX12::CDx12RenderTarget* mvRt,
+		xrDX12::CDx12RenderTarget* accumRt,
+		xrDX12::CDx12NativeTexture3D* stbnTex,
+		const SDxrWorldLightGPU* rtLights,
+		u32 rtLightCount,
+		const SR5ViewContext& vc,
+		bool dlssRRActive,
+		u32 width,
+		u32 height);
 
 	bool DispatchRayTracedShadows(
 		xrDX12::CDx12RenderTarget* posRt,
@@ -117,15 +210,17 @@ public:
 		u32 width,
 		u32 height);
 
-	bool IsReady() const { return m_asReady && m_shadersReady && m_tlasSrv.IsValid(); }
+	bool IsReady() const { return m_asReady && m_shadersReady && m_activeTlasSrv.IsValid(); }
 	bool HasShadowsThisFrame() const { return m_shadowsBuiltThisFrame && m_shadowOutTex.IsValid(); }
 	bool HasAoThisFrame() const { return m_aoBuiltThisFrame && m_aoHistTex[m_aoCurIdx].IsValid(); }
 	bool HasReflectionsThisFrame() const { return m_reflBuiltThisFrame && m_reflHistTex[m_reflCurIdx].IsValid(); }
 	bool HasGiThisFrame() const { return m_giBuiltThisFrame && m_giHistTex[m_giCurIdx].IsValid(); }
+	bool HasDynLightsThisFrame() const { return m_dynLightsBuiltThisFrame; }
 	bool HasRrGuidesThisFrame() const { return m_rrGuidesBuiltThisFrame && m_rrDiffAlbedoTex.IsValid(); }
 	bool IsAnyDxrPassActiveThisFrame() const
 	{
-		return m_shadowsBuiltThisFrame || m_aoBuiltThisFrame || m_reflBuiltThisFrame || m_giBuiltThisFrame;
+		return m_shadowsBuiltThisFrame || m_aoBuiltThisFrame || m_reflBuiltThisFrame ||
+			m_giBuiltThisFrame || m_dynLightsBuiltThisFrame;
 	}
 
 	xrDX12::NativePass::SSrvBind GetShadowSrvBind();
@@ -144,6 +239,8 @@ public:
 		m_aoBuiltThisFrame = false;
 		m_reflBuiltThisFrame = false;
 		m_giBuiltThisFrame = false;
+		m_sharcUpdatedThisFrame = false;
+		m_dynLightsBuiltThisFrame = false;
 		m_rrGuidesBuiltThisFrame = false;
 	}
 
@@ -154,9 +251,31 @@ public:
 		u32& outShadowDispatches,
 		u32& outAoDispatches,
 		u32* outReflDispatches = nullptr,
-		u32* outGiDispatches = nullptr) const;
+		u32* outGiDispatches = nullptr,
+		u32* outSharcDispatches = nullptr,
+		u32* outDynLightDispatches = nullptr,
+		u32* outDynInstCount = nullptr,
+		u32* outMatCount = nullptr) const;
+
+	// Helper: packs a unit world-space normal into octahedral SNORM16x2
+	static u32 PackOctNormal(const Fvector& n);
 
 private:
+	struct alignas(16) SDxrSceneCB
+	{
+		Fvector4 vWgiClip0Origin;
+		Fvector4 vWgiClip0Extra;
+		Fvector4 vWgiClip1Origin;
+		Fvector4 vWgiClip1Extra;
+		u32      vGeomIndices[4];
+		u32      vCacheIndices[4];
+		u32      vSceneFlags[4];
+		Fvector4 vCamPosPad;
+		Fvector4 vSunDirActive;
+		Fvector4 vSunColorUnder;
+		Fvector4 vHemiColorPad;
+	};
+
 	CDxrManagerDX12() = default;
 	~CDxrManagerDX12() { Destroy(); }
 
@@ -164,6 +283,11 @@ private:
 	bool EnsureGuideShader();
 	bool EnsureSizeResources(u32 width, u32 height);
 	bool EnsureGuideResources(u32 width, u32 height);
+	bool EnsureSharcResources();
+	bool EnsureDynamicTlasResources();
+	bool BuildProxyBlases();
+	void RefreshMaterialTable(ID3D12GraphicsCommandList* cmd, u32 frameSlot, u32 frameIndex);
+	SDxrSceneCB BuildSceneCB(const SR5ViewContext& vc, const CNativeWorldGI::SWgiSpecFallbackCB* wgiCb) const;
 	void ReleaseSizeResources();
 	void ReleaseGuideResources();
 	void CheckCameraCut(const Fvector& camPos);
@@ -173,11 +297,18 @@ private:
 	bool m_guideShaderAttempted = false;
 	bool m_guideShaderReady = false;
 	bool m_asReady = false;
+	bool m_sharcReady = false;
+	bool m_sharcNeedsClear = true;
+	bool m_dynTlasReady = false;
+	bool m_activeAlphaTest = false;
+	bool m_materialsDirty = true;
 
 	bool m_shadowsBuiltThisFrame = false;
 	bool m_aoBuiltThisFrame = false;
 	bool m_reflBuiltThisFrame = false;
 	bool m_giBuiltThisFrame = false;
+	bool m_sharcUpdatedThisFrame = false;
+	bool m_dynLightsBuiltThisFrame = false;
 	bool m_rrGuidesBuiltThisFrame = false;
 
 	bool m_shadowHistValid = false;
@@ -189,6 +320,7 @@ private:
 	u32 m_aoCurIdx = 0;
 	u32 m_reflCurIdx = 0;
 	u32 m_giCurIdx = 0;
+	u32 m_lastMatRefreshFrame = u32(-1);
 
 	Fvector m_prevCamPos{ 0.f, 0.f, 0.f };
 	bool    m_prevCamPosValid = false;
@@ -200,16 +332,41 @@ private:
 	u32      m_guideW = 0;
 	u32      m_guideH = 0;
 	u32      m_triCount = 0;
+	u32      m_foliageIdxOffset = 0;
+	u32      m_worldLightCount = 0;
+	u32      m_lastDynInstCount = 0;
 	uint64_t m_asTotalBytes = 0;
 	u32      m_shadowDispatches = 0;
 	u32      m_aoDispatches = 0;
 	u32      m_reflDispatches = 0;
 	u32      m_giDispatches = 0;
+	u32      m_sharcDispatches = 0;
+	u32      m_dynLightDispatches = 0;
 
-	// Acceleration structures
+	// Acceleration structures (static opaque + static foliage + dynamic proxy BLASes + static/triple-buffered dynamic TLAS)
 	Microsoft::WRL::ComPtr<ID3D12Resource> m_blasRes;
+	Microsoft::WRL::ComPtr<ID3D12Resource> m_foliageBlasRes;
+	Microsoft::WRL::ComPtr<ID3D12Resource> m_capsuleBlasRes;
+	Microsoft::WRL::ComPtr<ID3D12Resource> m_boxBlasRes;
 	Microsoft::WRL::ComPtr<ID3D12Resource> m_tlasRes;
 	xrDX12::SDescriptorIndex               m_tlasSrv{};
+	xrDX12::SDescriptorIndex               m_activeTlasSrv{};
+
+	Microsoft::WRL::ComPtr<ID3D12Resource> m_dynTlasRes[xrDX12::kMaxFramesInFlight];
+	Microsoft::WRL::ComPtr<ID3D12Resource> m_dynTlasScratch[xrDX12::kMaxFramesInFlight];
+	Microsoft::WRL::ComPtr<ID3D12Resource> m_dynTlasInstBuf[xrDX12::kMaxFramesInFlight];
+	xrDX12::SDescriptorIndex               m_dynTlasSrv[xrDX12::kMaxFramesInFlight]{};
+
+	// Bindless hit-surface geometry + material + world-lights + SHARC buffers
+	xrDX12::CDx12NativeBuffer     m_dxrVertsBuf;
+	xrDX12::CDx12NativeBuffer     m_dxrIndicesBuf;
+	xrDX12::CDx12NativeBuffer     m_dxrMaterialsBuf;
+	xrDX12::CDx12NativeBuffer     m_worldLightsBuf;
+	xrDX12::CDx12NativeBuffer     m_rtDynLightsBuf;
+	xrDX12::CDx12NativeBuffer     m_sharcHashBuf;
+	xrDX12::CDx12NativeBuffer     m_sharcAccumBuf;
+	xrDX12::CDx12NativeBuffer     m_sharcResolvedBuf;
+	std::vector<SDxrMaterialInit> m_materialsCpu;
 
 	// SM 6.6 DXIL Inline RayQuery compute shaders & PSOs
 	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csShadows;
@@ -221,6 +378,11 @@ private:
 	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csReflResolve;
 	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csGi;
 	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csGiDenoise;
+	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csSharcUpdate;
+	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csSharcResolve;
+	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csSharcClear;
+	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csDynLights;
+	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csDynLightsDenoise;
 	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csRrGuides;
 
 	ID3D12PipelineState* m_psoShadows = nullptr;
@@ -232,6 +394,11 @@ private:
 	ID3D12PipelineState* m_psoReflResolve = nullptr;
 	ID3D12PipelineState* m_psoGi = nullptr;
 	ID3D12PipelineState* m_psoGiDenoise = nullptr;
+	ID3D12PipelineState* m_psoSharcUpdate = nullptr;
+	ID3D12PipelineState* m_psoSharcResolve = nullptr;
+	ID3D12PipelineState* m_psoSharcClear = nullptr;
+	ID3D12PipelineState* m_psoDynLights = nullptr;
+	ID3D12PipelineState* m_psoDynLightsDenoise = nullptr;
 	ID3D12PipelineState* m_psoRrGuides = nullptr;
 
 	// Viewport-sized DXR outputs & SVGF ping-pong history buffers
@@ -250,6 +417,8 @@ private:
 
 	xrDX12::CDx12NativeTexture2D m_giRawTex;
 	xrDX12::CDx12NativeTexture2D m_giHistTex[2];
+
+	xrDX12::CDx12NativeTexture2D m_dynLightRawTex;
 
 	// DLSS Ray Reconstruction guide buffers (allocated on demand even without DXR BLAS!)
 	xrDX12::CDx12NativeTexture2D m_rrDiffAlbedoTex;

@@ -39,6 +39,11 @@ cbuffer DxrAoPassCB : register(b1)
     float4 vScreenInv;      // x = invW, y = invH, z = 0, w = 0
 };
 
+cbuffer DxrAoSceneCB : register(b2)
+{
+    DxrSceneCBData g_scene;
+};
+
 [numthreads(8, 8, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID)
 {
@@ -98,19 +103,14 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         float sinTheta = sqrt(rnd.y);
         float3 dir = normalize(t * (cos(phi) * sinTheta) + b * (sin(phi) * sinTheta) + worldN * cosTheta);
 
-        RayDesc ray;
-        ray.Origin = origin;
-        ray.Direction = dir;
-        ray.TMin = 0.02f;
-        ray.TMax = radius;
+        float hitT;
+        SamplerState smpLinearWrap = SamplerDescriptorHeap[asuint(g_scene.vCamPosPad.w)];
+        bool occluded = DxrTraceShadowOccluded(
+            tlas, origin, dir, 0.02f, radius,
+            g_scene, smpLinearWrap, hitT);
 
-        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_NON_OPAQUE> q;
-        q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFFu, ray);
-        q.Proceed();
-
-        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+        if (occluded)
         {
-            float hitT = q.CommittedRayT();
             float atten = 1.0f - saturate(hitT / max(radius, 0.01f));
             occSum += atten * atten;
             bentWorld += dir * (1.0f - atten);

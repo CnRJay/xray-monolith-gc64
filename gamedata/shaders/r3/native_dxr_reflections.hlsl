@@ -49,10 +49,7 @@ cbuffer DxrReflPassCB : register(b1)
 
 cbuffer DxrReflWgiCB : register(b2)
 {
-    float4 vWgiClip0Origin;   // xyz = origin, w = voxelXZ (0.5)
-    float4 vWgiClip0Extra;    // x = voxelY (0.5), y = enabled (0/1), z = intensity, w = pad
-    float4 vWgiClip1Origin;   // xyz = origin, w = voxelXZ (2.0)
-    float4 vWgiClip1Extra;    // x = voxelY (1.5), y = pad, z = pad, w = pad
+    DxrSceneCBData g_scene;
 };
 
 float3 SampleCalibratedSky(float3 worldReflDir, float roughness, float hemiVis, bool isPuddle)
@@ -401,13 +398,54 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         ray.TMin = 0.03f;
         ray.TMax = min(vSsrFog.z, 110.0f);
 
-        RayQuery<RAY_FLAG_CULL_NON_OPAQUE> q;
-        q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFFu, ray);
-        q.Proceed();
+        bool hit = false;
+        uint hitInst = 0u;
+        uint hitPrim = 0u;
+        float2 hitBary = float2(0.0f, 0.0f);
+        float rtDist = 0.0f;
 
-        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+        if (g_scene.vSceneFlags.z != 0u)
         {
-            float rtDist = q.CommittedRayT();
+            RayQuery<RAY_FLAG_NONE> q;
+            q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFFu, ray);
+            while (q.Proceed())
+            {
+                if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
+                {
+                    if (DxrAlphaTestCandidate(
+                        q.CandidateInstanceID(), q.CandidatePrimitiveIndex(),
+                        q.CandidateTriangleBarycentrics(), g_scene, smpLinearWrap))
+                    {
+                        q.CommitNonOpaqueTriangleHit();
+                    }
+                }
+            }
+            if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+            {
+                hit = true;
+                hitInst = q.CommittedInstanceID();
+                hitPrim = q.CommittedPrimitiveIndex();
+                hitBary = q.CommittedTriangleBarycentrics();
+                rtDist = q.CommittedRayT();
+            }
+        }
+        else
+        {
+            RayQuery<RAY_FLAG_CULL_NON_OPAQUE> q;
+            q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFFu, ray);
+            q.Proceed();
+            if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+            {
+                hit = true;
+                hitInst = q.CommittedInstanceID();
+                hitPrim = q.CommittedPrimitiveIndex();
+                hitBary = q.CommittedTriangleBarycentrics();
+                rtDist = q.CommittedRayT();
+            }
+        }
+
+        if (hit)
+        {
             float3 hitWorldPos = ray.Origin + worldRefl * rtDist;
             hitDistMeters = rtDist;
 
@@ -431,20 +469,36 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                 }
             }
 
-            // 2. Off-screen DXR hit: sample 2-cascade World GI 3D Radiance Clipmap at hitWorldPos!
+            // 2. Off-screen DXR hit: shade REAL bindless hit-surface texture + Sun + dynamic lights + SHARC!
             if (!sampledScreen)
             {
-                if (vWgiClip0Extra.y > 0.5f)
+                if (g_scene.vSceneFlags.x != 0u)
+                {
+                    float3 hitN;
+                    float3 linRad = DxrEvaluateHitSurface(
+                        tlas, hitInst, hitPrim, hitBary, hitWorldPos, worldRefl, rtDist,
+                        g_scene, smpLinearWrap, (vSamplers.w >= 1u), hitN);
+
+                    // Match live rt_Generic_0 exposure & tonemap space seamlessly
+                    Texture2D<float4> tmTex = ResourceDescriptorHeap[g_tonemapSrvIdx];
+                    float rawTm = tmTex.Load(int3(0, 0, 0)).x;
+                    float tmScale = (isnan(rawTm) || isinf(rawTm)) ? 1.0f : clamp(rawTm, 0.35f, 2.5f);
+                    float3 expRad = linRad * tmScale * 1.15f;
+                    float3 tmRad = (expRad * (1.0f + expRad * (1.0f / 2.89f))) / (expRad + 1.0f);
+                    rtRad = pow(saturate(tmRad), 1.0f / 2.2f);
+                }
+                else if (g_scene.vWgiClip0Extra.y > 0.5f)
                 {
                     Texture3D<float4> clip0 = ResourceDescriptorHeap[g_wgiClip0SrvIdx];
                     Texture3D<float4> clip1 = ResourceDescriptorHeap[g_wgiClip1SrvIdx];
                     float4 clipRad = DxrSampleWorldClipmap(
                         hitWorldPos - worldRefl * 0.35f, clip0, clip1, smpLinearWrap,
-                        vWgiClip0Origin, vWgiClip0Extra, vWgiClip1Origin, vWgiClip1Extra);
+                        g_scene.vWgiClip0Origin, g_scene.vWgiClip0Extra,
+                        g_scene.vWgiClip1Origin, g_scene.vWgiClip1Extra);
                     rtRad = clipRad.rgb * 0.72f;
                 }
                 // Grounded ambient silhouette floor so distant shadowed buildings reflect realistically (never black void!)
-                float3 ambFloor = (vSsrEnv.rgb * 0.18f + vFogColorWorld.rgb * 0.10f) * lerp(0.35f, 1.0f, hemiVis);
+                float3 ambFloor = (vSsrEnv.rgb * 0.16f + vFogColorWorld.rgb * 0.08f) * lerp(0.35f, 1.0f, hemiVis);
                 rtRad = max(rtRad, ambFloor);
                 hitViewZ = max(viewZ + rtDist * 0.5f, 0.5f);
             }

@@ -106,6 +106,7 @@ namespace xrDX12
 		void Draw(D3D12_PRIMITIVE_TOPOLOGY topo, uint32_t vertexCount, uint32_t startVertex = 0, uint32_t instanceCount = 1, uint32_t startInstance = 0);
 		void DrawIndexed(D3D12_PRIMITIVE_TOPOLOGY topo, uint32_t indexCount, uint32_t startIndex = 0, int32_t baseVertex = 0, uint32_t instanceCount = 1, uint32_t startInstance = 0);
 		void DrawIndexedIndirect(D3D12_PRIMITIVE_TOPOLOGY topo, ID3D12Resource* argsBuf, uint64_t byteOffset);
+		void DrawIndexedIndirectMulti(D3D12_PRIMITIVE_TOPOLOGY topo, ID3D12Resource* argsBuf, uint64_t byteOffset, uint32_t maxCommandCount);
 		void DrawFullscreenTriangle();
 
 		// Legacy FXC SM 5.0 Compute Dispatch (Root Signature A-Compute)

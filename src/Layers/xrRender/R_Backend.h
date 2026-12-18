@@ -525,6 +525,7 @@ public:
 #elif defined(USE_DX12)
 	ICF void RenderInstancedIndirect(D3DPRIMITIVETYPE T, ID3D12Resource* argsBuf, u32 argsByteOffset);
 	ICF void RenderIndexedIndirectWithIB32(D3DPRIMITIVETYPE T, ID3D12Resource* ib32, u32 ib32ByteSize, ID3D12Resource* argsBuf, u32 argsByteOffset);
+	ICF void RenderIndexedIndirectMultiWithIB32(D3DPRIMITIVETYPE T, ID3D12Resource* ib32, u32 ib32ByteSize, ID3D12Resource* argsBuf, u32 argsByteOffset, u32 commandCount);
 	IC void  ComputeIndirect(ID3DBuffer* args, u32 offset = 0);
 #endif
 #if defined(USE_DX11) || defined(USE_DX12)

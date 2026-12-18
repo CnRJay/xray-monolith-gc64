@@ -191,10 +191,10 @@ local _full = filter_false(page {
 		step = 0.05,
 	}),
 
-	-- Hardware Ray Tracing (DX12 DXR 1.1 — auto-hidden on DX11 where r5_dxr cvars do not exist)
+	-- Hardware Ray Tracing (DX12 DXR 1.1 — auto-hidden on DX11 where r5_dxr cvars do not exist; all OFF by default)
 	{ id = "div_dxr", type = "line", precondition = { dxr_present } },
 	{ id = "title_dxr", type = "title", text = "ui_mm_native_graphics_header_dxr", align = "l", clr = { 255, 220, 200, 150 }, precondition = { dxr_present } },
-	get_item_if_exists(list_bool { id = "r5_dxr", def = "1" }),
+	get_item_if_exists(list_bool { id = "r5_dxr", def = "0" }),
 	get_item_if_exists(list {
 		id = "r5_dxr_quality",
 		def = "1",
@@ -204,10 +204,12 @@ local _full = filter_false(page {
 			{ "2", "native_q_high" },
 		},
 	}),
-	get_item_if_exists(list_bool { id = "r5_dxr_shadows", def = "1" }),
-	get_item_if_exists(list_bool { id = "r5_dxr_reflections", def = "1" }),
-	get_item_if_exists(list_bool { id = "r5_dxr_gi", def = "1" }),
+	get_item_if_exists(list_bool { id = "r5_dxr_shadows", def = "0" }),
+	get_item_if_exists(list_bool { id = "r5_dxr_dyn_lights", def = "0" }),
+	get_item_if_exists(list_bool { id = "r5_dxr_reflections", def = "0" }),
+	get_item_if_exists(list_bool { id = "r5_dxr_gi", def = "0" }),
 	get_item_if_exists(list_bool { id = "r5_dxr_ao", def = "0" }),
+	get_item_if_exists(list_bool { id = "r5_dxr_dynamic_tlas", def = "0" }),
 })
 
 PAGE = native_gfx_present() and _full or page { { id = "native_graphics" }, line {} }

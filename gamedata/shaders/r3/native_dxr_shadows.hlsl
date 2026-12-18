@@ -39,6 +39,11 @@ cbuffer DxrShadowPassCB : register(b1)
     float4 vParams;         // x = maxRayDist, y = shadowStrength, z = invW, w = invH
 };
 
+cbuffer DxrShadowSceneCB : register(b2)
+{
+    DxrSceneCBData g_scene;
+};
+
 // Output of CSMain (R16G16B16A16F):
 //   r = raw visibility [1-strength .. 1]
 //   g = linear viewZ (0 for sky/HUD)
@@ -110,20 +115,16 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         float r = sqrt(xi.y) * vSunDirWorld.w;
         float3 rayDir = normalize(toSun + (t * cos(angle) + b * sin(angle)) * r);
 
-        RayDesc ray;
-        ray.Origin = originBase + rayDir * 0.02f;
-        ray.Direction = rayDir;
-        ray.TMin = 0.01f;
-        ray.TMax = min(220.0f, vParams.x);
+        float hitT;
+        SamplerState smpLinearWrap = SamplerDescriptorHeap[asuint(g_scene.vCamPosPad.w)];
+        bool occluded = DxrTraceShadowOccluded(
+            tlas, originBase + rayDir * 0.02f, rayDir, 0.01f, min(220.0f, vParams.x),
+            g_scene, smpLinearWrap, hitT);
 
-        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_NON_OPAQUE> q;
-        q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFFu, ray);
-        q.Proceed();
-
-        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+        if (occluded)
         {
             visSum += (1.0f - vParams.y);
-            hitDistSum += q.CommittedRayT();
+            hitDistSum += hitT;
             hitCount += 1.0f;
         }
         else

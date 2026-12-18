@@ -39,6 +39,75 @@ namespace
 		return false;
 	}
 
+	bool FindTexcoord0(const D3DVERTEXELEMENT9* dcl, u16& outOffset, u8& outType)
+	{
+		if (!dcl)
+			return false;
+		for (int i = 0; i < MAXD3DDECLLENGTH; ++i)
+		{
+			if (dcl[i].Stream == 0xFF || dcl[i].Type == D3DDECLTYPE_UNUSED)
+				break;
+			if (dcl[i].Stream == 0 && dcl[i].Usage == D3DDECLUSAGE_TEXCOORD && dcl[i].UsageIndex == 0)
+			{
+				outOffset = dcl[i].Offset;
+				outType = dcl[i].Type;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	bool VisualIsAlphaTestedFoliage(const Fvisual* fv)
+	{
+		if (!fv || !fv->shader)
+			return false;
+		ShaderElement* E = fv->shader->E[0]._get();
+		if (!E || E->passes.empty())
+			return false;
+		SPass* P = E->passes[0]._get();
+		if (!P)
+			return false;
+		// Reject alpha-blended glass/water; accept alpha-tested cutouts (aref) and static trees
+		if (P->state && P->state->state && P->state->state->GetDesc().blend.RenderTarget[0].BlendEnable)
+			return false;
+		const bool hasAref =
+			(P->vs && P->vs->cName.size() && strstr(P->vs->cName.c_str(), "aref")) ||
+			(P->ps && P->ps->cName.size() && strstr(P->ps->cName.c_str(), "aref"));
+		return hasAref;
+	}
+
+	ref_texture ResolveVisualBaseTexture(const Fvisual* fv)
+	{
+		if (!fv || !fv->shader)
+			return {};
+		ShaderElement* E = fv->shader->E[0]._get();
+		if (!E || E->passes.empty())
+			return {};
+		SPass* P = E->passes[0]._get();
+		if (!P || !P->T || P->T->empty())
+			return {};
+		u32 wantStage = u32(-1);
+		if (P->constants)
+		{
+			if (auto c = P->constants->get("s_base"))
+				wantStage = c->samp.index;
+		}
+		ref_texture firstValid;
+		for (const auto& entry : *P->T)
+		{
+			if (!entry.second || !entry.second->cName.size())
+				continue;
+			const char* name = entry.second->cName.c_str();
+			if (name[0] == '$')
+				continue;
+			if (wantStage != u32(-1) && entry.first == wantStage)
+				return entry.second;
+			if (!firstValid)
+				firstValid = entry.second;
+		}
+		return firstValid;
+	}
+
 	bool VisualMayBeTwoSided(const Fvisual* fv)
 	{
 		if (!fv || !fv->shader)
@@ -133,6 +202,7 @@ CMeshletManagerDX12& CMeshletManagerDX12::Instance()
 void CMeshletManagerDX12::FreeCaptureData()
 {
 	std::vector<std::vector<Fvector>>().swap(m_capPositions);
+	std::vector<std::vector<Fvector2>>().swap(m_capUVs);
 	std::vector<std::vector<u16>>().swap(m_capIndices);
 }
 
@@ -147,7 +217,10 @@ void CMeshletManagerDX12::CaptureVB(u32 vbId, const D3DVERTEXELEMENT9* dcl, cons
 	if (!data || vCount == 0 || vStride < sizeof(Fvector))
 		return;
 	if (vbId >= m_capPositions.size())
+	{
 		m_capPositions.resize(vbId + 1);
+		m_capUVs.resize(vbId + 1);
+	}
 	if (!DeclHasFloat3PositionAt0(dcl))
 		return;
 
@@ -155,6 +228,40 @@ void CMeshletManagerDX12::CaptureVB(u32 vbId, const D3DVERTEXELEMENT9* dcl, cons
 	dst.resize(vCount);
 	for (u32 i = 0; i < vCount; ++i)
 		std::memcpy(&dst[i], data + size_t(i) * vStride, sizeof(Fvector));
+
+	auto& dstUv = m_capUVs[vbId];
+	dstUv.assign(vCount, Fvector2{ 0.0f, 0.0f });
+	u16 tcOff = 0;
+	u8 tcType = D3DDECLTYPE_UNUSED;
+	if (FindTexcoord0(dcl, tcOff, tcType))
+	{
+		if ((tcType == D3DDECLTYPE_FLOAT2 || tcType == D3DDECLTYPE_FLOAT3 || tcType == D3DDECLTYPE_FLOAT4) &&
+			u32(tcOff) + sizeof(Fvector2) <= vStride)
+		{
+			for (u32 i = 0; i < vCount; ++i)
+				std::memcpy(&dstUv[i], data + size_t(i) * vStride + tcOff, sizeof(Fvector2));
+		}
+		else if ((tcType == D3DDECLTYPE_SHORT2 || tcType == D3DDECLTYPE_SHORT4) &&
+			u32(tcOff) + 4u <= vStride)
+		{
+			for (u32 i = 0; i < vCount; ++i)
+			{
+				int16_t s[2]{};
+				std::memcpy(s, data + size_t(i) * vStride + tcOff, sizeof(s));
+				dstUv[i].set(float(s[0]) * (1.0f / 1024.0f), float(s[1]) * (1.0f / 1024.0f));
+			}
+		}
+		else if ((tcType == D3DDECLTYPE_SHORT2N || tcType == D3DDECLTYPE_SHORT4N) &&
+			u32(tcOff) + 4u <= vStride)
+		{
+			for (u32 i = 0; i < vCount; ++i)
+			{
+				int16_t s[2]{};
+				std::memcpy(s, data + size_t(i) * vStride + tcOff, sizeof(s));
+				dstUv[i].set(float(s[0]) * (1.0f / 32767.0f), float(s[1]) * (1.0f / 32767.0f));
+			}
+		}
+	}
 }
 
 void CMeshletManagerDX12::CaptureIB(u32 ibId, const u16* data, u32 iCount)
@@ -331,12 +438,39 @@ void CMeshletManagerDX12::BuildFromVisuals(
 		job.fv = fv;
 		job.vbId = vbId;
 		job.ibId = ibId;
-		job.visualId = u32(jobs.size());
-		job.outIndexBase = runningIndexOffset;
 		job.twoSided = VisualMayBeTwoSided(fv);
 		job.hwShadowOk = !job.twoSided && VisualIsOpaqueSolidForHwShadow(fv);
-		runningIndexOffset += fv->iCount;
 		jobs.push_back(job);
+	}
+
+	// Sort meshlet visuals by (SPass state/shaders/textures, rm_geom) BEFORE assigning visualId
+	// so GPU-driven Multi-Draw ExecuteIndirect can batch same-pass + same-VB meshes consecutively!
+	std::sort(jobs.begin(), jobs.end(), [](const SVisualJob& a, const SVisualJob& b)
+	{
+		const SPass* pa = (a.fv->shader && a.fv->shader->E[0] && !a.fv->shader->E[0]->passes.empty()) ? a.fv->shader->E[0]->passes[0]._get() : nullptr;
+		const SPass* pb = (b.fv->shader && b.fv->shader->E[0] && !b.fv->shader->E[0]->passes.empty()) ? b.fv->shader->E[0]->passes[0]._get() : nullptr;
+		const void* sa = pa ? static_cast<const void*>(pa->state._get()) : nullptr;
+		const void* sb = pb ? static_cast<const void*>(pb->state._get()) : nullptr;
+		if (sa != sb) return sa < sb;
+		const void* vsa = pa ? static_cast<const void*>(pa->vs._get()) : nullptr;
+		const void* vsb = pb ? static_cast<const void*>(pb->vs._get()) : nullptr;
+		if (vsa != vsb) return vsa < vsb;
+		const void* psa = pa ? static_cast<const void*>(pa->ps._get()) : nullptr;
+		const void* psb = pb ? static_cast<const void*>(pb->ps._get()) : nullptr;
+		if (psa != psb) return psa < psb;
+		const void* ta = pa ? static_cast<const void*>(pa->T._get()) : nullptr;
+		const void* tb = pb ? static_cast<const void*>(pb->T._get()) : nullptr;
+		if (ta != tb) return ta < tb;
+		if (a.fv->rm_geom._get() != b.fv->rm_geom._get())
+			return a.fv->rm_geom._get() < b.fv->rm_geom._get();
+		return a.fv < b.fv;
+	});
+
+	for (size_t ji = 0; ji < jobs.size(); ++ji)
+	{
+		jobs[ji].visualId = u32(ji);
+		jobs[ji].outIndexBase = runningIndexOffset;
+		runningIndexOffset += jobs[ji].fv->iCount;
 	}
 
 	if (jobs.empty())
@@ -656,6 +790,113 @@ void CMeshletManagerDX12::BuildFromVisuals(
 		}
 	}
 
+	// Build DXR 1.1 static level BLAS + alpha-tested foliage BLAS + bindless hit-surface material tables
+	// (Captures ALL static MT_NORMAL & alpha-tested foliage visuals — including small < 256-tri architectural details!)
+	std::vector<CDxrManagerDX12::SDxrVertexGPU>    dxrOpaqueVerts;
+	std::vector<u32>                               dxrOpaqueIndices;
+	std::vector<CDxrManagerDX12::SDxrVertexGPU>    dxrFoliageVerts;
+	std::vector<u32>                               dxrFoliageIndices;
+	std::vector<CDxrManagerDX12::SDxrMaterialInit> dxrMaterials;
+	if (xrDX12::CDx12Device::Instance().GetCaps().supportsRaytracing11)
+	{
+		std::unordered_map<const void*, u32> matLookup;
+		auto getOrAddMat = [&](const ref_texture& tex, u32 flags, float alphaRef) -> u32
+		{
+			const void* key = reinterpret_cast<const void*>(
+				reinterpret_cast<uintptr_t>(tex._get()) ^ (uintptr_t(flags) * 0x9E3779B97F4A7C15ull));
+			auto it = matLookup.find(key);
+			if (it != matLookup.end())
+				return it->second;
+			const u32 id = u32(dxrMaterials.size());
+			CDxrManagerDX12::SDxrMaterialInit mi{};
+			mi.tex = tex;
+			mi.flags = flags;
+			mi.alphaRef = alphaRef;
+			mi.roughness = (flags & 2u) ? 0.85f : 0.65f;
+			dxrMaterials.push_back(std::move(mi));
+			matLookup[key] = id;
+			return id;
+		};
+
+		for (dxRender_Visual* baseV : visuals)
+		{
+			// Only MT_NORMAL meshes are pre-baked in world space (MT_TREE_ST uses local-space FTreeVisual::xform!)
+			if (!baseV || baseV->Type != MT_NORMAL)
+				continue;
+			const Fvisual* fv = static_cast<const Fvisual*>(baseV);
+			if (fv->iCount < 3u || (fv->iCount % 3u) != 0 || fv->vCount == 0)
+				continue;
+
+			const bool isAlphaFoliage = VisualIsAlphaTestedFoliage(fv);
+			const bool isOpaqueSolid = (!isAlphaFoliage && VisualIsOpaqueSolidForHwShadow(fv));
+			if (!isOpaqueSolid && !isAlphaFoliage)
+				continue;
+
+			auto vbIt = vbLookup.find(fv->p_rm_Vertices);
+			auto ibIt = ibLookup.find(fv->p_rm_Indices);
+			if (vbIt == vbLookup.end() || ibIt == ibLookup.end())
+				continue;
+			const u32 vbId = vbIt->second;
+			const u32 ibId = ibIt->second;
+			if (vbId >= m_capPositions.size() || m_capPositions[vbId].empty() ||
+				ibId >= m_capIndices.size() || m_capIndices[ibId].empty())
+				continue;
+			if (fv->vBase + fv->vCount > m_capPositions[vbId].size() ||
+				fv->iBase + fv->iCount > m_capIndices[ibId].size())
+				continue;
+
+			const auto& srcPos = m_capPositions[vbId];
+			const auto& srcUv  = (vbId < m_capUVs.size() && m_capUVs[vbId].size() == srcPos.size()) ? m_capUVs[vbId] : std::vector<Fvector2>();
+			const auto& srcIdx = m_capIndices[ibId];
+
+			u32 maxLocalV = 0;
+			for (u32 k = 0; k < fv->iCount; ++k)
+				if (srcIdx[fv->iBase + k] > maxLocalV) maxLocalV = srcIdx[fv->iBase + k];
+			if (maxLocalV >= fv->vCount)
+				continue;
+
+			const ref_texture baseTex = ResolveVisualBaseTexture(fv);
+			const u32 matFlags = isAlphaFoliage ? (1u | 2u | 4u) : (VisualMayBeTwoSided(fv) ? 4u : 0u);
+			const u32 matId = getOrAddMat(baseTex, matFlags, isAlphaFoliage ? 0.42f : 0.0f);
+
+			// Compute smooth area-weighted vertex normals directly from world triangle positions
+			std::vector<Fvector> smoothN(fv->vCount, Fvector{ 0.f, 0.f, 0.f });
+			for (u32 k = 0; k < fv->iCount; k += 3u)
+			{
+				const u32 i0 = srcIdx[fv->iBase + k + 0u];
+				const u32 i1 = srcIdx[fv->iBase + k + 1u];
+				const u32 i2 = srcIdx[fv->iBase + k + 2u];
+				const Fvector& p0 = srcPos[fv->vBase + i0];
+				const Fvector& p1 = srcPos[fv->vBase + i1];
+				const Fvector& p2 = srcPos[fv->vBase + i2];
+				Fvector e1, e2, fn;
+				e1.sub(p1, p0);
+				e2.sub(p2, p0);
+				fn.crossproduct(e1, e2);
+				smoothN[i0].add(fn);
+				smoothN[i1].add(fn);
+				smoothN[i2].add(fn);
+			}
+
+			auto& dstVerts = isAlphaFoliage ? dxrFoliageVerts : dxrOpaqueVerts;
+			auto& dstIdx   = isAlphaFoliage ? dxrFoliageIndices : dxrOpaqueIndices;
+			const u32 vertBase = u32(dstVerts.size());
+			dstVerts.resize(vertBase + fv->vCount);
+			for (u32 v = 0; v < fv->vCount; ++v)
+			{
+				auto& dv = dstVerts[vertBase + v];
+				dv.pos = srcPos[fv->vBase + v];
+				dv.matId = matId;
+				dv.uv = !srcUv.empty() ? srcUv[fv->vBase + v] : Fvector2{ 0.f, 0.f };
+				dv.packedNormal = CDxrManagerDX12::PackOctNormal(smoothN[v]);
+				dv.pad = 0u;
+			}
+			dstIdx.reserve(dstIdx.size() + fv->iCount);
+			for (u32 k = 0; k < fv->iCount; ++k)
+				dstIdx.push_back(vertBase + srcIdx[fv->iBase + k]);
+		}
+	}
+
 	FreeCaptureData();
 
 	if (allMeshlets.empty() || allIndices.empty() || allVisualMeta.empty())
@@ -697,32 +938,16 @@ void CMeshletManagerDX12::BuildFromVisuals(
 		{
 			for (auto& j : jobs) j.fv->m_meshletHwShadow = false;
 		}
+	}
 
-		// Build DXR 1.1 static level BLAS + TLAS from the exact same opaque solid world geometry
-		if (xrDX12::CDx12Device::Instance().GetCaps().supportsRaytracing11)
-		{
-			std::vector<u32> dxrIndices;
-			dxrIndices.reserve(allHwPrimIndices.size() * 3u);
-			for (const auto& hm : allHwMeshlets)
-			{
-				const u32 vOff = hm.packed[0];
-				const u32 pOff = hm.packed[1];
-				const u32 tCnt = hm.packed[3];
-				for (u32 t = 0; t < tCnt; ++t)
-				{
-					const u32 pk = allHwPrimIndices[pOff + t];
-					dxrIndices.push_back(allHwVertIndices[vOff + (pk & 0xFFu)]);
-					dxrIndices.push_back(allHwVertIndices[vOff + ((pk >> 8u) & 0xFFu)]);
-					dxrIndices.push_back(allHwVertIndices[vOff + ((pk >> 16u) & 0xFFu)]);
-				}
-			}
-			if (!dxrIndices.empty())
-			{
-				CDxrManagerDX12::Instance().BuildStaticLevelAS(
-					allHwPositions.data(), u32(allHwPositions.size()),
-					dxrIndices.data(), u32(dxrIndices.size()));
-			}
-		}
+	if (!dxrOpaqueVerts.empty() && !dxrOpaqueIndices.empty())
+	{
+		CDxrManagerDX12::Instance().BuildStaticLevelAS(
+			dxrOpaqueVerts.data(), u32(dxrOpaqueVerts.size()),
+			dxrOpaqueIndices.data(), u32(dxrOpaqueIndices.size()),
+			dxrFoliageVerts.empty() ? nullptr : dxrFoliageVerts.data(), u32(dxrFoliageVerts.size()),
+			dxrFoliageIndices.empty() ? nullptr : dxrFoliageIndices.data(), u32(dxrFoliageIndices.size()),
+			dxrMaterials);
 	}
 
 	m_meshletCount = u32(allMeshlets.size());

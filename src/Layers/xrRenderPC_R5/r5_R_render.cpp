@@ -117,27 +117,117 @@ namespace
 	xr_vector<light*> s_frameClusterPts;
 	xr_vector<light*> s_frameClusterSpots;
 	xr_vector<light*> s_frameClusterShadowed;
+	std::vector<CDxrManagerDX12::SDxrWorldLightGPU>  s_frameDxrRtLights;
+	std::vector<CDxrManagerDX12::SDxrDynamicInstance> s_frameDxrDynInsts;
+
+	CDxrManagerDX12::SDxrWorldLightGPU PackDxrWorldLight(const light* L, bool isSpot, bool isShadowed)
+	{
+		CDxrManagerDX12::SDxrWorldLightGPU g{};
+		const float lod = const_cast<light*>(L)->get_LOD();
+		g.posRange.set(L->position.x, L->position.y, L->position.z, L->range);
+		g.colorType.set(L->color.r * lod, L->color.g * lod, L->color.b * lod, isSpot ? 1.0f : 0.0f);
+		Fvector wDir = L->direction;
+		if (wDir.square_magnitude() > 1e-6f)
+			wDir.normalize();
+		else
+			wDir.set(0.0f, -1.0f, 0.0f);
+		const float outerCos = isSpot ? _cos(L->cone * 0.5f) : -2.0f;
+		const float innerCos = isSpot ? _cos(L->cone * 0.35f) : -1.0f;
+		const float srcRadius = isSpot ? 0.05f : 0.14f;
+		g.dirCone.set(wDir.x, wDir.y, wDir.z, outerCos);
+		g.extra.set(1.0f / _max(innerCos - outerCos, 0.01f), srcRadius, isShadowed ? 1.0f : 0.0f, 1.0f);
+		return g;
+	}
+
+	void CollectDxrDynamicInstances_R5(const R_dsgraph::RenderQueueArray& dynPasses, const Fvector& camPos)
+	{
+		s_frameDxrDynInsts.clear();
+		if (!ps_r4_native_graphics || !ps_r5_dxr || !ps_r5_dxr_dynamic_tlas)
+			return;
+
+		constexpr float kMaxDynDistSq = 40.0f * 40.0f;
+		constexpr float kMinPlayerDistSq = 0.55f * 0.55f;
+		static xr_vector<const void*> seenObjs;
+		seenObjs.clear();
+
+		for (u32 iPass = 0; iPass < SHADER_PASSES_MAX; ++iPass)
+		{
+			const auto& q = dynPasses[0][iPass];
+			for (const auto& pkt : q)
+			{
+				if (s_frameDxrDynInsts.size() >= CDxrManagerDX12::kMaxDynInstances - 4u)
+					return;
+				const auto& item = pkt.item;
+				if (!item.pVisual || !item.pMatrix || item.b_hud_mode)
+					continue;
+				const void* key = item.pObject ? static_cast<const void*>(item.pObject) : static_cast<const void*>(item.pMatrix);
+				if (std::find(seenObjs.begin(), seenObjs.end(), key) != seenObjs.end())
+					continue;
+
+				Fvector center;
+				item.pMatrix->transform_tiny(center, item.pVisual->vis.sphere.P);
+				const float d2 = center.distance_to_sqr(camPos);
+				if (d2 > kMaxDynDistSq || d2 < kMinPlayerDistSq)
+					continue;
+
+				Fbox b = item.pVisual->vis.box;
+				if (!b.is_valid())
+					continue;
+				Fvector bCenter, bSize;
+				b.getcenter(bCenter);
+				b.getsize(bSize);
+				if (bSize.x < 0.08f && bSize.y < 0.08f && bSize.z < 0.08f)
+					continue;
+				bSize.x = clampr(bSize.x, 0.14f, 6.0f);
+				bSize.y = clampr(bSize.y, 0.14f, 6.0f);
+				bSize.z = clampr(bSize.z, 0.14f, 6.0f);
+
+				const bool isSkinned =
+					(item.pVisual->Type == MT_SKELETON_GEOMDEF_ST ||
+					 item.pVisual->Type == MT_SKELETON_GEOMDEF_PM ||
+					 item.pVisual->Type == MT_SKELETON_ANIM ||
+					 item.pVisual->Type == MT_SKELETON_RIGID);
+
+				Fmatrix localM, worldM;
+				localM.scale(bSize.x, bSize.y, bSize.z);
+				localM.c.set(bCenter);
+				worldM.mul_43(*item.pMatrix, localM);
+
+				CDxrManagerDX12::SDxrDynamicInstance di{};
+				di.xform = worldM;
+				di.proxyType = isSkinned ? 0u : 1u;
+				s_frameDxrDynInsts.push_back(di);
+				seenObjs.push_back(key);
+			}
+		}
+	}
 
 	void DispatchNativeLightClusters_R5(const xr_vector<light*>& pts, const xr_vector<light*>& spots, const xr_vector<light*>& shadowed)
 	{
-		if (!ps_r4_native_graphics || !ps_r4_clustered_lights)
+		if (!ps_r4_native_graphics)
 			return;
 		auto* targetMain = RImplementation.TargetMain;
-		if (!targetMain || !targetMain->m_native_gfx || !targetMain->m_native_gfx->HasHiZThisFrame() || !targetMain->m_native_lighting)
+		if (!targetMain || !targetMain->m_native_gfx || !targetMain->m_native_gfx->HasHiZThisFrame())
 			return;
 
 		static xr_vector<SNativeClusterLightGPU> gpuLights;
+		static std::vector<CDxrManagerDX12::SDxrWorldLightGPU> dxrWorldLights;
 		gpuLights.clear();
+		dxrWorldLights.clear();
 		const Fmatrix& mView = Device.m_rt_view.mView;
 
 		auto pushLight = [&](light* L, bool isSpot, bool isShadowed)
 		{
 			if (!L || !L->vis.visible || L->range <= 0.1f)
 				return;
-			if (gpuLights.size() >= CNativeLighting::MAX_CLUSTER_LIGHTS)
-				return;
 			const float maxC = _max(L->color.r, _max(L->color.g, L->color.b));
 			if (maxC <= 0.005f)
+				return;
+
+			if (dxrWorldLights.size() < CDxrManagerDX12::kMaxWorldLights)
+				dxrWorldLights.push_back(PackDxrWorldLight(L, isSpot, isShadowed));
+
+			if (!ps_r4_clustered_lights || gpuLights.size() >= CNativeLighting::MAX_CLUSTER_LIGHTS)
 				return;
 
 			Fvector vPos, vDir;
@@ -175,7 +265,14 @@ namespace
 			pushLight(L, L->flags.type == IRender_Light::SPOT, true);
 		}
 
-		if (!gpuLights.empty())
+		if (ps_r5_dxr && CDxrManagerDX12::Instance().IsReady())
+		{
+			CDxrManagerDX12::Instance().UpdateWorldLights(
+				dxrWorldLights.empty() ? nullptr : dxrWorldLights.data(),
+				static_cast<u32>(dxrWorldLights.size()));
+		}
+
+		if (ps_r4_clustered_lights && targetMain->m_native_lighting && !gpuLights.empty())
 		{
 			targetMain->m_native_lighting->BuildLightClusters(
 				targetMain->m_native_gfx->GetViewContext(),
@@ -814,18 +911,51 @@ void CRender::RenderSubmit()
 	const u32 dbgLSh = u32(LP_normal.v_shadowed.size() + LP_pending.v_shadowed.size());
 	svp_stats::note_main_lights(dbgLP + dbgLS + dbgLSh, dbgLSh);
 
-	// Dynamic lights + Clustered Grid + Shadowed PBR + Froxel dynamic lights
+	// Dynamic lights + Clustered Grid + Ray-Traced Dynamic Soft Shadows + SHARC Update + Froxel lights
 	s_frameClusterPts.clear();
 	s_frameClusterSpots.clear();
 	s_frameClusterShadowed.clear();
+	s_frameDxrRtLights.clear();
 	svp_stats::section_begin(svp_stats::SEC_MAIN_LIGHTS);
 	render_lights(LP_normal);
 	render_lights(LP_pending);
 	DispatchNativeLightClusters_R5(s_frameClusterPts, s_frameClusterSpots, s_frameClusterShadowed);
+
+	// Dispatch hardware Ray-Traced Dynamic Light soft shadows + SHARC world radiance cache update
+	if (ps_r4_native_graphics && ps_r5_dxr && TargetMain->m_native_gfx && TargetMain->m_native_gfx->HasHiZThisFrame() &&
+		CDxrManagerDX12::Instance().IsReady() &&
+		TargetMain->rt_Position && TargetMain->rt_Position->pSurface &&
+		TargetMain->rt_Color && TargetMain->rt_Color->pSurface &&
+		TargetMain->rt_Accumulator && TargetMain->rt_Accumulator->pSurface &&
+		TargetMain->rt_ssfx_motion_vectors && TargetMain->rt_ssfx_motion_vectors->pSurface)
+	{
+		auto* posRt   = TargetMain->rt_Position->pSurface->renderTarget;
+		auto* colRt   = TargetMain->rt_Color->pSurface->renderTarget;
+		auto* accRt   = TargetMain->rt_Accumulator->pSurface->renderTarget;
+		auto* mvRt    = TargetMain->rt_ssfx_motion_vectors->pSurface->renderTarget;
+		auto* stbnTex = TargetMain->m_native_gfx->GetSTBNTex();
+		const auto& vc = TargetMain->m_native_gfx->GetViewContext();
+		const bool dlssRRActive = (ps_r4_upscaler == 2 && ps_r5_dlss_rr > 0 &&
+			CStreamlineManager::Instance().IsDlssRRSupported());
+
+		if (!s_frameDxrRtLights.empty() && ps_r5_dxr_dyn_lights)
+		{
+			CDxrManagerDX12::Instance().DispatchRayTracedDynamicLights(
+				posRt, colRt, mvRt, accRt, stbnTex,
+				s_frameDxrRtLights.data(), static_cast<u32>(s_frameDxrRtLights.size()),
+				vc, dlssRRActive, TargetMain->Width, TargetMain->Height);
+		}
+		if (ps_r5_dxr_reflections || ps_r5_dxr_gi)
+		{
+			CDxrManagerDX12::Instance().DispatchSharcUpdate(
+				posRt, colRt, accRt, mvRt, stbnTex, vc, TargetMain->Width, TargetMain->Height);
+		}
+	}
 	svp_stats::section_end(svp_stats::SEC_MAIN_LIGHTS);
 	s_frameClusterPts.clear();
 	s_frameClusterSpots.clear();
 	s_frameClusterShadowed.clear();
+	s_frameDxrRtLights.clear();
 	Device.m_SecondViewport.dual_accum = nullptr;
 	dxDev.WriteGpuTimestamp(TS_DynLEnd);
 
@@ -1059,6 +1189,8 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 	const bool busMaskRuns = (Target == TargetMain) && GMBase.bus_mask_runs();
 	if (busMaskRuns)
 		GMBase.r_dsgraph_bus_keep_xforms();
+	if (!svp_pass && ps_r4_native_graphics && ps_r5_dxr && ps_r5_dxr_dynamic_tlas)
+		CollectDxrDynamicInstances_R5(GMBase.RGraph.mapDynamicPasses, Device.m_rt_view.vCameraPosition);
 	GMBase.r_dsgraph_render_dynamic(0, clearGraph && !busMaskRuns);
 	Target->disable_aniso();
 
@@ -1302,14 +1434,17 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 			Target->m_native_wind->Update(Target->m_native_gfx->GetViewContext(), ps_r5_async_compute != 0);
 
 		const bool sunActive = ps_r2_ls_flags.test(R2FLAG_SUN) && Lights.sun_adapted != nullptr;
-		const bool wantDxrShadows = (!svp_pass && allow_contact_vp && sunActive && ps_r5_dxr && ps_r5_dxr_shadows &&
-			Target->m_native_gfx->HasHiZThisFrame() && CDxrManagerDX12::Instance().IsReady());
-		const bool wantDxrAo = (!svp_pass && ps_r5_dxr && ps_r5_dxr_ao &&
-			Target->m_native_gfx->HasHiZThisFrame() && CDxrManagerDX12::Instance().IsReady());
+		const bool anyDxrWanted = (!svp_pass && ps_r5_dxr && Target->m_native_gfx->HasHiZThisFrame() &&
+			CDxrManagerDX12::Instance().IsReady());
+		if (anyDxrWanted)
+		{
+			CDxrManagerDX12::Instance().PrepareFrame(Target->Width, Target->Height, Device.m_rt_view.dwFrame);
+			CDxrManagerDX12::Instance().UpdateDynamicTLAS(s_frameDxrDynInsts, Device.m_rt_view.dwFrame);
+		}
+		const bool wantDxrShadows = (anyDxrWanted && allow_contact_vp && sunActive && ps_r5_dxr_shadows);
+		const bool wantDxrAo = (anyDxrWanted && ps_r5_dxr_ao);
 		const bool wantSamplerFb = (!svp_pass && ps_r4_tex_stream && ps_r5_sampler_feedback &&
 			dxDev.GetCaps().supportsSamplerFeedback);
-		if (wantDxrShadows || wantDxrAo)
-			CDxrManagerDX12::Instance().PrepareFrame(Target->Width, Target->Height);
 		const Fmatrix prevVP = Target->m_native_gfx->GetPrevViewProj();
 		const bool prevValid = Target->m_native_gfx->HasPrevHiZ();
 		const bool dlssRRActive = (ps_r4_upscaler == 2 && ps_r5_dlss_rr > 0 &&
@@ -2222,6 +2357,49 @@ void CRender::render_lights(light_Package& LP)
 		for (light* L : LP.v_point)    if (L && L->vis.visible) s_frameClusterPts.push_back(L);
 		for (light* L : LP.v_spot)     if (L && L->vis.visible) s_frameClusterSpots.push_back(L);
 		for (light* L : LP.v_shadowed) if (L && L->vis.visible) s_frameClusterShadowed.push_back(L);
+	}
+
+	// 0. Optional DXR 1.1 Ray-Traced Dynamic Light Soft Shadows (skips rasterized shadow maps for handled lights!)
+	if (!LP.v_shadowed.empty() && ps_r4_native_graphics && ps_r5_dxr && ps_r5_dxr_dyn_lights &&
+		!Device.m_SecondViewport.dual_accum && TargetMain && TargetMain->m_native_gfx &&
+		TargetMain->m_native_gfx->HasHiZThisFrame() && CDxrManagerDX12::Instance().IsReady())
+	{
+		static xr_vector<const void*> rtHandledParents;
+		static xr_vector<light*> froxelRtPts, froxelRtSpots;
+		rtHandledParents.clear();
+		froxelRtPts.clear();
+		froxelRtSpots.clear();
+
+		LP.v_shadowed.erase(std::remove_if(LP.v_shadowed.begin(), LP.v_shadowed.end(),
+			[](light* L) -> bool
+			{
+				if (!L || !L->vis.visible || LightHasDecorObjectR5(L))
+					return false;
+				if (L->flags.type == IRender_Light::OMNIPART)
+				{
+					const void* key = L->m_parent ? static_cast<const void*>(L->m_parent) : static_cast<const void*>(L);
+					if (std::find(rtHandledParents.begin(), rtHandledParents.end(), key) != rtHandledParents.end())
+						return true; // Parent campfire/lamp already captured as a single spherical RT light!
+					if (s_frameDxrRtLights.size() >= CDxrManagerDX12::kMaxRtDynLights)
+						return false;
+					rtHandledParents.push_back(key);
+					s_frameDxrRtLights.push_back(PackDxrWorldLight(L, false, true));
+					froxelRtPts.push_back(L);
+					return true;
+				}
+				if (L->flags.type == IRender_Light::SPOT)
+				{
+					if (s_frameDxrRtLights.size() >= CDxrManagerDX12::kMaxRtDynLights)
+						return false;
+					s_frameDxrRtLights.push_back(PackDxrWorldLight(L, true, true));
+					froxelRtSpots.push_back(L);
+					return true;
+				}
+				return false;
+			}), LP.v_shadowed.end());
+
+		if (ps_r4_volumetric_froxels && TargetMain->m_froxels && (!froxelRtPts.empty() || !froxelRtSpots.empty()))
+			TargetMain->m_froxels->CollectDynamicLights(froxelRtPts, froxelRtSpots);
 	}
 
 	// 1. Shadowed dynamic lights (multi-batch atlas: every visible shadowed light gets a real shadow map)

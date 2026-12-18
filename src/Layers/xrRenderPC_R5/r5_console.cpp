@@ -21,7 +21,7 @@ u32              svp_stats_pkt_hit = 0;
 u32              svp_stats_pkt_miss = 0;
 bool             g_svp_defer_detail_clear = false;
 
-// DX12-specific cvars
+// DX12-specific cvars (ALL Ray Tracing options default OFF for public release)
 int ps_r5_debug_layer = 0;
 int ps_r5_async_compute = 1;
 int ps_r5_mesh_shaders = 1;
@@ -30,12 +30,15 @@ int ps_r5_enhanced_barriers = 1;
 int ps_r5_directstorage = 1;
 int ps_r5_sampler_feedback = 1;
 int ps_r5_mt_cmdlist = 1;
-int ps_r5_dxr = 1;
-int ps_r5_dxr_shadows = 1;
+int ps_r5_dxr = 0;
+int ps_r5_dxr_shadows = 0;
 int ps_r5_dxr_ao = 0;
-int ps_r5_dxr_reflections = 1;
-int ps_r5_dxr_gi = 1;
+int ps_r5_dxr_reflections = 0;
+int ps_r5_dxr_gi = 0;
+int ps_r5_dxr_dyn_lights = 0;
+int ps_r5_dxr_dynamic_tlas = 0;
 int ps_r5_dxr_quality = 1;
+int ps_r5_gpu_driven_gbuf = 1;
 int ps_r5_dlss_rr = 0;
 int ps_r5_dlss_fg = 0;
 int ps_r5_fsr_fg = 0;
@@ -73,12 +76,16 @@ namespace
 
 			bool dxrReady = false;
 			u32 dxrTris = 0, dxrShDisp = 0, dxrAoDisp = 0, dxrReflDisp = 0, dxrGiDisp = 0;
+			u32 dxrSharcDisp = 0, dxrDynLDisp = 0, dxrDynInsts = 0, dxrMatCount = 0;
 			uint64_t dxrBytes = 0;
-			CDxrManagerDX12::Instance().GetTelemetry(dxrReady, dxrTris, dxrBytes, dxrShDisp, dxrAoDisp, &dxrReflDisp, &dxrGiDisp);
+			CDxrManagerDX12::Instance().GetTelemetry(
+				dxrReady, dxrTris, dxrBytes, dxrShDisp, dxrAoDisp, &dxrReflDisp, &dxrGiDisp,
+				&dxrSharcDisp, &dxrDynLDisp, &dxrDynInsts, &dxrMatCount);
 
 			u32 mCs = 0, mHw = 0, mVis = 0, mHwDisp = 0, mZPreDisp = 0;
+			u32 mIndBatches = 0, mIndMerged = 0;
 			bool mHwReady = false;
-			CMeshletManagerDX12::Instance().GetTelemetry(mCs, mHw, mVis, mHwReady, mHwDisp, &mZPreDisp);
+			CMeshletManagerDX12::Instance().GetTelemetry(mCs, mHw, mVis, mHwReady, mHwDisp, &mZPreDisp, &mIndBatches, &mIndMerged);
 
 			Msg("* [DX12 R5] GPU: %s", caps.adapterName);
 			Msg("* [DX12 R5] Resolution: %ux%u | BackBuffers: %u | Tearing: %d | HDR10: %s (Capable=%d)",
@@ -108,12 +115,13 @@ namespace
 				(dsAvail && ps_r5_directstorage) ? "ACTIVE" : "OFF",
 				dsFileReqs, double(dsFileBytes) / (1024.0 * 1024.0),
 				dsMemReqs, double(dsMemBytes) / (1024.0 * 1024.0));
-			Msg("* [DX12 R5] SamplerFeedback: %s (%u pairs, %u resolves, %u mip updates) | DXR 1.1: %s (%u tris, %.1f MB, sh=%u ao=%u refl=%u gi=%u)",
+			Msg("* [DX12 R5] SamplerFeedback: %s (%u pairs, %u resolves, %u mip updates) | DXR 1.1: %s (%u tris, %u mats, %.1f MB, sh=%u ao=%u refl=%u gi=%u sharc=%u dynL=%u dynInst=%u)",
 				(sfReady && ps_r5_sampler_feedback) ? "ACTIVE" : "OFF", sfPairs, sfResolves, sfUpdates,
-				(dxrReady && ps_r5_dxr) ? "ACTIVE" : "OFF", dxrTris, double(dxrBytes) / (1024.0 * 1024.0),
-				dxrShDisp, dxrAoDisp, dxrReflDisp, dxrGiDisp);
-			Msg("* [DX12 R5] Meshlets: %u CS / %u HW AS+MS (%u visuals, HW_MS=%s, shDisp=%u, zPreDisp=%u)",
-				mCs, mHw, mVis, mHwReady ? "READY" : "CS_FALLBACK", mHwDisp, mZPreDisp);
+				(dxrReady && ps_r5_dxr) ? "ACTIVE" : "OFF", dxrTris, dxrMatCount, double(dxrBytes) / (1024.0 * 1024.0),
+				dxrShDisp, dxrAoDisp, dxrReflDisp, dxrGiDisp, dxrSharcDisp, dxrDynLDisp, dxrDynInsts);
+			Msg("* [DX12 R5] Meshlets: %u CS / %u HW AS+MS (%u visuals, HW_MS=%s, shDisp=%u, zPreDisp=%u, GPU_MultiDraw=%s batches=%u merged=%u)",
+				mCs, mHw, mVis, mHwReady ? "READY" : "CS_FALLBACK", mHwDisp, mZPreDisp,
+				ps_r5_gpu_driven_gbuf ? "ON" : "OFF", mIndBatches, mIndMerged);
 			Msg("* [DX12 R5] Upscalers: NVIDIA DLSS-RR=%s DLSS-G=%s | AMD FSR: %s (FG=%s) | DXC SM 6.6: %s (%s)",
 				CStreamlineManager::Instance().IsDlssRRActive() ? "ACTIVE" : (CStreamlineManager::Instance().IsDlssRRSupported() ? "READY" : "OFF"),
 				CStreamlineManager::Instance().IsDlssGActive() ? "ACTIVE" : (CStreamlineManager::Instance().IsDlssGSupported() ? "READY" : "OFF"),
@@ -160,7 +168,10 @@ void xrRenderR5_initconsole()
 	CMD4(CCC_Integer, "r5_dxr_ao", &ps_r5_dxr_ao, 0, 1);
 	CMD4(CCC_Integer, "r5_dxr_reflections", &ps_r5_dxr_reflections, 0, 1);
 	CMD4(CCC_Integer, "r5_dxr_gi", &ps_r5_dxr_gi, 0, 1);
+	CMD4(CCC_Integer, "r5_dxr_dyn_lights", &ps_r5_dxr_dyn_lights, 0, 1);
+	CMD4(CCC_Integer, "r5_dxr_dynamic_tlas", &ps_r5_dxr_dynamic_tlas, 0, 1);
 	CMD4(CCC_Integer, "r5_dxr_quality", &ps_r5_dxr_quality, 0, 2);
+	CMD4(CCC_Integer, "r5_gpu_driven_gbuf", &ps_r5_gpu_driven_gbuf, 0, 1);
 	CMD4(CCC_Integer, "r5_dlss_rr", &ps_r5_dlss_rr, 0, 2);
 	CMD4(CCC_Integer, "r5_dlss_fg", &ps_r5_dlss_fg, 0, 4);
 	CMD4(CCC_Integer, "r5_fsr_fg", &ps_r5_fsr_fg, 0, 1);
