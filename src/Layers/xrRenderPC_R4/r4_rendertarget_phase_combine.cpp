@@ -1141,12 +1141,25 @@ void CRenderTarget::phase_combine()
 
 			m_native_gfx->CopyTextureToRtv(rt_scene_final->pRT, rt_scene_aa->pTexture->get_SRView(), DisplayWidth, DisplayHeight);
 
+			// Copy upscaled position into a separate SRV-only target so $user$generic2 (s_position)
+			// and RTV1 (rt_upscaled_pos, used by 3DSS late-mark stashing) never alias the same D3D11 resource.
+			if (rt_upscaled_pos_copy && rt_upscaled_pos_copy->pTexture)
+			{
+				ID3DBaseTexture* dstPosCopy = rt_upscaled_pos_copy->pTexture->surface_get();
+				ID3DBaseTexture* srcPosUp = rt_upscaled_pos->pTexture->surface_get();
+				if (dstPosCopy && srcPosUp)
+					HW.pContext->CopyResource(dstPosCopy, srcPosUp);
+				_RELEASE(dstPosCopy);
+				_RELEASE(srcPosUp);
+			}
+
 			RCache.override_Texture(s_rtNameGenericTemp, rt_scene_final->pTexture);
-			RCache.override_Texture(s_rtNameGeneric2, rt_upscaled_pos->pTexture);
+			RCache.override_Texture(s_rtNameGeneric2, (rt_upscaled_pos_copy && rt_upscaled_pos_copy->pTexture)
+				? rt_upscaled_pos_copy->pTexture : rt_upscaled_pos->pTexture);
 			if (rt_upscaled_heat && rt_upscaled_heat->pTexture)
 				RCache.override_Texture(s_rtNameHeat, rt_upscaled_heat->pTexture);
 
-			u_setrt(rt_scene_aa, rt_upscaled_pos, 0, HW.secret_pBaseZB);
+			u_setrt(rt_scene_aa, (rt_upscaled_pos_copy && rt_upscaled_pos_copy->pTexture) ? rt_upscaled_pos : nullptr, 0, HW.secret_pBaseZB);
 			RCache.set_CullMode(CULL_CCW);
 			RCache.set_Stencil(FALSE);
 			RCache.set_ColorWriteEnable();

@@ -323,15 +323,25 @@ public:
 	MotionID m_current_legs;
 	MotionID m_current_torso;
 	MotionID m_current_head;
+	MotionID m_prone_script_motion;
+	float m_fProneFactor;
+	float m_fProneCrawlPhase;
+	float m_fProneCrawlBlend;
 
 	// callback на анимации модели актера
 	void SetCallbacks();
 	void ResetCallbacks();
+	static void _BCL ProneRootCallback(CBoneInstance*);
+	static void _BCL ProneThighCallback(CBoneInstance*);
+	static void _BCL ProneCalfCallback(CBoneInstance*);
 	static void _BCL Spin0Callback(CBoneInstance*);
 	static void _BCL Spin1Callback(CBoneInstance*);
 	static void _BCL ShoulderCallback(CBoneInstance*);
 	static void _BCL HeadCallback(CBoneInstance*);
 	static void _BCL VehicleHeadCallback(CBoneInstance*);
+
+	void UpdatePronePose(float dt);
+	bool IsPronePoseActive() const;
 
 	virtual const SRotation Orientation() const { return r_torso; };
 	SRotation& Orientation() { return r_torso; };

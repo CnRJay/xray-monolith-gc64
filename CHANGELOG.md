@@ -6,10 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
-## [Unreleased]
+## [1.0.2] - 2026-12-17
+
+Adds a native engine-side prone fix along with fixes for audio leaks, modpack save-load crashes, digital/thermal scopes, and native wet-surface reflections.
+
+**New:**
+- Native engine-side prone fix (`g_prone_hitbox_fix`, on by default): when going into low-crouch/prone, your character body, bullet hitboxes, shadow, and NPC line-of-sight now physically lie flat on the ground matching your camera height instead of leaving a crouched upper body sticking out above cover. Works on all outfits with no extra animation mods needed.
 
 **Fixes:**
 - Fixed pause-menu music and script sounds leaking or overlapping into gameplay after loading a save on the same map.
+- Fixed save-load crashes when a modpack update disables a mod whose saved objects still have leftover config entries (such as disabling First Person Visible Body in G.A.M.M.A. on an existing save). Orphaned objects with missing class registrations are now logged and skipped cleanly instead of crashing.
+- Fixed digital/thermal screen scopes (such as the EOTS-62/ThermX Eliminator and Gauss Rifle scope) showing black top/bottom bars and a shrunken reticle with True PIP on, and fixed thermal scopes rendering completely black when True PIP is off with DLSS/FSR upscaling enabled. Also added support for 3-channel dual focal plane reticles and flipped-lens thermal scopes under True PIP.
+- Fixed wet roads and puddles suddenly darkening like a moving shadow when looking down with native reflections (`r4_native_ssr`) enabled.
 
 ---
 

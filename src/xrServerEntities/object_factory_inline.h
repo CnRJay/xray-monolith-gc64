@@ -58,12 +58,36 @@ IC const CObjectFactory::OBJECT_ITEM_STORAGE& CObjectFactory::clsids() const
 }
 
 #ifndef NO_XR_GAME
-IC const CObjectItemAbstract& CObjectFactory::item(const CLASS_ID& clsid) const
+IC bool is_unsafe_clsid_fallback(const CLASS_ID& fb)
+{
+	return fb == MK_CLSID('S', '_', 'A', 'C', 'T', 'O', 'R', ' ') ||
+		fb == MK_CLSID('O', '_', 'A', 'C', 'T', 'O', 'R', ' ') ||
+		fb == MK_CLSID('S', 'P', 'E', 'C', 'T', ' ', ' ', ' ');
+}
+
+IC const CObjectItemAbstract* CObjectFactory::find_item(const CLASS_ID& clsid) const
 {
 	actualize();
 	const_iterator I = std::lower_bound(clsids().begin(), clsids().end(), clsid, CObjectItemPredicate());
-	VERIFY((I != clsids().end()) && ((*I)->clsid() == clsid));
-	return (**I);
+	if (I == clsids().end())
+		return nullptr;
+	if ((*I)->clsid() == clsid)
+		return (*I);
+
+	// Preserve vanilla Release std::lower_bound() fallback for mods using unregistered CLSIDs
+	// (e.g. WP_AK47 -> WP_AK74, D_CUSTOM -> D_DSMETR, SO_ANIM_SND -> SO_HLAMP),
+	// while refusing dangerous fallbacks onto singleton actor/spectator classes (e.g. disabled SWM_LEGS -> S_ACTOR).
+	if (is_unsafe_clsid_fallback((*I)->clsid()))
+		return nullptr;
+
+	return (*I);
+}
+
+IC const CObjectItemAbstract& CObjectFactory::item(const CLASS_ID& clsid) const
+{
+	const CObjectItemAbstract* obj = find_item(clsid);
+	VERIFY(obj);
+	return (*obj);
 }
 #else
 IC	const CObjectItemAbstract *CObjectFactory::item	(const CLASS_ID &clsid, bool no_assert) const
@@ -103,7 +127,15 @@ IC int CObjectFactory::script_clsid(const CLASS_ID& clsid) const
 {
 	actualize();
 	const_iterator I = std::lower_bound(clsids().begin(), clsids().end(), clsid, CObjectItemPredicate());
-	VERIFY((I != clsids().end()) && ((*I)->clsid() == clsid));
+	if (I == clsids().end())
+		return (-1);
+#ifndef NO_XR_GAME
+	if ((*I)->clsid() != clsid && is_unsafe_clsid_fallback((*I)->clsid()))
+		return (-1);
+#else
+	if ((*I)->clsid() != clsid)
+		return (-1);
+#endif
 	return (int(I - clsids().begin()));
 }
 
@@ -115,12 +147,29 @@ IC int CObjectFactory::script_clsid(LPCSTR classname)
 #ifndef NO_XR_GAME
 IC CObjectFactory::CLIENT_BASE_CLASS* CObjectFactory::client_object(const CLASS_ID& clsid) const
 {
-	return (item(clsid).client_object());
+	const CObjectItemAbstract* obj = find_item(clsid);
+	if (!obj)
+	{
+		string16 clsid_str;
+		CLSID2TEXT(clsid, clsid_str);
+		Msg("! [ObjectFactory] Unregistered client CLSID '%s'", clsid_str);
+		return nullptr;
+	}
+	return (obj->client_object());
 }
 
 IC CObjectFactory::SERVER_BASE_CLASS* CObjectFactory::server_object(const CLASS_ID& clsid, LPCSTR section) const
 {
-	return (item(clsid).server_object(section));
+	const CObjectItemAbstract* obj = find_item(clsid);
+	if (!obj)
+	{
+		string16 clsid_str;
+		CLSID2TEXT(clsid, clsid_str);
+		Msg("! [ObjectFactory] Unregistered server CLSID '%s' for section '%s' - skipping entity",
+			clsid_str, section ? section : "<null>");
+		return nullptr;
+	}
+	return (obj->server_object(section));
 }
 #else
 IC	CObjectFactory::SERVER_BASE_CLASS *CObjectFactory::server_object	(const CLASS_ID &clsid, LPCSTR section) const

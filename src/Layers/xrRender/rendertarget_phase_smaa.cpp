@@ -175,7 +175,8 @@ void CRenderTarget::phase_ssfx_taa()
 			m_taa_seed_history = false;
 			if (isScaledMain && rt_upscaled_pos)
 			{
-				const bool needHeat = (ps_r2_heatvision > 0 && rt_upscaled_heat);
+				const bool needHeat = rt_upscaled_heat && (ps_r2_heatvision > 0
+					|| (!Device.true_pip_on && scope_3D_fake_enabled && !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty()));
 				m_native_gfx->UpscalePosAndHeat(
 					rt_Position->pTexture->get_SRView(),
 					(needHeat && rt_Heat) ? rt_Heat->pTexture->get_SRView() : nullptr,

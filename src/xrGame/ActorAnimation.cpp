@@ -22,6 +22,10 @@
 #include "player_hud.h"
 #include "WeaponKnife.h"
 #include "Pda.h"
+#include "CharacterPhysicsSupport.h"
+#include "PHMovementControl.h"
+
+BOOL g_prone_hitbox_fix = TRUE;
 
 static const float y_spin0_factor = 0.0f;
 static const float y_spin1_factor = 0.4f;
@@ -39,6 +43,161 @@ static const float r_head_factor = 0.2f;
 CBlend* PlayMotionByParts(IKinematicsAnimated* sa, MotionID motion_ID, BOOL bMixIn, PlayCallback Callback,
                           LPVOID CallbackParam);
 
+void CActor::ProneRootCallback(CBoneInstance* B)
+{
+	CActor* A = static_cast<CActor*>(B->callback_param());
+	VERIFY(A);
+	if (!g_prone_hitbox_fix || (!A->g_Alive() && A->PPhysicsShell()) || A->Holder() || A->m_fProneFactor <= EPS_S)
+		return;
+
+	const float t = A->m_fProneFactor;
+	const Fvector orig_c = B->mTransform.c;
+
+	// Pitch the full skeleton forward onto its stomach (+X maps +Y -> +Z, +Z -> -Y in X-Ray model space)
+	// and settle pelvis onto the ground; spine callbacks un-hunch the crouch arch and lift chest & head.
+	Fmatrix rot;
+	rot.rotateX(deg2rad(74.f) * t);
+	if (A->m_fProneCrawlBlend > EPS_S)
+	{
+		const float sway = sinf(A->m_fProneCrawlPhase) * A->m_fProneCrawlBlend * t;
+		Fmatrix roll, yaw;
+		roll.rotateZ(deg2rad(4.f) * sway);
+		yaw.rotateY(deg2rad(4.f) * sway);
+		rot.mulA_43(roll);
+		rot.mulA_43(yaw);
+	}
+	B->mTransform.mulA_43(rot);
+	B->mTransform.c.x = orig_c.x;
+	const float target_pelvis_y = 0.12f;
+	B->mTransform.c.y = orig_c.y + (target_pelvis_y - orig_c.y) * t;
+	B->mTransform.c.z = orig_c.z - 0.45f * t;
+}
+
+void CActor::ProneThighCallback(CBoneInstance* B)
+{
+	CActor* A = static_cast<CActor*>(B->callback_param());
+	VERIFY(A);
+	if (!g_prone_hitbox_fix || (!A->g_Alive() && A->PPhysicsShell()) || A->Holder() || A->m_fProneFactor <= EPS_S)
+		return;
+
+	// Step 1: self-level pitch in YZ (local +X = mTransform.i points hip -> knee) flat back along -Z.
+	const float t = A->m_fProneFactor;
+	const Fvector orig_c = B->mTransform.c;
+	const float up_angle = atan2f(B->mTransform.i.y, -B->mTransform.i.z);
+	Fmatrix rot_x;
+	rot_x.rotateX(angle_normalize_signed(-deg2rad(2.f) - up_angle) * t);
+	B->mTransform.mulA_43(rot_x);
+
+	// Step 2: self-align yaw in XZ to remove the wide bow-legged crouch knee splay,
+	// with a subtle alternating outward crawl stride when moving prone.
+	const float side = (orig_c.x >= 0.f) ? 1.f : -1.f;
+	const float pull = (A->m_fProneCrawlBlend > EPS_S) ? _max(0.f, side * sinf(A->m_fProneCrawlPhase)) : 0.f;
+	const float target_splay = side * (deg2rad(5.f) + deg2rad(13.f) * pull * A->m_fProneCrawlBlend);
+	const float cur_splay = atan2f(B->mTransform.i.x, -B->mTransform.i.z);
+	Fmatrix rot_y;
+	rot_y.rotateY(angle_normalize_signed(cur_splay - target_splay) * t);
+	B->mTransform.mulA_43(rot_y);
+	B->mTransform.c = orig_c;
+}
+
+void CActor::ProneCalfCallback(CBoneInstance* B)
+{
+	CActor* A = static_cast<CActor*>(B->callback_param());
+	VERIFY(A);
+	if (!g_prone_hitbox_fix || (!A->g_Alive() && A->PPhysicsShell()) || A->Holder() || A->m_fProneFactor <= EPS_S)
+		return;
+
+	// Step 1: self-level pitch in YZ (local +X = mTransform.i points knee -> ankle) flat back along -Z.
+	const float t = A->m_fProneFactor;
+	const Fvector orig_c = B->mTransform.c;
+	const float up_angle = atan2f(B->mTransform.i.y, -B->mTransform.i.z);
+	Fmatrix rot_x;
+	rot_x.rotateX(angle_normalize_signed(-up_angle) * t);
+	B->mTransform.mulA_43(rot_x);
+
+	// Step 2: align shins straight & parallel behind hips at idle, with gentle inward counter-bend while crawling.
+	const float side = (orig_c.x >= 0.f) ? 1.f : -1.f;
+	const float pull = (A->m_fProneCrawlBlend > EPS_S) ? _max(0.f, side * sinf(A->m_fProneCrawlPhase)) : 0.f;
+	const float target_splay = side * (deg2rad(2.f) - deg2rad(10.f) * pull * A->m_fProneCrawlBlend);
+	const float cur_splay = atan2f(B->mTransform.i.x, -B->mTransform.i.z);
+	Fmatrix rot_y;
+	rot_y.rotateY(angle_normalize_signed(cur_splay - target_splay) * t);
+	B->mTransform.mulA_43(rot_y);
+	B->mTransform.c = orig_c;
+}
+
+bool CActor::IsPronePoseActive() const
+{
+	if (!g_prone_hitbox_fix || !g_Alive() || m_holder || (mstate_real & mcClimb))
+		return false;
+	if (!(mstate_real & mcCrouch))
+		return false;
+	const CCharacterPhysicsSupport* ps = character_physics_support();
+	if (!ps || !ps->movement() || ps->movement()->BoxID() != 2)
+		return false;
+
+	// Yield automatically if a script mod (e.g. Dorn's Prone Fix) is actively playing a dedicated prone OMF motion
+	if (m_prone_script_motion.valid() && Visual())
+	{
+		if (IKinematicsAnimated* ka = smart_cast<IKinematicsAnimated*>(Visual()))
+		{
+			const u32 count = ka->LL_PartBlendsCount(0);
+			for (u32 i = 0; i < count; ++i)
+			{
+				const CBlend* b = ka->LL_PartBlend(0, i);
+				if (b && b->motionID == m_prone_script_motion && b->blendAmount > 0.1f)
+					return false;
+			}
+		}
+	}
+	return true;
+}
+
+void CActor::UpdatePronePose(float dt)
+{
+	const float prev = m_fProneFactor;
+	if (!g_prone_hitbox_fix || m_holder || (mstate_real & mcClimb) || (!g_Alive() && PPhysicsShell()))
+	{
+		m_fProneFactor = 0.f;
+		m_fProneCrawlBlend = 0.f;
+	}
+	else if (g_Alive())
+	{
+		const float clamped_dt = _max(0.f, dt);
+		const float target = IsPronePoseActive() ? 1.f : 0.f;
+		const float step = _min(1.f, clamped_dt * 8.f);
+		m_fProneFactor += (target - m_fProneFactor) * step;
+		if (_abs(target - m_fProneFactor) < 0.001f)
+			m_fProneFactor = target;
+
+		const bool moving = (mstate_real & mcAnyMove) != 0;
+		const float crawl_target = (m_fProneFactor > 0.5f && moving) ? 1.f : 0.f;
+		m_fProneCrawlBlend += (crawl_target - m_fProneCrawlBlend) * _min(1.f, clamped_dt * 6.f);
+		if (m_fProneCrawlBlend < 0.001f)
+			m_fProneCrawlBlend = 0.f;
+		if (m_fProneCrawlBlend > EPS_S)
+		{
+			const float dir_sign = (mstate_real & mcBack) ? -1.f : 1.f;
+			m_fProneCrawlPhase += dir_sign * clamped_dt * 5.0f;
+			if (m_fProneCrawlPhase > PI_MUL_2)
+				m_fProneCrawlPhase -= PI_MUL_2;
+			else if (m_fProneCrawlPhase < 0.f)
+				m_fProneCrawlPhase += PI_MUL_2;
+		}
+	}
+
+	// Keep the actor skeleton + vis.box/sphere (used by CCF_Skeleton bullet hitboxes and AI vision)
+	// updated while prone or transitioning, even in first-person when legs/shadow rendering is skipped.
+	if (Visual() && (m_fProneFactor > EPS_S || _abs(m_fProneFactor - prev) > EPS_S))
+	{
+		if (IKinematics* K = Visual()->dcast_PKinematics())
+		{
+			K->CalculateBones_Invalidate();
+			K->CalculateBones(TRUE);
+		}
+	}
+}
+
 void CActor::Spin0Callback(CBoneInstance* B)
 {
 	CActor* A = static_cast<CActor*>(B->callback_param());
@@ -47,6 +206,8 @@ void CActor::Spin0Callback(CBoneInstance* B)
 	Fmatrix spin;
 	float bone_yaw = angle_normalize_signed(A->r_torso.yaw - A->r_model_yaw - A->r_model_yaw_delta) * y_spin0_factor;
 	float bone_pitch = angle_normalize_signed(A->r_torso.pitch) * p_spin0_factor;
+	if (A->m_fProneFactor > EPS_S)
+		bone_pitch -= deg2rad(22.f) * A->m_fProneFactor;
 	float bone_roll = angle_normalize_signed(A->r_torso.roll) * r_spin0_factor;
 	Fvector c = B->mTransform.c;
 	spin.setXYZ(-bone_pitch, bone_yaw, bone_roll);
@@ -61,7 +222,12 @@ void CActor::Spin1Callback(CBoneInstance* B)
 
 	Fmatrix spin;
 	float bone_yaw = angle_normalize_signed(A->r_torso.yaw - A->r_model_yaw - A->r_model_yaw_delta) * y_spin1_factor;
-	float bone_pitch = angle_normalize_signed(A->r_torso.pitch) * p_spin1_factor;
+	float torso_pitch = angle_normalize_signed(A->r_torso.pitch);
+	if (A->m_fProneFactor > EPS_S)
+		clamp(torso_pitch, -0.55f, 0.35f);
+	float bone_pitch = torso_pitch * p_spin1_factor;
+	if (A->m_fProneFactor > EPS_S)
+		bone_pitch -= deg2rad(20.f) * A->m_fProneFactor;
 	float bone_roll = angle_normalize_signed(A->r_torso.roll) * r_spin1_factor;
 	Fvector c = B->mTransform.c;
 	spin.setXYZ(-bone_pitch, bone_yaw, bone_roll);
@@ -75,7 +241,12 @@ void CActor::ShoulderCallback(CBoneInstance* B)
 	VERIFY(A);
 	Fmatrix spin;
 	float bone_yaw = angle_normalize_signed(A->r_torso.yaw - A->r_model_yaw - A->r_model_yaw_delta) * y_shoulder_factor;
-	float bone_pitch = angle_normalize_signed(A->r_torso.pitch) * p_shoulder_factor;
+	float torso_pitch = angle_normalize_signed(A->r_torso.pitch);
+	if (A->m_fProneFactor > EPS_S)
+		clamp(torso_pitch, -0.55f, 0.35f);
+	float bone_pitch = torso_pitch * p_shoulder_factor;
+	if (A->m_fProneFactor > EPS_S)
+		bone_pitch -= deg2rad(18.f) * A->m_fProneFactor;
 	float bone_roll = angle_normalize_signed(A->r_torso.roll) * r_shoulder_factor;
 	Fvector c = B->mTransform.c;
 	spin.setXYZ(-bone_pitch, bone_yaw, bone_roll);
@@ -97,7 +268,12 @@ void CActor::HeadCallback(CBoneInstance* B)
 	else
 		bone_yaw = angle_normalize_signed(A->r_torso.yaw - A->r_model_yaw - A->r_model_yaw_delta) * y_head_factor;
 
-	float bone_pitch = angle_normalize_signed(A->r_torso.pitch) * p_head_factor;
+	float torso_pitch = angle_normalize_signed(A->r_torso.pitch);
+	if (A->m_fProneFactor > EPS_S)
+		clamp(torso_pitch, -0.55f, 0.35f);
+	float bone_pitch = torso_pitch * p_head_factor;
+	if (A->m_fProneFactor > EPS_S)
+		bone_pitch -= deg2rad(16.f) * A->m_fProneFactor;
 	float bone_roll = angle_normalize_signed(A->r_torso.roll) * r_head_factor;
 	Fvector c = B->mTransform.c;
 	spin.setXYZ(-bone_pitch, bone_yaw, bone_roll);
@@ -381,7 +557,9 @@ void CActor::g_SetAnimation(u32 mstate_rl)
 	}
 	if (mstate_rl & mcAnyMove)
 	{
-		if (bAccelerated)
+		if (IsPronePoseActive())
+			moving_idx = STorsoWpn::eIdle;
+		else if (bAccelerated)
 			moving_idx = STorsoWpn::eRun;
 		else
 			moving_idx = STorsoWpn::eWalk;
@@ -642,7 +820,13 @@ void CActor::g_SetAnimation(u32 mstate_rl)
 	}
 	MotionID mid = smart_cast<IKinematicsAnimated*>(Visual())->ID_Cycle("norm_idle_0");
 
-	if (!M_legs)
+	// While native prone is active, hold the steady crouched idle base for legs instead of playing
+	// scissor-kicking crouch-walk cycles; procedural frog-crawl motion is driven in the prone bone callbacks.
+	if (IsPronePoseActive() && !(mstate_rl & (mcLanding | mcLanding2 | mcFall | mcJump)))
+	{
+		M_legs = smart_cast<IKinematicsAnimated*>(Visual())->ID_Cycle("cr_idle_1");
+	}
+	else if (!M_legs)
 	{
 		if ((mstate_rl & mcCrouch) && !isActorAccelerated(mstate_rl, IsZoomAimingMode())) //!(mstate_rl&mcAccel))
 		{

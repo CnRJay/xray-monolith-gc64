@@ -819,6 +819,25 @@ void CActor::SetCallbacks()
 {
 	IKinematics* V = smart_cast<IKinematics*>(Visual());
 	VERIFY(V);
+	u16 prone_root = V->LL_BoneID("bip01");
+	if (prone_root == BI_NONE)
+		prone_root = V->LL_BoneID("bip01_pelvis");
+	if (prone_root != BI_NONE)
+		V->LL_GetBoneInstance(prone_root).set_callback(bctCustom, ProneRootCallback, this);
+
+	u16 l_thigh = V->LL_BoneID("bip01_l_thigh");
+	if (l_thigh != BI_NONE)
+		V->LL_GetBoneInstance(l_thigh).set_callback(bctCustom, ProneThighCallback, this);
+	u16 r_thigh = V->LL_BoneID("bip01_r_thigh");
+	if (r_thigh != BI_NONE)
+		V->LL_GetBoneInstance(r_thigh).set_callback(bctCustom, ProneThighCallback, this);
+	u16 l_calf = V->LL_BoneID("bip01_l_calf");
+	if (l_calf != BI_NONE)
+		V->LL_GetBoneInstance(l_calf).set_callback(bctCustom, ProneCalfCallback, this);
+	u16 r_calf = V->LL_BoneID("bip01_r_calf");
+	if (r_calf != BI_NONE)
+		V->LL_GetBoneInstance(r_calf).set_callback(bctCustom, ProneCalfCallback, this);
+
 	u16 spine0_bone = V->LL_BoneID("bip01_spine");
 	u16 spine1_bone = V->LL_BoneID("bip01_spine1");
 	u16 shoulder_bone = V->LL_BoneID("bip01_spine2");
@@ -833,6 +852,25 @@ void CActor::ResetCallbacks()
 {
 	IKinematics* V = smart_cast<IKinematics*>(Visual());
 	VERIFY(V);
+	u16 prone_root = V->LL_BoneID("bip01");
+	if (prone_root == BI_NONE)
+		prone_root = V->LL_BoneID("bip01_pelvis");
+	if (prone_root != BI_NONE)
+		V->LL_GetBoneInstance(prone_root).reset_callback();
+
+	u16 l_thigh = V->LL_BoneID("bip01_l_thigh");
+	if (l_thigh != BI_NONE)
+		V->LL_GetBoneInstance(l_thigh).reset_callback();
+	u16 r_thigh = V->LL_BoneID("bip01_r_thigh");
+	if (r_thigh != BI_NONE)
+		V->LL_GetBoneInstance(r_thigh).reset_callback();
+	u16 l_calf = V->LL_BoneID("bip01_l_calf");
+	if (l_calf != BI_NONE)
+		V->LL_GetBoneInstance(l_calf).reset_callback();
+	u16 r_calf = V->LL_BoneID("bip01_r_calf");
+	if (r_calf != BI_NONE)
+		V->LL_GetBoneInstance(r_calf).reset_callback();
+
 	u16 spine0_bone = V->LL_BoneID("bip01_spine");
 	u16 spine1_bone = V->LL_BoneID("bip01_spine1");
 	u16 shoulder_bone = V->LL_BoneID("bip01_spine2");
@@ -857,6 +895,7 @@ void CActor::OnChangeVisual()
 	if (V)
 	{
 		CStepManager::reload(cNameSect().c_str());
+		m_prone_script_motion = V->ID_Cycle_Safe("dorn_prone");
 		SetCallbacks();
 		m_anims->Create(V);
 		m_vehicle_anims->Create(V);
