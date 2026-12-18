@@ -323,10 +323,12 @@ void main(uint3 id : SV_DispatchThreadID)
             ? lerp(1.00f, 0.70f, max(motionFactor, staticDisocc))
             : (isSkinned
                 ? lerp(1.10f, 0.68f, speedFactor)
-                : ((skyBorder || isFlora)
-                    ? lerp(1.20f, 0.72f, max(motionFactor, staticDisocc))
-                    : lerp(1.75f, 0.90f, speedFactor))));
-    gamma += stillAntiFlicker * 0.45f;
+                : (skyBorder
+                    ? lerp(1.65f, 0.75f, max(motionFactor, staticDisocc))
+                    : (isFlora
+                        ? lerp(1.25f, 0.72f, max(motionFactor, staticDisocc))
+                        : lerp(1.60f, 0.85f, speedFactor)))));
+    gamma += stillAntiFlicker * 0.35f;
     gamma = lerp(gamma, 0.60f, staticDisocc);
 
     float3 aabbMin = max(minYcc, m1 - gamma * sigma);
@@ -334,8 +336,9 @@ void main(uint3 id : SV_DispatchThreadID)
     float3 clippedYcc = ClipAABB(aabbMin, aabbMax, curYcc, histYcc);
 
     // Adaptive temporal blend:
-    // - Static opaque geometry converges cleanly (~95% history) to eliminate gravel/fence shimmer
-    // - Pure sky has no geometric aliasing, so cap history low (~50%) to kill flying bird/rain/smoke trails
+    // - Static textured geometry uses ~90% history (preserves crisp distant concrete/brick/metal detail)
+    // - Static sky-border edges (fences, wires, roof trusses against sky) use ~93% for smooth anti-aliasing
+    // - Pure sky caps low (~50%) to kill flying bird/rain/smoke trails
     // - HUD weapons & skinned characters shed history quickly under motion to avoid trailing silhouettes
     float clipDist = length(histYcc - clippedYcc);
     float disocc = max(saturate(clipDist * 10.0f) * motionFactor, staticDisocc);
@@ -345,11 +348,13 @@ void main(uint3 id : SV_DispatchThreadID)
             ? lerp(0.50f, 0.25f, speedFactor)
             : (isSkinned
                 ? lerp(0.80f, 0.30f, speedFactor)
-                : ((skyBorder || isFlora)
-                    ? lerp(0.82f, 0.48f, speedFactor)
-                    : lerp(0.955f, 0.68f, speedFactor))));
+                : (skyBorder
+                    ? lerp(0.93f, 0.45f, max(speedFactor, staticDisocc))
+                    : (isFlora
+                        ? lerp(0.84f, 0.46f, speedFactor)
+                        : lerp(0.90f, 0.62f, speedFactor)))));
     float histWeight = baseWeight * (1.0f - disocc * 0.96f) * (1.0f - saturate(mvCenter.w * 4.0f));
-    float maxHist = isHud ? 0.78f : (isPureSky ? 0.50f : (isSkinned ? 0.80f : ((skyBorder || isFlora) ? 0.84f : 0.97f)));
+    float maxHist = isHud ? 0.78f : (isPureSky ? 0.50f : (isSkinned ? 0.80f : (skyBorder ? 0.94f : (isFlora ? 0.86f : 0.92f))));
     histWeight = min(maxHist, histWeight + stillAntiFlicker * 0.015f);
 
     float3 blendedYcc = lerp(curYcc, clippedYcc, saturate(histWeight));
