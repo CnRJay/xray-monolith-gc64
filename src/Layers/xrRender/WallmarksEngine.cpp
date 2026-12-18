@@ -72,6 +72,7 @@ CWallmarksEngine::~CWallmarksEngine()
 
 void CWallmarksEngine::clear()
 {
+    xrCriticalSectionGuard g(lock);
     {
         for (auto p_it = marks.begin(); p_it != marks.end(); p_it++)
         {
@@ -536,6 +537,8 @@ void CWallmarksEngine::Render()
                     for (int j = 0; j < static_vec.size(); j++)
                     {
                         static_wallmark* W = static_vec[j];
+                        if (!W)
+                            continue;
                         if (!RImplementation.ViewBase.testSphere_dirty(W->bounds.P, W->bounds.R))
                             continue;
 

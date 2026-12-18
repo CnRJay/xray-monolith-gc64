@@ -407,7 +407,7 @@ void CDetailManager::UpdateVisibleM()
 	const bool fastUpdate = !!ps_r2_ls_flags_ext.test(R2FLAGEXT_FAST_DETAILS_UPDATE);
 	const bool noScale = !!psDeviceFlags2.test(rsNoScale);
 	const u32 dwCC = dm_cache1_count * dm_cache1_count;
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	// Keep nearby shadow-casting grass slots around the camera even outside the main frustum/HOM
 	// so panning left/right does not drop grass shadows off the screen; CGpuGrassCuller still
 	// frustum-culls off-screen instances on the GPU during the main G-Buffer pass.
@@ -449,7 +449,7 @@ void CDetailManager::UpdateVisibleM()
 			u32 res = View.testSphere(MS.vis.sphere.P, MS.vis.sphere.R, mask);
 			u32 mask_svp = 0xff;
 			u32 res_svp = bSVP ? ViewSVP.testSphere(MS.vis.sphere.P, MS.vis.sphere.R, mask_svp) : fcvNone;
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 			bool inShadowRing = false;
 			if (shadowCasterRadius > 0.f && fcvNone == res && fcvNone == res_svp)
 			{
@@ -499,7 +499,7 @@ void CDetailManager::UpdateVisibleM()
 
 				const u32 slot_res = (fcvPartial == res) ? u32(visMain[_i]) : res;
 				const u32 slot_res_svp = (bSVP && fcvPartial == res_svp) ? u32(visSvp[_i]) : res_svp;
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 				bool slotShadowRing = false;
 				if (shadowCasterRadius > 0.f)
 				{
@@ -519,7 +519,7 @@ void CDetailManager::UpdateVisibleM()
 					extern u32 svp_stats_hom_rejected;
 					if (ps_r__svp_stats) _InterlockedIncrement(reinterpret_cast<volatile long*>(&svp_stats_hom_tested));
 					if (!RImplementation.HOM.visible(S.vis)
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 						&& !slotShadowRing
 #endif
 					)

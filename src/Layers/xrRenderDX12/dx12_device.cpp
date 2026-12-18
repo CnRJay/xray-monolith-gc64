@@ -670,7 +670,9 @@ namespace xrDX12
 			FlushAllQueues();
 			CDx12DirectStorage::Instance().Shutdown();
 			CFsr3Manager::Instance().Shutdown();
-			CStreamlineManager::Instance().Shutdown();
+			// Release Streamline GPU feature contexts while D3D12 device is alive;
+			// defer slShutdown() / FreeLibrary until after upgraded swapchain/queues/device are released.
+			CStreamlineManager::Instance().ReleaseDeviceResources();
 			if (m_debugLayerEnabled)
 				DrainDebugInfoQueue();
 		}
@@ -788,6 +790,9 @@ namespace xrDX12
 		m_output.Reset();
 		m_adapter.Reset();
 		m_factory.Reset();
+
+		// Now that upgraded DXGI/D3D12 proxies are released, safely call slShutdown() + FreeLibrary
+		CStreamlineManager::Instance().Shutdown();
 
 		m_frameActive = false;
 

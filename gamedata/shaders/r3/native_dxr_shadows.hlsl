@@ -1,9 +1,14 @@
 // ============================================================================
-// Native DX12 DXR 1.1 Inline RayQuery Sun Shadows (SM 6.6 DXIL)
+// Native DX12 DXR 1.1 Inline RayQuery Soft Sun Shadows + SVGF (SM 6.6 DXIL)
 // ============================================================================
-// Uses Root Signature B (16 inline bindless descriptor indices + b1 Pass CB).
-// Traces hardware-accelerated world-space sun visibility rays against the
-// static level TLAS with STBN blue-noise soft penumbra + bilateral spatial denoise.
+// Features:
+//  - Exact Atmos 2.69 / SSS 24 stereographic & spherical G-Buffer normal decode
+//  - STBN blue-noise soft solar disc penumbra with contact-hardening hit distance
+//  - Motion-vector temporal accumulation + depth/normal disocclusion rejection
+//  - Edge-stopping contact-hardening bilateral À-Trous spatial filter
+//  - Automatic low-blur mode when NVIDIA DLSS Ray Reconstruction is active
+
+#include "native_dxr_common.hlsli"
 
 cbuffer DxrRootIndices : register(b0)
 {
@@ -17,42 +22,28 @@ cbuffer DxrRootIndices : register(b0)
     uint g_height;
     uint g_frameIndex;
     uint g_hasMv;
-    uint g_pad[6];
+    uint g_histSrvIdx;      // Previous temporal shadow history (R16G16B16A16F: vis, viewZ, hitDist, age)
+    uint g_smpLinearIdx;    // Linear clamp sampler index
+    uint g_flags;           // bit0=stereoNormals, bit1=historyValid, bit2=dlssRR, bit3=step2
+    uint g_quality;         // 0=Perf, 1=High, 2=Ultra
+    uint g_pad0;
+    uint g_pad1;
 };
 
-cbuffer DxrPassCB : register(b1)
+cbuffer DxrShadowPassCB : register(b1)
 {
     row_major float4x4 mInvView;
+    row_major float4x4 mPrevViewProj;
     float4 vProjParams;     // P00, P11, P20, P21
     float4 vSunDirWorld;    // xyz = direction TOWARD sun (normalized), w = penumbraTanRadius
     float4 vParams;         // x = maxRayDist, y = shadowStrength, z = invW, w = invH
 };
 
-float3 UnpackViewNormal(float2 enc)
-{
-    float2 theta;
-    sincos(enc.x * 3.14159265f, theta.x, theta.y);
-    float2 phi = float2(sqrt(max(1.0f - enc.y * enc.y, 0.0f)), enc.y);
-    float3 n = float3(theta.y * phi.x, theta.x * phi.x, phi.y);
-    float lenSq = dot(n, n);
-    return (lenSq > 1e-6f) ? (n * rsqrt(lenSq)) : float3(0.0f, 0.0f, -1.0f);
-}
-
-float3 ReconstructViewPos(float2 uv, float viewZ)
-{
-    float2 ndc = float2(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f);
-    float vx = viewZ * (ndc.x - vProjParams.z) / max(abs(vProjParams.x), 1e-5f);
-    float vy = viewZ * (ndc.y - vProjParams.w) / max(abs(vProjParams.y), 1e-5f);
-    return float3(vx, vy, viewZ);
-}
-
-void BuildOrthonormalBasis(float3 n, out float3 t, out float3 b)
-{
-    float3 up = (abs(n.y) < 0.99f) ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
-    t = normalize(cross(up, n));
-    b = cross(n, t);
-}
-
+// Output of CSMain (R16G16B16A16F):
+//   r = raw visibility [1-strength .. 1]
+//   g = linear viewZ (0 for sky/HUD)
+//   b = normalized occluder distance (0 = tight contact, 1 = far penumbra)
+//   a = valid flag (1 = traced, 0 = sky/backfacing)
 [numthreads(8, 8, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID)
 {
@@ -60,30 +51,30 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         return;
 
     Texture2D<float4> posTex = ResourceDescriptorHeap[g_posSrvIdx];
-    RWTexture2D<float> outTex = ResourceDescriptorHeap[g_outUavIdx];
+    RWTexture2D<float4> outTex = ResourceDescriptorHeap[g_outUavIdx];
 
     float4 gpos = posTex.Load(int3(id.xy, 0));
     float viewZ = gpos.z;
     if (viewZ <= 0.005f || viewZ > vParams.x || isnan(viewZ) || isinf(viewZ))
     {
-        outTex[id.xy] = 1.0f;
+        outTex[id.xy] = float4(1.0f, 0.0f, 1.0f, 0.0f);
         return;
     }
 
     if (g_hasMv != 0u)
     {
         Texture2D<float4> mvTex = ResourceDescriptorHeap[g_mvSrvIdx];
-        if (mvTex.Load(int3(id.xy, 0)).b > 0.5f)
+        if (DxrIsHudTag(mvTex.Load(int3(id.xy, 0)).b))
         {
-            // HUD weapon/hands use cascade shadow maps; skip static world TLAS trace
-            outTex[id.xy] = 1.0f;
+            outTex[id.xy] = float4(1.0f, -viewZ, 0.0f, 0.0f);
             return;
         }
     }
 
+    const uint isStereo = g_flags & 1u;
     float2 uv = (float2(id.xy) + 0.5f) * vParams.zw;
-    float3 viewPos = ReconstructViewPos(uv, viewZ);
-    float3 viewN = UnpackViewNormal(gpos.xy);
+    float3 viewPos = DxrReconstructViewPos(uv, viewZ, vProjParams);
+    float3 viewN = DxrUnpackViewNormal(gpos.xy, isStereo);
 
     float3 worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
     float3 worldN = normalize(mul(float4(viewN, 0.0f), mInvView).xyz);
@@ -91,39 +82,174 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     float3 toSun = normalize(vSunDirWorld.xyz);
     if (dot(worldN, toSun) <= 0.015f)
     {
-        // Backfacing the sun — already darkened by NdotL diffuse term
-        outTex[id.xy] = 1.0f;
+        outTex[id.xy] = float4(1.0f, viewZ, 0.0f, 0.0f);
         return;
     }
 
-    // STBN 32x32x64 blue-noise jitter across the solar disc for soft penumbra
     Texture3D<float4> stbnTex = ResourceDescriptorHeap[g_stbnSrvIdx];
-    float2 xi = stbnTex.Load(int4(id.x & 31u, id.y & 31u, g_frameIndex & 63u, 0)).xy;
-    float angle = xi.x * 6.2831853f;
-    float r = sqrt(xi.y) * vSunDirWorld.w;
-    float3 t, b;
-    BuildOrthonormalBasis(toSun, t, b);
-    float3 rayDir = normalize(toSun + (t * cos(angle) + b * sin(angle)) * r);
-
-    // Distance-adaptive bias prevents self-intersection across quantized G-Buffer depth
-    float bias = 0.045f + 0.0022f * viewZ;
-    RayDesc ray;
-    ray.Origin = worldPos + worldN * bias + rayDir * 0.02f;
-    ray.Direction = rayDir;
-    ray.TMin = 0.01f;
-    ray.TMax = min(220.0f, vParams.x);
-
     RaytracingAccelerationStructure tlas = ResourceDescriptorHeap[g_tlasSrvIdx];
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_NON_OPAQUE> q;
-    q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFFu, ray);
-    q.Proceed();
 
-    float vis = (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) ? (1.0f - vParams.y) : 1.0f;
-    outTex[id.xy] = vis;
+    float3 t, b;
+    DxrBuildOrthonormalBasis(toSun, t, b);
+
+    float bias = 0.045f + 0.0022f * viewZ;
+    float3 originBase = worldPos + worldN * bias;
+
+    uint spp = (g_quality >= 2u) ? 2u : 1u;
+    float visSum = 0.0f;
+    float hitDistSum = 0.0f;
+    float hitCount = 0.0f;
+
+    [unroll]
+    for (uint s = 0u; s < 2u; ++s)
+    {
+        if (s >= spp)
+            break;
+        float2 xi = stbnTex.Load(int4((id.x + s * 13u) & 31u, (id.y + s * 23u) & 31u, (g_frameIndex + s * 17u) & 63u, 0)).xy;
+        float angle = xi.x * 6.2831853f;
+        float r = sqrt(xi.y) * vSunDirWorld.w;
+        float3 rayDir = normalize(toSun + (t * cos(angle) + b * sin(angle)) * r);
+
+        RayDesc ray;
+        ray.Origin = originBase + rayDir * 0.02f;
+        ray.Direction = rayDir;
+        ray.TMin = 0.01f;
+        ray.TMax = min(220.0f, vParams.x);
+
+        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_NON_OPAQUE> q;
+        q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFFu, ray);
+        q.Proceed();
+
+        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+        {
+            visSum += (1.0f - vParams.y);
+            hitDistSum += q.CommittedRayT();
+            hitCount += 1.0f;
+        }
+        else
+        {
+            visSum += 1.0f;
+        }
+    }
+
+    float vis = visSum / float(spp);
+    float normHitDist = (hitCount > 0.0f) ? saturate((hitDistSum / hitCount) / 14.0f) : 0.35f;
+    outTex[id.xy] = float4(vis, viewZ, normHitDist, 1.0f);
 }
 
 // ----------------------------------------------------------------------------
-// Depth-aware 3x3 bilateral spatial filter to smooth 1-spp soft sun penumbras
+// Pass 2: Temporal SVGF Reprojection + Neighborhood Variance Clamping
+// ----------------------------------------------------------------------------
+[numthreads(8, 8, 1)]
+void CSTemporal(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= g_width || id.y >= g_height)
+        return;
+
+    Texture2D<float4> posTex = ResourceDescriptorHeap[g_posSrvIdx];
+    Texture2D<float4> rawTex = ResourceDescriptorHeap[g_inRawSrvIdx];
+    RWTexture2D<float4> outTex = ResourceDescriptorHeap[g_outUavIdx];
+
+    float4 cur = rawTex.Load(int3(id.xy, 0));
+    float centerZ = cur.g;
+    if (centerZ <= 0.005f || cur.a < 0.5f)
+    {
+        outTex[id.xy] = float4(1.0f, centerZ, 0.0f, 0.0f);
+        return;
+    }
+
+    const bool histValid = ((g_flags & 2u) != 0u);
+    const bool dlssRR = ((g_flags & 4u) != 0u);
+    if (!histValid)
+    {
+        outTex[id.xy] = float4(cur.r, centerZ, cur.b, 1.0f);
+        return;
+    }
+
+    float2 mvXY = float2(0.0f, 0.0f);
+    bool isSkinned = false;
+    if (g_hasMv != 0u)
+    {
+        Texture2D<float4> mvTex = ResourceDescriptorHeap[g_mvSrvIdx];
+        float4 mv = mvTex.Load(int3(id.xy, 0));
+        mvXY = mv.xy;
+        isSkinned = DxrIsSkinnedTag(mv.b);
+    }
+
+    if (isSkinned)
+    {
+        outTex[id.xy] = float4(cur.r, centerZ, cur.b, 1.0f);
+        return;
+    }
+
+    float2 uv = (float2(id.xy) + 0.5f) * vParams.zw;
+    float3 viewPos = DxrReconstructViewPos(uv, centerZ, vProjParams);
+    float3 worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
+
+    float2 prevUv;
+    float prevExpectedZ;
+    if (!DxrComputePrevUV(uv, mvXY, worldPos, mPrevViewProj, prevUv, prevExpectedZ))
+    {
+        outTex[id.xy] = float4(cur.r, centerZ, cur.b, 1.0f);
+        return;
+    }
+
+    Texture2D<float4> histTex = ResourceDescriptorHeap[g_histSrvIdx];
+    SamplerState smpLinear = SamplerDescriptorHeap[g_smpLinearIdx];
+
+    // Check 2x2 depth consistency in history buffer to prevent trailing across disocclusions
+    float2 fPix = prevUv * float2(g_width, g_height) - 0.5f;
+    int2 p0 = clamp(int2(floor(fPix)), int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
+    int2 p1 = min(p0 + int2(1, 1), int2(int(g_width) - 1, int(g_height) - 1));
+    float d00 = histTex.Load(int3(p0.x, p0.y, 0)).g;
+    float d10 = histTex.Load(int3(p1.x, p0.y, 0)).g;
+    float d01 = histTex.Load(int3(p0.x, p1.y, 0)).g;
+    float d11 = histTex.Load(int3(p1.x, p1.y, 0)).g;
+    float minHZ = min(min(d00, d10), min(d01, d11));
+    float maxHZ = max(max(d00, d10), max(d01, d11));
+    float zTol = max(0.08f, prevExpectedZ * 0.045f);
+    if (minHZ <= 0.005f || abs(minHZ - prevExpectedZ) > zTol || abs(maxHZ - prevExpectedZ) > zTol)
+    {
+        outTex[id.xy] = float4(cur.r, centerZ, cur.b, 1.0f);
+        return;
+    }
+
+    // Compute 3x3 local mean & variance for responsive clamping
+    float m1 = 0.0f, m2 = 0.0f, wN = 0.0f;
+    [unroll]
+    for (int dy = -1; dy <= 1; ++dy)
+    {
+        [unroll]
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            int2 q = clamp(int2(id.xy) + int2(dx, dy), int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
+            float4 s = rawTex.Load(int3(q, 0));
+            if (s.g > 0.005f && abs(s.g - centerZ) < max(0.08f, centerZ * 0.035f))
+            {
+                m1 += s.r;
+                m2 += s.r * s.r;
+                wN += 1.0f;
+            }
+        }
+    }
+    float mean = (wN > 0.5f) ? (m1 / wN) : cur.r;
+    float stdDev = sqrt(max((wN > 0.5f ? (m2 / wN) : cur.r * cur.r) - mean * mean, 0.0f));
+    float clampMin = saturate(mean - 1.35f * stdDev - 0.06f);
+    float clampMax = saturate(mean + 1.35f * stdDev + 0.06f);
+
+    float4 hist = histTex.SampleLevel(smpLinear, prevUv, 0.0f);
+    float histVis = clamp(hist.r, clampMin, clampMax);
+    float maxBlend = dlssRR ? 0.55f : 0.80f;
+    float age = min(hist.a + 1.0f, 12.0f);
+    float blend = min(maxBlend, (age - 1.0f) / max(age, 1.0f));
+
+    float outVis = lerp(cur.r, histVis, blend);
+    float outDist = lerp(cur.b, hist.b, blend * 0.6f);
+    outTex[id.xy] = float4(outVis, centerZ, outDist, age);
+}
+
+// ----------------------------------------------------------------------------
+// Pass 3: Contact-Hardening Depth+Normal Edge-Stopping Spatial Filter -> R8
 // ----------------------------------------------------------------------------
 [numthreads(8, 8, 1)]
 void CSDenoise(uint3 id : SV_DispatchThreadID)
@@ -132,19 +258,34 @@ void CSDenoise(uint3 id : SV_DispatchThreadID)
         return;
 
     Texture2D<float4> posTex = ResourceDescriptorHeap[g_posSrvIdx];
-    Texture2D<float>  rawTex = ResourceDescriptorHeap[g_inRawSrvIdx];
+    Texture2D<float4> rawTex = ResourceDescriptorHeap[g_inRawSrvIdx];
     RWTexture2D<float> outTex = ResourceDescriptorHeap[g_outUavIdx];
 
-    float centerZ = posTex.Load(int3(id.xy, 0)).z;
-    float centerVal = rawTex.Load(int3(id.xy, 0));
-    if (centerZ <= 0.005f || centerZ > vParams.x)
+    float4 gpos = posTex.Load(int3(id.xy, 0));
+    float centerZ = gpos.z;
+    float4 centerVal = rawTex.Load(int3(id.xy, 0));
+    if (centerZ <= 0.005f || centerZ > vParams.x || centerVal.g <= 0.005f)
     {
         outTex[id.xy] = 1.0f;
         return;
     }
 
-    float zTol = max(0.06f, centerZ * 0.025f);
-    float sum = centerVal * 4.0f;
+    const uint isStereo = g_flags & 1u;
+    const bool dlssRR = ((g_flags & 4u) != 0u);
+    if (dlssRR)
+    {
+        // DLSS Ray Reconstruction denoises penumbras directly in Transformer space; minimal 1-tap passthrough!
+        outTex[id.xy] = saturate(centerVal.r);
+        return;
+    }
+
+    float3 centerN = DxrUnpackViewNormal(gpos.xy, isStereo);
+    // Contact hardening: tight 1px stride near occluder, wider 2px stride for distant soft penumbra
+    int stride = (centerVal.b > 0.32f && g_quality >= 1u) ? 2 : 1;
+    float zTol = max(0.05f, centerZ * 0.022f);
+    float invZTolSq = 1.0f / (zTol * zTol);
+
+    float sum = centerVal.r * 4.0f;
     float wSum = 4.0f;
 
     [unroll]
@@ -155,11 +296,17 @@ void CSDenoise(uint3 id : SV_DispatchThreadID)
         {
             if (dx == 0 && dy == 0)
                 continue;
-            int2 p = clamp(int2(id.xy) + int2(dx, dy), int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
-            float nz = posTex.Load(int3(p, 0)).z;
-            float dz = abs(nz - centerZ);
-            float w = exp(-(dz * dz) / (zTol * zTol)) * ((dx == 0 || dy == 0) ? 2.0f : 1.0f);
-            sum += rawTex.Load(int3(p, 0)) * w;
+            int2 p = clamp(int2(id.xy) + int2(dx, dy) * stride, int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
+            float4 np = posTex.Load(int3(p, 0));
+            if (np.z <= 0.005f)
+                continue;
+            float dz = np.z - centerZ;
+            float wZ = exp(-(dz * dz) * invZTolSq);
+            float3 sN = DxrUnpackViewNormal(np.xy, isStereo);
+            float wN = pow(saturate(dot(centerN, sN)), 8.0f);
+            float wK = (dx == 0 || dy == 0) ? 2.0f : 1.0f;
+            float w = wZ * wN * wK;
+            sum += rawTex.Load(int3(p, 0)).r * w;
             wSum += w;
         }
     }

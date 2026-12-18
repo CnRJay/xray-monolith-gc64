@@ -576,8 +576,8 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	}
 
 	ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
-	m_gtaoResolvedTex[0].ClearUavFloat(cmd, 0.5f, 0.5f, 1.0f, 1.0f);
-	m_gtaoResolvedTex[1].ClearUavFloat(cmd, 0.5f, 0.5f, 1.0f, 1.0f);
+	m_gtaoResolvedTex[0].ClearUavFloat(cmd, 0.0f, 0.5f, 1.0f, 1.0f);
+	m_gtaoResolvedTex[1].ClearUavFloat(cmd, 0.0f, 0.5f, 1.0f, 1.0f);
 	m_contactResolvedTex.ClearUavFloat(cmd, 1.0f, 1.0f, 1.0f, 1.0f);
 	m_ssrResolvedTex[0].ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
 	m_ssrResolvedTex[1].ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
@@ -585,7 +585,7 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	m_taaHistoryTex[1].ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
 	if (!aliasedOk)
 	{
-		m_gtaoRawTex.ClearUavFloat(cmd, 0.5f, 0.5f, 1.0f, 1.0f);
+		m_gtaoRawTex.ClearUavFloat(cmd, 0.0f, 0.5f, 1.0f, 1.0f);
 		m_contactRawTex.ClearUavFloat(cmd, 1.0f, 1.0f, 1.0f, 1.0f);
 		m_ssrRawTex.ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
 		m_ssrMetaTex.ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
@@ -670,7 +670,7 @@ void CNativeGraphics::StampHudMask(CDx12RenderTarget* mvRt, ID3DDepthStencilView
 	ResetRCacheAfterNativePass();
 }
 
-void CNativeGraphics::BuildHiZPyramid(CDx12RenderTarget* posRt, u32 width, u32 height, bool isSVP)
+void CNativeGraphics::BuildHiZPyramid(CDx12RenderTarget* posRt, CDx12RenderTarget* mvRt, u32 width, u32 height, bool isSVP)
 {
 	m_hizBuiltThisFrame = false;
 	m_gtaoBuiltThisFrame = false;
@@ -713,16 +713,16 @@ void CNativeGraphics::BuildHiZPyramid(CDx12RenderTarget* posRt, u32 width, u32 h
 	// Transition ALL mips of m_hizTex to UAV explicitly so Pass 1 + Pass 2 subresource transitions stay 100% D3D12-valid
 	m_hizTex.TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
-	// Pass 1: Extract Mip 0 + LDS downsample Mips 1..4 in one dispatch
+	// Pass 1: Extract Mip 0 (HUD-excluded) + LDS downsample Mips 1..4 in one dispatch
 	{
-		SSrvBind srvs[1] = { SSrvBind::FromRT(posRt) };
+		SSrvBind srvs[2] = { SSrvBind::FromRT(posRt), SSrvBind::FromRT(mvRt) };
 		SUavBind uavs[5]{};
 		for (u32 m = 0; m < 5u; ++m)
 			uavs[m].uav = m_hizTex.GetMipUav(m);
 		// Pass res=m_hizTex on uavs[0] only (with statePtr=nullptr) so DispatchCS emits a single UAV barrier without whole-resource transition
 		uavs[0].res = m_hizTex.GetResource();
 
-		DispatchCS(m_shared->csHiZBuild.get(), UploadFrameCB(), {}, srvs, 1, uavs, 5, nullptr, 0,
+		DispatchCS(m_shared->csHiZBuild.get(), UploadFrameCB(), {}, srvs, 2, uavs, 5, nullptr, 0,
 			(width + 15u) / 16u, (height + 15u) / 16u, 1u);
 	}
 
@@ -898,12 +898,13 @@ void CNativeGraphics::DispatchGTAO(CDx12RenderTarget* posRt, CDx12RenderTarget* 
 	const float intensity = clampr(ps_r4_native_gtao_intensity, 0.0f, 3.0f);
 	const float maxDist = (ps_ssfx_ao_setup1.x > 10.0f) ? clampr(ps_ssfx_ao_setup1.x, 30.0f, 300.0f) : 150.0f;
 	const float hudInt = clampr(ps_ssfx_ao_setup1.y, 0.0f, 1.5f);
-	const float temporal = (m_historyValid && !isSVP) ? 0.68f : 0.0f;
+	const float minOcc = (ps_ssfx_ao_setup1.w > 0.01f) ? clampr(ps_ssfx_ao_setup1.w, 0.14f, 0.45f) : 0.22f;
+	const float temporal = (m_historyValid && !isSVP) ? 0.52f : 0.0f;
 
 	m_cbData.vHalfScreenParams.set(float(m_halfWidth), float(m_halfHeight), 1.0f / float(m_halfWidth), 1.0f / float(m_halfHeight));
 	m_cbData.vGtaoParams.set(radius, intensity, kSlices[q], kSteps[q]);
 	m_cbData.vGtaoExtra.set(maxDist, hudInt > 0.01f ? hudInt : 0.85f, temporal, float(m_frameCounter & 63u));
-	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, 0.0f, 1.0f);
+	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, 0.0f, minOcc);
 	const SCbvSlice cb = UploadFrameCB();
 
 	const u32 hgx = (m_halfWidth + 7u) / 8u;
@@ -1174,6 +1175,14 @@ void CNativeGraphics::ApplySSRToScene(CDx12RenderTarget* sceneRt, u32 width, u32
 		SSrvBind::Null(), SSrvBind::Null(), SSrvBind::Null(), width, height, 5, EBlendMode::AlphaBlend);
 }
 
+void CNativeGraphics::ApplyExternalSSRToScene(CDx12RenderTarget* sceneRt, const SSrvBind& srcBind, u32 width, u32 height)
+{
+	if (!sceneRt || !srcBind.srv.IsValid())
+		return;
+	DrawFullscreenApply(sceneRt, srcBind,
+		SSrvBind::Null(), SSrvBind::Null(), SSrvBind::Null(), width, height, 5, EBlendMode::AlphaBlend);
+}
+
 void CNativeGraphics::DispatchAndApplyTAA(CDx12RenderTarget* sceneRt, CDx12RenderTarget* posRt,
 	CDx12RenderTarget* mvRt, u32 width, u32 height, bool isSVP, bool seedHistory)
 {
@@ -1194,8 +1203,9 @@ void CNativeGraphics::DispatchAndApplyTAA(CDx12RenderTarget* sceneRt, CDx12Rende
 		const u32 f = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
 		float jx = 0.0f, jy = 0.0f;
 		GetUpscalerHalton16Px(f, jx, jy);
-		jitterU = jx / float(_max(width, 1u));
-		jitterV = -jy / float(_max(height, 1u));
+		const float jitterScale = (ps_r4_upscaler == 1) ? 0.75f : 1.0f;
+		jitterU = (jx * jitterScale) / float(_max(width, 1u));
+		jitterV = -(jy * jitterScale) / float(_max(height, 1u));
 	}
 
 	m_cbData.vScreenParams.set(float(width), float(height), 1.0f / float(width), 1.0f / float(height));

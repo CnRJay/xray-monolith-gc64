@@ -33,6 +33,10 @@ int ps_r5_mt_cmdlist = 1;
 int ps_r5_dxr = 1;
 int ps_r5_dxr_shadows = 1;
 int ps_r5_dxr_ao = 0;
+int ps_r5_dxr_reflections = 1;
+int ps_r5_dxr_gi = 1;
+int ps_r5_dxr_quality = 1;
+int ps_r5_dlss_rr = 0;
 int ps_r5_dlss_fg = 0;
 int ps_r5_fsr_fg = 0;
 
@@ -68,9 +72,9 @@ namespace
 			CSamplerFeedbackManagerDX12::Instance().GetTelemetry(sfReady, sfPairs, sfResolves, sfUpdates);
 
 			bool dxrReady = false;
-			u32 dxrTris = 0, dxrShDisp = 0, dxrAoDisp = 0;
+			u32 dxrTris = 0, dxrShDisp = 0, dxrAoDisp = 0, dxrReflDisp = 0, dxrGiDisp = 0;
 			uint64_t dxrBytes = 0;
-			CDxrManagerDX12::Instance().GetTelemetry(dxrReady, dxrTris, dxrBytes, dxrShDisp, dxrAoDisp);
+			CDxrManagerDX12::Instance().GetTelemetry(dxrReady, dxrTris, dxrBytes, dxrShDisp, dxrAoDisp, &dxrReflDisp, &dxrGiDisp);
 
 			u32 mCs = 0, mHw = 0, mVis = 0, mHwDisp = 0, mZPreDisp = 0;
 			bool mHwReady = false;
@@ -104,12 +108,14 @@ namespace
 				(dsAvail && ps_r5_directstorage) ? "ACTIVE" : "OFF",
 				dsFileReqs, double(dsFileBytes) / (1024.0 * 1024.0),
 				dsMemReqs, double(dsMemBytes) / (1024.0 * 1024.0));
-			Msg("* [DX12 R5] SamplerFeedback: %s (%u pairs, %u resolves, %u mip updates) | DXR 1.1: %s (%u tris, %.1f MB, shDisp=%u aoDisp=%u)",
+			Msg("* [DX12 R5] SamplerFeedback: %s (%u pairs, %u resolves, %u mip updates) | DXR 1.1: %s (%u tris, %.1f MB, sh=%u ao=%u refl=%u gi=%u)",
 				(sfReady && ps_r5_sampler_feedback) ? "ACTIVE" : "OFF", sfPairs, sfResolves, sfUpdates,
-				(dxrReady && ps_r5_dxr) ? "ACTIVE" : "OFF", dxrTris, double(dxrBytes) / (1024.0 * 1024.0), dxrShDisp, dxrAoDisp);
+				(dxrReady && ps_r5_dxr) ? "ACTIVE" : "OFF", dxrTris, double(dxrBytes) / (1024.0 * 1024.0),
+				dxrShDisp, dxrAoDisp, dxrReflDisp, dxrGiDisp);
 			Msg("* [DX12 R5] Meshlets: %u CS / %u HW AS+MS (%u visuals, HW_MS=%s, shDisp=%u, zPreDisp=%u)",
 				mCs, mHw, mVis, mHwReady ? "READY" : "CS_FALLBACK", mHwDisp, mZPreDisp);
-			Msg("* [DX12 R5] Upscalers: NVIDIA DLSS-G=%s | AMD FSR: %s (FG=%s) | DXC SM 6.6: %s (%s)",
+			Msg("* [DX12 R5] Upscalers: NVIDIA DLSS-RR=%s DLSS-G=%s | AMD FSR: %s (FG=%s) | DXC SM 6.6: %s (%s)",
+				CStreamlineManager::Instance().IsDlssRRActive() ? "ACTIVE" : (CStreamlineManager::Instance().IsDlssRRSupported() ? "READY" : "OFF"),
 				CStreamlineManager::Instance().IsDlssGActive() ? "ACTIVE" : (CStreamlineManager::Instance().IsDlssGSupported() ? "READY" : "OFF"),
 				CFsr3Manager::Instance().GetActiveUpscalerVersion(),
 				CFsr3Manager::Instance().IsFrameGenActive() ? "ACTIVE" : (CFsr3Manager::Instance().IsFrameGenSupported() ? "READY" : "OFF"),
@@ -152,6 +158,10 @@ void xrRenderR5_initconsole()
 	CMD4(CCC_Integer, "r5_dxr", &ps_r5_dxr, 0, 1);
 	CMD4(CCC_Integer, "r5_dxr_shadows", &ps_r5_dxr_shadows, 0, 1);
 	CMD4(CCC_Integer, "r5_dxr_ao", &ps_r5_dxr_ao, 0, 1);
+	CMD4(CCC_Integer, "r5_dxr_reflections", &ps_r5_dxr_reflections, 0, 1);
+	CMD4(CCC_Integer, "r5_dxr_gi", &ps_r5_dxr_gi, 0, 1);
+	CMD4(CCC_Integer, "r5_dxr_quality", &ps_r5_dxr_quality, 0, 2);
+	CMD4(CCC_Integer, "r5_dlss_rr", &ps_r5_dlss_rr, 0, 2);
 	CMD4(CCC_Integer, "r5_dlss_fg", &ps_r5_dlss_fg, 0, 4);
 	CMD4(CCC_Integer, "r5_fsr_fg", &ps_r5_fsr_fg, 0, 1);
 }

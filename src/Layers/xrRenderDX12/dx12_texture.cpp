@@ -640,9 +640,9 @@ namespace xrDX12
 			if (vramBudget > 0)
 			{
 				const double pct = double(vramUsed) / double(vramBudget);
-				if (pct >= 0.72)
+				if (pct >= 0.90)
 					maxDimCap = 1024u;
-				else if (pct >= 0.52)
+				else if (pct >= 0.80)
 					maxDimCap = 2048u;
 			}
 

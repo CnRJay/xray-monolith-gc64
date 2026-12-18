@@ -1372,6 +1372,10 @@ void CRenderTarget::phase_combine()
 		const bool use_native_world_gi = (!svp_pass && ps_r4_native_graphics && ps_r4_native_world_gi &&
 			ps_r4_native_world_gi_intensity > 0.001f && m_native_world_gi && hasHiZ &&
 			posRt && colRt && accRt && m_native_gfx->GetSTBNTex());
+		const bool use_dxr_gi = (use_native_world_gi && ps_r5_dxr && ps_r5_dxr_gi &&
+			CDxrManagerDX12::Instance().IsReady() && m_native_gfx->GetHiZTex() != nullptr);
+		const bool dlssRRActive = (ps_r4_upscaler == 2 && ps_r5_dlss_rr > 0 &&
+			CStreamlineManager::Instance().IsDlssRRSupported());
 
 		if (use_native_world_gi)
 		{
@@ -1385,16 +1389,37 @@ void CRenderTarget::phase_combine()
 				: xrDX12::NativePass::SSrvBind::Null();
 			const u32 dynLightCount = (m_native_lighting && m_native_lighting->HasClustersThisFrame())
 				? m_native_lighting->GetClusterLightCount() : 0u;
+			// When DXR Hybrid Path-Traced GI is active, update the 3D Radiance Clipmap cache only (skip redundant 5-cone gather)
 			m_native_world_gi->Dispatch(
 				m_native_gfx->GetViewContext(),
 				posRt, colRt, accRt, mvRt,
 				*m_native_gfx->GetSTBNTex(),
 				dynLightsSrv, dynLightCount,
-				Width, Height);
+				Width, Height, use_dxr_gi);
 			const auto aoForWgi = use_dxr_ao
 				? CDxrManagerDX12::Instance().GetAoSrvBind()
 				: m_native_gfx->GetGtaoSrvBind();
-			if (m_native_world_gi->HasGIThisFrame() && aoForWgi.srv.IsValid())
+			bool dxrGiApplied = false;
+			if (use_dxr_gi && aoForWgi.srv.IsValid())
+			{
+				const bool hasWgiCache = m_native_world_gi->HasClipmapValid();
+				if (CDxrManagerDX12::Instance().DispatchRayTracedGI(
+					m_native_gfx->GetHiZTex(), posRt, colRt, accRt, mvRt, m_native_gfx->GetSTBNTex(),
+					hasWgiCache ? &m_native_world_gi->GetSpecFallbackCB() : nullptr,
+					hasWgiCache ? m_native_world_gi->GetClipmapRadSrv(0) : xrDX12::NativePass::SSrvBind::Null(),
+					hasWgiCache ? m_native_world_gi->GetClipmapRadSrv(1) : xrDX12::NativePass::SSrvBind::Null(),
+					m_native_gfx->GetViewContext(),
+					m_native_gfx->GetPrevViewProj(),
+					m_native_gfx->HasPrevHiZ(),
+					dlssRRActive,
+					Width, Height))
+				{
+					m_native_world_gi->ApplyExternalGIToAccumulator(
+						accRt, CDxrManagerDX12::Instance().GetGiSrvBind(), posRt, colRt, aoForWgi, Width, Height);
+					dxrGiApplied = true;
+				}
+			}
+			if (!dxrGiApplied && m_native_world_gi->HasGIThisFrame() && aoForWgi.srv.IsValid())
 			{
 				m_native_world_gi->ApplyToAccumulator(
 					accRt, posRt, colRt, aoForWgi, Width, Height);
@@ -1409,7 +1434,7 @@ void CRenderTarget::phase_combine()
 	}
 
 	clear_rt_neutral(rt_Generic_0, 0.0f, 0.0f, 0.0f, 0.0f);
-	clear_rt_neutral(rt_Generic_1, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_Generic_1, 127.0f / 255.0f, 127.0f / 255.0f, 0.0f, 127.0f / 255.0f);
 	u_setrt(rt_Generic_0, rt_Generic_1, rt_Heat, baseZB);
 	RCache.set_CullMode(CULL_NONE);
 	RCache.set_Stencil(FALSE);
@@ -1567,16 +1592,50 @@ void CRenderTarget::phase_combine()
 			if (sky_textures.size() >= 2 && sky_textures[1].second && sky_textures[1].second->get_SRView())
 				ssrEnv1 = texSrvBind(sky_textures[1].second);
 		}
-		m_native_gfx->DispatchSSR(
-			posRt, colRt, genTmp, mvRt,
-			ssrEnv0, ssrEnv1, lum0Rt, svp_pass,
-			wgiCb,
-			hasWgiIbl ? wgiSrc->GetClipmapRadSrv(0) : xrDX12::NativePass::SSrvBind::Null(),
-			hasWgiIbl ? wgiSrc->GetClipmapRadSrv(1) : xrDX12::NativePass::SSrvBind::Null());
-		if (m_native_gfx->HasSsrThisFrame() && gen0Rt)
+		const bool dlssRRActive = (ps_r4_upscaler == 2 && ps_r5_dlss_rr > 0 &&
+			CStreamlineManager::Instance().IsDlssRRSupported());
+		const bool use_dxr_refl = (!svp_pass && ps_r5_dxr && ps_r5_dxr_reflections &&
+			CDxrManagerDX12::Instance().IsReady() && m_native_gfx->GetHiZTex() != nullptr &&
+			m_native_gfx->GetSTBNTex() != nullptr && mvRt != nullptr && lum0Rt != nullptr);
+
+		bool dxrReflHandled = false;
+		if (use_dxr_refl)
 		{
-			m_native_gfx->ApplySSRToScene(gen0Rt, Width, Height);
-			gen0_dirty = true;
+			if (CDxrManagerDX12::Instance().DispatchRayTracedReflections(
+				m_native_gfx->GetHiZTex(), m_native_gfx->GetHiZMipCount(),
+				posRt, colRt, genTmp, mvRt, m_native_gfx->GetSTBNTex(),
+				ssrEnv0, ssrEnv1, lum0Rt,
+				hasWgiIbl ? &wgiSrc->GetSpecFallbackCB() : nullptr,
+				hasWgiIbl ? wgiSrc->GetClipmapRadSrv(0) : xrDX12::NativePass::SSrvBind::Null(),
+				hasWgiIbl ? wgiSrc->GetClipmapRadSrv(1) : xrDX12::NativePass::SSrvBind::Null(),
+				m_native_gfx->GetViewContext(),
+				m_native_gfx->GetPrevViewProj(),
+				m_native_gfx->HasPrevHiZ(),
+				dlssRRActive,
+				Width, Height))
+			{
+				if (gen0Rt)
+				{
+					m_native_gfx->ApplyExternalSSRToScene(gen0Rt, CDxrManagerDX12::Instance().GetReflSrvBind(), Width, Height);
+					gen0_dirty = true;
+				}
+				dxrReflHandled = true;
+			}
+		}
+
+		if (!dxrReflHandled)
+		{
+			m_native_gfx->DispatchSSR(
+				posRt, colRt, genTmp, mvRt,
+				ssrEnv0, ssrEnv1, lum0Rt, svp_pass,
+				wgiCb,
+				hasWgiIbl ? wgiSrc->GetClipmapRadSrv(0) : xrDX12::NativePass::SSrvBind::Null(),
+				hasWgiIbl ? wgiSrc->GetClipmapRadSrv(1) : xrDX12::NativePass::SSrvBind::Null());
+			if (m_native_gfx->HasSsrThisFrame() && gen0Rt)
+			{
+				m_native_gfx->ApplySSRToScene(gen0Rt, Width, Height);
+				gen0_dirty = true;
+			}
 		}
 	}
 	else if (!_menu_pp && RImplementation.o.ssfx_ssr && ssr_allowed && s_ssfx_ssr)
@@ -1821,7 +1880,25 @@ void CRenderTarget::phase_combine()
 	const bool run_legacy_dof = (ps_r2_ls_flags.test(R2FLAG_DOF) && !(svp_pass && ps_r__svp_skip_dof));
 	const bool run_legacy_pp_bloom = (!RImplementation.o.ssfx_bloom && !native_bloom_active);
 	const bool scope_needs_blur = (scope_fake_enabled || Device.IsRenderSVPActive() || !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty());
-	const bool need_phase_blur = (run_legacy_dof || run_legacy_fog_scat || run_legacy_pp_bloom || nvg_or_hv || scope_needs_blur || ps_r2_mask_control.x > 0.0f);
+	// Atmospherics v2.69 combine_2_naa.ps samples s_blur_2 when USE_DISTORT + ATMOS_BLOOM_PHYS is active
+	// or if the user enables ATMOS_CLARITY in atmos_opt_clarity.h.
+	static int s_atmosClarityEnabled = -1;
+	if (s_atmosClarityEnabled < 0)
+	{
+		s_atmosClarityEnabled = 0;
+		string_path clarityPath;
+		strconcat(sizeof(clarityPath), clarityPath, ::Render->getShaderPath(), "atmos_opt_clarity.h");
+		if (IReader* R = FS.r_open("$game_shaders$", clarityPath))
+		{
+			xr_string src(static_cast<const char*>(R->pointer()), R->length());
+			FS.r_close(R);
+			if (src.find("ATMOS_CLARITY 1") != xr_string::npos || src.find("ATMOS_CLARITY\t1") != xr_string::npos)
+				s_atmosClarityEnabled = 1;
+		}
+	}
+	const bool atmos_needs_blur = (bDistort && RImplementation.o.ssfx_bloom) || (s_atmosClarityEnabled != 0);
+
+	const bool need_phase_blur = (run_legacy_dof || run_legacy_fog_scat || run_legacy_pp_bloom || nvg_or_hv || scope_needs_blur || atmos_needs_blur || ps_r2_mask_control.x > 0.0f);
 	if (need_phase_blur && s_blur && rt_blur_2 && rt_blur_4 && rt_blur_8)
 		phase_blur();
 
@@ -1935,12 +2012,16 @@ void CRenderTarget::phase_combine()
 					DisplayWidth, DisplayHeight);
 			}
 
+			if (rt_upscaled_pos_copy && rt_upscaled_pos_copy->pSurface && rt_upscaled_pos && rt_upscaled_pos->pSurface)
+				copy_rt(rt_upscaled_pos_copy, rt_upscaled_pos);
+
 			RCache.override_Texture(s_rtNameGenericTemp, rt_scene_final->pTexture);
-			RCache.override_Texture(s_rtNameGeneric2, rt_upscaled_pos->pTexture);
+			RCache.override_Texture(s_rtNameGeneric2, (rt_upscaled_pos_copy && rt_upscaled_pos_copy->pTexture)
+				? rt_upscaled_pos_copy->pTexture : rt_upscaled_pos->pTexture);
 			if (rt_upscaled_heat && rt_upscaled_heat->pTexture)
 				RCache.override_Texture(s_rtNameHeat, rt_upscaled_heat->pTexture);
 
-			u_setrt(rt_scene_aa, rt_upscaled_pos, nullptr, HW.secret_pBaseZB);
+			u_setrt(rt_scene_aa, (rt_upscaled_pos_copy && rt_upscaled_pos_copy->pTexture) ? rt_upscaled_pos : nullptr, nullptr, HW.secret_pBaseZB);
 			RCache.set_CullMode(CULL_CCW);
 			RCache.set_Stencil(FALSE);
 			RCache.set_ColorWriteEnable();
@@ -2685,6 +2766,7 @@ void CRenderTarget::phase_ssfx_taa()
 		auto* gen0Rt = rt_Generic_0->pSurface->renderTarget;
 		auto* outRt  = isScaledMain ? rt_scene_aa->pSurface->renderTarget : gen0Rt;
 		auto* posRt  = rt_Position->pSurface->renderTarget;
+		auto* colRt  = (rt_Color && rt_Color->pSurface) ? rt_Color->pSurface->renderTarget : nullptr;
 		auto* mvRt   = (rt_ssfx_motion_vectors && rt_ssfx_motion_vectors->pSurface)
 			? rt_ssfx_motion_vectors->pSurface->renderTarget : nullptr;
 
@@ -2692,6 +2774,7 @@ void CRenderTarget::phase_ssfx_taa()
 		uin.colorInputRt = gen0Rt;
 		uin.colorOutputRt = outRt;
 		uin.posRt = posRt;
+		uin.colRt = colRt;
 		uin.mvRt = mvRt;
 		uin.depthRt = GetScaledDepthRt();
 		uin.depthRes = GetHardwareDepthResource();

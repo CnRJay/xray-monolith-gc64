@@ -2214,4 +2214,55 @@
 	<string id="ui_mm_modded_exes_optimizations_r4_static_shadow_cache_desc">
 		<text>Caches shadow maps for stationary lamps and campfires when nothing moves inside their radius, improving FPS in bases and interiors.\nDefault: On. (r4_static_shadow_cache)</text>
 	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r5_dlss_rr">
+		<text>NVIDIA DLSS Ray Reconstruction</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r5_dlss_rr_desc">
+		<text>Optional NVIDIA AI Transformer denoiser and upscaler (Preset F) for ray-traced reflections and global illumination. Requires RTX GPU and sl.dlss_d.dll / nvngx_dlssd.dll in bin/. Note: built-in SVGF denoisers with DLSS Super Resolution are faster and preserve sharper dark terrain micro-detail.\nDefault: Off. (r5_dlss_rr)</text>
+	</string>
+	<string id="ui_mm_lst_native_dlss_rr_auto">
+		<text>Auto (with Ray Tracing)</text>
+	</string>
+	<string id="ui_mm_lst_native_dlss_rr_on">
+		<text>Always On</text>
+	</string>
+	<string id="ui_mm_native_graphics_header_dxr">
+		<text>Hardware Ray Tracing (DX12)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr">
+		<text>Hardware Ray Tracing (DXR)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_desc">
+		<text>Master toggle for DX12 hardware ray tracing (DXR 1.1). Automatically disabled on GPUs without hardware ray tracing.\nDefault: On. (r5_dxr)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_quality">
+		<text>Ray Tracing Quality</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_quality_desc">
+		<text>Controls ray counts, trace distance, and filter quality across all DX12 ray-traced effects.\nDefault: Medium. (r5_dxr_quality)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_shadows">
+		<text>Ray-Traced Sun Shadows</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_shadows_desc">
+		<text>Traces hardware ray-traced soft contact-hardening sun shadows across static world geometry with zero shadow map acne.\nDefault: On. (r5_dxr_shadows)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_reflections">
+		<text>Ray-Traced Reflections</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_reflections_desc">
+		<text>Combines screen-space reflections with hardware ray tracing for accurate off-screen reflections on puddles, wet asphalt, and metal surfaces.\nDefault: On. (r5_dxr_reflections)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_gi">
+		<text>Ray-Traced Global Illumination</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_gi_desc">
+		<text>Uses hardware ray tracing combined with the 3D radiance cache for realistic multi-bounce indirect lighting and color bleed with zero wall leaks.\nDefault: On. (r5_dxr_gi)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_ao">
+		<text>Ray-Traced Ambient Occlusion</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_ao_desc">
+		<text>Replaces screen-space GTAO with hardware ray-traced hemisphere ambient occlusion and bent normals.\nDefault: Off. (r5_dxr_ao)</text>
+	</string>
 </string_table>

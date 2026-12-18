@@ -11,6 +11,7 @@
 #define ID3D11Texture2D SL_ID3D11Texture2D
 #include "../../3rd party/streamline/include/sl.h"
 #include "../../3rd party/streamline/include/sl_dlss.h"
+#include "../../3rd party/streamline/include/sl_dlss_d.h"
 #include "../../3rd party/streamline/include/sl_dlss_g.h"
 #include "../../3rd party/streamline/include/sl_reflex.h"
 #include "../../3rd party/streamline/include/sl_pcl.h"
@@ -191,7 +192,7 @@ bool CStreamlineManager::InitInterposer(const DXGI_ADAPTER_DESC3& adapterDesc)
 	}
 
 	const wchar_t* pluginPaths[1] = { binDir.c_str() };
-	const sl::Feature features[4] = { sl::kFeatureDLSS, sl::kFeatureDLSS_G, sl::kFeatureReflex, sl::kFeaturePCL };
+	const sl::Feature features[5] = { sl::kFeatureDLSS, sl::kFeatureDLSS_RR, sl::kFeatureDLSS_G, sl::kFeatureReflex, sl::kFeaturePCL };
 
 	sl::Preferences pref{};
 	pref.showConsole = false;
@@ -205,10 +206,13 @@ bool CStreamlineManager::InitInterposer(const DXGI_ADAPTER_DESC3& adapterDesc)
 		sl::PreferenceFlags::eUseManualHooking |
 		sl::PreferenceFlags::eUseFrameBasedResourceTagging;
 	pref.featuresToLoad = features;
-	pref.numFeaturesToLoad = 4;
+	pref.numFeaturesToLoad = 5;
 	pref.applicationId = 231313132;
 	pref.engine = sl::EngineType::eCustom;
-	pref.engineVersion = "1.5.3";
+	// Leave projectId and engineVersion null so Streamline v2.14+ selects ApplicationId mode
+	// instead of ProjectId mode (which fails NGX 0xBAD00005 in sl.dlss_d when projectId is empty).
+	pref.projectId = nullptr;
+	pref.engineVersion = nullptr;
 	pref.renderAPI = sl::RenderAPI::eD3D12;
 
 	const uint64_t sdkVer = QueryInterposerSdkVersionDX12(interposerPath.c_str());
@@ -261,11 +265,6 @@ bool CStreamlineManager::AttachDeviceAndSwapChain(ID3D12Device* device, const DX
 		if (UpgradeInterface(commandQueuePtr))
 			Msg("* [SL DX12] Upgraded D3D12 direct command queue for Streamline.");
 	}
-	if (swapChainPtr && *swapChainPtr)
-	{
-		if (UpgradeInterface(swapChainPtr))
-			Msg("* [SL DX12] Upgraded DXGI swapchain for Streamline presentCommon() & DLSS-G.");
-	}
 
 	sl::AdapterInfo adapterInfo{};
 	LUID luid = adapterDesc.AdapterLuid;
@@ -288,6 +287,19 @@ bool CStreamlineManager::AttachDeviceAndSwapChain(ID3D12Device* device, const DX
 		}
 	}
 
+	if (fnIsSupported(sl::kFeatureDLSS_RR, adapterInfo) == sl::Result::eOk)
+	{
+		void* fSetOpt = nullptr;
+		void* fGetOpt = nullptr;
+		if (fnGetFeatFn(sl::kFeatureDLSS_RR, "slDLSSDSetOptions", fSetOpt) == sl::Result::eOk && fSetOpt)
+		{
+			m_fnDlssRRSetOptions = fSetOpt;
+			fnGetFeatFn(sl::kFeatureDLSS_RR, "slDLSSDGetOptimalSettings", fGetOpt);
+			m_fnDlssRRGetOptimalSettings = fGetOpt;
+			m_dlssRRSupported = true;
+		}
+	}
+
 	if (fnIsSupported(sl::kFeatureDLSS_G, adapterInfo) == sl::Result::eOk)
 	{
 		void* fSetOpt = nullptr;
@@ -299,6 +311,11 @@ bool CStreamlineManager::AttachDeviceAndSwapChain(ID3D12Device* device, const DX
 			m_fnDlssGSetOptions = fSetOpt;
 			m_fnDlssGGetState = fGetState;
 			m_dlssGSupported = true;
+			if (swapChainPtr && *swapChainPtr)
+			{
+				if (UpgradeInterface(swapChainPtr))
+					Msg("* [SL DX12] Upgraded DXGI swapchain for Streamline presentCommon() & DLSS-G.");
+			}
 			sl::DLSSGState st{};
 			sl::ViewportHandle vp(0);
 			if (reinterpret_cast<PFun_slDLSSGGetState*>(m_fnDlssGGetState)(vp, st, nullptr) == sl::Result::eOk && st.numFramesToGenerateMax > 0)
@@ -331,12 +348,25 @@ bool CStreamlineManager::AttachDeviceAndSwapChain(ID3D12Device* device, const DX
 	}
 
 	m_initialized = true;
-	Msg("* [SL DX12] NVIDIA Streamline DX12 initialized: DLSS [%s], DLSS-FG [%s, max=%ux], Reflex [%s], PCL [%s].",
+	Msg("* [SL DX12] NVIDIA Streamline DX12 initialized: DLSS [%s], DLSS-RR [%s], DLSS-FG [%s, max=%ux], Reflex [%s], PCL [%s].",
 		m_dlssSupported ? "Ready" : "Unsupported",
+		m_dlssRRSupported ? "Ready" : "Unsupported",
 		m_dlssGSupported ? "Ready" : "Unsupported", m_dlssGMaxFrames + 1u,
 		m_reflexSupported ? "Ready" : "Unsupported",
 		m_pclSupported ? "Ready" : "Unsupported");
 	return true;
+}
+
+void CStreamlineManager::ReleaseDeviceResources()
+{
+	if (!m_initialized)
+		return;
+
+	DisableFrameGeneration();
+	FreeViewportResources(0);
+	FreeViewportResources(1);
+	m_initialized = false;
+	m_dlssRRActive = false;
 }
 
 void CStreamlineManager::Shutdown()
@@ -344,9 +374,8 @@ void CStreamlineManager::Shutdown()
 	if (!m_slInited && !m_initialized)
 		return;
 
-	DisableFrameGeneration();
-	FreeViewportResources(0);
-	FreeViewportResources(1);
+	if (m_initialized)
+		ReleaseDeviceResources();
 
 	if (m_fnShutdown && m_slInited)
 		reinterpret_cast<PFun_slShutdown*>(m_fnShutdown)();
@@ -355,6 +384,8 @@ void CStreamlineManager::Shutdown()
 	m_slInited = false;
 	m_initAttempted = false;
 	m_dlssSupported = false;
+	m_dlssRRSupported = false;
+	m_dlssRRActive = false;
 	m_dlssGSupported = false;
 	m_reflexSupported = false;
 	m_pclSupported = false;
@@ -542,8 +573,11 @@ void CStreamlineManager::FreeViewportResources(u32 viewportId)
 	if (m_vpCache[slot].configured)
 	{
 		sl::ViewportHandle vp(viewportId);
-		reinterpret_cast<PFun_slFreeResources*>(m_fnFreeResources)(sl::kFeatureDLSS, vp);
+		reinterpret_cast<PFun_slFreeResources*>(m_fnFreeResources)(
+			m_vpCache[slot].isRR ? sl::kFeatureDLSS_RR : sl::kFeatureDLSS, vp);
 		m_vpCache[slot] = {};
+		if (slot == 0)
+			m_dlssRRActive = false;
 	}
 }
 
@@ -569,14 +603,22 @@ bool CStreamlineManager::EvaluateDLSS(ID3D12GraphicsCommandList* cmd, const SStr
 	const u32 slot = (in.viewportId == 0) ? 0u : 1u;
 
 	auto& cache = m_vpCache[slot];
-	if (!cache.configured || cache.mode != in.qualityMode || cache.preset != in.preset ||
+	if (cache.configured && cache.isRR)
+		FreeViewportResources(in.viewportId);
+	if (slot == 0)
+		m_dlssRRActive = false;
+
+	if (!cache.configured || cache.isRR || cache.mode != in.qualityMode || cache.preset != in.preset ||
 		cache.outW != in.displayWidth || cache.outH != in.displayHeight || cache.hdr != in.isHDR)
 	{
 		sl::DLSSOptions opts{};
 		opts.mode = MapQualityToDlssModeDX12(in.qualityMode);
 		opts.outputWidth = in.displayWidth;
 		opts.outputHeight = in.displayHeight;
-		opts.colorBuffersHDR = in.isHDR ? sl::Boolean::eTrue : sl::Boolean::eFalse;
+		// rt_Generic_0 is post-tonemap_sRGB from combine_1.ps; keep DLSS-RR in matching SDR color space
+		// so albedo demodulation preserves dark terrain/mud micro-detail without crushing darks.
+		const bool rrUseHdr = false;
+		opts.colorBuffersHDR = rrUseHdr ? sl::Boolean::eTrue : sl::Boolean::eFalse;
 		opts.preExposure = 1.0f;
 		opts.exposureScale = 1.0f;
 		opts.useAutoExposure = (in.exposureRes == nullptr) ? sl::Boolean::eTrue : sl::Boolean::eFalse;
@@ -642,6 +684,7 @@ bool CStreamlineManager::EvaluateDLSS(ID3D12GraphicsCommandList* cmd, const SStr
 		cache.outW = in.displayWidth;
 		cache.outH = in.displayHeight;
 		cache.hdr = in.isHDR;
+		cache.isRR = false;
 		cache.configured = true;
 	}
 
@@ -713,8 +756,6 @@ bool CStreamlineManager::EvaluateDLSS(ID3D12GraphicsCommandList* cmd, const SStr
 	tags[numTags++] = sl::ResourceTag(&resMvec, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExt);
 	if (in.reactiveMaskRes)
 		tags[numTags++] = sl::ResourceTag(&resReactive, sl::kBufferTypeBiasCurrentColorHint, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExt);
-	if (in.exposureRes)
-		tags[numTags++] = sl::ResourceTag(&resExposure, sl::kBufferTypeExposure, sl::ResourceLifecycle::eValidUntilEvaluate, nullptr);
 
 	auto fnSetTag = reinterpret_cast<PFun_slSetTagForFrame*>(m_fnSetTagForFrame);
 	if (fnSetTag(frameToken, viewport, tags, numTags, cmd) != sl::Result::eOk)
@@ -734,6 +775,193 @@ bool CStreamlineManager::EvaluateDLSS(ID3D12GraphicsCommandList* cmd, const SStr
 		}
 		return false;
 	}
+	return true;
+}
+
+bool CStreamlineManager::EvaluateDLSSRR(ID3D12GraphicsCommandList* cmd, const SStreamlineDlssInputs& in)
+{
+	if (!m_initialized || !m_dlssRRSupported || !m_fnDlssRRSetOptions || !cmd ||
+		!in.colorInputRes || !in.colorOutputRes || !in.depthRes || !in.motionVecRes ||
+		!in.diffuseAlbedoRes || !in.specularAlbedoRes || !in.normalRoughnessRes ||
+		in.renderWidth == 0 || in.renderHeight == 0 || in.displayWidth == 0 || in.displayHeight == 0)
+		return false;
+
+	if (!m_renderFrameToken)
+	{
+		m_renderFrameIndex = in.frameIndex;
+		sl::FrameToken* token = nullptr;
+		auto fnToken = reinterpret_cast<PFun_slGetNewFrameToken*>(m_fnGetNewFrameToken);
+		if (fnToken(token, &m_renderFrameIndex) != sl::Result::eOk || !token)
+			return false;
+		m_renderFrameToken = token;
+	}
+
+	const sl::FrameToken& frameToken = *reinterpret_cast<sl::FrameToken*>(m_renderFrameToken);
+	sl::ViewportHandle viewport(in.viewportId);
+	const u32 slot = (in.viewportId == 0) ? 0u : 1u;
+
+	auto& cache = m_vpCache[slot];
+	if (cache.configured && !cache.isRR)
+		FreeViewportResources(in.viewportId);
+
+	const sl::float4x4 viewToClip = ToSlMatrixDX12(in.proj);
+	const sl::float4x4 prevViewToClip = ToSlMatrixDX12(in.prevProj);
+	sl::float4x4 clipToView{};
+	sl::matrixFullInvert(clipToView, viewToClip);
+
+	const sl::float4x4 worldToView = ToSlMatrixDX12(in.view);
+	const sl::float4x4 prevWorldToView = ToSlMatrixDX12(in.prevView);
+	sl::float4x4 camToWorld{};
+	sl::float4x4 prevCamToWorld{};
+	sl::matrixFullInvert(camToWorld, worldToView);
+	sl::matrixFullInvert(prevCamToWorld, prevWorldToView);
+
+	// DLSSDOptions carries per-frame world<->view matrices, so update cleanly every frame
+	{
+		sl::DLSSDOptions opts{};
+		opts.mode = MapQualityToDlssModeDX12(in.qualityMode);
+		opts.outputWidth = in.displayWidth;
+		opts.outputHeight = in.displayHeight;
+		opts.sharpness = 0.0f;
+		opts.preExposure = 1.0f;
+		opts.exposureScale = 1.0f;
+		// rt_Generic_0 is post-tonemap_sRGB from combine_1.ps; keep DLSS-RR in matching SDR color space
+		// so albedo demodulation preserves dark terrain/mud micro-detail without crushing darks.
+		const bool rrUseHdr = false;
+		opts.colorBuffersHDR = rrUseHdr ? sl::Boolean::eTrue : sl::Boolean::eFalse;
+		opts.normalRoughnessMode = sl::DLSSDNormalRoughnessMode::ePacked;
+		opts.worldToCameraView = worldToView;
+		opts.cameraViewToWorld = camToWorld;
+		opts.alphaUpscalingEnabled = sl::Boolean::eFalse;
+		opts.dlaaPreset = sl::DLSSDPreset::ePresetF;
+		opts.qualityPreset = sl::DLSSDPreset::ePresetF;
+		opts.balancedPreset = sl::DLSSDPreset::ePresetF;
+		opts.performancePreset = sl::DLSSDPreset::ePresetF;
+		opts.ultraPerformancePreset = sl::DLSSDPreset::ePresetF;
+		opts.ultraQualityPreset = sl::DLSSDPreset::ePresetF;
+
+		auto fnSetOpts = reinterpret_cast<PFun_slDLSSDSetOptions*>(m_fnDlssRRSetOptions);
+		sl::Result r = fnSetOpts(viewport, opts);
+		if (r != sl::Result::eOk)
+		{
+			opts.structVersion = sl::kStructVersion2;
+			r = fnSetOpts(viewport, opts);
+		}
+		if (r != sl::Result::eOk)
+		{
+			static u32 s_lastErrLog = 0;
+			if (Device.dwTimeGlobal - s_lastErrLog > 2000)
+			{
+				s_lastErrLog = Device.dwTimeGlobal;
+				Msg("! [SL DX12] slDLSSDSetOptions failed (result=%d, mode=%d, out=%ux%u).", int(r), in.qualityMode, in.displayWidth, in.displayHeight);
+			}
+			return false;
+		}
+
+		if (!cache.configured || !cache.isRR || cache.mode != in.qualityMode ||
+			cache.outW != in.displayWidth || cache.outH != in.displayHeight || cache.hdr != rrUseHdr)
+		{
+			Msg("* [SL DX12] DLSS Ray Reconstruction (Transformer Preset F) active: quality=%d (%ux%u -> %ux%u, hdr=%d).",
+				in.qualityMode, in.renderWidth, in.renderHeight, in.displayWidth, in.displayHeight, rrUseHdr ? 1 : 0);
+			cache.mode = in.qualityMode;
+			cache.preset = in.preset;
+			cache.outW = in.displayWidth;
+			cache.outH = in.displayHeight;
+			cache.hdr = rrUseHdr;
+			cache.isRR = true;
+			cache.configured = true;
+		}
+	}
+
+	sl::float4x4 camToPrevCam{};
+	sl::calcCameraToPrevCamera(camToPrevCam, camToWorld, prevCamToWorld);
+	sl::float4x4 clipToPrevCam{};
+	sl::matrixMul(clipToPrevCam, clipToView, camToPrevCam);
+	sl::float4x4 clipToPrevClip{};
+	sl::matrixMul(clipToPrevClip, clipToPrevCam, prevViewToClip);
+	sl::float4x4 prevClipToClip{};
+	sl::matrixFullInvert(prevClipToClip, clipToPrevClip);
+
+	sl::Constants consts{};
+	consts.cameraViewToClip = viewToClip;
+	consts.clipToCameraView = clipToView;
+	consts.clipToPrevClip = clipToPrevClip;
+	consts.prevClipToClip = prevClipToClip;
+	consts.jitterOffset = sl::float2(in.jitterPx.x, -in.jitterPx.y);
+	consts.mvecScale = sl::float2(-1.0f, -1.0f);
+	consts.cameraPinholeOffset = sl::float2(0.0f, 0.0f);
+	consts.cameraPos = sl::float3(in.camPos.x, in.camPos.y, in.camPos.z);
+	consts.cameraUp = sl::float3(in.camUp.x, in.camUp.y, in.camUp.z);
+	consts.cameraRight = sl::float3(in.camRight.x, in.camRight.y, in.camRight.z);
+	consts.cameraFwd = sl::float3(in.camFwd.x, in.camFwd.y, in.camFwd.z);
+	consts.cameraNear = in.cameraNear;
+	consts.cameraFar = in.cameraFar;
+	consts.cameraFOV = in.cameraFovRad;
+	consts.cameraAspectRatio = in.cameraAspect;
+	consts.motionVectorsInvalidValue = -FLT_MAX;
+	consts.depthInverted = sl::Boolean::eFalse;
+	consts.cameraMotionIncluded = sl::Boolean::eTrue;
+	consts.motionVectors3D = sl::Boolean::eFalse;
+	consts.reset = in.resetHistory ? sl::Boolean::eTrue : sl::Boolean::eFalse;
+	consts.orthographicProjection = sl::Boolean::eFalse;
+	consts.motionVectorsDilated = sl::Boolean::eFalse;
+	consts.motionVectorsJittered = sl::Boolean::eFalse;
+
+	auto fnSetConsts = reinterpret_cast<PFun_slSetConstants*>(m_fnSetConstants);
+	if (fnSetConsts(consts, frameToken, viewport) != sl::Result::eOk)
+		return false;
+
+	sl::Extent renderExt{ 0, 0, in.renderWidth, in.renderHeight };
+	sl::Extent displayExt{ 0, 0, in.displayWidth, in.displayHeight };
+
+	sl::Resource resColorIn(sl::ResourceType::eTex2d, in.colorInputRes, uint32_t(in.colorInputState));
+	sl::Resource resColorOut(sl::ResourceType::eTex2d, in.colorOutputRes, uint32_t(in.colorOutputState));
+	sl::Resource resDepth(sl::ResourceType::eTex2d, in.depthRes, uint32_t(in.depthState));
+	sl::Resource resMvec(sl::ResourceType::eTex2d, in.motionVecRes, uint32_t(in.motionVecState));
+	sl::Resource resDiffAlbedo(sl::ResourceType::eTex2d, in.diffuseAlbedoRes, uint32_t(in.diffuseAlbedoState));
+	sl::Resource resSpecAlbedo(sl::ResourceType::eTex2d, in.specularAlbedoRes, uint32_t(in.specularAlbedoState));
+	sl::Resource resNormRough(sl::ResourceType::eTex2d, in.normalRoughnessRes, uint32_t(in.normalRoughnessState));
+	sl::Resource resSpecHitDist(sl::ResourceType::eTex2d, in.specularHitDistRes, uint32_t(in.specularHitDistState));
+	sl::Resource resReactive(sl::ResourceType::eTex2d, in.reactiveMaskRes, uint32_t(in.reactiveMaskState));
+	sl::Resource resExposure(sl::ResourceType::eTex2d, in.exposureRes, uint32_t(in.exposureState));
+
+	sl::ResourceTag tags[10];
+	u32 numTags = 0;
+	tags[numTags++] = sl::ResourceTag(&resColorIn, sl::kBufferTypeScalingInputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExt);
+	tags[numTags++] = sl::ResourceTag(&resColorOut, sl::kBufferTypeScalingOutputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &displayExt);
+	tags[numTags++] = sl::ResourceTag(&resDepth, sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExt);
+	tags[numTags++] = sl::ResourceTag(&resMvec, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExt);
+	tags[numTags++] = sl::ResourceTag(&resDiffAlbedo, sl::kBufferTypeAlbedo, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExt);
+	tags[numTags++] = sl::ResourceTag(&resSpecAlbedo, sl::kBufferTypeSpecularAlbedo, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExt);
+	tags[numTags++] = sl::ResourceTag(&resNormRough, sl::kBufferTypeNormalRoughness, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExt);
+	if (in.specularHitDistRes)
+		tags[numTags++] = sl::ResourceTag(&resSpecHitDist, sl::kBufferTypeSpecularHitDistance, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExt);
+	if (in.reactiveMaskRes)
+		tags[numTags++] = sl::ResourceTag(&resReactive, sl::kBufferTypeBiasCurrentColorHint, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExt);
+
+	auto fnSetTag = reinterpret_cast<PFun_slSetTagForFrame*>(m_fnSetTagForFrame);
+	if (fnSetTag(frameToken, viewport, tags, numTags, cmd) != sl::Result::eOk)
+		return false;
+
+	const sl::BaseStructure* inputs[1] = { &viewport };
+	auto fnEval = reinterpret_cast<PFun_slEvaluateFeature*>(m_fnEvaluateFeature);
+	const sl::Result evalRes = fnEval(sl::kFeatureDLSS_RR, frameToken, inputs, 1, cmd);
+
+	if (evalRes != sl::Result::eOk)
+	{
+		static u32 s_lastErrLog = 0;
+		if (Device.dwTimeGlobal - s_lastErrLog > 2000)
+		{
+			s_lastErrLog = Device.dwTimeGlobal;
+			Msg("! [SL DX12] slEvaluateFeature(DLSS_RR) failed (result=%d); falling back to DLSS SR.", int(evalRes));
+		}
+		if (slot == 0)
+			m_dlssRRActive = false;
+		return false;
+	}
+
+	if (slot == 0)
+		m_dlssRRActive = true;
 	return true;
 }
 

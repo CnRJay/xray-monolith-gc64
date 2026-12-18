@@ -72,7 +72,7 @@ local function ensure_live_refresh_hook()
 			end
 			local mode = current_upscaler_mode()
 			if mode ~= 2 then
-				clear_cached_controls(self, { "r4_dlss_quality", "r4_dlss_preset", "r4_dlss_sharpness", "r4_dlss_automip" })
+				clear_cached_controls(self, { "r4_dlss_quality", "r4_dlss_preset", "r5_dlss_rr", "r4_dlss_sharpness", "r4_dlss_automip" })
 			end
 			if mode ~= 3 then
 				clear_cached_controls(self, { "r4_fsr_quality", "r4_fsr_sharpness", "r4_fsr_automip" })
@@ -229,6 +229,15 @@ local _full = filter_false(page {
 			{ "10", "native_dlss_preset_j" },
 			{ "5", "native_dlss_preset_e" },
 			{ "6", "native_dlss_preset_f" },
+		},
+	}), is_dlss_mode),
+	with_precond(get_item_if_exists(list {
+		id = "r5_dlss_rr",
+		def = "1",
+		content = {
+			{ "0", "native_off" },
+			{ "1", "native_dlss_rr_auto" },
+			{ "2", "native_dlss_rr_on" },
 		},
 	}), is_dlss_mode),
 	with_precond(get_item_if_exists(track {

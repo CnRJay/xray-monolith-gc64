@@ -9,6 +9,8 @@
 #include "../../xrEngine/shader_bus.h"
 
 void fix_texture_name(LPSTR fn);
+bool g_dt_compiling_grass_blend = false;
+extern int ps_r__detail_instancing;
 
 namespace
 {
@@ -235,6 +237,31 @@ void CResourceManager::_DeletePass(const SPass* P)
 SVS* CResourceManager::_CreateVS(LPCSTR _name)
 {
 	xrCriticalSectionGuard guard(creationGuard);
+	// Automatically route detail/grass vertex shaders to engine-bundled 32-byte GPU instancing shaders
+	// when r__detail_instancing is enabled so SSS / Atmospherics / mod overrides work without a separate patch mod.
+	if (ps_r__detail_instancing && _name && 0 != stricmp(_name, "null"))
+	{
+		string_path fn, rel;
+		if (g_dt_compiling_grass_blend && 0 != stricmp(_name, "dt_inst_grass_shadow"))
+		{
+			strconcat(sizeof(rel), rel, ::Render->getShaderPath(), "dt_inst_grass.vs");
+			if (FS.exist(fn, "$game_shaders$", rel))
+				_name = "dt_inst_grass";
+		}
+		else if (0 == stricmp(_name, "deffer_detail_w_flat"))
+		{
+			strconcat(sizeof(rel), rel, ::Render->getShaderPath(), "dt_inst_detail_w.vs");
+			if (FS.exist(fn, "$game_shaders$", rel))
+				_name = "dt_inst_detail_w";
+		}
+		else if (0 == stricmp(_name, "deffer_detail_s_flat"))
+		{
+			strconcat(sizeof(rel), rel, ::Render->getShaderPath(), "dt_inst_detail_s.vs");
+			if (FS.exist(fn, "$game_shaders$", rel))
+				_name = "dt_inst_detail_s";
+		}
+	}
+
 	const int skinning = Engine.External.GetSkinningMode();
 	string_path name;
 	if (skinning >= 0 && 0 != stricmp(_name, "null"))

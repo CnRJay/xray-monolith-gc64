@@ -454,7 +454,9 @@ void CRender::level_Unload()
 	if (0 == g_pGameLevel) return;
 	if (!b_loaded) return;
 
-	// Ensure GPU has finished reading level VB/IB/textures before releasing
+	// Ensure decoupled Render Thread has completely finished RenderSubmit before tearing down
+	// level Wallmarks/Details/Sectors/Visuals, then drain all GPU queues.
+	Device.FlushRenderThread();
 	xrDX12::CDx12Device::Instance().FlushAllQueues();
 	CMeshletManagerDX12::Instance().UnloadLevel();
 

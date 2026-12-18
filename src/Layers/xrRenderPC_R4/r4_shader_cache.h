@@ -77,6 +77,8 @@ public:
 	void PrewarmManifest(u64 settingsSig);
 
 	bool IsInitialized() const { return m_initialized; }
+	bool IsGBufferStereographic() const { return m_gbufStereographic; }
+	bool IsGBufferHemiSq() const { return m_gbufHemiSq; }
 
 private:
 	CDX11ShaderCache() = default;

@@ -38,10 +38,19 @@ public:
 		xrDX12::CDx12NativeTexture3D& stbnTex,
 		const xrDX12::NativePass::SSrvBind& dynLightsSrv,
 		u32 dynLightCount,
-		u32 width, u32 height);
+		u32 width, u32 height,
+		bool skipGather = false);
 
 	void ApplyToAccumulator(
 		xrDX12::CDx12RenderTarget* accumRt,
+		xrDX12::CDx12RenderTarget* posRt,
+		xrDX12::CDx12RenderTarget* colorRt,
+		const xrDX12::NativePass::SSrvBind& gtaoSrv,
+		u32 width, u32 height);
+
+	void ApplyExternalGIToAccumulator(
+		xrDX12::CDx12RenderTarget* accumRt,
+		const xrDX12::NativePass::SSrvBind& extGiHalfSrv,
 		xrDX12::CDx12RenderTarget* posRt,
 		xrDX12::CDx12RenderTarget* colorRt,
 		const xrDX12::NativePass::SSrvBind& gtaoSrv,

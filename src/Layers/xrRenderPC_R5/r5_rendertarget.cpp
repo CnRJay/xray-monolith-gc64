@@ -126,6 +126,8 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 		rt_scene_aa.create(r2_RT_scene_aa, dispW, dispH, ldrFmt, 1, true);
 		rt_scene_final.create(r2_RT_scene_final, dispW, dispH, ldrFmt);
 		rt_upscaled_pos.create(r2_RT_upscaled_pos, dispW, dispH, D3DFMT_A16B16G16R16F);
+		if (dispW != dwWidth || dispH != dwHeight)
+			rt_upscaled_pos_copy.create(r2_RT_upscaled_pos_copy, dispW, dispH, D3DFMT_A16B16G16R16F);
 		rt_upscaled_heat.create(r2_RT_upscaled_heat, dispW, dispH, D3DFMT_A8R8G8B8);
 		rt_3dssmask.create(r2_RT_3dssmask, dwWidth, dwHeight, D3DFMT_A8R8G8B8);
 	}
@@ -956,6 +958,7 @@ void CRenderTarget::ensure_neutral_rts_cleared()
 	clear_rt_neutral(rt_scene_aa, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_scene_final, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_upscaled_pos, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_upscaled_pos_copy, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_upscaled_heat, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_3dssmask, 0.0f, 0.0f, 0.0f, 0.0f);
 

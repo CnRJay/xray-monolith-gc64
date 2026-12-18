@@ -278,6 +278,8 @@ bool CTextureStreamerDX12::IsStreamableName(LPCSTR lowerName, int& outPriorityBo
 		strncmp(lowerName, "glow\\", 5) == 0 || strncmp(lowerName, "glow/", 5) == 0 ||
 		strncmp(lowerName, "water\\", 6) == 0 || strncmp(lowerName, "water/", 6) == 0 ||
 		strncmp(lowerName, "map\\", 4) == 0 || strncmp(lowerName, "map/", 4) == 0 ||
+		strncmp(lowerName, "terrain\\", 8) == 0 || strncmp(lowerName, "terrain/", 8) == 0 ||
+		strncmp(lowerName, "grnd\\", 5) == 0 || strncmp(lowerName, "grnd/", 5) == 0 ||
 		strncmp(lowerName, "detail\\", 7) == 0 || strncmp(lowerName, "detail/", 7) == 0 ||
 		strncmp(lowerName, "internal\\", 9) == 0 || strncmp(lowerName, "internal/", 9) == 0)
 		return false;
@@ -304,6 +306,15 @@ bool CTextureStreamerDX12::IsStreamableName(LPCSTR lowerName, int& outPriorityBo
 		strncmp(lowerName, "item\\", 5) == 0 || strncmp(lowerName, "item/", 5) == 0)
 	{
 		outPriorityBoost = 4000;
+	}
+	else if (strncmp(lowerName, "crete\\", 6) == 0 || strncmp(lowerName, "crete/", 6) == 0 ||
+		strncmp(lowerName, "brk\\", 4) == 0 || strncmp(lowerName, "brk/", 4) == 0 ||
+		strncmp(lowerName, "ston\\", 5) == 0 || strncmp(lowerName, "ston/", 5) == 0 ||
+		strncmp(lowerName, "wood\\", 5) == 0 || strncmp(lowerName, "wood/", 5) == 0 ||
+		strncmp(lowerName, "mtl\\", 4) == 0 || strncmp(lowerName, "mtl/", 4) == 0 ||
+		strncmp(lowerName, "wall\\", 5) == 0 || strncmp(lowerName, "wall/", 5) == 0)
+	{
+		outPriorityBoost = 2000;
 	}
 
 	return true;
@@ -1123,7 +1134,9 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 
 	// 2. Submit staged promotions onto DirectStorage or dedicated Copy Queue (EQueueType::Copy)
 	{
-		const u64 uploadBudgetBytes = u64(clampr(ps_r4_tex_stream_upload_mb, 1, 64)) * 1024ull * 1024ull;
+		const u64 uploadBudgetBytes = std::max<u64>(
+			u64(clampr(ps_r4_tex_stream_upload_mb, 1, 64)) * 1024ull * 1024ull,
+			32ull * 1024ull * 1024ull);
 		std::vector<SStagedPromotion> toCopy;
 		std::vector<SStagedPromotion> toDs;
 		u64 batchBytes = 0;
@@ -1231,8 +1244,8 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 		}
 	}
 
-	// 3. Periodic LRU scan for promotion & demotion candidates (4-frame cadence)
-	const bool doFullScan = m_vramEmergency || (curFrame < m_lastScanFrame) || ((curFrame - m_lastScanFrame) >= 4u);
+	// 3. Periodic LRU scan for promotion & demotion candidates (1-frame cadence during active warm-up, 4-frame steady state)
+	const bool doFullScan = m_vramEmergency || m_hasMorePromos || (curFrame < m_lastScanFrame) || ((curFrame - m_lastScanFrame) >= 4u);
 	if (doFullScan || promotedThisFrame > 0)
 	{
 		m_lastScanFrame = curFrame;
@@ -1308,8 +1321,9 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 			}
 		}
 
-		// Enqueue highest-priority promotions for background IO + staging pack
-		constexpr u32 kMaxInFlight = 6;
+		// Enqueue highest-priority promotions for background IO + DirectStorage / Copy Queue DMA
+		constexpr u32 kMaxInFlight = 24;
+		m_hasMorePromos = false;
 		if (!promoCandidates.empty() && !m_vramEmergency)
 		{
 			u32 slotsFree = 0;
@@ -1318,6 +1332,7 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 				if (m_inFlightCount < kMaxInFlight)
 					slotsFree = kMaxInFlight - m_inFlightCount;
 			}
+			m_hasMorePromos = (promoCandidates.size() > slotsFree);
 
 			if (slotsFree > 0)
 			{

@@ -479,6 +479,7 @@ void CRender::level_Unload()
 	if (0 == g_pGameLevel) return;
 	if (!b_loaded) return;
 
+	Device.FlushRenderThread();
 	GMBase.clear();
 	GMRainWet.clear();
 	extern void ClearStaticShadowCache();

@@ -195,6 +195,8 @@ namespace xrDX12
 		ID3D12PipelineState* m_boundPso = nullptr;
 		ID3D12RootSignature* m_boundRootSig = nullptr;
 		D3D12_PRIMITIVE_TOPOLOGY_TYPE m_boundTopoType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_UNDEFINED;
+		D3D12_PRIMITIVE_TOPOLOGY      m_boundTopology = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
+		D3D12_GPU_VIRTUAL_ADDRESS     m_boundRootCbv[kNumStages][2]{};
 
 		D3D12_VIEWPORT m_viewport{ 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f };
 		D3D12_RECT     m_scissor{ 0, 0, 1, 1 };

@@ -17,6 +17,10 @@ extern int ps_r5_mt_cmdlist;
 extern int ps_r5_dxr;
 extern int ps_r5_dxr_shadows;
 extern int ps_r5_dxr_ao;
+extern int ps_r5_dxr_reflections;
+extern int ps_r5_dxr_gi;
+extern int ps_r5_dxr_quality;
+extern int ps_r5_dlss_rr;
 extern int ps_r5_dlss_fg;
 extern int ps_r5_fsr_fg;
 

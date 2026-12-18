@@ -213,6 +213,7 @@ private:
 	u32 m_totalCopyUploads = 0;
 	u32 m_totalDsUploads = 0;
 	bool m_vramEmergency = false;
+	bool m_hasMorePromos = false;
 };
 
 #endif // USE_DX12

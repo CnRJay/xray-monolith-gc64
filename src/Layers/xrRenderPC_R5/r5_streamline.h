@@ -13,6 +13,10 @@ struct SStreamlineDlssInputs
 	ID3D12Resource* motionVecRes = nullptr;
 	ID3D12Resource* reactiveMaskRes = nullptr;
 	ID3D12Resource* exposureRes = nullptr;
+	ID3D12Resource* diffuseAlbedoRes = nullptr;
+	ID3D12Resource* specularAlbedoRes = nullptr;
+	ID3D12Resource* normalRoughnessRes = nullptr;
+	ID3D12Resource* specularHitDistRes = nullptr;
 
 	D3D12_RESOURCE_STATES colorInputState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 	D3D12_RESOURCE_STATES colorOutputState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
@@ -20,6 +24,10 @@ struct SStreamlineDlssInputs
 	D3D12_RESOURCE_STATES motionVecState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 	D3D12_RESOURCE_STATES reactiveMaskState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 	D3D12_RESOURCE_STATES exposureState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+	D3D12_RESOURCE_STATES diffuseAlbedoState = D3D12_RESOURCE_STATE_COMMON;
+	D3D12_RESOURCE_STATES specularAlbedoState = D3D12_RESOURCE_STATE_COMMON;
+	D3D12_RESOURCE_STATES normalRoughnessState = D3D12_RESOURCE_STATE_COMMON;
+	D3D12_RESOURCE_STATES specularHitDistState = D3D12_RESOURCE_STATE_COMMON;
 
 	u32 viewportId = 0;      // 0 = Main, 1 = SVP
 	u32 frameIndex = 0;
@@ -62,11 +70,15 @@ public:
 		void** swapChainPtr = nullptr, void** commandQueuePtr = nullptr);
 	// Helper to upgrade any DXGI/D3D12 COM interface via slUpgradeInterface when interposer is loaded
 	bool UpgradeInterface(void** ppInterface);
+	// Release Streamline per-viewport / FG GPU resources while D3D12 device is still alive
+	void ReleaseDeviceResources();
 	void Shutdown();
 
 	bool IsInitialized() const { return m_initialized; }
 	bool IsInterposerLoaded() const { return m_slInited; }
 	bool IsDlssSupported() const { return m_dlssSupported; }
+	bool IsDlssRRSupported() const { return m_dlssRRSupported; }
+	bool IsDlssRRActive() const { return m_initialized && m_dlssRRSupported && m_dlssRRActive; }
 	bool IsDlssGSupported() const { return m_dlssGSupported; }
 	bool IsDlssGActive() const { return m_initialized && m_dlssGSupported && m_dlssGAppliedMode > 0; }
 	bool IsReflexSupported() const { return m_reflexSupported; }
@@ -84,6 +96,8 @@ public:
 
 	// Evaluate DLSS Super Resolution / DLAA on DX12 command list
 	bool EvaluateDLSS(ID3D12GraphicsCommandList* cmd, const SStreamlineDlssInputs& in);
+	// Evaluate DLSS Ray Reconstruction (kFeatureDLSS_RR, Transformer denoiser + upscaler)
+	bool EvaluateDLSSRR(ID3D12GraphicsCommandList* cmd, const SStreamlineDlssInputs& in);
 
 	// Configure and tag DLSS-G Frame Generation for current frame (requires Reflex active + upgraded swapchain)
 	void UpdateFrameGeneration(ID3D12GraphicsCommandList* cmd, int requestedFgMode,
@@ -105,6 +119,8 @@ private:
 	bool m_slInited = false;
 	bool m_initialized = false;
 	bool m_dlssSupported = false;
+	bool m_dlssRRSupported = false;
+	bool m_dlssRRActive = false;
 	bool m_dlssGSupported = false;
 	bool m_reflexSupported = false;
 	bool m_pclSupported = false;
@@ -130,6 +146,7 @@ private:
 		u32 outW = 0;
 		u32 outH = 0;
 		bool hdr = false;
+		bool isRR = false;
 		bool configured = false;
 	};
 	SVpCache m_vpCache[2];
@@ -148,6 +165,8 @@ private:
 
 	void* m_fnDlssSetOptions = nullptr;
 	void* m_fnDlssGetOptimalSettings = nullptr;
+	void* m_fnDlssRRSetOptions = nullptr;
+	void* m_fnDlssRRGetOptimalSettings = nullptr;
 	void* m_fnDlssGSetOptions = nullptr;
 	void* m_fnDlssGGetState = nullptr;
 	void* m_fnReflexSetOptions = nullptr;

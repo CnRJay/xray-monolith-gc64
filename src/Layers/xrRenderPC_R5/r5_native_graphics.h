@@ -43,6 +43,7 @@ public:
 
 	// Tier 0 shared SRV bindings for downstream native compute passes
 	xrDX12::NativePass::SSrvBind GetHiZSrvBind();
+	xrDX12::CDx12NativeTexture2D* GetHiZTex() { return m_hizTex.IsValid() ? &m_hizTex : nullptr; }
 	xrDX12::NativePass::SSrvBind GetSTBNBlueNoiseSrvBind();
 	xrDX12::CDx12NativeTexture3D* GetSTBNTex() { return m_shared ? &m_shared->stbnTex : nullptr; }
 	xrDX12::NativePass::SSrvBind GetGtaoSrvBind();
@@ -63,7 +64,7 @@ public:
 	void StampHudMask(xrDX12::CDx12RenderTarget* mvRt, ID3DDepthStencilView* depthDsv, u32 width, u32 height);
 
 	// Tier 0: Build full min/max linear view-Z Hi-Z depth pyramid immediately after G-buffer fill
-	void BuildHiZPyramid(xrDX12::CDx12RenderTarget* posRt, u32 width, u32 height, bool isSVP);
+	void BuildHiZPyramid(xrDX12::CDx12RenderTarget* posRt, xrDX12::CDx12RenderTarget* mvRt, u32 width, u32 height, bool isSVP);
 
 	// Tier 2: Hi-Z Screen-Space Sun, Night Dynamic-Light & HUD Weapon Contact Shadows
 	void ResetDominantDynamicLight() { m_hasDomDynLight = false; m_domDynLightScore = 0.0f; }
@@ -95,6 +96,7 @@ public:
 		const xrDX12::NativePass::SSrvBind& wgiClip0Bind = {},
 		const xrDX12::NativePass::SSrvBind& wgiClip1Bind = {});
 	void ApplySSRToScene(xrDX12::CDx12RenderTarget* sceneRt, u32 width, u32 height);
+	void ApplyExternalSSRToScene(xrDX12::CDx12RenderTarget* sceneRt, const xrDX12::NativePass::SSrvBind& srcBind, u32 width, u32 height);
 
 	// Tier 4: Native Compute TAA + AMD FidelityFX RCAS
 	void DispatchAndApplyTAA(xrDX12::CDx12RenderTarget* sceneRt, xrDX12::CDx12RenderTarget* posRt,

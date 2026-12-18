@@ -108,7 +108,8 @@ void CNativeWorldGI::Dispatch(
 	xrDX12::CDx12NativeTexture3D& stbnTex,
 	const xrDX12::NativePass::SSrvBind& dynLightsSrv,
 	u32 dynLightCount,
-	u32 width, u32 height)
+	u32 width, u32 height,
+	bool skipGather)
 {
 	m_builtThisFrame = false;
 
@@ -222,7 +223,8 @@ void CNativeWorldGI::Dispatch(
 		m_radCur[c] = dstR;
 	}
 
-	// Pass 3: Half-Res 5-Cone World-Space Diffuse GI Raymarch
+	// Pass 3: Half-Res 5-Cone World-Space Diffuse GI Raymarch (skipped when DXR Hybrid RTGI owns gather)
+	if (!skipGather)
 	{
 		const auto cbSlice = UploadCB(&cb, sizeof(cb));
 		const SSrvBind srvs[5] = {
@@ -246,7 +248,7 @@ void CNativeWorldGI::Dispatch(
 	m_prevOrigin[1] = curOrigin[1];
 	m_forceClearNext = false;
 	m_clipValid = true;
-	m_builtThisFrame = true;
+	m_builtThisFrame = !skipGather;
 	++m_frameCounter;
 }
 
@@ -257,13 +259,27 @@ void CNativeWorldGI::ApplyToAccumulator(
 	const xrDX12::NativePass::SSrvBind& gtaoSrv,
 	u32 width, u32 height)
 {
-	if (!m_builtThisFrame || !accumRt || !posRt || !colorRt || !m_giHalfTex.IsValid() || !m_psApply || !m_vsFullscreen)
+	if (!m_builtThisFrame || !m_giHalfTex.IsValid())
+		return;
+	ApplyExternalGIToAccumulator(accumRt, xrDX12::NativePass::SSrvBind::FromTex2D(m_giHalfTex),
+		posRt, colorRt, gtaoSrv, width, height);
+}
+
+void CNativeWorldGI::ApplyExternalGIToAccumulator(
+	xrDX12::CDx12RenderTarget* accumRt,
+	const xrDX12::NativePass::SSrvBind& extGiHalfSrv,
+	xrDX12::CDx12RenderTarget* posRt,
+	xrDX12::CDx12RenderTarget* colorRt,
+	const xrDX12::NativePass::SSrvBind& gtaoSrv,
+	u32 width, u32 height)
+{
+	if (!m_ready || !accumRt || !posRt || !colorRt || !extGiHalfSrv.srv.IsValid() || !m_psApply || !m_vsFullscreen)
 		return;
 
 	using namespace xrDX12::NativePass;
 	const auto cbSlice = UploadCB(&m_lastCb, sizeof(m_lastCb));
 	const SSrvBind srvs[4] = {
-		SSrvBind::FromTex2D(m_giHalfTex),
+		extGiHalfSrv,
 		SSrvBind::FromRT(posRt),
 		SSrvBind::FromRT(colorRt),
 		gtaoSrv

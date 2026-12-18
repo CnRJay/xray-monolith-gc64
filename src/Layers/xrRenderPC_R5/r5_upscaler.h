@@ -6,6 +6,8 @@
 #include "r5_native_graphics.h"
 #include "r5_streamline.h"
 #include "r5_fsr3.h"
+#include "r5_dxr.h"
+#include "r5_console.h"
 #include "../xrRenderDX12/dx12_device.h"
 #include "../xrRenderDX12/dx12_backend.h"
 #include "../xrRender/xrRender_console.h"
@@ -34,6 +36,7 @@ struct SNativeUpscalerInputs
 	xrDX12::CDx12RenderTarget* colorInputRt = nullptr;
 	xrDX12::CDx12RenderTarget* colorOutputRt = nullptr; // Target RTV for final RCAS output (rt_scene_aa or rt_Generic_0)
 	xrDX12::CDx12RenderTarget* posRt = nullptr;
+	xrDX12::CDx12RenderTarget* colRt = nullptr;         // G-Buffer albedo/gloss RT (for DLSS Ray Reconstruction guides)
 	xrDX12::CDx12RenderTarget* mvRt = nullptr;
 	xrDX12::CDx12RenderTarget* depthRt = nullptr;       // Scaled depth RT if scaled, nullptr if swapchain main depth
 	ID3D12Resource*            depthRes = nullptr;      // Hardware depth ID3D12Resource*
@@ -142,8 +145,9 @@ public:
 		m_dlssRuntimeFound = CStreamlineManager::Instance().IsDlssSupported();
 		m_fsrRuntimeFound = CFsr3Manager::Instance().IsAvailable();
 
-		Msg("* [UPSCALER DX12] Backends ready: Native Compute TAA+RCAS [Ready], NVIDIA Streamline DLSS 4.5 [%s], DLSS-FG [%s], AMD %s [%s], FSR-FG [%s].",
+		Msg("* [UPSCALER DX12] Backends ready: Native Compute TAA+RCAS [Ready], NVIDIA Streamline DLSS 4.5 [%s], DLSS-RR [%s], DLSS-FG [%s], AMD %s [%s], FSR-FG [%s].",
 			m_dlssRuntimeFound ? "Active" : "Unavailable -> Fallback",
+			CStreamlineManager::Instance().IsDlssRRSupported() ? "Ready" : "Unavailable",
 			CStreamlineManager::Instance().IsDlssGSupported() ? "Ready" : "Unavailable",
 			CFsr3Manager::Instance().GetActiveUpscalerVersion(),
 			m_fsrRuntimeFound ? "Active" : "Unavailable -> Fallback",
@@ -233,7 +237,7 @@ public:
 			dev.FlushBarriers(cmd);
 		};
 
-		// 1. NVIDIA Streamline DX12 DLSS 4.5 / DLAA
+		// 1. NVIDIA Streamline DX12 DLSS 4.5 / DLSS Ray Reconstruction / DLAA
 		if (mode == UPSCALER_DLSS_RUNTIME && IsDlssRuntimeAvailable() && !in.isSVP && in.depthRes)
 		{
 			xrDX12::CDx12NativeTexture2D* mvTex = nullptr;
@@ -244,6 +248,16 @@ public:
 				nativeGfx->EnsureUpscaleOutput(in.displayWidth, in.displayHeight, in.isHDR, &outTex))
 			{
 				m_lastPreparedMvTex = mvTex;
+				const auto& RV = Device.m_rt_view;
+
+				// Check if DLSS Ray Reconstruction (Transformer denoiser + upscaler) should run this frame
+				auto& dxr = CDxrManagerDX12::Instance();
+				const bool wantRR = CStreamlineManager::Instance().IsDlssRRSupported() &&
+					in.colRt && in.mvRt &&
+					(ps_r5_dlss_rr == 2 || (ps_r5_dlss_rr == 1 && dxr.IsAnyDxrPassActiveThisFrame()));
+				const bool rrGuidesReady = wantRR &&
+					dxr.DispatchDlssRRGuides(in.posRt, in.colRt, in.mvRt, RV.mInvView, in.renderWidth, in.renderHeight);
+
 				xrDX12::CDx12Backend::Instance().SetRenderTargets(0, nullptr, nullptr);
 
 				// Transition all resources to COMMON via Enhanced Barriers before handing them to
@@ -256,9 +270,17 @@ public:
 				auto* expTex = in.isHDR ? nativeGfx->GetExposureTex() : nullptr;
 				if (expTex)
 					expTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
+
+				auto* rrDiffTex = rrGuidesReady ? dxr.GetRrDiffAlbedoTex() : nullptr;
+				auto* rrSpecTex = rrGuidesReady ? dxr.GetRrSpecAlbedoTex() : nullptr;
+				auto* rrNrTex   = rrGuidesReady ? dxr.GetRrNormRoughTex()  : nullptr;
+				auto* rrHitTex  = rrGuidesReady ? dxr.GetReflHitDistTex()  : nullptr;
+				if (rrDiffTex) rrDiffTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
+				if (rrSpecTex) rrSpecTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
+				if (rrNrTex)   rrNrTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
+				if (rrHitTex)  rrHitTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
 				dev.FlushBarriers(cmd);
 
-				const auto& RV = Device.m_rt_view;
 				float jx = 0.0f, jy = 0.0f;
 				GetUpscalerHalton16Px(in.frameIndex, jx, jy);
 
@@ -269,12 +291,20 @@ public:
 				dlss.motionVecRes = mvTex->GetResource();
 				dlss.reactiveMaskRes = reactTex->GetResource();
 				dlss.exposureRes = expTex ? expTex->GetResource() : nullptr;
+				dlss.diffuseAlbedoRes = rrDiffTex ? rrDiffTex->GetResource() : nullptr;
+				dlss.specularAlbedoRes = rrSpecTex ? rrSpecTex->GetResource() : nullptr;
+				dlss.normalRoughnessRes = rrNrTex ? rrNrTex->GetResource() : nullptr;
+				dlss.specularHitDistRes = rrHitTex ? rrHitTex->GetResource() : nullptr;
 				dlss.colorInputState = D3D12_RESOURCE_STATE_COMMON;
 				dlss.colorOutputState = D3D12_RESOURCE_STATE_COMMON;
 				dlss.depthState = D3D12_RESOURCE_STATE_COMMON;
 				dlss.motionVecState = D3D12_RESOURCE_STATE_COMMON;
 				dlss.reactiveMaskState = D3D12_RESOURCE_STATE_COMMON;
 				dlss.exposureState = D3D12_RESOURCE_STATE_COMMON;
+				dlss.diffuseAlbedoState = D3D12_RESOURCE_STATE_COMMON;
+				dlss.specularAlbedoState = D3D12_RESOURCE_STATE_COMMON;
+				dlss.normalRoughnessState = D3D12_RESOURCE_STATE_COMMON;
+				dlss.specularHitDistState = D3D12_RESOURCE_STATE_COMMON;
 				dlss.viewportId = in.isSVP ? 1u : 0u;
 				dlss.frameIndex = in.frameIndex;
 				dlss.renderWidth = in.renderWidth;
@@ -300,7 +330,11 @@ public:
 				dlss.camRight = RV.vCameraRight;
 				dlss.camFwd = RV.vCameraDirection;
 
-				const bool ok = CStreamlineManager::Instance().EvaluateDLSS(cmd, dlss);
+				bool ok = false;
+				if (rrGuidesReady)
+					ok = CStreamlineManager::Instance().EvaluateDLSSRR(cmd, dlss);
+				if (!ok)
+					ok = CStreamlineManager::Instance().EvaluateDLSS(cmd, dlss);
 				restoreDepthFromCommon();
 				restoreEngineHeapsAndState();
 

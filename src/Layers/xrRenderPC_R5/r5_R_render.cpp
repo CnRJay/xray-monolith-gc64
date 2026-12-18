@@ -312,11 +312,20 @@ void CRender::EnsureMainRenderScale()
 		CNativeUpscalerManager::Instance().ComputeOptimalRenderExtent(ps_r4_upscaler, ps_r4_upscaler_quality, dispW, dispH, renderW, renderH);
 
 	float targetBias = ps_r__tf_Mipbias;
-	if (ps_r4_upscaler_automipmap && renderW < dispW)
+	const bool temporalAaActive = (ps_r4_native_graphics != 0) &&
+		((ps_r4_upscaler >= 2) || (ps_r4_upscaler == 1 && ps_r4_native_taa != 0));
+	if (ps_r4_upscaler_automipmap && temporalAaActive)
 	{
-		const float ratio = float(renderW) / float(dispW);
-		const float scaleBias = log2f(ratio);
-		targetBias = clampr(_min(ps_r__tf_Mipbias + scaleBias, scaleBias - 0.5f), -3.0f, 0.0f);
+		if (renderW < dispW)
+		{
+			const float ratio = float(renderW) / float(dispW);
+			const float scaleBias = log2f(ratio);
+			targetBias = clampr(_min(ps_r__tf_Mipbias + scaleBias, scaleBias - 0.5f), -3.0f, 0.0f);
+		}
+		else
+		{
+			targetBias = clampr(ps_r__tf_Mipbias - 0.5f, -3.0f, 0.0f);
+		}
 	}
 	if (_abs(targetBias - m_lastAppliedMipBias) > 1e-3f)
 	{
@@ -342,6 +351,7 @@ void CRender::EnsureMainRenderScale()
 	CStreamlineManager::Instance().DisableFrameGeneration();
 	CStreamlineManager::Instance().FreeViewportResources(0);
 	CFsr3Manager::Instance().ReleaseContext();
+	CDxrManagerDX12::Instance().InvalidateHistory();
 
 	if (Target == TargetMain)
 		Target = nullptr;
@@ -819,15 +829,16 @@ void CRender::RenderSubmit()
 	Device.m_SecondViewport.dual_accum = nullptr;
 	dxDev.WriteGpuTimestamp(TS_DynLEnd);
 
-	// Synchronize any earlier Async Compute work (e.g., Native Wind Field overlapping Sun/Lights) before Froxels reads windFieldSrv
-	if (dxDev.HasPendingAsyncCompute())
+	// Solve 3D Froxel Volumetric Fog & Lighting once on TargetMain BEFORE SVP combine.
+	// When Froxels also runs on AsyncCompute, it naturally chains FIFO behind Async Wind on the
+	// same AsyncCompute queue, avoiding a redundant Direct<->Async sync and empty barrier-only submit!
+	const bool native_froxels_active = (ps_r4_native_graphics && ps_r4_volumetric_froxels && TargetMain->m_froxels);
+	if (dxDev.HasPendingAsyncCompute() && !(native_froxels_active && ps_r5_async_compute != 0))
 	{
 		dxDev.SyncDirectAfterAsyncCompute();
 		RCache.MarkRTDirty();
 	}
 
-	// Solve 3D Froxel Volumetric Fog & Lighting once on TargetMain BEFORE SVP combine
-	const bool native_froxels_active = (ps_r4_native_graphics && ps_r4_volumetric_froxels && TargetMain->m_froxels);
 	if (native_froxels_active)
 	{
 		const auto windSrv = (TargetMain->m_native_wind && TargetMain->m_native_wind->IsReady())
@@ -1284,7 +1295,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		if (!svp_pass && mvRt && Target->baseZB)
 			Target->m_native_gfx->StampHudMask(mvRt, Target->baseZB, Target->Width, Target->Height);
 
-		Target->m_native_gfx->BuildHiZPyramid(posRt, Target->Width, Target->Height, svp_pass);
+		Target->m_native_gfx->BuildHiZPyramid(posRt, mvRt, Target->Width, Target->Height, svp_pass);
 
 		// Expanded Async Compute: run 256x256 GPU Wind Field on Async Compute Queue overlapping Sun Cascades + Dynamic Lights
 		if (!svp_pass && Target->m_native_wind && Target->m_native_gfx->HasHiZThisFrame())
@@ -1297,6 +1308,12 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 			Target->m_native_gfx->HasHiZThisFrame() && CDxrManagerDX12::Instance().IsReady());
 		const bool wantSamplerFb = (!svp_pass && ps_r4_tex_stream && ps_r5_sampler_feedback &&
 			dxDev.GetCaps().supportsSamplerFeedback);
+		if (wantDxrShadows || wantDxrAo)
+			CDxrManagerDX12::Instance().PrepareFrame(Target->Width, Target->Height);
+		const Fmatrix prevVP = Target->m_native_gfx->GetPrevViewProj();
+		const bool prevValid = Target->m_native_gfx->HasPrevHiZ();
+		const bool dlssRRActive = (ps_r4_upscaler == 2 && ps_r5_dlss_rr > 0 &&
+			CStreamlineManager::Instance().IsDlssRRSupported());
 
 		// Multi-Threaded DX12 Command List Recording: record independent Sampler Feedback / DXR AO passes
 		// concurrently on TBB worker command lists while the main thread records DXR Sun Shadows / Contact Shadows!
@@ -1337,9 +1354,9 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 				activeSlots[activeCount++] = 1;
 				auto* stbn = Target->m_native_gfx->GetSTBNTex();
 				const SR5ViewContext vc = Target->m_native_gfx->GetViewContext();
-				mtCmdTasks.run([posRt, mvRt, stbn, vc, w = Target->Width, h = Target->Height, worker1]()
+				mtCmdTasks.run([posRt, mvRt, stbn, vc, prevVP, prevValid, dlssRRActive, w = Target->Width, h = Target->Height, worker1]()
 				{
-					CDxrManagerDX12::Instance().DispatchRayTracedAO(posRt, mvRt, stbn, vc, w, h, worker1);
+					CDxrManagerDX12::Instance().DispatchRayTracedAO(posRt, mvRt, stbn, vc, prevVP, prevValid, dlssRRActive, w, h, worker1);
 					xrDX12::CDx12Device::Instance().EndWorkerCommandList(1);
 				});
 			}
@@ -1349,7 +1366,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 			{
 				if (CDxrManagerDX12::Instance().DispatchRayTracedShadows(
 					posRt, mvRt, Target->m_native_gfx->GetSTBNTex(),
-					Target->m_native_gfx->GetViewContext(), Target->Width, Target->Height))
+					Target->m_native_gfx->GetViewContext(), prevVP, prevValid, dlssRRActive, Target->Width, Target->Height))
 				{
 					native_contact_handled = true;
 				}
@@ -1376,13 +1393,13 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 			{
 				CDxrManagerDX12::Instance().DispatchRayTracedAO(
 					posRt, mvRt, Target->m_native_gfx->GetSTBNTex(),
-					Target->m_native_gfx->GetViewContext(), Target->Width, Target->Height);
+					Target->m_native_gfx->GetViewContext(), prevVP, prevValid, dlssRRActive, Target->Width, Target->Height);
 			}
 			if (wantDxrShadows)
 			{
 				if (CDxrManagerDX12::Instance().DispatchRayTracedShadows(
 					posRt, mvRt, Target->m_native_gfx->GetSTBNTex(),
-					Target->m_native_gfx->GetViewContext(), Target->Width, Target->Height))
+					Target->m_native_gfx->GetViewContext(), prevVP, prevValid, dlssRRActive, Target->Width, Target->Height))
 				{
 					native_contact_handled = true;
 				}

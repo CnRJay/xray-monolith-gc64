@@ -121,6 +121,7 @@ namespace xrDX12
 		m_boundPso = nullptr;
 		m_boundRootSig = nullptr;
 		m_boundTopoType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_UNDEFINED;
+		m_boundTopology = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
 		m_psoDirty = true;
 		m_viewportDirty = true;
 		m_scissorDirty = true;
@@ -130,6 +131,8 @@ namespace xrDX12
 		for (uint32_t s = 0; s < kNumStages; ++s)
 		{
 			m_boundCbvCount[s] = 0;
+			m_boundRootCbv[s][0] = 0;
+			m_boundRootCbv[s][1] = 0;
 			m_boundSmpMod[s] = nullptr;
 		}
 		m_boundPsSrvCount = m_boundVsSrvCount = m_boundGsSrvCount = m_boundDsSrvCount = 0;
@@ -142,6 +145,7 @@ namespace xrDX12
 		m_boundPso = nullptr;
 		m_boundRootSig = nullptr;
 		m_boundTopoType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_UNDEFINED;
+		m_boundTopology = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
 		m_psoDirty = true;
 		m_viewportDirty = true;
 		m_scissorDirty = true;
@@ -150,6 +154,8 @@ namespace xrDX12
 		for (uint32_t s = 0; s < kNumStages; ++s)
 		{
 			m_boundCbvCount[s] = 0;
+			m_boundRootCbv[s][0] = 0;
+			m_boundRootCbv[s][1] = 0;
 			m_boundSmpMod[s] = nullptr;
 			m_cbvDirty[s] = true;
 			m_smpDirty[s] = true;
@@ -734,7 +740,10 @@ namespace xrDX12
 			return false;
 		};
 
-		for (uint32_t i = 0; i < kMaxPsSrvs; ++i)
+		// Transition ONLY the exact SRV slots statically required by each bound shader stage
+		// (avoids scanning 144+ slots per draw call across 10,000+ draws/frame!)
+		const uint32_t psReqSrv = (m_ps && m_ps->IsValid()) ? std::min<uint32_t>(m_ps->GetRequiredSrvSlots(), kMaxPsSrvs) : 0u;
+		for (uint32_t i = 0; i < psReqSrv; ++i)
 		{
 			if (m_psSrvRts[i])
 			{
@@ -750,7 +759,8 @@ namespace xrDX12
 				}
 			}
 		}
-		for (uint32_t i = 0; i < kMaxStageSrvs; ++i)
+		const uint32_t vsReqSrv = m_vs ? std::min<uint32_t>(m_vs->GetRequiredSrvSlots(), kMaxStageSrvs) : 0u;
+		for (uint32_t i = 0; i < vsReqSrv; ++i)
 		{
 			if (m_vsSrvRts[i])
 			{
@@ -768,7 +778,8 @@ namespace xrDX12
 		}
 		if (m_gs && m_gs->IsValid())
 		{
-			for (uint32_t i = 0; i < kMaxStageSrvs; ++i)
+			const uint32_t gsReqSrv = std::min<uint32_t>(m_gs->GetRequiredSrvSlots(), kMaxStageSrvs);
+			for (uint32_t i = 0; i < gsReqSrv; ++i)
 			{
 				if (m_gsSrvRts[i] && !isActiveTarget(m_gsSrvRts[i]))
 					m_gsSrvRts[i]->TransitionTo(cmd, m_gsSrvRts[i]->IsDepth() ? EResourceState::DepthRead : EResourceState::ShaderResourceAll);
@@ -776,7 +787,8 @@ namespace xrDX12
 		}
 		if (m_ds && m_ds->IsValid())
 		{
-			for (uint32_t i = 0; i < kMaxStageSrvs; ++i)
+			const uint32_t dsReqSrv = std::min<uint32_t>(m_ds->GetRequiredSrvSlots(), kMaxStageSrvs);
+			for (uint32_t i = 0; i < dsReqSrv; ++i)
 			{
 				if (m_dsSrvRts[i] && !isActiveTarget(m_dsSrvRts[i]))
 					m_dsSrvRts[i]->TransitionTo(cmd, m_dsSrvRts[i]->IsDepth() ? EResourceState::DepthRead : EResourceState::ShaderResourceAll);
@@ -795,6 +807,8 @@ namespace xrDX12
 			for (uint32_t s = 0; s < kNumStages; ++s)
 			{
 				m_boundCbvCount[s] = 0;
+				m_boundRootCbv[s][0] = 0;
+				m_boundRootCbv[s][1] = 0;
 				m_boundSmpMod[s] = nullptr;
 				m_cbvDirty[s] = true;
 				m_smpDirty[s] = true;
@@ -924,12 +938,20 @@ namespace xrDX12
 			if (req >= 1)
 			{
 				const D3D12_GPU_VIRTUAL_ADDRESS a0 = (m_cbvs[s][0].addr != 0 && m_cbvs[s][0].size > 0) ? m_cbvs[s][0].addr : nullCbvAddr;
-				cmd->SetGraphicsRootConstantBufferView(rootB0, a0);
+				if (m_boundRootCbv[s][0] != a0)
+				{
+					cmd->SetGraphicsRootConstantBufferView(rootB0, a0);
+					m_boundRootCbv[s][0] = a0;
+				}
 			}
 			if (req >= 2)
 			{
 				const D3D12_GPU_VIRTUAL_ADDRESS a1 = (m_cbvs[s][1].addr != 0 && m_cbvs[s][1].size > 0) ? m_cbvs[s][1].addr : nullCbvAddr;
-				cmd->SetGraphicsRootConstantBufferView(rootB1, a1);
+				if (m_boundRootCbv[s][1] != a1)
+				{
+					cmd->SetGraphicsRootConstantBufferView(rootB1, a1);
+					m_boundRootCbv[s][1] = a1;
+				}
 			}
 			if (req > 2)
 			{
@@ -1086,7 +1108,11 @@ namespace xrDX12
 		stageSmpTable(EShaderStage::Geometry, 15, hasGs ? m_gs : nullptr);
 		stageSmpTable(EShaderStage::Domain,   16, hasDs ? m_ds : nullptr);
 
-		cmd->IASetPrimitiveTopology(topo);
+		if (m_boundTopology != topo)
+		{
+			cmd->IASetPrimitiveTopology(topo);
+			m_boundTopology = topo;
+		}
 		return true;
 	}
 

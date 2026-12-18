@@ -273,6 +273,8 @@ bool CTextureStreamer::IsStreamableName(LPCSTR lowerName, int& outPriorityBoost)
 		strncmp(lowerName, "glow\\", 5) == 0 || strncmp(lowerName, "glow/", 5) == 0 ||
 		strncmp(lowerName, "water\\", 6) == 0 || strncmp(lowerName, "water/", 6) == 0 ||
 		strncmp(lowerName, "map\\", 4) == 0 || strncmp(lowerName, "map/", 4) == 0 ||
+		strncmp(lowerName, "terrain\\", 8) == 0 || strncmp(lowerName, "terrain/", 8) == 0 ||
+		strncmp(lowerName, "grnd\\", 5) == 0 || strncmp(lowerName, "grnd/", 5) == 0 ||
 		strncmp(lowerName, "detail\\", 7) == 0 || strncmp(lowerName, "detail/", 7) == 0 ||
 		strncmp(lowerName, "internal\\", 9) == 0 || strncmp(lowerName, "internal/", 9) == 0)
 		return false;
