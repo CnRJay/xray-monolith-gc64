@@ -976,9 +976,27 @@ void CRenderTarget::phase_combine()
 	const bool run_legacy_pp_bloom = (!RImplementation.o.ssfx_bloom && !native_bloom_active);
 	const bool scope_needs_blur = (scope_fake_enabled || Device.IsRenderSVPActive() || !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty());
 
+	// Atmospherics v2.69 combine_2_naa.ps samples s_blur_2 when USE_DISTORT + ATMOS_BLOOM_PHYS is active
+	// or if the user enables ATMOS_CLARITY in atmos_opt_clarity.h.
+	static int s_atmosClarityEnabled = -1;
+	if (s_atmosClarityEnabled < 0)
+	{
+		s_atmosClarityEnabled = 0;
+		string_path clarityPath;
+		strconcat(sizeof(clarityPath), clarityPath, ::Render->getShaderPath(), "atmos_opt_clarity.h");
+		if (IReader* R = FS.r_open("$game_shaders$", clarityPath))
+		{
+			xr_string src(static_cast<const char*>(R->pointer()), R->length());
+			FS.r_close(R);
+			if (src.find("ATMOS_CLARITY 1") != xr_string::npos || src.find("ATMOS_CLARITY\t1") != xr_string::npos)
+				s_atmosClarityEnabled = 1;
+		}
+	}
+	const bool atmos_needs_blur = (bDistort && RImplementation.o.ssfx_bloom) || (s_atmosClarityEnabled != 0);
+
 	// Only run the 6-pass pyramid phase_blur() when an active consumer actually reads rt_blur_2/4/8
-	// (legacy DoF, legacy fog scattering, NVG, legacy pp_bloom, or active scope shaders).
-	const bool need_phase_blur = (run_legacy_dof || run_legacy_fog_scat || run_legacy_pp_bloom || nvg_or_hv || scope_needs_blur);
+	// (legacy DoF, legacy fog scattering, NVG, legacy pp_bloom, active scope shaders, or Atmos distort/clarity).
+	const bool need_phase_blur = (run_legacy_dof || run_legacy_fog_scat || run_legacy_pp_bloom || nvg_or_hv || scope_needs_blur || atmos_needs_blur);
 	if (need_phase_blur && ((Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp) || !Device.m_SecondViewport.IsSVPFrame()))
 	{
 		tm_beg(svp_stats::SEC_C_BLUR);
@@ -1141,12 +1159,25 @@ void CRenderTarget::phase_combine()
 
 			m_native_gfx->CopyTextureToRtv(rt_scene_final->pRT, rt_scene_aa->pTexture->get_SRView(), DisplayWidth, DisplayHeight);
 
+			// Copy upscaled position into a separate SRV-only target so $user$generic2 (s_position)
+			// and RTV1 (rt_upscaled_pos, used by 3DSS late-mark stashing) never alias the same D3D11 resource.
+			if (rt_upscaled_pos_copy && rt_upscaled_pos_copy->pTexture)
+			{
+				ID3DBaseTexture* dstPosCopy = rt_upscaled_pos_copy->pTexture->surface_get();
+				ID3DBaseTexture* srcPosUp = rt_upscaled_pos->pTexture->surface_get();
+				if (dstPosCopy && srcPosUp)
+					HW.pContext->CopyResource(dstPosCopy, srcPosUp);
+				_RELEASE(dstPosCopy);
+				_RELEASE(srcPosUp);
+			}
+
 			RCache.override_Texture(s_rtNameGenericTemp, rt_scene_final->pTexture);
-			RCache.override_Texture(s_rtNameGeneric2, rt_upscaled_pos->pTexture);
+			RCache.override_Texture(s_rtNameGeneric2, (rt_upscaled_pos_copy && rt_upscaled_pos_copy->pTexture)
+				? rt_upscaled_pos_copy->pTexture : rt_upscaled_pos->pTexture);
 			if (rt_upscaled_heat && rt_upscaled_heat->pTexture)
 				RCache.override_Texture(s_rtNameHeat, rt_upscaled_heat->pTexture);
 
-			u_setrt(rt_scene_aa, rt_upscaled_pos, 0, HW.secret_pBaseZB);
+			u_setrt(rt_scene_aa, (rt_upscaled_pos_copy && rt_upscaled_pos_copy->pTexture) ? rt_upscaled_pos : nullptr, 0, HW.secret_pBaseZB);
 			RCache.set_CullMode(CULL_CCW);
 			RCache.set_Stencil(FALSE);
 			RCache.set_ColorWriteEnable();

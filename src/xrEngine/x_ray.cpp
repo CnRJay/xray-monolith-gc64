@@ -328,7 +328,7 @@ void destroyEngine()
 }
 
 extern int psEngineCfgVer;
-static constexpr int CURRENT_ENGINE_CFG_VER = 10;
+static constexpr int CURRENT_ENGINE_CFG_VER = 11;
 
 static void migrateCvar(LPCSTR name, LPCSTR value)
 {
@@ -371,9 +371,7 @@ static void migrateUserConfig()
 
 	if (psEngineCfgVer < 4)
 	{
-		// v4: Calibrate default sun lumscale (prevent overblown sunlit hands/world under native lighting + AgX)
-		// and lower XeGTAO default intensity from 1.20 to 0.65 for cleaner foliage grounding.
-		migrateCvar("r2_sun_lumscale", "1.0");
+		// v4: Lower XeGTAO default intensity from 1.20 to 0.65 (never clobber user/modpack r2_sun_lumscale).
 		migrateCvar("r4_native_gtao_intensity", "0.65");
 		psEngineCfgVer = 4;
 	}
@@ -401,6 +399,25 @@ static void migrateUserConfig()
 	if (psEngineCfgVer < 10)
 	{
 		psEngineCfgVer = 10;
+	}
+
+	if (psEngineCfgVer < 11)
+	{
+		// v11: Recover users on Enhanced Shaders / Atmospherics / G.A.M.M.A. whose r2_sun_lumscale
+		// was inadvertently forced down to 1.0 by the legacy v4 migration.
+		if (oldVer >= 4 && Console->Commands.find("r2_sun_lumscale") != Console->Commands.end() &&
+			Console->Commands.find("r2_tonemap_middlegray") != Console->Commands.end())
+		{
+			float mn = 0.f, mx = 0.f;
+			const float curLum = Console->GetFloat("r2_sun_lumscale", mn, mx);
+			const float curMg  = Console->GetFloat("r2_tonemap_middlegray", mn, mx);
+			if (fabsf(curLum - 1.0f) < 0.01f && curMg >= 1.5f)
+			{
+				migrateCvar("r2_sun_lumscale", "2.4");
+				Msg("* [ConfigMigration] Restored r2_sun_lumscale -> 2.4 for shader-pack lighting (middlegray=%.2f).", curMg);
+			}
+		}
+		psEngineCfgVer = 11;
 	}
 
 	Msg("* [ConfigMigration] Migrated %s config v%d -> v%d", Console->ConfigFile, oldVer, psEngineCfgVer);

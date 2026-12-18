@@ -139,15 +139,18 @@ void main(uint3 id : SV_DispatchThreadID)
 #else
     float centerMtl = UnpackGBufMtl(g_Position.Load(int3(pix, 0)).w);
 #endif
-    bool pdaHudBypass = (vMisc.w > 0.5f) && IsAtmosHudTag(mvCenter.z);
+    bool centerIsHud = IsAtmosHudTag(mvCenter.z);
+    float signedCenterDepth = centerIsHud ? -centerDepth : centerDepth;
+    bool pdaHudBypass = (vMisc.w > 0.5f) && centerIsHud;
     if (vTaaParams.x < 0.5f || mvCenter.w >= 0.25f || pdaHudBypass)
     {
         float3 unjitterRGB = g_Current.SampleLevel(g_SmpLinear, saturate(uv + vTaaParams.zw), 0.0f).rgb;
-        g_TaaOut[id.xy] = float4(unjitterRGB, 1.0f);
+        g_TaaOut[id.xy] = float4(unjitterRGB, signedCenterDepth);
         return;
     }
 
-    // 3x3 Closest-Depth Velocity Dilation for razor-sharp foreground silhouettes & zero weapon/NPC ghosting
+    // 3x3 Closest-Depth Velocity Dilation (isolated across HUD/world boundaries so HUD weapon motion
+    // never overwrites adjacent world pixels and smears gun silhouettes onto background walls/ground).
     float bestDepth = centerDepth;
     int2 bestPix = pix;
     int skyCount = (bestDepth >= HIZ_SKY_DEPTH - 1.0f) ? 1 : 0;
@@ -164,6 +167,9 @@ void main(uint3 id : SV_DispatchThreadID)
             float nz = LoadDepth(np);
             if (nz >= HIZ_SKY_DEPTH - 1.0f)
                 skyCount++;
+            bool nIsHud = IsAtmosHudTag(LoadMV(np).z);
+            if (nIsHud != centerIsHud)
+                continue;
             if (nz < bestDepth)
             {
                 bestDepth = nz;
@@ -174,17 +180,32 @@ void main(uint3 id : SV_DispatchThreadID)
 
     float4 mvDilated = LoadMV(bestPix);
     float2 vel = mvDilated.xy;
-    bool isHud = IsAtmosHudTag(mvCenter.z) || IsAtmosHudTag(mvDilated.z);
+    bool isHud = centerIsHud;
     bool isSkinned = (!isHud) && ((abs(mvCenter.z + 0.7f) < 0.05f) || (abs(mvDilated.z + 0.7f) < 0.05f));
     bool isFlora = (!isHud) && (IsFloraMtl(centerMtl) || IsAtmosFloraTag(mvCenter.z) || IsAtmosFloraTag(mvDilated.z));
-    bool isPureSky = (centerDepth >= HIZ_SKY_DEPTH - 1.0f) && (skyCount == 9);
+    bool isPureSky = (!isHud) && (centerDepth >= HIZ_SKY_DEPTH - 1.0f) && (skyCount == 9);
 
-    // Camera-reprojection fallback when motion vector buffer is empty (e.g. sky or legacy shaders).
-    // Never fall back to world-camera reprojection on HUD weapons/scopes (mProjectHud != mProj) or tagged skinned meshes.
-    if (!isHud && !isSkinned && dot(vel, vel) < 1e-10f)
+    // Compute previous-frame camera reprojection for both empty-MV fallback and exact depth-disocclusion rejection.
+    float expectedPrevZ = centerDepth;
+    if (!isHud && centerDepth < HIZ_SKY_DEPTH - 1.0f)
     {
-        float reDepth = (bestDepth >= HIZ_SKY_DEPTH - 1.0f) ? 2000.0f : bestDepth;
-        float3 viewPos = ReconstructViewPos(uv, reDepth);
+        float3 viewPos = ReconstructViewPos(uv, centerDepth);
+        float3 worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
+        float4 prevClip = mul(float4(worldPos, 1.0f), mPrevViewProj);
+        if (prevClip.w > 1e-4f)
+        {
+            expectedPrevZ = prevClip.w;
+            if (!isSkinned && dot(vel, vel) < 1e-10f)
+            {
+                float2 prevNdc = prevClip.xy / prevClip.w;
+                float2 prevUv = float2(prevNdc.x * 0.5f + 0.5f, 0.5f - prevNdc.y * 0.5f);
+                vel = uv - prevUv;
+            }
+        }
+    }
+    else if (!isHud && !isSkinned && dot(vel, vel) < 1e-10f)
+    {
+        float3 viewPos = ReconstructViewPos(uv, 2000.0f);
         float3 worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
         float4 prevClip = mul(float4(worldPos, 1.0f), mPrevViewProj);
         if (prevClip.w > 1e-4f)
@@ -198,7 +219,47 @@ void main(uint3 id : SV_DispatchThreadID)
     float2 prevUV = uv - vel;
     if (any(prevUV <= 0.0005f) || any(prevUV >= 0.9995f))
     {
-        g_TaaOut[id.xy] = float4(curRGB, 1.0f);
+        g_TaaOut[id.xy] = float4(curRGB, signedCenterDepth);
+        return;
+    }
+
+    // Exact signed-depth disocclusion check against previous frame's 2x2 history footprint.
+    // Kills dark-on-dark ghost trails immediately when a moving HUD weapon or walking character uncovers background geometry.
+    float2 histF = prevUV * float2(dims) - 0.5f;
+    int2 hp0 = clamp(int2(floor(histF)), int2(0, 0), dims - 1);
+    int2 hp1 = min(hp0 + int2(1, 1), dims - 1);
+    float hd00 = g_History.Load(int3(hp0.x, hp0.y, 0)).a;
+    float hd10 = g_History.Load(int3(hp1.x, hp0.y, 0)).a;
+    float hd01 = g_History.Load(int3(hp0.x, hp1.y, 0)).a;
+    float hd11 = g_History.Load(int3(hp1.x, hp1.y, 0)).a;
+
+    bool anyPrevHud = (hd00 < 0.0f) || (hd10 < 0.0f) || (hd01 < 0.0f) || (hd11 < 0.0f);
+    bool allPrevWorld = (hd00 > 0.0f) && (hd10 > 0.0f) && (hd01 > 0.0f) && (hd11 > 0.0f);
+    float hardDisocc = 0.0f;
+    if (!isHud && anyPrevHud)
+        hardDisocc = 1.0f;
+    else if (isHud && allPrevWorld)
+        hardDisocc = 1.0f;
+
+    float depthDisocc = 0.0f;
+    if (!isHud && !isPureSky && hardDisocc < 0.5f && expectedPrevZ < HIZ_SKY_DEPTH - 1.0f)
+    {
+        float minPrevZ = min(min(hd00, hd10), min(hd01, hd11));
+        float maxPrevZ = max(max(hd00, hd10), max(hd01, hd11));
+        if (minPrevZ > 0.001f)
+        {
+            // Moving character walking away uncovers farther wall (expectedPrevZ > maxPrevZ);
+            // character stepping in front occludes wall (expectedPrevZ < minPrevZ).
+            float relUnder = (minPrevZ - expectedPrevZ) / max(expectedPrevZ, 0.35f);
+            float relOver  = (expectedPrevZ - maxPrevZ) / max(maxPrevZ, 0.35f);
+            float depthErr = max(max(relUnder, relOver), 0.0f);
+            depthDisocc = smoothstep(0.10f, 0.24f, depthErr);
+        }
+    }
+
+    if (hardDisocc > 0.5f)
+    {
+        g_TaaOut[id.xy] = float4(curRGB, signedCenterDepth);
         return;
     }
 
@@ -233,7 +294,7 @@ void main(uint3 id : SV_DispatchThreadID)
     // on gravel/grass/trees, tightening cleanly under camera/object motion to prevent ghosting.
     float pixelSpeed = length(vel * vScreenParams.xy);
     float motionFactor = smoothstep(0.05f, 1.50f, pixelSpeed);
-    float speedFactor = saturate(pixelSpeed * 0.14f);
+    float speedFactor = saturate(pixelSpeed * 0.16f);
     bool skyBorder = (skyCount > 0 && skyCount < 9);
 
     // 5-tap Catmull-Rom bicubic history lookup
@@ -249,46 +310,51 @@ void main(uint3 id : SV_DispatchThreadID)
     float absDisocc = smoothstep(0.020f, 0.095f, outOfBox);
     float relOut = outOfBox / max(max(curYcc.x, m1.x), 0.030f);
     float relDisocc = smoothstep(0.16f, 0.52f, relOut) * smoothstep(0.004f, 0.015f, outOfBox);
-    float staticDisocc = max(absDisocc, relDisocc);
+    float staticDisocc = max(max(absDisocc, relDisocc), depthDisocc);
 
     float lumaContrast = abs(curYcc.x - histYcc.x) / max(max(curYcc.x, histYcc.x), 0.15f);
     float stillAntiFlicker = (1.0f - motionFactor) * (1.0f - staticDisocc)
-                           * ((isHud || isPureSky || skyBorder || isFlora) ? 0.0f : 1.0f)
+                           * ((isHud || isSkinned || isPureSky || skyBorder || isFlora) ? 0.0f : 1.0f)
                            * saturate(lumaContrast * 1.6f);
 
     float gamma = isHud
-        ? lerp(1.10f, 0.75f, speedFactor)
+        ? lerp(1.00f, 0.65f, speedFactor)
         : (isPureSky
             ? lerp(1.00f, 0.70f, max(motionFactor, staticDisocc))
             : (isSkinned
-                ? lerp(1.25f, 0.75f, speedFactor)
-                : ((skyBorder || isFlora)
-                    ? lerp(1.20f, 0.72f, max(motionFactor, staticDisocc))
-                    : lerp(1.75f, 0.90f, speedFactor))));
-    gamma += stillAntiFlicker * 0.45f;
-    gamma = lerp(gamma, 0.65f, staticDisocc);
+                ? lerp(1.10f, 0.68f, speedFactor)
+                : (skyBorder
+                    ? lerp(1.65f, 0.75f, max(motionFactor, staticDisocc))
+                    : (isFlora
+                        ? lerp(1.25f, 0.72f, max(motionFactor, staticDisocc))
+                        : lerp(1.60f, 0.85f, speedFactor)))));
+    gamma += stillAntiFlicker * 0.35f;
+    gamma = lerp(gamma, 0.60f, staticDisocc);
 
     float3 aabbMin = max(minYcc, m1 - gamma * sigma);
     float3 aabbMax = min(maxYcc, m1 + gamma * sigma);
     float3 clippedYcc = ClipAABB(aabbMin, aabbMax, curYcc, histYcc);
 
     // Adaptive temporal blend:
-    // - Static opaque geometry converges cleanly (~95% history) to eliminate gravel/fence shimmer
-    // - Pure sky has no geometric aliasing, so cap history low (~50%) to kill flying bird/rain/smoke trails
-    // - Wind-swaying foliage & sky-silhouette edges stay responsive (~82% still, dropping fast on wind/motion)
+    // - Static textured geometry uses ~90% history (preserves crisp distant concrete/brick/metal detail)
+    // - Static sky-border edges (fences, wires, roof trusses against sky) use ~93% for smooth anti-aliasing
+    // - Pure sky caps low (~50%) to kill flying bird/rain/smoke trails
+    // - HUD weapons & skinned characters shed history quickly under motion to avoid trailing silhouettes
     float clipDist = length(histYcc - clippedYcc);
     float disocc = max(saturate(clipDist * 10.0f) * motionFactor, staticDisocc);
     float baseWeight = isHud
-        ? lerp(0.84f, 0.50f, speedFactor)
+        ? lerp(0.76f, 0.25f, speedFactor)
         : (isPureSky
             ? lerp(0.50f, 0.25f, speedFactor)
             : (isSkinned
-                ? lerp(0.86f, 0.48f, speedFactor)
-                : ((skyBorder || isFlora)
-                    ? lerp(0.82f, 0.48f, speedFactor)
-                    : lerp(0.955f, 0.68f, speedFactor))));
-    float histWeight = baseWeight * (1.0f - disocc * 0.92f) * (1.0f - saturate(mvCenter.w * 4.0f));
-    float maxHist = isHud ? 0.85f : (isPureSky ? 0.50f : ((isSkinned || skyBorder || isFlora) ? 0.84f : 0.97f));
+                ? lerp(0.80f, 0.30f, speedFactor)
+                : (skyBorder
+                    ? lerp(0.93f, 0.45f, max(speedFactor, staticDisocc))
+                    : (isFlora
+                        ? lerp(0.84f, 0.46f, speedFactor)
+                        : lerp(0.90f, 0.62f, speedFactor)))));
+    float histWeight = baseWeight * (1.0f - disocc * 0.96f) * (1.0f - saturate(mvCenter.w * 4.0f));
+    float maxHist = isHud ? 0.78f : (isPureSky ? 0.50f : (isSkinned ? 0.80f : (skyBorder ? 0.94f : (isFlora ? 0.86f : 0.92f))));
     histWeight = min(maxHist, histWeight + stillAntiFlicker * 0.015f);
 
     float3 blendedYcc = lerp(curYcc, clippedYcc, saturate(histWeight));
@@ -296,5 +362,5 @@ void main(uint3 id : SV_DispatchThreadID)
     if (any(isnan(outRGB)) || any(isinf(outRGB)))
         outRGB = curRGB;
 
-    g_TaaOut[id.xy] = float4(saturate(outRGB), 1.0f);
+    g_TaaOut[id.xy] = float4(saturate(outRGB), signedCenterDepth);
 }

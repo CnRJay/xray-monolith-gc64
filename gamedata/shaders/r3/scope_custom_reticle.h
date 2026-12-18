@@ -30,10 +30,10 @@ float4 scope_custom_reticle(Scope S) {
 	bool scale_ffp = (FFP != 0) || RETICLE_TYPE == RT_GIPERON;
 	float2 reticle_tc = project(S.tc0, t_field, RETICLE_PROJECT, RETICLE_SIZE * (scale_ffp ? current_zoom : 1.0));
 
-	if (RETICLE_TYPE == RT_SCREEN || RETICLE_TYPE == RT_FLAT_SCREEN) {
+	if (RETICLE_TYPE == RT_FLAT_SCREEN) {
 		reticle_lens_tc = S.tc0;
 		reticle_tc = S.tc0;
-	} else if (svp_reticle_pip_pin() > 0.5) {
+	} else if (RETICLE_TYPE != RT_SCREEN && svp_reticle_pip_pin() > 0.5) {
 		float2 fish = fisheye(S.tc0, V_tangent.xy * svp_effective_mas(mas_scale())) / current_zoom;
 		reticle_lens_tc += fish;
 		reticle_tc += fish;
@@ -67,6 +67,26 @@ float4 scope_custom_reticle(Scope S) {
 
 		float vis = max(tex_ffp.r, tex_sfp.g);
 		float led = (RETICLE_TYPE == RT_DFP_ALT) ? tex_ffp.b : tex_sfp.b;
+		float illum_enabled = saturate(dot(markswitch_color.rgb, 1.0));
+
+		float4 base_lines = float4(0.0, 0.0, 0.0, vis);
+		float4 led_layer  = float4(markswitch_color.rgb, led * illum_enabled);
+		mark_texture = rgba_blend(base_lines, led_layer);
+	}
+
+	if (RETICLE_TYPE == RT_DFP_3)
+	{
+		float4 tex_ffp = float4(0, 0, 0, 0);
+		float4 tex_sfp = float4(0, 0, 0, 0);
+
+		if (reticle_tc.x >= 0.0 && reticle_tc.x <= 1.0 && reticle_tc.y >= 0.0 && reticle_tc.y <= 1.0)
+			tex_ffp = s_reticle.Sample(smp_base, SCOPECOORD_TO_TEXCOORD(clamp(reticle_tc, 0.0, 1.0)));
+
+		if (reticle_lens_tc.x >= 0.0 && reticle_lens_tc.x <= 1.0 && reticle_lens_tc.y >= 0.0 && reticle_lens_tc.y <= 1.0)
+			tex_sfp = s_reticle.Sample(smp_base, SCOPECOORD_TO_TEXCOORD(clamp(reticle_lens_tc, 0.0, 1.0)));
+
+		float vis = tex_ffp.r;
+		float led = max(tex_ffp.g, tex_sfp.b);
 		float illum_enabled = saturate(dot(markswitch_color.rgb, 1.0));
 
 		float4 base_lines = float4(0.0, 0.0, 0.0, vis);

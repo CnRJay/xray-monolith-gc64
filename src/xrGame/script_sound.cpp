@@ -62,10 +62,11 @@ CScriptSound::CScriptSound(LPCSTR caSoundName, ESoundTypes sound_type)
 
 CScriptSound::~CScriptSound()
 {
-	// Detach active one-shot (non-looped) script sounds instead of stopping them when Lua drops
-	// a temporary sound_object (e.g. inventory equip/pickup helpers) and GC finalizes it before
-	// playback completes. The emitter holds owner_data and releases it on natural completion.
-	if (!m_bLooped && m_sound._feedback())
+	// Detach active short one-shot (non-looped) script sounds instead of stopping them when Lua
+	// drops a temporary sound_object (e.g. inventory equip/pickup helpers) and GC finalizes it
+	// before playback completes. Cap to <= 10s so long tracks (e.g. menu/ambient music played via
+	// sound_object) are stopped cleanly instead of becoming unkillable orphan emitters.
+	if (!m_bLooped && m_sound._feedback() && m_sound._handle() && m_sound.get_length_sec() <= 10.f)
 	{
 		m_sound._p = 0;
 		return;

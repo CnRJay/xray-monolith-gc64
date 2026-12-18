@@ -36,9 +36,9 @@ static const float HIZ_SKY_DEPTH = 65000.0f;
 
 float3 UnpackGBufNormal(float2 enc)
 {
-#ifdef NATIVE_GBUF_STEREOGRAPHIC
+#if defined(GBUF_NORMAL_STEREOGRAPHIC) || defined(NATIVE_GBUF_STEREOGRAPHIC)
     float k = dot(enc, enc);
-    float3 n = float3(2.0f * enc, k - 1.0f) / (1.0f + k);
+    float3 n = float3(2.0f * enc, k - 1.0f) / max(1.0f + k, 1e-6f);
     float lenSq = dot(n, n);
     return (lenSq > 1e-6f) ? (n * rsqrt(lenSq)) : float3(0.0f, 0.0f, -1.0f);
 #else
@@ -55,9 +55,9 @@ float2 PackGBufNormal(float3 n)
 {
     float lenSq = dot(n, n);
     n = (lenSq > 1e-6f) ? (n * rsqrt(lenSq)) : float3(0.0f, 0.0f, -1.0f);
-#ifdef NATIVE_GBUF_STEREOGRAPHIC
-    n.xy = lerp(n.xy, float2(1.4142e-3f, 0.0f), step(0.999999f, n.z));
-    return n.xy / (1.0f - min(n.z, 0.999999f));
+#if defined(GBUF_NORMAL_STEREOGRAPHIC) || defined(NATIVE_GBUF_STEREOGRAPHIC)
+    float2 xy = (n.z >= 0.999999f) ? float2(1.4142e-3f, 0.0f) : n.xy;
+    return xy / (1.0f - min(n.z, 0.999999f));
 #else
     float2 xy = (abs(n.x) + abs(n.y) < 1e-5f) ? float2(1e-5f, 0.0f) : n.xy;
     return float2(atan2(xy.y, xy.x) / 3.14159f, clamp(n.z, -1.0f, 1.0f));
@@ -67,7 +67,7 @@ float2 PackGBufNormal(float3 n)
 float UnpackGBufHemi(float mtlHemi)
 {
     float he = float((asuint(mtlHemi) >> 13u) & 255u) * (1.0f / 254.8f);
-#ifdef NATIVE_GBUF_HEMI_SQ
+#if defined(GBUF_HEMI_SQRT) || defined(NATIVE_GBUF_HEMI_SQ)
     return he * he;
 #else
     return he;

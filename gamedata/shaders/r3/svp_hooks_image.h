@@ -81,6 +81,7 @@ void svp_img_thermal_fill(inout float2 scope_tc, Scope s)
 		{
 			float hw = (svp_glass2.w > 0.0001) ? svp_glass2.w : 1.0;
 			scope_tc = float2(s.tc0.x, 0.5 + (s.tc0.y - 0.5) * hw);
+			svp_img_fix_flipped_lens(scope_tc, s);
 			// authored pixelation on the filled frame at the optical mag (engine curMag is
 			// ratio*optical), the fixed sensor grid is the fallback when the MCM toggle is off
 			if (SETTING(SETTINGS, ST_THERMAL_PIXELATION)) {

@@ -66,24 +66,29 @@ float4 main(PSIn i) : SV_Target
     float fL = Luma(f);
     float hL = Luma(h);
 
-    // Local noise estimator prevents amplifying grain & 1-pixel gravel/foliage shimmer
+    // Standard AMD RCAS noise damping (-0.5 preserves fine surface texture detail while suppressing 1px grain)
     float nz = 0.25f * (bL + dL + fL + hL) - eL;
     float maxL = max(max(bL, dL), max(eL, max(fL, hL)));
     float minL = min(min(bL, dL), min(eL, min(fL, hL)));
-    nz = saturate(abs(nz) / max(maxL - minL, 1e-4f));
-    nz = -0.75f * nz + 1.0f;
+    float contrast = maxL - minL;
+    nz = saturate(abs(nz) / max(contrast, 1e-4f));
+    nz = -0.50f * nz + 1.0f;
+
+    // Taper sharpening on harsh high-contrast silhouettes (fences, wires, roof trusses against sky)
+    // so edges stay smoothly anti-aliased while low/mid-contrast surface textures (concrete, brick, rust) stay crisp.
+    float edgeDamp = 1.0f - 0.65f * smoothstep(0.18f, 0.55f, contrast);
 
     float3 mn4 = min(min(b, d), min(f, h));
     float3 mx4 = max(max(b, d), max(f, h));
 
-    // Solve per-channel anti-ringing RCAS lobe weight
-    float3 hitMin = mn4 / max(4.0f * mx4, 1e-4f);
-    float3 hitMax = (1.0f - mx4) / min(4.0f * mn4 - 4.0f, -1e-4f);
+    // Proper AMD FidelityFX RCAS per-channel anti-ringing lobe clamp (includes center pixel e)
+    float3 hitMin = min(mn4, e) / max(4.0f * mx4, 1e-4f);
+    float3 hitMax = (1.0f - max(mx4, e)) / min(4.0f * mn4 - 4.0f, -1e-4f);
     float3 lobeRGB = max(-hitMin, hitMax);
     float lobe = max(-0.1875f, min(max(lobeRGB.r, max(lobeRGB.g, lobeRGB.b)), 0.0f));
 
-    // Scale lobe by user sharpness & noise damping
-    float w = lobe * sharpness * nz;
+    // Scale lobe by user sharpness, noise damping, and high-contrast edge taper
+    float w = lobe * sharpness * nz * edgeDamp;
     float3 sharpened = (w * (b + d + f + h) + e) / max(4.0f * w + 1.0f, 1e-4f);
 
     return float4(saturate(sharpened), 1.0f);

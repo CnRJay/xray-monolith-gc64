@@ -138,9 +138,9 @@ void populateBulletTable (
 	float fly_dist,
 	LPCSTR catridgeSection,
 	u32 bulletId,
-	u16 weaponId,
-	u16 parentId,
-	u16 targetId,
+	ALife::_OBJECT_ID weaponId,
+	ALife::_OBJECT_ID parentId,
+	ALife::_OBJECT_ID targetId,
 	LPCSTR materialName,
 	float life_time,
 	int element

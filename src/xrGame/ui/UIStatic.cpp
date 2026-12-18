@@ -162,22 +162,25 @@ void CUIStatic::DrawTexture()
 
 		if (m_eTextureMode == tmNative)
 		{
-			Frect r = {
-				0.0f, 0.0f,
-				m_UIStaticItem.GetTextureRect().width(),
-				m_UIStaticItem.GetTextureRect().height()
-			};
-
-			if (Heading())
+			if (m_UIStaticItem.uFlags.test(CUIStaticItem::flValidTextureRect))
 			{
-				float t1, t2;
-				t1 = rect.width();
-				t2 = rect.height();
-				rect.y2 = rect.y1 + t1;
-				rect.x2 = rect.x1 + t2;
-			}
+				Frect r = {
+					0.0f, 0.0f,
+					m_UIStaticItem.GetTextureRect().width(),
+					m_UIStaticItem.GetTextureRect().height()
+				};
 
-			m_UIStaticItem.SetSize(Fvector2().set(r.width(), r.height()));
+				if (Heading())
+				{
+					float t1, t2;
+					t1 = rect.width();
+					t2 = rect.height();
+					rect.y2 = rect.y1 + t1;
+					rect.x2 = rect.x1 + t2;
+				}
+
+				m_UIStaticItem.SetSize(Fvector2().set(r.width(), r.height()));
+			}
 		}
 		else
 		{
@@ -227,9 +230,12 @@ void CUIStatic::DrawTextureClipped(const Frect& clip_client_rect)
 
 		if (m_eTextureMode == tmNative)
 		{
-			m_UIStaticItem.SetSize(Fvector2().set(
-				m_UIStaticItem.GetTextureRect().width(),
-				m_UIStaticItem.GetTextureRect().height()));
+			if (m_UIStaticItem.uFlags.test(CUIStaticItem::flValidTextureRect))
+			{
+				m_UIStaticItem.SetSize(Fvector2().set(
+					m_UIStaticItem.GetTextureRect().width(),
+					m_UIStaticItem.GetTextureRect().height()));
+			}
 		}
 		else
 		{

@@ -48,7 +48,7 @@ void main(uint3 id : SV_DispatchThreadID)
     float4 centerRaw = g_SsrRaw.Load(int3(id.xy, 0));
     float roughness = meta.g;
 
-    const bool isHud = (hudMask > 0.5f);
+    const bool isHud = IsAtmosHudTag(hudMask);
     const bool isMirrorPuddle = (!isHud && roughness < 0.06f);
 
     // Mirror puddles stay pixel-for-pixel razor sharp (skip spatial blur!); rough surfaces gather smoothly

@@ -38,12 +38,15 @@ public:
 	CRenderGraph& GetRenderGraph() { return m_renderGraph; }
 	const SRenderViewContext& GetViewContext() const { return m_viewCtx; }
 
+	// Inspect active r3\gbuffer_stage.h once via VFS to detect stereographic normals & sqrt-encoded hemi (e.g. Atmospherics v2.69)
+	static void DetectGBufferEncoding(bool& outStereoNormals, bool& outSqrtHemi);
+
 	// Tier 0: Stamp exact hardware-depth HUD mask (rmNear z <= 0.02) into rt_ssfx_motion_vectors.b
 	// so every downstream native shader distinguishes HUD weapons from close world geometry without a viewZ cutoff
 	void StampHudMask(ID3D11RenderTargetView* mvRtv, ID3D11DepthStencilView* depthDsv, u32 width, u32 height);
 
-	// Tier 0: Build full min/max linear view-Z Hi-Z depth pyramid immediately after G-buffer fill
-	void BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 width, u32 height, bool msaa, bool isSVP);
+	// Tier 0: Build full min/max linear view-Z Hi-Z depth pyramid immediately after G-buffer fill (HUD-excluded)
+	void BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* motionVecSrv, u32 width, u32 height, bool msaa, bool isSVP);
 
 	// Tier 2: Hi-Z Screen-Space Sun, Night Dynamic-Light & HUD Weapon Contact Shadows (compute + bilateral denoise)
 	void ResetDominantDynamicLight() { m_hasDomDynLight = false; m_domDynLightScore = 0.0f; }

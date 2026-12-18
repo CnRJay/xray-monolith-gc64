@@ -41,9 +41,9 @@ struct SWgiLight
 
 float3 WGI_UnpackNormal(float2 enc)
 {
-#ifdef NATIVE_GBUF_STEREOGRAPHIC
+#if defined(GBUF_NORMAL_STEREOGRAPHIC) || defined(NATIVE_GBUF_STEREOGRAPHIC)
     float k = dot(enc, enc);
-    float3 n = float3(2.0f * enc, k - 1.0f) / (1.0f + k);
+    float3 n = float3(2.0f * enc, k - 1.0f) / max(1.0f + k, 1e-6f);
     float lenSq = dot(n, n);
     return (lenSq > 1e-6f) ? (n * rsqrt(lenSq)) : float3(0.0f, 0.0f, -1.0f);
 #else
@@ -54,6 +54,21 @@ float3 WGI_UnpackNormal(float2 enc)
     float lenSq = dot(n, n);
     return (lenSq > 1e-6f) ? (n * rsqrt(lenSq)) : float3(0.0f, 0.0f, -1.0f);
 #endif
+}
+
+float WGI_UnpackHemi(float mtlHemi)
+{
+    float he = float((asuint(mtlHemi) >> 13u) & 255u) * (1.0f / 254.8f);
+#if defined(GBUF_HEMI_SQRT) || defined(NATIVE_GBUF_HEMI_SQ)
+    return he * he;
+#else
+    return he;
+#endif
+}
+
+bool WGI_IsHudTag(float mvz)
+{
+    return abs(abs(mvz) - 1.0f) <= 0.05f;
 }
 
 float3 WGI_ReconstructViewPos(float2 uv, float viewZ)

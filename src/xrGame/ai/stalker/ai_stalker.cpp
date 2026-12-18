@@ -1630,12 +1630,18 @@ u32 CAI_Stalker::UpdateCL_Period() const
 
 	const Fvector to_object = Fvector().sub(Position(), Device.vCameraPosition);
 	const float distance = to_object.magnitude();
-	const bool in_view = to_object.dotproduct(Device.vCameraDirection) > 0.5f * distance; // ~60 deg half-angle
-	const float perceived = in_view ? Device.GetPerceivedDist(Position()) : distance;
-	if (perceived < (in_view ? 40.f : 12.f))
+
+	// Keep actively moving stalkers within catch-up range at full UpdateCL cadence
+	// so companions running behind the player never lose pace out of view.
+	if (distance < 80.f && movement().enabled() && !movement().path_completed())
 		return 0;
 
-	return perceived < (in_view ? 100.f : 40.f) ? 33 : 66;
+	const bool in_view = to_object.dotproduct(Device.vCameraDirection) > 0.5f * distance; // ~60 deg half-angle
+	const float perceived = in_view ? Device.GetPerceivedDist(Position()) : distance;
+	if (perceived < (in_view ? 40.f : 30.f))
+		return 0;
+
+	return perceived < (in_view ? 100.f : 70.f) ? 33 : 66;
 }
 
 void CAI_Stalker::AdjustHeadOrientation(float targetPitch, float targetYaw, float targetRoll)

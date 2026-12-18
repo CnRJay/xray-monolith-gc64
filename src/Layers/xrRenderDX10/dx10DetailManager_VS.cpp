@@ -528,9 +528,9 @@ void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave
 		else
 			fade_params.set(1.f, fade_distance, 0.f, 0.f);
 
-		// the cascade grass draw prefers the shadow element, both resolutions must agree or the
+		// the shadow map grass draw prefers the depth-only shadow element (E[2]), both resolutions must agree or the
 		// pass counts diverge and the draw binds the wrong program
-		const bool smap_element = sun_site && ps_r__grass_smap_element;
+		const bool smap_element = (RImplementation.phase == CRender::PHASE_SMAP) && ps_r__grass_smap_element;
 		auto pick_element = [&](u32 O) -> ShaderElement*
 		{
 			Shader* S = objects[O]->shader._get();

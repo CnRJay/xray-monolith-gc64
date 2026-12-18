@@ -553,6 +553,36 @@ bool CNativeGraphics::ShareImmutableFrom(const CNativeGraphics* master)
 	return true;
 }
 
+void CNativeGraphics::DetectGBufferEncoding(bool& outStereoNormals, bool& outSqrtHemi)
+{
+	static int s_cached = -1;
+	if (s_cached < 0)
+	{
+		bool stereo = false;
+		bool sqrtHemi = false;
+		string_path pname;
+		strconcat(sizeof(pname), pname, ::Render->getShaderPath(), "gbuffer_stage.h");
+		if (IReader* R = FS.r_open("$game_shaders$", pname))
+		{
+			xr_string src(static_cast<const char*>(R->pointer()), R->length());
+			FS.r_close(R);
+			// Atmospherics v2.69 replaces spherical atan2/N.z packing with stereographic norm.xy / (1 - norm.z)
+			// (unpacked via k = dot(norm, norm); float3(2*norm, k - 1) / (1 + k)) and sqrt-encoded hemi (he * he).
+			const bool hasAtan2 = (src.find("atan2") != xr_string::npos);
+			const bool hasStereo = (src.find("k - 1.0") != xr_string::npos) ||
+				(src.find("1.0f - min(norm.z") != xr_string::npos) ||
+				(src.find("1.0 - min(norm.z") != xr_string::npos);
+			stereo = hasStereo && !hasAtan2;
+			sqrtHemi = (src.find("he * he") != xr_string::npos) && (src.find("sqrt( saturate(hemi)") != xr_string::npos || src.find("sqrt(saturate(hemi)") != xr_string::npos);
+		}
+		s_cached = (stereo ? 1 : 0) | (sqrtHemi ? 2 : 0);
+		Msg("* [NATIVE_GFX] Detected G-Buffer encoding (%s): normals=%s, hemi=%s",
+			pname, stereo ? "stereographic" : "spherical", sqrtHemi ? "sqrt" : "linear");
+	}
+	outStereoNormals = (s_cached & 1) != 0;
+	outSqrtHemi = (s_cached & 2) != 0;
+}
+
 bool CNativeGraphics::EnsureShaders()
 {
 	if (m_shadersReady)
@@ -571,7 +601,25 @@ bool CNativeGraphics::EnsureShaders()
 		return ShareImmutableFrom(RImplementation.TargetMain->m_native_gfx);
 	}
 
-	D3D_SHADER_MACRO msaaMacros[] = { { "USE_MSAA", "1" }, { nullptr, nullptr } };
+	bool stereoNormals = false;
+	bool sqrtHemi = false;
+	DetectGBufferEncoding(stereoNormals, sqrtHemi);
+
+	D3D_SHADER_MACRO baseMacros[4]{};
+	D3D_SHADER_MACRO msaaMacros[4]{};
+	{
+		u32 bi = 0;
+		if (stereoNormals) baseMacros[bi++] = { "GBUF_NORMAL_STEREOGRAPHIC", "1" };
+		if (sqrtHemi)      baseMacros[bi++] = { "GBUF_HEMI_SQRT", "1" };
+		baseMacros[bi] = { nullptr, nullptr };
+
+		u32 mi = 0;
+		msaaMacros[mi++] = { "USE_MSAA", "1" };
+		if (stereoNormals) msaaMacros[mi++] = { "GBUF_NORMAL_STEREOGRAPHIC", "1" };
+		if (sqrtHemi)      msaaMacros[mi++] = { "GBUF_HEMI_SQRT", "1" };
+		msaaMacros[mi] = { nullptr, nullptr };
+	}
+	const D3D_SHADER_MACRO* pBaseMacros = baseMacros[0].Name ? baseMacros : nullptr;
 
 	auto loadCS = [](LPCSTR fn, const D3D_SHADER_MACRO* defs, ID3D11ComputeShader** outCS) -> bool
 	{
@@ -583,29 +631,29 @@ bool CNativeGraphics::EnsureShaders()
 		return SUCCEEDED(hr);
 	};
 
-	if (!loadCS("native_hiz_build.cs", nullptr, &m_csHiZBuild) ||
+	if (!loadCS("native_hiz_build.cs", pBaseMacros, &m_csHiZBuild) ||
 		!loadCS("native_hiz_build.cs", msaaMacros, &m_csHiZBuildMsaa) ||
-		!loadCS("native_hiz_reduce.cs", nullptr, &m_csHiZReduce) ||
-		!loadCS("native_gtao.cs", nullptr, &m_csGtao) ||
+		!loadCS("native_hiz_reduce.cs", pBaseMacros, &m_csHiZReduce) ||
+		!loadCS("native_gtao.cs", pBaseMacros, &m_csGtao) ||
 		!loadCS("native_gtao.cs", msaaMacros, &m_csGtaoMsaa) ||
-		!loadCS("native_gtao_denoise.cs", nullptr, &m_csGtaoDenoise) ||
+		!loadCS("native_gtao_denoise.cs", pBaseMacros, &m_csGtaoDenoise) ||
 		!loadCS("native_gtao_denoise.cs", msaaMacros, &m_csGtaoDenoiseMsaa) ||
-		!loadCS("native_contact_shadows.cs", nullptr, &m_csContact) ||
+		!loadCS("native_contact_shadows.cs", pBaseMacros, &m_csContact) ||
 		!loadCS("native_contact_shadows.cs", msaaMacros, &m_csContactMsaa) ||
-		!loadCS("native_contact_shadows_denoise.cs", nullptr, &m_csContactDenoise) ||
+		!loadCS("native_contact_shadows_denoise.cs", pBaseMacros, &m_csContactDenoise) ||
 		!loadCS("native_contact_shadows_denoise.cs", msaaMacros, &m_csContactDenoiseMsaa) ||
-		!loadCS("native_ssr_trace.cs", nullptr, &m_csSsrTrace) ||
+		!loadCS("native_ssr_trace.cs", pBaseMacros, &m_csSsrTrace) ||
 		!loadCS("native_ssr_trace.cs", msaaMacros, &m_csSsrTraceMsaa) ||
-		!loadCS("native_ssr_resolve.cs", nullptr, &m_csSsrResolve) ||
+		!loadCS("native_ssr_resolve.cs", pBaseMacros, &m_csSsrResolve) ||
 		!loadCS("native_ssr_resolve.cs", msaaMacros, &m_csSsrResolveMsaa) ||
-		!loadCS("native_taa.cs", nullptr, &m_csTaa) ||
+		!loadCS("native_taa.cs", pBaseMacros, &m_csTaa) ||
 		!loadCS("native_taa.cs", msaaMacros, &m_csTaaMsaa) ||
-		!loadCS("native_mv_prepare.cs", nullptr, &m_csMvPrepare) ||
+		!loadCS("native_mv_prepare.cs", pBaseMacros, &m_csMvPrepare) ||
 		!loadCS("native_mv_prepare.cs", msaaMacros, &m_csMvPrepareMsaa) ||
-		!loadCS("native_bloom_down.cs", nullptr, &m_csBloomDown) ||
-		!loadCS("native_bloom_up.cs", nullptr, &m_csBloomUp) ||
-		!loadCS("native_histogram_build.cs", nullptr, &m_csHistBuild) ||
-		!loadCS("native_histogram_adapt.cs", nullptr, &m_csHistAdapt))
+		!loadCS("native_bloom_down.cs", pBaseMacros, &m_csBloomDown) ||
+		!loadCS("native_bloom_up.cs", pBaseMacros, &m_csBloomUp) ||
+		!loadCS("native_histogram_build.cs", pBaseMacros, &m_csHistBuild) ||
+		!loadCS("native_histogram_adapt.cs", pBaseMacros, &m_csHistAdapt))
 	{
 		Destroy();
 		m_initAttempted = true;
@@ -635,14 +683,15 @@ bool CNativeGraphics::EnsureShaders()
 		return SUCCEEDED(hr);
 	};
 
+	const D3D_SHADER_MACRO msaaOnlyMacros[] = { { "USE_MSAA", "1" }, { nullptr, nullptr } };
 	const D3D_SHADER_MACRO depthOnlyMacros[] = { { "DEPTH_ONLY", "1" }, { nullptr, nullptr } };
 	if (!loadPS("native_apply.ps", nullptr, &m_psApply) ||
-		!loadPS("native_apply.ps", msaaMacros, &m_psApplyMsaa) ||
+		!loadPS("native_apply.ps", msaaOnlyMacros, &m_psApplyMsaa) ||
 		!loadPS("native_ssr_apply.ps", nullptr, &m_psSsrApply) ||
 		!loadPS("native_rcas_apply.ps", nullptr, &m_psRcasApply) ||
-		!loadPS("native_rcas_apply.ps", msaaMacros, &m_psRcasApplyMsaa) ||
+		!loadPS("native_rcas_apply.ps", msaaOnlyMacros, &m_psRcasApplyMsaa) ||
 		!loadPS("native_pos_heat_upscale.ps", nullptr, &m_psPosHeatUpscale) ||
-		!loadPS("native_pos_heat_upscale.ps", msaaMacros, &m_psPosHeatUpscaleMsaa) ||
+		!loadPS("native_pos_heat_upscale.ps", msaaOnlyMacros, &m_psPosHeatUpscaleMsaa) ||
 		!loadPS("native_pos_heat_upscale.ps", depthOnlyMacros, &m_psDepthUpscale) ||
 		!loadPS("native_bloom_export.ps", nullptr, &m_psBloomExport) ||
 		!loadPS("native_exposure_export.ps", nullptr, &m_psExposureExport))
@@ -940,7 +989,7 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 		}
 	}
 
-	const FLOAT neutralGtao[4] = { 0.5f, 0.5f, 1.0f, 1.0f };
+	const FLOAT neutralGtao[4] = { 0.0f, 0.5f, 1.0f, 1.0f };
 	const FLOAT neutralShadow[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 	const FLOAT zero4[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 	HW.pContext->ClearUnorderedAccessViewFloat(m_gtaoRawUav, neutralGtao);
@@ -1023,7 +1072,7 @@ void CNativeGraphics::StampHudMask(ID3D11RenderTargetView* mvRtv, ID3D11DepthSte
 	HW.pContext->Draw(3, 0);
 }
 
-void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 width, u32 height, bool msaa, bool isSVP)
+void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* motionVecSrv, u32 width, u32 height, bool msaa, bool isSVP)
 {
 	m_hizBuiltThisFrame = false;
 	m_gtaoBuiltThisFrame = false;
@@ -1075,8 +1124,9 @@ void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 widt
 	ID3D11RenderTargetView* nullRtvs[8]{};
 	HW.pContext->OMSetRenderTargets(8, nullRtvs, nullptr);
 
-	// Pass 1: Extract Mip 0 + LDS downsample Mips 1..4 in one dispatch
+	// Pass 1: Extract Mip 0 (HUD-excluded) + LDS downsample Mips 1..4 in one dispatch
 	{
+		ID3D11ShaderResourceView* srvs[2] = { posSrv, motionVecSrv };
 		ID3D11UnorderedAccessView* uavs[5] = {
 			m_hizMipUavs[0],
 			m_hizMipUavs[1],
@@ -1086,7 +1136,7 @@ void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, u32 widt
 		};
 		HW.pContext->CSSetShader(msaa ? m_csHiZBuildMsaa : m_csHiZBuild, nullptr, 0);
 		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
-		HW.pContext->CSSetShaderResources(0, 1, &posSrv);
+		HW.pContext->CSSetShaderResources(0, 2, srvs);
 		HW.pContext->CSSetUnorderedAccessViews(0, 5, uavs, nullptr);
 		HW.pContext->Dispatch((width + 15u) / 16u, (height + 15u) / 16u, 1u);
 		UnbindComputeSlots();
@@ -1279,13 +1329,14 @@ void CNativeGraphics::DispatchGTAO(ID3D11ShaderResourceView* posSrv, ID3D11Shade
 	const float intensity = clampr(ps_r4_native_gtao_intensity, 0.0f, 3.0f);
 	const float maxDist = (ps_ssfx_ao_setup1.x > 10.0f) ? clampr(ps_ssfx_ao_setup1.x, 30.0f, 300.0f) : 150.0f;
 	const float hudInt = clampr(ps_ssfx_ao_setup1.y, 0.0f, 1.5f);
-	const float temporal = (m_historyValid && !isSVP) ? 0.68f : 0.0f;
+	const float minOcc = (ps_ssfx_ao_setup1.w > 0.01f) ? clampr(ps_ssfx_ao_setup1.w, 0.14f, 0.45f) : 0.22f;
+	const float temporal = (m_historyValid && !isSVP) ? 0.52f : 0.0f;
 
 	m_cbData.vGtaoParams.set(radius, intensity, kSlices[q], kSteps[q]);
 	m_cbData.vGtaoExtra.set(maxDist, hudInt > 0.01f ? hudInt : 0.85f, temporal, float(m_frameCounter & 63u));
 	m_cbData.vHalfScreenParams.set(float(m_halfWidth), float(m_halfHeight),
 		1.0f / float(m_halfWidth), 1.0f / float(m_halfHeight));
-	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, 0.0f, 1.0f);
+	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, 0.0f, minOcc);
 	UploadFrameCB();
 
 	ID3D11RenderTargetView* oldRtvs[8]{};
@@ -1615,8 +1666,9 @@ void CNativeGraphics::DispatchAndApplyTAA(ID3D11ShaderResourceView* sceneSrv, ID
 		const u32 f = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
 		float jx = 0.0f, jy = 0.0f;
 		GetUpscalerHalton16Px(f, jx, jy);
-		jitterU = jx / float(_max(width, 1u));
-		jitterV = -jy / float(_max(height, 1u));
+		const float jitterScale = (ps_r4_upscaler == 1) ? 0.75f : 1.0f;
+		jitterU = (jx * jitterScale) / float(_max(width, 1u));
+		jitterV = -(jy * jitterScale) / float(_max(height, 1u));
 	}
 
 	m_cbData.vScreenParams.set(float(width), float(height), 1.0f / float(width), 1.0f / float(height));

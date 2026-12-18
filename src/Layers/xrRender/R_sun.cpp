@@ -586,7 +586,9 @@ void CRender::draw_sun_cascade_smap(u32 cascade_ind)
 					PIX_EVENT(SE_SUN_SMAP_GRASS);
 					sun_sub_begin(SUN_SUB_GRASS);
 					Details->fade_distance = dm_fade * dm_fade * ps_ssfx_grass_shadows.y;
+					Details->hw_Run_Begin(&cascade.cull_frustum, cascade_ind);
 					Details->Render();
+					Details->hw_Run_End();
 					sun_sub_end(SUN_SUB_GRASS);
 				}
 

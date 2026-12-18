@@ -1634,94 +1634,94 @@
 		<text>Meaning depends on the installed reflex sight shader. Range: 0 to 1000. Default: 0.</text>
 	</string>
 
-	<!-- Upscaling & Low Latency Page -->
+	<!-- Upscaling & Anti-Aliasing Page -->
 	<string id="ui_mm_menu_upscaling">
-		<text>Upscaling &amp; Latency</text>
+		<text>Upscaling &amp; Anti-Aliasing</text>
 	</string>
 	<string id="ui_mm_upscaling_modded_exes">
 		<text>UPSCALING &amp; ANTI-ALIASING</text>
 	</string>
 	<string id="ui_mm_upscaling_header_dlss">
-		<text>NVIDIA DLSS Settings</text>
+		<text>NVIDIA DLSS</text>
 	</string>
 	<string id="ui_mm_upscaling_header_fsr">
-		<text>AMD FSR 3.1 Settings</text>
+		<text>AMD FSR 3.1</text>
 	</string>
 	<string id="ui_mm_upscaling_header_taa">
-		<text>Built-In Anti-Aliasing Settings</text>
+		<text>TAA</text>
 	</string>
 	<string id="ui_mm_upscaling_header_fg">
 		<text>Frame Generation (DX12)</text>
 	</string>
 
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_upscaler">
-		<text>Upscaling &amp; Anti-Aliasing</text>
+		<text>Upscaling / Anti-Aliasing</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_upscaler_desc">
-		<text>Smooths jagged edges and can boost FPS by rendering the 3D world at a lower resolution and sharply reconstructing it.\n \n- Built-In Sharp Anti-Aliasing: Works on every GPU at full native resolution.\n- NVIDIA DLSS: Best image quality &amp; FPS boost on NVIDIA RTX cards.\n- AMD FSR 3.1: Great FPS boost and sharp edges on any GPU (AMD, NVIDIA, or Intel).\nDefault: Built-In Sharp Anti-Aliasing. (r4_upscaler)</text>
+		<text>Selects the temporal anti-aliasing and upscaling method.\n \n- Off: Classic rendering with no temporal AA or upscaling.\n- TAA: Temporal Anti-Aliasing at full native resolution on any GPU.\n- NVIDIA DLSS: AI anti-aliasing (DLAA) and upscaling on NVIDIA RTX GPUs.\n- AMD FSR 3.1: Temporal anti-aliasing (Native AA) and upscaling on any GPU.\nDefault: TAA. (r4_upscaler)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_reflex">
-		<text>NVIDIA Low Latency (Reflex)</text>
+		<text>NVIDIA Reflex Low Latency</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_reflex_desc">
-		<text>Makes mouse aiming and gunplay feel snappier by cutting input lag on NVIDIA GPUs. "On + Boost" also keeps your GPU clocked higher during heavy scenes. Safely ignored on AMD/Intel GPUs.\nDefault: On. (r4_reflex)</text>
+		<text>Reduces system and input latency on NVIDIA GPUs. "On + Boost" also keeps GPU clocks high during CPU-bound scenes. Ignored on AMD/Intel GPUs.\nDefault: On. (r4_reflex)</text>
 	</string>
 
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_dlss_quality">
-		<text>DLSS Quality Mode</text>
+		<text>DLSS Super Resolution</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_dlss_quality_desc">
-		<text>Chooses how much FPS boost you want from NVIDIA DLSS. Menus, HUD, and scopes stay sharp.\n \n- DLAA (100%): Full resolution, sharpest anti-aliasing.\n- Quality (67%): Great balance of sharpness and extra FPS.\n- Balanced (58%) / Performance (50%): Bigger FPS boost for 1440p/4K.\nDefault: DLAA. (r4_upscaler_quality)</text>
+		<text>Selects the NVIDIA DLSS render resolution scale. Menus, HUD, and scopes stay at native resolution.\n \n- DLAA (100%): Full native resolution anti-aliasing.\n- Quality (67%): Balanced sharpness and higher FPS.\n- Balanced (58%) / Performance (50%): Higher FPS for 1440p/4K.\n- Ultra Performance (33%): Maximum FPS for 4K+.\nDefault: DLAA. (r4_upscaler_quality)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_dlss_preset">
-		<text>DLSS AI Model</text>
+		<text>DLSS Preset</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_dlss_preset_desc">
-		<text>Selects which NVIDIA DLSS AI model is used to reconstruct the image. Leave on Auto (Recommended) for the best speed and clarity.\nDefault: Auto. (r4_dlss_preset)</text>
+		<text>Selects which NVIDIA DLSS model preset is used for reconstruction. Auto (Recommended) picks the best preset automatically.\nDefault: Auto. (r4_dlss_preset)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_dlss_sharpness">
-		<text>Image Sharpness</text>
+		<text>Sharpness</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_dlss_sharpness_desc">
-		<text>Adds crisp edge sharpening after DLSS. Set to 0 for a softer, untouched look.\nDefault: 0.45. (r4_native_rcas_sharpness)</text>
+		<text>Controls post-upscaling sharpening (RCAS). Set to 0 to disable sharpening.\nDefault: 0.45. (r4_native_rcas_sharpness)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_dlss_automip">
-		<text>Keep Textures Sharp While Upscaling</text>
+		<text>Automatic Mipmap Bias</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_dlss_automip_desc">
-		<text>Automatically uses higher-detail ground, wall, and weapon textures when DLSS renders below native resolution so nothing looks muddy.\nDefault: On. (r4_upscaler_automipmap)</text>
+		<text>Automatically adjusts texture mipmap LOD bias when DLSS renders below native resolution so textures stay sharp.\nDefault: On. (r4_upscaler_automipmap)</text>
 	</string>
 
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_fsr_quality">
-		<text>FSR Quality Mode</text>
+		<text>FSR Quality</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_fsr_quality_desc">
-		<text>Chooses how much FPS boost you want from AMD FSR 3.1. Menus and HUD always stay at full resolution.\n \n- Native AA (100%): Full resolution anti-aliasing.\n- Quality (67%): Best mix of crisp image and higher FPS.\n- Balanced (58%) / Performance (50%): Strong FPS boost for high resolutions.\nDefault: Native AA. (r4_upscaler_quality)</text>
+		<text>Selects the AMD FSR 3.1 render resolution scale. Menus, HUD, and scopes stay at native resolution.\n \n- Native AA (100%): Full native resolution anti-aliasing.\n- Quality (67%): Balanced sharpness and higher FPS.\n- Balanced (58%) / Performance (50%): Higher FPS for 1440p/4K.\n- Ultra Performance (33%): Maximum FPS for 4K+.\nDefault: Native AA. (r4_upscaler_quality)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_fsr_sharpness">
-		<text>Image Sharpness</text>
+		<text>Sharpness</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_fsr_sharpness_desc">
-		<text>Adds crisp edge sharpening after FSR upscaling. Set to 0 to turn sharpening off.\nDefault: 0.45. (r4_native_rcas_sharpness)</text>
+		<text>Controls post-upscaling sharpening (RCAS). Set to 0 to disable sharpening.\nDefault: 0.45. (r4_native_rcas_sharpness)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_fsr_automip">
-		<text>Keep Textures Sharp While Upscaling</text>
+		<text>Automatic Mipmap Bias</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_fsr_automip_desc">
-		<text>Automatically uses higher-detail world and weapon textures when FSR renders below native resolution so surfaces stay crisp.\nDefault: On. (r4_upscaler_automipmap)</text>
+		<text>Automatically adjusts texture mipmap LOD bias when FSR renders below native resolution so textures stay sharp.\nDefault: On. (r4_upscaler_automipmap)</text>
 	</string>
 
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_native_taa">
-		<text>Smooth Jagged Edges (TAA)</text>
+		<text>Temporal Anti-Aliasing (TAA)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_native_taa_desc">
-		<text>Removes shimmering and jagged edges on fences, power lines, trees, and weapons while keeping scopes and moving leaves sharp.\nDefault: On. (r4_native_taa)</text>
+		<text>Eliminates aliasing and shimmering on foliage, fences, and edges while keeping scopes and moving objects clean.\nDefault: On. (r4_native_taa)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_taa_sharpness">
-		<text>Image Sharpness</text>
+		<text>Sharpness</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_taa_sharpness_desc">
-		<text>Controls how sharp fine textures and edges look after anti-aliasing. Set to 0 for no extra sharpening.\nDefault: 0.45. (r4_native_rcas_sharpness)</text>
+		<text>Controls post-AA sharpening (RCAS). Set to 0 to disable sharpening.\nDefault: 0.45. (r4_native_rcas_sharpness)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_upscaling_r5_dlss_fg">
 		<text>NVIDIA DLSS Frame Generation</text>
@@ -1736,307 +1736,307 @@
 		<text>Generates extra frames on any DX12 GPU (AMD, NVIDIA, or Intel) and works alongside DLSS, FSR, or Built-In AA. Requires AMD FidelityFX SDK v2.4 DX12 DLLs (amd_fidelityfx_loader_dx12.dll) in bin/. Automatically paused if NVIDIA DLSS Frame Generation is active.\nDefault: Off. (r5_fsr_fg)</text>
 	</string>
 
-	<!-- Next-Gen Graphics Page -->
+	<!-- Advanced Graphics Page -->
 	<string id="ui_mm_menu_native_graphics">
-		<text>Next-Gen Graphics</text>
+		<text>Advanced Graphics</text>
 	</string>
 	<string id="ui_mm_native_graphics_modded_exes">
-		<text>NEXT-GEN GRAPHICS</text>
+		<text>ADVANCED GRAPHICS</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_preset">
-		<text>Graphics Quality Preset</text>
+		<text>Quality Preset</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_preset_desc">
-		<text>Quickly sets all Next-Gen Graphics options at once.\n \n- Performance: High FPS for mid-range or older GPUs.\n- Balanced (Recommended): Great visuals and smooth performance for most PCs.\n- Ultra: Maximum visual quality for high-end GPUs.\n(r4_native_preset)</text>
+		<text>Applies a preset across all Advanced Graphics settings.\n \n- Performance: High FPS for mid-range or older GPUs.\n- Balanced: Recommended mix of visuals and performance.\n- Ultra: Maximum visual quality for high-end GPUs.\n(r4_native_preset)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_graphics">
-		<text>Enable Next-Gen Graphics</text>
+		<text>Advanced Graphics</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_graphics_desc">
-		<text>Master switch for all modern lighting, shadows, reflections, 3D fog, bloom, and wind features below. Turn off to revert to classic Anomaly visuals.\nDefault: On. (r4_native_graphics)</text>
+		<text>Master toggle for all DX11 graphics features below (GTAO, Contact Shadows, Global Illumination, Volumetric Fog, SSR, Bloom, Auto-Exposure, Rain, and Wind). Turn off to revert to classic Anomaly rendering.\nDefault: On. (r4_native_graphics)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_reflex">
-		<text>NVIDIA Low Latency (Reflex)</text>
+		<text>NVIDIA Reflex Low Latency</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_reflex_desc">
-		<text>Reduces mouse and keyboard input delay on NVIDIA GPUs. Safely ignored on AMD/Intel GPUs.\nDefault: On. (r4_reflex)</text>
+		<text>Reduces input latency on NVIDIA GPUs. Ignored on AMD/Intel GPUs.\nDefault: On. (r4_reflex)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_dlss_preset">
-		<text>DLSS AI Model</text>
+		<text>DLSS Preset</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_dlss_preset_desc">
-		<text>Selects which NVIDIA DLSS AI model is used. Leave on Auto (Recommended) for best speed and clarity.\nDefault: Auto. (r4_dlss_preset)</text>
+		<text>Selects which NVIDIA DLSS model preset is used. Auto (Recommended) picks the best preset automatically.\nDefault: Auto. (r4_dlss_preset)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_upscaler_automipmap">
-		<text>Keep Textures Sharp While Upscaling</text>
+		<text>Automatic Mipmap Bias</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_upscaler_automipmap_desc">
-		<text>Prevents textures from looking blurry when DLSS or FSR is enabled.\nDefault: On. (r4_upscaler_automipmap)</text>
+		<text>Keeps textures sharp when rendering below native resolution with DLSS or FSR.\nDefault: On. (r4_upscaler_automipmap)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_optimize_legacy_btn">
-		<text>Fix Low-FPS Legacy Settings (One-Click)</text>
+		<text>Apply Recommended Settings</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_optimize_legacy_btn_desc">
-		<text>Recommended for every player! Automatically turns off old Anomaly graphics settings that waste huge amounts of FPS (like legacy MSAA, old SSAO, and old sun shafts) and turns on all modern multithreading and engine speedups.</text>
+		<text>Turns off redundant legacy Anomaly settings that hurt FPS (such as legacy MSAA, old SSAO, and old sun shafts) and enables multithreading and engine optimizations.</text>
 	</string>
 
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_taa">
-		<text>Smooth Jagged Edges (TAA)</text>
+		<text>Temporal Anti-Aliasing (TAA)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_taa_desc">
-		<text>Eliminates flickering and jagged edges on foliage, fences, and weapons without making scopes or panning blurry.\nDefault: On. (r4_native_taa)</text>
+		<text>Eliminates flickering and jagged edges on foliage, fences, and weapons.\nDefault: On. (r4_native_taa)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rcas_sharpness">
-		<text>Image Sharpness</text>
+		<text>Sharpness</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rcas_sharpness_desc">
-		<text>Controls post-processing sharpness across textures and distant detail. Set to 0 to disable sharpening.\nDefault: 0.45. (r4_native_rcas_sharpness)</text>
+		<text>Controls post-processing sharpening (RCAS). Set to 0 to disable sharpening.\nDefault: 0.45. (r4_native_rcas_sharpness)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_bloom">
-		<text>Light Glow (Bloom)</text>
+		<text>Bloom</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_bloom_desc">
-		<text>Adds a smooth, realistic glow around campfires, lamps, anomalies, muzzle flashes, and the sun without flickering.\nPerformance impact: Very Low. Default: On. (r4_native_bloom)</text>
+		<text>Adds smooth, flicker-free glow around campfires, lamps, anomalies, muzzle flashes, and the sun.\nPerformance impact: Very Low. Default: On. (r4_native_bloom)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_bloom_intensity">
-		<text>Light Glow Strength</text>
+		<text>Bloom Intensity</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_bloom_intensity_desc">
-		<text>Adjusts how strong the glow around bright lights and flames appears.\nDefault: 1.0. (r4_native_bloom_intensity)</text>
+		<text>Controls how strong the bloom glow around bright lights and flames appears.\nDefault: 1.0. (r4_native_bloom_intensity)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_bloom_threshold">
-		<text>Light Glow Cutoff</text>
+		<text>Bloom Threshold</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_bloom_threshold_desc">
-		<text>Controls how bright something must be before it starts glowing. Raise this if bright skies or concrete glow too much.\nDefault: 1.05. (r4_native_bloom_threshold)</text>
+		<text>Minimum brightness required before a surface starts to bloom. Raise this if bright skies or concrete glow too much.\nDefault: 1.05. (r4_native_bloom_threshold)</text>
 	</string>
 
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_gtao">
-		<text>Corner &amp; Crevice Shading (Ambient Occlusion)</text>
+		<text>Ambient Occlusion (GTAO)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_gtao_desc">
-		<text>Adds soft natural shadows in corners, under vehicles, inside cracks, and between overlapping objects so the world feels solid and grounded.\nPerformance impact: Low. Default: On. (r4_native_gtao)</text>
+		<text>Ground-Truth Ambient Occlusion that adds natural soft shadows in corners, crevices, under vehicles, and between nearby objects.\nPerformance impact: Low. Default: On. (r4_native_gtao)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_gtao_quality">
-		<text>Corner Shading Quality</text>
+		<text>Ambient Occlusion Quality</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_gtao_quality_desc">
-		<text>Controls the accuracy and smoothness of corner and crevice shadows.\nDefault: Medium. (r4_native_gtao_quality)</text>
+		<text>Controls sampling accuracy and smoothness of Ambient Occlusion.\nDefault: Medium. (r4_native_gtao_quality)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_gtao_radius">
-		<text>Corner Shading Reach</text>
+		<text>Ambient Occlusion Radius</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_gtao_radius_desc">
-		<text>How far corner shadows spread across nearby walls and floors.\nDefault: 1.25. (r4_native_gtao_radius)</text>
+		<text>World-space reach of ambient occlusion shadows in meters.\nDefault: 1.25. (r4_native_gtao_radius)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_gtao_intensity">
-		<text>Corner Shading Strength</text>
+		<text>Ambient Occlusion Intensity</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_gtao_intensity_desc">
-		<text>Controls how dark corner, crevice, and foliage shadows appear.\nDefault: 1.0. (r4_native_gtao_intensity)</text>
+		<text>Controls how dark ambient occlusion shadows appear.\nDefault: 1.0. (r4_native_gtao_intensity)</text>
 	</string>
 
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_contact_shadows">
-		<text>Fine Detail Contact Shadows</text>
+		<text>Contact Shadows</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_contact_shadows_desc">
-		<text>Adds sharp small-scale shadows on grass, pebbles, boots, furniture, and your weapon rails from both sunlight and nearby flashlights or campfires.\nPerformance impact: Low. Default: On. (r4_native_contact_shadows)</text>
+		<text>Adds crisp small-scale screen-space shadows on grass, debris, props, and weapons from sunlight and nearby dynamic lights.\nPerformance impact: Low. Default: On. (r4_native_contact_shadows)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_contact_shadows_quality">
-		<text>Contact Shadow Quality</text>
+		<text>Contact Shadows Quality</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_contact_shadows_quality_desc">
-		<text>Higher quality makes small grass and weapon contact shadows cleaner and more accurate.\nDefault: Medium. (r4_native_contact_shadows_quality)</text>
+		<text>Controls ray-march step count for cleaner, more accurate contact shadows.\nDefault: Medium. (r4_native_contact_shadows_quality)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_contact_shadows_len">
-		<text>Contact Shadow Length</text>
+		<text>Contact Shadows Length</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_contact_shadows_len_desc">
-		<text>Controls how far small contact shadows stretch from objects.\nDefault: 1.0. (r4_native_contact_shadows_len)</text>
+		<text>Controls how far contact shadows extend from small objects.\nDefault: 1.0. (r4_native_contact_shadows_len)</text>
 	</string>
 
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_world_gi">
-		<text>Room &amp; World Bounce Lighting</text>
+		<text>Global Illumination</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_world_gi_desc">
-		<text>Real-time 3D global illumination that keeps bounce light alive even when the light source is behind you or off-screen—flooding rooms with soft daylight and illuminating ceilings from campfires and flashlights.\nPerformance impact: Medium. Default: On. (r4_native_world_gi)</text>
+		<text>Real-time 3D indirect bounce lighting that works even when light sources are off-screen, filling interiors with natural daylight and bouncing light from campfires and flashlights.\nPerformance impact: Medium. Default: On. (r4_native_world_gi)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_world_gi_intensity">
-		<text>World Bounce Brightness</text>
+		<text>Global Illumination Intensity</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_world_gi_intensity_desc">
-		<text>Adjusts how bright 3D room and world bounce lighting appears.\nDefault: 1.0. (r4_native_world_gi_intensity)</text>
+		<text>Controls the brightness of indirect bounce lighting.\nDefault: 1.0. (r4_native_world_gi_intensity)</text>
 	</string>
 
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_froxels">
-		<text>3D Volumetric Fog &amp; God Rays</text>
+		<text>Volumetric Fog &amp; Lighting</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_froxels_desc">
-		<text>Creates realistic 3D fog, sunlight shafts through trees and windows, flashlight beams in the dark, rising campfire smoke plumes, and glowing mist around anomalies (also visible through scopes).\nPerformance impact: Low. Default: On. (r4_volumetric_froxels)</text>
+		<text>3D volumetric fog, sunbeams through trees and windows, flashlight beams, campfire smoke lighting, and anomaly mist (also visible through scopes).\nPerformance impact: Low. Default: On. (r4_volumetric_froxels)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_quality">
-		<text>3D Fog Quality</text>
+		<text>Volumetric Fog Quality</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_quality_desc">
-		<text>Controls the sharpness of volumetric light beams and fog.\nDefault: Medium. (r4_volumetric_quality)</text>
+		<text>Controls 3D volumetric grid resolution and beam sharpness.\nDefault: Medium. (r4_volumetric_quality)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_range">
-		<text>3D Fog Distance (m)</text>
+		<text>Volumetric Fog Distance (m)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_range_desc">
-		<text>How far ahead 3D volumetric fog and light beams reach in meters.\nDefault: 120. (r4_volumetric_range)</text>
+		<text>Maximum distance in meters for 3D volumetric fog and light shafts.\nDefault: 120. (r4_volumetric_range)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_density">
-		<text>3D Fog Thickness</text>
+		<text>Volumetric Fog Density</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_density_desc">
-		<text>Controls how thick volumetric fog and god rays look.\nDefault: 1.0. (r4_volumetric_density)</text>
+		<text>Controls overall thickness of volumetric fog and sunbeams.\nDefault: 1.0. (r4_volumetric_density)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_anisotropy">
-		<text>God Ray Beam Focus</text>
+		<text>Volumetric Scattering (Anisotropy)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_anisotropy_desc">
-		<text>Higher values create tighter, brighter sunbeams when looking toward the sun or a flashlight. Lower values spread the glow more evenly.\nDefault: 0.65. (r4_volumetric_anisotropy)</text>
+		<text>Higher values create tighter, brighter forward-scattered beams toward the sun or flashlights. Lower values spread light more evenly.\nDefault: 0.65. (r4_volumetric_anisotropy)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_temporal">
-		<text>3D Fog Smoothness</text>
+		<text>Volumetric Temporal Filtering</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_temporal_desc">
-		<text>Smooths volumetric fog across frames to eliminate graininess.\nDefault: 0.90. (r4_volumetric_temporal)</text>
+		<text>Temporal smoothing strength across frames to remove grain in volumetric fog.\nDefault: 0.90. (r4_volumetric_temporal)</text>
 	</string>
 
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssr">
-		<text>Surface Reflections</text>
+		<text>Screen Space Reflections (SSR)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssr_desc">
-		<text>Adds realistic reflections on wet roads, puddles, metal weapons, glass, and shiny floors—automatically skipping dry matte surfaces to save FPS.\nPerformance impact: Medium. Default: On. (r4_native_ssr)</text>
+		<text>Adds reflections on wet roads, puddles, metal weapons, glass, and glossy surfaces while skipping dry matte surfaces to save FPS.\nPerformance impact: Medium. Default: On. (r4_native_ssr)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssr_quality">
-		<text>Reflection Quality</text>
+		<text>SSR Quality</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssr_quality_desc">
-		<text>Controls how crisp and accurate reflections look on wet surfaces and metal.\nDefault: Medium. (r4_native_ssr_quality)</text>
+		<text>Controls reflection ray-march accuracy and crispness.\nDefault: Medium. (r4_native_ssr_quality)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssr_intensity">
-		<text>Reflection Brightness</text>
+		<text>SSR Intensity</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssr_intensity_desc">
-		<text>Controls how bright reflections appear on puddles and glossy surfaces.\nDefault: 1.0. (r4_native_ssr_intensity)</text>
+		<text>Controls reflection brightness on puddles and glossy surfaces.\nDefault: 1.0. (r4_native_ssr_intensity)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssr_max_roughness">
-		<text>Rough Surface Reflections</text>
+		<text>SSR Max Roughness</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssr_max_roughness_desc">
-		<text>Controls whether slightly rough surfaces like damp concrete show soft reflections. Lowering this restricts reflections to very wet or shiny surfaces for extra FPS.\nDefault: 0.72. (r4_native_ssr_max_roughness)</text>
+		<text>Maximum surface roughness that receives reflections. Lowering this restricts SSR to wetter or shinier surfaces for higher FPS.\nDefault: 0.72. (r4_native_ssr_max_roughness)</text>
 	</string>
 
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rain">
-		<text>Enhanced Storm Rain</text>
+		<text>Volumetric Rain</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rain_desc">
-		<text>Makes falling 3D raindrops sharper, faster, and denser during heavy storms while staying dry underneath roofs, bridges, and interiors.\nPerformance impact: Negligible. Default: On. (r4_native_rain)</text>
+		<text>Enhances falling 3D raindrops during storms while staying occluded under roofs, bridges, and interiors.\nPerformance impact: Negligible. Default: On. (r4_native_rain)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rain_intensity">
-		<text>Storm Rain Density</text>
+		<text>Rain Intensity</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rain_intensity_desc">
-		<text>Adjusts how dense and visible falling 3D raindrops appear during heavy storms.\nDefault: 1.0. (r4_native_rain_intensity)</text>
+		<text>Controls density and visibility of falling 3D raindrops during storms.\nDefault: 1.0. (r4_native_rain_intensity)</text>
 	</string>
 
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_exposure">
-		<text>Smart Eye Adaptation</text>
+		<text>Auto-Exposure (Eye Adaptation)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_exposure_desc">
-		<text>Smoothly adjusts brightness like real eyes when stepping between bright outdoors and dark buildings—preventing sudden flashes when looking at sparks or anomalies.\nDefault: On. (r4_native_exposure)</text>
+		<text>Histogram-based eye adaptation that transitions exposure smoothly between bright outdoors and dark interiors without sudden flashes from sparks or anomalies.\nDefault: On. (r4_native_exposure)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_shadow_stab">
-		<text>Anti-Shimmer Sun Shadows</text>
+		<text>Sun Shadow Stabilization</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_shadow_stab_desc">
-		<text>Locks sun shadows to a steady grid so shadow edges never crawl or flicker while walking or turning.\nPerformance impact: None. Default: On. (r4_native_shadow_stab)</text>
+		<text>Snaps sun shadow cascades to texel boundaries so shadow edges never shimmer or crawl while moving or turning.\nPerformance impact: None. Default: On. (r4_native_shadow_stab)</text>
 	</string>
 
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_upscaler">
-		<text>Upscaling &amp; Anti-Aliasing</text>
+		<text>Upscaling / Anti-Aliasing</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_upscaler_desc">
-		<text>Selects Built-In Anti-Aliasing, NVIDIA DLSS, or AMD FSR 3.1. Detailed settings live under Visual -> Upscaling &amp; Latency.\nDefault: Built-In Sharp Anti-Aliasing. (r4_upscaler)</text>
+		<text>Selects TAA, NVIDIA DLSS, or AMD FSR 3.1. Detailed settings live under Visual -> Upscaling &amp; Anti-Aliasing.\nDefault: TAA. (r4_upscaler)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_upscaler_quality">
-		<text>Upscaler Quality</text>
+		<text>Upscaling Quality</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_upscaler_quality_desc">
-		<text>Controls the balance between maximum sharpness (100% Native) and higher FPS (Quality 67%, Balanced 58%, Performance 50%).\nDefault: Native AA / DLAA. (r4_upscaler_quality)</text>
+		<text>Controls the balance between native resolution sharpness (100%) and higher FPS (Quality 67%, Balanced 58%, Performance 50%).\nDefault: DLAA / Native AA. (r4_upscaler_quality)</text>
 	</string>
 
 	<!-- Expanded True PIP Scope Options -->
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_scale">
-		<text>Scope Clarity (Resolution Scale)</text>
+		<text>PiP Scope Resolution Scale</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_scale_desc">
-		<text>Controls how sharp the image inside magnified Picture-in-Picture scopes is. Lowering this boosts FPS significantly while aiming.\nDefault: 0.50. (r__svp_scale)</text>
+		<text>Controls render resolution inside magnified Picture-in-Picture scopes. Lowering this improves FPS while aiming.\nDefault: 0.50. (r__svp_scale)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_quality">
-		<text>Scope Effects Quality</text>
+		<text>PiP Scope Effects Quality</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_quality_desc">
-		<text>Fast skips heavy extra effects inside the scope lens for much higher FPS while aiming. Full Quality runs every effect inside the scope.\nDefault: Fast. (r__svp_quality)</text>
+		<text>Fast skips expensive secondary effects inside the scope lens for higher FPS while aiming. Full Quality runs every effect inside the scope.\nDefault: Fast. (r__svp_quality)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_skip_grass">
-		<text>Hide Close Grass Inside Scope</text>
+		<text>Skip Near Grass in Scope</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_skip_grass_desc">
-		<text>Hides dense near-camera grass inside magnified scopes for a big FPS boost when aiming.\nDefault: On. (r__svp_skip_grass)</text>
+		<text>Hides dense near-camera grass inside magnified scopes for higher FPS when aiming.\nDefault: Off. (r__svp_skip_grass)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_skip_ssr">
-		<text>Scope Reflections</text>
+		<text>PiP Scope Reflections</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_skip_ssr_desc">
-		<text>Controls whether expensive reflections run inside the scope lens.\nDefault: Skip Water Reflections. (r__svp_skip_ssr)</text>
+		<text>Controls whether reflections render inside the Picture-in-Picture scope lens.\nDefault: Skip Water Reflections. (r__svp_skip_ssr)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_stats">
-		<text>Scope Performance Overlay</text>
+		<text>PiP Performance Overlay</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_stats_desc">
 		<text>Shows a live technical overlay of scope CPU/GPU frame times and memory usage for benchmarking.\nDefault: Off. (r__svp_stats)</text>
 	</string>
 
-	<!-- Expanded Next-Gen Engine Optimizations -->
+	<!-- Expanded Engine Optimizations -->
 	<string id="ui_mm_modded_exes_optimizations_r__mt_decouple">
-		<text>Dedicated Render Thread (Major FPS Boost)</text>
+		<text>Dedicated Render Thread</text>
 	</string>
 	<string id="ui_mm_modded_exes_optimizations_r__mt_decouple_desc">
-		<text>Runs game logic and graphics rendering on separate CPU cores at the same time. Big FPS boost in busy bases and firefights.\nDefault: On. (r__mt_decouple)</text>
+		<text>Runs game logic and graphics rendering concurrently on separate CPU threads. Major FPS boost in busy bases and firefights.\nDefault: On. (r__mt_decouple)</text>
 	</string>
 	<string id="ui_mm_modded_exes_optimizations_r__mt_details">
-		<text>Multi-Core Grass Processing</text>
+		<text>Multithreaded Grass Updates</text>
 	</string>
 	<string id="ui_mm_modded_exes_optimizations_r__mt_details_desc">
-		<text>Spreads grass visibility work across multiple CPU cores for smoother FPS in fields and forests.\nDefault: On. (r__mt_details)</text>
+		<text>Spreads grass visibility and instance updates across multiple CPU cores.\nDefault: On. (r__mt_details)</text>
 	</string>
 	<string id="ui_mm_modded_exes_optimizations_r4_parallel_cull">
-		<text>Multi-Core Shadow &amp; Scene Culling</text>
+		<text>Multithreaded Scene &amp; Shadow Culling</text>
 	</string>
 	<string id="ui_mm_modded_exes_optimizations_r4_parallel_cull_desc">
-		<text>Uses multiple CPU cores at once to figure out which objects and shadows are visible.\nDefault: On. (r4_parallel_cull)</text>
+		<text>Uses multiple CPU cores in parallel to cull scene geometry and shadow cascades.\nDefault: On. (r4_parallel_cull)</text>
 	</string>
 	<string id="ui_mm_modded_exes_optimizations_r4_cbuffer_skip_unchanged">
-		<text>Skip Redundant GPU Data Uploads</text>
+		<text>Skip Unchanged Constant Buffers</text>
 	</string>
 	<string id="ui_mm_modded_exes_optimizations_r4_cbuffer_skip_unchanged_desc">
-		<text>Avoids resending unchanged shader data to your GPU every draw call, lowering CPU overhead.\nDefault: On. (r4_cbuffer_skip_unchanged)</text>
+		<text>Avoids re-uploading unchanged shader constant buffers on draw calls, reducing CPU driver overhead.\nDefault: On. (r4_cbuffer_skip_unchanged)</text>
 	</string>
 	<string id="ui_mm_modded_exes_optimizations_r4_post_pingpong">
-		<text>Fast Post-Process Memory Swap</text>
+		<text>Post-Process Buffer Ping-Pong</text>
 	</string>
 	<string id="ui_mm_modded_exes_optimizations_r4_post_pingpong_desc">
-		<text>Avoids redundant full-screen image copies between graphics effects, saving GPU bandwidth.\nDefault: On. (r4_post_pingpong)</text>
+		<text>Swaps render targets instead of copying full-screen buffers between post-process passes, saving GPU bandwidth.\nDefault: On. (r4_post_pingpong)</text>
 	</string>
 	<string id="ui_mm_modded_exes_optimizations_r4_sun_cascade_cache">
-		<text>Cache Distant Sun Shadows</text>
+		<text>Distant Sun Cascade Cache</text>
 	</string>
 	<string id="ui_mm_modded_exes_optimizations_r4_sun_cascade_cache_desc">
-		<text>Reuses distant sun shadows across several frames instead of redrawing far-away shadows every single frame (0 = Off, 1 = Recommended).\nDefault: 1. (r4_sun_cascade_cache)</text>
+		<text>Reuses the far sun shadow cascade across multiple frames instead of redrawing distant shadows every frame (0 = Off, 1 = Recommended).\nDefault: 1. (r4_sun_cascade_cache)</text>
 	</string>
 
 	<!-- Dropdown List Option Labels (ui_mm_lst_*) -->
@@ -2053,73 +2053,73 @@
 		<text>Custom</text>
 	</string>
 	<string id="ui_mm_lst_native_preset_performance">
-		<text>Performance (High FPS)</text>
+		<text>Performance</text>
 	</string>
 	<string id="ui_mm_lst_native_preset_balanced">
-		<text>Balanced (Recommended)</text>
+		<text>Balanced</text>
 	</string>
 	<string id="ui_mm_lst_native_preset_ultra">
-		<text>Ultra (Maximum Visuals)</text>
+		<text>Ultra</text>
 	</string>
 	<string id="ui_mm_lst_native_upscaler_off">
-		<text>Off (Classic)</text>
+		<text>Off</text>
 	</string>
 	<string id="ui_mm_lst_native_upscaler_taa">
-		<text>Built-In Sharp Anti-Aliasing</text>
+		<text>TAA</text>
 	</string>
 	<string id="ui_mm_lst_native_upscaler_dlss">
-		<text>NVIDIA DLSS / DLAA</text>
+		<text>NVIDIA DLSS</text>
 	</string>
 	<string id="ui_mm_lst_native_upscaler_fsr2">
 		<text>AMD FSR 3.1</text>
 	</string>
 	<string id="ui_mm_lst_native_upscaler_q_native">
-		<text>Native Full Res (100%)</text>
+		<text>Native</text>
 	</string>
 	<string id="ui_mm_lst_native_dlss_q_dlaa">
-		<text>DLAA (100% Native)</text>
+		<text>DLAA</text>
 	</string>
 	<string id="ui_mm_lst_native_fsr_q_native">
-		<text>Native AA (100% Native)</text>
+		<text>Native AA</text>
 	</string>
 	<string id="ui_mm_lst_native_upscaler_q_quality">
-		<text>Quality (67%)</text>
+		<text>Quality</text>
 	</string>
 	<string id="ui_mm_lst_native_upscaler_q_balanced">
-		<text>Balanced (58%)</text>
+		<text>Balanced</text>
 	</string>
 	<string id="ui_mm_lst_native_upscaler_q_perf">
-		<text>Performance (50%)</text>
+		<text>Performance</text>
 	</string>
 	<string id="ui_mm_lst_native_upscaler_q_ultraperf">
-		<text>Ultra Performance (33%)</text>
+		<text>Ultra Performance</text>
 	</string>
 	<string id="ui_mm_lst_native_dlss_preset_default">
-		<text>Default (Auto)</text>
+		<text>Auto</text>
 	</string>
 	<string id="ui_mm_lst_native_dlss_preset_auto_fast">
-		<text>Auto (Recommended - Fast)</text>
+		<text>Auto (Recommended)</text>
 	</string>
 	<string id="ui_mm_lst_native_dlss_preset_auto_45">
-		<text>Auto (Max Quality)</text>
+		<text>Auto (Quality)</text>
 	</string>
 	<string id="ui_mm_lst_native_dlss_preset_e">
-		<text>Preset E (Fast CNN)</text>
+		<text>Preset E (CNN)</text>
 	</string>
 	<string id="ui_mm_lst_native_dlss_preset_f">
-		<text>Preset F (Classic)</text>
+		<text>Preset F (CNN)</text>
 	</string>
 	<string id="ui_mm_lst_native_dlss_preset_j">
 		<text>Preset J (Transformer v1)</text>
 	</string>
 	<string id="ui_mm_lst_native_dlss_preset_k">
-		<text>Preset K (Fast Transformer)</text>
+		<text>Preset K (Transformer)</text>
 	</string>
 	<string id="ui_mm_lst_native_dlss_preset_l">
-		<text>Preset L (Ultra Perf Detail)</text>
+		<text>Preset L (Ultra Perf)</text>
 	</string>
 	<string id="ui_mm_lst_native_dlss_preset_m">
-		<text>Preset M (Perf Detail)</text>
+		<text>Preset M (Performance)</text>
 	</string>
 	<string id="ui_mm_lst_native_dlss_fg_2x">
 		<text>On (2x)</text>
@@ -2167,51 +2167,51 @@
 		<text>Skip All Reflections</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_clustered_lights">
-		<text>Dynamic Lighting on Rain &amp; Smoke</text>
+		<text>Dynamic Particle Lighting</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_clustered_lights_desc">
-		<text>Allows flashlights, campfires, anomalies, and lamps to light up falling rain, gunsmoke, and campfire plumes efficiently.\nPerformance impact: Low. Default: On. (r4_clustered_lights)</text>
+		<text>Clustered lighting that lets flashlights, campfires, anomalies, and lamps illuminate falling rain, gunsmoke, and smoke plumes.\nPerformance impact: Low. Default: On. (r4_clustered_lights)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_multiscatter">
-		<text>Soft Fog Light Glow</text>
+		<text>Volumetric Multi-Scattering</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_multiscatter_desc">
-		<text>Adds soft multi-bounce glow inside thick fog and sunbeams so foggy weather looks rich and atmospheric instead of flat grey.\nDefault: 1.0. (r4_volumetric_multiscatter)</text>
+		<text>Adds soft multi-bounce light scattering inside thick fog and sunbeams so foggy weather looks deep and atmospheric instead of flat grey.\nDefault: 1.0. (r4_volumetric_multiscatter)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_height_fog">
-		<text>Low-Lying Valley &amp; Swamp Mist</text>
+		<text>Volumetric Height Fog</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_height_fog_desc">
-		<text>Adds rolling ground-hugging mist across swamps, riverbeds, and valleys while keeping hilltops clearer.\nDefault: 0.75. (r4_volumetric_height_fog)</text>
+		<text>Controls low-lying ground mist in valleys, swamps, and riverbeds while keeping higher elevation clearer.\nDefault: 0.75. (r4_volumetric_height_fog)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_wind">
-		<text>Live Wind &amp; Blast-Reactive Grass</text>
+		<text>Dynamic Wind &amp; Foliage Physics</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_wind_desc">
-		<text>Drives rolling wind waves across grass, trees, and fog, bends grass away from your boots, and flattens foliage outward when grenades explode.\nPerformance impact: Very Low. Default: On. (r4_native_wind)</text>
+		<text>Drives dynamic wind waves across grass, trees, and fog, bends grass around movement, and reacts to grenade blasts and gunfire.\nPerformance impact: Very Low. Default: On. (r4_native_wind)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_wind_strength">
-		<text>Wind Strength</text>
+		<text>Wind Intensity</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_wind_strength_desc">
-		<text>Adjusts how strongly wind gusts sway grass and trees.\nDefault: 1.0. (r4_native_wind_strength)</text>
+		<text>Controls how strongly wind gusts sway grass and trees.\nDefault: 1.0. (r4_native_wind_strength)</text>
 	</string>
 	<string id="ui_mm_modded_exes_optimizations_r__simd_avx2">
-		<text>Modern CPU Vector Speedup (AVX2)</text>
+		<text>AVX2 SIMD Acceleration</text>
 	</string>
 	<string id="ui_mm_modded_exes_optimizations_r__simd_avx2_desc">
-		<text>Uses modern CPU instructions to speed up grass, visibility checks, particles, and character animations. Automatically disabled on CPUs without AVX2.\nDefault: On. (r__simd_avx2)</text>
+		<text>Uses AVX2 CPU vector instructions to accelerate grass, visibility culling, particles, and bone animation. Automatically disabled on CPUs without AVX2.\nDefault: On. (r__simd_avx2)</text>
 	</string>
 	<string id="ui_mm_modded_exes_optimizations_r__anim_lod">
-		<text>Smart Distant Character Animation</text>
+		<text>Distant Animation LOD</text>
 	</string>
 	<string id="ui_mm_modded_exes_optimizations_r__anim_lod_desc">
-		<text>Reduces CPU work on far-away and off-screen stalkers and mutants while keeping nearby and scoped characters at full smoothness.\nDefault: On. (r__anim_lod)</text>
+		<text>Reduces animation update frequency for distant and off-screen stalkers and mutants while keeping nearby and scoped characters at full rate.\nDefault: On. (r__anim_lod)</text>
 	</string>
 	<string id="ui_mm_modded_exes_optimizations_r4_static_shadow_cache">
-		<text>Cache Stationary Lamp &amp; Campfire Shadows</text>
+		<text>Static Light Shadow Cache</text>
 	</string>
 	<string id="ui_mm_modded_exes_optimizations_r4_static_shadow_cache_desc">
-		<text>Reuses shadow maps for stationary campfires and indoor lamps whenever nothing moves near them, boosting FPS in bases and bunkers.\nDefault: On. (r4_static_shadow_cache)</text>
+		<text>Caches shadow maps for stationary lamps and campfires when nothing moves inside their radius, improving FPS in bases and interiors.\nDefault: On. (r4_static_shadow_cache)</text>
 	</string>
 </string_table>

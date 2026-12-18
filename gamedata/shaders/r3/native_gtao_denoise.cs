@@ -23,17 +23,20 @@ void main(uint3 id : SV_DispatchThreadID)
 
 #ifdef USE_MSAA
     float4 centerPos = g_Position.Load(int2(id.xy), 0);
-    float hudMask = g_MotionVectors.Load(int2(id.xy), 0).b;
+    float4 mvCenter  = g_MotionVectors.Load(int2(id.xy), 0);
 #else
     float4 centerPos = g_Position.Load(int3(id.xy, 0));
-    float hudMask = g_MotionVectors.Load(int3(id.xy, 0)).b;
+    float4 mvCenter  = g_MotionVectors.Load(int3(id.xy, 0));
 #endif
     float centerZ = centerPos.z;
     if (centerZ <= 0.001f || isnan(centerZ) || isinf(centerZ))
     {
-        g_GtaoResolved[id.xy] = float4(0.5f, 0.5f, 1.0f, 1.0f);
+        g_GtaoResolved[id.xy] = float4(0.0f, 0.5f, 1.0f, 1.0f);
         return;
     }
+
+    bool isHud = IsAtmosHudTag(mvCenter.b);
+    bool isSkinned = (!isHud) && (abs(mvCenter.b + 0.7f) < 0.05f);
 
     float3 centerN = UnpackGBufNormal(centerPos.xy);
     int2 halfDims = max(int2(vHalfScreenParams.xy), int2(1, 1));
@@ -50,7 +53,7 @@ void main(uint3 id : SV_DispatchThreadID)
     bool hasValidAoBounds = false;
 
     // Full-res 3x3 half-res joint depth+normal bilateral upsample.
-    // Each half-res tap hp was traced at exact full-res pixel min(hp * 2, dims - 1).
+    // Never cross HUD/world boundaries so HUD weapons never bleed AO halos onto nearby walls or ground.
     [unroll]
     for (int dy = -1; dy <= 1; ++dy)
     {
@@ -61,11 +64,13 @@ void main(uint3 id : SV_DispatchThreadID)
             int2 sp = min(hp * 2, int2(dims) - 1);
 #ifdef USE_MSAA
             float4 sPos = g_Position.Load(sp, 0);
+            float  sMvZ = g_MotionVectors.Load(sp, 0).b;
 #else
             float4 sPos = g_Position.Load(int3(sp, 0));
+            float  sMvZ = g_MotionVectors.Load(int3(sp, 0)).b;
 #endif
             float sZ = sPos.z;
-            if (sZ <= 0.001f)
+            if (sZ <= 0.001f || IsAtmosHudTag(sMvZ) != isHud)
                 continue;
 
             float3 sN = UnpackGBufNormal(sPos.xy);
@@ -95,9 +100,10 @@ void main(uint3 id : SV_DispatchThreadID)
         maxAO = filtered.a;
     }
 
-    // Lightweight temporal stabilization with tight spatial neighborhood clamping (zero ghosting)
+    // Depth-rejected + motion-vector temporal stabilization (zero ghost trails behind moving guns or walking NPCs).
+    // .r stores signed linear viewZ (negative for HUD, positive for world, 0 for sky/invalid).
     float temporalWeight = vGtaoExtra.z;
-    if (temporalWeight > 0.001f && hudMask <= 0.5f)
+    if (temporalWeight > 0.001f && !isHud && !isSkinned)
     {
         float2 uv = (float2(id.xy) + 0.5f) * vScreenParams.zw;
         float3 viewPos = ReconstructViewPos(uv, centerZ);
@@ -105,24 +111,53 @@ void main(uint3 id : SV_DispatchThreadID)
         float4 prevClip = mul(float4(worldPos, 1.0f), mPrevViewProj);
         if (prevClip.w > 0.05f)
         {
-            float2 prevNdc = prevClip.xy / prevClip.w;
-            float2 prevUv = float2(prevNdc.x * 0.5f + 0.5f, 0.5f - prevNdc.y * 0.5f);
+            float2 prevUv;
+            if (dot(mvCenter.xy, mvCenter.xy) > 1e-10f)
+            {
+                prevUv = uv - mvCenter.xy;
+            }
+            else
+            {
+                float2 prevNdc = prevClip.xy / prevClip.w;
+                prevUv = float2(prevNdc.x * 0.5f + 0.5f, 0.5f - prevNdc.y * 0.5f);
+            }
+
             if (all(prevUv > 0.002f) && all(prevUv < 0.998f))
             {
-                float4 hist = g_GtaoHistory.SampleLevel(g_SmpLinear, prevUv, 0.0f);
-                if (!any(isnan(hist)) && !any(isinf(hist)))
+                // Verify 2x2 footprint in history buffer: reject immediately if any tap was HUD, sky,
+                // or a different depth (e.g., gun/character disocclusion).
+                float2 fPix = prevUv * float2(dims) - 0.5f;
+                int2 p0 = clamp(int2(floor(fPix)), int2(0, 0), int2(dims) - 1);
+                int2 p1 = min(p0 + int2(1, 1), int2(dims) - 1);
+                float d00 = g_GtaoHistory.Load(int3(p0.x, p0.y, 0)).r;
+                float d10 = g_GtaoHistory.Load(int3(p1.x, p0.y, 0)).r;
+                float d01 = g_GtaoHistory.Load(int3(p0.x, p1.y, 0)).r;
+                float d11 = g_GtaoHistory.Load(int3(p1.x, p1.y, 0)).r;
+
+                float expectedPrevZ = prevClip.w;
+                float minHistZ = min(min(d00, d10), min(d01, d11));
+                float maxHistZ = max(max(d00, d10), max(d01, d11));
+                float maxDepthErr = max(abs(minHistZ - expectedPrevZ), abs(maxHistZ - expectedPrevZ))
+                                  / max(expectedPrevZ, 0.25f);
+
+                if (minHistZ > 0.001f && maxDepthErr < 0.08f)
                 {
-                    float pad = 0.06f;
-                    hist.a = clamp(hist.a, saturate(minAO - pad), saturate(maxAO + pad));
-                    float2 vel = abs(prevUv - uv) * vScreenParams.xy;
-                    float velReject = saturate(1.0f - length(vel) * 0.03f);
-                    float wBlend = temporalWeight * velReject;
-                    filtered.a = lerp(filtered.a, hist.a, wBlend);
-                    filtered.rgb = normalize(lerp(filtered.rgb * 2.0f - 1.0f, hist.rgb * 2.0f - 1.0f, wBlend * 0.6f)) * 0.5f + 0.5f;
+                    float4 hist = g_GtaoHistory.SampleLevel(g_SmpLinear, prevUv, 0.0f);
+                    if (!any(isnan(hist)) && !any(isinf(hist)))
+                    {
+                        float pad = 0.02f;
+                        hist.a = clamp(hist.a, saturate(minAO - pad), saturate(maxAO + pad));
+                        float2 vel = abs(prevUv - uv) * vScreenParams.xy;
+                        float velReject = saturate(1.0f - length(vel) * 0.04f);
+                        float depthReject = 1.0f - smoothstep(0.03f, 0.08f, maxDepthErr);
+                        float wBlend = temporalWeight * velReject * depthReject;
+                        filtered.a = lerp(filtered.a, hist.a, wBlend);
+                    }
                 }
             }
         }
     }
 
-    g_GtaoResolved[id.xy] = float4(saturate(filtered.rgb), saturate(filtered.a));
+    float signedZ = isHud ? -centerZ : centerZ;
+    g_GtaoResolved[id.xy] = float4(signedZ, saturate(filtered.gb), saturate(filtered.a));
 }

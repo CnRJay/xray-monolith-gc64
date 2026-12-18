@@ -47,7 +47,7 @@ void main(uint3 id : SV_DispatchThreadID)
 #endif
 
     float viewZ = gpos.z;
-    if (viewZ <= 0.15f || viewZ > 110.0f || hudM > 0.5f || isnan(viewZ) || isinf(viewZ))
+    if (viewZ <= 0.15f || viewZ > 110.0f || WGI_IsHudTag(hudM) || isnan(viewZ) || isinf(viewZ))
         return;
 
     float2 uv = (float2(pix) + 0.5f) * vScreenParams.zw;
@@ -67,7 +67,7 @@ void main(uint3 id : SV_DispatchThreadID)
     // Include outdoor hemisphere sky bounce gently on exposed world surfaces.
     // Note: on Enhanced Shaders / Atmospherics, gacc.rgb is already post-albedo exitant radiance, so avoid
     // over-squaring directLit while keeping skyBounce physically scaled by albedoLin.
-    float hemi = float((asuint(gpos.w) >> 13u) & 255u) * (1.0f / 254.8f);
+    float hemi = WGI_UnpackHemi(gpos.w);
     float3 skyBounce = (vSkyColor.w < 0.5f) ? (vSkyColor.rgb * (hemi * 0.28f)) : float3(0.0f, 0.0f, 0.0f);
     float3 directExitance = directLit * lerp(float3(1.0f, 1.0f, 1.0f), albedoLin, 0.35f);
     float3 exitance = clamp(directExitance + albedoLin * skyBounce, 0.0f, 4.5f);

@@ -144,8 +144,8 @@ void dxUIRender::Replay(int bucket)
 			Irect rect = cmd.scissor;
 			Irect* pRect = cmd.has_scissor ? &rect : nullptr;
 #if (RENDER == R_R3) || (RENDER == R_R4)
+			StateManager.OverrideScissoring(cmd.has_scissor, cmd.has_scissor ? TRUE : FALSE);
 			RCache.set_Scissor(pRect);
-			StateManager.OverrideScissoring(cmd.has_scissor, TRUE);
 #else
 			RCache.set_Scissor(pRect);
 #endif
@@ -440,8 +440,8 @@ void dxUIRender::SetScissor(Irect* rect)
 		return;
 	}
 #if (RENDER == R_R3) || (RENDER == R_R4)
+	StateManager.OverrideScissoring(rect ? true : false, rect ? TRUE : FALSE);
 	RCache.set_Scissor(rect);
-	StateManager.OverrideScissoring(rect ? true : false, TRUE);
 #else	//	(RENDER == R_R3) || (RENDER == R_R4)
 	RCache.set_Scissor(rect);
 #endif	//	(RENDER == R_R3) || (RENDER == R_R4)

@@ -164,7 +164,7 @@ void CScriptGameObject::play_cycle(LPCSTR anim, bool mix_in)
 	IKinematicsAnimated* sa = smart_cast<IKinematicsAnimated*>(object().Visual());
 	if (sa)
 	{
-		MotionID m = sa->ID_Cycle(anim);
+		MotionID m = sa->ID_Cycle_Safe(anim);
 		if (m) sa->PlayCycle(m, (BOOL)mix_in);
 		else
 		{

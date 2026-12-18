@@ -257,6 +257,7 @@ public:
 	ref_rt rt_scene_aa;
 	ref_rt rt_scene_final;
 	ref_rt rt_upscaled_pos;
+	ref_rt rt_upscaled_pos_copy;
 	ref_rt rt_upscaled_heat;
 	ref_rt rt_3dssmask;
 	ref_rt rt_ssfx_rain_ripples;

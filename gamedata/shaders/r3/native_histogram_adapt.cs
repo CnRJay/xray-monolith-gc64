@@ -36,10 +36,10 @@ void main(uint gIdx : SV_GroupIndex)
         float avgLum = 0.0f;
         if (totalWeight > 1.0f)
         {
-            // Trim only extreme 6% pitch-black corners and 6% sun/muzzle-flash glare spikes so exposure
-            // stays rock-steady without discarding 20%+ of the sky and overexposing daylight scenes.
-            float loCut = totalWeight * 0.06f;
-            float hiCut = totalWeight * 0.94f;
+            // Trim only extreme 4% pitch-black corners and 4% sun/muzzle-flash glare spikes so exposure
+            // stays rock-steady while matching stock/modpack brightness calibration across all weather presets.
+            float loCut = totalWeight * 0.04f;
+            float hiCut = totalWeight * 0.96f;
             float accumW = 0.0f;
             float keptW = 0.0f;
             float keptLogSum = 0.0f;
@@ -80,14 +80,12 @@ void main(uint gIdx : SV_GroupIndex)
         // Exact X-Ray MiddleGray blend formula from bloom_luminance_3.ps:
         // _result = lerp((1, 0, 1), (middleGray, 1, lowLum), tmAmount)
         // scale   = _result.x / (avgLum * _result.y + _result.z)
+        // Preserve full headroom (up to 12.0x) so shader-pack presets (e.g. middleGray=2.0, lowLum=0.45 -> 4.44x)
+        // never get artificially dark-capped in overcast weather, interiors, dusk, or night.
         float mgX = lerp(1.0f, middleGray, tmAmount);
         float mgY = tmAmount;
         float mgZ = lerp(1.0f, lowLum, tmAmount);
-        float targetScale = mgX / max(avgLum * mgY + mgZ, 0.01f);
-
-        // Gentle scotopic ceiling in truly pitch-black bunkers/midnight; keep daylight tightly calibrated
-        float darkDamp = lerp(0.86f, 1.0f, smoothstep(0.008f, 0.08f, avgLum));
-        targetScale = clamp(targetScale * darkDamp, 0.20f, 2.5f);
+        float targetScale = clamp(mgX / max(avgLum * mgY + mgZ, 0.01f), 0.05f, 12.0f);
 
         float prevScale = g_PrevLumTex.Load(int3(0, 0, 0)).x;
         if (!isfinite(prevScale) || prevScale < 0.02f || prevScale > 20.0f)
@@ -98,6 +96,6 @@ void main(uint gIdx : SV_GroupIndex)
         float alpha = saturate(1.0f - exp(-adaptDt * speedMult * 3.0f));
         float adapted = lerp(prevScale, targetScale, alpha);
 
-        g_ExposureOut[uint2(0, 0)] = clamp(adapted, 0.20f, 2.5f);
+        g_ExposureOut[uint2(0, 0)] = clamp(adapted, 0.05f, 12.0f);
     }
 }

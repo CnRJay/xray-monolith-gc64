@@ -939,6 +939,8 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 			rt_scene_aa = createUnique(r2_RT_scene_aa, dw, dh, finalFmt);
 			rt_scene_final = createUnique(r2_RT_scene_final, dw, dh, finalFmt);
 			rt_upscaled_pos = createUnique(r2_RT_upscaled_pos, dw, dh, D3DFMT_A16B16G16R16F);
+			if (dw != w || dh != h)
+				rt_upscaled_pos_copy = createUnique(r2_RT_upscaled_pos_copy, dw, dh, D3DFMT_A16B16G16R16F);
 			rt_upscaled_heat = createUnique(r2_RT_upscaled_heat, dw, dh, D3DFMT_A8R8G8B8);
 			rt_3dssmask = createUnique(r2_RT_3dssmask, w, h, D3DFMT_A8R8G8B8);
 

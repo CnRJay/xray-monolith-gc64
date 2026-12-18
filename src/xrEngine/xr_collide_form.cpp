@@ -135,27 +135,54 @@ CCF_Skeleton::CCF_Skeleton(CObject* O) : ICollisionForm(O, cftObject)
 	bv_box.set(pVisual->getVisData().box);
 	bv_box.getsphere(bv_sphere.P, bv_sphere.R);
 	vis_mask = 0;
+	cached_visual = nullptr;
+	cached_visual_tl = pVisual;
 	dwFrame = 0;
 	dwFrameTL = 0;
 }
 
-CCF_Skeleton::CCF_Skeleton(script_attachment* O) : ICollisionForm(O, cftObject){}
+CCF_Skeleton::CCF_Skeleton(script_attachment* O) : ICollisionForm(O, cftObject)
+{
+	vis_mask = 0;
+	cached_visual = nullptr;
+	cached_visual_tl = nullptr;
+	dwFrame = 0;
+	dwFrameTL = 0;
+}
 
 void CCF_Skeleton::BuildState()
 {
-	IRenderVisual* pVisual = owner->Visual();
+	IRenderVisual* pVisual = owner ? owner->Visual() : nullptr;
+	if (!pVisual) return;
 	IKinematics* K = PKinematics(pVisual);
+	if (!K) return;
 	//K->CalculateBones();
 	const Fmatrix& L2W = owner->XFORM();
 
 	xrSRWLockGuard guard(&build_lock, false);
-	dwFrame = Device.dwFrame;
-	if (vis_mask != K->LL_GetBonesVisible())
+	const u64 cur_mask = K->LL_GetBonesVisible();
+	const bool need_rebuild = (cached_visual != pVisual) || (vis_mask != cur_mask);
+
+	// Non-blocking: BuildState runs inside the IK callback from CalculateBones, which already
+	// holds the current skeleton's UCalc_Mutex; a blocking acquire of this neighbour skeleton's
+	// lock could cross-lock two objects in opposite order on two threads (AB-BA deadlock). If
+	// it's mid-recalc elsewhere, keep the previous frame's clean world-space elements instead of
+	// overwriting them with live-mutating bone transforms, and leave dwFrame unstamped to retry.
+	xrCriticalSectionTryGuard g(K->UCalc_Mutex);
+	if (!g.owns_lock() && !need_rebuild && !elements.empty())
+		return;
+
+	if (need_rebuild)
 	{
-		vis_mask = K->LL_GetBonesVisible();
+		cached_visual = pVisual;
+		vis_mask = cur_mask;
 		elements.clear_not_free();
-		bv_box.set(pVisual->getVisData().box);
-		bv_box.getsphere(bv_sphere.P, bv_sphere.R);
+		const Fbox& vis_box = pVisual->getVisData().box;
+		if (_valid(vis_box.min) && _valid(vis_box.max))
+		{
+			bv_box.set(vis_box);
+			bv_box.getsphere(bv_sphere.P, bv_sphere.R);
+		}
 		for (u16 i = 0; i < K->LL_BoneCount(); i++)
 		{
 			if (!K->LL_GetBoneVisible(i)) continue;
@@ -166,11 +193,6 @@ void CCF_Skeleton::BuildState()
 		}
 	}
 
-    // Non-blocking: BuildState runs inside the IK callback from CalculateBones, which already
-    // holds the current skeleton's UCalc_Mutex; a blocking acquire of this neighbour skeleton's
-    // lock could cross-lock two objects in opposite order on two threads (AB-BA deadlock). If
-    // it's mid-recalc elsewhere, read its 1-frame-stale transforms instead of blocking.
-    xrCriticalSectionTryGuard g(K->UCalc_Mutex);
 	for (ElementVecIt I = elements.begin(); I != elements.end(); I++)
 	{
 		if (!I->valid()) continue;
@@ -198,6 +220,11 @@ void CCF_Skeleton::BuildState()
 				// check matrix validity
 				if (!b)
 				{
+					if (!g.owns_lock())
+					{
+						// Transform was read without UCalc_Mutex while CalculateBones was writing it; retry next query.
+						continue;
+					}
 					Msg("! ERROR: invalid bone xform . Bone disabled.");
 					Msg("! ERROR: bone_id=[%d], world_pos[%f,%f,%f]", I->elem_id, VPUSH(TW.c));
 					Msg("visual name %s", owner->cNameVisual().c_str());
@@ -230,33 +257,89 @@ void CCF_Skeleton::BuildState()
 			break;
 		}
 	}
+
+	if (g.owns_lock())
+		dwFrame = Device.dwFrame;
 }
 
 void CCF_Skeleton::BuildTopLevel()
 {
-	IRenderVisual* K = owner->Visual();
-	vis_data& vis = K->getVisData();
+	IRenderVisual* pVisual = owner ? owner->Visual() : nullptr;
+	if (!pVisual) return;
+
+	IKinematics* K = PKinematics(pVisual);
+	Fbox B;
+	Fsphere S;
+	bool locked_bones = true;
+	if (K)
+	{
+		xrCriticalSectionTryGuard g(K->UCalc_Mutex);
+		locked_bones = g.owns_lock();
+		if (!locked_bones)
+		{
+			xrSRWLockGuard guard(&build_lock, true);
+			if (cached_visual_tl == pVisual && _valid(bv_sphere) && bv_sphere.R > EPS_S)
+				return;
+		}
+		const vis_data& vis = pVisual->getVisData();
+		B = vis.box;
+		S = vis.sphere;
+	}
+	else
+	{
+		const vis_data& vis = pVisual->getVisData();
+		B = vis.box;
+		S = vis.sphere;
+	}
+
+	if (!_valid(B.min) || !_valid(B.max) || !_valid(S) || S.R <= EPS_S)
+		return;
 
 	xrSRWLockGuard guard(&build_lock, false);
-	dwFrameTL = Device.dwFrame;
-	Fbox& B = vis.box;
-	bv_box.min.average(B.min);
-	bv_box.max.average(B.max);
-	bv_box.grow(0.05f);
-	bv_sphere.P.average(vis.sphere.P);
-	bv_sphere.R += vis.sphere.R;
-	bv_sphere.R *= 0.5f;
+	if (locked_bones)
+		dwFrameTL = Device.dwFrame;
+
+	if (cached_visual_tl != pVisual || !_valid(bv_box.min) || !_valid(bv_box.max) || !_valid(bv_sphere) || bv_sphere.R <= EPS_S)
+	{
+		cached_visual_tl = pVisual;
+		bv_box.set(B);
+		bv_box.grow(0.05f);
+		bv_sphere.set(S);
+	}
+	else
+	{
+		bv_box.min.average(B.min);
+		bv_box.max.average(B.max);
+		bv_box.grow(0.05f);
+		bv_sphere.P.average(S.P);
+		bv_sphere.R += S.R;
+		bv_sphere.R *= 0.5f;
+	}
 	VERIFY(_valid(bv_sphere));
 }
 
 BOOL CCF_Skeleton::_RayQuery(const collide::ray_defs& Q, collide::rq_results& R)
 {
 	PROF_EVENT("CCF_Skeleton::_RayQuery", PROF_CAT(Physics));
-	if (dwFrameTL != Device.dwFrame) BuildTopLevel();
+	IRenderVisual* pVisual = owner ? owner->Visual() : nullptr;
+	if (!pVisual) return FALSE;
+	IKinematics* K = PKinematics(pVisual);
+	if (!K) return FALSE;
 
-
+	bool need_tl = false;
 	Fsphere w_bv_sphere;
 	{
+		xrSRWLockGuard guard(&build_lock, true);
+		need_tl = (dwFrameTL != Device.dwFrame) || (cached_visual_tl != pVisual);
+		if (!need_tl)
+		{
+			owner->XFORM().transform_tiny(w_bv_sphere.P, bv_sphere.P);
+			w_bv_sphere.R = bv_sphere.R;
+		}
+	}
+	if (need_tl)
+	{
+		BuildTopLevel();
 		xrSRWLockGuard guard(&build_lock, true);
 		owner->XFORM().transform_tiny(w_bv_sphere.P, bv_sphere.P);
 		w_bv_sphere.R = bv_sphere.R;
@@ -269,17 +352,12 @@ BOOL CCF_Skeleton::_RayQuery(const collide::ray_defs& Q, collide::rq_results& R)
 	Fsphere::ERP_Result res = w_bv_sphere.intersect(Q.start, Q.dir, tgt_dist, quant, aft);
 	if ((Fsphere::rpNone == res) || ((Fsphere::rpOriginOutside == res) && (aft[0] > tgt_dist))) return FALSE;
 
-	if (dwFrame != Device.dwFrame) BuildState();
-	else
+	bool need_state = false;
 	{
-		IKinematics* K = PKinematics(owner->Visual());
-		if (K->LL_GetBonesVisible() != vis_mask)
-		{
-			// Model changed between ray-picks
-			dwFrame = Device.dwFrame - 1;
-			BuildState();
-		}
+		xrSRWLockGuard guard(&build_lock, true);
+		need_state = (dwFrame != Device.dwFrame) || (cached_visual != pVisual) || (K->LL_GetBonesVisible() != vis_mask);
 	}
+	if (need_state) BuildState();
 
 	BOOL bHIT = FALSE;
 	xrSRWLockGuard guard(&build_lock, true);
@@ -533,6 +611,14 @@ BOOL CCF_Shape::Contact(CObject* O)
 		O->XFORM().transform_tiny(S.P);
 	}
 	else return FALSE;
+
+	// Guard against NaN / +Inf object spheres bypassing all 6 plane rejection tests below.
+	if (!_valid(S.P) || !_valid(S.R))
+	{
+		Msg("! [CCF_Shape::Contact] rejecting non-finite sphere for '%s' (P=%.2f,%.2f,%.2f R=%.3f) against '%s'",
+			*O->cName(), S.P.x, S.P.y, S.P.z, S.R, Owner() ? *Owner()->cName() : "<null>");
+		return FALSE;
+	}
 
 	// Get our matrix
 	const Fmatrix& XF = Owner()->XFORM();

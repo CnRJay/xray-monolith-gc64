@@ -64,7 +64,7 @@ float4 main(PSIn i) : SV_Target
 
     // Expose volumetric in-scattering with eye adaptation (clamped so shaded foregrounds do not blow out sunlit mist)
     float rawTm = g_Tonemap.Load(int3(0, 0, 0)).x;
-    float tmScale = (isnan(rawTm) || isinf(rawTm)) ? 1.0f : clamp(rawTm, 0.25f, 1.6f);
+    float tmScale = (isnan(rawTm) || isinf(rawTm)) ? 1.0f : clamp(rawTm, 0.25f, 2.4f);
     vol.rgb *= tmScale;
 
     // Soft sky blend preserves skybox luminance while keeping volumetric sunbeams visible against the sky

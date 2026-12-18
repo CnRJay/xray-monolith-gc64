@@ -75,6 +75,8 @@ void CUIStaticItem::RenderInternal(const Fvector2& in_pos)
 
 	Fvector2 ts;
 	UIRender->GetActiveTextureResolution(ts);
+	if (ts.x <= 0.0f || ts.y <= 0.0f)
+		return;
 
 	if (!uFlags.test(flValidSize))
 		SetSize(ts);
@@ -171,6 +173,8 @@ void CUIStaticItem::RenderInternal(float angle)
 	Fvector2 hp;
 
 	UIRender->GetActiveTextureResolution(ts);
+	if (ts.x <= 0.0f || ts.y <= 0.0f)
+		return;
 	hp.set(0.5f / ts.x, 0.5f / ts.y);
 
 	if (!uFlags.test(flValidSize))
@@ -285,7 +289,22 @@ void CUIStaticItem::Render()
 void CUIStaticItem::RenderClipped(const Frect& clip_client_rect)
 {
 	VERIFY(g_bRendering);
-	if (!uFlags.test(flValidSize) || vSize.x <= 0.0f || vSize.y <= 0.0f)
+
+	bool shader_bound = false;
+	Fvector2 ts;
+	if (!uFlags.test(flValidSize))
+	{
+		UIRender->SetShader(*hShader);
+		UIRender->GetActiveTextureResolution(ts);
+		if (ts.x <= 0.0f || ts.y <= 0.0f)
+			return;
+		shader_bound = true;
+		if (!uFlags.test(flValidTextureRect))
+			SetTextureRect(Frect().set(0, 0, ts.x, ts.y));
+		SetSize(Fvector2().set(TextureRect.width(), TextureRect.height()));
+	}
+
+	if (vSize.x <= 0.0f || vSize.y <= 0.0f)
 		return;
 
 	const float x0 = vPos.x;
@@ -307,12 +326,15 @@ void CUIStaticItem::RenderClipped(const Frect& clip_client_rect)
 			return;
 	}
 
-	UIRender->SetShader(*hShader);
-
-	Fvector2 ts;
-	UIRender->GetActiveTextureResolution(ts);
-	if (!uFlags.test(flValidTextureRect))
-		SetTextureRect(Frect().set(0, 0, ts.x, ts.y));
+	if (!shader_bound)
+	{
+		UIRender->SetShader(*hShader);
+		UIRender->GetActiveTextureResolution(ts);
+		if (ts.x <= 0.0f || ts.y <= 0.0f)
+			return;
+		if (!uFlags.test(flValidTextureRect))
+			SetTextureRect(Frect().set(0, 0, ts.x, ts.y));
+	}
 
 	Fvector2 pos;
 	UI().ClientToScreenScaled(pos, x0, y0);

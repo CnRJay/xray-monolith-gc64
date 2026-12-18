@@ -301,14 +301,25 @@ void CRender::EnsureMainRenderScale()
 			ps_r4_upscaler, ps_r4_upscaler_quality, dispW, dispH, renderW, renderH);
 	}
 
-	// Automatic negative texture mip-LOD bias while rendering below display resolution
-	// keeps world/weapon textures crisp at native detail when DLSS / FSR upscales.
+	// Automatic negative texture mip-LOD bias while temporal AA or upscaling is active:
+	// - When rendering below display resolution (DLSS/FSR), bias by log2(scale) - 0.5.
+	// - At 100% native resolution (TAA / DLAA / FSR Native AA), apply a -0.5 mip bias to compensate
+	//   for temporal sub-pixel filtering so distant concrete, brick, and terrain textures stay sharp.
 	float targetBias = ps_r__tf_Mipbias;
-	if (ps_r4_upscaler_automipmap && renderW < dispW)
+	const bool temporalAaActive = (ps_r4_native_graphics != 0) &&
+		((ps_r4_upscaler >= 2) || (ps_r4_upscaler == 1 && ps_r4_native_taa != 0));
+	if (ps_r4_upscaler_automipmap && temporalAaActive)
 	{
-		const float ratio = float(renderW) / float(dispW);
-		const float scaleBias = log2f(ratio);
-		targetBias = clampr(_min(ps_r__tf_Mipbias + scaleBias, scaleBias - 0.5f), -3.0f, 0.0f);
+		if (renderW < dispW)
+		{
+			const float ratio = float(renderW) / float(dispW);
+			const float scaleBias = log2f(ratio);
+			targetBias = clampr(_min(ps_r__tf_Mipbias + scaleBias, scaleBias - 0.5f), -3.0f, 0.0f);
+		}
+		else
+		{
+			targetBias = clampr(ps_r__tf_Mipbias - 0.5f, -3.0f, 0.0f);
+		}
 	}
 	if (_abs(targetBias - m_lastAppliedMipBias) > 1e-3f)
 	{
@@ -1354,7 +1365,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 					Target->rt_ssfx_motion_vectors->pRT, depthDsv,
 					Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight);
 			}
-			Target->m_native_gfx->BuildHiZPyramid(posSrv, Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
+			Target->m_native_gfx->BuildHiZPyramid(posSrv, mvSrv, Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
 				RImplementation.o.dx10_msaa != 0, svp_pass);
 
 			if (!svp_pass && Target->m_native_wind && Target->m_native_gfx->HasHiZThisFrame())
@@ -1826,8 +1837,8 @@ void CRender::FlushUI3DIconAtlas()
 		return;
 	}
 
+	StateManager.OverrideScissoring(FALSE, FALSE);
 	RCache.set_Scissor(nullptr);
-	StateManager.OverrideScissoring(FALSE, TRUE);
 	RCache.set_Stencil(FALSE);
 	RCache.set_ColorWriteEnable();
 

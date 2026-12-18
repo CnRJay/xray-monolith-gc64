@@ -181,6 +181,7 @@ float infrared(gbuffer_data gbd, float2 HPos, float2 Tex0)
 #define RT_FLAT_SCREEN 8
 #define RT_DFP 9
 #define RT_DFP_ALT 10
+#define RT_DFP_3 11
 #define RT_MARK_MAGNIFIER 12
 
 #define IT_NONE 0

@@ -85,7 +85,7 @@ float4 main(PSIn i) : SV_Target0
     float creviceWeight = lerp(0.10f, 1.0f, ao * ao);
 
     uint packed = asuint(cPos.w);
-    float hemi = float((packed >> 13u) & 255u) * (1.0f / 254.8f);
+    float hemi = WGI_UnpackHemi(cPos.w);
     uint packedMtl = ((packed >> 21u) & 15u) + (((packed & 0x80000000u) == 0u) ? 0u : 16u);
     float mtl = float(packedMtl) * (1.0f / 31.0f) * 1.333333333f;
     bool isFoliage = (abs(mtl - 0.47451f) <= 0.055f) || (abs(mtl - 0.15f) <= 0.045f) || (abs(mtl - 1.182796f) <= 0.032f);

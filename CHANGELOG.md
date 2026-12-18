@@ -6,6 +6,55 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [Unreleased]
+
+**Fixes**
+- Fixed dark halos and ghosting trails around held weapons and moving characters with native ambient occlusion (`r4_native_gtao`) and native TAA (`r4_native_taa`)
+- Fixed oversharpened fence/roof edges and slightly soft distant textures when using TAA (fixed RCAS anti-ringing, tuned TAA blending, and added automatic mipmap bias for TAA/DLAA/FSR Native AA)
+- Fixed overly dark lighting and atmosphere on Atmospherics 2.69 and G.A.M.M.A. (fixed G-Buffer normal/hemi decoding, removed the low auto-exposure cap, restored `r2_sun_lumscale` for affected configs, and rebalanced AO and volumetric fog brightness)
+- Fixed heat/anomaly distortion blur and optional Atmospherics clarity sampling a blank blur buffer when native bloom and volumetric fog are enabled
+
+---
+
+## [1.0.2] - 2026-12-17
+
+**New**
+- Added native engine-side prone fix (your character body, bullet hitboxes, shadow, and NPC line-of-sight now physically lie flat when prone, works on all outfits with no extra mods needed)
+- Added True PIP support for 3-channel dual focal plane reticles and flipped-lens thermal scopes
+
+**Fixes**
+- Fixed pause menu music and script sounds leaking or overlapping into gameplay after loading a save on the same map
+- Fixed Looting Takes Time Redux item silhouettes and loading spinners not showing up
+- Fixed Mags Reloaded magazine loading spinners not showing up
+- Fixed save-load crashes when a modpack update removes or disables a mod with leftover objects in an existing save (like disabling First Person Visible Body in G.A.M.M.A.)
+- Fixed digital/thermal screen scopes (EOTS-62/ThermX Eliminator, Gauss Rifle scope, etc.) showing black top/bottom bars and a shrunken reticle with True PIP on
+- Fixed thermal scopes rendering completely black when True PIP is off and DLSS/FSR upscaling is on
+- Fixed wet roads and puddles suddenly darkening when looking down with native reflections (`r4_native_ssr`) enabled
+
+---
+
+## [1.0.1] - 2026-12-17
+
+Bugfix release addressing post-1.0.0 reports across level transitions, AI, UI, scopes, shadows, and modpack compatibility.
+
+**Fixes:**
+- Fixed certain level transitions (Agroprom to Garbage, Agroprom to Yantar, Dead City to Army Warehouses) bouncing you right back to the previous level on load.
+- Fixed companions and nearby NPCs stopping or lagging behind when out of view behind the player.
+- Fixed hit registration issues on save load where bullets could pass through characters, and fixed high object IDs getting truncated in script bullet callbacks on long saves.
+- Fixed crashes when a custom outfit or mod requests a missing animation (now logs a warning instead of crashing).
+- Fixed the BHS HUD radiation bar staying empty while taking radiation damage.
+- Fixed the equipment panel background turning transparent when moving a single multi-use item (like repair kits or vodka) in the inventory.
+- Fixed invisible 3D weapon icons in the inventory (such as with Attachable Tacticoolness / OWC) with decoupled rendering enabled, in both direct and atlas modes (`r4_atlas 0` and `1`).
+- Fixed DLSS/FSR settings resetting back to Screen Space Shaders 24 MCM values on launch after changing them in the Modded Exes Upscaling menu.
+- Fixed weapon barrels and attachments disappearing inside True PIP scopes when aiming down at grass or nearby ground.
+- Fixed flat-screen thermal scopes (like the ECHO 1-2x30mm) showing a circular cutout in the corners and appearing too zoomed out, and fixed oversized reticles on dual focal plane scopes (like the March-F Shorty).
+- Fixed grass shadows disappearing or flickering while panning the camera left and right.
+- Fixed the held weapon shadow floating in front of your body shadow when first-person legs (`g_legs 1`) are enabled.
+- Fixed indoor doorway and stairwell walls briefly disappearing at certain viewing angles (such as the 100 Rads Bar entrance).
+- Fixed bright grey puddle reflections bleeding through shallow water in Great Swamps with SSS 24 water.
+
+---
+
 ## [1.0.0] - 2026-12-16
 
 First official 1.0 release for Anomaly 1.5.3 (DX11). Built for big modpacks like G.A.M.M.A. with higher FPS, smoother combat, faster loading, 64-bit script memory, DLSS/FSR, upgraded lighting, and True PIP scopes.

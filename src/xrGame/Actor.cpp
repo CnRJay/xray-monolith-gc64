@@ -183,6 +183,10 @@ CActor::CActor() : CEntityAlive(), current_ik_cam_shift(0)
 
 	m_fFallTime = s_fFallTime;
 	m_bAnimTorsoPlayed = false;
+	m_fProneFactor = 0.f;
+	m_fProneCrawlPhase = 0.f;
+	m_fProneCrawlBlend = 0.f;
+	m_prone_script_motion.invalidate();
 
 	m_pPhysicsShell = NULL;
 
@@ -1203,6 +1207,7 @@ void CActor::UpdateCL()
 	CWeapon* pWeapon = smart_cast<CWeapon*>(inventory().ActiveItem());
 
 	cam_Update(float(Device.dwTimeDelta) / 1000.0f, currentFOV());
+	UpdatePronePose(float(Device.dwTimeDelta) / 1000.0f);
     m_legs_controller.update(this);
 
 #ifdef STATIONARYMGUN_NEW
@@ -1562,9 +1567,23 @@ bool CActor::attach_Vehicle(CHolderCustom *object, bool bForce)
 				destroy_physics_shell(actor_camera_shell);
 
 			IKinematics *K = smart_cast<IKinematics *>(Visual());
+			u16 prone_root = K->LL_BoneID("bip01");
+			if (prone_root == BI_NONE) prone_root = K->LL_BoneID("bip01_pelvis");
+			if (prone_root != BI_NONE) K->LL_GetBoneInstance(prone_root).reset_callback();
+			u16 l_thigh = K->LL_BoneID("bip01_l_thigh");
+			if (l_thigh != BI_NONE) K->LL_GetBoneInstance(l_thigh).reset_callback();
+			u16 r_thigh = K->LL_BoneID("bip01_r_thigh");
+			if (r_thigh != BI_NONE) K->LL_GetBoneInstance(r_thigh).reset_callback();
+			u16 l_calf = K->LL_BoneID("bip01_l_calf");
+			if (l_calf != BI_NONE) K->LL_GetBoneInstance(l_calf).reset_callback();
+			u16 r_calf = K->LL_BoneID("bip01_r_calf");
+			if (r_calf != BI_NONE) K->LL_GetBoneInstance(r_calf).reset_callback();
 			K->LL_GetBoneInstance(K->LL_BoneID("bip01_spine")).reset_callback();
 			K->LL_GetBoneInstance(K->LL_BoneID("bip01_spine1")).reset_callback();
 			K->LL_GetBoneInstance(K->LL_BoneID("bip01_spine2")).reset_callback();
+			m_fProneFactor = 0.f;
+			m_fProneCrawlPhase = 0.f;
+			m_fProneCrawlBlend = 0.f;
 
 			CCar *car = smart_cast<CCar *>(object);
 #ifdef CAR_NEW
@@ -2358,7 +2377,12 @@ void CActor::renderable_Render(IDSGraphManager* DM)
                     {
                         auto& v = pItem->object();
                         if (needAdjust)
+                        {
+                            // Compute this frame's world transform before applying the shadow offset;
+                            // otherwise v.renderable_Render() -> UpdateXForm() overwrites the offset.
+                            pItem->UpdateXForm();
                             v.XFORM().c.mad(diff, m);
+                        }
                         v.renderable_Render(DM);
                     }
 
@@ -2374,11 +2398,11 @@ void CActor::renderable_Render(IDSGraphManager* DM)
                         }
                     }
 
-                    // Move bolt
+                    // Move bolt (skip if already adjusted as ActiveItem above)
                     if (inventory().GetActiveSlot() == BOLT_SLOT)
                     {
                         auto bI = inventory().ItemFromSlot(BOLT_SLOT);
-                        if (bI)
+                        if (bI && bI != pItem)
                         {
                             auto& v = bI->object();
                             if (needAdjust)

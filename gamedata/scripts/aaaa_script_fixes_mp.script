@@ -1717,10 +1717,21 @@ function on_loading_screen_dismissed_scheduler_flush_stop()
 end
 
 -- Optimize UICellContainer:Update hover scan (O(1) cached hover + pure-Lua scroll-Y pre-filter)
--- Installed early in on_game_start() so late mods (Inventory Antifreeze, Mags Reloaded, etc.) wrap cleanly on top.
+-- Installed at module-load time (aaaa_* loads first alphabetically during axr_main's script scan)
+-- so all mods that wrap utils_ui.UICellContainer.Update at top-level or in on_game_start()
+-- (e.g. Looting Takes Time Redux, Mags Reloaded, Inventory Antifreeze) chain cleanly on top.
 local function patch_uicellcontainer_update()
 	if not (utils_ui and utils_ui.UICellContainer and utils_ui.UICellContainer.Update) then
 		return
+	end
+
+	-- Never overwrite if another early script already wrapped utils_ui.UICellContainer.Update
+	if debug and debug.getinfo then
+		local info = debug.getinfo(utils_ui.UICellContainer.Update, "S")
+		local src = info and (info.source or info.short_src) or ""
+		if src ~= "" and not string.find(string.lower(src), "utils_ui%.script", 1) then
+			return
+		end
 	end
 
 	local get_time = utils_ui.get_time
@@ -1801,9 +1812,9 @@ local function patch_uicellcontainer_update()
 		return false
 	end
 end
+patch_uicellcontainer_update()
 
 function on_game_start()
-	patch_uicellcontainer_update()
 	RegisterScriptCallback("actor_on_first_update", actor_on_first_update_calculate_rankings)
 	RegisterScriptCallback("actor_on_first_update", actor_on_first_update_register_callbacks)
 
