@@ -122,7 +122,7 @@ void main(uint3 id : SV_DispatchThreadID)
                 prevUv = float2(prevNdc.x * 0.5f + 0.5f, 0.5f - prevNdc.y * 0.5f);
             }
 
-            if (all(prevUv > 0.002f) && all(prevUv < 0.998f))
+            if (all(prevUv > 0.0005f) && all(prevUv < 0.9995f))
             {
                 // Verify 2x2 footprint in history buffer: reject immediately if any tap was HUD, sky,
                 // or a different depth (e.g., gun/character disocclusion).

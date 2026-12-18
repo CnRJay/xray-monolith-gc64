@@ -57,10 +57,13 @@ float4 main(PSIn i) : SV_Target
     }
 
     // Mode 2: Export Hi-Z Contact Shadow visibility into shadow RT (rgb = shadow, a = 1)
+    // Cap blue channel at 254/255 (~0.996078) to match Atmospherics v2.69 ssfx_sss_blur.ps (atmos_sss_out):
+    // accum_sun_near/far treats > 0.994 as 1.0 (full lit) while < 0.998 keeps g_canopy_ss active so
+    // unshadowed grass never snaps bright white at screen edges or open areas.
     if (mode == 2)
     {
         float s = saturate(g_SourceTex.SampleLevel(g_SmpLinear, i.uv, 0.0f).r);
-        return float4(s, s, s, 1.0f);
+        return float4(s, s, min(s, 254.0f / 255.0f), 1.0f);
     }
 
     // Mode 4: Night / Underground dominant dynamic-light contact shadow grounding (multiplicative blend onto scene)

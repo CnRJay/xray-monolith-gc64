@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 **Fixes**
+- Fixed bright white edges on grass near screen borders and disappearing sun shadows near the edges of the screen when looking toward the sun
 - Fixed dark halos and ghosting trails around held weapons and moving characters with native ambient occlusion (`r4_native_gtao`) and native TAA (`r4_native_taa`)
 - Fixed oversharpened fence/roof edges and slightly soft distant textures when using TAA (fixed RCAS anti-ringing, tuned TAA blending, and added automatic mipmap bias for TAA/DLAA/FSR Native AA)
 - Fixed overly dark lighting and atmosphere on Atmospherics 2.69 and G.A.M.M.A. (fixed G-Buffer normal/hemi decoding, removed the low auto-exposure cap, restored `r2_sun_lumscale` for affected configs, and rebalanced AO and volumetric fog brightness)

@@ -14,7 +14,7 @@ public:
 	~CNativeGraphics();
 
 	void Destroy();
-	void InvalidateHistory() { m_prevViewProjValid = false; m_historyValid = false; m_ssrHistoryValid = false; m_taaHistoryValid = false; }
+	void InvalidateHistory() { m_prevViewProjValid = false; m_historyValid = false; m_contactHistoryValid = false; m_ssrHistoryValid = false; m_taaHistoryValid = false; }
 
 	bool IsReady() const { return m_shadersReady && m_width > 0 && m_height > 0; }
 	bool HasHiZThisFrame() const { return m_hizBuiltThisFrame; }
@@ -30,7 +30,7 @@ public:
 	const Fmatrix& GetPrevViewProj() const { return m_prevViewProj; }
 	ID3D11ShaderResourceView* GetSTBNBlueNoiseSrv() const { return m_stbnSrv; }
 	ID3D11ShaderResourceView* GetGtaoSrv() const { return m_gtaoResolvedSrv[m_gtaoCurrentIdx]; }
-	ID3D11ShaderResourceView* GetContactShadowSrv() const { return m_contactResolvedSrv; }
+	ID3D11ShaderResourceView* GetContactShadowSrv() const { return m_contactResolvedSrv[m_contactCurrentIdx]; }
 	ID3D11ShaderResourceView* GetSsrSrv() const { return m_ssrResolvedSrv[m_ssrCurrentIdx]; }
 	u32 GetWidth() const { return m_width; }
 	u32 GetHeight() const { return m_height; }
@@ -166,6 +166,7 @@ private:
 	bool m_ssrBuiltThisFrame = false;
 	bool m_prevViewProjValid = false;
 	bool m_historyValid = false;
+	bool m_contactHistoryValid = false;
 	bool m_ssrHistoryValid = false;
 	bool m_taaHistoryValid = false;
 
@@ -175,6 +176,7 @@ private:
 	u32 m_halfHeight = 0;
 	u32 m_hizMipCount = 0;
 	u32 m_gtaoCurrentIdx = 0;
+	u32 m_contactCurrentIdx = 0;
 	u32 m_ssrCurrentIdx = 0;
 	u32 m_taaCurrentIdx = 0;
 	u32 m_frameCounter = 0;
@@ -278,14 +280,14 @@ private:
 	ID3D11ShaderResourceView* m_gtaoResolvedSrv[2]{};
 	ID3D11UnorderedAccessView* m_gtaoResolvedUav[2]{};
 
-	// Tier 2: Hi-Z Contact Shadows buffers (R8_UNORM)
+	// Tier 2: Hi-Z Contact Shadows buffers (raw R8_UNORM + double-buffered R16G16_FLOAT shadow + signed depth history)
 	ID3D11Texture2D* m_contactRawTex = nullptr;
 	ID3D11ShaderResourceView* m_contactRawSrv = nullptr;
 	ID3D11UnorderedAccessView* m_contactRawUav = nullptr;
 
-	ID3D11Texture2D* m_contactResolvedTex = nullptr;
-	ID3D11ShaderResourceView* m_contactResolvedSrv = nullptr;
-	ID3D11UnorderedAccessView* m_contactResolvedUav = nullptr;
+	ID3D11Texture2D* m_contactResolvedTex[2]{};
+	ID3D11ShaderResourceView* m_contactResolvedSrv[2]{};
+	ID3D11UnorderedAccessView* m_contactResolvedUav[2]{};
 
 	// Tier 3: Stochastic Hi-Z GGX SSR buffers
 	ID3D11Texture2D* m_ssrRawTex = nullptr;
