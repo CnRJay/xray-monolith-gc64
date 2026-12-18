@@ -31,6 +31,7 @@ public:
 	{
 		m_prevViewProjValid = false;
 		m_historyValid = false;
+		m_contactHistoryValid = false;
 		m_ssrHistoryValid = false;
 		m_taaHistoryValid = false;
 	}
@@ -216,6 +217,7 @@ private:
 	bool m_ssrBuiltThisFrame = false;
 	bool m_prevViewProjValid = false;
 	bool m_historyValid = false;
+	bool m_contactHistoryValid = false;
 	bool m_ssrHistoryValid = false;
 	bool m_taaHistoryValid = false;
 
@@ -225,6 +227,7 @@ private:
 	u32 m_halfHeight = 0;
 	u32 m_hizMipCount = 0;
 	u32 m_gtaoCurrentIdx = 0;
+	u32 m_contactCurrentIdx = 0;
 	u32 m_ssrCurrentIdx = 0;
 	u32 m_taaCurrentIdx = 0;
 	u32 m_frameCounter = 0;
@@ -256,7 +259,7 @@ private:
 	xrDX12::CDx12NativeTexture2D m_gtaoRawTex;
 	xrDX12::CDx12NativeTexture2D m_gtaoResolvedTex[2];
 	xrDX12::CDx12NativeTexture2D m_contactRawTex;
-	xrDX12::CDx12NativeTexture2D m_contactResolvedTex;
+	xrDX12::CDx12NativeTexture2D m_contactResolvedTex[2];
 	xrDX12::CDx12NativeTexture2D m_ssrRawTex;
 	xrDX12::CDx12NativeTexture2D m_ssrMetaTex;
 	xrDX12::CDx12NativeTexture2D m_ssrResolvedTex[2];

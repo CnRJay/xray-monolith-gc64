@@ -197,7 +197,7 @@ SSrvBind CNativeGraphics::GetGtaoSrvBind()
 
 SSrvBind CNativeGraphics::GetContactShadowSrvBind()
 {
-	return SSrvBind::FromTex2D(m_contactResolvedTex);
+	return SSrvBind::FromTex2D(m_contactResolvedTex[m_contactCurrentIdx]);
 }
 
 SSrvBind CNativeGraphics::GetSsrSrvBind()
@@ -211,7 +211,7 @@ void CNativeGraphics::ReleaseSizeResources()
 	m_gtaoRawTex.Destroy();
 	for (int i = 0; i < 2; ++i) m_gtaoResolvedTex[i].Destroy();
 	m_contactRawTex.Destroy();
-	m_contactResolvedTex.Destroy();
+	for (int i = 0; i < 2; ++i) m_contactResolvedTex[i].Destroy();
 	m_ssrRawTex.Destroy();
 	m_ssrMetaTex.Destroy();
 	for (int i = 0; i < 2; ++i) m_ssrResolvedTex[i].Destroy();
@@ -233,6 +233,8 @@ void CNativeGraphics::ReleaseSizeResources()
 	m_hizMipCount = 0;
 	m_prevViewProjValid = false;
 	m_historyValid = false;
+	m_contactHistoryValid = false;
+	m_contactCurrentIdx = 0;
 	m_ssrHistoryValid = false;
 	m_taaHistoryValid = false;
 	m_hizBuiltThisFrame = false;
@@ -453,7 +455,8 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	if (!m_hizTex.Create("NativeHiZ", width, height, DXGI_FORMAT_R16G16_FLOAT, mips, true, false, false) ||
 		!m_gtaoResolvedTex[0].Create("NativeGtaoRes0", width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) ||
 		!m_gtaoResolvedTex[1].Create("NativeGtaoRes1", width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) ||
-		!m_contactResolvedTex.Create("NativeContactRes", width, height, DXGI_FORMAT_R8_UNORM, 1, true) ||
+		!m_contactResolvedTex[0].Create("NativeContactRes0", width, height, DXGI_FORMAT_R16G16_FLOAT, 1, true) ||
+		!m_contactResolvedTex[1].Create("NativeContactRes1", width, height, DXGI_FORMAT_R16G16_FLOAT, 1, true) ||
 		!m_ssrResolvedTex[0].Create("NativeSsrRes0", width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) ||
 		!m_ssrResolvedTex[1].Create("NativeSsrRes1", width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) ||
 		!m_taaHistoryTex[0].Create("NativeTaaHist0", width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) ||
@@ -578,7 +581,8 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
 	m_gtaoResolvedTex[0].ClearUavFloat(cmd, 0.0f, 0.5f, 1.0f, 1.0f);
 	m_gtaoResolvedTex[1].ClearUavFloat(cmd, 0.0f, 0.5f, 1.0f, 1.0f);
-	m_contactResolvedTex.ClearUavFloat(cmd, 1.0f, 1.0f, 1.0f, 1.0f);
+	m_contactResolvedTex[0].ClearUavFloat(cmd, 1.0f, 0.0f, 0.0f, 0.0f);
+	m_contactResolvedTex[1].ClearUavFloat(cmd, 1.0f, 0.0f, 0.0f, 0.0f);
 	m_ssrResolvedTex[0].ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
 	m_ssrResolvedTex[1].ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
 	m_taaHistoryTex[0].ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
@@ -849,7 +853,9 @@ void CNativeGraphics::DispatchContactShadows(CDx12RenderTarget* posRt, CDx12Rend
 	const float userLen = clampr(ps_r4_native_contact_shadows_len, 0.2f, 3.0f);
 	const float compatLen = (ps_ssfx_sss.x > 0.05f) ? clampr(ps_ssfx_sss.x, 0.35f, 2.5f) : 1.0f;
 
+	const float contactTemporal = (m_contactHistoryValid && !isSVP) ? 0.45f : 0.0f;
 	m_cbData.vSunDirView.set(sunDirView.x, sunDirView.y, sunDirView.z, sunActive);
+	m_cbData.vGtaoExtra.z = contactTemporal;
 	m_cbData.vGtaoExtra.w = float(m_frameCounter & 63u);
 	m_cbData.vContactParams.set(userLen * compatLen, kStepsByQuality[q], 0.055f, 0.18f * userLen);
 	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, 0.0f, 0.92f);
@@ -873,13 +879,23 @@ void CNativeGraphics::DispatchContactShadows(CDx12RenderTarget* posRt, CDx12Rend
 		DispatchCS(m_shared->csContact.get(), cb, {}, srvs, 4, uavs, 1, smps, 1, gx, gy, 1u);
 	}
 
-	// Pass 2: 3x3 depth+normal edge-preserving bilateral denoise
+	// Pass 2: 3x3 depth+normal edge-preserving bilateral denoise + border-aware temporal stabilization
+	const u32 prevIdx = m_contactCurrentIdx;
+	const u32 curIdx = 1u - prevIdx;
 	{
-		SSrvBind srvs[2] = { SSrvBind::FromTex2D(m_contactRawTex), SSrvBind::FromRT(posRt) };
-		SUavBind uavs[1] = { SUavBind::FromTex2D(m_contactResolvedTex) };
-		DispatchCS(m_shared->csContactDenoise.get(), cb, {}, srvs, 2, uavs, 1, nullptr, 0, gx, gy, 1u);
+		SSrvBind srvs[4] = {
+			SSrvBind::FromTex2D(m_contactRawTex),
+			SSrvBind::FromRT(posRt),
+			SSrvBind::FromTex2D(m_contactResolvedTex[prevIdx]),
+			SSrvBind::FromRT(mvRt)
+		};
+		SUavBind uavs[1] = { SUavBind::FromTex2D(m_contactResolvedTex[curIdx]) };
+		SDescriptorIndex smps[1] = { SmpLinearClamp() };
+		DispatchCS(m_shared->csContactDenoise.get(), cb, {}, srvs, 4, uavs, 1, smps, 1, gx, gy, 1u);
 	}
 
+	m_contactCurrentIdx = curIdx;
+	m_contactHistoryValid = true;
 	m_contactBuiltThisFrame = true;
 }
 
@@ -1010,7 +1026,7 @@ void CNativeGraphics::ExportContactShadows(CDx12RenderTarget* dstRt, u32 width, 
 {
 	if (!m_contactBuiltThisFrame || !dstRt)
 		return;
-	DrawFullscreenApply(dstRt, SSrvBind::FromTex2D(m_contactResolvedTex),
+	DrawFullscreenApply(dstRt, SSrvBind::FromTex2D(m_contactResolvedTex[m_contactCurrentIdx]),
 		SSrvBind::Null(), SSrvBind::Null(), SSrvBind::Null(), width, height, 2, EBlendMode::Replace);
 }
 
@@ -1018,7 +1034,7 @@ void CNativeGraphics::ApplyContactShadowsToAccumulator(CDx12RenderTarget* accumR
 {
 	if (!m_contactBuiltThisFrame || !accumRt)
 		return;
-	DrawFullscreenApply(accumRt, SSrvBind::FromTex2D(m_contactResolvedTex),
+	DrawFullscreenApply(accumRt, SSrvBind::FromTex2D(m_contactResolvedTex[m_contactCurrentIdx]),
 		SSrvBind::Null(), SSrvBind::Null(), SSrvBind::Null(), width, height, 3, EBlendMode::Multiply);
 }
 
@@ -1040,7 +1056,7 @@ void CNativeGraphics::ApplyNightContactShadowsToScene(CDx12RenderTarget* sceneRt
 {
 	if (!m_contactBuiltThisFrame || !sceneRt || !posRt)
 		return;
-	DrawFullscreenApply(sceneRt, SSrvBind::FromTex2D(m_contactResolvedTex),
+	DrawFullscreenApply(sceneRt, SSrvBind::FromTex2D(m_contactResolvedTex[m_contactCurrentIdx]),
 		SSrvBind::FromRT(posRt), SSrvBind::Null(), SSrvBind::Null(), width, height, 4, EBlendMode::Multiply);
 }
 
