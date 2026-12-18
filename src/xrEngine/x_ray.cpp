@@ -328,7 +328,7 @@ void destroyEngine()
 }
 
 extern int psEngineCfgVer;
-static constexpr int CURRENT_ENGINE_CFG_VER = 11;
+static constexpr int CURRENT_ENGINE_CFG_VER = 12;
 
 static void migrateCvar(LPCSTR name, LPCSTR value)
 {
@@ -418,6 +418,14 @@ static void migrateUserConfig()
 			}
 		}
 		psEngineCfgVer = 11;
+	}
+	if (psEngineCfgVer < 12)
+	{
+		// Disable DX12 Mesh Shader G-Buffer Z-Prepass by default: DXIL ms_6_6 and FXC vs_5_0 are not
+		// strictly position-invariant across triangle silhouettes, causing 1px skybox pinholes on
+		// doorways/windows during camera motion. Hardware Mesh Shaders remain ON for sun shadow cascades.
+		migrateCvar("r5_mesh_zprepass", "0");
+		psEngineCfgVer = 12;
 	}
 
 	Msg("* [ConfigMigration] Migrated %s config v%d -> v%d", Console->ConfigFile, oldVer, psEngineCfgVer);

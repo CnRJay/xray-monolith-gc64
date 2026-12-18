@@ -1159,14 +1159,15 @@ bool CMeshletManagerDX12::DispatchGBufferZPrepassMeshShaders(
 		const bool engineTemporalActive = (ps_r4_native_graphics != 0) &&
 			((ps_r4_upscaler >= 2) || (ps_r4_upscaler == 1 && ps_r4_native_taa != 0));
 		const u32 f = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
-		const u32 jw = Device.m_rt_view.dwWidth ? Device.m_rt_view.dwWidth : width;
-		const u32 jh = Device.m_rt_view.dwHeight ? Device.m_rt_view.dwHeight : height;
+		const u32 jw = width ? width : (Device.m_rt_view.dwWidth ? Device.m_rt_view.dwWidth : 1u);
+		const u32 jh = height ? height : (Device.m_rt_view.dwHeight ? Device.m_rt_view.dwHeight : 1u);
 		if (engineTemporalActive)
 		{
 			float jx = 0.0f, jy = 0.0f;
 			GetUpscalerHalton16Px(f, jx, jy);
-			jitterX = jx * (2.0f / float(std::max(jw, 1u)));
-			jitterY = jy * (2.0f / float(std::max(jh, 1u)));
+			const float jitterScale = (ps_r4_upscaler == 1) ? 0.75f : 1.0f;
+			jitterX = (jx * jitterScale) * (2.0f / float(std::max(jw, 1u)));
+			jitterY = (jy * jitterScale) * (2.0f / float(std::max(jh, 1u)));
 		}
 		else if (ps_r4_native_graphics == 0 && ps_ssfx_taa.x > 0.0f && RImplementation.o.ssfx_taa)
 		{
