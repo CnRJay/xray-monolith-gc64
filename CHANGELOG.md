@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [Unreleased]
+
+**Fixes**
+- Fixed terrain puddles looking overly bright and flooded on Melancholy Weathers and standalone SSS 24 setups
+
+---
+
 ## [1.0.3] - 2026-12-18
 
 **New**

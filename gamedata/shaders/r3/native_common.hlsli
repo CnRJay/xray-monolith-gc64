@@ -98,6 +98,12 @@ bool IsAtmosFloraTag(float mvz)
     return (mvz <= -0.45f && mvz >= -0.58f);
 }
 
+bool IsSsfxTerrainTag(float mvz)
+{
+    // SSS24 deffer_terrain_high_flat_d.ps writes SSFX_MAT_TERRAIN (-0.3) in velocity.b while keeping mtl = xmaterial
+    return (mvz <= -0.25f && mvz >= -0.35f);
+}
+
 bool IsAtmosPbrWorldOrHud(float mtl, bool isHud)
 {
     // Atmos 2.69 encodes true PBR in slot 29 (1.247312) for world and slot 0 (0.0) for HUD

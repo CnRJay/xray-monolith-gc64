@@ -219,8 +219,8 @@ void main(uint3 id : SV_DispatchThreadID)
 
     float mtl = UnpackMtl(gpos.w);
     bool isFlora = IsFloraMtl(mtl) || IsAtmosFloraTag(hudMask);
-    // Terrain sentinel covers both stock/SSS24 terrain (slot 31 = 1.3333) and Atmos 2.69 PBR terrain (slot 30 = 1.2903)
-    bool isTerrain = (abs(mtl - 1.311828f) <= 0.030f);
+    // Terrain sentinel covers Atmos 2.69 terrain (mtl 1.2903 / 1.3333) AND standalone SSS24 terrain (velocity.b = -0.3)
+    bool isTerrain = (abs(mtl - 1.311828f) <= 0.030f) || IsSsfxTerrainTag(hudMask);
     bool isAtmosPbrTerrain = (abs(mtl * (31.0f / 1.333333f) - 30.0f) < 0.25f);
     bool isAtmosCloth = (!isTerrain && !isFlora && IsAtmosPbrWorldOrHud(mtl, isHud) && AtmosPbrCloth(gcol));
     if (isAtmosCloth)
@@ -260,9 +260,10 @@ void main(uint3 id : SV_DispatchThreadID)
         }
         else
         {
-            // Atmos 2.69 pseudo-PBR & SSS24 terrain encode puddles in gloss [0.45 .. 0.80] (non-puddle terrain <= 0.44)
+            // Atmos 2.69 pseudo-PBR & SSS24 terrain encode standing puddles in gloss [0.52 .. 0.80]
+            // with normals flattened upward (worldN.y > 0.90), separating them from damp bumpy dirt/mud.
             float3 worldN = normalize(mul(viewN, (float3x3)mInvView));
-            extPuddle = saturate((gloss - 0.45f) / 0.35f) * smoothstep(0.80f, 0.94f, worldN.y);
+            extPuddle = smoothstep(0.52f, 0.78f, gloss) * smoothstep(0.90f, 0.98f, worldN.y);
         }
 
         if (extPuddle <= 0.04f)
@@ -279,9 +280,9 @@ void main(uint3 id : SV_DispatchThreadID)
     }
     else if (maybeExtNonTerrainPuddle)
     {
-        // Standalone SSS24 terrain (xmaterial) or flat standing water outside terrain sentinel
+        // Flat standing water on non-terrain surfaces (asphalt/concrete)
         float3 worldN = normalize(mul(viewN, (float3x3)mInvView));
-        float extPuddle = smoothstep(0.72f, 0.88f, gloss) * smoothstep(0.92f, 0.98f, worldN.y);
+        float extPuddle = smoothstep(0.76f, 0.90f, gloss) * smoothstep(0.94f, 0.99f, worldN.y);
         if (extPuddle > 0.04f)
         {
             puddleMask = extPuddle;
@@ -306,14 +307,14 @@ void main(uint3 id : SV_DispatchThreadID)
 
     if (isPuddle)
     {
-        // Depth-graded water optics:
-        //  - Shallow rim (depth ~0): translucent so wet mud & stones show underneath
-        //  - Deep center (depth ~1): crisp mirror reflection following physical water Fresnel (IOR 1.333)
-        steepSceneFloor = lerp(0.05f, 0.24f, sqrt(puddleDepth));
-        puddleSkyFloor  = lerp(0.04f, 0.18f, sqrt(puddleDepth));
+        // Depth-graded physical water optics (IOR 1.333):
+        //  - Steep lookdown: translucent water so mud/dirt/stones show underneath (no flooded mirror sheet)
+        //  - Shallow grazing angles: crisp mirror reflection driven by physical dielectric Fresnel
+        steepSceneFloor = lerp(0.02f, 0.07f, puddleDepth);
+        puddleSkyFloor  = lerp(0.015f, 0.055f, puddleDepth);
         float puddleFresnel = max(waterFresnel, steepSceneFloor);
-        float depthWeight = lerp(0.65f, 1.0f, sqrt(puddleDepth));
-        reflectWeight = clamp(puddleMask * depthWeight * puddleFresnel * vSsrParams.x, 0.0f, 0.96f) * fogFade * distFade;
+        float depthWeight = lerp(0.35f, 1.0f, puddleDepth);
+        reflectWeight = clamp(puddleMask * depthWeight * puddleFresnel * vSsrParams.x, 0.0f, 0.94f) * fogFade * distFade;
     }
     else
     {
