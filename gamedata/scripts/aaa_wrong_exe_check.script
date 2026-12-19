@@ -1,0 +1,142 @@
+-- Detects when xray-monolith-gc64 gamedata/ is installed but the player launched
+-- the wrong executable (e.g. AnomalyDX11AVX.exe, demonized Modded Exes, or vanilla Anomaly).
+-- Uses only stock Anomaly APIs wrapped in pcall so it works safely on every Anomaly .exe.
+
+local warned_in_log = false
+
+local function get_cvar_string(name)
+	local ok, val = pcall(function()
+		local con = get_console()
+		return con and con:get_string(name) or nil
+	end)
+	if ok then
+		return val
+	end
+	return nil
+end
+
+-- Both cvars exist on xray-monolith-gc64 (DX11 and DX12) and never on vanilla or demonized EXEs.
+local function is_gc64_exe()
+	return (get_cvar_string("engine_cfg_ver") ~= nil)
+		and (get_cvar_string("r4_native_graphics") ~= nil)
+end
+
+local function detect_running_exe_info()
+	local renderer = get_cvar_string("renderer") or "unknown"
+	local renderer_map = {
+		renderer_r1   = "DX8 (renderer_r1)",
+		renderer_r2a  = "DX9 Basic (renderer_r2a)",
+		renderer_r2   = "DX9 (renderer_r2)",
+		renderer_r2_5 = "DX9 Enhanced (renderer_r2.5)",
+		["renderer_r2.5"] = "DX9 Enhanced (renderer_r2.5)",
+		renderer_r3   = "DX10 (renderer_r3)",
+		renderer_r4   = "DX11 (renderer_r4)",
+		renderer_r5   = "DX12 (renderer_r5)",
+	}
+	local renderer_label = renderer_map[renderer] or renderer
+
+	local build_label = "Vanilla Anomaly"
+	local ok_name, modded_name = pcall(function()
+		return get_modded_exes_name and get_modded_exes_name() or nil
+	end)
+	if ok_name and type(modded_name) == "string" and modded_name ~= "" then
+		build_label = modded_name
+	elseif MODDED_EXES_VERSION then
+		build_label = "Modded Exes (" .. tostring(MODDED_EXES_VERSION) .. ")"
+	end
+
+	return build_label, renderer_label
+end
+
+local function log_wrong_exe_banner()
+	if warned_in_log then
+		return
+	end
+	warned_in_log = true
+
+	local build_label, renderer_label = detect_running_exe_info()
+	pcall(function()
+		printf("================================================================================")
+		printf("! [WRONG EXECUTABLE DETECTED] xray-monolith-gc64 gamedata is installed,")
+		printf("! but you are NOT running the xray-monolith-gc64 executable!")
+		printf("! Detected EXE: %s | Renderer: %s", build_label, renderer_label)
+		printf("! Common cause: MO2 is still set to 'Anomaly (DX11-AVX)' (AnomalyDX11AVX.exe)")
+		printf("!               or bin/AnomalyDX11.exe was not overwritten in your Anomaly root.")
+		printf("! Fix: In Mod Organizer 2, select 'Anomaly (DX11)' (or 'Anomaly (DX12)'),")
+		printf("!      and copy bin/ + gamedata/ from the release zip into your Anomaly root.")
+		printf("================================================================================")
+	end)
+end
+
+local function build_popup_text()
+	local build_label, renderer_label = detect_running_exe_info()
+	return "%c[255,255,90,90]WRONG EXECUTABLE DETECTED!%c[default]\n"
+		.. "You installed xray-monolith-gc64 gamedata, but launched\n"
+		.. "the wrong .exe (" .. build_label .. " / " .. renderer_label .. ").\n\n"
+		.. "In Mod Organizer 2, switch the launch dropdown from\n"
+		.. "\"Anomaly (DX11-AVX)\" to \"Anomaly (DX11)\" (or DX12)\n"
+		.. "and make sure you copied bin/ into your Anomaly folder.\n"
+		.. "Continuing with the wrong .exe will cause crashes."
+end
+
+local function show_main_menu_popup(menu)
+	pcall(function()
+		if not (menu and menu.message_box) then
+			return
+		end
+		menu.mbox_mode = 0
+		menu.message_box:InitMessageBox("message_box_error")
+		menu.message_box:SetText(build_popup_text())
+		menu.message_box:ShowDialog(true)
+	end)
+end
+
+local function on_main_menu_init(menu)
+	log_wrong_exe_banner()
+	if not menu then
+		return
+	end
+
+	-- Defer to the first rendered menu frame so the modal opens ON TOP of main_menu
+	-- (main_menu_on_init fires inside main_menu:__init before ShowDialog).
+	local orig_update = menu.Update
+	if type(orig_update) == "function" then
+		local shown = false
+		menu.Update = function(self)
+			orig_update(self)
+			if not shown then
+				shown = true
+				show_main_menu_popup(self)
+			end
+		end
+	else
+		show_main_menu_popup(menu)
+	end
+end
+
+local function on_actor_first_update()
+	log_wrong_exe_banner()
+	pcall(function()
+		if news_manager and news_manager.send_tip and db and db.actor then
+			news_manager.send_tip(
+				db.actor,
+				"WRONG EXE DETECTED! Switch MO2 from Anomaly (DX11-AVX) to Anomaly (DX11) and copy bin/ from the xray-monolith-gc64 zip.",
+				1,
+				"default",
+				15000
+			)
+		end
+	end)
+end
+
+function on_game_start()
+	if is_gc64_exe() then
+		return
+	end
+
+	log_wrong_exe_banner()
+	if RegisterScriptCallback then
+		RegisterScriptCallback("main_menu_on_init", on_main_menu_init)
+		RegisterScriptCallback("actor_on_first_update", on_actor_first_update)
+	end
+end
