@@ -13,7 +13,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Added a startup warning popup if you accidentally launch the wrong executable (like `AnomalyDX11AVX.exe` instead of `AnomalyDX11.exe`)
 
 **Fixes**
-- Fixed terrain puddles looking overly bright and flooded on Melancholy Weathers and standalone SSS 24 setups
 - Fixed a crash when breaking boxes or triggering mutant reactions with missing animations
 - Fixed anomalies and their lights randomly disappearing at close or medium range
 - Fixed the Vektor-2M wrist detector beep light strobing intensely and casting bright flashes across your weapon and surroundings
