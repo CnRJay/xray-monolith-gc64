@@ -1531,7 +1531,17 @@ void CAI_Stalker::aim_target(Fvector& result, const CGameObject* object)
 BOOL CAI_Stalker::AlwaysTheCrow()
 {
 	VERIFY(character_physics_support ());
-	return (character_physics_support()->interactive_motion());
+	if (character_physics_support()->interactive_motion())
+		return TRUE;
+
+	// Keep actively moving stalkers (e.g. companions running long detours out of view)
+	// in the crow list so they don't drop to shedule_Update cadence beyond CROW_RADIUS (30m).
+	if (g_Alive() && movement().enabled() && !movement().path_completed())
+	{
+		if (Position().distance_to_sqr(Device.vCameraPosition) < 200.f * 200.f)
+			return TRUE;
+	}
+	return FALSE;
 }
 
 smart_cover::cover const* CAI_Stalker::get_current_smart_cover()
@@ -1631,9 +1641,9 @@ u32 CAI_Stalker::UpdateCL_Period() const
 	const Fvector to_object = Fvector().sub(Position(), Device.vCameraPosition);
 	const float distance = to_object.magnitude();
 
-	// Keep actively moving stalkers within catch-up range at full UpdateCL cadence
-	// so companions running behind the player never lose pace out of view.
-	if (distance < 80.f && movement().enabled() && !movement().path_completed())
+	// Keep actively moving stalkers within long-detour catch-up range at full UpdateCL cadence
+	// so companions running around barriers (e.g. Cordon railway bridge) never lose pace out of view.
+	if (distance < 200.f && movement().enabled() && !movement().path_completed())
 		return 0;
 
 	const bool in_view = to_object.dotproduct(Device.vCameraDirection) > 0.5f * distance; // ~60 deg half-angle

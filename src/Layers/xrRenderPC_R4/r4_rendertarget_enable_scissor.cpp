@@ -30,7 +30,8 @@ BOOL CRenderTarget::enable_scissor(light* L) // true if intersects near plane
 		Fplane P;
 		P.n.set(plane.x, plane.y, plane.z);
 		P.d = plane.w;
-		float p_dist = P.classify(L->SpatialComponent->spatial.sphere.P) - L->SpatialComponent->spatial.sphere.R;
+		const Fsphere& sp = L->rt_sphere();
+		float p_dist = P.classify(sp.P) - sp.R;
 		near_intersect = (p_dist <= 0);
 	}
 #ifdef DEBUG
@@ -155,7 +156,7 @@ BOOL CRenderTarget::compute_light_scissor(light* L, BOOL near_intersect, Irect& 
 		lp.set((c & 1) ? lb->max.x : lb->min.x,
 		       (c & 2) ? lb->max.y : lb->min.y,
 		       (c & 4) ? lb->max.z : lb->min.z);
-		L->m_xform.transform_tiny(p, lp);
+		L->rt_xform().transform_tiny(p, lp);
 
 		const float cw = p.x * FT._14 + p.y * FT._24 + p.z * FT._34 + FT._44;
 		if (cw < 0.001f)

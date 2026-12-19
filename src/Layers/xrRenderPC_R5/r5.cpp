@@ -944,7 +944,17 @@ void CRender::model_Delete_Deffered(IRenderVisual*& V)
 void CRender::model_Logging(BOOL bEnable) { if (Models) Models->Logging(bEnable); }
 void CRender::models_Prefetch() { if (Models) Models->Prefetch(); }
 void CRender::models_PrefetchOne(LPCSTR name, bool assert) { if (Models) Models->Prefetch_One(name, assert); }
-void CRender::models_Clear(BOOL b_complete) { if (Models) Models->ClearPool(b_complete); }
+void CRender::models_Clear(BOOL b_complete)
+{
+	if (!Models)
+		return;
+	// A partial clear in remove_objects() drains the pool but keeps zero-ref bases.
+	// Leave the instances for level_Unload() if it will perform a full clear.
+	if (!b_complete && b_loaded && g_pGameLevel && !g_pGameLevel->bReady &&
+		(psDeviceFlags2.test(rsClearModels) || psDeviceFlags2.test(rsClearAllResources)))
+		return;
+	Models->ClearPool(b_complete);
+}
 bool CRender::models_Exists(LPCSTR name, bool no_prefetch) { return Models ? Models->Exists(name, no_prefetch) : false; }
 
 void CRender::add_Occluder(Fbox2& bb_screenspace) { HOM.occlude(bb_screenspace); }

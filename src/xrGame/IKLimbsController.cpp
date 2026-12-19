@@ -58,8 +58,8 @@ void CIKLimbsController::LimbSetup()
 
 void CIKLimbsController::LimbCalculate(SCalculateData& cd)
 {
-	cd.do_collide = m_legs_blend && !cd.m_limb->KinematicsAnimated()->LL_GetMotionDef(m_legs_blend->motionID)->marks.
-	                                    empty(); //m_legs_blend->;
+	CMotionDef* md = m_legs_blend ? cd.m_limb->KinematicsAnimated()->LL_GetMotionDef(m_legs_blend->motionID) : nullptr;
+	cd.do_collide = md && !md->marks.empty(); //m_legs_blend->;
 	cd.m_limb->ApplyState(cd);
 }
 

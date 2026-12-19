@@ -127,7 +127,7 @@ bool stalker_movement_manager_obstacles::can_build_restricted_path(const obstacl
 			evaluator_type(
 				type_max(_dist_type),
 				_iteration_type(-1),
-				4096
+				32768
 			)
 		);
 

@@ -1346,6 +1346,11 @@ void CAI_Stalker::remove_critical_hit()
 
 void CAI_Stalker::critical_wounded_state_start()
 {
+	// Immediately halt weapon fire when stagger begins instead of waiting for the next scheduled brain update.
+	inventory().Action(kWPN_FIRE, CMD_STOP);
+	if (CInventoryItem* active = inventory().ActiveItem())
+		CObjectHandler::set_goal(MonsterSpace::eObjectActionIdle, active);
+
 	brain().CStalkerPlanner::m_storage.set_property(
 		StalkerDecisionSpace::eWorldPropertyCriticallyWounded,
 		true

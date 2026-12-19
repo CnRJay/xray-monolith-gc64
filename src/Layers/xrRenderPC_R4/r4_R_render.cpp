@@ -447,6 +447,9 @@ void CRender::ExtractFrame()
 		CTimer capture_timer;
 		if (timed) capture_timer.Start();
 		GMBase.traverse(RImplementation.pLastSector, ViewBase, Device.vCameraPosition, Device.mFullTransform);
+		// Ensure async particle simulation has finished updating vis.box / g_SpatialSpace
+		// before dynamic capture queries g_SpatialSpace and reads particle bounding spheres.
+		CParticlesAsync::Wait();
 		if (ps_r4_parallel_cull && !PortalTraverseDbg_Enabled())
 		{
 			tbb::task_group static_cull_task;
@@ -576,6 +579,10 @@ void CRender::ExtractFrame()
 
 	extract_lights_for_rt();
 
+	const u32 occq_snap_frame = Device.dwFrame;
+	for (light* L : m_rt_occq_lights)
+		if (L && L->rt_snap.frame != occq_snap_frame)
+			L->capture_rt_snapshot(occq_snap_frame);
 	m_rt_rain = (ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF) && is_raining());
 	if (m_rt_rain)
 		extract_rain_smap();
@@ -802,6 +809,7 @@ void CRender::Render()
         CTimer capture_timer;
         if (timed) capture_timer.Start();
         GMBase.traverse(RImplementation.pLastSector, ViewBase, Device.vCameraPosition, Device.mFullTransform);
+        CParticlesAsync::Wait();
         if (ps_r4_parallel_cull && !PortalTraverseDbg_Enabled())
         {
             tbb::task_group static_cull_task;

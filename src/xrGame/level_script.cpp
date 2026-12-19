@@ -1476,8 +1476,6 @@ void start_tutorial(LPCSTR name)
 
 	g_tutorial = xr_new<CUISequencer>();
 	g_tutorial->Start(name);
-	if (g_tutorial2)
-		g_tutorial->m_pStoredInputReceiver = g_tutorial2->m_pStoredInputReceiver;
 }
 
 void stop_tutorial()
@@ -3141,8 +3139,8 @@ void clear_hand_pose(u8 hand, float accrue = 0.f, float falloff = 0.f)
 		motion_table["item"] = *motion.m_additional_name;
         motion_table["speed"] = motion.m_anim_speed;
 
-        CMotionDef* md = g_player_hud->m_model->LL_GetMotionDef(motion.m_animations.front().mid);
-		motion_table["base_speed"] = md->Dequantize(md->speed);
+        CMotionDef* md = !motion.m_animations.empty() ? g_player_hud->m_model->LL_GetMotionDef(motion.m_animations.front().mid) : nullptr;
+		motion_table["base_speed"] = md ? md->Dequantize(md->speed) : 1.f;
 
 		table[*motion.m_alias_name] = motion_table;
 	}
@@ -3163,6 +3161,7 @@ void clear_hand_pose(u8 hand, float accrue = 0.f, float falloff = 0.f)
 	}
 
 	CMotionDef* md = g_player_hud->m_model->LL_GetMotionDef(mid);
+	if (!md) return table;
 	const xr_vector<motion_marks>* anm_marks = &md->marks;
 
 	if (!anm_marks || anm_marks->empty()) return table;
@@ -3207,6 +3206,7 @@ void set_hand_motion_marks(LPCSTR name, ::luabind::object table)
 	}
 
 	CMotionDef* md = g_player_hud->m_model->LL_GetMotionDef(mid);
+	if (!md) return;
 	xr_vector<motion_marks>* anm_marks = &md->marks;
 
 	if (!anm_marks) return;

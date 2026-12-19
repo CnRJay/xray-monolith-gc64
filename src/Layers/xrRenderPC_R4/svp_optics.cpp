@@ -729,11 +729,13 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 	if (on_rt)
 	{
 		Device.m_rt_view.mFullTransform = Device.m_rt_view.mFullTransformHud;
+		RCache.set_xform_view(Device.m_rt_view.mViewHud);
 		RCache.set_xform_project(Device.m_rt_view.mProjectHud);
 	}
 	else
 	{
 		Device.mFullTransform = Device.mFullTransformHud;
+		RCache.set_xform_view(Device.mViewHud);
 		RCache.set_xform_project(Device.mProjectHud);
 	}
 	RImplementation.rmNear();
@@ -779,8 +781,10 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 		CSkeletonX* sk = fast_dynamic_cast<CSkeletonX*>(V);
 		const bool frozen_lens = svp_objective_hud_current() && sk && sk->SVP_BoneSnapshotReady();
 		// the quad skins from the live bone palette, folding latched bone x live inverse into the
-		// world cancels any bone step since the housing draw (the lens glass rides one bone)
-		if (!frozen_lens)
+		// world cancels any bone step since the housing draw (the lens glass rides one bone).
+		// Skip when g_rt_bone_arena.active is true because CSkeletonX::_Render already skins from
+		// the Frame N bone arena snapshot (which already holds bL).
+		if (!frozen_lens && !g_rt_bone_arena.active)
 		{
 			Fmatrix bL, bNow;
 			if (sk && RImplementation.GMBase.svp_lens_bone_of(V, bL) && sk->SVP_LensBoneXform(bNow))
@@ -1098,11 +1102,13 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 	if (on_rt)
 	{
 		Device.m_rt_view.mFullTransform = FTold;
+		RCache.set_xform_view(Device.m_rt_view.mView);
 		RCache.set_xform_project(Device.m_rt_view.mProject);
 	}
 	else
 	{
 		Device.mFullTransform = FTold;
+		RCache.set_xform_view(Device.mView);
 		RCache.set_xform_project(Device.mProject);
 	}
 }
@@ -1130,11 +1136,13 @@ u32 CRenderTarget::draw_reflex(bool svp)
 		if (on_rt)
 		{
 			Device.m_rt_view.mFullTransform = Device.m_rt_view.mFullTransformHud;
+			RCache.set_xform_view(Device.m_rt_view.mViewHud);
 			RCache.set_xform_project(Device.m_rt_view.mProjectHud);
 		}
 		else
 		{
 			Device.mFullTransform = Device.mFullTransformHud;
+			RCache.set_xform_view(Device.mViewHud);
 			RCache.set_xform_project(Device.mProjectHud);
 		}
 	}
@@ -1322,8 +1330,10 @@ u32 CRenderTarget::draw_reflex(bool svp)
 		CSkeletonX* sk = fast_dynamic_cast<CSkeletonX*>(N.pVisual);
 		const bool frozen_reflex = svp ? selected_frozen
 			: svp_objective_hud_current() && sk && sk->SVP_BoneSnapshotReady();
-		// Match the objective pass bone pose
-		if (!svp && !frozen_reflex)
+		// Match the objective pass bone pose; skip when g_rt_bone_arena.active is true because
+		// CSkeletonX::_Render already skins from the Frame N arena snapshot (applying bL * inv(bNow)
+		// on top double-offsets parallax red-dot UVs on canted/reflex sights).
+		if (!svp && !frozen_reflex && !g_rt_bone_arena.active)
 		{
 			Fmatrix bL, bNow;
 			if (sk && RImplementation.GMBase.svp_lens_bone_of(N.pVisual, bL) && sk->SVP_LensBoneXform(bNow))
@@ -1367,15 +1377,13 @@ u32 CRenderTarget::draw_reflex(bool svp)
 	if (on_rt)
 	{
 		Device.m_rt_view.mFullTransform = FTold;
-		if (svp)
-			RCache.set_xform_view(Device.m_rt_view.mView);
+		RCache.set_xform_view(Device.m_rt_view.mView);
 		RCache.set_xform_project(Device.m_rt_view.mProject);
 	}
 	else
 	{
 		Device.mFullTransform = FTold;
-		if (svp)
-			RCache.set_xform_view(Device.mView);
+		RCache.set_xform_view(Device.mView);
 		RCache.set_xform_project(Device.mProject);
 	}
 	return drawn;
@@ -1396,11 +1404,13 @@ u32 CRenderTarget::draw_transparent_hud()
 	if (on_rt)
 	{
 		Device.m_rt_view.mFullTransform = Device.m_rt_view.mFullTransformHud;
+		RCache.set_xform_view(Device.m_rt_view.mViewHud);
 		RCache.set_xform_project(Device.m_rt_view.mProjectHud);
 	}
 	else
 	{
 		Device.mFullTransform = Device.mFullTransformHud;
+		RCache.set_xform_view(Device.mViewHud);
 		RCache.set_xform_project(Device.mProjectHud);
 	}
 	RImplementation.rmNear();
@@ -1447,11 +1457,13 @@ u32 CRenderTarget::draw_transparent_hud()
 	if (on_rt)
 	{
 		Device.m_rt_view.mFullTransform = FTold;
+		RCache.set_xform_view(Device.m_rt_view.mView);
 		RCache.set_xform_project(Device.m_rt_view.mProject);
 	}
 	else
 	{
 		Device.mFullTransform = FTold;
+		RCache.set_xform_view(Device.mView);
 		RCache.set_xform_project(Device.mProject);
 	}
 	return drawn;
@@ -1711,11 +1723,22 @@ void CRenderTarget::phase_3DSSReticle()
 			RCache.set_ColorWriteEnable();
 		}
 
-		if (!reflex_in_svp)
-			draw_reflex(); // reflex / red dot, both 1x and magnifier
+		// Defer main-view reflex/canted red dots to the post-upscaling HUD_AFTER_UPSCALING pass in
+		// phase_combine (honoring SSS24 :afterupscaling(true) so TAA/DLSS and gasmask raindrops
+		// never smear or erase tiny red dots). Only render pre-TAA here under MSAA/NVG/HeatVision.
+		const bool need_pre_taa_reflex = (RImplementation.o.dx10_msaa || ps_r2_nightvision > 0 || ps_r2_heatvision > 0);
+		const bool has_scope_composite = (svp || (!RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty() && rt_eyepiece.radius > EPS));
+		if (!reflex_in_svp && need_pre_taa_reflex && !has_scope_composite)
+		{
+			u_setrt(M->rt_Generic_0, nullptr, rt_ssfx_motion_vectors ? rt_ssfx_motion_vectors : nullptr, M->baseZB);
+			RCache.set_CullMode(CULL_CCW);
+			RCache.set_Stencil(FALSE);
+			RCache.set_ColorWriteEnable();
+			draw_reflex();
+		}
 
 		// composite the captured eyepiece, inactive true PiP keeps clear glass over the main scene
-		if (svp || (!RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty() && rt_eyepiece.radius > EPS))
+		if (has_scope_composite)
 		{
 			// JITTERFIX, cancel the TAA jitter in the VS so the lens edge has no ring, cvar 0 skips for the a/b
 			extern int ps_r__svp_jitterfix;
@@ -1834,11 +1857,12 @@ void CRenderTarget::phase_3DSSReticle()
 				});
 			}
 
-			// re-draw the reflex over the composited lens at the main-view position, the hybrid
-			// magnifier already has it in the svp image so skip the 1x overlay there
-			if (!reflex_in_svp)
+			// When MSAA/NVG/HeatVision requires pre-TAA reflex drawing, draw the reflex ONCE over
+			// the composited lens (binding motion vectors on RTV2 instead of rt_Position so G-buffer
+			// material IDs are never corrupted). Otherwise phase_combine draws it post-TAA/gasmask.
+			if (!reflex_in_svp && need_pre_taa_reflex)
 			{
-				u_setrt(M->rt_Generic_0, nullptr, M->rt_Position, M->baseZB);
+				u_setrt(M->rt_Generic_0, nullptr, rt_ssfx_motion_vectors ? rt_ssfx_motion_vectors : nullptr, M->baseZB);
 				RCache.set_CullMode(CULL_CCW);
 				RCache.set_Stencil(FALSE);
 				RCache.set_ColorWriteEnable();
@@ -1857,10 +1881,36 @@ void CRenderTarget::phase_3DSSReticle()
 	copy_rt(rt_Generic_2, RImplementation.Target->rt_Position);
 	copy_rt(rt_Generic_temp, rt_Generic_0);
 #else
-	HW.pContext->CopyResource(rt_Generic_2->pTexture->surface_get(), RImplementation.Target->rt_Position->pTexture->surface_get());
+	{
+		ID3DBaseTexture* dstPos = rt_Generic_2->pTexture->surface_get();
+		ID3DBaseTexture* srcPos = RImplementation.Target->rt_Position->pTexture->surface_get();
+		if (dstPos && srcPos)
+			HW.pContext->CopyResource(dstPos, srcPos);
+		_RELEASE(dstPos);
+		_RELEASE(srcPos);
 
-	HW.pContext->CopyResource(rt_Generic_temp->pTexture->surface_get(), rt_Generic_0->pTexture->surface_get());
+		ID3DBaseTexture* dstColor = rt_Generic_temp->pTexture->surface_get();
+		ID3DBaseTexture* srcColor = rt_Generic_0->pTexture->surface_get();
+		if (dstColor && srcColor)
+			HW.pContext->CopyResource(dstColor, srcColor);
+		_RELEASE(dstColor);
+		_RELEASE(srcColor);
+	}
 #endif
+
+	// SSS24 overrides 3DSS models_scope_reticle*.s to sample $user$scene_final, $user$upscaled_pos,
+	// and $user$upscaled_heat. On the unscaled main path SetActive() maps $user$scene_final to rt_Color
+	// (previous frame's post-combine output -> runaway white feedback loop) and $user$upscaled_pos to
+	// rt_Position (bound as RTV1 below -> SRV/RTV hazard). Temporarily alias them to the safe copies.
+	static const shared_str s_rtNameSceneFinal(r2_RT_scene_final);
+	static const shared_str s_rtNameUpscaledPos(r2_RT_upscaled_pos);
+	static const shared_str s_rtNameUpscaledHeat(r2_RT_upscaled_heat);
+	if (rt_Generic_temp && rt_Generic_temp->pTexture)
+		RCache.override_Texture(s_rtNameSceneFinal, rt_Generic_temp->pTexture);
+	if (rt_Generic_2 && rt_Generic_2->pTexture)
+		RCache.override_Texture(s_rtNameUpscaledPos, rt_Generic_2->pTexture);
+	if (rt_Heat && rt_Heat->pTexture)
+		RCache.override_Texture(s_rtNameUpscaledHeat, rt_Heat->pTexture);
 
 	u_setrt(RImplementation.Target->rt_Generic_0, RImplementation.Target->rt_Position, 0, HW.pBaseZB);
 
@@ -1870,20 +1920,35 @@ void CRenderTarget::phase_3DSSReticle()
 
 	RImplementation.render_Reticle();
 
-	// pip transparent HUD housings (3DSS Shader Switcher) and reflexes draw here for fallback optics
-	// (1x sights / non-magnified optics under true_pip); both maps are empty when true_pip is off
-	u_setrt(RImplementation.Target->rt_Generic_0, RImplementation.Target->rt_Position, 0, HW.pBaseZB);
-	RCache.set_CullMode(CULL_CCW);
-	RCache.set_Stencil(FALSE);
-	RCache.set_ColorWriteEnable();
+	// Restore SSS24 texture aliases immediately after legacy 3DSS reticle rendering.
+	ref_rt& finalSrc = RImplementation.o.dx10_msaa ? rt_Generic : rt_Color;
+	if (finalSrc && finalSrc->pTexture)
+		RCache.override_Texture(s_rtNameSceneFinal, finalSrc->pTexture);
+	if (rt_Position && rt_Position->pTexture)
+		RCache.override_Texture(s_rtNameUpscaledPos, rt_Position->pTexture);
+
+	// pip transparent HUD housings (3DSS Shader Switcher) and pre-TAA reflexes draw here for fallback optics
+	// (1x sights / non-magnified optics under true_pip); both maps are empty when true_pip is off.
+	// Post-TAA reflexes (non-MSAA, no NVG/HV) are drawn in phase_combine HUD_AFTER_UPSCALING.
 	if (!RImplementation.GMBase.RGraph.mapTransparentHUDSorted.empty())
 	{
+		u_setrt(RImplementation.Target->rt_Generic_0, RImplementation.Target->rt_Position, 0, HW.pBaseZB);
+		RCache.set_CullMode(CULL_CCW);
+		RCache.set_Stencil(FALSE);
+		RCache.set_ColorWriteEnable();
 		draw_transparent_hud();
 		RCache.set_CullMode(CULL_CCW);
 		RCache.set_Stencil(FALSE);
 		RCache.set_ColorWriteEnable();
 	}
-	draw_reflex();
+	if (RImplementation.o.dx10_msaa || ps_r2_nightvision > 0 || ps_r2_heatvision > 0)
+	{
+		u_setrt(RImplementation.Target->rt_Generic_0, nullptr, rt_ssfx_motion_vectors ? rt_ssfx_motion_vectors : nullptr, HW.pBaseZB);
+		RCache.set_CullMode(CULL_CCW);
+		RCache.set_Stencil(FALSE);
+		RCache.set_ColorWriteEnable();
+		draw_reflex();
+	}
 
 	// the capture maps clear at the main-pass combine tail now, past every consumer, the frame-start
 	// clear + per-frame rebuild cover staleness on the fallback path too

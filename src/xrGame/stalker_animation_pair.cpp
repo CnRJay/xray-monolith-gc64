@@ -29,16 +29,14 @@ void CStalkerAnimationPair::synchronize(IKinematicsAnimated* skeleton_animated,
 		return;
 
 	CMotionDef* motion0 = skeleton_animated->LL_GetMotionDef(animation());
-	VERIFY(motion0);
-	if (!(motion0->flags & esmSyncPart))
+	if (!motion0 || !(motion0->flags & esmSyncPart))
 		return;
 
 	if (!stalker_animation.blend())
 		return;
 
 	CMotionDef* motion1 = skeleton_animated->LL_GetMotionDef(stalker_animation.animation());
-	VERIFY(motion1);
-	if (!(motion1->flags & esmSyncPart))
+	if (!motion1 || !(motion1->flags & esmSyncPart))
 		return;
 
 	blend()->timeCurrent = stalker_animation.blend()->timeCurrent;
@@ -306,7 +304,8 @@ bool CStalkerAnimationPair::use_animation_movement_control(IKinematicsAnimated* 
                                                            MotionID const& motion_id) const
 {
 	CMotionDef* motion_def = skeleton_animated->LL_GetMotionDef(motion_id);
-	VERIFY(motion_def);
+	if (!motion_def)
+		return false;
 	return ((motion_def->flags & esmRootMover) == esmRootMover);
 }
 

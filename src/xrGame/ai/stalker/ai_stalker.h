@@ -330,6 +330,7 @@ private:
 public:
 	bool can_kill_member();
 	bool can_kill_enemy();
+	virtual bool g_stateFire() { return g_Alive() && !critically_wounded() && !wounded(); }
 	float pick_distance();
 	IC float start_pick_distance() const;
 	bool fire_make_sense();

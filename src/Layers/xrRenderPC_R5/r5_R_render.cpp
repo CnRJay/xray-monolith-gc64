@@ -28,6 +28,7 @@
 #include "../../xrEngine/customhud.h"
 #include "../../xrEngine/shader_bus.h"
 #include "../../xrEngine/xr_object.h"
+#include "../../xrParticles/ParticlesAsyncManager.h"
 
 // Mirror 3DSS v5+ Shader Bus lanes into legacy C++ s3ds_param_* / markswitch_* globals
 // so True PIP C++ logic stays in sync when 3DSS writes exclusively to bus_s3ds_* lanes.
@@ -124,15 +125,19 @@ namespace
 	{
 		CDxrManagerDX12::SDxrWorldLightGPU g{};
 		const float lod = const_cast<light*>(L)->get_LOD();
-		g.posRange.set(L->position.x, L->position.y, L->position.z, L->range);
-		g.colorType.set(L->color.r * lod, L->color.g * lod, L->color.b * lod, isSpot ? 1.0f : 0.0f);
-		Fvector wDir = L->direction;
+		const Fvector& lPos = L->rt_position();
+		const Fcolor& lCol = L->rt_color();
+		const float lRange = L->rt_range();
+		const float lCone = L->rt_cone();
+		g.posRange.set(lPos.x, lPos.y, lPos.z, lRange);
+		g.colorType.set(lCol.r * lod, lCol.g * lod, lCol.b * lod, isSpot ? 1.0f : 0.0f);
+		Fvector wDir = L->rt_direction();
 		if (wDir.square_magnitude() > 1e-6f)
 			wDir.normalize();
 		else
 			wDir.set(0.0f, -1.0f, 0.0f);
-		const float outerCos = isSpot ? _cos(L->cone * 0.5f) : -2.0f;
-		const float innerCos = isSpot ? _cos(L->cone * 0.35f) : -1.0f;
+		const float outerCos = isSpot ? _cos(lCone * 0.5f) : -2.0f;
+		const float innerCos = isSpot ? _cos(lCone * 0.35f) : -1.0f;
 		const float srcRadius = isSpot ? 0.05f : 0.14f;
 		g.dirCone.set(wDir.x, wDir.y, wDir.z, outerCos);
 		g.extra.set(1.0f / _max(innerCos - outerCos, 0.01f), srcRadius, isShadowed ? 1.0f : 0.0f, 1.0f);
@@ -218,9 +223,13 @@ namespace
 
 		auto pushLight = [&](light* L, bool isSpot, bool isShadowed)
 		{
-			if (!L || !L->vis.visible || L->range <= 0.1f)
+			if (!L || !L->vis.visible || L->flags.bHudMode)
 				return;
-			const float maxC = _max(L->color.r, _max(L->color.g, L->color.b));
+			const float lRange = L->rt_range();
+			if (lRange <= 0.25f)
+				return;
+			const Fcolor& lCol = L->rt_color();
+			const float maxC = _max(lCol.r, _max(lCol.g, lCol.b));
 			if (maxC <= 0.005f)
 				return;
 
@@ -231,18 +240,19 @@ namespace
 				return;
 
 			Fvector vPos, vDir;
-			mView.transform_tiny(vPos, L->position);
-			mView.transform_dir(vDir, L->direction);
+			mView.transform_tiny(vPos, L->rt_position());
+			mView.transform_dir(vDir, L->rt_direction());
 			if (vDir.square_magnitude() > 1e-6f)
 				vDir.normalize();
 			else
 				vDir.set(0.0f, 0.0f, 1.0f);
 
 			SNativeClusterLightGPU g{};
-			g.posRange.set(vPos.x, vPos.y, vPos.z, L->range);
-			g.colorType.set(L->color.r, L->color.g, L->color.b, isSpot ? 1.0f : 0.0f);
-			const float outerCos = isSpot ? _cos(L->cone * 0.5f) : -2.0f;
-			const float innerCos = isSpot ? _cos(L->cone * 0.35f) : -1.0f;
+			g.posRange.set(vPos.x, vPos.y, vPos.z, lRange);
+			g.colorType.set(lCol.r, lCol.g, lCol.b, isSpot ? 1.0f : 0.0f);
+			const float lCone = L->rt_cone();
+			const float outerCos = isSpot ? _cos(lCone * 0.5f) : -2.0f;
+			const float innerCos = isSpot ? _cos(lCone * 0.35f) : -1.0f;
 			g.dirCone.set(vDir.x, vDir.y, vDir.z, outerCos);
 			g.spotExtra.set(1.0f / _max(innerCos - outerCos, 0.01f), L->m_volumetric_intensity, 1.0f, isShadowed ? 1.0f : 0.0f);
 			gpuLights.push_back(g);
@@ -563,6 +573,9 @@ void CRender::ExtractFrame()
 
 	phase = PHASE_NORMAL;
 	GMBase.traverse(pLastSector, ViewBase, Device.vCameraPosition, Device.mFullTransform);
+	// Ensure async particle simulation has finished updating vis.box / g_SpatialSpace
+	// before dynamic capture queries g_SpatialSpace and reads particle bounding spheres.
+	CParticlesAsync::Wait();
 	if (ps_r4_parallel_cull && !PortalTraverseDbg_Enabled())
 	{
 		tbb::task_group static_cull_task;
@@ -692,6 +705,19 @@ void CRender::ExtractFrame()
 	collectOccq(LP_normal.v_spot);
 
 	extract_lights_shadowmaps(LP_normal);
+
+	// Snapshot frozen Frame N light state for the decoupled Render Thread so Frame N+1 FrameMove()
+	// mutations (e.g. HUD detector LEDs, glowsticks, moving torches) never race with RT lighting.
+	const u32 snap_frame = Device.dwFrame;
+	for (light* L : LP_normal.v_point)
+		if (L) L->capture_rt_snapshot(snap_frame);
+	for (light* L : LP_normal.v_spot)
+		if (L) L->capture_rt_snapshot(snap_frame);
+	for (light* L : LP_normal.v_shadowed)
+		if (L) L->capture_rt_snapshot(snap_frame);
+	for (light* L : m_rt_occq_lights)
+		if (L && L->rt_snap.frame != snap_frame)
+			L->capture_rt_snapshot(snap_frame);
 
 	phase = PHASE_NORMAL;
 	m_rt_bSUN = bSUN;
@@ -2533,8 +2559,8 @@ void CRender::render_light_shadowmap_r5(light* L, bool decorative_light, bool wa
 				{
 					TargetMain->phase_smap_cache(L);
 					RCache.set_xform_world(Fidentity);
-					RCache.set_xform_view(L->X.S.view);
-					RCache.set_xform_project(L->X.S.project);
+					RCache.set_xform_view(L->rt_s_view());
+					RCache.set_xform_project(L->rt_s_project());
 					L->GMLight.r_dsgraph_render_static(0, false, 1); // non-tree static opaque casters only
 				}
 				C.static_casters = has_static_non_trees;
@@ -2561,8 +2587,8 @@ void CRender::render_light_shadowmap_r5(light* L, bool decorative_light, bool wa
 		if (C.has_trees || has_dyn || wantGrassShadow)
 		{
 			RCache.set_xform_world(Fidentity);
-			RCache.set_xform_view(L->X.S.view);
-			RCache.set_xform_project(L->X.S.project);
+			RCache.set_xform_view(L->rt_s_view());
+			RCache.set_xform_project(L->rt_s_project());
 			if (C.has_trees)
 				L->GMLight.r_dsgraph_render_static(0, false, 2); // swaying trees overlaid every frame
 			if (has_dyn)
@@ -2570,7 +2596,7 @@ void CRender::render_light_shadowmap_r5(light* L, bool decorative_light, bool wa
 			if (wantGrassShadow)
 			{
 				Details->fade_distance = -1.0f;
-				Details->light_position.set(L->position);
+				Details->light_position.set(L->rt_position());
 				Details->hw_Render(L);
 			}
 		}
@@ -2578,14 +2604,14 @@ void CRender::render_light_shadowmap_r5(light* L, bool decorative_light, bool wa
 	else
 	{
 		RCache.set_xform_world(Fidentity);
-		RCache.set_xform_view(L->X.S.view);
-		RCache.set_xform_project(L->X.S.project);
+		RCache.set_xform_view(L->rt_s_view());
+		RCache.set_xform_project(L->rt_s_project());
 		L->GMLight.r_dsgraph_render_static(0, false);
 		L->GMLight.r_dsgraph_render_dynamic(0, true);
 		if (wantGrassShadow)
 		{
 			Details->fade_distance = -1.0f;
-			Details->light_position.set(L->position);
+			Details->light_position.set(L->rt_position());
 			Details->hw_Render(L);
 		}
 	}
@@ -2627,7 +2653,7 @@ void CRender::render_lights(light_Package& LP)
 		LP.v_shadowed.erase(std::remove_if(LP.v_shadowed.begin(), LP.v_shadowed.end(),
 			[](light* L) -> bool
 			{
-				if (!L || !L->vis.visible || LightHasDecorObjectR5(L))
+				if (!L || !L->vis.visible || L->flags.bHudMode || LightHasDecorObjectR5(L))
 					return false;
 				if (L->flags.type == IRender_Light::OMNIPART)
 				{

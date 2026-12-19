@@ -241,7 +241,7 @@ void CObjectActionFire::initialize()
 	VERIFY(object().inventory().ActiveItem());
 	VERIFY(object().inventory().ActiveItem()->object().ID() == m_item->object().ID());
 
-	if (!m_object->can_kill_member())
+	if (!m_object->can_kill_member() && !m_object->critically_wounded())
 		object().inventory().Action(kWPN_FIRE, CMD_START);
 	else
 		object().inventory().Action(kWPN_FIRE, CMD_STOP);
@@ -255,7 +255,7 @@ void CObjectActionFire::execute()
 	VERIFY(object().inventory().ActiveItem());
 	VERIFY(object().inventory().ActiveItem()->object().ID() == m_item->object().ID());
 
-	if (!m_object->can_kill_member())
+	if (!m_object->can_kill_member() && !m_object->critically_wounded())
 	{
 		CWeapon* weapon = smart_cast<CWeapon*>(object().inventory().ActiveItem());
 		if (!weapon || (weapon->GetState() != CWeapon::eFire))
@@ -292,7 +292,7 @@ void CObjectActionFireNoReload::initialize()
 	VERIFY(object().inventory().ActiveItem());
 	VERIFY(object().inventory().ActiveItem()->object().ID() == m_item->object().ID());
 
-	if (!m_object->can_kill_member())
+	if (!m_object->can_kill_member() && !m_object->critically_wounded())
 		object().inventory().Action(kWPN_FIRE, CMD_START);
 	else
 		object().inventory().Action(kWPN_FIRE, CMD_STOP);
@@ -314,7 +314,7 @@ void CObjectActionFireNoReload::execute()
 
 	if (m_fired)
 	{
-		if (!m_object->can_kill_member())
+		if (!m_object->can_kill_member() && !m_object->critically_wounded())
 			return;
 
 		object().inventory().Action(kWPN_FIRE, CMD_STOP);
@@ -322,8 +322,11 @@ void CObjectActionFireNoReload::execute()
 		return;
 	}
 
-	if (m_object->can_kill_member())
+	if (m_object->can_kill_member() || m_object->critically_wounded())
+	{
+		object().inventory().Action(kWPN_FIRE, CMD_STOP);
 		return;
+	}
 
 	CWeapon* weapon = smart_cast<CWeapon*>(object().inventory().ActiveItem());
 	if (!weapon || (weapon->GetState() != CWeapon::eFire))

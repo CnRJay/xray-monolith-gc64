@@ -1198,24 +1198,29 @@ void CNativeGraphics::ConsiderDynamicLightList(const xr_vector<light*>& list, fl
 	const Fvector& camPos = Device.m_rt_view.vCameraPosition;
 	for (light* L : list)
 	{
-		if (!L || !L->vis.visible || L->range < 1.0f)
+		if (!L || !L->vis.visible || L->flags.bHudMode)
 			continue;
-		const float dSq = camPos.distance_to_sqr(L->position);
-		const float maxR = _min(L->range * 1.15f, 16.0f);
+		const float lRange = L->rt_range();
+		if (lRange < 1.0f)
+			continue;
+		const Fvector& lPos = L->rt_position();
+		const Fcolor& lCol = L->rt_color();
+		const float dSq = camPos.distance_to_sqr(lPos);
+		const float maxR = _min(lRange * 1.15f, 16.0f);
 		if (dSq > maxR * maxR)
 			continue;
-		const float lum = L->color.r * 0.3f + L->color.g * 0.59f + L->color.b * 0.11f;
+		const float lum = lCol.r * 0.3f + lCol.g * 0.59f + lCol.b * 0.11f;
 		if (lum < 0.05f)
 			continue;
 		// Stickiness bonus for the previously tracked light prevents flickering campfires from ping-ponging selection
 		float hyst = 1.0f;
-		if (m_hasPrevDomDynLight && L->position.distance_to_sqr(m_prevDomDynLightPos) < 2.25f)
+		if (m_hasPrevDomDynLight && lPos.distance_to_sqr(m_prevDomDynLightPos) < 2.25f)
 			hyst = 1.45f;
-		const float score = (lum * L->range * weightBoost * hyst) / (1.5f + dSq * 0.22f);
+		const float score = (lum * lRange * weightBoost * hyst) / (1.5f + dSq * 0.22f);
 		if (score > m_domDynLightScore)
 		{
 			m_domDynLightScore = score;
-			m_domDynLightPos = L->position;
+			m_domDynLightPos = lPos;
 			m_hasDomDynLight = true;
 		}
 	}

@@ -710,10 +710,11 @@ ShaderElement* CBlender_Compile::_lua_Compile(LPCSTR namesp, LPCSTR name)
 	if (E.flags.iScopeLense == 0 && namesp && strstr(namesp, "models_reflex_reticle") == namesp)
 		E.flags.iScopeLense = 10;
 
-	// pip reclassify 3DSS ADS Shader Switcher (models_transparent_hud, tagged scopelense(3) for legacy 3DSS)
-	// as scopelense(11) so True PIP renders translucent scope housings separately without discarding them
-	// during closest-eyepiece selection or polluting eyepiece/objective lens detection.
-	if (E.flags.iScopeLense == 3 && namesp && strstr(namesp, "models_transparent_hud") == namesp)
+	// pip reclassify 3DSS ADS Shader Switcher (models_transparent_hud) and scripted canted cutout
+	// (models_dummy_cutout), tagged scopelense(3) for legacy 3DSS, as scopelense(11) so True PIP
+	// never lets them pollute eyepiece/objective lens selection or discard the primary scope lens.
+	if (E.flags.iScopeLense == 3 && namesp
+		&& (strstr(namesp, "models_transparent_hud") == namesp || strstr(namesp, "models_dummy_cutout") == namesp))
 		E.flags.iScopeLense = 11;
 
 	r_End();

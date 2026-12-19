@@ -502,7 +502,11 @@ void CWeaponSSRS::state_Fire(float dt)
 		CEntity* E = smart_cast<CEntity*>(H_Parent());
 
 		if (!E->g_stateFire())
+		{
+			m_bFireSingleShot = false;
 			StopShooting();
+			return;
+		}
 
 		if (m_iShotNum == 0)
 		{

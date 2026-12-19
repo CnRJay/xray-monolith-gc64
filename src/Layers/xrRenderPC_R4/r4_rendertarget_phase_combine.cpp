@@ -1158,6 +1158,9 @@ void CRenderTarget::phase_combine()
 			static const shared_str s_rtNameGenericTemp("$user$generic_temp");
 			static const shared_str s_rtNameGeneric2(r2_RT_generic2);
 			static const shared_str s_rtNameHeat("$user$heat");
+			static const shared_str s_rtNameSceneFinal(r2_RT_scene_final);
+			static const shared_str s_rtNameUpscaledPos(r2_RT_upscaled_pos);
+			static const shared_str s_rtNameUpscaledHeat(r2_RT_upscaled_heat);
 
 			if (m_scaledDepthSrv && HW.secret_pBaseZB)
 			{
@@ -1169,8 +1172,8 @@ void CRenderTarget::phase_combine()
 
 			m_native_gfx->CopyTextureToRtv(rt_scene_final->pRT, rt_scene_aa->pTexture->get_SRView(), DisplayWidth, DisplayHeight);
 
-			// Copy upscaled position into a separate SRV-only target so $user$generic2 (s_position)
-			// and RTV1 (rt_upscaled_pos, used by 3DSS late-mark stashing) never alias the same D3D11 resource.
+			// Copy upscaled position into a separate SRV-only target so $user$generic2 / $user$upscaled_pos
+			// (s_position) and RTV1 (rt_upscaled_pos, used by 3DSS late-mark stashing) never alias the same D3D11 resource.
 			if (rt_upscaled_pos_copy && rt_upscaled_pos_copy->pTexture)
 			{
 				ID3DBaseTexture* dstPosCopy = rt_upscaled_pos_copy->pTexture->surface_get();
@@ -1181,11 +1184,17 @@ void CRenderTarget::phase_combine()
 				_RELEASE(srcPosUp);
 			}
 
+			const ref_texture& safePosTex = (rt_upscaled_pos_copy && rt_upscaled_pos_copy->pTexture)
+				? rt_upscaled_pos_copy->pTexture : rt_upscaled_pos->pTexture;
 			RCache.override_Texture(s_rtNameGenericTemp, rt_scene_final->pTexture);
-			RCache.override_Texture(s_rtNameGeneric2, (rt_upscaled_pos_copy && rt_upscaled_pos_copy->pTexture)
-				? rt_upscaled_pos_copy->pTexture : rt_upscaled_pos->pTexture);
+			RCache.override_Texture(s_rtNameSceneFinal, rt_scene_final->pTexture);
+			RCache.override_Texture(s_rtNameGeneric2, safePosTex);
+			RCache.override_Texture(s_rtNameUpscaledPos, safePosTex);
 			if (rt_upscaled_heat && rt_upscaled_heat->pTexture)
+			{
 				RCache.override_Texture(s_rtNameHeat, rt_upscaled_heat->pTexture);
+				RCache.override_Texture(s_rtNameUpscaledHeat, rt_upscaled_heat->pTexture);
+			}
 
 			u_setrt(rt_scene_aa, (rt_upscaled_pos_copy && rt_upscaled_pos_copy->pTexture) ? rt_upscaled_pos : nullptr, 0, HW.secret_pBaseZB);
 			RCache.set_CullMode(CULL_CCW);
@@ -1198,6 +1207,8 @@ void CRenderTarget::phase_combine()
 				RCache.override_Texture(s_rtNameGenericTemp, rt_Generic_temp->pTexture);
 			if (rt_Generic_2 && rt_Generic_2->pTexture)
 				RCache.override_Texture(s_rtNameGeneric2, rt_Generic_2->pTexture);
+			if (rt_upscaled_pos && rt_upscaled_pos->pTexture)
+				RCache.override_Texture(s_rtNameUpscaledPos, rt_upscaled_pos->pTexture);
 			if (rt_Heat && rt_Heat->pTexture)
 				RCache.override_Texture(s_rtNameHeat, rt_Heat->pTexture);
 		}
@@ -1208,20 +1219,13 @@ void CRenderTarget::phase_combine()
 		svp_stats::cpu_end(svp_stats::CPU_LENS);
 	}
 
-	// pip clear the scope capture maps at the main-pass tail after every consumer (lens composite,
-	// nvg split, taa mask stamp, deferred legacy 3DSS), unconditional of the taa path
-	if (isMainTarget)
-	{
-		RImplementation.GMBase.RGraph.mapScopeHUDSorted.clear();
-		RImplementation.GMBase.RGraph.mapScopeHUDObjective.clear();
-		RImplementation.GMBase.RGraph.mapReflexHUDSorted.clear();
-		RImplementation.GMBase.RGraph.mapTransparentHUDSorted.clear();
-	}
-
-	// Post-upscaling 100% native display-resolution HUD screens (3D PDA pda_overlay & :afterupscaling(true) shaders):
-	// Rendered after DLSS/FSR/TAA so text and maps stay razor sharp at full display res
-	// while still depth-testing accurately against the PDA bezel and hands.
-	if (isMainTarget && !svp_pass_now && !RImplementation.GMBase.RGraph.mapHUDAfterUpscaling.empty())
+	// Post-upscaling 100% native display-resolution HUD screens (3D PDA pda_overlay & :afterupscaling(true) shaders)
+	// plus deferred True PIP main-view reflex / canted red dots (honoring SSS24 :afterupscaling(true) so TAA/DLSS
+	// and gasmask raindrops never erase or warp tiny 1-2px reticles).
+	const bool post_upscale_reflex = isMainTarget && !svp_pass_now && Device.true_pip_on
+		&& !RImplementation.GMBase.RGraph.mapReflexHUDSorted.empty()
+		&& !RImplementation.o.dx10_msaa && ps_r2_nightvision == 0 && ps_r2_heatvision == 0;
+	if (isMainTarget && !svp_pass_now && (!RImplementation.GMBase.RGraph.mapHUDAfterUpscaling.empty() || post_upscale_reflex))
 	{
 		PIX_EVENT(HUD_AFTER_UPSCALING);
 		if (isScaledMain && rt_scene_aa)
@@ -1245,11 +1249,40 @@ void CRenderTarget::phase_combine()
 		RCache.set_CullMode(CULL_CCW);
 		RCache.set_Stencil(FALSE);
 		RCache.set_ColorWriteEnable();
-		RImplementation.GMBase.r_dsgraph_render_hud_after_upscaling();
+		if (!RImplementation.GMBase.RGraph.mapHUDAfterUpscaling.empty())
+			RImplementation.GMBase.r_dsgraph_render_hud_after_upscaling();
+		if (post_upscale_reflex)
+		{
+			extern int ps_r__svp_reflex_capture;
+			const bool svp_main = Device.IsRenderSVPActive();
+			const u32 cur_session = Device.GetRenderSVPSession();
+			const u32 cur_epoch = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.svp_optic_epoch : Device.m_SecondViewport.svp_optic_epoch;
+			const bool reflex_in_svp = ps_r__svp_reflex_capture && svp_main
+				&& Device.m_SecondViewport.svp_reflex_capture_ok
+				&& Device.m_SecondViewport.svp_reflex_capture_epoch == cur_epoch
+				&& Device.m_SecondViewport.svp_reflex_capture_session == cur_session;
+			if (!reflex_in_svp)
+			{
+				RCache.set_CullMode(CULL_CCW);
+				RCache.set_Stencil(FALSE);
+				RCache.set_ColorWriteEnable();
+				draw_reflex(false);
+			}
+		}
 	}
 	else if (isMainTarget && !RImplementation.GMBase.RGraph.mapHUDAfterUpscaling.empty())
 	{
 		RImplementation.GMBase.RGraph.mapHUDAfterUpscaling.clear();
+	}
+
+	// pip clear the scope capture maps at the main-pass tail after every consumer (lens composite,
+	// nvg split, taa mask stamp, deferred legacy 3DSS, post-upscaling reflex), unconditional of the taa path
+	if (isMainTarget)
+	{
+		RImplementation.GMBase.RGraph.mapScopeHUDSorted.clear();
+		RImplementation.GMBase.RGraph.mapScopeHUDObjective.clear();
+		RImplementation.GMBase.RGraph.mapReflexHUDSorted.clear();
+		RImplementation.GMBase.RGraph.mapTransparentHUDSorted.clear();
 	}
 
 	// PP enabled ?

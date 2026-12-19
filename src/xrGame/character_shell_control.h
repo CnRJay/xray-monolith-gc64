@@ -48,4 +48,10 @@ private:
 	//gray_wolf>
 	float m_curr_skin_friction_in_death;
 	//gray_wolf<
+
+	// Stuck dead-body ragdoll damping/sleep watchdog (prevents corner-wedged corpses from jittering forever)
+	float m_stuck_time;
+	Fvector m_stuck_anchor;
+	bool m_stuck_anchor_init;
+	bool m_stuck_damped;
 };

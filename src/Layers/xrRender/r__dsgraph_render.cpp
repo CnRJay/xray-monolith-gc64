@@ -1436,7 +1436,10 @@ void CDSGraphManager::r_dsgraph_capture_lights()
 		CSector* sector = (CSector*)spatial->spatial.sector;
 		if (0 == sector) continue;
 
-		if (!RImplementation.HOM.visible(spatial->spatial.sphere)) continue;
+		light* L_pre = (spatial->spatial.type & STYPE_LIGHTSOURCE) ? (light*)(spatial->dcast_Light()) : nullptr;
+		const bool skip_light_hom = L_pre && (L_pre->flags.bHudMode
+			|| spatial->spatial.sphere.P.distance_to_sqr(Device.vCameraPosition) < _sqr(spatial->spatial.sphere.R + 4.0f));
+		if (!skip_light_hom && !RImplementation.HOM.visible(spatial->spatial.sphere)) continue;
 
 		if ((spatial->spatial.type & STYPE_LIGHTSOURCE))
 		{
@@ -1549,8 +1552,11 @@ void CDSGraphManager::r_dsgraph_capture_dynamic(CObject* O)
 				CSector* sector = (CSector*)spatial->spatial.sector;
 				if (0 == sector) continue;
 
-				// an object holding a layer bit, or holding an item with one, stays in the frame when occlusion hides it
-				if (i_mask[CDSGraphManager::fl_normal] && !RImplementation.HOM.visible(spatial->spatial.sphere)
+				// an object holding a layer bit, or holding an item with one, stays in the frame when occlusion hides it;
+				// exempt near/medium-range particles (e.g. ground anomalies) so coarse MOC terrain tiles never pop them out
+				const bool skip_particle_hom = (spatial->spatial.type & STYPE_PARTICLE)
+					&& (spatial->spatial.sphere.P.distance_to_sqr(Device.vCameraPosition) < 60.f * 60.f);
+				if (i_mask[CDSGraphManager::fl_normal] && !skip_particle_hom && !RImplementation.HOM.visible(spatial->spatial.sphere)
 					&& !(CDSGraphManager::bus_layer_bits && bus_layer_holder(spatial.get())))
 					continue;
 

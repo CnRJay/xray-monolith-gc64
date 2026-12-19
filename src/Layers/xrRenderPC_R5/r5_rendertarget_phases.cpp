@@ -301,9 +301,10 @@ void CRenderTarget::draw_volume(light* L)
 void CRenderTarget::draw_occq_volume(light* L)
 {
 	// Match R4: use conservative spatial bounding sphere for all light types in occlusion queries
+	const Fsphere& sp = L->rt_sphere();
 	Fmatrix xform;
-	xform.scale(L->SpatialComponent->spatial.sphere.R, L->SpatialComponent->spatial.sphere.R, L->SpatialComponent->spatial.sphere.R);
-	xform.c = L->SpatialComponent->spatial.sphere.P;
+	xform.scale(sp.R, sp.R, sp.R);
+	xform.c = sp.P;
 	RCache.set_xform_world(xform);
 	RCache.set_Geometry(g_accum_point);
 	RCache.Render(D3DPT_TRIANGLELIST, 0, 0, DU_SPHERE_NUMVERTEX, 0, DU_SPHERE_NUMFACES);
@@ -903,7 +904,8 @@ namespace
 			Fplane P;
 			P.n.set(plane.x, plane.y, plane.z);
 			P.d = plane.w;
-			if (P.classify(L->SpatialComponent->spatial.sphere.P) - L->SpatialComponent->spatial.sphere.R <= 0.0f)
+			const Fsphere& sp = L->rt_sphere();
+			if (P.classify(sp.P) - sp.R <= 0.0f)
 				return false;
 		}
 
@@ -914,13 +916,14 @@ namespace
 		const float fw = float(w);
 		const float fh = float(h);
 		float x0 = flt_max, y0 = flt_max, x1 = -flt_max, y1 = -flt_max;
+		const Fmatrix& lXform = L->rt_xform();
 		for (u32 c = 0; c < 8; ++c)
 		{
 			Fvector lp, p;
 			lp.set((c & 1) ? lb->max.x : lb->min.x,
 			       (c & 2) ? lb->max.y : lb->min.y,
 			       (c & 4) ? lb->max.z : lb->min.z);
-			L->m_xform.transform_tiny(p, lp);
+			lXform.transform_tiny(p, lp);
 
 			const float cw = p.x * FT._14 + p.y * FT._24 + p.z * FT._34 + FT._44;
 			if (cw < 0.001f)
@@ -962,12 +965,13 @@ void CRenderTarget::accum_point(light* L)
 	const Fmatrix& mProject = GetActiveProject();
 
 	Fvector L_pos, L_clr;
-	const float L_R = L->range * 0.95f;
-	L_clr.set(L->color.r, L->color.g, L->color.b);
+	const float L_R = L->rt_range() * 0.95f;
+	const Fcolor& lCol = L->rt_color();
+	L_clr.set(lCol.r, lCol.g, lCol.b);
 	const float L_spec = u_diffuse2s(L_clr);
-	mView.transform_tiny(L_pos, L->position);
+	mView.transform_tiny(L_pos, L->rt_position());
 
-	RCache.set_xform_world(L->m_xform);
+	RCache.set_xform_world(L->rt_xform());
 	RCache.set_xform_view(mView);
 	RCache.set_xform_project(mProject);
 
@@ -1039,7 +1043,7 @@ void CRenderTarget::accum_spot(light* L)
 	const Fmatrix& mInvView = GetActiveInvView();
 	const Fmatrix& mProject = GetActiveProject();
 
-	RCache.set_xform_world(L->m_xform);
+	RCache.set_xform_world(L->rt_xform());
 	RCache.set_xform_view(mView);
 	RCache.set_xform_project(mProject);
 
@@ -1082,8 +1086,10 @@ void CRenderTarget::accum_spot(light* L)
 		};
 
 		Fmatrix xf_project;
-		xf_project.mul(m_TexelAdjust, L->X.S.project);
-		m_Shadow.mul(L->X.S.view, mInvView);
+		const Fmatrix& lView = L->rt_s_view();
+		const Fmatrix& lProj = L->rt_s_project();
+		xf_project.mul(m_TexelAdjust, lProj);
+		m_Shadow.mul(lView, mInvView);
 		m_Shadow.mulA_44(xf_project);
 
 		Fmatrix m_TexelAdjust2 = {
@@ -1092,16 +1098,17 @@ void CRenderTarget::accum_spot(light* L)
 			0.0f, 0.0f, fRange, 0.0f,
 			0.5f + fTexelOffs, 0.5f + fTexelOffs, fBias, 1.0f
 		};
-		xf_project.mul(m_TexelAdjust2, L->X.S.project);
-		m_Lmap.mul(L->X.S.view, mInvView);
+		xf_project.mul(m_TexelAdjust2, lProj);
+		m_Lmap.mul(lView, mInvView);
 		m_Lmap.mulA_44(xf_project);
 	}
 
 	Fvector L_clr, L_pos;
-	L_clr.set(L->color.r, L->color.g, L->color.b);
+	const Fcolor& lCol = L->rt_color();
+	L_clr.set(lCol.r, lCol.g, lCol.b);
 	L_clr.mul(L->get_LOD());
 	const float L_spec = u_diffuse2s(L_clr);
-	mView.transform_tiny(L_pos, L->position);
+	mView.transform_tiny(L_pos, L->rt_position());
 
 	u32 _id = SE_L_UNSHADOWED;
 	if (L->flags.bShadow)
@@ -1124,7 +1131,7 @@ void CRenderTarget::accum_spot(light* L)
 	RCache.set_ColorWriteEnable();
 	RCache.set_CullMode(CULL_CW);
 
-	const float L_R = L->range * 0.95f;
+	const float L_R = L->rt_range() * 0.95f;
 	RCache.set_c("Ldynamic_pos", L_pos.x, L_pos.y, L_pos.z, 1.0f / (L_R * L_R));
 	RCache.set_c("Ldynamic_color", L_clr.x, L_clr.y, L_clr.z, L_spec);
 	RCache.set_c("m_texgen", m_Texgen);
@@ -2152,6 +2159,9 @@ void CRenderTarget::phase_combine()
 			static const shared_str s_rtNameGenericTemp("$user$generic_temp");
 			static const shared_str s_rtNameGeneric2(r2_RT_generic2);
 			static const shared_str s_rtNameHeat("$user$heat");
+			static const shared_str s_rtNameSceneFinal(r2_RT_scene_final);
+			static const shared_str s_rtNameUpscaledPos(r2_RT_upscaled_pos);
+			static const shared_str s_rtNameUpscaledHeat(r2_RT_upscaled_heat);
 
 			if (auto* scaledDepthRt = GetScaledDepthRt(); scaledDepthRt && HW.secret_pBaseZB)
 			{
@@ -2173,11 +2183,17 @@ void CRenderTarget::phase_combine()
 			if (rt_upscaled_pos_copy && rt_upscaled_pos_copy->pSurface && rt_upscaled_pos && rt_upscaled_pos->pSurface)
 				copy_rt(rt_upscaled_pos_copy, rt_upscaled_pos);
 
+			const ref_texture& safePosTex = (rt_upscaled_pos_copy && rt_upscaled_pos_copy->pTexture)
+				? rt_upscaled_pos_copy->pTexture : rt_upscaled_pos->pTexture;
 			RCache.override_Texture(s_rtNameGenericTemp, rt_scene_final->pTexture);
-			RCache.override_Texture(s_rtNameGeneric2, (rt_upscaled_pos_copy && rt_upscaled_pos_copy->pTexture)
-				? rt_upscaled_pos_copy->pTexture : rt_upscaled_pos->pTexture);
+			RCache.override_Texture(s_rtNameSceneFinal, rt_scene_final->pTexture);
+			RCache.override_Texture(s_rtNameGeneric2, safePosTex);
+			RCache.override_Texture(s_rtNameUpscaledPos, safePosTex);
 			if (rt_upscaled_heat && rt_upscaled_heat->pTexture)
+			{
 				RCache.override_Texture(s_rtNameHeat, rt_upscaled_heat->pTexture);
+				RCache.override_Texture(s_rtNameUpscaledHeat, rt_upscaled_heat->pTexture);
+			}
 
 			u_setrt(rt_scene_aa, (rt_upscaled_pos_copy && rt_upscaled_pos_copy->pTexture) ? rt_upscaled_pos : nullptr, nullptr, HW.secret_pBaseZB);
 			RCache.set_CullMode(CULL_CCW);
@@ -2190,6 +2206,8 @@ void CRenderTarget::phase_combine()
 				RCache.override_Texture(s_rtNameGenericTemp, rt_Generic_temp->pTexture);
 			if (rt_Generic_2 && rt_Generic_2->pTexture)
 				RCache.override_Texture(s_rtNameGeneric2, rt_Generic_2->pTexture);
+			if (rt_upscaled_pos && rt_upscaled_pos->pTexture)
+				RCache.override_Texture(s_rtNameUpscaledPos, rt_upscaled_pos->pTexture);
 			if (rt_Heat && rt_Heat->pTexture)
 				RCache.override_Texture(s_rtNameHeat, rt_Heat->pTexture);
 		}
@@ -2199,17 +2217,13 @@ void CRenderTarget::phase_combine()
 		}
 	}
 
-	// Clear True PIP / 3DSS capture maps at main-pass tail after every consumer
-	if (isMain)
-	{
-		RImplementation.GMBase.RGraph.mapScopeHUDSorted.clear();
-		RImplementation.GMBase.RGraph.mapScopeHUDObjective.clear();
-		RImplementation.GMBase.RGraph.mapReflexHUDSorted.clear();
-		RImplementation.GMBase.RGraph.mapTransparentHUDSorted.clear();
-	}
-
 	// 4f. Post-upscaling 100% native display-resolution HUD screens (3D PDA pda_overlay & :afterupscaling(true) shaders)
-	if (isMain && !svp_pass && !RImplementation.GMBase.RGraph.mapHUDAfterUpscaling.empty())
+	// plus deferred True PIP main-view reflex / canted red dots (honoring SSS24 :afterupscaling(true) so TAA/DLSS
+	// and gasmask raindrops never erase or warp tiny 1-2px reticles).
+	const bool post_upscale_reflex = isMain && !svp_pass && Device.true_pip_on
+		&& !RImplementation.GMBase.RGraph.mapReflexHUDSorted.empty()
+		&& !RImplementation.o.dx10_msaa && ps_r2_nightvision == 0 && ps_r2_heatvision == 0;
+	if (isMain && !svp_pass && (!RImplementation.GMBase.RGraph.mapHUDAfterUpscaling.empty() || post_upscale_reflex))
 	{
 		if (isScaledMain && rt_scene_aa)
 		{
@@ -2234,11 +2248,39 @@ void CRenderTarget::phase_combine()
 		RCache.set_CullMode(CULL_CCW);
 		RCache.set_Stencil(FALSE);
 		RCache.set_ColorWriteEnable();
-		RImplementation.GMBase.r_dsgraph_render_hud_after_upscaling();
+		if (!RImplementation.GMBase.RGraph.mapHUDAfterUpscaling.empty())
+			RImplementation.GMBase.r_dsgraph_render_hud_after_upscaling();
+		if (post_upscale_reflex)
+		{
+			extern int ps_r__svp_reflex_capture;
+			const bool svp_main = Device.IsRenderSVPActive();
+			const u32 cur_session = Device.GetRenderSVPSession();
+			const u32 cur_epoch = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.svp_optic_epoch : Device.m_SecondViewport.svp_optic_epoch;
+			const bool reflex_in_svp = ps_r__svp_reflex_capture && svp_main
+				&& Device.m_SecondViewport.svp_reflex_capture_ok
+				&& Device.m_SecondViewport.svp_reflex_capture_epoch == cur_epoch
+				&& Device.m_SecondViewport.svp_reflex_capture_session == cur_session;
+			if (!reflex_in_svp)
+			{
+				RCache.set_CullMode(CULL_CCW);
+				RCache.set_Stencil(FALSE);
+				RCache.set_ColorWriteEnable();
+				draw_reflex(false);
+			}
+		}
 	}
 	else if (isMain && !RImplementation.GMBase.RGraph.mapHUDAfterUpscaling.empty())
 	{
 		RImplementation.GMBase.RGraph.mapHUDAfterUpscaling.clear();
+	}
+
+	// Clear True PIP / 3DSS capture maps at main-pass tail after every consumer (including post-upscaling reflex)
+	if (isMain)
+	{
+		RImplementation.GMBase.RGraph.mapScopeHUDSorted.clear();
+		RImplementation.GMBase.RGraph.mapScopeHUDObjective.clear();
+		RImplementation.GMBase.RGraph.mapReflexHUDSorted.clear();
+		RImplementation.GMBase.RGraph.mapTransparentHUDSorted.clear();
 	}
 
 	// 5. Final Combine 2 + Tonemapping (routes through rt_scene_final/rt_Color -> phase_pp when active)

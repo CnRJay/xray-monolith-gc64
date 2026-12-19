@@ -39,7 +39,7 @@ void CRenderTarget::accum_spot(light* L)
 	BOOL scissored = FALSE;
 	{
 		// setup xform
-		RCache.set_xform_world(L->m_xform);
+		RCache.set_xform_world(L->rt_xform());
 		RCache.set_xform_view(Device.m_rt_view.mView);
 		RCache.set_xform_project(Device.m_rt_view.mProject);
 		const BOOL near_intersect = enable_scissor(L);
@@ -110,9 +110,9 @@ void CRenderTarget::accum_spot(light* L)
 		};
 
 		// compute xforms
-		Fmatrix xf_view = L->X.S.view;
+		Fmatrix xf_view = L->rt_s_view();
 		Fmatrix xf_project;
-		xf_project.mul(m_TexelAdjust, L->X.S.project);
+		xf_project.mul(m_TexelAdjust, L->rt_s_project());
 		m_Shadow.mul(xf_view, Device.m_rt_view.mInvView);
 		m_Shadow.mulA_44(xf_project);
 
@@ -128,7 +128,7 @@ void CRenderTarget::accum_spot(light* L)
 		};
 
 		// compute xforms
-		xf_project.mul(m_TexelAdjust2, L->X.S.project);
+		xf_project.mul(m_TexelAdjust2, L->rt_s_project());
 		m_Lmap.mul(xf_view, Device.m_rt_view.mInvView);
 		m_Lmap.mulA_44(xf_project);
 	}
@@ -136,10 +136,11 @@ void CRenderTarget::accum_spot(light* L)
 	// Common constants
 	Fvector L_clr, L_pos; // L_dir
 	float L_spec;
-	L_clr.set(L->color.r, L->color.g, L->color.b);
+	const Fcolor& lCol = L->rt_color();
+	L_clr.set(lCol.r, lCol.g, lCol.b);
 	L_clr.mul(L->get_LOD());
 	L_spec = u_diffuse2s(L_clr);
-	Device.m_rt_view.mView.transform_tiny(L_pos, L->position);
+	Device.m_rt_view.mView.transform_tiny(L_pos, L->rt_position());
 	//Device.m_rt_view.mView.transform_dir(L_dir, L->direction);
 	//L_dir.normalize();
 
@@ -164,7 +165,7 @@ void CRenderTarget::accum_spot(light* L)
 		RCache.set_CullMode(CULL_CW); // back
 
 		// Constants
-		float att_R = L->range * .95f;
+		float att_R = L->rt_range() * .95f;
 		float att_factor = 1.f / (att_R * att_R);
 		RCache.set_c("Ldynamic_pos", L_pos.x, L_pos.y, L_pos.z, att_factor);
 		RCache.set_c("Ldynamic_color", L_clr.x, L_clr.y, L_clr.z, L_spec);
@@ -327,7 +328,7 @@ void CRenderTarget::accum_volumetric(light* L)
 	// *****************************	Mask by stencil		*************************************
 	{
 		// setup xform
-		RCache.set_xform_world(L->m_xform);
+		RCache.set_xform_world(L->rt_xform());
 		RCache.set_xform_view(Device.m_rt_view.mView);
 		RCache.set_xform_project(Device.m_rt_view.mProject);
 		enable_scissor(L);
@@ -364,9 +365,9 @@ void CRenderTarget::accum_volumetric(light* L)
 		};
 
 		// compute xforms
-		Fmatrix xf_view = L->X.S.view;
+		Fmatrix xf_view = L->rt_s_view();
 		Fmatrix xf_project;
-		xf_project.mul(m_TexelAdjust, L->X.S.project);
+		xf_project.mul(m_TexelAdjust, L->rt_s_project());
 		m_Shadow.mul(xf_view, Device.m_rt_view.mInvView);
 		m_Shadow.mulA_44(xf_project);
 
@@ -382,12 +383,12 @@ void CRenderTarget::accum_volumetric(light* L)
 		};
 
 		// compute xforms
-		xf_project.mul(m_TexelAdjust2, L->X.S.project);
+		xf_project.mul(m_TexelAdjust2, L->rt_s_project());
 		m_Lmap.mul(xf_view, Device.m_rt_view.mInvView);
 		m_Lmap.mulA_44(xf_project);
 
 		// Compute light frustum in world space
-		mFrustumSrc.mul(L->X.S.project, xf_view);
+		mFrustumSrc.mul(L->rt_s_project(), xf_view);
 		ClipFrustum.CreateFromMatrix(mFrustumSrc, FRUSTUM_P_ALL);
 		//	Adjust frustum far plane
 		//	4 - far, 5 - near
@@ -418,12 +419,14 @@ void CRenderTarget::accum_volumetric(light* L)
 	Fbox aabb;
 
 	//float	scaledRadius = L->spatial.sphere.R * (1+L->m_volumetric_distance)*0.5f;
-	float	scaledRadius = L->SpatialComponent->spatial.sphere.R * L->m_volumetric_distance;
+	const Fsphere& lSp = L->rt_sphere();
+	const Fvector& lPos = L->rt_position();
+	float	scaledRadius = lSp.R * L->m_volumetric_distance;
 	Fvector	rr = Fvector().set(scaledRadius, scaledRadius, scaledRadius);
-	Fvector pt = L->SpatialComponent->spatial.sphere.P;
-	pt.sub(L->position);
+	Fvector pt = lSp.P;
+	pt.sub(lPos);
 	pt.mul(L->m_volumetric_distance);
-	pt.add(L->position);
+	pt.add(lPos);
 	//	Don't adjust AABB
 	//float	scaledRadius = L->spatial.sphere.R;
 	//Fvector	rr = Fvector().set(scaledRadius,scaledRadius,scaledRadius);
@@ -453,7 +456,8 @@ void CRenderTarget::accum_volumetric(light* L)
 	Fvector L_clr, L_pos;
 	float L_spec;
 	float IntensityMod = 1.0f;
-	L_clr.set(L->color.r, L->color.g, L->color.b);
+	const Fcolor& vCol = L->rt_color();
+	L_clr.set(vCol.r, vCol.g, vCol.b);
 	L_clr.mul(L->m_volumetric_distance);
 
 	if (ps_ssfx_volumetric.x <= 0)
@@ -488,7 +492,7 @@ void CRenderTarget::accum_volumetric(light* L)
 	}
 
 	L_spec = u_diffuse2s(L_clr);
-	Device.m_rt_view.mView.transform_tiny(L_pos, L->position);
+	Device.m_rt_view.mView.transform_tiny(L_pos, lPos);
 	//Device.m_rt_view.mView.transform_dir(L_dir, L->direction);
 	//L_dir.normalize();
 
@@ -549,7 +553,7 @@ void CRenderTarget::accum_volumetric(light* L)
 		RCache.set_Element(s_accum_volume->E[0]);
 
 		// Constants
-		float att_R = L->m_volumetric_distance * L->range * .95f;
+		float att_R = L->m_volumetric_distance * L->rt_range() * .95f;
 		float att_factor = 1.f / (att_R * att_R);
 		RCache.set_c("Ldynamic_pos", L_pos.x, L_pos.y, L_pos.z, att_factor);
 		RCache.set_c("Ldynamic_color", L_clr.x, L_clr.y, L_clr.z, L_spec);
