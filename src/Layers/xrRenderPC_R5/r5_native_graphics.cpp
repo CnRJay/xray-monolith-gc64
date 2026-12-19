@@ -1109,7 +1109,7 @@ void CNativeGraphics::DispatchSSR(CDx12RenderTarget* posRt, CDx12RenderTarget* d
 	const float raySteps = _max(12.0f, floorf(kSteps[q] * upscaleBudget + 0.5f));
 
 	const float userInt = clampr(ps_r4_native_ssr_intensity, 0.0f, 2.0f);
-	const float worldInt = (ps_ssfx_ssr_2.x > 0.05f ? clampr(ps_ssfx_ssr_2.x, 0.2f, 2.5f) : 1.0f) * userInt;
+	const float worldInt = (ps_ssfx_ssr_2.x > 0.01f ? clampr(ps_ssfx_ssr_2.x, 0.05f, 2.5f) : 1.0f) * userInt;
 	const float skyInt = (ps_ssfx_ssr_2.y > 0.05f ? clampr(ps_ssfx_ssr_2.y, 0.2f, 2.5f) : 1.0f) * userInt;
 	const float wpnInt = (ps_ssfx_ssr_2.z > 0.01f ? clampr(ps_ssfx_ssr_2.z, 0.0f, 1.5f) : 0.7f) * userInt;
 	const float maxWpn = (ps_ssfx_ssr_2.w > 0.001f ? clampr(ps_ssfx_ssr_2.w * 0.22f, 0.02f, 0.22f) : 0.04f) * clampr(userInt, 0.0f, 1.25f);

@@ -61,7 +61,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
 
     bool isHud = DxrIsHudTag(mvz);
     float mtl = DxrUnpackMtl(gpos.w);
-    bool isTerrain = (abs(mtl - 1.311828f) <= 0.030f);
+    bool isTerrain = (abs(mtl - 1.311828f) <= 0.030f) || (mvz <= -0.25f && mvz >= -0.35f);
     bool isFlora = DxrIsFloraMtl(mtl) || DxrIsFloraTag(mvz);
     bool isAtmosPbr = (!isTerrain && !isFlora && DxrIsAtmosPbrWorldOrHud(mtl, isHud));
 
@@ -86,7 +86,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         }
         else
         {
-            extPuddle = saturate((gloss - 0.45f) / 0.35f) * smoothstep(0.80f, 0.94f, worldN.y);
+            extPuddle = smoothstep(0.52f, 0.78f, gloss) * smoothstep(0.90f, 0.98f, worldN.y);
         }
         if (extPuddle > 0.04f)
             roughness = lerp(roughness, 0.02f, smoothstep(0.04f, 0.35f, extPuddle));
