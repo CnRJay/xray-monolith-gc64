@@ -52,6 +52,11 @@ public:
 	// Called by CSamplerFeedbackManagerDX12 (Step 3) with GPU-measured min-mip demand
 	void UpdateSamplerFeedbackDemand(CTexture* tex, u32 desiredMinMip, u32 curFrame);
 
+	// Monotonic generation bumped whenever any streamed texture promotes, demotes, or unregisters.
+	// Consumers holding GPU-side bindless SRV tables (e.g. CDxrManagerDX12) check this to refresh
+	// on the exact same frame before any demoted SRV/VRAM allocation can be reclaimed.
+	u64 GetSrvVersion() const { return m_srvVersion.load(std::memory_order_acquire); }
+
 	// Snapshot active promoted textures for Sampler Feedback monitoring
 	struct SFeedbackCandidate
 	{
@@ -187,6 +192,7 @@ private:
 	std::unordered_map<CTexture*, SStreamEntry*> m_entries;
 	std::vector<SStreamEntry*>              m_entryList;
 	u64                                     m_nextGeneration = 1;
+	std::atomic<u64>                        m_srvVersion{ 1 };
 
 	std::mutex                              m_queueMutex;
 	std::condition_variable                 m_queueCv;

@@ -94,8 +94,8 @@ namespace xrDX12
 		bool Init();
 		void Shutdown();
 
-		// Resolves and caches a texture by X-Ray name (supports .dds, .seq, .ogm)
-		std::shared_ptr<CDx12Texture> Load(const char* name);
+		// Resolves and caches a texture by X-Ray name (supports .dds, .seq, .ogm; searches $game_textures$, $level$, $game_saves$)
+		std::shared_ptr<CDx12Texture> Load(const char* name, bool noCache = false);
 		std::shared_ptr<CDx12Texture> Find(const char* name);
 		std::shared_ptr<CDx12Texture> GetWhiteTexture() const { return m_whiteTex; }
 		std::shared_ptr<CDx12Texture> GetGreyTexture() const { return m_greyTex; }

@@ -4,6 +4,7 @@
 
 #include "r5_dxr.h"
 #include "r5_console.h"
+#include "r5_texture_streamer.h"
 #include "../xrRenderDX12/dx12_device.h"
 #include "../xrRenderDX12/dx12_allocator.h"
 #include "../xrRenderDX12/dx12_pso_cache.h"
@@ -929,6 +930,7 @@ bool CDxrManagerDX12::BuildStaticLevelAS(
 	m_asTotalBytes = opaqueBlasBytes + foliageBlasBytes + tlasInfo.ResultDataMaxSizeInBytes;
 	m_materialsDirty = true;
 	m_lastMatRefreshFrame = u32(-1);
+	m_lastMatSrvVer = 0;
 	m_asReady = true;
 	InvalidateHistory();
 
@@ -949,7 +951,12 @@ void CDxrManagerDX12::RefreshMaterialTable(ID3D12GraphicsCommandList* cmd, u32 f
 {
 	if (!cmd || !m_dxrMaterialsBuf.IsValid() || m_materialsCpu.empty())
 		return;
-	if (!m_materialsDirty && m_lastMatRefreshFrame != u32(-1) && (frameIndex - m_lastMatRefreshFrame) < 16u)
+	// Refresh immediately whenever CTextureStreamerDX12 promotes/demotes/unloads any texture so
+	// m_dxrMaterialsBuf can NEVER reference a demoted hiTex SRV after its 3-frame deferred release
+	// (prevents GPU SM Warp MMU Fault / DXGI_ERROR_DEVICE_HUNG under VRAM pressure).
+	const u64 curStreamVer = CTextureStreamerDX12::Instance().GetSrvVersion();
+	if (!m_materialsDirty && m_lastMatSrvVer == curStreamVer &&
+		m_lastMatRefreshFrame != u32(-1) && (frameIndex - m_lastMatRefreshFrame) < 64u)
 		return;
 
 	static std::vector<SDxrMaterialGPU> s_gpuMats;
@@ -958,7 +965,7 @@ void CDxrManagerDX12::RefreshMaterialTable(ID3D12GraphicsCommandList* cmd, u32 f
 	{
 		const auto& src = m_materialsCpu[i];
 		u32 srvIdx = kInvalidSrv;
-		if (src.tex && src.tex->flags.bLoaded)
+		if (src.tex && src.tex->flags.bLoaded && src.tex->surface_get())
 		{
 			if (auto* srv = static_cast<xrDX12::SDx12SrvView*>(src.tex->get_SRView()))
 			{
@@ -979,6 +986,7 @@ void CDxrManagerDX12::RefreshMaterialTable(ID3D12GraphicsCommandList* cmd, u32 f
 		xrDX12::CDx12Device::Instance().FlushBarriers(cmd);
 		m_materialsDirty = false;
 		m_lastMatRefreshFrame = frameIndex;
+		m_lastMatSrvVer = curStreamVer;
 	}
 }
 
@@ -2122,6 +2130,8 @@ void CDxrManagerDX12::UnloadLevel()
 	m_sharcNeedsClear = true;
 	m_activeAlphaTest = false;
 	m_materialsDirty = true;
+	m_lastMatRefreshFrame = u32(-1);
+	m_lastMatSrvVer = 0;
 	m_prevCamPosValid = false;
 	m_worldLightCount = 0;
 	m_foliageIdxOffset = 0;

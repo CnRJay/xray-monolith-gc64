@@ -1228,12 +1228,13 @@ namespace xrDX12
 		return (it != m_cache.end()) ? it->second : nullptr;
 	}
 
-	std::shared_ptr<CDx12Texture> CDx12TextureManager::Load(const char* name)
+	std::shared_ptr<CDx12Texture> CDx12TextureManager::Load(const char* name, bool noCache)
 	{
 		const std::string key = NormalizeName(name);
 		if (key.empty() || key[0] == '$')
 			return m_whiteTex;
 
+		if (!noCache)
 		{
 			std::lock_guard<std::mutex> lock(m_mutex);
 			auto it = m_cache.find(key);
@@ -1243,6 +1244,7 @@ namespace xrDX12
 
 		std::shared_ptr<CDx12Texture> tex;
 		string_path fn{};
+		bool fromSaves = false;
 
 		// 1. Check for .ogm Theora video texture first (main menu / UI videos)
 		if (FS.exist(fn, "$game_textures$", key.c_str(), ".ogm"))
@@ -1252,15 +1254,16 @@ namespace xrDX12
 				tex = std::move(t);
 		}
 
-		auto loadDdsOnly = [&](const char* ddsName, const std::string& parentSeqKey) -> std::shared_ptr<CDx12Texture>
+		auto loadDdsOnly = [&](const char* ddsName, const std::string& parentSeqKey, bool bypassCache, bool& outFromSaves) -> std::shared_ptr<CDx12Texture>
 		{
+			outFromSaves = false;
 			const std::string ddsKey = NormalizeName(ddsName);
 			if (ddsKey.empty() || ddsKey[0] == '$')
 				return m_whiteTex;
 
 			// If a .seq file references a frame with the same base name as the .seq itself
 			// (e.g. foo.seq -> foo.dds), never look up or overwrite parentSeqKey in m_cache.
-			const bool canUseCache = (ddsKey != parentSeqKey);
+			const bool canUseCache = !bypassCache && (ddsKey != parentSeqKey);
 			if (canUseCache)
 			{
 				std::lock_guard<std::mutex> lock(m_mutex);
@@ -1277,6 +1280,30 @@ namespace xrDX12
 			{
 				found = FS.exist(ddsFn, "$level$", ddsKey.c_str(), ".dds") != nullptr;
 				fromLevel = found;
+			}
+			if (!found)
+			{
+				found = FS.exist(ddsFn, "$game_saves$", ddsKey.c_str(), ".dds") != nullptr;
+				if (!found)
+				{
+					string_path saveRel{};
+					strconcat(sizeof(saveRel), saveRel, ddsKey.c_str(), ".dds");
+					FS.update_path(ddsFn, "$game_saves$", saveRel);
+					const DWORD attr = GetFileAttributesA(ddsFn);
+					found = (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) == 0);
+				}
+				outFromSaves = found;
+			}
+			if (!found)
+			{
+				string_path directDds{};
+				strconcat(sizeof(directDds), directDds, ddsKey.c_str(), ".dds");
+				if (FS.exist(directDds) != nullptr)
+				{
+					xr_strcpy(ddsFn, directDds);
+					found = true;
+					outFromSaves = true;
+				}
 			}
 
 			if (found)
@@ -1298,7 +1325,8 @@ namespace xrDX12
 			if (!ddsTex)
 				ddsTex = GetFallbackForKey(ddsKey);
 
-			if (canUseCache)
+			// Never cache $game_saves$ thumbnails so overwritten saves always refresh immediately
+			if (canUseCache && !outFromSaves)
 			{
 				std::lock_guard<std::mutex> lock(m_mutex);
 				m_cache[ddsKey] = ddsTex;
@@ -1347,7 +1375,8 @@ namespace xrDX12
 						}
 						else
 						{
-							f = loadDdsOnly(line, key);
+							bool seqFrameFromSaves = false;
+							f = loadDdsOnly(line, key, noCache, seqFrameFromSaves);
 							localFrameCache[frameKey] = f;
 						}
 						if (f && f != m_whiteTex)
@@ -1365,13 +1394,14 @@ namespace xrDX12
 			}
 		}
 
-		// 3. Standard .dds texture in $game_textures$ or $level$
+		// 3. Standard .dds texture in $game_textures$, $level$, or $game_saves$
 		if (!tex)
-			tex = loadDdsOnly(key.c_str(), "");
+			tex = loadDdsOnly(key.c_str(), "", noCache, fromSaves);
 
 		if (!tex)
 			tex = m_whiteTex;
 
+		if (!noCache && !fromSaves)
 		{
 			std::lock_guard<std::mutex> lock(m_mutex);
 			m_cache[key] = tex;

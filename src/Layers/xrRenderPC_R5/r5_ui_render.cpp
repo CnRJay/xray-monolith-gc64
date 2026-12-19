@@ -152,7 +152,7 @@ void dxUIShaderR5::Copy(IUIShader& _in)
 	*this = static_cast<const dxUIShaderR5&>(_in);
 }
 
-void dxUIShaderR5::create(LPCSTR sh, LPCSTR tex, bool /*no_cache*/)
+void dxUIShaderR5::create(LPCSTR sh, LPCSTR tex, bool no_cache)
 {
 	m_shaderName = sh ? sh : "";
 	std::string shLower = m_shaderName;
@@ -170,7 +170,7 @@ void dxUIShaderR5::create(LPCSTR sh, LPCSTR tex, bool /*no_cache*/)
 		m_clampSampler = false;
 
 	if (tex && tex[0])
-		m_texture = xrDX12::CDx12TextureManager::Instance().Load(tex);
+		m_texture = xrDX12::CDx12TextureManager::Instance().Load(tex, no_cache);
 	else
 		m_texture = xrDX12::CDx12TextureManager::Instance().GetWhiteTexture();
 

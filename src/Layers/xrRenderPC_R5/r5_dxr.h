@@ -321,6 +321,7 @@ private:
 	u32 m_reflCurIdx = 0;
 	u32 m_giCurIdx = 0;
 	u32 m_lastMatRefreshFrame = u32(-1);
+	u64 m_lastMatSrvVer = 0;
 
 	Fvector m_prevCamPos{ 0.f, 0.f, 0.f };
 	bool    m_prevCamPosValid = false;

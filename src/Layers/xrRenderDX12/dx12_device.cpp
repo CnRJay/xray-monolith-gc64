@@ -1283,7 +1283,19 @@ namespace xrDX12
 	uint64_t CDx12Device::GetCompletedFence(EQueueType queue) const
 	{
 		const auto& q = m_queues[int(queue)];
-		return q.fence ? q.fence->GetCompletedValue() : 0;
+		if (!q.fence)
+			return 0;
+		const uint64_t val = q.fence->GetCompletedValue();
+		if (val == UINT64_MAX)
+		{
+			if (!m_deviceRemoved)
+			{
+				const HRESULT reason = m_device ? m_device->GetDeviceRemovedReason() : DXGI_ERROR_DEVICE_REMOVED;
+				const_cast<CDx12Device*>(this)->MarkDeviceRemoved(reason);
+			}
+			return 0;
+		}
+		return val;
 	}
 
 	void CDx12Device::WaitQueueOnFence(EQueueType waitingQueue, EQueueType signaledQueue, uint64_t fenceValue)

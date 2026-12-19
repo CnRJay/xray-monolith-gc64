@@ -260,6 +260,7 @@ void CTextureStreamerDX12::DrainAndShutdown()
 		m_entryList.clear();
 		m_totalTailBytes = 0;
 		m_totalHiBytes = 0;
+		m_srvVersion.fetch_add(1, std::memory_order_release);
 	}
 }
 
@@ -868,6 +869,7 @@ bool CTextureStreamerDX12::TryLoadTexture(CTexture* tex, LPCSTR rawName, std::sh
 			}
 			it->second = entry;
 			xr_delete(old);
+			m_srvVersion.fetch_add(1, std::memory_order_release);
 		}
 		else
 		{
@@ -912,6 +914,7 @@ void CTextureStreamerDX12::UnregisterTexture(CTexture* tex)
 		e->hiTex.reset();
 		e->tailTex.reset();
 		xr_delete(e);
+		m_srvVersion.fetch_add(1, std::memory_order_release);
 	}
 }
 
@@ -1051,6 +1054,7 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 						e->tailTex->SetStreamedOverride(e->hiTex);
 					if (e->tex)
 						e->tex->flags.MemoryUsage = static_cast<u32>(std::min<u64>(e->hiBytes, (1ull << 27) - 1ull));
+					m_srvVersion.fetch_add(1, std::memory_order_release);
 				}
 			}
 			else
@@ -1118,6 +1122,7 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 						e->tailTex->SetStreamedOverride(e->hiTex);
 					if (e->tex)
 						e->tex->flags.MemoryUsage = static_cast<u32>(std::min<u64>(e->hiBytes, (1ull << 27) - 1ull));
+					m_srvVersion.fetch_add(1, std::memory_order_release);
 				}
 			}
 			else
@@ -1317,6 +1322,8 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 				++m_totalDemotions;
 				++demoted;
 			}
+			if (demoted > 0)
+				m_srvVersion.fetch_add(1, std::memory_order_release);
 		}
 
 		// Enqueue highest-priority promotions for background IO + DirectStorage / Copy Queue DMA
