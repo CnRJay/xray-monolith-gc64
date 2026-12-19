@@ -1159,6 +1159,22 @@ void CTextureStreamer::Update(ID3D11DeviceContext* ctx, u32 curFrame)
 	}
 }
 
+void CTextureStreamer::GetSoakTelemetry(u32& outTracked, u32& outPromoted, u64& outResidentBytes, u64& outDxgiUsed, u64& outDxgiBudget)
+{
+	std::lock_guard<std::mutex> lock(m_mutex);
+	outTracked = static_cast<u32>(m_entries.size());
+	outPromoted = 0;
+	for (const auto& kv : m_entries)
+	{
+		const SStreamEntry* e = kv.second;
+		if (e && e->alive && e->currentMip < e->tailMip)
+			++outPromoted;
+	}
+	outResidentBytes = m_totalTailBytes + m_totalHiBytes;
+	outDxgiUsed = m_dxgiUsageBytes;
+	outDxgiBudget = m_dxgiBudgetBytes;
+}
+
 void CTextureStreamer::DumpStats()
 {
 	std::lock_guard<std::mutex> lock(m_mutex);

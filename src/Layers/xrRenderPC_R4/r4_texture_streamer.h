@@ -62,6 +62,7 @@ public:
 
 	// Console command helper (`r4_tex_stream_dump`)
 	void DumpStats();
+	void GetSoakTelemetry(u32& outTracked, u32& outPromoted, u64& outResidentBytes, u64& outDxgiUsed, u64& outDxgiBudget);
 
 private:
 	CTextureStreamer() = default;

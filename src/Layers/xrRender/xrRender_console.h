@@ -531,6 +531,8 @@ extern ECORE_API int ps_r__light_lean;
 extern ECORE_API int ps_r__device_state_interval;
 // 0 scans every constant buffer slot on every draw like today, 1 walks only the bound slots, 2 also runs the full scan and reports misses
 extern ECORE_API int ps_r__cb_dirty_list;
+// Lightweight 1 Hz CSV soak telemetry logger ($logs$\soak_{dx12|dx11}_*.csv)
+extern ECORE_API int ps_r__soak_log;
 
 extern void xrRender_initconsole();
 extern BOOL xrRender_test_hw();

@@ -138,6 +138,7 @@ namespace xrDX12
 		uint32_t GetFrameDrawCalls() const { return m_drawCalls; }
 		uint32_t GetFramePrimitives() const { return m_primitives; }
 		uint32_t GetFrameDispatches() const { return m_dispatches; }
+		uint32_t GetSamplerTableCount() const { return m_samplerTableCount.load(std::memory_order_relaxed); }
 		SDescriptorIndex GetNullSrv() const { return m_nullSrv; }
 		SDescriptorIndex GetNullUav() const { return m_nullUav; }
 
@@ -177,6 +178,7 @@ namespace xrDX12
 		};
 		std::mutex m_samplerTableMutex;
 		std::unordered_map<SSamplerTableKey, SDescriptorSlice, SSamplerTableKeyHash> m_samplerTableCache;
+		std::atomic<uint32_t> m_samplerTableCount{ 0 };
 
 		// Active state
 		const CDx12ShaderModule* m_vs = nullptr;

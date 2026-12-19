@@ -14,6 +14,7 @@
 #include "../xrRender/SkeletonX.h"              // pip CSkeletonX for the skinned lens bone transform
 #include "svp_camera.h"                         // pip svpCamera + the hud geometry snapshot
 #include "svp_stats.h"                          // pip per-viewport render-stats overlay
+#include "../xrRender/soak_logger.h"
 #include "r4_volumetric_froxels.h"
 #include "r4_native_graphics.h"
 #include "r4_native_lighting.h"
@@ -687,6 +688,35 @@ void CRender::RenderSubmit()
 	svp_stats::section_end(svp_stats::SEC_FRAME);
 	svp_stats::frame_end(svp);
 	svp_stats::draw_overlay();
+
+	if (ps_r__soak_log)
+	{
+		SSoakFrameSample ss{};
+		ss.apiTag       = "dx11";
+		ss.frame        = Device.m_rt_view.dwFrame;
+		ss.svpActive    = svp;
+		ss.camPos       = Device.m_rt_view.vCameraPosition;
+		ss.rtMs         = Device.m_render_thread.GetLastRenderMs();
+		ss.rtWaitMs     = Device.m_render_thread.GetLastWaitMs();
+		ss.draws        = RCache.stat.calls;
+		ss.prims        = RCache.stat.polys;
+		ss.lightsSh     = stats.ls_shadowed_rendered;
+		CSoakLogger::Instance().RecordFrame(ss, [](SSoakFrameSample& out)
+		{
+			u32 texTracked = 0, texPromoted = 0;
+			u64 texResBytes = 0, dxgiUsed = 0, dxgiBudget = 0;
+			CTextureStreamer::Instance().GetSoakTelemetry(texTracked, texPromoted, texResBytes, dxgiUsed, dxgiBudget);
+			out.vramUsedMB   = dxgiUsed >> 20;
+			out.vramBudgetMB = dxgiBudget >> 20;
+			out.texTracked   = texTracked;
+			out.texFull      = texPromoted;
+			out.texResMB     = double(texResBytes) / (1024.0 * 1024.0);
+		});
+	}
+	else
+	{
+		CSoakLogger::Instance().Stop();
+	}
 }
 
 void CRender::CaptureDebugRender()
@@ -991,6 +1021,35 @@ void CRender::Render()
 	svp_stats::section_end(svp_stats::SEC_FRAME);
 	svp_stats::frame_end(svp);
 	svp_stats::draw_overlay();
+
+	if (ps_r__soak_log)
+	{
+		SSoakFrameSample ss{};
+		ss.apiTag       = "dx11";
+		ss.frame        = Device.dwFrame;
+		ss.svpActive    = svp;
+		ss.camPos       = Device.vCameraPosition;
+		ss.rtMs         = Device.m_render_thread.GetLastRenderMs();
+		ss.rtWaitMs     = Device.m_render_thread.GetLastWaitMs();
+		ss.draws        = RCache.stat.calls;
+		ss.prims        = RCache.stat.polys;
+		ss.lightsSh     = stats.ls_shadowed_rendered;
+		CSoakLogger::Instance().RecordFrame(ss, [](SSoakFrameSample& out)
+		{
+			u32 texTracked = 0, texPromoted = 0;
+			u64 texResBytes = 0, dxgiUsed = 0, dxgiBudget = 0;
+			CTextureStreamer::Instance().GetSoakTelemetry(texTracked, texPromoted, texResBytes, dxgiUsed, dxgiBudget);
+			out.vramUsedMB   = dxgiUsed >> 20;
+			out.vramBudgetMB = dxgiBudget >> 20;
+			out.texTracked   = texTracked;
+			out.texFull      = texPromoted;
+			out.texResMB     = double(texResBytes) / (1024.0 * 1024.0);
+		});
+	}
+	else
+	{
+		CSoakLogger::Instance().Stop();
+	}
 }
 
 void CRender::renderGBuffer(bool clearGraph, bool preExtracted)

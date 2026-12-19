@@ -13,6 +13,7 @@
 #include "r5_console.h"
 #include "../xrRenderPC_R4/svp_camera.h"
 #include "../xrRenderPC_R4/svp_stats.h"
+#include "../xrRender/soak_logger.h"
 #include "../xrRenderDX12/dx12_device.h"
 #include "../xrRenderDX12/dx12_allocator.h"
 #include "../xrRenderDX12/dx12_backend.h"
@@ -1100,7 +1101,8 @@ void CRender::RenderSubmit()
 		static u32 s_samples = 0;
 		static u32 s_frameCounter = 0;
 		double dTot = 0, dG0 = 0, dG1 = 0, dSun = 0, dDyn = 0, dC1 = 0, dFwd = 0, dBlm = 0, dC2 = 0;
-		if (dxDev.GetLastGpuTimestampMs(TS_FrameBegin, TS_Comb2End, dTot) &&
+		const bool hasGpuTs =
+			dxDev.GetLastGpuTimestampMs(TS_FrameBegin, TS_Comb2End, dTot) &&
 			dxDev.GetLastGpuTimestampMs(TS_FrameBegin, TS_GBuf0End, dG0) &&
 			dxDev.GetLastGpuTimestampMs(TS_GBuf0End,   TS_GBuf1End, dG1) &&
 			dxDev.GetLastGpuTimestampMs(TS_GBuf1End,   TS_SunEnd,   dSun) &&
@@ -1108,11 +1110,61 @@ void CRender::RenderSubmit()
 			dxDev.GetLastGpuTimestampMs(TS_DynLEnd,    TS_Comb1End, dC1) &&
 			dxDev.GetLastGpuTimestampMs(TS_Comb1End,   TS_FwdEnd,   dFwd) &&
 			dxDev.GetLastGpuTimestampMs(TS_FwdEnd,     TS_BloomEnd, dBlm) &&
-			dxDev.GetLastGpuTimestampMs(TS_BloomEnd,   TS_Comb2End, dC2))
+			dxDev.GetLastGpuTimestampMs(TS_BloomEnd,   TS_Comb2End, dC2);
+		if (hasGpuTs)
 		{
 			s_acc[0] += dTot; s_acc[1] += dG0; s_acc[2] += dG1; s_acc[3] += dSun;
 			s_acc[4] += dDyn; s_acc[5] += dC1; s_acc[6] += dFwd; s_acc[7] += dBlm; s_acc[8] += dC2;
 			++s_samples;
+		}
+		if (ps_r__soak_log)
+		{
+			const auto& be = xrDX12::CDx12Backend::Instance();
+			uint64_t upBytes = 0;
+			uint32_t upOverflow = 0;
+			xrDX12::CDx12Allocator::Instance().GetFrameUploadUsage(dxDev.GetFrameIndex(), upBytes, upOverflow);
+
+			SSoakFrameSample ss{};
+			ss.apiTag       = "dx12";
+			ss.frame        = Device.m_rt_view.dwFrame;
+			ss.svpActive    = svp;
+			ss.camPos       = Device.m_rt_view.vCameraPosition;
+			ss.rtMs         = Device.m_render_thread.GetLastRenderMs();
+			ss.rtWaitMs     = Device.m_render_thread.GetLastWaitMs();
+			ss.hasGpuTiming = hasGpuTs;
+			ss.gpuTotMs     = dTot;
+			ss.gbuf0Ms      = dG0;
+			ss.gbuf1Ms      = dG1;
+			ss.sunMs        = dSun;
+			ss.dynlMs       = dDyn;
+			ss.comb1Ms      = dC1;
+			ss.fwdMs        = dFwd;
+			ss.bloomMs      = dBlm;
+			ss.comb2Ms      = dC2;
+			ss.draws        = be.GetFrameDrawCalls();
+			ss.prims        = be.GetFramePrimitives();
+			ss.lightsSh     = dbgLSh;
+			ss.uploadMB     = double(upBytes) / (1024.0 * 1024.0);
+			ss.uploadOv     = upOverflow;
+			CSoakLogger::Instance().RecordFrame(ss, [&](SSoakFrameSample& out)
+			{
+				uint64_t vramUsed = 0, vramBudget = 0;
+				dxDev.QueryVramBudget(vramUsed, vramBudget);
+				u32 texTracked = 0, texPromoted = 0, texCopyUploads = 0;
+				u64 texResBytes = 0, texSavedBytes = 0;
+				CTextureStreamerDX12::Instance().GetTelemetry(texTracked, texPromoted, texCopyUploads, texResBytes, texSavedBytes);
+				out.vramUsedMB   = vramUsed >> 20;
+				out.vramBudgetMB = vramBudget >> 20;
+				out.srvDescCount = dxDev.GetSrvUavHeap().GetAllocatedCount();
+				out.smpTblCount  = be.GetSamplerTableCount();
+				out.texTracked   = texTracked;
+				out.texFull      = texPromoted;
+				out.texResMB     = double(texResBytes) / (1024.0 * 1024.0);
+			});
+		}
+		else
+		{
+			CSoakLogger::Instance().Stop();
 		}
 		++s_frameCounter;
 		const u32 interval = (dxDev.IsDebugLayerEnabled() || ps_r__gpu_timeline > 0) ? 120u : 300u;

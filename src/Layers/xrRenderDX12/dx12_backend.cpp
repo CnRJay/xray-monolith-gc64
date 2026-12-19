@@ -108,6 +108,7 @@ namespace xrDX12
 		{
 			std::lock_guard<std::mutex> lock(m_samplerTableMutex);
 			m_samplerTableCache.clear();
+			m_samplerTableCount.store(0, std::memory_order_relaxed);
 		}
 		m_quadIb.Destroy(0);
 		m_nullCbv.Destroy(0);
@@ -682,6 +683,7 @@ namespace xrDX12
 		}
 
 		m_samplerTableCache.emplace(key, slice);
+		m_samplerTableCount.store(static_cast<uint32_t>(m_samplerTableCache.size()), std::memory_order_relaxed);
 		return slice.gpuStart;
 	}
 
