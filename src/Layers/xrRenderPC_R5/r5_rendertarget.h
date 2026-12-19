@@ -369,6 +369,7 @@ public:
 
 	void SetActive(bool force = false);
 	bool IsScaled() const { return DisplayWidth > 0 && DisplayHeight > 0 && (Width != DisplayWidth || Height != DisplayHeight); }
+	bool m_post_display_res = false;
 	ID3D12Resource* GetHardwareDepthResource() const;
 	xrDX12::CDx12RenderTarget* GetScaledDepthRt() const { return (rt_scaledDepth && rt_scaledDepth->pSurface) ? rt_scaledDepth->pSurface->renderTarget : nullptr; }
 	void SwitchToDisplayResolution();

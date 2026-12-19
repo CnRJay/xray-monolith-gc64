@@ -1076,35 +1076,10 @@ void CRenderTarget::phase_combine()
 		tm_end(svp_stats::SEC_C_LUT);
 	}
 
-	// pip the eye side overlays apply once on the main pass
-	if(ps_r2_mask_control.x > 0 && !svp_pass_now)
-	{
-		phase_gasmask_dudv();
-		if (ps_r2_drops_control.x > 0)
-		{
-			phase_gasmask_drops();
-		}
-	}
-
-	if (ps_r2_nightvision > 0 && !svp_pass_now)
-	{
-		if (!svp_nvg_pass())
-			phase_nightvision();
-	}
-
-	//--DSR-- HeatVision_start
-	if (ps_r2_heatvision > 0 && !svp_pass_now)
-		phase_heatvision();
-	//--DSR-- HeatVision_end
-
-	// pip the physical scope renders the sight when the true-PiP SVP is live, the 2D shader-scope
-	// overlay (crookr fakescope) would paint its own floating reticle over the rigid image
-	if (scope_fake_enabled && !(Device.true_pip_on && Device.IsRenderSVPActive()))
-	{
-		phase_fakescope(); //crookr
-	}
-
-	// main + off path TAA / Hardware Upscaler at the stock position (the true-PiP SVP ran its TAA early, above)
+	// main + off path TAA / Hardware Upscaler at the stock position (the true-PiP SVP ran its TAA early, above).
+	// Screen-locked eye overlays (gasmask, raindrops, NVG, heatvision, fakescope) run AFTER upscaling/TAA below
+	// so temporal upscalers (DLSS/DLAA/FSR/TAA) never reproject fixed screen masks or animated grain with
+	// world-space camera motion vectors.
     //SMAA (skip when Native TAA or a hardware temporal upscaler is active so sub-pixel jittered edges stay intact)
 	if (ps_smaa_quality && !svp_dlss_skip_aa && !hwUpscalerReady && !native_taa_ready)
 	{
@@ -1133,17 +1108,23 @@ void CRenderTarget::phase_combine()
 	}
 
 	// When dynamic render resolution is active, switch to native display resolution after upscaling
-	// so post-DLSS 3DSS scopes, AgX, combine_2, phase_pp, and all HUD/UI/ImGui render at 100% display resolution.
+	// so post-DLSS 3DSS scopes, eye overlays (gasmask/NVG/heatvision/fakescope), combine_2, phase_pp,
+	// and all HUD/UI/ImGui render at 100% display resolution.
 	static const shared_str s_rtNameGeneric0(r2_RT_generic0);
 	static const shared_str s_rtNameAlbedo(r2_RT_albedo);
 	static const shared_str s_rtNameGeneric(r2_RT_generic);
 	static const shared_str s_rtNamePos(r2_RT_P);
+	static const shared_str s_rtNameHeat(r2_RT_heat);
+	const bool scaledHeatOverride = (isScaledMain && rt_upscaled_heat && rt_upscaled_heat->pTexture
+		&& (ps_r2_heatvision > 0 || ps_r2_nightvision > 0));
 	if (isScaledMain)
 	{
 		SwitchToDisplayResolution();
 		RCache.override_Texture(s_rtNameGeneric0, rt_scene_aa->pTexture);
 		if (rt_upscaled_pos && rt_upscaled_pos->pTexture)
 			RCache.override_Texture(s_rtNamePos, rt_upscaled_pos->pTexture);
+		if (scaledHeatOverride)
+			RCache.override_Texture(s_rtNameHeat, rt_upscaled_heat->pTexture);
 	}
 
 	// Deferred legacy 3DSS reticle pass (r__svpscope 0 + DLSS/FSR/Native TAA):
@@ -1157,7 +1138,6 @@ void CRenderTarget::phase_combine()
 		{
 			static const shared_str s_rtNameGenericTemp("$user$generic_temp");
 			static const shared_str s_rtNameGeneric2(r2_RT_generic2);
-			static const shared_str s_rtNameHeat("$user$heat");
 			static const shared_str s_rtNameSceneFinal(r2_RT_scene_final);
 			static const shared_str s_rtNameUpscaledPos(r2_RT_upscaled_pos);
 			static const shared_str s_rtNameUpscaledHeat(r2_RT_upscaled_heat);
@@ -1210,13 +1190,60 @@ void CRenderTarget::phase_combine()
 			if (rt_upscaled_pos && rt_upscaled_pos->pTexture)
 				RCache.override_Texture(s_rtNameUpscaledPos, rt_upscaled_pos->pTexture);
 			if (rt_Heat && rt_Heat->pTexture)
-				RCache.override_Texture(s_rtNameHeat, rt_Heat->pTexture);
+				RCache.override_Texture(s_rtNameHeat, scaledHeatOverride ? rt_upscaled_heat->pTexture : rt_Heat->pTexture);
 		}
 		else
 		{
 			phase_3DSSReticle();
 		}
 		svp_stats::cpu_end(svp_stats::CPU_LENS);
+	}
+
+	// pip the eye side overlays apply once on the main pass, AFTER upscaling/TAA so screen-locked
+	// NVG tubes, grain, near-weapon bokeh, gasmask cracks/drops, heatvision, and fakescopes are
+	// never temporally reprojected with world-space motion vectors (eliminates DLAA/DLSS/FSR/TAA ghosting)
+	// and render at 100% native display resolution when dynamic scaling is active.
+	if (!svp_pass_now)
+	{
+		m_post_display_res = isScaledMain;
+		if (ps_r2_mask_control.x > 0)
+		{
+			phase_gasmask_dudv();
+			if (ps_r2_drops_control.x > 0)
+			{
+				phase_gasmask_drops();
+			}
+		}
+
+		if (ps_r2_nightvision > 0)
+		{
+			if (isScaledMain && !displayDepthCopied && Device.true_pip_on && Device.IsRenderSVPActive()
+				&& !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty())
+			{
+				if (m_scaledDepthSrv && HW.secret_pBaseZB && m_native_gfx)
+				{
+					m_native_gfx->CopyDepthToDsv(m_scaledDepthSrv, HW.secret_pBaseZB, DisplayWidth, DisplayHeight);
+					displayDepthCopied = true;
+				}
+				else if (HW.secret_pBaseZB)
+					HW.pContext->ClearDepthStencilView(HW.secret_pBaseZB, D3D_CLEAR_DEPTH | D3D_CLEAR_STENCIL, 1.0f, 0);
+			}
+			if (!svp_nvg_pass())
+				phase_nightvision();
+		}
+
+		//--DSR-- HeatVision_start
+		if (ps_r2_heatvision > 0)
+			phase_heatvision();
+		//--DSR-- HeatVision_end
+
+		// pip the physical scope renders the sight when the true-PiP SVP is live, the 2D shader-scope
+		// overlay (crookr fakescope) would paint its own floating reticle over the rigid image
+		if (scope_fake_enabled && !(Device.true_pip_on && Device.IsRenderSVPActive()))
+		{
+			phase_fakescope(); //crookr
+		}
+		m_post_display_res = false;
 	}
 
 	// Post-upscaling 100% native display-resolution HUD screens (3D PDA pda_overlay & :afterupscaling(true) shaders)
@@ -1485,6 +1512,8 @@ void CRenderTarget::phase_combine()
 		RCache.override_Texture(s_rtNameGeneric, rt_Generic->pTexture);
 		if (rt_Position && rt_Position->pTexture)
 			RCache.override_Texture(s_rtNamePos, rt_Position->pTexture);
+		if (rt_Heat && rt_Heat->pTexture)
+			RCache.override_Texture(s_rtNameHeat, rt_Heat->pTexture);
 	}
 
 	//	Re-adapt luminance

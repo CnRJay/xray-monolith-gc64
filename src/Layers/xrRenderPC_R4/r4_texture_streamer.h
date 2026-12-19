@@ -57,6 +57,10 @@ public:
 	// dispatches new promotion jobs, and demotes stale textures under VRAM pressure.
 	void Update(ID3D11DeviceContext* ctx, u32 curFrame);
 
+	// Called when the camera jumps a large distance (e.g. same-map fast travel) to
+	// proactively shed far-side textures before newly spawned destination assets push VRAM over budget.
+	void NotifyCameraTeleport(u32 curFrame);
+
 	// Called on device destroy / vid_restart / level unload teardown.
 	void DrainAndShutdown();
 
@@ -179,6 +183,7 @@ private:
 	u64 m_dxgiUsageBytes = 0;
 	u64 m_effectivePoolBudgetBytes = 2048ull * 1024ull * 1024ull;
 	u32 m_lastVramPollFrame = 0;
+	u32 m_teleportCleanupUntilFrame = 0;
 	u32 m_lastStatsLogFrame = 0;
 	u32 m_totalPromotions = 0;
 	u32 m_totalDemotions = 0;

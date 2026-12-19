@@ -2096,29 +2096,15 @@ void CRenderTarget::phase_combine()
 	if (!(svp_pass && ps_r__svp_skip_lut) && s_lut)
 		phase_lut();
 
-	if (ps_r2_mask_control.x > 0.0f && !svp_pass)
-	{
-		if (s_gasmask_dudv)
-			phase_gasmask_dudv();
-		if (ps_r2_drops_control.x > 0.0f && s_gasmask_drops)
-			phase_gasmask_drops();
-	}
-
-	if (ps_r2_nightvision > 0 && !svp_pass && s_nightvision)
-	{
-		if (!svp_nvg_pass())
-			phase_nightvision();
-	}
-
-	if (ps_r2_heatvision > 0 && !svp_pass && s_heatvision)
-		phase_heatvision();
-
-	if (scope_fake_enabled && !(Device.true_pip_on && Device.IsRenderSVPActive()) && !svp_pass && s_fakescope)
-		phase_fakescope();
-
-	// 4c. Anti-Aliasing / Upscaling (strict mutual exclusion: Hardware Upscaler / Native TAA supersedes SMAA)
+	// 4c. Anti-Aliasing / Upscaling (strict mutual exclusion: Hardware Upscaler / Native TAA supersedes SMAA).
+	// Screen-locked eye overlays (gasmask, raindrops, NVG, heatvision, fakescope) run AFTER upscaling/TAA below
+	// so temporal upscalers (DLSS/DLAA/FSR/TAA) never reproject fixed screen masks or animated grain with
+	// world-space camera motion vectors.
+	const bool cameraCutThisFrame = (isMain && !svp_pass && m_native_gfx) ? m_native_gfx->ConsumeCameraCut() : false;
 	if (isMain)
 	{
+		if (cameraCutThisFrame)
+			m_taa_seed_history = true;
 		if (hw_upscaler_ready || native_taa_enabled || legacy_taa_wanted || isScaledMain)
 		{
 			phase_ssfx_taa();
@@ -2136,11 +2122,14 @@ void CRenderTarget::phase_combine()
 	if (ssfx_PrevPos_Required && rt_ssfx_prevPos && rt_Position)
 		copy_rt(rt_ssfx_prevPos, rt_Position);
 
-	// 4d. Switch to native display resolution after upscaling so post-DLSS 3DSS scopes, 3D PDA, combine_2 & phase_pp run at 100% display res
+	// 4d. Switch to native display resolution after upscaling so post-DLSS 3DSS scopes, eye overlays, 3D PDA, combine_2 & phase_pp run at 100% display res
 	static const shared_str s_rtNameGeneric0(r2_RT_generic0);
 	static const shared_str s_rtNameAlbedo(r2_RT_albedo);
 	static const shared_str s_rtNameGeneric(r2_RT_generic);
 	static const shared_str s_rtNamePos(r2_RT_P);
+	static const shared_str s_rtNameHeat(r2_RT_heat);
+	const bool scaledHeatOverride = (isScaledMain && rt_upscaled_heat && rt_upscaled_heat->pTexture
+		&& (ps_r2_heatvision > 0 || ps_r2_nightvision > 0));
 	if (isScaledMain)
 	{
 		SwitchToDisplayResolution();
@@ -2148,6 +2137,8 @@ void CRenderTarget::phase_combine()
 			RCache.override_Texture(s_rtNameGeneric0, rt_scene_aa->pTexture);
 		if (rt_upscaled_pos && rt_upscaled_pos->pTexture)
 			RCache.override_Texture(s_rtNamePos, rt_upscaled_pos->pTexture);
+		if (scaledHeatOverride)
+			RCache.override_Texture(s_rtNameHeat, rt_upscaled_heat->pTexture);
 	}
 
 	// 4e. Deferred legacy 3DSS reticle pass (r__svpscope 0 + DLSS/FSR/Native TAA) at full display resolution
@@ -2158,7 +2149,6 @@ void CRenderTarget::phase_combine()
 		{
 			static const shared_str s_rtNameGenericTemp("$user$generic_temp");
 			static const shared_str s_rtNameGeneric2(r2_RT_generic2);
-			static const shared_str s_rtNameHeat("$user$heat");
 			static const shared_str s_rtNameSceneFinal(r2_RT_scene_final);
 			static const shared_str s_rtNameUpscaledPos(r2_RT_upscaled_pos);
 			static const shared_str s_rtNameUpscaledHeat(r2_RT_upscaled_heat);
@@ -2209,12 +2199,52 @@ void CRenderTarget::phase_combine()
 			if (rt_upscaled_pos && rt_upscaled_pos->pTexture)
 				RCache.override_Texture(s_rtNameUpscaledPos, rt_upscaled_pos->pTexture);
 			if (rt_Heat && rt_Heat->pTexture)
-				RCache.override_Texture(s_rtNameHeat, rt_Heat->pTexture);
+				RCache.override_Texture(s_rtNameHeat, scaledHeatOverride ? rt_upscaled_heat->pTexture : rt_Heat->pTexture);
 		}
 		else
 		{
 			phase_3DSSReticle();
 		}
+	}
+
+	// 4e2. Post-upscaling / post-TAA eye-side overlays (gasmask, raindrops, NVG, heatvision, fakescope)
+	// at 100% native display resolution so DLSS/DLAA/FSR/TAA never temporally smear screen-locked masks or grain.
+	if (!svp_pass)
+	{
+		m_post_display_res = isScaledMain;
+		if (ps_r2_mask_control.x > 0.0f)
+		{
+			if (s_gasmask_dudv)
+				phase_gasmask_dudv();
+			if (ps_r2_drops_control.x > 0.0f && s_gasmask_drops)
+				phase_gasmask_drops();
+		}
+
+		if (ps_r2_nightvision > 0 && s_nightvision)
+		{
+			if (isScaledMain && !displayDepthCopied && Device.true_pip_on && Device.IsRenderSVPActive()
+				&& !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty())
+			{
+				if (auto* scaledDepthRt = GetScaledDepthRt(); scaledDepthRt && HW.secret_pBaseZB && m_native_gfx)
+				{
+					m_native_gfx->CopyDepthToDsv(scaledDepthRt, HW.secret_pBaseZB, DisplayWidth, DisplayHeight);
+					displayDepthCopied = true;
+				}
+				else if (HW.secret_pBaseZB)
+				{
+					clear_dsv(HW.secret_pBaseZB, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0);
+				}
+			}
+			if (!svp_nvg_pass())
+				phase_nightvision();
+		}
+
+		if (ps_r2_heatvision > 0 && s_heatvision)
+			phase_heatvision();
+
+		if (scope_fake_enabled && !(Device.true_pip_on && Device.IsRenderSVPActive()) && s_fakescope)
+			phase_fakescope();
+		m_post_display_res = false;
 	}
 
 	// 4f. Post-upscaling 100% native display-resolution HUD screens (3D PDA pda_overlay & :afterupscaling(true) shaders)
@@ -2398,6 +2428,7 @@ void CRenderTarget::phase_combine()
 		if (rt_Color && rt_Color->pTexture)         RCache.override_Texture(s_rtNameAlbedo, rt_Color->pTexture);
 		if (rt_Generic && rt_Generic->pTexture)     RCache.override_Texture(s_rtNameGeneric, rt_Generic->pTexture);
 		if (rt_Position && rt_Position->pTexture)   RCache.override_Texture(s_rtNamePos, rt_Position->pTexture);
+		if (rt_Heat && rt_Heat->pTexture)           RCache.override_Texture(s_rtNameHeat, rt_Heat->pTexture);
 	}
 
 	if (isMain)
@@ -2510,7 +2541,7 @@ void CRenderTarget::phase_combine()
 					fgIn.camRight = RV.vCameraRight;
 					fgIn.camFwd = RV.vCameraDirection;
 					fgIn.allowAsyncCompute = (ps_r5_async_compute != 0);
-					fgIn.resetHistory = m_taa_seed_history;
+					fgIn.resetHistory = m_taa_seed_history || cameraCutThisFrame;
 
 					fsrMgr.UpdateFrameGeneration(cmd, true, fgIn);
 

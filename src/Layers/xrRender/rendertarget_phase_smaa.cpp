@@ -166,7 +166,8 @@ void CRenderTarget::phase_ssfx_taa()
 		uin.msaa = (RImplementation.o.dx10_msaa != 0);
 		uin.isSVP = isSvpPass;
 		uin.isHDR = (RImplementation.o.dx11_hdr10 != 0);
-		uin.resetHistory = m_taa_seed_history;
+		const bool cameraCut = (!isSvpPass && m_native_gfx) ? m_native_gfx->ConsumeCameraCut() : false;
+		uin.resetHistory = m_taa_seed_history || cameraCut;
 
 		const bool evalOk = CNativeUpscalerManager::Instance().Evaluate(m_native_gfx, ps_r4_upscaler, ps_r4_upscaler_quality, HW.Caps.id_vendor, uin);
 		_RELEASE(uin.colorInputTex);
@@ -175,7 +176,7 @@ void CRenderTarget::phase_ssfx_taa()
 			m_taa_seed_history = false;
 			if (isScaledMain && rt_upscaled_pos)
 			{
-				const bool needHeat = rt_upscaled_heat && (ps_r2_heatvision > 0
+				const bool needHeat = rt_upscaled_heat && (ps_r2_heatvision > 0 || ps_r2_nightvision > 0
 					|| (!Device.true_pip_on && scope_3D_fake_enabled && !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty()));
 				m_native_gfx->UpscalePosAndHeat(
 					rt_Position->pTexture->get_SRView(),

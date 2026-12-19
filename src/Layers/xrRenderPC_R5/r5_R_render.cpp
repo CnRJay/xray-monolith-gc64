@@ -803,6 +803,25 @@ void CRender::RenderSubmit()
 	OPTICK_GPU_EVENT("DX12 RenderSubmit");
 #endif
 	dxDev.WriteGpuTimestamp(TS_FrameBegin);
+	// Detect camera teleports / same-map fast travel BEFORE G-buffer Hi-Z culling and texture streaming:
+	// - >25m jump invalidates stale prev-frame Hi-Z (meshlets/grass), DXR, and DLSS/FSR/TAA history.
+	// - >100m jump proactively trims far-side streamed textures so 8 GB GPUs never spill into WDDM paging.
+	{
+		static Fvector s_lastR5CamPos = { 0.f, 0.f, 0.f };
+		static bool s_hasLastR5CamPos = false;
+		const Fvector& curCamPos = Device.m_rt_view.vCameraPosition;
+		const float jumpDistSq = s_hasLastR5CamPos ? s_lastR5CamPos.distance_to_sqr(curCamPos) : 0.0f;
+		s_lastR5CamPos = curCamPos;
+		s_hasLastR5CamPos = true;
+		if (jumpDistSq > 625.0f)
+		{
+			if (TargetMain && TargetMain->m_native_gfx)
+				TargetMain->m_native_gfx->InvalidateHistory(true);
+			CDxrManagerDX12::Instance().InvalidateHistory();
+			if (jumpDistSq > 10000.0f)
+				CTextureStreamerDX12::Instance().NotifyCameraTeleport(Device.m_rt_view.dwFrame);
+		}
+	}
 	CTextureStreamerDX12::Instance().Update(Device.m_rt_view.dwFrame);
 	svp_stats::frame_begin();
 	svp_stats::section_begin(svp_stats::SEC_FRAME);

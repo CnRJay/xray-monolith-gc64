@@ -45,6 +45,9 @@ public:
 	// Cleanly drains IO worker & in-flight Copy Queue batches before device destroy
 	void DrainAndShutdown();
 
+	// Called on large camera teleports (e.g. same-map fast travel) to shed far-side textures before VRAM pressure hits
+	void NotifyCameraTeleport(u32 curFrame);
+
 	// Console command helper (`r4_tex_stream_dump`) + `r5_info` telemetry
 	void DumpStats();
 	void GetTelemetry(u32& outTracked, u32& outPromoted, u32& outCopyUploads, u64& outResidentBytes, u64& outSavedBytes);
@@ -212,6 +215,7 @@ private:
 	u64 m_dxgiUsageBytes = 0;
 	u64 m_effectivePoolBudgetBytes = 2048ull * 1024ull * 1024ull;
 	u32 m_lastVramPollFrame = 0;
+	u32 m_teleportCleanupUntilFrame = 0;
 	u32 m_lastScanFrame = 0;
 	u32 m_lastStatsLogFrame = 0;
 	u32 m_totalPromotions = 0;

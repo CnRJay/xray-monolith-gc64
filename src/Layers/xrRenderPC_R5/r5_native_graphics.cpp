@@ -696,7 +696,7 @@ void CNativeGraphics::BuildHiZPyramid(CDx12RenderTarget* posRt, CDx12RenderTarge
 	m_viewCtx.Capture(width, height, isSVP, sunEnabled);
 
 	if (m_prevViewProjValid && m_prevCamPos.distance_to_sqr(RV.vCameraPosition) > 625.0f)
-		InvalidateHistory();
+		InvalidateHistory(true);
 	m_prevCamPos = RV.vCameraPosition;
 
 	Fmatrix viewProj;

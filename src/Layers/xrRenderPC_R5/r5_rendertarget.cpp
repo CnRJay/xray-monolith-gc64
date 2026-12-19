@@ -806,11 +806,18 @@ bool CRenderTarget::u_need_CM() { return param_color_map_influence > 0.001f; }
 
 ref_rt& CRenderTarget::post_dest_rt()
 {
+	if (m_post_display_res && rt_scene_final)
+		return rt_scene_final;
 	return rt_Generic;
 }
 
 void CRenderTarget::post_commit(ref_rt& dest_rt)
 {
+	if (m_post_display_res && rt_scene_aa)
+	{
+		copy_rt(rt_scene_aa, dest_rt);
+		return;
+	}
 	copy_rt(rt_Generic_0, dest_rt);
 }
 

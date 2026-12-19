@@ -274,6 +274,7 @@ public:
 	ID3D11ShaderResourceView* m_scaledDepthSrv = nullptr;
 
 	bool IsScaled() const { return DisplayWidth > 0 && DisplayHeight > 0 && (Width != DisplayWidth || Height != DisplayHeight); }
+	bool m_post_display_res = false;
 	ID3D11Texture2D* GetHardwareDepthTex() const;
 	void SwitchToDisplayResolution();
 

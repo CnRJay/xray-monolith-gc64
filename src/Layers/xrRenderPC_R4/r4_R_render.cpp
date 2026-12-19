@@ -623,6 +623,25 @@ void CRender::RenderSubmit()
 	svp_stats::frame_begin();
 	svp_stats::section_begin(svp_stats::SEC_FRAME);
 
+	// Detect camera teleports / same-map fast travel BEFORE G-buffer Hi-Z culling and texture streaming:
+	// - >25m jump invalidates stale prev-frame Hi-Z (meshlets/grass) and resets DLSS/FSR/TAA history.
+	// - >100m jump also triggers proactive far-side texture demotion so 8 GB GPUs never spill into WDDM paging.
+	{
+		static Fvector s_lastMainCamPos = { 0.f, 0.f, 0.f };
+		static bool s_hasLastMainCamPos = false;
+		const Fvector& curCamPos = Device.m_rt_view.vCameraPosition;
+		const float jumpDistSq = s_hasLastMainCamPos ? s_lastMainCamPos.distance_to_sqr(curCamPos) : 0.0f;
+		s_lastMainCamPos = curCamPos;
+		s_hasLastMainCamPos = true;
+		if (jumpDistSq > 625.0f)
+		{
+			if (TargetMain && TargetMain->m_native_gfx)
+				TargetMain->m_native_gfx->InvalidateHistory(true);
+			if (jumpDistSq > 10000.0f)
+				CTextureStreamer::Instance().NotifyCameraTeleport(Device.m_rt_view.dwFrame);
+		}
+	}
+
 	CTextureStreamer::Instance().Update(HW.pContext, Device.m_rt_view.dwFrame);
 
 	const bool svp = m_rt_svp;
@@ -798,6 +817,22 @@ void CRender::Render()
 
 	if ((Device.dwFrame % (u32)ps_r__tex_evict_interval) == 0)
 		dxRenderDeviceRender::Instance().Resources->EvictStalledTextures();
+
+	{
+		static Fvector s_lastSyncCamPos = { 0.f, 0.f, 0.f };
+		static bool s_hasLastSyncCamPos = false;
+		const Fvector& curCamPos = Device.vCameraPosition;
+		const float jumpDistSq = s_hasLastSyncCamPos ? s_lastSyncCamPos.distance_to_sqr(curCamPos) : 0.0f;
+		s_lastSyncCamPos = curCamPos;
+		s_hasLastSyncCamPos = true;
+		if (jumpDistSq > 625.0f)
+		{
+			if (TargetMain && TargetMain->m_native_gfx)
+				TargetMain->m_native_gfx->InvalidateHistory(true);
+			if (jumpDistSq > 10000.0f)
+				CTextureStreamer::Instance().NotifyCameraTeleport(Device.dwFrame);
+		}
+	}
 
 	CTextureStreamer::Instance().Update(HW.pContext, Device.dwFrame);
 
