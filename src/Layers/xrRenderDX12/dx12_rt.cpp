@@ -407,7 +407,25 @@ namespace xrDX12
 		src.TransitionTo(cmdList, EResourceState::CopySrc);
 		TransitionTo(cmdList, EResourceState::CopyDst);
 		CDx12Device::Instance().FlushBarriers(cmdList);
-		cmdList->CopyResource(m_alloc.resource, src.m_alloc.resource);
+		if (m_mipLevels == src.m_mipLevels && m_width == src.m_width && m_height == src.m_height && m_format == src.m_format)
+		{
+			cmdList->CopyResource(m_alloc.resource, src.m_alloc.resource);
+		}
+		else
+		{
+			// Subresource 0 -> 0 copy when copying a single-mip RT into a mipmapped target (e.g. svp_nearblur)
+			D3D12_TEXTURE_COPY_LOCATION dstLoc{};
+			dstLoc.pResource = m_alloc.resource;
+			dstLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+			dstLoc.SubresourceIndex = 0;
+
+			D3D12_TEXTURE_COPY_LOCATION srcLoc{};
+			srcLoc.pResource = src.m_alloc.resource;
+			srcLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+			srcLoc.SubresourceIndex = 0;
+
+			cmdList->CopyTextureRegion(&dstLoc, 0, 0, 0, &srcLoc, nullptr);
+		}
 	}
 
 	void CDx12RenderTarget::GenerateMips(ID3D12GraphicsCommandList* cmdList)

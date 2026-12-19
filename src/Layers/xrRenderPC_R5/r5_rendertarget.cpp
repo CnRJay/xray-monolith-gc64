@@ -960,6 +960,13 @@ void CRenderTarget::ensure_neutral_rts_cleared()
 	clear_rt_neutral(rt_Generic, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_Generic_2, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_Generic_temp, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_baseRT, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(rt_secondVP, 0.0f, 0.0f, 0.0f, 0.0f);
+	clear_rt_neutral(m_svp_nb_mip_rt, 0.0f, 0.0f, 0.0f, 0.0f);
+	if (rt_baseZB && rt_baseZB->pZRT)
+		clear_dsv(rt_baseZB->pZRT, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0);
+	if (rt_tempzb && rt_tempzb->pZRT)
+		clear_dsv(rt_tempzb->pZRT, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0);
 	clear_rt_neutral(rt_scene_aa, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_scene_final, 0.0f, 0.0f, 0.0f, 0.0f);
 	clear_rt_neutral(rt_upscaled_pos, 0.0f, 0.0f, 0.0f, 0.0f);

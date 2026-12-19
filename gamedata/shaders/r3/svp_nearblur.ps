@@ -28,8 +28,9 @@ float nb_size(float z) // near-field CoC radius in px from the objective apertur
 	return min(coc, svp_nearblur_params.z);
 }
 
-float4 main(p_screen I, float4 pos2d : SV_POSITION) : SV_Target
+float4 main(v2p_TL I) : SV_Target
 {
+	float4 pos2d = I.HPos;
 	float2 uv = pos2d.xy * screen_res.zw;
 	float centerDepth = nb_depth(uv);
 	float centerSize = nb_size(centerDepth);

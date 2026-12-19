@@ -4,10 +4,363 @@
 
 #include <d3dcompiler.h>
 #include <d3d12shader.h>
+#include <array>
 #include <cstdio>
 #include <cstring>
 
 using Microsoft::WRL::ComPtr;
+
+namespace
+{
+	// DXBC uses a modified MD5 hash over bytes [20..size-1] stored at bytes [4..19].
+	// Used to keep patched SM 5.0 DXBC containers valid when remapping DX11 PS input registers for DX12.
+	inline uint32_t RotL32(uint32_t x, uint32_t n) { return (x << n) | (x >> (32u - n)); }
+
+	void DxbcMd5Block(uint32_t h[4], const uint32_t m[16])
+	{
+		static const uint32_t k[64] = {
+			0xd76aa478u,0xe8c7b756u,0x242070dbu,0xc1bdceeeu,0xf57c0fafu,0x4787c62au,0xa8304613u,0xfd469501u,
+			0x698098d8u,0x8b44f7afu,0xffff5bb1u,0x895cd7beu,0x6b901122u,0xfd987193u,0xa679438eu,0x49b40821u,
+			0xf61e2562u,0xc040b340u,0x265e5a51u,0xe9b6c7aau,0xd62f105du,0x02441453u,0xd8a1e681u,0xe7d3fbc8u,
+			0x21e1cde6u,0xc33707d6u,0xf4d50d87u,0x455a14edu,0xa9e3e905u,0xfcefa3f8u,0x676f02d9u,0x8d2a4c8au,
+			0xfffa3942u,0x8771f681u,0x6d9d6122u,0xfde5380cu,0xa4beea44u,0x4bdecfa9u,0xf6bb4b60u,0xbebfbc70u,
+			0x289b7ec6u,0xeaa127fau,0xd4ef3085u,0x04881d05u,0xd9d4d039u,0xe6db99e5u,0x1fa27cf8u,0xc4ac5665u,
+			0xf4292244u,0x432aff97u,0xab9423a7u,0xfc93a039u,0x655b59c3u,0x8f0ccc92u,0xffeff47du,0x85845dd1u,
+			0x6fa87e4fu,0xfe2ce6e0u,0xa3014314u,0x4e0811a1u,0xf7537e82u,0xbd3af235u,0x2ad7d2bbu,0xeb86d391u
+		};
+		static const uint32_t s[64] = {
+			7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,
+			5, 9,14,20,5, 9,14,20,5, 9,14,20,5, 9,14,20,
+			4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,
+			6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21
+		};
+		uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
+		for (uint32_t i = 0; i < 64; ++i)
+		{
+			uint32_t f = 0, g = 0;
+			if (i < 16)      { f = (b & c) | ((~b) & d); g = i; }
+			else if (i < 32) { f = (d & b) | ((~d) & c); g = (5u * i + 1u) & 15u; }
+			else if (i < 48) { f = b ^ c ^ d;            g = (3u * i + 5u) & 15u; }
+			else             { f = c ^ (b | (~d));       g = (7u * i) & 15u; }
+			const uint32_t tmp = d;
+			d = c;
+			c = b;
+			b = b + RotL32(a + f + k[i] + m[g], s[i]);
+			a = tmp;
+		}
+		h[0] += a; h[1] += b; h[2] += c; h[3] += d;
+	}
+
+	void ComputeDxbcChecksum(const uint8_t* data, size_t size, uint32_t outHash[4])
+	{
+		outHash[0] = 0x67452301u;
+		outHash[1] = 0xefcdab89u;
+		outHash[2] = 0x98badcfeu;
+		outHash[3] = 0x10325476u;
+		if (!data || size <= 20)
+			return;
+
+		const uint8_t* payload = data + 20;
+		const uint32_t payloadLen = static_cast<uint32_t>(size - 20);
+		const uint32_t numFullBlocks = payloadLen / 64u;
+		for (uint32_t b = 0; b < numFullBlocks; ++b)
+		{
+			uint32_t block[16];
+			memcpy(block, payload + b * 64u, 64);
+			DxbcMd5Block(outHash, block);
+		}
+
+		const uint32_t rem = payloadLen & 63u;
+		uint8_t tail[64]{};
+		if (rem > 0)
+			memcpy(tail, payload + numFullBlocks * 64u, rem);
+		tail[rem] = 0x80u;
+
+		const uint32_t bitLen = payloadLen << 3;
+		if (rem >= 56u)
+		{
+			uint32_t block[16];
+			memcpy(block, tail, 64);
+			DxbcMd5Block(outHash, block);
+			uint32_t finalBlock[16]{};
+			finalBlock[0] = bitLen;
+			finalBlock[15] = (bitLen >> 2) | 1u;
+			DxbcMd5Block(outHash, finalBlock);
+		}
+		else
+		{
+			uint32_t finalBlock[16];
+			memcpy(finalBlock, tail, 64);
+			finalBlock[14] = bitLen;
+			finalBlock[15] = (bitLen >> 2) | 1u;
+			DxbcMd5Block(outHash, finalBlock);
+		}
+	}
+
+	// Remap SM 5.0 DXBC Pixel Shader input registers (v#) to match upstream VS/GS/DS output registers.
+	// DX11 links VS->PS by semantic name across mismatched register slots; DX12 requires exact hardware register parity (ID=660).
+	bool RemapDxbcPsInputRegisters(const D3D12_SHADER_BYTECODE& upstreamBc, const D3D12_SHADER_BYTECODE& psBc, std::vector<uint8_t>& outPatchedPs)
+	{
+		if (!upstreamBc.pShaderBytecode || upstreamBc.BytecodeLength < 32 ||
+			!psBc.pShaderBytecode || psBc.BytecodeLength < 32)
+			return false;
+
+		const uint8_t* psBytes = static_cast<const uint8_t*>(psBc.pShaderBytecode);
+		if (memcmp(psBytes, "DXBC", 4) != 0)
+			return false;
+
+		ComPtr<ID3D12ShaderReflection> upRefl, psRefl;
+		if (FAILED(D3DReflect(upstreamBc.pShaderBytecode, upstreamBc.BytecodeLength, IID_PPV_ARGS(&upRefl))) || !upRefl ||
+			FAILED(D3DReflect(psBc.pShaderBytecode, psBc.BytecodeLength, IID_PPV_ARGS(&psRefl))) || !psRefl)
+			return false;
+
+		D3D12_SHADER_DESC upSd{}, psSd{};
+		if (FAILED(upRefl->GetDesc(&upSd)) || FAILED(psRefl->GetDesc(&psSd)) || psSd.InputParameters == 0)
+			return false;
+
+		std::vector<D3D12_SIGNATURE_PARAMETER_DESC> upOuts;
+		upOuts.reserve(upSd.OutputParameters);
+		for (UINT i = 0; i < upSd.OutputParameters; ++i)
+		{
+			D3D12_SIGNATURE_PARAMETER_DESC d{};
+			if (SUCCEEDED(upRefl->GetOutputParameterDesc(i, &d)) && d.SemanticName)
+				upOuts.push_back(d);
+		}
+
+		constexpr uint32_t kMaxRegs = 32;
+		std::array<uint32_t, kMaxRegs> regMap;
+		for (uint32_t i = 0; i < kMaxRegs; ++i)
+			regMap[i] = i;
+
+		bool needsRemap = false;
+		for (UINT i = 0; i < psSd.InputParameters; ++i)
+		{
+			D3D12_SIGNATURE_PARAMETER_DESC pd{};
+			if (FAILED(psRefl->GetInputParameterDesc(i, &pd)) || !pd.SemanticName)
+				continue;
+			if (pd.Register >= kMaxRegs)
+				continue;
+			// Skip pixel-stage system-generated values not emitted by upstream stage
+			if (pd.SystemValueType == D3D_NAME_IS_FRONT_FACE ||
+				pd.SystemValueType == D3D_NAME_SAMPLE_INDEX ||
+				pd.SystemValueType == D3D_NAME_COVERAGE ||
+				pd.SystemValueType == D3D_NAME_INNER_COVERAGE)
+				continue;
+
+			for (const auto& uo : upOuts)
+			{
+				const bool nameMatch = (_stricmp(uo.SemanticName, pd.SemanticName) == 0 && uo.SemanticIndex == pd.SemanticIndex);
+				const bool posMatch = (pd.SystemValueType == D3D_NAME_POSITION && uo.SystemValueType == D3D_NAME_POSITION);
+				if ((nameMatch || posMatch) && uo.Register < kMaxRegs)
+				{
+					if (pd.Register != uo.Register)
+					{
+						regMap[pd.Register] = uo.Register;
+						needsRemap = true;
+					}
+					break;
+				}
+			}
+		}
+
+		if (!needsRemap)
+			return false;
+
+		// Self-verify checksum algorithm on unmodified DXBC before touching bytes
+		uint32_t origHash[4]{}, checkHash[4]{};
+		memcpy(origHash, psBytes + 4, 16);
+		ComputeDxbcChecksum(psBytes, psBc.BytecodeLength, checkHash);
+		if (memcmp(origHash, checkHash, 16) != 0)
+		{
+			Msg("! [DX12-REMAP] DXBC checksum self-check failed (len=%zu orig=%08X%08X%08X%08X calc=%08X%08X%08X%08X)",
+				psBc.BytecodeLength,
+				origHash[0], origHash[1], origHash[2], origHash[3],
+				checkHash[0], checkHash[1], checkHash[2], checkHash[3]);
+			return false;
+		}
+
+		outPatchedPs.assign(psBytes, psBytes + psBc.BytecodeLength);
+		uint8_t* base = outPatchedPs.data();
+		const size_t totalSize = outPatchedPs.size();
+
+		uint32_t chunkCount = 0;
+		memcpy(&chunkCount, base + 28, 4);
+		if (32 + size_t(chunkCount) * 4 > totalSize)
+			return false;
+
+		auto parseAndPatchOperand = [&](uint32_t* tokens, uint32_t& pos, uint32_t end, auto& selfRef) -> bool
+		{
+			if (pos >= end)
+				return false;
+			const uint32_t opToken = tokens[pos++];
+			const uint32_t numComp = opToken & 0x3u;
+			const uint32_t opType = (opToken >> 12) & 0xFFu;
+			const uint32_t indexDim = (opToken >> 20) & 0x3u;
+			uint32_t ext = opToken;
+			while ((ext & 0x80000000u) != 0)
+			{
+				if (pos >= end) return false;
+				ext = tokens[pos++];
+			}
+			// Immediate32 / Immediate64 payloads
+			if (opType == 4u) // D3D10_SB_OPERAND_TYPE_IMMEDIATE32
+			{
+				const uint32_t n = (numComp == 1u) ? 1u : (numComp == 2u ? 4u : 0u);
+				if (pos + n > end) return false;
+				pos += n;
+				return true;
+			}
+			if (opType == 5u) // D3D10_SB_OPERAND_TYPE_IMMEDIATE64
+			{
+				const uint32_t n = (numComp == 1u) ? 2u : (numComp == 2u ? 8u : 0u);
+				if (pos + n > end) return false;
+				pos += n;
+				return true;
+			}
+			for (uint32_t d = 0; d < indexDim; ++d)
+			{
+				const uint32_t rep = (opToken >> (22u + d * 3u)) & 0x7u;
+				if (rep == 0u) // IMMEDIATE32
+				{
+					if (pos >= end) return false;
+					if (opType == 1u && d == 0u && tokens[pos] < kMaxRegs) // D3D10_SB_OPERAND_TYPE_INPUT
+						tokens[pos] = regMap[tokens[pos]];
+					++pos;
+				}
+				else if (rep == 1u) // IMMEDIATE64
+				{
+					if (pos + 2u > end) return false;
+					pos += 2u;
+				}
+				else if (rep == 2u) // RELATIVE
+				{
+					if (!selfRef(tokens, pos, end, selfRef)) return false;
+				}
+				else if (rep == 3u) // IMMEDIATE32_PLUS_RELATIVE
+				{
+					if (pos >= end) return false;
+					if (opType == 1u && d == 0u && tokens[pos] < kMaxRegs)
+						tokens[pos] = regMap[tokens[pos]];
+					++pos;
+					if (!selfRef(tokens, pos, end, selfRef)) return false;
+				}
+				else if (rep == 4u) // IMMEDIATE64_PLUS_RELATIVE
+				{
+					if (pos + 2u > end) return false;
+					pos += 2u;
+					if (!selfRef(tokens, pos, end, selfRef)) return false;
+				}
+			}
+			return true;
+		};
+
+		bool patchedSig = false, patchedCode = false;
+		for (uint32_t ci = 0; ci < chunkCount; ++ci)
+		{
+			uint32_t off = 0;
+			memcpy(&off, base + 32 + ci * 4, 4);
+			if (off + 8 > totalSize)
+				continue;
+			uint32_t fourcc = 0, chunkSz = 0;
+			memcpy(&fourcc, base + off, 4);
+			memcpy(&chunkSz, base + off + 4, 4);
+			if (off + 8 + chunkSz > totalSize)
+				continue;
+			uint8_t* cdata = base + off + 8;
+
+			// ISGN ('ISGN' = 0x4E475349) or ISG1 ('ISG1' = 0x31475349)
+			if ((fourcc == 0x4E475349u || fourcc == 0x31475349u) && chunkSz >= 8)
+			{
+				const bool isV1 = (fourcc == 0x31475349u);
+				const size_t elemSz = isV1 ? 32u : 24u;
+				const size_t regOff = isV1 ? 20u : 16u;
+				uint32_t elemCount = 0;
+				memcpy(&elemCount, cdata, 4);
+				if (8u + size_t(elemCount) * elemSz <= chunkSz)
+				{
+					for (uint32_t e = 0; e < elemCount; ++e)
+					{
+						uint32_t reg = 0;
+						memcpy(&reg, cdata + 8u + e * elemSz + regOff, 4);
+						if (reg < kMaxRegs && regMap[reg] != reg)
+						{
+							reg = regMap[reg];
+							memcpy(cdata + 8u + e * elemSz + regOff, &reg, 4);
+						}
+					}
+					patchedSig = true;
+				}
+			}
+			// SHEX ('SHEX' = 0x58454853) or SHDR ('SHDR' = 0x52444853)
+			else if ((fourcc == 0x58454853u || fourcc == 0x52444853u) && chunkSz >= 8)
+			{
+				uint32_t* tokens = reinterpret_cast<uint32_t*>(cdata);
+				const uint32_t dwordCount = chunkSz / 4u;
+				uint32_t i = 2u;
+				while (i < dwordCount)
+				{
+					const uint32_t tok = tokens[i];
+					const uint32_t op = tok & 0x7FFu;
+					if (op == 11u) // D3D10_SB_OPCODE_CUSTOMDATA
+					{
+						if (i + 1u >= dwordCount) break;
+						const uint32_t cLen = tokens[i + 1u];
+						if (cLen < 2u || i + cLen > dwordCount) break;
+						i += cLen;
+						continue;
+					}
+					const uint32_t instLen = (tok >> 24) & 0x7Fu;
+					if (instLen == 0u || i + instLen > dwordCount)
+						break;
+					const uint32_t instEnd = i + instLen;
+
+					// Input declarations: DCL_INPUT(0x5F), DCL_INPUT_SGV(0x60), DCL_INPUT_SIV(0x61),
+					// DCL_INPUT_PS(0x62), DCL_INPUT_PS_SGV(0x63), DCL_INPUT_PS_SIV(0x64)
+					const bool isInputDcl = (op >= 0x5Fu && op <= 0x64u);
+					const bool isOtherDcl =
+						(op >= 0x58u && op <= 0x6Bu && !isInputDcl) ||
+						(op >= 0x8Eu && op <= 0xA6u) ||
+						(op == 0x71u || op == 0x72u || op == 0x73u); // HS/DS/CS/GS dcls
+
+					if (!isOtherDcl)
+					{
+						uint32_t pos = i + 1u;
+						uint32_t ext = tok;
+						while ((ext & 0x80000000u) != 0 && pos < instEnd)
+							ext = tokens[pos++];
+
+						if (isInputDcl)
+						{
+							// Single input operand (followed optionally by 1-dword system value name for SGV/SIV)
+							parseAndPatchOperand(tokens, pos, instEnd, parseAndPatchOperand);
+						}
+						else
+						{
+							while (pos < instEnd)
+							{
+								if (!parseAndPatchOperand(tokens, pos, instEnd, parseAndPatchOperand))
+									break;
+							}
+						}
+					}
+					i = instEnd;
+				}
+				patchedCode = true;
+			}
+		}
+
+		if (!patchedSig || !patchedCode)
+		{
+			outPatchedPs.clear();
+			return false;
+		}
+
+		uint32_t newHash[4]{};
+		ComputeDxbcChecksum(base, totalSize, newHash);
+		memcpy(base + 4, newHash, 16);
+		return true;
+	}
+}
 
 namespace xrDX12
 {
@@ -549,6 +902,21 @@ namespace xrDX12
 							effectiveDesc.InputLayout.NumElements = static_cast<UINT>(paddedElems.size());
 						}
 					}
+				}
+			}
+
+			// DX12 strict VS/GS/DS -> PS signature linkage: remap legacy DX11 PS input registers
+			// (e.g. models_scope_zwrite declaring only SV_Position at v0 while deffer_model_flat outputs it at o3).
+			std::vector<uint8_t> patchedPsBytecode;
+			if (effectiveDesc.PS.pShaderBytecode && effectiveDesc.PS.BytecodeLength >= 32)
+			{
+				const D3D12_SHADER_BYTECODE& upstreamBc =
+					effectiveDesc.DS.BytecodeLength ? effectiveDesc.DS :
+					(effectiveDesc.GS.BytecodeLength ? effectiveDesc.GS : effectiveDesc.VS);
+				if (RemapDxbcPsInputRegisters(upstreamBc, effectiveDesc.PS, patchedPsBytecode) && !patchedPsBytecode.empty())
+				{
+					effectiveDesc.PS.pShaderBytecode = patchedPsBytecode.data();
+					effectiveDesc.PS.BytecodeLength = patchedPsBytecode.size();
 				}
 			}
 

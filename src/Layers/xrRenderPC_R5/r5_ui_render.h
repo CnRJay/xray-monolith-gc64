@@ -47,16 +47,20 @@ public:
 	bool inited() override { return m_inited; }
 
 	std::shared_ptr<xrDX12::CDx12Texture> GetTexture() const { return m_texture; }
+	const ref_shader&                     GetCustomShader() const { return m_customShader; }
+	bool                                  IsNullShader() const { return m_isNull; }
 	ER5UiBlendMode                        GetBlendMode() const { return m_blendMode; }
 	bool                                  IsInvertedAlpha() const { return m_invertAlpha; }
 	bool                                  UseClampSampler() const { return m_clampSampler; }
 
 private:
 	std::shared_ptr<xrDX12::CDx12Texture> m_texture;
+	ref_shader                            m_customShader;
 	std::string                           m_shaderName;
 	ER5UiBlendMode                        m_blendMode = ER5UiBlendMode::AlphaBlend;
 	bool                                  m_invertAlpha = false;
 	bool                                  m_clampSampler = true;
+	bool                                  m_isNull = false;
 	bool                                  m_inited = false;
 };
 
@@ -112,9 +116,11 @@ public:
 		ER5UiBlendMode blend, bool invertAlpha, bool clampSampler,
 		const SR5UiVertexTL* verts, u32 vertCount);
 	void DrawPrimTL(const std::shared_ptr<xrDX12::CDx12Texture>& tex,
+		const ref_shader& customShader, bool isNullShader,
 		ER5UiBlendMode blend, bool invertAlpha, bool clampSampler,
 		ePrimitiveType primType, const SR5UiVertexTL* verts, u32 vertCount);
 	void DrawPrimLIT(const std::shared_ptr<xrDX12::CDx12Texture>& tex,
+		const ref_shader& customShader, bool isNullShader,
 		ER5UiBlendMode blend, bool invertAlpha, bool clampSampler,
 		ePrimitiveType primType, const SR5UiVertexLIT* verts, u32 vertCount);
 
@@ -144,6 +150,8 @@ private:
 		Irect                                 scissor{};
 		Fmatrix                               xform = Fidentity;
 		std::shared_ptr<xrDX12::CDx12Texture> tex;
+		ref_shader                            customShader;
+		bool                                  isNullShader = false;
 		ER5UiBlendMode                        blend = ER5UiBlendMode::AlphaBlend;
 		bool                                  invertAlpha = false;
 		bool                                  clampSampler = true;
@@ -176,7 +184,11 @@ private:
 	bool                 m_shadersReady = false;
 
 	// Immediate primitive state
+	ref_geom                              m_geomTL;
+	ref_geom                              m_geomLIT;
 	std::shared_ptr<xrDX12::CDx12Texture> m_activeTex;
+	ref_shader                            m_activeCustomShader;
+	bool                                  m_activeNullShader = false;
 	ER5UiBlendMode                        m_activeBlend = ER5UiBlendMode::AlphaBlend;
 	bool                                  m_activeInvertAlpha = false;
 	bool                                  m_activeClampSampler = true;
@@ -200,6 +212,8 @@ private:
 	u32                                   m_recVertStart = 0;
 	bool                                  m_recShaderSet = false;
 	std::shared_ptr<xrDX12::CDx12Texture> m_recTex;
+	ref_shader                            m_recCustomShader;
+	bool                                  m_recNullShader = false;
 	ER5UiBlendMode                        m_recBlend = ER5UiBlendMode::AlphaBlend;
 	bool                                  m_recInvertAlpha = false;
 	bool                                  m_recClampSampler = true;

@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "r5_ui_render.h"
 
+#include "../xrRender/dxRenderDeviceRender.h"
 #include "../xrRenderDX12/dx12_device.h"
 #include "../xrRenderDX12/dx12_allocator.h"
 #include "../xrRenderDX12/dx12_pso_cache.h"
@@ -12,8 +13,71 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <mutex>
+#include <unordered_map>
 
 using Microsoft::WRL::ComPtr;
+
+static_assert(sizeof(SR5UiVertexTL) == sizeof(FVF::TL), "SR5UiVertexTL must match FVF::TL layout");
+static_assert(sizeof(SR5UiVertexLIT) == sizeof(FVF::LIT), "SR5UiVertexLIT must match FVF::LIT layout");
+
+namespace
+{
+	std::mutex g_r5CustomUiShaderMutex;
+	std::unordered_map<std::string, ref_shader> g_r5CustomUiShaders;
+
+	ref_shader GetCachedCustomUiShader(const char* sh, const char* tex)
+	{
+		std::string key(tex ? tex : "");
+		key.push_back('|');
+		key.append(sh ? sh : "");
+
+		std::lock_guard<std::mutex> lock(g_r5CustomUiShaderMutex);
+		auto it = g_r5CustomUiShaders.find(key);
+		if (it != g_r5CustomUiShaders.end())
+			return it->second;
+
+		ref_shader s;
+		s.create(sh, tex);
+		g_r5CustomUiShaders.emplace(std::move(key), s);
+		return s;
+	}
+
+	void ClearCustomUiShaderCache()
+	{
+		std::lock_guard<std::mutex> lock(g_r5CustomUiShaderMutex);
+		for (auto& kv : g_r5CustomUiShaders)
+			kv.second.destroy();
+		g_r5CustomUiShaders.clear();
+	}
+
+	bool ToD3DPrimCount(IUIRender::ePrimitiveType primType, u32 vertCount, D3DPRIMITIVETYPE& outType, u32& outPrimCount)
+	{
+		switch (primType)
+		{
+		case IUIRender::ptTriStrip:
+			if (vertCount < 3) return false;
+			outType = D3DPT_TRIANGLESTRIP;
+			outPrimCount = vertCount - 2;
+			return true;
+		case IUIRender::ptTriList:
+			outType = D3DPT_TRIANGLELIST;
+			outPrimCount = vertCount / 3;
+			return outPrimCount > 0;
+		case IUIRender::ptLineStrip:
+			if (vertCount < 2) return false;
+			outType = D3DPT_LINESTRIP;
+			outPrimCount = vertCount - 1;
+			return true;
+		case IUIRender::ptLineList:
+			outType = D3DPT_LINELIST;
+			outPrimCount = vertCount / 2;
+			return outPrimCount > 0;
+		default:
+			return false;
+		}
+	}
+}
 
 extern ENGINE_API xr_atomic_bool g_bRendering;
 extern ENGINE_API Fvector2 g_current_font_scale;
@@ -155,8 +219,46 @@ void dxUIShaderR5::Copy(IUIShader& _in)
 void dxUIShaderR5::create(LPCSTR sh, LPCSTR tex, bool no_cache)
 {
 	m_shaderName = sh ? sh : "";
+	m_customShader.destroy();
+	m_texture.reset();
+	m_isNull = false;
+
 	std::string shLower = m_shaderName;
-	for (char& c : shLower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+	for (char& c : shLower)
+	{
+		if (c == '/') c = '\\';
+		c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+	}
+
+	if (shLower == "null")
+	{
+		m_isNull = true;
+		m_inited = true;
+		return;
+	}
+
+	// Route custom scripted/engine UI shaders (e.g. 3DSS s3ds_scope_late, custom HUD post-UI shaders,
+	// or UI statics sampling $user$ render targets) through the real X-Ray RCache shader pipeline
+	// instead of the built-in single-texture UI shader, matching DX11 dxUIShader parity.
+	const bool texIsEngineRt = (tex && tex[0] == '$');
+	const bool isSimpleBuiltInUi = !texIsEngineRt && (
+		shLower.empty() ||
+		shLower == "hud\\default" ||
+		shLower == "hud\\font" ||
+		shLower == "hud\\font2" ||
+		shLower == "hud\\movie" ||
+		shLower == "hud\\crosshair" ||
+		shLower == "hud\\cursor" ||
+		shLower == "hud\\fog_of_war" ||
+		shLower == "hud\\p3d");
+
+	if (!isSimpleBuiltInUi && DEV)
+	{
+		if (no_cache)
+			m_customShader.create(sh, tex);
+		else
+			m_customShader = GetCachedCustomUiShader(sh, tex);
+	}
 
 	m_blendMode = ER5UiBlendMode::AlphaBlend;
 	m_invertAlpha = false;
@@ -169,10 +271,13 @@ void dxUIShaderR5::create(LPCSTR sh, LPCSTR tex, bool no_cache)
 	if (shLower.find("wrap") != std::string::npos || shLower.find("tile") != std::string::npos)
 		m_clampSampler = false;
 
-	if (tex && tex[0])
-		m_texture = xrDX12::CDx12TextureManager::Instance().Load(tex, no_cache);
-	else
-		m_texture = xrDX12::CDx12TextureManager::Instance().GetWhiteTexture();
+	if (!m_customShader)
+	{
+		if (tex && tex[0])
+			m_texture = xrDX12::CDx12TextureManager::Instance().Load(tex, no_cache);
+		else
+			m_texture = xrDX12::CDx12TextureManager::Instance().GetWhiteTexture();
+	}
 
 	m_inited = true;
 }
@@ -332,6 +437,8 @@ ID3D12PipelineState* dxUIRenderR5::GetUiPso(bool isLit, ER5UiBlendMode blend, D3
 void dxUIRenderR5::CreateUIGeom()
 {
 	CompileUiShaders();
+	m_geomTL.create(FVF::F_TL, RCache.Vertex.Buffer(), 0);
+	m_geomLIT.create(FVF::F_LIT, RCache.Vertex.Buffer(), 0);
 	m_activeTex = xrDX12::CDx12TextureManager::Instance().GetWhiteTexture();
 }
 
@@ -341,6 +448,14 @@ void dxUIRenderR5::DestroyUIGeom()
 	for (int i = 0; i < kNumBuckets; ++i)
 		m_buckets[i].Clear();
 	m_activeTex.reset();
+	m_activeCustomShader.destroy();
+	m_activeNullShader = false;
+	m_recTex.reset();
+	m_recCustomShader.destroy();
+	m_recNullShader = false;
+	ClearCustomUiShaderCache();
+	m_geomTL = nullptr;
+	m_geomLIT = nullptr;
 	m_scratchTL.clear();
 	m_scratchLIT.clear();
 }
@@ -354,8 +469,10 @@ void dxUIRenderR5::SetViewProj(const Fmatrix& mV, const Fmatrix& mP)
 void dxUIRenderR5::SetShader(IUIShader& shader)
 {
 	const auto& sh = static_cast<const dxUIShaderR5&>(shader);
+	const ref_shader& customSh = sh.GetCustomShader();
+	const bool isNull = sh.IsNullShader();
 	auto tex = sh.GetTexture();
-	if (!tex)
+	if (!tex && !customSh && !isNull)
 		tex = xrDX12::CDx12TextureManager::Instance().GetWhiteTexture();
 
 	if (m_recordingBucket >= 0)
@@ -363,11 +480,13 @@ void dxUIRenderR5::SetShader(IUIShader& shader)
 		const ER5UiBlendMode blend = sh.GetBlendMode();
 		const bool invAlpha = sh.IsInvertedAlpha();
 		const bool clampSmp = sh.UseClampSampler();
-		if (!m_recShaderSet || m_recTex != tex || m_recBlend != blend ||
-			m_recInvertAlpha != invAlpha || m_recClampSampler != clampSmp)
+		if (!m_recShaderSet || m_recTex != tex || m_recCustomShader != customSh || m_recNullShader != isNull ||
+			m_recBlend != blend || m_recInvertAlpha != invAlpha || m_recClampSampler != clampSmp)
 		{
 			m_recShaderSet = true;
 			m_recTex = tex;
+			m_recCustomShader = customSh;
+			m_recNullShader = isNull;
 			m_recBlend = blend;
 			m_recInvertAlpha = invAlpha;
 			m_recClampSampler = clampSmp;
@@ -377,6 +496,8 @@ void dxUIRenderR5::SetShader(IUIShader& shader)
 			{
 				auto& back = cmds.back();
 				back.tex = tex;
+				back.customShader = customSh;
+				back.isNullShader = isNull;
 				back.blend = blend;
 				back.invertAlpha = invAlpha;
 				back.clampSampler = clampSmp;
@@ -386,6 +507,8 @@ void dxUIRenderR5::SetShader(IUIShader& shader)
 				SUiCmd cmd{};
 				cmd.type = SUiCmd::SetShader;
 				cmd.tex = tex;
+				cmd.customShader = customSh;
+				cmd.isNullShader = isNull;
 				cmd.blend = blend;
 				cmd.invertAlpha = invAlpha;
 				cmd.clampSampler = clampSmp;
@@ -395,6 +518,8 @@ void dxUIRenderR5::SetShader(IUIShader& shader)
 	}
 
 	m_activeTex = std::move(tex);
+	m_activeCustomShader = customSh;
+	m_activeNullShader = isNull;
 	m_activeBlend = sh.GetBlendMode();
 	m_activeInvertAlpha = sh.IsInvertedAlpha();
 	m_activeClampSampler = sh.UseClampSampler();
@@ -614,12 +739,14 @@ void dxUIRenderR5::FlushPrimitive()
 
 	if (m_pointType == pttLIT && !m_scratchLIT.empty())
 	{
-		DrawPrimLIT(m_activeTex, m_activeBlend, m_activeInvertAlpha, m_activeClampSampler,
+		DrawPrimLIT(m_activeTex, m_activeCustomShader, m_activeNullShader,
+			m_activeBlend, m_activeInvertAlpha, m_activeClampSampler,
 			m_primType, m_scratchLIT.data(), static_cast<u32>(m_scratchLIT.size()));
 	}
 	else if (m_pointType == pttTL && !m_scratchTL.empty())
 	{
-		DrawPrimTL(m_activeTex, m_activeBlend, m_activeInvertAlpha, m_activeClampSampler,
+		DrawPrimTL(m_activeTex, m_activeCustomShader, m_activeNullShader,
+			m_activeBlend, m_activeInvertAlpha, m_activeClampSampler,
 			m_primType, m_scratchTL.data(), static_cast<u32>(m_scratchTL.size()));
 	}
 
@@ -628,15 +755,41 @@ void dxUIRenderR5::FlushPrimitive()
 }
 
 void dxUIRenderR5::DrawPrimTL(const std::shared_ptr<xrDX12::CDx12Texture>& texIn,
+	const ref_shader& customShader, bool isNullShader,
 	ER5UiBlendMode blend, bool invertAlpha, bool clampSampler,
 	ePrimitiveType primType, const SR5UiVertexTL* verts, u32 vertCount)
 {
-	if (!verts || vertCount == 0 || m_scissorEmpty)
+	if (!verts || vertCount == 0 || m_scissorEmpty || isNullShader)
 		return;
 
 	auto& dev = xrDX12::CDx12Device::Instance();
 	if (!dev.IsFrameActive() || !dev.GetCommandList())
 		return;
+
+	if (customShader)
+	{
+		D3DPRIMITIVETYPE d3dPrimType = D3DPT_TRIANGLELIST;
+		u32 primCount = 0;
+		if (!ToD3DPrimCount(primType, vertCount, d3dPrimType, primCount))
+			return;
+		if (!m_geomTL)
+			m_geomTL.create(FVF::F_TL, RCache.Vertex.Buffer(), 0);
+		if (!m_geomTL)
+			return;
+
+		RCache.set_Shader(const_cast<ref_shader&>(customShader));
+		RCache.set_AlphaRef(m_alphaRef);
+		RCache.set_CullMode(CULL_NONE + m_cullMode);
+		RCache.set_Scissor(m_hasScissor ? &m_scissor : nullptr);
+
+		u32 lockOffset = 0;
+		FVF::TL* dst = static_cast<FVF::TL*>(RCache.Vertex.Lock(vertCount, m_geomTL.stride(), lockOffset));
+		CopyMemory(dst, verts, size_t(vertCount) * sizeof(FVF::TL));
+		RCache.Vertex.Unlock(vertCount, m_geomTL.stride());
+		RCache.set_Geometry(m_geomTL);
+		RCache.Render(d3dPrimType, lockOffset, primCount);
+		return;
+	}
 
 	ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
 	const uint32_t frameSlot = dev.GetFrameIndex();
@@ -692,15 +845,42 @@ void dxUIRenderR5::DrawPrimTL(const std::shared_ptr<xrDX12::CDx12Texture>& texIn
 }
 
 void dxUIRenderR5::DrawPrimLIT(const std::shared_ptr<xrDX12::CDx12Texture>& texIn,
+	const ref_shader& customShader, bool isNullShader,
 	ER5UiBlendMode blend, bool invertAlpha, bool clampSampler,
 	ePrimitiveType primType, const SR5UiVertexLIT* verts, u32 vertCount)
 {
-	if (!verts || vertCount == 0 || m_scissorEmpty)
+	if (!verts || vertCount == 0 || m_scissorEmpty || isNullShader)
 		return;
 
 	auto& dev = xrDX12::CDx12Device::Instance();
 	if (!dev.IsFrameActive() || !dev.GetCommandList())
 		return;
+
+	if (customShader)
+	{
+		D3DPRIMITIVETYPE d3dPrimType = D3DPT_TRIANGLELIST;
+		u32 primCount = 0;
+		if (!ToD3DPrimCount(primType, vertCount, d3dPrimType, primCount))
+			return;
+		if (!m_geomLIT)
+			m_geomLIT.create(FVF::F_LIT, RCache.Vertex.Buffer(), 0);
+		if (!m_geomLIT)
+			return;
+
+		RCache.set_Shader(const_cast<ref_shader&>(customShader));
+		RCache.set_AlphaRef(m_alphaRef);
+		RCache.set_xform_world(m_xformWorld);
+		RCache.set_CullMode(CULL_NONE + m_cullMode);
+		RCache.set_Scissor(m_hasScissor ? &m_scissor : nullptr);
+
+		u32 lockOffset = 0;
+		FVF::LIT* dst = static_cast<FVF::LIT*>(RCache.Vertex.Lock(vertCount, m_geomLIT.stride(), lockOffset));
+		CopyMemory(dst, verts, size_t(vertCount) * sizeof(FVF::LIT));
+		RCache.Vertex.Unlock(vertCount, m_geomLIT.stride());
+		RCache.set_Geometry(m_geomLIT);
+		RCache.Render(d3dPrimType, lockOffset, primCount);
+		return;
+	}
 
 	ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
 	const uint32_t frameSlot = dev.GetFrameIndex();
@@ -819,7 +999,8 @@ void dxUIRenderR5::DrawQuadsTL(const std::shared_ptr<xrDX12::CDx12Texture>& tex,
 
 	const CullMode prevCull = m_cullMode;
 	m_cullMode = cmNONE;
-	DrawPrimTL(tex, blend, invertAlpha, clampSampler, ptTriList, expanded.data(), static_cast<u32>(expanded.size()));
+	static const ref_shader kNoCustomShader;
+	DrawPrimTL(tex, kNoCustomShader, false, blend, invertAlpha, clampSampler, ptTriList, expanded.data(), static_cast<u32>(expanded.size()));
 	m_cullMode = prevCull;
 }
 
@@ -832,6 +1013,8 @@ void dxUIRenderR5::BeginRecord(int bucket, bool clear)
 	m_recordingBucket = bucket;
 	m_recShaderSet = false;
 	m_recTex.reset();
+	m_recCustomShader.destroy();
+	m_recNullShader = false;
 	m_recAlphaRef = -1;
 	m_recScissorSet = false;
 	m_recCullSet = false;
@@ -873,6 +1056,8 @@ void dxUIRenderR5::Replay(int bucket)
 		{
 		case SUiCmd::SetShader:
 			m_activeTex = cmd.tex;
+			m_activeCustomShader = cmd.customShader;
+			m_activeNullShader = cmd.isNullShader;
 			m_activeBlend = cmd.blend;
 			m_activeInvertAlpha = cmd.invertAlpha;
 			m_activeClampSampler = cmd.clampSampler;
@@ -894,12 +1079,14 @@ void dxUIRenderR5::Replay(int bucket)
 			break;
 		case SUiCmd::DrawTL:
 			if (cmd.vertOffset + cmd.vertCount <= b.tlVerts.size())
-				DrawPrimTL(m_activeTex, m_activeBlend, m_activeInvertAlpha, m_activeClampSampler,
+				DrawPrimTL(m_activeTex, m_activeCustomShader, m_activeNullShader,
+					m_activeBlend, m_activeInvertAlpha, m_activeClampSampler,
 					static_cast<ePrimitiveType>(cmd.primType), b.tlVerts.data() + cmd.vertOffset, cmd.vertCount);
 			break;
 		case SUiCmd::DrawLIT:
 			if (cmd.vertOffset + cmd.vertCount <= b.litVerts.size())
-				DrawPrimLIT(m_activeTex, m_activeBlend, m_activeInvertAlpha, m_activeClampSampler,
+				DrawPrimLIT(m_activeTex, m_activeCustomShader, m_activeNullShader,
+					m_activeBlend, m_activeInvertAlpha, m_activeClampSampler,
 					static_cast<ePrimitiveType>(cmd.primType), b.litVerts.data() + cmd.vertOffset, cmd.vertCount);
 			break;
 		case SUiCmd::DrawFontQuads:
@@ -1171,7 +1358,8 @@ void dxApplicationRender::load_draw_internal(CApplication& owner)
 			strip.push_back({ back_coords.lt.x + posDelta * idx + offs, back_coords.rb.y + offs, EPS_S, 1.0f, clr, back_tex_coords.lt.x + tcDelta * idx, back_tex_coords.rb.y });
 			strip.push_back({ back_coords.lt.x + posDelta * idx + offs, back_coords.lt.y + offs, EPS_S, 1.0f, clr, back_tex_coords.lt.x + tcDelta * idx, back_tex_coords.lt.y });
 		}
-		UIRenderImplR5.DrawPrimTL(m_progressTex, ER5UiBlendMode::AlphaBlend, false, true,
+		static const ref_shader kNoCustomShader;
+		UIRenderImplR5.DrawPrimTL(m_progressTex, kNoCustomShader, false, ER5UiBlendMode::AlphaBlend, false, true,
 			IUIRender::ptTriStrip, strip.data(), static_cast<u32>(strip.size()));
 	}
 
