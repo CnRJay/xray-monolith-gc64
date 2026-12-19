@@ -1,8 +1,30 @@
 -- Detects when xray-monolith-gc64 gamedata/ is installed but the player launched
 -- the wrong executable (e.g. AnomalyDX11AVX.exe, demonized Modded Exes, or vanilla Anomaly).
--- Uses only stock Anomaly APIs wrapped in pcall so it works safely on every Anomaly .exe.
+--
+-- Two detection stages:
+-- 1. check_early_boot(): called from _g_patches.script / dxml_core.script before
+--    CXml::LoadFromString runs (catches AnomalyDX11AVX.exe & older Modded Exes
+--    before they crash on lazy-DXML nil returns). Pops up a native Windows
+--    MessageBox with the exact running .exe path and exits cleanly.
+-- 2. on_game_start(): fallback for vanilla Anomaly (which does not run
+--    _g_patches.script) or if FFI is unavailable. Shows an in-game Main Menu
+--    popup + PDA tip.
 
 local warned_in_log = false
+local early_checked = false
+local cached_ffi = nil
+local ffi_loaded = false
+
+local function get_ffi()
+	if not ffi_loaded then
+		ffi_loaded = true
+		local ok, mod = pcall(require, "ffi")
+		if ok and mod then
+			cached_ffi = mod
+		end
+	end
+	return cached_ffi
+end
 
 local function get_cvar_string(name)
 	local ok, val = pcall(function()
@@ -16,9 +38,32 @@ local function get_cvar_string(name)
 end
 
 -- Both cvars exist on xray-monolith-gc64 (DX11 and DX12) and never on vanilla or demonized EXEs.
-local function is_gc64_exe()
+function is_gc64_exe()
 	return (get_cvar_string("engine_cfg_ver") ~= nil)
 		and (get_cvar_string("r4_native_graphics") ~= nil)
+end
+
+local function get_running_exe_path()
+	local ffi = get_ffi()
+	if not ffi then
+		return nil
+	end
+	local ok, path = pcall(function()
+		pcall(ffi.cdef, [[
+			unsigned int __stdcall GetModuleFileNameA(void* hModule, char* lpFilename, unsigned int nSize);
+		]])
+		local kernel32 = ffi.load("kernel32")
+		local buf = ffi.new("char[512]")
+		local len = kernel32.GetModuleFileNameA(nil, buf, 512)
+		if len and len > 0 then
+			return ffi.string(buf, len)
+		end
+		return nil
+	end)
+	if ok and type(path) == "string" and path ~= "" then
+		return path
+	end
+	return nil
 end
 
 local function detect_running_exe_info()
@@ -45,7 +90,8 @@ local function detect_running_exe_info()
 		build_label = "Modded Exes (" .. tostring(MODDED_EXES_VERSION) .. ")"
 	end
 
-	return build_label, renderer_label
+	local exe_path = get_running_exe_path()
+	return build_label, renderer_label, exe_path
 end
 
 local function log_wrong_exe_banner()
@@ -54,11 +100,14 @@ local function log_wrong_exe_banner()
 	end
 	warned_in_log = true
 
-	local build_label, renderer_label = detect_running_exe_info()
+	local build_label, renderer_label, exe_path = detect_running_exe_info()
 	pcall(function()
 		printf("================================================================================")
 		printf("! [WRONG EXECUTABLE DETECTED] xray-monolith-gc64 gamedata is installed,")
 		printf("! but you are NOT running the xray-monolith-gc64 executable!")
+		if exe_path then
+			printf("! Running EXE : %s", exe_path)
+		end
 		printf("! Detected EXE: %s | Renderer: %s", build_label, renderer_label)
 		printf("! Common cause: MO2 is still set to 'Anomaly (DX11-AVX)' (AnomalyDX11AVX.exe)")
 		printf("!               or bin/AnomalyDX11.exe was not overwritten in your Anomaly root.")
@@ -66,13 +115,68 @@ local function log_wrong_exe_banner()
 		printf("!      and copy bin/ + gamedata/ from the release zip into your Anomaly root.")
 		printf("================================================================================")
 	end)
+	pcall(function()
+		local con = get_console()
+		if con then
+			con:execute("flush")
+		end
+	end)
+end
+
+local function show_native_win32_error_and_exit()
+	local ffi = get_ffi()
+	if not ffi then
+		return false
+	end
+
+	local build_label, renderer_label, exe_path = detect_running_exe_info()
+	local exe_line = exe_path and ("Running EXE:\n" .. exe_path .. "\n\n") or ""
+	local msg = "WRONG ANOMALY EXECUTABLE DETECTED!\n\n"
+		.. "You installed xray-monolith-gc64 gamedata, but launched the wrong .exe.\n\n"
+		.. exe_line
+		.. "Detected: " .. build_label .. " (" .. renderer_label .. ")\n\n"
+		.. "How to fix:\n"
+		.. "1. In Mod Organizer 2, switch the launch dropdown from\n"
+		.. "   \"Anomaly (DX11-AVX)\" to \"Anomaly (DX11)\" (or \"Anomaly (DX12)\").\n"
+		.. "2. Make sure you copied BOTH bin/ and gamedata/ from the\n"
+		.. "   xray-monolith-gc64 release zip into your Anomaly root folder\n"
+		.. "   and overwrote AnomalyDX11.exe.\n\n"
+		.. "Click OK to close the game."
+
+	local ok = pcall(function()
+		pcall(ffi.cdef, "void* __stdcall GetActiveWindow(void);")
+		pcall(ffi.cdef, "int __stdcall ShowWindow(void* hWnd, int nCmdShow);")
+		pcall(ffi.cdef, "int __stdcall ShowCursor(int bShow);")
+		pcall(ffi.cdef, "int __stdcall MessageBoxA(void* hWnd, const char* lpText, const char* lpCaption, unsigned int uType);")
+		pcall(ffi.cdef, "void __stdcall ExitProcess(unsigned int uExitCode);")
+		local user32 = ffi.load("user32")
+		local kernel32 = ffi.load("kernel32")
+
+		-- Minimize the game window (same as xrDebug::backend) and ensure cursor is visible
+		-- so the dialog is never hidden behind a fullscreen DX11 window.
+		pcall(function()
+			local hwnd = user32.GetActiveWindow()
+			if hwnd ~= nil then
+				user32.ShowWindow(hwnd, 11) -- SW_FORCEMINIMIZE
+			end
+			user32.ShowCursor(1)
+		end)
+
+		-- MB_OK (0x0) | MB_ICONERROR (0x10) | MB_SYSTEMMODAL (0x1000)
+		-- | MB_SETFOREGROUND (0x10000) | MB_TOPMOST (0x40000) = 0x00051010
+		user32.MessageBoxA(nil, msg, "Wrong Anomaly Executable Detected!", 0x00051010)
+		kernel32.ExitProcess(0)
+	end)
+	return ok
 end
 
 local function build_popup_text()
-	local build_label, renderer_label = detect_running_exe_info()
+	local build_label, renderer_label, exe_path = detect_running_exe_info()
+	local exe_line = exe_path and ("Running: " .. exe_path .. "\n") or ""
 	return "%c[255,255,90,90]WRONG EXECUTABLE DETECTED!%c[default]\n"
 		.. "You installed xray-monolith-gc64 gamedata, but launched\n"
-		.. "the wrong .exe (" .. build_label .. " / " .. renderer_label .. ").\n\n"
+		.. "the wrong .exe (" .. build_label .. " / " .. renderer_label .. ").\n"
+		.. exe_line .. "\n"
 		.. "In Mod Organizer 2, switch the launch dropdown from\n"
 		.. "\"Anomaly (DX11-AVX)\" to \"Anomaly (DX11)\" (or DX12)\n"
 		.. "and make sure you copied bin/ into your Anomaly folder.\n"
@@ -127,6 +231,22 @@ local function on_actor_first_update()
 			)
 		end
 	end)
+end
+
+-- Called from _g_patches.script / dxml_core.script during early startup, before
+-- CXml::LoadFromString runs (prevents the cryptic empty XML crash on demonized EXEs).
+function check_early_boot()
+	if early_checked then
+		return
+	end
+	early_checked = true
+
+	if is_gc64_exe() then
+		return
+	end
+
+	log_wrong_exe_banner()
+	show_native_win32_error_and_exit()
 end
 
 function on_game_start()
