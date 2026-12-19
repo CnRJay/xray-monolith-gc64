@@ -915,7 +915,6 @@ namespace xrDX12
 
 				const uint32_t frameSlot = dev.GetFrameIndex();
 				auto& srvHeap = dev.GetSrvUavHeap();
-				auto& smpHeap = dev.GetSamplerHeap();
 				auto& be = CDx12Backend::Instance();
 				const uint32_t srvInc = srvHeap.GetDescriptorSize();
 				const uint32_t reqCbv = std::min<uint32_t>(cs->GetRequiredCbvSlots(), CDx12Backend::kMaxCbvs);
@@ -969,20 +968,17 @@ namespace xrDX12
 				}
 				if (reqSmp > 0)
 				{
-					SDescriptorSlice smpSlice = smpHeap.AllocateFrameTable(frameSlot, CDx12Backend::kMaxSamplers);
-					if (smpSlice.IsValid())
+					// Use the shared persistent hash-cached sampler table pool — NEVER AllocateFrameTable()
+					// on m_samplerHeap, which would overwrite cached ModCompat persistent sampler tables!
+					SDescriptorIndex resolved[CDx12Backend::kMaxSamplers]{};
+					for (uint32_t i = 0; i < CDx12Backend::kMaxSamplers; ++i)
 					{
-						const uint32_t smpInc = smpHeap.GetDescriptorSize();
-						for (uint32_t i = 0; i < CDx12Backend::kMaxSamplers; ++i)
-						{
-							const uint32_t idx = (i < samplerCount && samplers && samplers[i].IsValid())
-								? samplers[i].index : kSamplerLinearClamp;
-							D3D12_CPU_DESCRIPTOR_HANDLE dst = smpSlice.cpuStart;
-							dst.ptr += SIZE_T(i) * smpInc;
-							smpHeap.CopyPersistentTo(d3d, dst, idx);
-						}
-						overrideCmd->SetComputeRootDescriptorTable(2, smpSlice.gpuStart);
+						const uint32_t idx = (i < samplerCount && samplers && samplers[i].IsValid())
+							? samplers[i].index : kSamplerLinearClamp;
+						resolved[i] = { idx };
 					}
+					const D3D12_GPU_DESCRIPTOR_HANDLE smpGpu = be.GetOrCreateSamplerTable(resolved);
+					overrideCmd->SetComputeRootDescriptorTable(2, smpGpu);
 				}
 				if (reqUav > 0)
 				{

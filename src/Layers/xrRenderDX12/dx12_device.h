@@ -174,6 +174,7 @@ namespace xrDX12
 			Microsoft::WRL::ComPtr<ID3D12Fence>        fence;
 			HANDLE                                     fenceEvent = nullptr;
 			std::mutex                                 waitMutex;
+			std::mutex                                 submitMutex;
 			std::atomic<uint64_t>                      nextFenceValue{1};
 		};
 
@@ -190,6 +191,7 @@ namespace xrDX12
 		void CreateTimestampProfiler();
 		void DrainDebugInfoQueue();
 		void FlushUploadBatchLocked(bool waitForCpu);
+		uint64_t ExecuteAndSignalQueue(EQueueType queue, ID3D12CommandList* const* lists, uint32_t count);
 
 		Microsoft::WRL::ComPtr<IDXGIFactory6>               m_factory;
 		Microsoft::WRL::ComPtr<IDXGIAdapter4>               m_adapter;

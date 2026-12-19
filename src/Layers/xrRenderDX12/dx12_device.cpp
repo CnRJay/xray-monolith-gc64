@@ -1090,6 +1090,7 @@ namespace xrDX12
 		if (SUCCEEDED(hr))
 		{
 			ID3D12CommandList* lists[1] = { m_directCmdList.Get() };
+			std::lock_guard<std::mutex> lock(m_queues[int(EQueueType::Direct)].submitMutex);
 			m_queues[int(EQueueType::Direct)].queue->ExecuteCommandLists(1, lists);
 		}
 		else
@@ -1231,16 +1232,24 @@ namespace xrDX12
 		iq->ClearStoredMessages();
 	}
 
-	uint64_t CDx12Device::SignalQueue(EQueueType queue)
+	uint64_t CDx12Device::ExecuteAndSignalQueue(EQueueType queue, ID3D12CommandList* const* lists, uint32_t count)
 	{
 		auto& q = m_queues[int(queue)];
 		if (!q.queue || !q.fence)
 			return 0;
+		std::lock_guard<std::mutex> lock(q.submitMutex);
+		if (lists && count > 0)
+			q.queue->ExecuteCommandLists(count, lists);
 		const uint64_t val = q.nextFenceValue.fetch_add(1, std::memory_order_acq_rel);
 		q.queue->Signal(q.fence.Get(), val);
 		if (queue == EQueueType::Direct)
 			m_lastDirectFenceSignaled.store(val, std::memory_order_release);
 		return val;
+	}
+
+	uint64_t CDx12Device::SignalQueue(EQueueType queue)
+	{
+		return ExecuteAndSignalQueue(queue, nullptr, 0);
 	}
 
 	uint64_t CDx12Device::GetCurrentFrameFenceTarget() const
@@ -1329,8 +1338,7 @@ namespace xrDX12
 		const int qi = int(queue);
 		m_immCmdLists[qi]->Close();
 		ID3D12CommandList* lists[1] = { m_immCmdLists[qi].Get() };
-		m_queues[qi].queue->ExecuteCommandLists(1, lists);
-		const uint64_t fenceVal = SignalQueue(queue);
+		const uint64_t fenceVal = ExecuteAndSignalQueue(queue, lists, 1);
 		m_immFenceValues[qi] = fenceVal;
 		if (waitForCpu)
 			WaitForCpu(queue, fenceVal);
@@ -1353,8 +1361,7 @@ namespace xrDX12
 		if (cmd && SUCCEEDED(cmd->Close()))
 		{
 			ID3D12CommandList* lists[1] = { cmd };
-			m_queues[int(EQueueType::Direct)].queue->ExecuteCommandLists(1, lists);
-			signaled = SignalQueue(EQueueType::Direct);
+			signaled = ExecuteAndSignalQueue(EQueueType::Direct, lists, 1);
 			m_uploadBatchFences[slot] = signaled;
 			if (waitForCpu && signaled > 0)
 				WaitForCpu(EQueueType::Direct, signaled);
@@ -1436,7 +1443,10 @@ namespace xrDX12
 
 		constexpr uint32_t kMaxBatchOps = 64u;
 		constexpr uint64_t kMaxBatchBytes = 32ull * 1024ull * 1024ull;
-		if (m_uploadBatchOps >= kMaxBatchOps || m_uploadBatchBytes >= kMaxBatchBytes)
+		// When a decoupled Render Thread frame is actively recording, flush Main Thread uploads
+		// immediately so newly created textures are copied & transitioned before live shaders sample them.
+		if (m_frameActive.load(std::memory_order_acquire) ||
+			m_uploadBatchOps >= kMaxBatchOps || m_uploadBatchBytes >= kMaxBatchBytes)
 			FlushUploadBatchLocked(false);
 
 		m_uploadBatchMutex.unlock();
@@ -1499,8 +1509,7 @@ namespace xrDX12
 			return nullptr;
 		}
 		ID3D12CommandList* directLists[1] = { m_directCmdList.Get() };
-		m_queues[int(EQueueType::Direct)].queue->ExecuteCommandLists(1, directLists);
-		const uint64_t directFence = SignalQueue(EQueueType::Direct);
+		const uint64_t directFence = ExecuteAndSignalQueue(EQueueType::Direct, directLists, 1);
 
 		// 2. Immediately reopen Direct cmdList on the SAME per-frame allocator so Direct keeps recording in parallel
 		hr = m_directCmdList->Reset(m_directAllocators[m_frameIndex].Get(), nullptr);
@@ -1547,8 +1556,7 @@ namespace xrDX12
 		}
 
 		ID3D12CommandList* computeLists[1] = { m_computeCmdList.Get() };
-		m_queues[int(EQueueType::AsyncCompute)].queue->ExecuteCommandLists(1, computeLists);
-		const uint64_t asyncFence = SignalQueue(EQueueType::AsyncCompute);
+		const uint64_t asyncFence = ExecuteAndSignalQueue(EQueueType::AsyncCompute, computeLists, 1);
 		m_pendingAsyncFence = asyncFence;
 		m_computeFrameFenceValues[m_frameIndex].store(asyncFence, std::memory_order_release);
 		return asyncFence;
@@ -1565,6 +1573,7 @@ namespace xrDX12
 		if (SUCCEEDED(hr))
 		{
 			ID3D12CommandList* directLists[1] = { m_directCmdList.Get() };
+			std::lock_guard<std::mutex> lock(m_queues[int(EQueueType::Direct)].submitMutex);
 			m_queues[int(EQueueType::Direct)].queue->ExecuteCommandLists(1, directLists);
 		}
 		else
@@ -1686,7 +1695,10 @@ namespace xrDX12
 			}
 		}
 
-		m_queues[int(EQueueType::Direct)].queue->ExecuteCommandLists(batchCount, batch);
+		{
+			std::lock_guard<std::mutex> lock(m_queues[int(EQueueType::Direct)].submitMutex);
+			m_queues[int(EQueueType::Direct)].queue->ExecuteCommandLists(batchCount, batch);
+		}
 
 		// Immediately reopen main Direct cmdList on same per-frame allocator
 		if (SUCCEEDED(m_directCmdList->Reset(m_directAllocators[m_frameIndex].Get(), nullptr)))

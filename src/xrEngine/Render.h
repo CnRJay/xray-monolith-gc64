@@ -4,6 +4,7 @@
 #include "../xrCDB/frustum.h"
 #include "../xrCDB/ISpatial.h"
 #include "vis_common.h"
+#include "RenderThread.h"
 //#include "IRenderDetailModel.h"
 
 #include "../Include/xrAPI/xrAPI.h"
@@ -281,7 +282,18 @@ public:
 		MMSM_AUTO,
 		MMSM_AUTODETECT
 	};
-	u32 phase = PHASE_NORMAL;
+	// Split phase state per thread so decoupled Render Thread (Frame N submit) and Main/TBB Extract
+	// Thread (Frame N+1 culling) never race when alternating PHASE_NORMAL and PHASE_SMAP.
+	struct SPhaseState
+	{
+		u32 main_phase = PHASE_NORMAL;
+		u32 rt_phase = PHASE_NORMAL;
+		ICF u32& current() noexcept { return CRenderThread::IsOnRenderThread() ? rt_phase : main_phase; }
+		ICF const u32& current() const noexcept { return CRenderThread::IsOnRenderThread() ? rt_phase : main_phase; }
+		ICF SPhaseState& operator=(u32 v) noexcept { current() = v; return *this; }
+		ICF operator u32() const noexcept { return current(); }
+	};
+	SPhaseState phase;
 	BOOL b_loaded = FALSE;
 
 	enum GenerationLevel

@@ -105,7 +105,10 @@ namespace xrDX12
 		}
 		m_drawIndexedIndirectSig.Reset();
 		m_dispatchIndirectSig.Reset();
-		m_samplerTableCache.clear();
+		{
+			std::lock_guard<std::mutex> lock(m_samplerTableMutex);
+			m_samplerTableCache.clear();
+		}
 		m_quadIb.Destroy(0);
 		m_nullCbv.Destroy(0);
 		CDx12SamplerCache::Instance().Shutdown();
@@ -651,18 +654,14 @@ namespace xrDX12
 
 	D3D12_GPU_DESCRIPTOR_HANDLE CDx12Backend::GetOrCreateSamplerTable(const SDescriptorIndex samplers[kMaxSamplers])
 	{
-		uint32_t resolved[kMaxSamplers]{};
-		uint64_t h = 14695981039346656037ull;
+		SSamplerTableKey key{};
 		for (uint32_t i = 0; i < kMaxSamplers; ++i)
-		{
-			resolved[i] = samplers[i].IsValid() ? samplers[i].index : kSamplerAnisoWrap;
-			h ^= resolved[i];
-			h *= 1099511628211ull;
-		}
+			key.indices[i] = samplers[i].IsValid() ? samplers[i].index : kSamplerAnisoWrap;
 
-		auto it = m_samplerTableCache.find(h);
+		std::lock_guard<std::mutex> lock(m_samplerTableMutex);
+		auto it = m_samplerTableCache.find(key);
 		if (it != m_samplerTableCache.end())
-			return it->second;
+			return it->second.gpuStart;
 
 		auto& dev = CDx12Device::Instance();
 		auto& smpHeap = dev.GetSamplerHeap();
@@ -679,11 +678,36 @@ namespace xrDX12
 		{
 			D3D12_CPU_DESCRIPTOR_HANDLE dst = slice.cpuStart;
 			dst.ptr += SIZE_T(i) * smpInc;
-			smpHeap.CopyPersistentTo(d3d, dst, resolved[i]);
+			smpHeap.CopyPersistentTo(d3d, dst, key.indices[i]);
 		}
 
-		m_samplerTableCache.emplace(h, slice.gpuStart);
+		m_samplerTableCache.emplace(key, slice);
 		return slice.gpuStart;
+	}
+
+	void CDx12Backend::RefreshSamplerTables()
+	{
+		auto& dev = CDx12Device::Instance();
+		ID3D12Device* d3d = dev.GetDevice();
+		if (!d3d)
+			return;
+		auto& smpHeap = dev.GetSamplerHeap();
+		const uint32_t smpInc = smpHeap.GetDescriptorSize();
+
+		std::lock_guard<std::mutex> lock(m_samplerTableMutex);
+		for (const auto& kv : m_samplerTableCache)
+		{
+			const SSamplerTableKey& key = kv.first;
+			const SDescriptorSlice& slice = kv.second;
+			if (!slice.IsValid())
+				continue;
+			for (uint32_t i = 0; i < kMaxSamplers; ++i)
+			{
+				D3D12_CPU_DESCRIPTOR_HANDLE dst = slice.cpuStart;
+				dst.ptr += SIZE_T(i) * smpInc;
+				smpHeap.CopyPersistentTo(d3d, dst, key.indices[i]);
+			}
+		}
 	}
 
 	D3D12_PRIMITIVE_TOPOLOGY_TYPE CDx12Backend::TopologyToType(D3D12_PRIMITIVE_TOPOLOGY topo)

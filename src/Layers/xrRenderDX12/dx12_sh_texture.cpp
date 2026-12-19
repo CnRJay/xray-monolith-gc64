@@ -84,7 +84,10 @@ void CTexture::surface_set(ID3DBaseTexture* surf)
 
 	// Invalidate RCache texture slots referencing this wrapper (e.g. t_LUM_src/dest, t_envmap_0/1, tsky0/1)
 	// so set_Textures() always re-binds the updated SRV instead of keeping the prior surface bound.
-	RCache.InvalidateTextureSlot(this);
+	// Guard against parallel DeferredUpload() PPL threads and decoupled Main-Thread mid-frame loads.
+	if (xrDX12::CDx12Device::Instance().IsFrameActive() &&
+		(!Device.IsDecoupledRenderActive() || CRenderThread::IsOnRenderThread()))
+		RCache.InvalidateTextureSlot(this);
 }
 
 void CTexture::view_set(ID3DBaseTexture* surf, ID3DShaderResourceView* view)
@@ -100,7 +103,9 @@ void CTexture::view_set(ID3DBaseTexture* surf, ID3DShaderResourceView* view)
 	pSurface = surf;
 	m_pSRView = view;
 	desc_cache = nullptr;
-	RCache.InvalidateTextureSlot(this);
+	if (xrDX12::CDx12Device::Instance().IsFrameActive() &&
+		(!Device.IsDecoupledRenderActive() || CRenderThread::IsOnRenderThread()))
+		RCache.InvalidateTextureSlot(this);
 }
 
 ID3DBaseTexture* CTexture::surface_get()

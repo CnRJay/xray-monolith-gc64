@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "dx12_state.h"
+#include "dx12_backend.h"
 #include "dx12_device.h"
 #include "dx12_pso_cache.h"
 
@@ -186,6 +187,9 @@ namespace xrDX12
 		anisoWrap.Filter = D3D12_FILTER_ANISOTROPIC;
 		anisoWrap.MaxAnisotropy = 16;
 		heap.WriteSampler(d3d, kSamplerAnisoWrap, &anisoWrap);
+
+		// Propagate updated mip LOD bias into all cached persistent 16-slot sampler tables
+		CDx12Backend::Instance().RefreshSamplerTables();
 	}
 
 	SDescriptorIndex CDx12SamplerCache::GetNamedSampler(const char* name)

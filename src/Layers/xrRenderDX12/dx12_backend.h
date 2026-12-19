@@ -5,13 +5,16 @@
 // ============================================================================
 
 #include "dx12_rhi_types.h"
+#include "dx12_descriptors.h"
 #include "dx12_buffer.h"
 #include "dx12_rt.h"
 #include "dx12_shader.h"
 #include "dx12_state.h"
 #include "dx12_cbuffer.h"
 
+#include <array>
 #include <cstdint>
+#include <mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -102,6 +105,10 @@ namespace xrDX12
 		void SetUAV(uint32_t slot, SDescriptorIndex uavIdx, CDx12RenderTarget* rtOwner = nullptr);
 		void ClearResourceBindings();
 
+		// Thread-safe persistent hash-cached 16-slot sampler tables (shared by ModCompat + Native AsyncCompute)
+		D3D12_GPU_DESCRIPTOR_HANDLE GetOrCreateSamplerTable(const SDescriptorIndex samplers[kMaxSamplers]);
+		void RefreshSamplerTables();
+
 		// Draws & Compute Dispatches
 		void Draw(D3D12_PRIMITIVE_TOPOLOGY topo, uint32_t vertexCount, uint32_t startVertex = 0, uint32_t instanceCount = 1, uint32_t startInstance = 0);
 		void DrawIndexed(D3D12_PRIMITIVE_TOPOLOGY topo, uint32_t indexCount, uint32_t startIndex = 0, int32_t baseVertex = 0, uint32_t instanceCount = 1, uint32_t startInstance = 0);
@@ -139,7 +146,6 @@ namespace xrDX12
 
 		bool PrepareGraphicsDraw(D3D12_PRIMITIVE_TOPOLOGY topo);
 		bool PrepareComputeModCompat(const CDx12ShaderModule* cs);
-		D3D12_GPU_DESCRIPTOR_HANDLE GetOrCreateSamplerTable(const SDescriptorIndex samplers[kMaxSamplers]);
 		static D3D12_PRIMITIVE_TOPOLOGY_TYPE TopologyToType(D3D12_PRIMITIVE_TOPOLOGY topo);
 
 		// Null descriptors for unbound ModCompat table entries
@@ -151,7 +157,26 @@ namespace xrDX12
 		Microsoft::WRL::ComPtr<ID3D12CommandSignature> m_dispatchIndirectSig;
 
 		// Persistent hash-cached 16-slot sampler tables (never overflows 2048 hardware cap)
-		std::unordered_map<uint64_t, D3D12_GPU_DESCRIPTOR_HANDLE> m_samplerTableCache;
+		struct SSamplerTableKey
+		{
+			std::array<uint32_t, kMaxSamplers> indices{};
+			bool operator==(const SSamplerTableKey& o) const noexcept { return indices == o.indices; }
+		};
+		struct SSamplerTableKeyHash
+		{
+			size_t operator()(const SSamplerTableKey& k) const noexcept
+			{
+				uint64_t h = 14695981039346656037ull;
+				for (uint32_t idx : k.indices)
+				{
+					h ^= idx;
+					h *= 1099511628211ull;
+				}
+				return static_cast<size_t>(h);
+			}
+		};
+		std::mutex m_samplerTableMutex;
+		std::unordered_map<SSamplerTableKey, SDescriptorSlice, SSamplerTableKeyHash> m_samplerTableCache;
 
 		// Active state
 		const CDx12ShaderModule* m_vs = nullptr;

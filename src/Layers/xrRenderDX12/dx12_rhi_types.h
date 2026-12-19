@@ -23,7 +23,7 @@ namespace xrDX12
 	static constexpr uint32_t kFrameRingSrvUavStart = 65536;
 	static constexpr uint32_t kFrameRingSrvUavPerFrame = (kBindlessSrvUavCapacity - kFrameRingSrvUavStart) / kMaxFramesInFlight;
 	static constexpr uint32_t kBindlessSamplerCapacity = 2048;
-	static constexpr uint32_t kPersistentSamplerCapacity = 256;
+	static constexpr uint32_t kPersistentSamplerCapacity = 128;
 
 	// Standard persistent sampler indices allocated on device creation
 	static constexpr uint32_t kSamplerLinearWrap  = 0;

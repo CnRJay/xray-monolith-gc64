@@ -565,6 +565,12 @@ namespace xrDX12
 					layoutStr += buf;
 				}
 				const auto& b0 = desc.BlendState.RenderTarget[0];
+				const bool devRemoved = (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET);
+				if (devRemoved && m_device)
+				{
+					const HRESULT reason = m_device->GetDeviceRemovedReason();
+					Msg("! [DX12] CreateGraphicsPipelineState DEVICE REMOVED: hr=0x%08X reason=0x%08X", hr, reason);
+				}
 				Msg("! [DX12] CreateGraphicsPipelineState failed: hr=0x%08X vs=%016llX ps=%016llX gs=%d hs=%d ds=%d topo=%u rtvs=%u rtv0=%u dsv=%u blend=(en=%d,s=%u,d=%u,sA=%u,dA=%u,ind=%d) ds=(z=%d,zw=%d,zf=%u,st=%d) layout=[%s]",
 					hr,
 					static_cast<unsigned long long>(key.vsHash),
@@ -582,8 +588,9 @@ namespace xrDX12
 					int(desc.DepthStencilState.DepthEnable), int(desc.DepthStencilState.DepthWriteMask),
 					unsigned(desc.DepthStencilState.DepthFunc), int(desc.DepthStencilState.StencilEnable),
 					layoutStr.c_str());
-				// Cache nullptr so we don't re-attempt a failing PSO every draw
-				m_graphicsPsos.emplace(key, nullptr);
+				// Cache nullptr so we don't re-attempt a failing PSO every draw (unless device was removed)
+				if (!devRemoved)
+					m_graphicsPsos.emplace(key, nullptr);
 				return nullptr;
 			}
 			if (m_pipelineLib && SUCCEEDED(m_pipelineLib->StorePipeline(libName, pso.Get())))

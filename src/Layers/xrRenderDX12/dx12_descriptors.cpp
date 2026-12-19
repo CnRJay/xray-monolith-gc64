@@ -14,9 +14,11 @@ namespace xrDX12
 		m_persistentCapacity = persistentCapacity;
 		m_isSamplerHeap = isSamplerHeap;
 		const uint32_t ringTotal = totalCapacity - persistentCapacity;
-		// Reserve a 160-slot safety tail so compact descriptor table slices bound to 128-slot
-		// DESCRIPTORS_VOLATILE root ranges never overhang the physical end of the heap.
-		const uint32_t safeRingTotal = (!isSamplerHeap && ringTotal > 192) ? (ringTotal - 160) : ringTotal;
+		// Reserve a 160-slot safety tail on SRV/UAV heaps so compact descriptor table slices bound to
+		// 128-slot DESCRIPTORS_VOLATILE root ranges never overhang the physical end of the heap.
+		// Sampler heaps use [persistentCapacity .. totalCapacity - 1] exclusively for persistent hash-cached
+		// tables (AllocatePersistentTable), so disable the per-frame ring to prevent accidental aliasing.
+		const uint32_t safeRingTotal = (!isSamplerHeap && ringTotal > 192) ? (ringTotal - 160) : 0u;
 		m_ringPerFrame = safeRingTotal / kMaxFramesInFlight;
 
 		D3D12_DESCRIPTOR_HEAP_DESC desc{};
@@ -58,7 +60,7 @@ namespace xrDX12
 			m_freeList.push_back(i - 1);
 
 		for (uint32_t i = 0; i < kMaxFramesInFlight; ++i)
-			m_frameRingCursor[i] = 0;
+			m_frameRingCursor[i].store(0, std::memory_order_relaxed);
 		m_persistentTableCursor = 0;
 
 		m_allocatedCount.store(0, std::memory_order_relaxed);
@@ -139,29 +141,41 @@ namespace xrDX12
 	void CBindlessDescriptorHeap::ResetFrameRing(uint32_t frameSlot)
 	{
 		if (frameSlot < kMaxFramesInFlight)
-			m_frameRingCursor[frameSlot] = 0;
+			m_frameRingCursor[frameSlot].store(0, std::memory_order_release);
 	}
 
 	SDescriptorSlice CBindlessDescriptorHeap::AllocateFrameTable(uint32_t frameSlot, uint32_t count)
 	{
 		SDescriptorSlice slice{};
+		if (m_isSamplerHeap)
+		{
+			static std::atomic<bool> s_loggedSmpRingErr{ false };
+			if (!s_loggedSmpRingErr.exchange(true, std::memory_order_relaxed))
+				Msg("! [DX12] Bug: AllocateFrameTable called on Sampler heap (use CDx12Backend::GetOrCreateSamplerTable)!");
+			return slice;
+		}
 		if (frameSlot >= kMaxFramesInFlight || count == 0 || m_ringPerFrame == 0)
 			return slice;
 
-		if (m_frameRingCursor[frameSlot] + count > m_ringPerFrame)
+		uint32_t cur = m_frameRingCursor[frameSlot].load(std::memory_order_relaxed);
+		for (;;)
 		{
-			static uint32_t s_ringWarnCount = 0;
-			if (s_ringWarnCount < 8)
+			if (cur + count > m_ringPerFrame)
 			{
-				++s_ringWarnCount;
-				Msg("! [DX12] Per-frame descriptor ring overflow (frame=%u, req=%u, used=%u/%u)",
-					frameSlot, count, m_frameRingCursor[frameSlot], m_ringPerFrame);
+				static std::atomic<uint32_t> s_ringWarnCount{ 0 };
+				if (s_ringWarnCount.fetch_add(1, std::memory_order_relaxed) < 8)
+				{
+					Msg("! [DX12] Per-frame descriptor ring overflow (frame=%u, req=%u, used=%u/%u)",
+						frameSlot, count, cur, m_ringPerFrame);
+				}
+				return slice;
 			}
-			return slice;
+			if (m_frameRingCursor[frameSlot].compare_exchange_weak(
+				cur, cur + count, std::memory_order_acq_rel, std::memory_order_relaxed))
+				break;
 		}
 
-		const uint32_t base = m_persistentCapacity + frameSlot * m_ringPerFrame + m_frameRingCursor[frameSlot];
-		m_frameRingCursor[frameSlot] += count;
+		const uint32_t base = m_persistentCapacity + frameSlot * m_ringPerFrame + cur;
 
 		slice.startIndex = base;
 		slice.count = count;

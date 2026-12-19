@@ -698,9 +698,7 @@ bool CTextureStreamerDX12::PrepareDirectStorageMipSlice(LPCSTR resolvedPath, con
 			if (onFileQ) continue;
 
 			const UINT fpRowPitch = outStaged.footprints[i].Footprint.RowPitch;
-			const u32 mipBytes = (numRows[i] > 1u)
-				? (fpRowPitch * (numRows[i] - 1u) + u32(rowSizeBytes[i]))
-				: u32(rowSizeBytes[i]);
+			const u32 mipBytes = fpRowPitch * numRows[i];
 			const u32 paddedBytes = (mipBytes + 255u) & ~255u;
 			totalMemBuf += paddedBytes;
 		}

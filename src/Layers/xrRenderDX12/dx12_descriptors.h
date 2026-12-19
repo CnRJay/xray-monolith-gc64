@@ -88,7 +88,7 @@ namespace xrDX12
 		uint32_t                                     m_ringPerFrame = 0;
 		bool                                         m_isSamplerHeap = false;
 		std::atomic<uint32_t>                        m_allocatedCount{0};
-		uint32_t                                     m_frameRingCursor[kMaxFramesInFlight]{};
+		std::atomic<uint32_t>                        m_frameRingCursor[kMaxFramesInFlight]{};
 		uint32_t                                     m_persistentTableCursor = 0;
 		std::mutex                                   m_mutex;
 		std::vector<uint32_t>                        m_freeList;
