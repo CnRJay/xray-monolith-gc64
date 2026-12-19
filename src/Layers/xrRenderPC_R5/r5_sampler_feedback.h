@@ -83,10 +83,17 @@ private:
 	static constexpr u32 kReadbackBytesPerSlot = 64u * 256u; // up to 64 rows x 256B row pitch = 16 KB
 	static constexpr u32 kReadbackBytesPerFrame = kBatchPerFrame * kReadbackBytesPerSlot;
 
+	struct SRetiredResource
+	{
+		Microsoft::WRL::ComPtr<ID3D12Resource> res;
+		uint64_t                               retireFence = 0;
+	};
+
 	bool EnsureInit();
 	ID3D12Resource* GetOrCreateClearTexture(u32 w, u32 h, ID3D12GraphicsCommandList* targetCmd);
 	bool CreateFeedbackPair(CTexture* tex, const std::shared_ptr<xrDX12::CDx12Texture>& gpuTex, SFeedbackPair& outPair);
 	void DestroyPair(SFeedbackPair& pair);
+	void ReclaimRetiredResources(uint64_t safeFence);
 	void HarvestFrameReadback(u32 frameSlot, u32 curFrame);
 
 	bool m_attempted = false;
@@ -99,6 +106,7 @@ private:
 	ID3D12PipelineState*                       m_psoFeedback = nullptr;
 
 	std::vector<SFeedbackPair>                 m_pairs;
+	std::vector<SRetiredResource>              m_retiredResources;
 	std::unordered_map<uint64_t, Microsoft::WRL::ComPtr<ID3D12Resource>> m_clearTextures; // (w<<32)|h -> 0xFF R8_UINT
 
 	Microsoft::WRL::ComPtr<ID3D12Resource>     m_readbackRing;

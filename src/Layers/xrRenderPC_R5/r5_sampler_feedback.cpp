@@ -230,10 +230,10 @@ bool CSamplerFeedbackManagerDX12::CreateFeedbackPair(
 {
 	auto& dev = xrDX12::CDx12Device::Instance();
 	ID3D12Device8* dev8 = dev.GetDevice8();
-	if (!dev8 || !tex || !gpuTex || !gpuTex->IsValid() || !gpuTex->GetResource())
+	if (!dev8 || !tex || !gpuTex || !gpuTex->GetBaseSrvIndex().IsValid() || !gpuTex->GetBaseResource())
 		return false;
 
-	ID3D12Resource* pairedRes = gpuTex->GetResource();
+	ID3D12Resource* pairedRes = gpuTex->GetBaseResource();
 	const D3D12_RESOURCE_DESC pDesc = pairedRes->GetDesc();
 	if (pDesc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || pDesc.DepthOrArraySize != 1 ||
 		pDesc.Width < 16 || pDesc.Height < 16 || pDesc.MipLevels == 0 || IsTypelessFormat(pDesc.Format))
@@ -334,11 +334,39 @@ void CSamplerFeedbackManagerDX12::DestroyPair(SFeedbackPair& pair)
 	if (pair.feedbackUav.IsValid() && dev.IsCreated())
 		dev.GetSrvUavHeap().FreeDeferred(pair.feedbackUav, retireFence);
 	pair.feedbackUav = {};
+	// Defer COM release of feedbackMap & decodedMap until GPU passes retireFence so prior
+	// in-flight WriteSamplerFeedback / ResolveSubresourceRegion commands never hit a freed resource (TDR 0x887A0006)!
+	if (retireFence > 0 && dev.IsCreated())
+	{
+		if (pair.feedbackMap)
+			m_retiredResources.push_back({ std::move(pair.feedbackMap), retireFence });
+		if (pair.decodedMap)
+			m_retiredResources.push_back({ std::move(pair.decodedMap), retireFence });
+	}
 	pair.feedbackMap.Reset();
 	pair.decodedMap.Reset();
 	pair.pairedTex.reset();
 	pair.pairedRes = nullptr;
 	pair.tex = nullptr;
+}
+
+void CSamplerFeedbackManagerDX12::ReclaimRetiredResources(uint64_t safeFence)
+{
+	size_t writeIdx = 0;
+	for (size_t i = 0; i < m_retiredResources.size(); ++i)
+	{
+		if (m_retiredResources[i].retireFence <= safeFence)
+		{
+			m_retiredResources[i].res.Reset();
+		}
+		else
+		{
+			if (writeIdx != i)
+				m_retiredResources[writeIdx] = std::move(m_retiredResources[i]);
+			++writeIdx;
+		}
+	}
+	m_retiredResources.resize(writeIdx);
 }
 
 void CSamplerFeedbackManagerDX12::HarvestFrameReadback(u32 frameSlot, u32 curFrame)
@@ -400,6 +428,10 @@ void CSamplerFeedbackManagerDX12::UpdateAndDispatch(
 
 	const u32 frameSlot = dev.GetFrameIndex();
 
+	// 0. Safely reclaim deferred feedback/decoded resources once the GPU has passed their retire fence
+	if (!m_retiredResources.empty())
+		ReclaimRetiredResources(dev.GetSafeReclaimFence());
+
 	// 1. Harvest GPU-decoded min-mip feedback from 3 frames ago (zero GPU/CPU stall)
 	HarvestFrameReadback(frameSlot, curFrame);
 
@@ -415,7 +447,7 @@ void CSamplerFeedbackManagerDX12::UpdateAndDispatch(
 			bool keep = false;
 			for (const auto& c : cands)
 			{
-				if (c.tex == m_pairs[i].tex && c.gpuTex && c.gpuTex->GetResource() == m_pairs[i].pairedRes)
+				if (c.tex == m_pairs[i].tex && c.gpuTex && c.gpuTex->GetBaseResource() == m_pairs[i].pairedRes)
 				{
 					keep = true;
 					break;
@@ -458,8 +490,13 @@ void CSamplerFeedbackManagerDX12::UpdateAndDispatch(
 		return;
 
 	// 3. Dispatch SM 6.6 Sampler Feedback + Hardware Decode for a small round-robin batch
-	posRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceAll);
-	dev.FlushBarriers(cmd);
+	// When recording on a worker command list (overrideCmdList != nullptr), posRt was already
+	// pre-transitioned to ShaderResourceAll on the main command list — never mutate posRt->m_state concurrently.
+	if (!overrideCmdList)
+	{
+		posRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceAll);
+		dev.FlushBarriers(cmd);
+	}
 
 	ID3D12RootSignature* bindlessRS = xrDX12::CDx12PsoCache::Instance().GetBindlessRootSig();
 	cmd->SetComputeRootSignature(bindlessRS);
@@ -473,7 +510,7 @@ void CSamplerFeedbackManagerDX12::UpdateAndDispatch(
 	{
 		const u32 idx = (m_rrCursor++) % static_cast<u32>(m_pairs.size());
 		SFeedbackPair& p = m_pairs[idx];
-		if (!p.pairedTex || !p.pairedTex->IsValid() || p.pairedTex->GetResource() != p.pairedRes || !p.feedbackMap || !p.decodedMap)
+		if (!p.pairedTex || !p.pairedTex->GetBaseSrvIndex().IsValid() || p.pairedTex->GetBaseResource() != p.pairedRes || !p.feedbackMap || !p.decodedMap)
 			continue;
 
 		// Clear opaque feedback map to 0xFF via hardware ENCODE_SAMPLER_FEEDBACK
@@ -496,9 +533,10 @@ void CSamplerFeedbackManagerDX12::UpdateAndDispatch(
 		}
 
 		// Record hardware min-mip feedback via SM 6.6 compute shader
+		// Always bind the base SRV matching p.pairedRes (never a streamed override SRV with different dimensions/mips!).
 		SSamplerFeedbackRootCB rc{};
 		rc.gPosSrvIdx = posSrvIdx;
-		rc.gPairedSrvIdx = p.pairedTex->GetActiveSrvIndex().index;
+		rc.gPairedSrvIdx = p.pairedTex->GetBaseSrvIndex().index;
 		rc.gFeedbackUavIdx = p.feedbackUav.index;
 		rc.gSamplerIdx = xrDX12::kSamplerLinearWrap;
 		rc.gScreenW = screenW;
@@ -570,6 +608,7 @@ void CSamplerFeedbackManagerDX12::OnLevelUnload()
 	for (auto& p : m_pairs)
 		DestroyPair(p);
 	m_pairs.clear();
+	m_retiredResources.clear();
 
 	for (u32 f = 0; f < xrDX12::kMaxFramesInFlight; ++f)
 		for (u32 b = 0; b < kBatchPerFrame; ++b)

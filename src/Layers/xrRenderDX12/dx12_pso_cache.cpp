@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "dx12_pso_cache.h"
+#include "dx12_device.h"
 
 #include <d3dcompiler.h>
 #include <d3d12shader.h>
@@ -440,7 +441,7 @@ namespace xrDX12
 
 	ID3D12PipelineState* CDx12PsoCache::GetOrCreateGraphicsPso(const SGraphicsPsoKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc)
 	{
-		if (!m_device)
+		if (!m_device || CDx12Device::Instance().IsDeviceRemoved())
 			return nullptr;
 
 		std::lock_guard<std::mutex> lock(m_mutex);
@@ -570,6 +571,7 @@ namespace xrDX12
 				{
 					const HRESULT reason = m_device->GetDeviceRemovedReason();
 					Msg("! [DX12] CreateGraphicsPipelineState DEVICE REMOVED: hr=0x%08X reason=0x%08X", hr, reason);
+					CDx12Device::Instance().MarkDeviceRemoved(reason);
 				}
 				Msg("! [DX12] CreateGraphicsPipelineState failed: hr=0x%08X vs=%016llX ps=%016llX gs=%d hs=%d ds=%d topo=%u rtvs=%u rtv0=%u dsv=%u blend=(en=%d,s=%u,d=%u,sA=%u,dA=%u,ind=%d) ds=(z=%d,zw=%d,zf=%u,st=%d) layout=[%s]",
 					hr,
@@ -605,7 +607,7 @@ namespace xrDX12
 
 	ID3D12PipelineState* CDx12PsoCache::GetOrCreateComputePso(const SComputePsoKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC& desc)
 	{
-		if (!m_device)
+		if (!m_device || CDx12Device::Instance().IsDeviceRemoved())
 			return nullptr;
 
 		std::lock_guard<std::mutex> lock(m_mutex);
@@ -625,6 +627,8 @@ namespace xrDX12
 			HRESULT hr = m_device->CreateComputePipelineState(&desc, IID_PPV_ARGS(&pso));
 			if (FAILED(hr) || !pso)
 			{
+				if ((hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) && m_device)
+					CDx12Device::Instance().MarkDeviceRemoved(m_device->GetDeviceRemovedReason());
 				Msg("! [DX12] CreateComputePipelineState failed: hr=0x%08X", hr);
 				return nullptr;
 			}

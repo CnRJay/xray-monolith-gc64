@@ -131,6 +131,8 @@ namespace
 			dwHeight = psCurrentVidMode[1];
 			if (hWnd && moveWindow)
 			{
+				LONG_PTR exStyle = GetWindowLongPtrA(hWnd, GWL_EXSTYLE);
+				SetWindowLongPtrA(hWnd, GWL_EXSTYLE, (exStyle | WS_EX_APPWINDOW) & ~WS_EX_TOOLWINDOW);
 				LONG style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
 				SetWindowLongPtrA(hWnd, GWL_STYLE, style);
 				RECT rc{ 0, 0, static_cast<LONG>(dwWidth), static_cast<LONG>(dwHeight) };
@@ -139,7 +141,10 @@ namespace
 				const int winH = rc.bottom - rc.top;
 				const int posX = monX + std::max(0, (monW - winW) / 2);
 				const int posY = monY + std::max(0, (monH - winH) / 2);
-				SetWindowPos(hWnd, HWND_NOTOPMOST, posX, posY, winW, winH, SWP_SHOWWINDOW | SWP_FRAMECHANGED);
+				SetWindowPos(hWnd, HWND_NOTOPMOST, posX, posY, winW, winH, SWP_SHOWWINDOW | SWP_NOCOPYBITS | SWP_FRAMECHANGED);
+				ShowWindow(hWnd, SW_SHOWNORMAL);
+				SetForegroundWindow(hWnd);
+				UpdateWindow(hWnd);
 			}
 		}
 		else
@@ -148,8 +153,15 @@ namespace
 			dwHeight = (g_screenmode == 1) ? static_cast<u32>(monH) : psCurrentVidMode[1];
 			if (hWnd && moveWindow)
 			{
-				SetWindowLongPtrA(hWnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
-				SetWindowPos(hWnd, HWND_TOP, monX, monY, monW, monH, SWP_SHOWWINDOW | SWP_FRAMECHANGED);
+				LONG_PTR exStyle = GetWindowLongPtrA(hWnd, GWL_EXSTYLE);
+				SetWindowLongPtrA(hWnd, GWL_EXSTYLE, (exStyle | WS_EX_APPWINDOW) & ~WS_EX_TOOLWINDOW);
+				// Omit WS_VISIBLE here so SWP_SHOWWINDOW + ShowWindow(SW_SHOWNORMAL) transitions
+				// hidden -> visible and immediately registers the app button on the Windows taskbar.
+				SetWindowLongPtrA(hWnd, GWL_STYLE, WS_POPUP);
+				SetWindowPos(hWnd, HWND_TOP, monX, monY, monW, monH, SWP_SHOWWINDOW | SWP_NOCOPYBITS | SWP_FRAMECHANGED);
+				ShowWindow(hWnd, SW_SHOWNORMAL);
+				SetForegroundWindow(hWnd);
+				UpdateWindow(hWnd);
 			}
 		}
 	}

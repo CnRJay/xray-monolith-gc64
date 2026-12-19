@@ -57,7 +57,9 @@ namespace xrDX12
 		DXGI_FORMAT      GetFormat() const { return m_streamOverride ? m_streamOverride->m_format : m_format; }
 		uint64_t         GetGpuAllocBytes() const { return m_streamOverride ? m_streamOverride->m_gpuAlloc.sizeBytes : m_gpuAlloc.sizeBytes; }
 		SDescriptorIndex GetActiveSrvIndex() const;
+		SDescriptorIndex GetBaseSrvIndex() const { return m_srvIndex; }
 		ID3D12Resource*  GetResource() const { return m_streamOverride ? m_streamOverride->m_gpuAlloc.resource : m_gpuAlloc.resource; }
+		ID3D12Resource*  GetBaseResource() const { return m_gpuAlloc.resource; }
 		bool             IsValid() const { return GetActiveSrvIndex().IsValid(); }
 
 	private:

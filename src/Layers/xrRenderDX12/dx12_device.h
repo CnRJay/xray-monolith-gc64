@@ -96,6 +96,14 @@ namespace xrDX12
 		bool IsCreated() const { return m_device != nullptr; }
 		bool IsFrameActive() const { return m_frameActive.load(std::memory_order_acquire); }
 		bool IsDeviceRemoved() const { return m_deviceRemoved; }
+		void MarkDeviceRemoved(HRESULT reason)
+		{
+			if (!m_deviceRemoved)
+			{
+				m_deviceRemoved = true;
+				Msg("! [DX12] Device marked REMOVED (reason=0x%08X) — suppressing further PSO retries.", reason);
+			}
+		}
 		bool IsFullscreen() const { return !m_windowed; }
 
 		ID3D12Device*               GetDevice() const { return m_device.Get(); }
