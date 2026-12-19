@@ -14,7 +14,18 @@ public:
 	~CNativeGraphics();
 
 	void Destroy();
-	void InvalidateHistory() { m_prevViewProjValid = false; m_historyValid = false; m_contactHistoryValid = false; m_ssrHistoryValid = false; m_taaHistoryValid = false; }
+	void InvalidateHistory(bool cameraCut = false)
+	{
+		m_prevViewProjValid = false;
+		m_historyValid = false;
+		m_contactHistoryValid = false;
+		m_ssrHistoryValid = false;
+		m_taaHistoryValid = false;
+		if (cameraCut)
+			m_cameraCutThisFrame = true;
+	}
+	float GetCameraJumpDistSq(const Fvector& camPos) const { return m_prevViewProjValid ? m_prevCamPos.distance_to_sqr(camPos) : 0.0f; }
+	bool ConsumeCameraCut() { const bool cut = m_cameraCutThisFrame; m_cameraCutThisFrame = false; return cut; }
 
 	bool IsReady() const { return m_shadersReady && m_width > 0 && m_height > 0; }
 	bool HasHiZThisFrame() const { return m_hizBuiltThisFrame; }
@@ -169,6 +180,7 @@ private:
 	bool m_contactHistoryValid = false;
 	bool m_ssrHistoryValid = false;
 	bool m_taaHistoryValid = false;
+	bool m_cameraCutThisFrame = false;
 
 	u32 m_width = 0;
 	u32 m_height = 0;

@@ -65,9 +65,14 @@ void CDetailManager::cache_Task(int gx, int gz, Slot* D)
 	D->vis.box.grow(EPS_L);
 	D->vis.box.getsphere(D->vis.sphere.P, D->vis.sphere.R);
 
+	D->frame = 0;
+	D->hidden = false;
 	for (u32 i = 0; i < dm_obj_in_slot; i++)
 	{
 		D->G[i].id = DS.r_id(i);
+		D->G[i].r_items[0].clear_not_free();
+		D->G[i].r_items[1].clear_not_free();
+		D->G[i].r_items[2].clear_not_free();
 		for (u32 clr = 0; clr < D->G[i].items.size(); clr++)
 			poolSI.destroy(D->G[i].items[clr]);
 		D->G[i].items.clear();
@@ -102,6 +107,20 @@ void CDetailManager::cache_Update(int v_x, int v_z, Fvector& view, int limit)
 {
 	bool bNeedMegaUpdate = (cache_cx != v_x) || (cache_cz != v_z);
 	// *****	Cache shift
+	// Fast path for large camera teleports / same-map fast travel: when the shift spans the entire
+	// cache ring, recenter directly in O(N) instead of shifting one column/row at a time hundreds of times.
+	const int shift_dx = v_x - cache_cx;
+	const int shift_dz = v_z - cache_cz;
+	if (abs(shift_dx) >= int(dm_cache_line) || abs(shift_dz) >= int(dm_cache_line))
+	{
+		cache_cx = v_x;
+		cache_cz = v_z;
+		for (u32 z = 0; z < dm_cache_line; ++z)
+			for (u32 x = 0; x < dm_cache_line; ++x)
+				cache_Task(int(x), int(z), cache[z][x]);
+	}
+	else
+	{
 	while (cache_cx != v_x)
 	{
 		if (v_x > cache_cx)
@@ -159,6 +178,7 @@ void CDetailManager::cache_Update(int v_x, int v_z, Fvector& view, int limit)
 			}
 			// R_ASSERT	(cache_Validate());
 		}
+	}
 	}
 
 	// Task performer

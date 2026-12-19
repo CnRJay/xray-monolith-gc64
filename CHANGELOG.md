@@ -24,6 +24,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed turning PIP scopes off showing a solid white circle inside 3D scope lenses
 - Fixed mixed shotgun ammo types resetting on save/load and fixed shotgun unjam animations
 - Fixed input crashes when a tutorial or campfire prompt closes under an active input receiver, and fixed level teardown model cleanup and smart-cover hashing (ported from upstream)
+- Fixed ghosting and smearing around night vision tube edges, gasmask overlays, and held weapons when moving the camera quickly with DLAA, DLSS, FSR, or TAA
+- Fixed framerate drops and grass hitches after fast traveling across large maps like the Swamps by dynamically sizing texture streaming to remaining VRAM headroom and resetting grass cache and temporal history cleanly on teleport
 
 ---
 

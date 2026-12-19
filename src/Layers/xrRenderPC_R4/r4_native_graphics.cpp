@@ -1103,10 +1103,7 @@ void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, ID3D11Sh
 	m_renderGraph.BeginFrame(m_viewCtx);
 	if (m_prevViewProjValid && m_prevCamPos.distance_to_sqr(RV.vCameraPosition) > 625.0f)
 	{
-		m_prevViewProjValid = false;
-		m_historyValid = false;
-		m_ssrHistoryValid = false;
-		m_taaHistoryValid = false;
+		InvalidateHistory(true);
 	}
 	m_prevCamPos = RV.vCameraPosition;
 

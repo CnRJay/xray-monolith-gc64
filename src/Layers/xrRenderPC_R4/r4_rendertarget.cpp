@@ -1729,11 +1729,24 @@ extern int ps_r4_post_pingpong;
 
 ref_rt& CRenderTarget::post_dest_rt()
 {
+	if (m_post_display_res && rt_scene_final)
+		return rt_scene_final;
 	return rt_Generic;
 }
 
 void CRenderTarget::post_commit(ref_rt& dest_rt)
 {
+	if (m_post_display_res && rt_scene_aa)
+	{
+		SRVSManager.UnbindPSResource(rt_scene_aa->pTexture->get_SRView());
+		SRVSManager.UnbindPSResource(dest_rt->pTexture->get_SRView());
+		SRVSManager.Apply();
+		svp_copy_begin(SVP_CP_TAIL, rt_copy_bytes(rt_scene_aa));
+		HW.pContext->CopyResource(rt_scene_aa->pSurface, dest_rt->pSurface);
+		svp_copy_end(SVP_CP_TAIL);
+		return;
+	}
+
 	if (!ps_r4_post_pingpong)
 	{
 		svp_copy_begin(SVP_CP_TAIL, rt_copy_bytes(rt_Generic_0));

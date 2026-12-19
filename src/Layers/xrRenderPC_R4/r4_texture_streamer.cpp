@@ -836,9 +836,15 @@ void CTextureStreamer::WorkerLoop()
 	}
 }
 
+void CTextureStreamer::NotifyCameraTeleport(u32 curFrame)
+{
+	m_teleportCleanupUntilFrame = curFrame + 90u;
+	m_lastVramPollFrame = 0;
+}
+
 void CTextureStreamer::PollDxgiVramBudget(u32 curFrame)
 {
-	if (curFrame - m_lastVramPollFrame < 30u && m_dxgiBudgetBytes > 0)
+	if (m_lastVramPollFrame != 0 && curFrame >= m_lastVramPollFrame && (curFrame - m_lastVramPollFrame) < 30u && m_dxgiBudgetBytes > 0)
 		return;
 	m_lastVramPollFrame = curFrame;
 
@@ -863,14 +869,27 @@ void CTextureStreamer::PollDxgiVramBudget(u32 curFrame)
 	}
 	else if (m_dxgiBudgetBytes > 0)
 	{
-		// Auto-size pool to ~60% of OS local VRAM budget, keeping >= 1.25 GB headroom for RTs/geometry/OS
+		// Account for live non-streamed VRAM (render targets, DLSS/FSR, World GI, Froxels, shadow caches,
+		// meshlets, grass buffers, and pinned textures) so 8 GB cards never spill into WDDM PCIe paging
+		// when fast traveling across large maps.
+		u64 streamedBytes = 0;
+		{
+			std::lock_guard<std::mutex> lock(m_mutex);
+			streamedBytes = m_totalHiBytes + m_totalTailBytes;
+		}
+		const u64 nonStreamedBytes = (m_dxgiUsageBytes > streamedBytes) ? (m_dxgiUsageBytes - streamedBytes) : 0ull;
+		const u64 safeTotalTarget = (m_dxgiBudgetBytes * 84ull) / 100ull;
+		const u64 dynamicCap = (safeTotalTarget > nonStreamedBytes)
+			? (safeTotalTarget - nonStreamedBytes)
+			: (512ull * 1024ull * 1024ull);
+
 		const u64 sixtyPct = (m_dxgiBudgetBytes * 60ull) / 100ull;
 		const u64 reserve = 1280ull * 1024ull * 1024ull;
 		const u64 headroomBudget = (m_dxgiBudgetBytes > reserve) ? (m_dxgiBudgetBytes - reserve) : (512ull * 1024ull * 1024ull);
-		m_effectivePoolBudgetBytes = std::max<u64>(512ull * 1024ull * 1024ull, std::min(sixtyPct, headroomBudget));
+		m_effectivePoolBudgetBytes = std::max<u64>(512ull * 1024ull * 1024ull, std::min(dynamicCap, std::min(sixtyPct, headroomBudget)));
 	}
 
-	m_vramEmergency = (m_dxgiBudgetBytes > 0 && m_dxgiUsageBytes > (m_dxgiBudgetBytes * 92ull) / 100ull);
+	m_vramEmergency = (m_dxgiBudgetBytes > 0 && m_dxgiUsageBytes > (m_dxgiBudgetBytes * 88ull) / 100ull);
 }
 
 void CTextureStreamer::Update(ID3D11DeviceContext* ctx, u32 curFrame)
@@ -1014,10 +1033,13 @@ void CTextureStreamer::Update(ID3D11DeviceContext* ctx, u32 curFrame)
 			promoCandidates.clear();
 			demoCandidates.clear();
 
+			const bool teleportTrim = (m_teleportCleanupUntilFrame > 0 && curFrame <= m_teleportCleanupUntilFrame &&
+				m_dxgiBudgetBytes > 0 && m_dxgiUsageBytes > (m_dxgiBudgetBytes * 75ull) / 100ull);
 			const bool overBudget = (m_totalHiBytes + m_totalTailBytes) > m_effectivePoolBudgetBytes || m_vramEmergency;
-			const bool softTrim = (m_totalHiBytes + m_totalTailBytes) > ((m_effectivePoolBudgetBytes * 85ull) / 100ull);
+			const bool softTrim = (m_totalHiBytes + m_totalTailBytes) > ((m_effectivePoolBudgetBytes * 85ull) / 100ull) || teleportTrim;
 			const bool checkDemo = overBudget || softTrim;
-			const u32 minStaleFrames = m_vramEmergency ? 60u : (overBudget ? 180u : 1800u);
+			const u32 minStaleFrames = m_vramEmergency ? 45u : (teleportTrim ? 24u : (overBudget ? 120u : 1800u));
+			const u32 minPromoAge = teleportTrim ? 30u : 90u;
 
 			SStreamEntry* const* const entriesData = m_entryList.data();
 			const size_t entriesCount = m_entryList.size();
@@ -1043,7 +1065,7 @@ void CTextureStreamer::Update(ID3D11DeviceContext* ctx, u32 curFrame)
 				// Demotion candidate: currently promoted, not pinned, and stale
 				if (checkDemo && !e->inFlight && !e->pinned && e->hiTex && e->currentMip < e->tailMip)
 				{
-					if (age >= minStaleFrames && (curFrame - e->lastPromotedFrame) >= 90u)
+					if (age >= minStaleFrames && (curFrame >= e->lastPromotedFrame) && (curFrame - e->lastPromotedFrame) >= minPromoAge)
 					{
 						demoCandidates.push_back({ e, 0, age });
 					}
@@ -1059,14 +1081,14 @@ void CTextureStreamer::Update(ID3D11DeviceContext* ctx, u32 curFrame)
 				});
 
 				u32 demotedThisFrame = 0;
-				const u32 maxDemotesPerFrame = m_vramEmergency ? 32u : 8u;
+				const u32 maxDemotesPerFrame = m_vramEmergency ? 32u : (teleportTrim ? 24u : 8u);
 				const u64 targetPoolBytes = (m_effectivePoolBudgetBytes * 85ull) / 100ull;
 
 				for (const auto& c : demoCandidates)
 				{
 					if (demotedThisFrame >= maxDemotesPerFrame)
 						break;
-					if (!m_vramEmergency && (m_totalHiBytes + m_totalTailBytes) <= targetPoolBytes)
+					if (!m_vramEmergency && !teleportTrim && (m_totalHiBytes + m_totalTailBytes) <= targetPoolBytes)
 						break;
 
 					SStreamEntry* e = c.entry;
