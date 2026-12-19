@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 **New**
 - Added gameplay option to finish inserting the current shotgun shell before cancelling a reload (`g_shotgun_finish_shell_on_cancel`)
+- Added a startup warning popup and log message if the game is launched with the wrong executable (like `AnomalyDX11AVX.exe` or vanilla/demonized EXEs instead of our `AnomalyDX11.exe`)
 
 **Fixes**
 - Fixed terrain puddles looking overly bright and flooded on Melancholy Weathers and standalone SSS 24 setups
