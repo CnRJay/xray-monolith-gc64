@@ -328,7 +328,7 @@ void destroyEngine()
 }
 
 extern int psEngineCfgVer;
-static constexpr int CURRENT_ENGINE_CFG_VER = 12;
+static constexpr int CURRENT_ENGINE_CFG_VER = 13;
 
 static void migrateCvar(LPCSTR name, LPCSTR value)
 {
@@ -426,6 +426,15 @@ static void migrateUserConfig()
 		// doorways/windows during camera motion. Hardware Mesh Shaders remain ON for sun shadow cascades.
 		migrateCvar("r5_mesh_zprepass", "0");
 		psEngineCfgVer = 12;
+	}
+
+	if (psEngineCfgVer < 13)
+	{
+		// v13: Default r5_dxr_dyn_lights OFF so campfires/lamps/flashlights keep exact rasterized
+		// skinned NPC/mutant/grass shadows and Enhanced Shaders / Atmospherics PBR shading (cached via
+		// r4_static_shadow_cache) while DXR handles sun shadows, reflections, and multi-bounce GI.
+		migrateCvar("r5_dxr_dyn_lights", "0");
+		psEngineCfgVer = 13;
 	}
 
 	Msg("* [ConfigMigration] Migrated %s config v%d -> v%d", Console->ConfigFile, oldVer, psEngineCfgVer);

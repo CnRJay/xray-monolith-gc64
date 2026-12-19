@@ -67,7 +67,7 @@ float3 DxrEvalPbrBRDF(float3 N, float3 V, float3 L, float3 linAlbedo, float roug
 
     float3 kD = (1.0f - F) * (1.0f - metal);
     // Match Enhanced Shaders / Atmos Lit_BRDF energy normalization (PI-cancelled diffuse)
-    float3 diff = kD * linAlbedo * 0.88f;
+    float3 diff = kD * linAlbedo;
 
     float3 res = (diff + spec * 1.35f) * ndl;
     if (isFlora)
@@ -79,60 +79,24 @@ float3 DxrEvalPbrBRDF(float3 N, float3 V, float3 L, float3 linAlbedo, float roug
     return res;
 }
 
-[numthreads(8, 8, 1)]
-void CSMain(uint3 id : SV_DispatchThreadID)
+void DxrSelectTopDynLights(
+    StructuredBuffer<DxrWorldLightGPU> lights,
+    uint lightCount,
+    uint maxTraced,
+    float3 worldPos,
+    float3 worldN,
+    bool isFlora,
+    out uint topIdx[6],
+    out float topScore[6])
 {
-    if (id.x >= g_width || id.y >= g_height)
-        return;
-
-    RWTexture2D<float4> outRaw = ResourceDescriptorHeap[g_outUavIdx];
-    if (g_lightCount == 0u)
+    [unroll]
+    for (uint z = 0u; z < 6u; ++z)
     {
-        outRaw[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-        return;
+        topIdx[z] = 0u;
+        topScore[z] = 0.0f;
     }
 
-    Texture2D<float4> posTex = ResourceDescriptorHeap[g_posSrvIdx];
-    float4 gpos = posTex.Load(int3(id.xy, 0));
-    float viewZ = gpos.z;
-    if (viewZ <= 0.005f || viewZ > 180.0f || isnan(viewZ) || isinf(viewZ))
-    {
-        outRaw[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-        return;
-    }
-
-    Texture2D<float4> colTex  = ResourceDescriptorHeap[g_colSrvIdx];
-    Texture2D<float4> mvTex   = ResourceDescriptorHeap[g_mvSrvIdx];
-    Texture3D<float4> stbnTex = ResourceDescriptorHeap[g_stbnSrvIdx];
-    StructuredBuffer<DxrWorldLightGPU> lights = ResourceDescriptorHeap[g_rtLightsSrvIdx];
-    RaytracingAccelerationStructure tlas = ResourceDescriptorHeap[g_tlasSrvIdx];
-    SamplerState smpLinearWrap = SamplerDescriptorHeap[g_smpLinearWrapIdx];
-
-    float4 gcol = colTex.Load(int3(id.xy, 0));
-    float gloss = gcol.a;
-    float roughness = clamp(1.0f - saturate(gloss * 1.05f), 0.08f, 0.96f);
-    float mvz = mvTex.Load(int3(id.xy, 0)).b;
-    bool isHud = DxrIsHudTag(mvz);
-    float mtl = DxrUnpackMtl(gpos.w);
-    bool isFlora = DxrIsFloraMtl(mtl) || DxrIsFloraTag(mvz);
-    float metal = DxrIsAtmosPbrWorldOrHud(mtl, isHud) ? DxrAtmosPbrMetal(gcol) : (saturate((mtl - 0.75f) * 4.0f) * smoothstep(0.35f, 0.75f, gloss));
-    float3 linAlbedo = pow(saturate(gcol.rgb), 2.2f);
-
-    float2 uv = (float2(id.xy) + 0.5f) * vScreenInv.xy;
-    float3 viewPos = DxrReconstructViewPos(uv, viewZ, vProjParams);
-    float3 viewN = DxrUnpackViewNormal(gpos.xy, g_flags & 1u);
-    float3 worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
-    float3 worldN = normalize(mul(float4(viewN, 0.0f), mInvView).xyz);
-    float3 worldV = normalize(g_scene.vCamPosPad.xyz - worldPos);
-
-    bool isPbrAccum = ((g_flags & 16u) != 0u);
-    uint quality = (g_flags >> 2u) & 3u;
-    uint maxTraced = (quality >= 2u) ? 6u : ((quality == 1u) ? 4u : 3u);
-    uint count = min(g_lightCount, 32u);
-
-    uint  topIdx[6]   = { 0u, 0u, 0u, 0u, 0u, 0u };
-    float topScore[6] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
-
+    uint count = min(lightCount, 32u);
     [loop]
     for (uint li = 0u; li < count; ++li)
     {
@@ -150,7 +114,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             continue;
 
         // Exact X-Ray / Enhanced Shaders plight_local attenuation: SRGBToLinear(saturate(1 - r^2 / R^2))
-        float attLin = saturate(1.0f - max(distSq, 0.1f) / (effRange * effRange));
+        float attLin = saturate(1.0f - distSq / (effRange * effRange));
         float att = pow(attLin, 2.2f);
         if (att <= 0.001f)
             continue;
@@ -186,9 +150,58 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             topIdx[worstSlot] = li;
         }
     }
+}
 
-    float3 rgbSum = float3(0.0f, 0.0f, 0.0f);
-    float  specAlphaSum = 0.0f;
+// Pass 1: Trace soft area-light RayQuery shadow rays ONLY and output demodulated
+// per-channel shadow visibility (rgb=vis[0..1], a=litValid). Never blurs albedo/normals/spec!
+[numthreads(8, 8, 1)]
+void CSMain(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= g_width || id.y >= g_height)
+        return;
+
+    RWTexture2D<float4> outRaw = ResourceDescriptorHeap[g_outUavIdx];
+    if (g_lightCount == 0u)
+    {
+        outRaw[id.xy] = float4(1.0f, 1.0f, 1.0f, 0.0f);
+        return;
+    }
+
+    Texture2D<float4> posTex = ResourceDescriptorHeap[g_posSrvIdx];
+    float4 gpos = posTex.Load(int3(id.xy, 0));
+    float viewZ = gpos.z;
+    if (viewZ <= 0.005f || viewZ > 180.0f || isnan(viewZ) || isinf(viewZ))
+    {
+        outRaw[id.xy] = float4(1.0f, 1.0f, 1.0f, 0.0f);
+        return;
+    }
+
+    Texture2D<float4> mvTex   = ResourceDescriptorHeap[g_mvSrvIdx];
+    Texture3D<float4> stbnTex = ResourceDescriptorHeap[g_stbnSrvIdx];
+    StructuredBuffer<DxrWorldLightGPU> lights = ResourceDescriptorHeap[g_rtLightsSrvIdx];
+    RaytracingAccelerationStructure tlas = ResourceDescriptorHeap[g_tlasSrvIdx];
+    SamplerState smpLinearWrap = SamplerDescriptorHeap[g_smpLinearWrapIdx];
+
+    float mvz = mvTex.Load(int3(id.xy, 0)).b;
+    bool isHud = DxrIsHudTag(mvz);
+    float mtl = DxrUnpackMtl(gpos.w);
+    bool isFlora = DxrIsFloraMtl(mtl) || DxrIsFloraTag(mvz);
+
+    float2 uv = (float2(id.xy) + 0.5f) * vScreenInv.xy;
+    float3 viewPos = DxrReconstructViewPos(uv, viewZ, vProjParams);
+    float3 viewN = DxrUnpackViewNormal(gpos.xy, g_flags & 1u);
+    float3 worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
+    float3 worldN = normalize(mul(float4(viewN, 0.0f), mInvView).xyz);
+
+    uint quality = (g_flags >> 2u) & 3u;
+    uint maxTraced = (quality >= 2u) ? 6u : ((quality == 1u) ? 4u : 3u);
+
+    uint  topIdx[6];
+    float topScore[6];
+    DxrSelectTopDynLights(lights, g_lightCount, maxTraced, worldPos, worldN, isFlora, topIdx, topScore);
+
+    float3 unshSum = float3(0.0f, 0.0f, 0.0f);
+    float3 shSum   = float3(0.0f, 0.0f, 0.0f);
 
     [loop]
     for (uint k = 0u; k < maxTraced; ++k)
@@ -203,7 +216,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         float3 lDir = toL / dist;
         float effRange = max(L.posRange.w * 0.95f, 0.1f);
 
-        float attLin = saturate(1.0f - max(distSq, 0.1f) / (effRange * effRange));
+        float attLin = saturate(1.0f - distSq / (effRange * effRange));
         float att = pow(attLin, 2.2f);
         if (L.colorType.w > 0.5f)
         {
@@ -211,9 +224,10 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             float spotAtt = saturate((spotCos - L.dirCone.w) * L.extra.x);
             att *= spotAtt * spotAtt;
         }
+        float ndl = isFlora ? (saturate(dot(worldN, lDir)) * 0.75f + 0.25f) : saturate(dot(worldN, lDir));
+        float3 wCol = pow(max(L.colorType.rgb, 0.0f), 2.2f) * (att * ndl);
 
         float vis = 1.0f;
-        // Grazing-aware origin bias + fire-barrel/lamp-fixture endpoint clearance avoids terrain-bump & barrel-rim self-shadowing
         bool isPoint = (L.colorType.w <= 0.5f);
         float endpointClear = isPoint ? 0.72f : 0.25f;
         if (!isHud && dist > endpointClear + 0.15f)
@@ -242,34 +256,32 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             }
         }
 
-        if (vis > 0.0f)
-        {
-            if (isPbrAccum)
-            {
-                float3 linLightCol = pow(max(L.colorType.rgb, 0.0f), 2.2f);
-                float3 brdf = DxrEvalPbrBRDF(worldN, worldV, lDir, linAlbedo, roughness, metal, isFlora);
-                rgbSum += brdf * linLightCol * (att * vis);
-            }
-            else
-            {
-                float ndl = saturate(dot(worldN, lDir));
-                float3 diff = L.colorType.rgb * (att * ndl * vis);
-                rgbSum += diff;
-                float3 H = normalize(worldV + lDir);
-                float sp = pow(saturate(dot(worldN, H)), lerp(8.0f, 64.0f, saturate(gloss))) * saturate(gloss);
-                specAlphaSum += dot(diff, float3(0.2126f, 0.7152f, 0.0722f)) * sp * 0.35f;
-            }
-        }
+        unshSum += wCol;
+        shSum   += wCol * vis;
     }
 
-    outRaw[id.xy] = float4(clamp(rgbSum, 0.0f, 16.0f), clamp(specAlphaSum, 0.0f, 16.0f));
+    float maxUnsh = max(unshSum.r, max(unshSum.g, unshSum.b));
+    if (maxUnsh <= 1e-5f)
+    {
+        outRaw[id.xy] = float4(1.0f, 1.0f, 1.0f, 0.0f);
+        return;
+    }
+
+    float3 visRatio = saturate(shSum / max(unshSum, float3(1e-5f, 1e-5f, 1e-5f)));
+    outRaw[id.xy] = float4(visRatio, 1.0f);
 }
 
-// Pass 2: Edge-stopping depth+normal spatial filter + additive write directly to rt_Accumulator!
+// Pass 2: Demodulated depth+normal bilateral filter on shadow visibility ONLY,
+// then evaluate crisp full-resolution PBR BRDF (zero texture/normal/specular blurring!)
 [numthreads(8, 8, 1)]
 void CSDenoise(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= g_width || id.y >= g_height)
+        return;
+
+    Texture2D<float4> rawTex = ResourceDescriptorHeap[g_inRawSrvIdx];
+    float4 centerRaw = rawTex.Load(int3(id.xy, 0));
+    if (centerRaw.a < 0.5f)
         return;
 
     Texture2D<float4> posTex = ResourceDescriptorHeap[g_posSrvIdx];
@@ -278,20 +290,16 @@ void CSDenoise(uint3 id : SV_DispatchThreadID)
     if (centerZ <= 0.005f || centerZ > 180.0f || isnan(centerZ) || isinf(centerZ))
         return;
 
-    Texture2D<float4>   rawTex   = ResourceDescriptorHeap[g_inRawSrvIdx];
-    RWTexture2D<float4> accumTex = ResourceDescriptorHeap[g_accumUavIdx];
-
-    float4 centerVal = rawTex.Load(int3(id.xy, 0));
     const uint isStereo = g_flags & 1u;
     const bool dlssRR   = ((g_flags & 2u) != 0u);
     float3 centerN = DxrUnpackViewNormal(gpos.xy, isStereo);
 
-    float4 filtered = centerVal;
+    float3 visFiltered = centerRaw.rgb;
     if (!dlssRR)
     {
-        float zTol = max(0.06f, centerZ * 0.028f);
+        float zTol = max(0.05f, centerZ * 0.022f);
         float invZTolSq = 1.0f / (zTol * zTol);
-        float4 sum = centerVal * 4.0f;
+        float3 sum = centerRaw.rgb * 4.0f;
         float wSum = 4.0f;
 
         [unroll]
@@ -302,27 +310,108 @@ void CSDenoise(uint3 id : SV_DispatchThreadID)
             {
                 if (dx == 0 && dy == 0)
                     continue;
-                int2 p = clamp(int2(id.xy) + int2(dx, dy) * 2, int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
+                int2 p = clamp(int2(id.xy) + int2(dx, dy), int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
+                float4 sRaw = rawTex.Load(int3(p, 0));
+                if (sRaw.a < 0.5f)
+                    continue;
                 float4 np = posTex.Load(int3(p, 0));
                 if (np.z <= 0.005f)
                     continue;
                 float dz = np.z - centerZ;
                 float wZ = exp(-(dz * dz) * invZTolSq);
                 float3 sN = DxrUnpackViewNormal(np.xy, isStereo);
-                float wN = pow(saturate(dot(centerN, sN)), 6.0f);
+                float wN = pow(saturate(dot(centerN, sN)), 12.0f);
                 float w = wZ * wN * ((dx == 0 || dy == 0) ? 2.0f : 1.0f);
-                sum += rawTex.Load(int3(p, 0)) * w;
+                sum += sRaw.rgb * w;
                 wSum += w;
             }
         }
-        filtered = sum / max(wSum, 1e-4f);
+        visFiltered = saturate(sum / max(wSum, 1e-4f));
     }
 
-    if (any(isnan(filtered)) || any(isinf(filtered)))
+    if (max(visFiltered.r, max(visFiltered.g, visFiltered.b)) <= 1e-4f)
         return;
-    if (dot(filtered, float4(1.0f, 1.0f, 1.0f, 1.0f)) <= 1e-5f)
+
+    Texture2D<float4> colTex = ResourceDescriptorHeap[g_colSrvIdx];
+    Texture2D<float4> mvTex  = ResourceDescriptorHeap[g_mvSrvIdx];
+    StructuredBuffer<DxrWorldLightGPU> lights = ResourceDescriptorHeap[g_rtLightsSrvIdx];
+    RWTexture2D<float4> accumTex = ResourceDescriptorHeap[g_accumUavIdx];
+
+    float4 gcol = colTex.Load(int3(id.xy, 0));
+    float gloss = gcol.a;
+    float roughness = clamp(1.0f - saturate(gloss * 1.05f), 0.08f, 0.96f);
+    float mvz = mvTex.Load(int3(id.xy, 0)).b;
+    bool isHud = DxrIsHudTag(mvz);
+    float mtl = DxrUnpackMtl(gpos.w);
+    bool isFlora = DxrIsFloraMtl(mtl) || DxrIsFloraTag(mvz);
+    float metal = DxrIsAtmosPbrWorldOrHud(mtl, isHud) ? DxrAtmosPbrMetal(gcol) : (saturate((mtl - 0.75f) * 4.0f) * smoothstep(0.35f, 0.75f, gloss));
+    float3 linAlbedo = pow(saturate(gcol.rgb), 2.2f);
+
+    float2 uv = (float2(id.xy) + 0.5f) * vScreenInv.xy;
+    float3 viewPos = DxrReconstructViewPos(uv, centerZ, vProjParams);
+    float3 worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
+    float3 worldN = normalize(mul(float4(centerN, 0.0f), mInvView).xyz);
+    float3 worldV = normalize(g_scene.vCamPosPad.xyz - worldPos);
+
+    bool isPbrAccum = ((g_flags & 16u) != 0u);
+    uint quality = (g_flags >> 2u) & 3u;
+    uint maxTraced = (quality >= 2u) ? 6u : ((quality == 1u) ? 4u : 3u);
+
+    uint  topIdx[6];
+    float topScore[6];
+    DxrSelectTopDynLights(lights, g_lightCount, maxTraced, worldPos, worldN, isFlora, topIdx, topScore);
+
+    float3 rgbSum = float3(0.0f, 0.0f, 0.0f);
+    float  specAlphaSum = 0.0f;
+
+    [loop]
+    for (uint k = 0u; k < maxTraced; ++k)
+    {
+        if (topScore[k] <= 0.0f)
+            continue;
+
+        DxrWorldLightGPU L = lights[topIdx[k]];
+        float3 toL = L.posRange.xyz - worldPos;
+        float distSq = dot(toL, toL);
+        float dist = sqrt(max(distSq, 1e-6f));
+        float3 lDir = toL / dist;
+        float effRange = max(L.posRange.w * 0.95f, 0.1f);
+
+        float attLin = saturate(1.0f - distSq / (effRange * effRange));
+        float att = pow(attLin, 2.2f);
+        if (L.colorType.w > 0.5f)
+        {
+            float spotCos = dot(-lDir, L.dirCone.xyz);
+            float spotAtt = saturate((spotCos - L.dirCone.w) * L.extra.x);
+            att *= spotAtt * spotAtt;
+        }
+
+        if (isPbrAccum)
+        {
+            float3 linLightCol = pow(max(L.colorType.rgb, 0.0f), 2.2f);
+            float3 brdf = DxrEvalPbrBRDF(worldN, worldV, lDir, linAlbedo, roughness, metal, isFlora);
+            rgbSum += brdf * linLightCol * att;
+        }
+        else
+        {
+            float ndl = saturate(dot(worldN, lDir));
+            float3 diff = L.colorType.rgb * (att * ndl);
+            rgbSum += diff;
+            float3 H = normalize(worldV + lDir);
+            float sp = pow(saturate(dot(worldN, H)), lerp(8.0f, 64.0f, saturate(gloss))) * saturate(gloss);
+            specAlphaSum += dot(diff, float3(0.2126f, 0.7152f, 0.0722f)) * sp * 0.35f;
+        }
+    }
+
+    float3 shadedRgb = clamp(rgbSum * visFiltered, 0.0f, 16.0f);
+    float  shadedSpec = clamp(specAlphaSum * dot(visFiltered, float3(0.3333f, 0.3333f, 0.3334f)), 0.0f, 16.0f);
+    float4 finalContrib = float4(shadedRgb, shadedSpec);
+
+    if (any(isnan(finalContrib)) || any(isinf(finalContrib)))
+        return;
+    if (dot(finalContrib, float4(1.0f, 1.0f, 1.0f, 1.0f)) <= 1e-5f)
         return;
 
     float4 curAccum = accumTex[id.xy];
-    accumTex[id.xy] = curAccum + filtered;
+    accumTex[id.xy] = curAccum + finalContrib;
 }

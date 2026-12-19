@@ -205,9 +205,9 @@ local _full = filter_false(page {
 		},
 	}),
 	get_item_if_exists(list_bool { id = "r5_dxr_shadows", def = "1" }),
-	get_item_if_exists(list_bool { id = "r5_dxr_dyn_lights", def = "1" }),
 	get_item_if_exists(list_bool { id = "r5_dxr_reflections", def = "1" }),
 	get_item_if_exists(list_bool { id = "r5_dxr_gi", def = "1" }),
+	get_item_if_exists(list_bool { id = "r5_dxr_dyn_lights", def = "0" }),
 	get_item_if_exists(list_bool { id = "r5_dxr_ao", def = "0" }),
 	get_item_if_exists(list_bool { id = "r5_dxr_dynamic_tlas", def = "0" }),
 })
