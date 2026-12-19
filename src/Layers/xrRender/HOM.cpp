@@ -526,6 +526,15 @@ void CHOM::terrain_emit(CFrustum& base, const Fvector& COP)
 			const Fvector& v1 = verts[T.verts[1]];
 			const Fvector& v2 = verts[T.verts[2]];
 
+			// Skip very near terrain triangles and sink terrain occluders slightly below the visual ground
+			// so ground-hugging anomaly lights/particles never self-occlude against coarse cform/MOC tiles.
+			Fvector cen;
+			cen.add(v0, v1);
+			cen.add(v2);
+			cen.mul(1.f / 3.f);
+			if (COP.distance_to_sqr(cen) < 9.f)
+				continue;
+
 			// the facing acceptance the hom tris get, sign only so no normalize
 			Fvector e1, e2, nrm, eye;
 			e1.sub(v1, v0);
@@ -535,7 +544,11 @@ void CHOM::terrain_emit(CFrustum& base, const Fvector& COP)
 			if (nrm.dotproduct(eye) <= 0.f)
 				continue;
 
-			const Fvector tri[3] = { v0, v1, v2 };
+			constexpr float kTerrainOccSink = 0.45f;
+			Fvector tri[3] = { v0, v1, v2 };
+			tri[0].y -= kTerrainOccSink;
+			tri[1].y -= kTerrainOccSink;
+			tri[2].y -= kTerrainOccSink;
 			m_occ_masked->emit(unused, tri);
 			if (++emitted >= cap)
 			{

@@ -195,8 +195,6 @@ public:
 		if (fsimilar(fRange, range, EPS))
 			return;
 
-		// the light ignores a range change smaller than ten percent, so step past that band first
-		m_light->set_range(range * 2.f + 1.f);
 		m_light->set_range(range);
 		fRange = range;
 	}

@@ -101,6 +101,59 @@ public:
 	u32				m_xform_frame, m_parent_p_frame, m_parent_u_frame;
 	Fmatrix			m_xform;
 
+	// Per-frame frozen snapshot captured in ExtractFrame() (sync window) so the decoupled
+	// Render Thread never races with Main Thread FrameMove() mutating live light fields.
+	struct _rt_snap
+	{
+		Fvector position;
+		Fvector direction;
+		Fvector right;
+		float range;
+		float cone;
+		Fcolor color;
+		Fmatrix m_xform;
+		Fmatrix s_view;
+		Fmatrix s_project;
+		Fmatrix s_combine;
+		Fsphere sphere;
+		u32 frame;
+	} rt_snap{};
+
+	IC void capture_rt_snapshot(u32 frame)
+	{
+		rt_snap.position = position;
+		rt_snap.direction = direction;
+		rt_snap.right = right;
+		rt_snap.range = range;
+		rt_snap.cone = cone;
+		rt_snap.color = color;
+		rt_snap.m_xform = m_xform;
+		if (flags.type == SPOT || flags.type == OMNIPART)
+		{
+			rt_snap.s_view = X.S.view;
+			rt_snap.s_project = X.S.project;
+			rt_snap.s_combine = X.S.combine;
+		}
+		if (SpatialComponent)
+			rt_snap.sphere = SpatialComponent->spatial.sphere;
+		else
+			rt_snap.sphere.set(position, range);
+		rt_snap.frame = frame;
+	}
+
+	IC bool use_rt_snap() const { return CRenderThread::IsOnRenderThread() && rt_snap.frame == Device.m_rt_view.dwFrame; }
+	IC const Fvector& rt_position() const { return use_rt_snap() ? rt_snap.position : position; }
+	IC const Fvector& rt_direction() const { return use_rt_snap() ? rt_snap.direction : direction; }
+	IC const Fvector& rt_right() const { return use_rt_snap() ? rt_snap.right : right; }
+	IC float rt_range() const { return use_rt_snap() ? rt_snap.range : range; }
+	IC float rt_cone() const { return use_rt_snap() ? rt_snap.cone : cone; }
+	IC const Fcolor& rt_color() const { return use_rt_snap() ? rt_snap.color : color; }
+	IC const Fmatrix& rt_xform() const { return use_rt_snap() ? rt_snap.m_xform : m_xform; }
+	IC const Fmatrix& rt_s_view() const { return use_rt_snap() ? rt_snap.s_view : X.S.view; }
+	IC const Fmatrix& rt_s_project() const { return use_rt_snap() ? rt_snap.s_project : X.S.project; }
+	IC const Fmatrix& rt_s_combine() const { return use_rt_snap() ? rt_snap.s_combine : X.S.combine; }
+	IC const Fsphere& rt_sphere() const { return use_rt_snap() ? rt_snap.sphere : SpatialComponent->spatial.sphere; }
+
 #if RENDER == R_R4
 	// Persistent GPU static shadow depth cache slot (lights_render.cpp);
 	// swaying trees and dynamic casters are overlaid over the blitted static depth every frame.

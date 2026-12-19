@@ -619,10 +619,11 @@ void script_attachment::OnUpdateXFORM()
     {
         Fmatrix LM;
         Fmatrix light_bone;
-        if (Kinematics()->LL_BoneCount() > m_script_light_bone)
-            light_bone = Kinematics()->LL_GetTransform(m_script_light_bone);
+        u16 bone_id = (Kinematics()->LL_BoneCount() > m_script_light_bone) ? m_script_light_bone : Kinematics()->LL_GetBoneRoot();
+        if (Kinematics()->LL_GetBoneVisible(bone_id))
+            light_bone = Kinematics()->LL_GetTransform(bone_id);
         else
-            light_bone = Kinematics()->LL_GetTransform(Kinematics()->LL_GetBoneRoot());
+            light_bone = Kinematics()->LL_GetBoneInstance(bone_id).mTransformHidden;
 
         LM.mul(renderable.xform, light_bone);
         m_script_light->SetXFORM(LM);
@@ -1425,11 +1426,10 @@ u32 script_attachment::motion_length(const MotionID& M, const CMotionDef*& md, f
 		return 0;
 
 	md = k->LL_GetMotionDef(M);
-	VERIFY(md);
-	if (md->flags & esmStopAtEnd)
+	if (md && (md->flags & esmStopAtEnd))
 	{
 		CMotion* motion = k->LL_GetRootMotion(M);
-		return iFloor(0.5f + 1000.f * motion->GetLength() / (md->Dequantize(md->speed) * speed));
+		return motion ? iFloor(0.5f + 1000.f * motion->GetLength() / (md->Dequantize(md->speed) * speed)) : 0;
 	}
 	return 0;
 }

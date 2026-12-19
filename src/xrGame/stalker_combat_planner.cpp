@@ -122,6 +122,10 @@ void CStalkerCombatPlanner::update()
 
 bool CStalkerCombatPlanner::allow_action_switch(const _action_id_type& from_action_id, const _action_id_type& to_action_id)
 {
+	// Never allow a script veto to block entering the stagger/critical-wound action.
+	if (to_action_id == eWorldOperatorCriticallyWounded)
+		return (true);
+
 	// Veto gate, fired BEFORE the planner swaps actions (npc_on_combat_action_changed fires after an
 	// allowed swap). A Lua subscriber may return false to keep the current action (e.g. suppress the
 	// take_cover <-> look_out oscillation); no subscriber = vanilla. Re-asked each brain update while

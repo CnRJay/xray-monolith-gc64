@@ -547,6 +547,8 @@ void CVolumetricFroxels::AccumulateShadowedSpots(const xr_vector<light*>& spots,
 			continue;
 
 		const float volScale = L->flags.bVolumetric ? clampr(L->m_volumetric_intensity * 1.4f, 0.25f, 3.0f) : 0.32f;
+		if (!L || L->flags.bHudMode)
+			continue;
 		const float lod = L->get_LOD();
 		if (lod <= 0.01f)
 			continue;
@@ -564,16 +566,18 @@ void CVolumetricFroxels::AccumulateShadowedSpots(const xr_vector<light*>& spots,
 			view_dim * 0.5f + view_sx + fTexelOffs, view_dim * 0.5f + view_sy + fTexelOffs, 0.0f, 1.0f
 		};
 		Fmatrix xfProject;
-		xfProject.mul(mTexelAdjust, L->X.S.project);
+		xfProject.mul(mTexelAdjust, L->rt_s_project());
 
+		const Fvector& lPos = L->rt_position();
+		const Fcolor& lCol = L->rt_color();
 		SFroxelShadowSpotGPU& dst = gpuSpots[count++];
-		dst.mWorldToShadow.mul(xfProject, L->X.S.view);
-		const float effRange = _max(L->range, 0.5f);
-		dst.posRange.set(L->position.x, L->position.y, L->position.z, 1.0f / (effRange * effRange));
-		dst.colorVol.set(L->color.r * volScale * lod, L->color.g * volScale * lod, L->color.b * volScale * lod, effRange);
-		Fvector dir = L->direction;
+		dst.mWorldToShadow.mul(xfProject, L->rt_s_view());
+		const float effRange = _max(L->rt_range(), 0.5f);
+		dst.posRange.set(lPos.x, lPos.y, lPos.z, 1.0f / (effRange * effRange));
+		dst.colorVol.set(lCol.r * volScale * lod, lCol.g * volScale * lod, lCol.b * volScale * lod, effRange);
+		Fvector dir = L->rt_direction();
 		dir.normalize_safe();
-		dst.dirCone.set(dir.x, dir.y, dir.z, _cos(L->cone * 0.5f));
+		dst.dirCone.set(dir.x, dir.y, dir.z, _cos(L->rt_cone() * 0.5f));
 		dst.atlasBounds.set(view_sx + fTexelOffs, view_sy + fTexelOffs,
 			view_sx + view_dim - fTexelOffs, view_sy + view_dim - fTexelOffs);
 	}
@@ -634,30 +638,35 @@ void CVolumetricFroxels::CollectDynamicLights(const xr_vector<light*>& points, c
 
 	auto addLight = [&](light* L, bool isSpot)
 	{
-		if (!L || L->range < 0.25f)
+		if (!L || L->flags.bHudMode)
 			return;
-		const float distSq = camPos.distance_to_sqr(L->position);
-		const float cullR = maxRange + L->range;
+		const float r = L->rt_range();
+		if (r < 0.5f)
+			return;
+		const Fvector& lPos = L->rt_position();
+		const Fcolor& lCol = L->rt_color();
+		const float distSq = camPos.distance_to_sqr(lPos);
+		const float cullR = maxRange + r;
 		if (distSq > cullR * cullR)
 			return;
 
-		const float lum = L->color.r * 0.3f + L->color.g * 0.59f + L->color.b * 0.11f;
+		const float lum = lCol.r * 0.3f + lCol.g * 0.59f + lCol.b * 0.11f;
 		if (lum <= 0.01f)
 			return;
 
 		const float volScale = L->flags.bVolumetric ? clampr(L->m_volumetric_intensity * 1.2f, 0.3f, 2.5f) : (isSpot ? 0.55f : 0.45f);
 		ScoredLight item;
-		item.score = (lum * L->range * volScale) / (1.0f + distSq * 0.04f);
+		item.score = (lum * r * volScale) / (1.0f + distSq * 0.04f);
 
-		const float r = L->range;
-		item.gpu.posRange.set(L->position.x, L->position.y, L->position.z, 1.0f / (r * r));
-		item.gpu.colorVol.set(L->color.r, L->color.g, L->color.b, r);
+		item.gpu.posRange.set(lPos.x, lPos.y, lPos.z, 1.0f / (r * r));
+		item.gpu.colorVol.set(lCol.r, lCol.g, lCol.b, r);
 		if (isSpot)
 		{
-			Fvector dir = L->direction;
+			Fvector dir = L->rt_direction();
 			dir.normalize_safe();
-			const float outerCos = _cos(L->cone * 0.5f);
-			const float innerCos = _cos(L->cone * 0.35f);
+			const float cone = L->rt_cone();
+			const float outerCos = _cos(cone * 0.5f);
+			const float innerCos = _cos(cone * 0.35f);
 			item.gpu.dirCone.set(dir.x, dir.y, dir.z, outerCos);
 			item.gpu.spotParams.set(1.0f / _max(innerCos - outerCos, 1e-3f), volScale * 1.6f, 1.0f, 0.0f);
 		}

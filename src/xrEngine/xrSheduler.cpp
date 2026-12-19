@@ -368,7 +368,7 @@ void CSheduler::ProcessStep()
 	static xr_vector<Item> ItemsProcessed;
 	ItemsProcessed.clear();
 	constexpr u32 kHeavyThresholdUs = 1750u;
-	constexpr u32 kBackoffThresholdUs = 3000u;
+	constexpr u32 kBackoffThresholdUs = 6000u;
 	constexpr u16 kMaxDeferrals = 8u;
 	constexpr u32 kJitterMs = 12u;
 	u32 heavy_callbacks_started = 0;

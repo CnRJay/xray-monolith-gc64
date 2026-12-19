@@ -45,6 +45,11 @@ light::light()
 
 
 #if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
+	m_xform_frame = 0;
+	m_parent_p_frame = 0;
+	m_parent_u_frame = 0;
+	m_xform.identity();
+	ZeroMemory(&rt_snap, sizeof(rt_snap));
 	ZeroMemory(omnipart, sizeof(omnipart));
 	s_spot = NULL;
 	s_point = NULL;
@@ -156,9 +161,9 @@ void light::set_hud_mode(bool b)
 
 	if (b)
 	{
-		position.hud_to_world();
-		direction.hud_to_world_dir();
-		right.hud_to_world_dir();
+		Fvector p = position_internal; p.hud_to_world(); position.set(p);
+		Fvector d = direction_internal; d.hud_to_world_dir(); direction.set(d);
+		Fvector r = right_internal; r.hud_to_world_dir(); right.set(r);
 	}
 	else
 	{
@@ -201,20 +206,22 @@ void light::set_position(const Fvector& P, const float eps)
 {
 	if (position_internal.similar(P, eps))return;
 	position_internal.set(P);
-	position.set(position_internal);
-	if (get_hud_mode()) position.hud_to_world();
+	Fvector world_pos = position_internal;
+	if (get_hud_mode()) world_pos.hud_to_world();
+	position.set(world_pos);
 	spatial_move();
 }
 
 void light::set_range(float R)
 {
-	float eps = _max(range * 0.1f, EPS);
-
-	if (fsimilar(range, R, eps))
+	if (fsimilar(range, R, EPS))
 		return;
 
+	const float eps = _max(range * 0.1f, EPS);
+	const bool need_spatial = !fsimilar(range, R, eps);
 	range = R;
-	spatial_move();
+	if (need_spatial)
+		spatial_move();
 };
 
 void light::set_cone(float angle)
@@ -232,13 +239,15 @@ void light::set_rotation(const Fvector& D, const Fvector& R, const float eps)
 	Fvector old_D = direction_internal;
 	direction_internal.normalize(D);
 	right_internal.normalize(R);
-	direction.set(direction_internal);
-	right.set(right_internal);
+	Fvector wd = direction_internal;
+	Fvector wr = right_internal;
 	if (get_hud_mode())
 	{
-		direction.hud_to_world_dir();
-		right.hud_to_world_dir();
+		wd.hud_to_world_dir();
+		wr.hud_to_world_dir();
 	}
+	direction.set(wd);
+	right.set(wr);
 	if (!fsimilar(1.f, old_D.dotproduct(D), eps)) spatial_move();
 }
 
@@ -401,8 +410,9 @@ Fvector light::spatial_sector_point()
 // Xforms
 void light::xform_calc()
 {
-	if (Device.dwFrame == m_parent_u_frame) return;
-	m_parent_u_frame = Device.dwFrame;
+	const u32 cur_frame = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
+	if (cur_frame == m_parent_u_frame) return;
+	m_parent_u_frame = cur_frame;
 
 	// build final rotation / translation
 	Fvector L_dir, L_up, L_right;

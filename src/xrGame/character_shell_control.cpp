@@ -20,8 +20,12 @@ character_shell_control::character_shell_control():
 	m_shot_up_factor(0.f),
 	m_after_death_velocity_factor(1.f),
 	m_was_wounded(false),
-	m_Pred_Time(0.0)
+	m_Pred_Time(0.0),
+	m_stuck_time(0.f),
+	m_stuck_anchor_init(false),
+	m_stuck_damped(false)
 {
+	m_stuck_anchor.set(0.f, 0.f, 0.f);
 }
 
 void character_shell_control::Load(LPCSTR section)
@@ -196,4 +200,51 @@ void character_shell_control::UpdateFrictionAndJointResistanse(CPhysicsShell* sh
 
 	m_curr_skin_friction_in_death = skeleton_skin_friction_end +
 		(remain / ddelay) * (skeleton_skin_friction_start - skeleton_skin_friction_end);
+
+	// Stuck ragdoll watchdog: if an active corpse shell stays trapped in roughly the same spot
+	// (e.g. wedged in a room corner on reload) for >3.5s, boost damping, and force-sleep after 6s.
+	if (sh && sh->isActive() && sh->isEnabled() && m_time_delta > 0.f && m_time_delta < 0.5f)
+	{
+		Fvector pos;
+		sh->GetGlobalPositionDynamic(&pos);
+		if (!m_stuck_anchor_init || pos.distance_to_sqr(m_stuck_anchor) > 0.25f * 0.25f)
+		{
+			m_stuck_anchor = pos;
+			m_stuck_anchor_init = true;
+			m_stuck_time = 0.f;
+			if (m_stuck_damped)
+			{
+				sh->SetAirResistance(skel_airr_lin_factor, skel_airr_ang_factor);
+				m_stuck_damped = false;
+			}
+		}
+		else
+		{
+			m_stuck_time += m_time_delta;
+			if (m_stuck_time > 6.0f)
+			{
+				const Fvector zero = { 0.f, 0.f, 0.f };
+				sh->set_LinearVel(zero);
+				sh->set_AngularVel(zero);
+				sh->Disable();
+				m_stuck_time = 0.f;
+				m_stuck_anchor_init = false;
+			}
+			else if (m_stuck_time > 3.5f && !m_stuck_damped)
+			{
+				sh->SetAirResistance(_max(skel_airr_lin_factor, 0.5f) * 8.f, _max(skel_airr_ang_factor, 0.5f) * 8.f);
+				m_stuck_damped = true;
+			}
+		}
+	}
+	else
+	{
+		m_stuck_time = 0.f;
+		m_stuck_anchor_init = false;
+		if (m_stuck_damped && sh && sh->isActive())
+		{
+			sh->SetAirResistance(skel_airr_lin_factor, skel_airr_ang_factor);
+			m_stuck_damped = false;
+		}
+	}
 };

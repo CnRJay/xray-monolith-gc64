@@ -14,6 +14,7 @@
 #include "ai_space.h"
 #include "game_graph.h"
 #include "PHDestroyable.h"
+#include "Entity.h"
 
 #define F_MAX         3.402823466e+38F
 
@@ -258,11 +259,27 @@ void CPHSkeleton::RestoreNetState(CSE_PHSkeleton* po)
 		obj->PPhysicsShell()->Disable();
 	}
 
+	CEntity* entity = smart_cast<CEntity*>(obj);
+	const bool is_dead_body = (entity && !entity->g_Alive());
+
 	if (saved_bones.size() == obj->PHGetSyncItemsNumber())
 		for (u16 bone = 0; e != i; i++, bone++)
 		{
 			R_ASSERT(bone<obj->PHGetSyncItemsNumber());
-			obj->PHGetSyncItem(bone)->set_State(*i);
+			if (is_dead_body)
+			{
+				SPHNetState settled_state = *i;
+				settled_state.linear_vel.set(0.f, 0.f, 0.f);
+				settled_state.angular_vel.set(0.f, 0.f, 0.f);
+				settled_state.force.set(0.f, 0.f, 0.f);
+				settled_state.torque.set(0.f, 0.f, 0.f);
+				settled_state.enabled = false;
+				obj->PHGetSyncItem(bone)->set_State(settled_state);
+			}
+			else
+			{
+				obj->PHGetSyncItem(bone)->set_State(*i);
+			}
 		}
 	saved_bones.clear();
 	po->_flags.set(CSE_PHSkeleton::flSavedData,FALSE);

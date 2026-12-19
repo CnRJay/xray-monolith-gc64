@@ -117,11 +117,15 @@ public:
 // get motion time, when just MotionID available
 IC float CControlAnimation::motion_time(MotionID motion_id, IRenderVisual* visual)
 {
-	IKinematicsAnimated* skeleton_animated = smart_cast<IKinematicsAnimated*>(visual);
-	VERIFY(skeleton_animated);
+	IKinematicsAnimated* skeleton_animated = visual ? smart_cast<IKinematicsAnimated*>(visual) : nullptr;
+	if (!skeleton_animated || !motion_id.valid())
+		return 0.1f;
 	CMotionDef* motion_def = skeleton_animated->LL_GetMotionDef(motion_id);
-	VERIFY(motion_def);
+	if (!motion_def)
+		return 0.1f;
 	CMotion* motion = skeleton_animated->LL_GetRootMotion(motion_id);
-	VERIFY(motion);
-	return (motion->GetLength() / motion_def->Speed());
+	if (!motion)
+		return 0.1f;
+	const float speed = motion_def->Speed();
+	return (speed > EPS) ? (motion->GetLength() / speed) : 0.1f;
 }

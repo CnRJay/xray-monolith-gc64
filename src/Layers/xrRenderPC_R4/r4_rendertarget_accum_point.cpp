@@ -18,14 +18,15 @@ void CRenderTarget::accum_point(light* L)
 	Fvector L_pos;
 	float L_spec;
 	//float		L_R					= L->range;
-	float L_R = L->range * .95f;
+	float L_R = L->rt_range() * .95f;
+	const Fcolor& lCol = L->rt_color();
 	Fvector L_clr;
-	L_clr.set(L->color.r, L->color.g, L->color.b);
+	L_clr.set(lCol.r, lCol.g, lCol.b);
 	L_spec = u_diffuse2s(L_clr);
-	Device.m_rt_view.mView.transform_tiny(L_pos, L->position);
+	Device.m_rt_view.mView.transform_tiny(L_pos, L->rt_position());
 
 	// Xforms
-	RCache.set_xform_world(L->m_xform);
+	RCache.set_xform_world(L->rt_xform());
 	RCache.set_xform_view(Device.m_rt_view.mView);
 	RCache.set_xform_project(Device.m_rt_view.mProject);
 	const BOOL near_intersect = enable_scissor(L);

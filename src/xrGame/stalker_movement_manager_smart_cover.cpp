@@ -177,7 +177,8 @@ void stalker_movement_manager_smart_cover::modify_animation(CBlend* blend)
 		return;
 
 	CMotionDef* motion_def = smart_cast<IKinematicsAnimated*>(object().Visual())->LL_GetMotionDef(blend->motionID);
-	VERIFY(motion_def);
+	if (!motion_def)
+		return;
 	blend->speed = motion_def->Speed() * g_smart_cover_animation_speed_factor;
 }
 
@@ -359,8 +360,8 @@ namespace hash_fixed_vertex_manager
 {
 	IC u32 to_u32(shared_str const& string)
 	{
-		const str_value* get = string._get();
-		return (*(u32 const*)&get);
+		const str_value* value = string._get();
+		return value ? u32(value->hash) : 0;
 	}
 } // namespace hash_fixed_vertex_manager
 

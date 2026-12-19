@@ -92,9 +92,12 @@ void CStalkerAnimationManager::reload()
 
 #ifdef USE_HEAD_BONE_PART_FAKE
 	VERIFY(!m_data_storage->m_head_animations.A.empty());
-	u16 bone_part = m_skeleton_animated->LL_GetMotionDef(m_data_storage->m_head_animations.A.front())->bone_or_part;
-	VERIFY(bone_part != BI_NONE);
-	m_script_bone_part_mask = CStalkerAnimationPair::all_bone_parts ^ (1 << bone_part);
+	CMotionDef* head_md = !m_data_storage->m_head_animations.A.empty() ? m_skeleton_animated->LL_GetMotionDef(m_data_storage->m_head_animations.A.front()) : nullptr;
+	u16 bone_part = head_md ? head_md->bone_or_part : BI_NONE;
+	if (bone_part != BI_NONE)
+		m_script_bone_part_mask = CStalkerAnimationPair::all_bone_parts ^ (1 << bone_part);
+	else
+		m_script_bone_part_mask = CStalkerAnimationPair::all_bone_parts;
 #endif
 
 	assign_bone_callbacks();

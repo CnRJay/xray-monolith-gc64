@@ -177,7 +177,8 @@ void CParticleEffect::OnFrame(u32 frame_dt)
 				//-move action
 				if (p_cnt)
 				{
-					vis.box.invalidate();
+					Fbox new_box;
+					new_box.invalidate();
 					float p_size = 0.f;
 					for (u32 i = 0; i < p_cnt; i++)
 					{
@@ -189,12 +190,13 @@ void CParticleEffect::OnFrame(u32 frame_dt)
 							m.velI.set(m.vel);
 							m.sizeI.set(m.size);
 						}
-						vis.box.modify((Fvector&)m.pos);
+						new_box.modify((Fvector&)m.pos);
 						if (m.size.x > p_size) p_size = m.size.x;
 						if (m.size.y > p_size) p_size = m.size.y;
 						if (m.size.z > p_size) p_size = m.size.z;
 					}
-					vis.box.grow(p_size);
+					new_box.grow(p_size);
+					vis.box = new_box;
 					vis.box.getsphere(vis.sphere.P, vis.sphere.R);
 				}
 				if (m_RT_Flags.is(flRT_DefferedStop) && (0 == p_cnt))

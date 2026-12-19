@@ -51,8 +51,9 @@ void light::vis_prepare()
 	// Don't issue queries from inside the bounding sphere. CULL_CCW culls all
 	// back-facing surfaces from inside, returning 0 fragments and falsely hiding
 	// the light when that stale result is later processed with always=false.
-	vis.distance = cam_pos.distance_to(SpatialComponent->spatial.sphere.P);
-	if (vis.distance < SpatialComponent->spatial.sphere.R)
+	const Fsphere& sp = rt_sphere();
+	vis.distance = cam_pos.distance_to(sp.P);
+	if (vis.distance < sp.R)
 		return;
 
 	if (vis.r4_queries.empty())
@@ -62,7 +63,8 @@ void light::vis_prepare()
 		return; // Queries have already been sent
 
 	R_occlusion::occq_try_result r;
-	xform_calc();
+	if (!on_rt)
+		xform_calc();
 	vis.query_order = RImplementation.occq_begin(vis.query_id);
 	vis.r4_queries.push_back({ vis.query_id, r });
 	RImplementation.Target->draw_occq_volume(this);
@@ -75,16 +77,25 @@ void light::vis_update()
 	const u32 frame = on_rt ? Device.m_rt_view.dwFrame : Device.dwFrame;
 	const Fvector& cam_pos = on_rt ? Device.m_rt_view.vCameraPosition : Device.vCameraPosition;
 
-	auto light_to_player = Fvector(cam_pos).sub(position);
+	const Fvector& pos = rt_position();
+	const Fvector& dir = rt_direction();
+	const Fsphere& sp = rt_sphere();
+
+	auto light_to_player = Fvector(cam_pos).sub(pos);
 	auto distance = light_to_player.magnitude();
 	// Use the spatial bounding sphere (not just apex range) so spot/omnipart lights
 	// whose sphere center is offset from position are handled correctly.
-	// 1.5x margin absorbs the 1-2 frame GPU query latency at the sphere boundary.
-	auto inside_dist = cam_pos.distance_to(SpatialComponent->spatial.sphere.P) < SpatialComponent->spatial.sphere.R * 1.5f;
-	auto inside_fov = acos(clampr(light_to_player.normalize_safe().dotproduct(Fvector(direction).normalize_safe()), -1.f, 1.f)) < deg2rad(120.0f * 0.5f);
-	auto critical_dist = distance < 1.0f;
+	// vis_prepare() skips issuing OCCQ queries whenever cam_pos is inside sp.R, so any light
+	// inside sp.R * 1.15f MUST be treated as visible to prevent deadlocking vis.visible == false.
+	// Omnidirectional POINT/REFLECTED lights also cover 360 deg (their default direction is (0,-1,0)).
+	const float sp_dist = cam_pos.distance_to(sp.P);
+	const bool inside_sphere = sp_dist < sp.R * 1.15f;
+	const bool inside_dist = sp_dist < sp.R * 1.5f;
+	const bool is_omni = (flags.type == IRender_Light::POINT || flags.type == IRender_Light::REFLECTED);
+	const bool inside_fov = is_omni || (acos(clampr(light_to_player.normalize_safe().dotproduct(Fvector(dir).normalize_safe()), -1.f, 1.f)) < deg2rad(120.0f * 0.5f));
+	const bool critical_dist = distance < 1.0f;
 
-	auto always = !flags.bOccq || flags.bHudMode || critical_dist || (inside_dist && inside_fov);
+	const bool always = !flags.bOccq || flags.bHudMode || critical_dist || inside_sphere || (inside_dist && inside_fov);
 
 	if (scope_debug >= 3)
 	{

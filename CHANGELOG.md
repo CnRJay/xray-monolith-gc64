@@ -8,8 +8,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+**New**
+- Added gameplay option to finish inserting the current shotgun shell before cancelling a reload (`g_shotgun_finish_shell_on_cancel`)
+
 **Fixes**
 - Fixed terrain puddles looking overly bright and flooded on Melancholy Weathers and standalone SSS 24 setups
+- Fixed a crash when breaking boxes or triggering mutant reactions whose model is missing a requested animation
+- Fixed anomalies and their lights randomly disappearing at close or medium range
+- Fixed the Vektor-2M wrist detector beep light strobing intensely and casting bright flashes across your weapon and surroundings
+- Fixed glowstick lighting cutting off in hard pie-slice patches across grass and first-person arms
+- Fixed companions stopping dead at long barriers (like the Cordon railway fence) instead of routing around to the bridge, and kept them at full catch-up speed on long detours
+- Fixed old reloaded corpses (like Lost Signal bodies) endlessly spazzing in corners and tanking framerate nearby
+- Fixed staggered stalkers continuing to shoot while playing their stagger animation
+- Fixed red dots missing on canted reflex sights paired with a primary scope
+- Fixed turning PIP scopes off showing a solid white circle inside 3D scope lenses
+- Fixed mixed shotgun ammo types resetting on save/load and fixed shotgun unjam animations
+- Fixed input crashes when a tutorial or campfire prompt closes under an active input receiver, and fixed level teardown model cleanup and smart-cover hashing (ported from upstream)
 
 ---
 

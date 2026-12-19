@@ -1468,21 +1468,28 @@ void CStalkerActionCriticalHit::initialize()
 	object().brain().affect_cover(false);
 	object().movement().set_movement_type(eMovementTypeStand);
 
-	if (object().inventory().ActiveItem() && object().best_weapon() && (object().inventory().ActiveItem()->object().ID()
-		== object().best_weapon()->object().ID()))
+	object().inventory().Action(kWPN_FIRE, CMD_STOP);
+	if (CInventoryItem* active_item = object().inventory().ActiveItem())
 	{
-		if (object().memory().enemy().selected())
+		if (object().best_weapon() && (active_item->object().ID() == object().best_weapon()->object().ID()))
 		{
-			u32 min_queue_size, max_queue_size, min_queue_interval, max_queue_interval;
-			float distance = object().known_enemy_position(object().memory().enemy().selected()).distance_to(
-				object().Position());
-			select_queue_params(distance, min_queue_size, max_queue_size, min_queue_interval, max_queue_interval);
-			object().CObjectHandler::set_goal(eObjectActionIdle, object().best_weapon(), min_queue_size, max_queue_size,
-			                                  min_queue_interval, max_queue_interval);
+			if (object().memory().enemy().selected())
+			{
+				u32 min_queue_size, max_queue_size, min_queue_interval, max_queue_interval;
+				float distance = object().known_enemy_position(object().memory().enemy().selected()).distance_to(
+					object().Position());
+				select_queue_params(distance, min_queue_size, max_queue_size, min_queue_interval, max_queue_interval);
+				object().CObjectHandler::set_goal(eObjectActionIdle, object().best_weapon(), min_queue_size, max_queue_size,
+				                                  min_queue_interval, max_queue_interval);
+			}
+			else
+			{
+				object().CObjectHandler::set_goal(eObjectActionIdle, object().best_weapon());
+			}
 		}
 		else
 		{
-			object().CObjectHandler::set_goal(eObjectActionIdle, object().best_weapon());
+			object().CObjectHandler::set_goal(eObjectActionIdle, active_item);
 		}
 	}
 

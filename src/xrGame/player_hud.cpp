@@ -1629,7 +1629,7 @@ bool player_hud::motion_is_stop_at_end(const shared_str& anim_name, const shared
 		return true;
 
 	CMotionDef* md = m_model->LL_GetMotionDef(pm->m_animations[0].mid);
-	return md->flags & esmStopAtEnd;
+	return md ? (md->flags & esmStopAtEnd) != 0 : true;
 }
 
 u32 player_hud::motion_length(const shared_str& anim_name, const shared_str& hud_name, const CMotionDef*& md, u8 anim_idx, bool ignore_stop_at_end)

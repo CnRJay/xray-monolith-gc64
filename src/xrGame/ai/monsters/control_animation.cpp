@@ -112,9 +112,28 @@ void CControlAnimation::play()
 
 void CControlAnimation::play_part(SAnimationPart& part, PlayCallback callback)
 {
-	VERIFY(part.get_motion().valid());
+	if (!m_skeleton_animated || !part.get_motion().valid())
+	{
+		Msg("! [CControlAnimation::play_part] Invalid motion for object [%s]", m_object ? *m_object->cName() : "unknown");
+		part.actual = true;
+		if (&part == &m_data.global) m_global_animation_end = true;
+		else if (&part == &m_data.legs) m_legs_animation_end = true;
+		else if (&part == &m_data.torso) m_torso_animation_end = true;
+		return;
+	}
 
-	u16 bone_or_part = m_skeleton_animated->LL_GetMotionDef(part.get_motion())->bone_or_part;
+	CMotionDef* m_def = m_skeleton_animated->LL_GetMotionDef(part.get_motion());
+	if (!m_def)
+	{
+		Msg("! [CControlAnimation::play_part] Null motion def for object [%s]", m_object ? *m_object->cName() : "unknown");
+		part.actual = true;
+		if (&part == &m_data.global) m_global_animation_end = true;
+		else if (&part == &m_data.legs) m_legs_animation_end = true;
+		else if (&part == &m_data.torso) m_torso_animation_end = true;
+		return;
+	}
+
+	u16 bone_or_part = m_def->bone_or_part;
 	if (bone_or_part == u16(-1)) bone_or_part = m_skeleton_animated->LL_PartID("default");
 
 	// initialize synchronization of prev and current animation
@@ -232,10 +251,14 @@ void CControlAnimation::check_callbacks()
 
 void CControlAnimation::restart(SAnimationPart& part, PlayCallback callback)
 {
-	VERIFY(part.get_motion().valid());
-	VERIFY(part.blend);
+	if (!m_skeleton_animated || !part.get_motion().valid() || !part.blend)
+		return;
 
-	u16 bone_or_part = m_skeleton_animated->LL_GetMotionDef(part.get_motion())->bone_or_part;
+	CMotionDef* m_def = m_skeleton_animated->LL_GetMotionDef(part.get_motion());
+	if (!m_def)
+		return;
+
+	u16 bone_or_part = m_def->bone_or_part;
 	if (bone_or_part == u16(-1)) bone_or_part = m_skeleton_animated->LL_PartID("default");
 
 	//save 
@@ -245,7 +268,8 @@ void CControlAnimation::restart(SAnimationPart& part, PlayCallback callback)
 	part.blend = m_skeleton_animated->LL_PlayCycle(bone_or_part, part.get_motion(), TRUE, callback, this);
 
 	// restore
-	part.blend->timeCurrent = time_saved;
+	if (part.blend)
+		part.blend->timeCurrent = time_saved;
 }
 
 void CControlAnimation::restart()

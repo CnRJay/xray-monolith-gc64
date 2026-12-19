@@ -102,27 +102,32 @@ namespace
 
 		auto pushLight = [&](light* L, bool isSpot, bool isShadowed)
 		{
-			if (!L || !L->vis.visible || L->range <= 0.1f)
+			if (!L || !L->vis.visible || L->flags.bHudMode)
+				return;
+			const float lRange = L->rt_range();
+			if (lRange <= 0.25f)
 				return;
 			if (gpuLights.size() >= CNativeLighting::MAX_CLUSTER_LIGHTS)
 				return;
-			const float maxC = _max(L->color.r, _max(L->color.g, L->color.b));
+			const Fcolor& lCol = L->rt_color();
+			const float maxC = _max(lCol.r, _max(lCol.g, lCol.b));
 			if (maxC <= 0.005f)
 				return;
 
 			Fvector vPos, vDir;
-			mView.transform_tiny(vPos, L->position);
-			mView.transform_dir(vDir, L->direction);
+			mView.transform_tiny(vPos, L->rt_position());
+			mView.transform_dir(vDir, L->rt_direction());
 			if (vDir.square_magnitude() > 1e-6f)
 				vDir.normalize();
 			else
 				vDir.set(0.0f, 0.0f, 1.0f);
 
 			SNativeClusterLightGPU g = {};
-			g.posRange.set(vPos.x, vPos.y, vPos.z, L->range);
-			g.colorType.set(L->color.r, L->color.g, L->color.b, isSpot ? 1.0f : 0.0f);
-			const float outerCos = isSpot ? _cos(L->cone * 0.5f) : -2.0f;
-			const float innerCos = isSpot ? _cos(L->cone * 0.35f) : -1.0f;
+			g.posRange.set(vPos.x, vPos.y, vPos.z, lRange);
+			g.colorType.set(lCol.r, lCol.g, lCol.b, isSpot ? 1.0f : 0.0f);
+			const float lCone = L->rt_cone();
+			const float outerCos = isSpot ? _cos(lCone * 0.5f) : -2.0f;
+			const float innerCos = isSpot ? _cos(lCone * 0.35f) : -1.0f;
 			g.dirCone.set(vDir.x, vDir.y, vDir.z, outerCos);
 			g.spotExtra.set(1.0f / _max(innerCos - outerCos, 0.01f), L->m_volumetric_intensity, 1.0f, isShadowed ? 1.0f : 0.0f);
 			gpuLights.push_back(g);
@@ -796,7 +801,11 @@ void CRender::render_lights(light_Package& LP)
 					else
 					{
 						stats.s_finalclip++;
-						if (L->flags.bVolumetric && ps_r2_ls_flags.test(R2FLAG_VOLUMETRIC_LIGHTS))
+						// Do not drop OMNIPART faces (e.g. glowsticks/campfires) or player lights when no static/dynamic
+						// shadow casters fall in that cone: grass and HUD arms are not in GMLight.RGraph, and the atlas
+						// was already cleared to 1.0 (unoccluded), so accumulating still lights grass/arms cleanly.
+						if (L->flags.type == IRender_Light::OMNIPART || L->sss_is_playerlight
+							|| (L->flags.bVolumetric && ps_r2_ls_flags.test(R2FLAG_VOLUMETRIC_LIGHTS)))
 							L_spot_s.push_back(L);
 					}
 				}
@@ -1066,6 +1075,16 @@ void CRender::extract_lights_for_rt()
 			}
 		}
 	}
+
+	// Snapshot frozen Frame N light state for the decoupled Render Thread so Frame N+1 FrameMove()
+	// mutations (e.g. HUD detector LEDs, glowsticks, moving torches) never race with RT lighting.
+	const u32 snap_frame = Device.dwFrame;
+	for (light* L : LP_normal.v_point)
+		if (L) L->capture_rt_snapshot(snap_frame);
+	for (light* L : LP_normal.v_spot)
+		if (L) L->capture_rt_snapshot(snap_frame);
+	for (light* L : LP_normal.v_shadowed)
+		if (L) L->capture_rt_snapshot(snap_frame);
 }
 
 void CRender::render_lights_submit(light_Package& LP)
@@ -1131,7 +1150,11 @@ void CRender::render_lights_submit(light_Package& LP)
 					else
 					{
 						stats.s_finalclip++;
-						if (L->flags.bVolumetric && ps_r2_ls_flags.test(R2FLAG_VOLUMETRIC_LIGHTS))
+						// Do not drop OMNIPART faces (e.g. glowsticks/campfires) or player lights when no static/dynamic
+						// shadow casters fall in that cone: grass and HUD arms are not in GMLight.RGraph, and the atlas
+						// was already cleared to 1.0 (unoccluded), so accumulating still lights grass/arms cleanly.
+						if (L->flags.type == IRender_Light::OMNIPART || L->sss_is_playerlight
+							|| (L->flags.bVolumetric && ps_r2_ls_flags.test(R2FLAG_VOLUMETRIC_LIGHTS)))
 							L_spot_s.push_back(L);
 					}
 				}

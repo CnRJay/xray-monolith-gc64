@@ -212,6 +212,55 @@ IC bool play_liquid_particle_criteria(dxGeomUserData& data, float vel_cret)
 }
 
 
+#include <atomic>
+
+namespace
+{
+	// Lock-free per-object cooldown for non-liquid contact effects (dust particles, wallmarks, sounds)
+	// prevents wedged/jittering ragdolls or physics props from flooding the particle system at 100 Hz.
+	constexpr u32 kContactThrottleSlots = 256;
+	constexpr u32 kContactParticleCooldownMs = 150;
+	constexpr u32 kContactSoundCooldownMs = 120;
+	constexpr u32 kContactWallmarkCooldownMs = 150;
+	constexpr u32 kMaxContactParticlesPerFrame = 16;
+
+	static std::atomic<u64> s_contact_particle_ts[kContactThrottleSlots]{};
+	static std::atomic<u64> s_contact_sound_ts[kContactThrottleSlots]{};
+	static std::atomic<u64> s_contact_wallmark_ts[kContactThrottleSlots]{};
+	static std::atomic<u32> s_contact_particle_frame{ 0 };
+	static std::atomic<u32> s_contact_particle_budget{ 0 };
+
+	inline bool allow_contact_fx(std::atomic<u64>(&table)[kContactThrottleSlots], const void* key, u32 cooldown_ms)
+	{
+		if (!key)
+			return true;
+		const uintptr_t h = (reinterpret_cast<uintptr_t>(key) >> 4) * 2654435761u;
+		const u32 slot = static_cast<u32>(h & (kContactThrottleSlots - 1));
+		const u32 tag = static_cast<u32>((reinterpret_cast<uintptr_t>(key) >> 4) & 0xFFFFFFFFu);
+		const u32 now = Device.dwTimeGlobal;
+		const u64 prev = table[slot].load(std::memory_order_relaxed);
+		const u32 prev_tag = static_cast<u32>(prev >> 32);
+		const u32 prev_ms = static_cast<u32>(prev & 0xFFFFFFFFu);
+		if (prev_tag == tag && (now - prev_ms) < cooldown_ms)
+			return false;
+		const u64 next = (static_cast<u64>(tag) << 32) | static_cast<u64>(now);
+		table[slot].store(next, std::memory_order_relaxed);
+		return true;
+	}
+
+	inline bool allow_contact_particle_frame_budget()
+	{
+		const u32 frame = Device.dwFrame;
+		u32 prev_frame = s_contact_particle_frame.load(std::memory_order_relaxed);
+		if (prev_frame != frame)
+		{
+			if (s_contact_particle_frame.compare_exchange_strong(prev_frame, frame, std::memory_order_relaxed))
+				s_contact_particle_budget.store(0, std::memory_order_relaxed);
+		}
+		return s_contact_particle_budget.fetch_add(1, std::memory_order_relaxed) < kMaxContactParticlesPerFrame;
+	}
+}
+
 template <class Pars>
 void play_particles(float vel_cret, dxGeomUserData* data, const dContactGeom* c, bool b_invert_normal,
                     const SGameMtl* static_mtl, LPCSTR ps_name)
@@ -224,8 +273,12 @@ void play_particles(float vel_cret, dxGeomUserData* data, const dContactGeom* c,
 	bool play_not_liquid = !liquid && vel_cret > Pars::vel_cret_particles;
 
 	if (play_not_liquid)
-		Level().ph_commander().add_call(xr_new<CPHOnesCondition>(),
-		                                xr_new<CPHParticlesPlayCall>(*c, b_invert_normal, ps_name));
+	{
+		const void* key = data ? (data->ph_object ? static_cast<const void*>(data->ph_object) : static_cast<const void*>(data)) : nullptr;
+		if (allow_contact_fx(s_contact_particle_ts, key, kContactParticleCooldownMs) && allow_contact_particle_frame_budget())
+			Level().ph_commander().add_call(xr_new<CPHOnesCondition>(),
+			                                xr_new<CPHParticlesPlayCall>(*c, b_invert_normal, ps_name));
+	}
 	else if (play_liquid)
 	{
 		CPHFindLiquidParticlesComparer find(cast_fv(c->pos));
@@ -277,11 +330,13 @@ void TContactShotMark(CDB::TRI* T, dContactGeom* c)
 			//if(vel_cret>Pars::vel_cret_wallmark && !mtl_pair->CollideMarks.empty())
 			if (vel_cret > Pars::vel_cret_wallmark && !mtl_pair->m_pCollideMarks->empty())
 			{
-				//ref_shader pWallmarkShader = mtl_pair->CollideMarks[::Random.randI(0,mtl_pair->CollideMarks.size())];
-				wm_shader WallmarkShader = mtl_pair->m_pCollideMarks->GenerateWallmark();
-				//ref_shader pWallmarkShader = mtl_pair->CollideMarks[::Random.randI(0,mtl_pair->CollideMarks.size())];
-				Level().ph_commander().add_call(xr_new<CPHOnesCondition>(),
-				                                xr_new<CPHWallMarksCall>(*((Fvector*)c->pos), T, WallmarkShader));
+				const void* key = data->ph_object ? static_cast<const void*>(data->ph_object) : static_cast<const void*>(data);
+				if (allow_contact_fx(s_contact_wallmark_ts, key, kContactWallmarkCooldownMs))
+				{
+					wm_shader WallmarkShader = mtl_pair->m_pCollideMarks->GenerateWallmark();
+					Level().ph_commander().add_call(xr_new<CPHOnesCondition>(),
+					                                xr_new<CPHWallMarksCall>(*((Fvector*)c->pos), T, WallmarkShader));
+				}
 			}
 			////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 			if (square_cam_dist < SQUARE_SOUND_EFFECT_DIST)
@@ -293,7 +348,8 @@ void TContactShotMark(CDB::TRI* T, dContactGeom* c)
 				{
 					if (vel_cret > other_mtl->fCollisionSoundVel)
 					{
-						if (!mtl_pair->CollideSounds.empty())
+						const void* key = data->ph_object ? static_cast<const void*>(data->ph_object) : static_cast<const void*>(data);
+						if (!mtl_pair->CollideSounds.empty() && allow_contact_fx(s_contact_sound_ts, key, kContactSoundCooldownMs))
 						{
 							float volume = collide_volume_min + vel_cret * (collide_volume_max - collide_volume_min) / (
 								_sqrt(mass_limit) * default_l_limit - Pars::vel_cret_sound);
