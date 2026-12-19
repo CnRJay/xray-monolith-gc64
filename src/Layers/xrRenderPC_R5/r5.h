@@ -227,6 +227,18 @@ public:
 	xr_set<light*>  v_all_lights;
 	xr_list<light*> v_all_lights_dque;
 
+	// Persistent GPU static light shadow depth cache (TargetMain->rt_smap_cache: 2x1 atlas pages,
+	// 128x128 grid cells, max 64x32 cells). Guarded by m_smapCacheLock for decoupled Render Thread safety.
+	enum { SMAP_CACHE_CELL = 128, SMAP_CACHE_GRID = 64 };
+	xrCriticalSection m_smapCacheLock;
+	light*            m_smapCacheOwner[SMAP_CACHE_GRID * (SMAP_CACHE_GRID / 2)] = {};
+	void              smap_cache_release_locked(light* L);
+	void              smap_cache_release(light* L);
+	void              smap_cache_invalidate();
+	bool              smap_cache_acquire(light* L, u32 cur_frame);
+	bool              smap_cache_reusable(light* L, const Fvector& cam_pos);
+	void              render_light_shadowmap_r5(light* L, bool decorative_light, bool wantGrassShadow, const Fvector& cam_pos, u32 cur_frame);
+
 	// Frame state
 	u32  marker = 0;
 	u32  dwFrame = 0;

@@ -117,6 +117,8 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 		const u32 dispH = DisplayHeight > 0 ? DisplayHeight : dwHeight;
 		rt_smap_depth.create(r2_RT_smap_depth, smapSize, smapSize, D3DFMT_D24S8);
 		rt_smap_depth_far.create("$user$smap_depth_far", smapSize, smapSize, D3DFMT_D24S8);
+		if (smapSize <= 4096)
+			rt_smap_cache.create("$user$smap_cache", smapSize * 2, smapSize, D3DFMT_D24S8);
 		// 3D PDA UI is copied directly from the swapchain backbuffer, so keep rt_ui_pda at native display resolution
 		rt_ui_pda.create(r2_RT_ui, dispW, dispH, D3DFMT_A8R8G8B8);
 		rt_tempzb.create("$user$temp_zb", dwWidth, dwHeight, D3DFMT_D24S8);
@@ -411,6 +413,9 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 
 CRenderTarget::~CRenderTarget()
 {
+	if (rt_smap_cache._get())
+		RImplementation.smap_cache_invalidate();
+
 	xr_delete(m_native_wind);
 	xr_delete(m_froxels);
 	xr_delete(m_native_world_gi);
@@ -967,6 +972,8 @@ void CRenderTarget::ensure_neutral_rts_cleared()
 		clear_dsv(rt_smap_depth->pZRT, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0);
 	if (rt_smap_depth_far && rt_smap_depth_far->pZRT)
 		clear_dsv(rt_smap_depth_far->pZRT, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0);
+	if (rt_smap_cache && rt_smap_cache->pZRT)
+		clear_dsv(rt_smap_cache->pZRT, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0);
 
 	// Mod/SSFX compatibility RTs initialized to neutral values (AO/SSS=1, Bloom/IL/SSR/Blur/Water=0)
 	clear_rt_neutral(rt_ssao_temp, 1.0f, 1.0f, 1.0f, 1.0f);

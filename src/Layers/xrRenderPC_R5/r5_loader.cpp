@@ -469,6 +469,7 @@ void CRender::level_Unload()
 	for (sun::cascade& cascade : m_sun_cascades)
 		cascade.GMCascade.clear();
 	m_cascade2_cache.valid = false;
+	smap_cache_invalidate();
 
 	HOM.Unload();
 

@@ -40,6 +40,9 @@ namespace xrDX12
 		void ClearDepthStencil(ID3D12GraphicsCommandList* cmdList,
 			D3D12_CLEAR_FLAGS flags = D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
 			float depth = 1.0f, uint8_t stencil = 0);
+		void ClearDepthStencilRect(ID3D12GraphicsCommandList* cmdList, const D3D12_RECT& rect,
+			D3D12_CLEAR_FLAGS flags = D3D12_CLEAR_FLAG_DEPTH,
+			float depth = 1.0f, uint8_t stencil = 0);
 
 		// Copies full resource from src into this RT (auto-manages CopySrc/CopyDst states)
 		void CopyFrom(ID3D12GraphicsCommandList* cmdList, CDx12RenderTarget& src);

@@ -388,6 +388,18 @@ namespace xrDX12
 		cmdList->ClearDepthStencilView(GetDsvHandle(), flags, depth, stencil, 0, nullptr);
 	}
 
+	void CDx12RenderTarget::ClearDepthStencilRect(ID3D12GraphicsCommandList* cmdList, const D3D12_RECT& rect,
+		D3D12_CLEAR_FLAGS flags, float depth, uint8_t stencil)
+	{
+		if (!cmdList || !m_isDepth || m_dsvSlot == kInvalidDescriptor)
+			return;
+		if (rect.left >= rect.right || rect.top >= rect.bottom)
+			return;
+		TransitionTo(cmdList, EResourceState::DepthWrite);
+		CDx12Device::Instance().FlushBarriers(cmdList);
+		cmdList->ClearDepthStencilView(GetDsvHandle(), flags, depth, stencil, 1, &rect);
+	}
+
 	void CDx12RenderTarget::CopyFrom(ID3D12GraphicsCommandList* cmdList, CDx12RenderTarget& src)
 	{
 		if (!cmdList || !m_alloc.resource || !src.m_alloc.resource)

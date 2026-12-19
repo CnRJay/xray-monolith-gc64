@@ -14,6 +14,7 @@ void bus_readback_capture(u32 source, ID3DBaseTexture* res);
 #include "../xrRenderDX12/dx12_device.h"
 #include "../xrRenderDX12/dx12_allocator.h"
 #include "../xrRenderDX12/dx12_backend.h"
+#include "../xrRenderDX12/dx12_pso_cache.h"
 #include "../xrRenderDX12/dx12_shader.h"
 #include "../xrRenderDX12/dx12_state.h"
 #include "../xrRenderDX12/dx12_texture.h"
@@ -30,6 +31,7 @@ void bus_readback_capture(u32 source, ID3DBaseTexture* res);
 #include "../xrRenderPC_R4/svp_optics.h"
 
 #include <cmath>
+#include <memory>
 #include <random>
 
 // ============================================================================
@@ -461,6 +463,152 @@ void CRenderTarget::phase_smap_spot(light* L)
 }
 
 void CRenderTarget::phase_smap_spot_tsh(light* /*L*/) {}
+
+void CRenderTarget::phase_smap_cache(light* L)
+{
+	if (!rt_smap_cache || !rt_smap_cache->pZRT || !rt_smap_cache->pSurface || !rt_smap_cache->pSurface->renderTarget || !L)
+		return;
+	auto& dev = xrDX12::CDx12Device::Instance();
+	ID3D12GraphicsCommandList* cmd = dev.IsFrameActive() ? dev.GetCommandList() : nullptr;
+	if (!cmd)
+		return;
+
+	auto* cacheRt = rt_smap_cache->pSurface->renderTarget;
+	const LONG x0 = std::min<LONG>(LONG(L->smap_cache.x), LONG(cacheRt->GetWidth()));
+	const LONG y0 = std::min<LONG>(LONG(L->smap_cache.y), LONG(cacheRt->GetHeight()));
+	const LONG x1 = std::min<LONG>(LONG(L->smap_cache.x + L->X.S.size), LONG(cacheRt->GetWidth()));
+	const LONG y1 = std::min<LONG>(LONG(L->smap_cache.y + L->X.S.size), LONG(cacheRt->GetHeight()));
+	D3D12_RECT clearRect{ x0, y0, x1, y1 };
+
+	u_setrt(rt_smap_cache->dwWidth, rt_smap_cache->dwHeight, nullptr, nullptr, nullptr, rt_smap_cache->pZRT);
+	SRVSManager.SetPSResource(0, nullptr);
+	cacheRt->ClearDepthStencilRect(cmd, clearRect, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0);
+	xrDX12::CDx12Backend::Instance().SetViewport(
+		float(L->smap_cache.x), float(L->smap_cache.y),
+		float(L->X.S.size), float(L->X.S.size),
+		0.0f, 1.0f);
+	xrDX12::CDx12Backend::Instance().SetScissor(int(x0), int(y0), int(x1), int(y1));
+	RCache.set_CullMode(CULL_CCW);
+	RCache.set_Stencil(FALSE);
+	RCache.set_ColorWriteEnable(FALSE);
+}
+
+void CRenderTarget::smap_cache_blit(light* L)
+{
+	if (!rt_smap_cache || !rt_smap_cache->pSurface || !rt_smap_cache->pSurface->renderTarget ||
+		!rt_smap_depth || !rt_smap_depth->pSurface || !rt_smap_depth->pSurface->renderTarget || !L)
+		return;
+
+	auto& dev = xrDX12::CDx12Device::Instance();
+	ID3D12Device* d3d = dev.GetDevice();
+	ID3D12GraphicsCommandList* cmd = dev.IsFrameActive() ? dev.GetCommandList() : nullptr;
+	ID3D12RootSignature* rs = xrDX12::CDx12PsoCache::Instance().GetModCompatRootSig();
+	if (!d3d || !cmd || !rs)
+		return;
+
+	static std::unique_ptr<xrDX12::CDx12ShaderModule> s_copyVs;
+	static std::unique_ptr<xrDX12::CDx12ShaderModule> s_copyPs;
+	static bool s_copyInit = false;
+	if (!s_copyInit)
+	{
+		s_copyInit = true;
+		static const char kCopyVs[] =
+			"float4 main(uint id : SV_VertexID) : SV_Position\n"
+			"{ return float4(float2((id << 1) & 2, id & 2) * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 1.0f, 1.0f); }\n";
+		static const char kCopyPs[] =
+			"Texture2D<float> s_cache : register(t0);\n"
+			"cbuffer c : register(b0) { int4 offset; };\n"
+			"float main(float4 p : SV_Position) : SV_Depth\n"
+			"{ return s_cache.Load(int3(int2(p.xy) + offset.xy, 0)); }\n";
+		auto vs = std::make_unique<xrDX12::CDx12ShaderModule>();
+		auto ps = std::make_unique<xrDX12::CDx12ShaderModule>();
+		if (vs->CompileFXC("dx12_smap_cache_copy.vs", kCopyVs, sizeof(kCopyVs) - 1, "main", xrDX12::EShaderStage::Vertex) &&
+			ps->CompileFXC("dx12_smap_cache_copy.ps", kCopyPs, sizeof(kCopyPs) - 1, "main", xrDX12::EShaderStage::Pixel))
+		{
+			s_copyVs = std::move(vs);
+			s_copyPs = std::move(ps);
+		}
+	}
+	if (!s_copyVs || !s_copyPs)
+		return;
+
+	auto* cacheRt = rt_smap_cache->pSurface->renderTarget;
+	auto* dstRt   = rt_smap_depth->pSurface->renderTarget;
+	if (!cacheRt->GetSrvIndex().IsValid())
+		return;
+
+	xrDX12::SPipelineStateDesc st = xrDX12::SPipelineStateDesc::Default();
+	st.rasterizer.CullMode = D3D12_CULL_MODE_NONE;
+	st.rasterizer.DepthClipEnable = TRUE;
+	st.depthStencil.DepthEnable = TRUE;
+	st.depthStencil.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+	st.depthStencil.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+	st.depthStencil.StencilEnable = FALSE;
+
+	xrDX12::SGraphicsPsoKey key{};
+	key.vsHash = s_copyVs->GetHash();
+	key.psHash = s_copyPs->GetHash();
+	key.renderStateHash = st.ComputeHash() ^ (uint64_t(D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE) << 56) ^
+		(uint64_t(dstRt->GetFormat()) * 0xBF58476D1CE4E5B9ull) ^ 0x5A7C19E3u;
+	key.rootSigKind = 0;
+
+	D3D12_GRAPHICS_PIPELINE_STATE_DESC psoDesc{};
+	psoDesc.pRootSignature = rs;
+	psoDesc.VS = s_copyVs->GetBytecode();
+	psoDesc.PS = s_copyPs->GetBytecode();
+	psoDesc.BlendState = st.blend;
+	psoDesc.SampleMask = UINT_MAX;
+	psoDesc.RasterizerState = st.rasterizer;
+	psoDesc.DepthStencilState = st.depthStencil;
+	psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+	psoDesc.NumRenderTargets = 0;
+	psoDesc.DSVFormat = dstRt->GetFormat();
+	psoDesc.SampleDesc.Count = 1;
+
+	ID3D12PipelineState* pso = xrDX12::CDx12PsoCache::Instance().GetOrCreateGraphicsPso(key, psoDesc);
+	if (!pso)
+		return;
+
+	const uint32_t frameSlot = dev.GetFrameIndex();
+	const xrDX12::SUploadSlice cbSlice = xrDX12::CDx12Allocator::Instance().AllocateUpload(frameSlot, 256, 256);
+	if (!cbSlice.IsValid())
+		return;
+	const int offset[4] = {
+		int(L->smap_cache.x) - int(L->X.S.posX),
+		int(L->smap_cache.y) - int(L->X.S.posY),
+		0, 0
+	};
+	memcpy(cbSlice.cpuPtr, offset, sizeof(offset));
+
+	auto& srvHeap = dev.GetSrvUavHeap();
+	const xrDX12::SDescriptorSlice srvSlice = srvHeap.AllocateFrameTable(frameSlot, 1);
+	if (!srvSlice.IsValid())
+		return;
+	srvHeap.CopyPersistentTo(d3d, srvSlice.cpuStart, cacheRt->GetSrvIndex().index);
+
+	cacheRt->TransitionTo(cmd, xrDX12::EResourceState::DepthRead);
+	dstRt->TransitionTo(cmd, xrDX12::EResourceState::DepthWrite);
+	dev.FlushBarriers(cmd);
+
+	const D3D12_CPU_DESCRIPTOR_HANDLE dsv = dstRt->GetDsvHandle();
+	cmd->OMSetRenderTargets(0, nullptr, FALSE, &dsv);
+	const D3D12_VIEWPORT vp{ float(L->X.S.posX), float(L->X.S.posY), float(L->X.S.size), float(L->X.S.size), 0.0f, 1.0f };
+	const D3D12_RECT sc{
+		LONG(L->X.S.posX), LONG(L->X.S.posY),
+		LONG(L->X.S.posX + L->X.S.size), LONG(L->X.S.posY + L->X.S.size)
+	};
+	cmd->RSSetViewports(1, &vp);
+	cmd->RSSetScissorRects(1, &sc);
+
+	cmd->SetGraphicsRootSignature(rs);
+	cmd->SetPipelineState(pso);
+	cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	cmd->SetGraphicsRootConstantBufferView(3, cbSlice.gpuAddr);
+	cmd->SetGraphicsRootDescriptorTable(9, srvSlice.gpuStart);
+	cmd->DrawInstanced(3, 1, 0, 0);
+
+	xrDX12::CDx12Backend::Instance().InvalidateBoundPipeline();
+}
 
 // ----------------------------------------------------------------------------
 // Deferred Light Accumulator Phases

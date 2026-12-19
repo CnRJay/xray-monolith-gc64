@@ -101,8 +101,8 @@ public:
 	u32				m_xform_frame, m_parent_p_frame, m_parent_u_frame;
 	Fmatrix			m_xform;
 
-#if RENDER == R_R4
-	// Persistent GPU static shadow depth cache slot (lights_render.cpp);
+#if (RENDER == R_R4) || (RENDER == R_R5)
+	// Persistent GPU static shadow depth cache slot (lights_render.cpp / r5_R_render.cpp);
 	// swaying trees and dynamic casters are overlaid over the blitted static depth every frame.
 	struct _smap_cache
 	{

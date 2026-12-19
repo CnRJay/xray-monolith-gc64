@@ -146,6 +146,7 @@ public:
 	ref_rt rt_smap_surf;
 	ref_rt rt_smap_depth;
 	ref_rt rt_smap_depth_far;
+	ref_rt rt_smap_cache; // persistent 2x1 static light shadow depth cache page (main target only)
 	ref_rt rt_smap_depth_minmax;
 
 	// Neutral-cleared named mod/SSFX compatibility RTs
@@ -418,6 +419,8 @@ public:
 	void phase_smap_spot_clear(ref_rt& smap);
 	void phase_smap_spot(light* L);
 	void phase_smap_spot_tsh(light* L);
+	void phase_smap_cache(light* L);
+	void smap_cache_blit(light* L);
 	void phase_accumulator();
 	void phase_accumulator_init();
 	void phase_vol_accumulator();

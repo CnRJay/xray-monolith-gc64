@@ -339,6 +339,7 @@ void CRender::deleteTargets()
 void CRender::reset_begin()
 {
 	xrDX12::CDx12Device::Instance().FlushAllQueues();
+	smap_cache_invalidate();
 	svp_stats::release();
 	CDX11ShaderCache::Instance().OnDeviceReset();
 	CGpuGrassCuller::Instance().Destroy();

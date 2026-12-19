@@ -68,7 +68,7 @@ light::light()
 light::~light()
 {
 	m_parent = nullptr;
-#if RENDER == R_R4
+#if (RENDER == R_R4) || (RENDER == R_R5)
 	RImplementation.smap_cache_release(this);
 #endif
 #if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4) || (RENDER==R_R5)
