@@ -9,6 +9,11 @@ local table_remove 	= table.remove
 local table_sort 	= table.sort
 
 -- DXML MAIN
+if aaa_wrong_exe_check and aaa_wrong_exe_check.check_early_boot then
+	aaa_wrong_exe_check.check_early_boot()
+end
+local dxml_nil_passthrough = (aaa_wrong_exe_check and aaa_wrong_exe_check.is_gc64_exe and aaa_wrong_exe_check.is_gc64_exe()) or false
+
 assert(AddScriptCallback, "Cannot add callbacks to the game, reinstall Anomaly 1.5.2 and Modded Exes")
 AddScriptCallback("on_specific_character_dialog_list")
 AddScriptCallback("on_specific_character_init")
@@ -940,12 +945,12 @@ _G.COnXmlRead = function(xml_file_name, xml_string)
 	if xml_file_name:find([[^text\]]) 
 	and	not ( xml_file_name:match([[^text\(eng)\]]) or xml_file_name:match([[^text\(rus)\]]) )
 	then
-		return nil
+		return dxml_nil_passthrough and nil or xml_string
 	end
 	
 	-- Special case for character_desc_general.xml files since it can be huge
 	if xml_file_name == [[gameplay\character_desc_general.xml]] then
-		return nil
+		return dxml_nil_passthrough and nil or xml_string
 	end
 
 	if xml_string_cache[xml_file_name] then
@@ -968,7 +973,7 @@ _G.COnXmlRead = function(xml_file_name, xml_string)
 	local parsed_table = rawget(xml_obj, "xml_table")
 	if parsed_table == nil then
 		-- Untouched by all callbacks: let C++ parse its original buffer directly (zero Lua DOM/serialize overhead)
-		return nil
+		return dxml_nil_passthrough and nil or xml_string
 	end
 
 	xml_string = parser:simple_xml(parsed_table)

@@ -53,6 +53,11 @@ _G.printf_me = function(s, ...)
 	printf("[Modded Exes] " .. s, ...)
 end
 
+-- Catch mismatched executables (e.g. AnomalyDX11AVX.exe) before DXML / XML loading crashes
+if aaa_wrong_exe_check and aaa_wrong_exe_check.check_early_boot then
+	aaa_wrong_exe_check.check_early_boot()
+end
+
 _G.convert_class_name = function(obj)
 	if obj then
 		local name = class_info(obj).name
