@@ -125,6 +125,7 @@ void CRenderTarget::phase_ssfx_taa()
 	if (hwUpscalerActive || nativeTaaActive)
 	{
 		// Preserve True PIP scope lens hard-skip mask in rt_ssfx_motion_vectors.a before upscaling / TAA resolve
+		bool svpLensMasked = false;
 		if (ps_r__svp_taa_mask && Device.true_pip_on && !isSvpPass
 			&& isMainTarget && Device.IsRenderSVPActive()
 			&& !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty() && rt_ssfx_motion_vectors)
@@ -139,8 +140,12 @@ void CRenderTarget::phase_ssfx_taa()
 				RCache.set_ColorWriteEnable(D3DCOLORWRITEENABLE_ALPHA);
 			});
 			RCache.set_ColorWriteEnable();
-			if ((RCache.stat.calls - calls_before) && ps_r__svp_stats)
-				++svp_stats_taa_stamp;
+			if (RCache.stat.calls != calls_before)
+			{
+				svpLensMasked = true;
+				if (ps_r__svp_stats)
+					++svp_stats_taa_stamp;
+			}
 		}
 
 		const u32 renderW = Width > 0 ? Width : Device.m_rt_view.dwWidth;
@@ -156,6 +161,19 @@ void CRenderTarget::phase_ssfx_taa()
 		uin.posSrv = rt_Position->pTexture->get_SRView();
 		uin.motionVecSrv = rt_ssfx_motion_vectors ? rt_ssfx_motion_vectors->pTexture->get_SRView() : nullptr;
 		uin.exposureSrv = rt_LUM_pool[0] ? rt_LUM_pool[0]->pTexture->get_SRView() : nullptr;
+		// Preserve crisp pre-upscale True PIP scope lens & reticle so DLSS/DLAA/FSR never blur them.
+		if (svpLensMasked && hwUpscalerActive)
+		{
+			if (isScaledMain)
+			{
+				uin.rawLensSrv = rt_Generic_0->pTexture->get_SRView();
+			}
+			else if (rt_Generic && rt_Generic->pSurface && rt_Generic_0->pSurface)
+			{
+				HW.pContext->CopyResource(rt_Generic->pSurface, rt_Generic_0->pSurface);
+				uin.rawLensSrv = rt_Generic->pTexture->get_SRView();
+			}
+		}
 		uin.frameIndex = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
 		uin.renderWidth = renderW;
 		uin.renderHeight = renderH;

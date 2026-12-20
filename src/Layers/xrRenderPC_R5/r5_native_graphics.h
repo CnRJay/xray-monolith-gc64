@@ -113,7 +113,8 @@ public:
 	bool EnsureUpscaleOutput(u32 displayW, u32 displayH, bool isHDR,
 		xrDX12::CDx12NativeTexture2D** outTex);
 	void ApplyUpscaledColorWithRCAS(const xrDX12::NativePass::SSrvBind& srcBind, xrDX12::CDx12RenderTarget* mvRt,
-		xrDX12::CDx12RenderTarget* dstRt, u32 displayW, u32 displayH, float sharpness);
+		xrDX12::CDx12RenderTarget* dstRt, u32 displayW, u32 displayH, float sharpness,
+		xrDX12::CDx12RenderTarget* rawLensRt = nullptr, float jitterU = 0.0f, float jitterV = 0.0f);
 	void UpscalePosAndHeat(xrDX12::CDx12RenderTarget* posRt, xrDX12::CDx12RenderTarget* heatRt,
 		xrDX12::CDx12RenderTarget* dstPosRt, xrDX12::CDx12RenderTarget* dstHeatRt,
 		u32 displayW, u32 displayH);

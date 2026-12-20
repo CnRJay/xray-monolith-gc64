@@ -1252,9 +1252,10 @@ void CNativeGraphics::DispatchAndApplyTAA(CDx12RenderTarget* sceneRt, CDx12Rende
 	// Pass 2: AMD FidelityFX RCAS sharpening & write back directly into sceneRt
 	{
 		CDx12RenderTarget* outRts[1] = { sceneRt };
-		SSrvBind psSrvs[2] = { SSrvBind::FromTex2D(m_taaHistoryTex[curIdx]), SSrvBind::FromRT(mvRt) };
+		SSrvBind psSrvs[3] = { SSrvBind::FromTex2D(m_taaHistoryTex[curIdx]), SSrvBind::FromRT(mvRt), SSrvBind::Null() };
+		SDescriptorIndex smps[1] = { SmpLinearClamp() };
 		DrawFullscreenPS(m_shared->vsApply.get(), m_shared->psRcasApply.get(), cb, {},
-			outRts, 1, nullptr, width, height, psSrvs, 2, nullptr, 0, EBlendMode::Replace);
+			outRts, 1, nullptr, width, height, psSrvs, 3, smps, 1, EBlendMode::Replace);
 	}
 
 	m_taaCurrentIdx = curIdx;
@@ -1458,7 +1459,8 @@ bool CNativeGraphics::EnsureUpscaleOutput(u32 displayW, u32 displayH, bool isHDR
 }
 
 void CNativeGraphics::ApplyUpscaledColorWithRCAS(const SSrvBind& srcBind, CDx12RenderTarget* mvRt,
-	CDx12RenderTarget* dstRt, u32 displayW, u32 displayH, float sharpness)
+	CDx12RenderTarget* dstRt, u32 displayW, u32 displayH, float sharpness,
+	CDx12RenderTarget* rawLensRt, float jitterU, float jitterV)
 {
 	if (!srcBind.srv.IsValid() || !dstRt || displayW == 0 || displayH == 0)
 		return;
@@ -1466,13 +1468,15 @@ void CNativeGraphics::ApplyUpscaledColorWithRCAS(const SSrvBind& srcBind, CDx12R
 		return;
 
 	m_cbData.vScreenParams.set(float(displayW), float(displayH), 1.0f / float(displayW), 1.0f / float(displayH));
-	m_cbData.vTaaParams.set(1.0f, clampr(sharpness, 0.0f, 1.0f), 0.0f, 0.0f);
+	m_cbData.vTaaParams.set(rawLensRt ? 2.0f : 1.0f, clampr(sharpness, 0.0f, 1.0f),
+		rawLensRt ? jitterU : 0.0f, rawLensRt ? jitterV : 0.0f);
 	const SCbvSlice cb = UploadFrameCB();
 
 	CDx12RenderTarget* outRts[1] = { dstRt };
-	SSrvBind psSrvs[2] = { srcBind, SSrvBind::FromRT(mvRt) };
+	SSrvBind psSrvs[3] = { srcBind, SSrvBind::FromRT(mvRt), rawLensRt ? SSrvBind::FromRT(rawLensRt) : SSrvBind::Null() };
+	SDescriptorIndex smps[1] = { SmpLinearClamp() };
 	DrawFullscreenPS(m_shared->vsApply.get(), m_shared->psRcasApply.get(), cb, {},
-		outRts, 1, nullptr, displayW, displayH, psSrvs, 2, nullptr, 0, EBlendMode::Replace);
+		outRts, 1, nullptr, displayW, displayH, psSrvs, 3, smps, 1, EBlendMode::Replace);
 }
 
 void CNativeGraphics::UpscalePosAndHeat(CDx12RenderTarget* posRt, CDx12RenderTarget* heatRt,

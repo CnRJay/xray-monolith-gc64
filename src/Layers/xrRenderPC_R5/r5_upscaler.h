@@ -38,6 +38,7 @@ struct SNativeUpscalerInputs
 	xrDX12::CDx12RenderTarget* posRt = nullptr;
 	xrDX12::CDx12RenderTarget* colRt = nullptr;         // G-Buffer albedo/gloss RT (for DLSS Ray Reconstruction guides)
 	xrDX12::CDx12RenderTarget* mvRt = nullptr;
+	xrDX12::CDx12RenderTarget* rawLensRt = nullptr;
 	xrDX12::CDx12RenderTarget* depthRt = nullptr;       // Scaled depth RT if scaled, nullptr if swapchain main depth
 	ID3D12Resource*            depthRes = nullptr;      // Hardware depth ID3D12Resource*
 
@@ -340,9 +341,12 @@ public:
 
 				if (ok)
 				{
+					const float jitterU = jx / float(_max(in.renderWidth, 1u));
+					const float jitterV = -jy / float(_max(in.renderHeight, 1u));
 					nativeGfx->ApplyUpscaledColorWithRCAS(
 						xrDX12::NativePass::SSrvBind::FromTex2D(*outTex), in.mvRt, in.colorOutputRt,
-						in.displayWidth, in.displayHeight, in.sharpness);
+						in.displayWidth, in.displayHeight, in.sharpness,
+						in.rawLensRt, jitterU, jitterV);
 					return true;
 				}
 			}
@@ -399,9 +403,12 @@ public:
 
 				if (ok)
 				{
+					const float jitterU = jx / float(_max(in.renderWidth, 1u));
+					const float jitterV = -jy / float(_max(in.renderHeight, 1u));
 					nativeGfx->ApplyUpscaledColorWithRCAS(
 						xrDX12::NativePass::SSrvBind::FromTex2D(*outTex), in.mvRt, in.colorOutputRt,
-						in.displayWidth, in.displayHeight, in.sharpness);
+						in.displayWidth, in.displayHeight, in.sharpness,
+						in.rawLensRt, jitterU, jitterV);
 					return true;
 				}
 			}

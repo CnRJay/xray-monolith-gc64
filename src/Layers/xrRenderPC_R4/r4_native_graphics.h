@@ -111,7 +111,8 @@ public:
 	bool EnsureUpscaleOutput(u32 displayW, u32 displayH, bool isHDR,
 		ID3D11Texture2D** outTex, ID3D11ShaderResourceView** outSrv);
 	void ApplyUpscaledColorWithRCAS(ID3D11ShaderResourceView* srcSrv, ID3D11ShaderResourceView* motionVecSrv,
-		ID3D11RenderTargetView* dstRtv, u32 displayW, u32 displayH, float sharpness, bool msaa);
+		ID3D11RenderTargetView* dstRtv, u32 displayW, u32 displayH, float sharpness, bool msaa,
+		ID3D11ShaderResourceView* rawLensSrv = nullptr, float jitterU = 0.0f, float jitterV = 0.0f);
 	void UpscalePosAndHeat(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* heatSrv,
 		ID3D11RenderTargetView* dstPosRtv, ID3D11RenderTargetView* dstHeatRtv,
 		u32 displayW, u32 displayH, bool msaa);

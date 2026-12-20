@@ -2141,6 +2141,21 @@ void CRenderTarget::phase_combine()
 			RCache.override_Texture(s_rtNameHeat, rt_upscaled_heat->pTexture);
 	}
 
+	// Suppress ssfx_jitter for all post-upscaling/post-TAA draws (deferred 3DSS, eye overlays,
+	// and HUD_AFTER_UPSCALING: 3D PDA pda_overlay, reflex reticles, weapon laser dots) so shaders
+	// calling ssfx_taa_jitter() stay rock-solid on the unjittered display-resolution frame.
+	extern bool g_post_upscaling_suppress_jitter;
+	struct SPostUpscaleJitterGuard
+	{
+		bool prev;
+		explicit SPostUpscaleJitterGuard(bool active) : prev(g_post_upscaling_suppress_jitter)
+		{
+			if (active)
+				g_post_upscaling_suppress_jitter = true;
+		}
+		~SPostUpscaleJitterGuard() { g_post_upscaling_suppress_jitter = prev; }
+	} postUpscaleJitterGuard(!svp_pass);
+
 	// 4e. Deferred legacy 3DSS reticle pass (r__svpscope 0 + DLSS/FSR/Native TAA) at full display resolution
 	bool displayDepthCopied = false;
 	if (isMain && defer_legacy_3dss && !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty())
@@ -2974,17 +2989,20 @@ void CRenderTarget::phase_ssfx_taa()
 	const bool isSVPPass = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
 
 	// True PIP TAA hard-skip mask over the composited scope lens (shared by Native TAA, DLSS, FSR, and legacy SSFX TAA)
+	bool svpLensMasked = false;
 	if (ps_r__svp_taa_mask && Device.true_pip_on && !isSVPPass && isMain && Device.IsRenderSVPActive() &&
 		!RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty() && rt_ssfx_motion_vectors)
 	{
 		EnsureScopeShaders();
 		u_setrt(rt_ssfx_motion_vectors, nullptr, nullptr, nullptr);
+		const u32 calls_before = RCache.stat.calls;
 		draw_scope(s_svp_taa_stamp, []()
 		{
 			RCache.set_c("scope_phase", 0);
 			RCache.set_ColorWriteEnable(D3DCOLORWRITEENABLE_ALPHA);
 		});
 		RCache.set_ColorWriteEnable();
+		svpLensMasked = (RCache.stat.calls != calls_before);
 	}
 
 	// Unified DX12 Upscaler & Temporal AA (DLSS 4.5 / FSR 3.1.2 DX12 / Native Compute TAA + RCAS)
@@ -3007,6 +3025,19 @@ void CRenderTarget::phase_ssfx_taa()
 		uin.posRt = posRt;
 		uin.colRt = colRt;
 		uin.mvRt = mvRt;
+		// Preserve crisp pre-upscale True PIP scope lens & reticle so DLSS/DLAA/FSR never blur them.
+		if (svpLensMasked && ps_r4_upscaler >= 2 && CNativeUpscalerManager::Instance().IsHardwareUpscalerActive(ps_r4_upscaler))
+		{
+			if (isScaledMain)
+			{
+				uin.rawLensRt = gen0Rt;
+			}
+			else if (rt_Generic && rt_Generic->pSurface)
+			{
+				copy_rt(rt_Generic, rt_Generic_0);
+				uin.rawLensRt = rt_Generic->pSurface->renderTarget;
+			}
+		}
 		uin.depthRt = GetScaledDepthRt();
 		uin.depthRes = GetHardwareDepthResource();
 		uin.frameIndex = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
