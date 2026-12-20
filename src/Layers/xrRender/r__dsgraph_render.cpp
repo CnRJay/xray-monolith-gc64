@@ -869,6 +869,12 @@ void CDSGraphManager::r_dsgraph_render_hud(bool _clear)
 	if (scope_3D_fake_enabled && !(Device.true_pip_on && Device.IsRenderSVPActive())
 		&& (!RGraph.mapScopeHUD.empty() || !RGraph.mapScopeCamAttached.empty()))
 	{
+		// models_scope_zwrite.ps outputs ONLY SV_Target3 and SV_Depth. Unbind G-buffer RTVs 0..2
+		// while drawing it so D3D11 never writes undefined/NaN garbage into rt_Position, rt_Color,
+		// and rt_Heat over sky/world pixels inside the scope footprint ("sky light show" when PIP is off).
+		RCache.set_RT(NULL, 0);
+		RCache.set_RT(NULL, 1);
+		RCache.set_RT(NULL, 2);
 		RCache.set_RT(RImplementation.o.dx10_msaa ? NULL : RImplementation.Target->rt_ssfx_temp->pRT, 3);
 
 		initializer.SetHudMode();
@@ -881,12 +887,15 @@ void CDSGraphManager::r_dsgraph_render_hud(bool _clear)
 			initializer.SetHudMode();
 		}
 
+		// Restore G-Buffer RTVs 0..3 and stencil write state (models_scope_zwrite sets cmp_func.equal ref=2)
+		RCache.set_RT(RImplementation.Target->rt_Position->pRT, 0);
+		RCache.set_RT(RImplementation.o.albedo_wo ? RImplementation.Target->rt_Accumulator->pRT : RImplementation.Target->rt_Color->pRT, 1);
+		RCache.set_RT(RImplementation.Target->rt_Heat->pRT, 2);
 		if (!RImplementation.o.ssfx_motionvectors)
 			RCache.set_RT(NULL, 3);
 		else
 			RCache.set_RT(RImplementation.Target->rt_ssfx_motion_vectors->pRT, 3);
 
-		// Restore G-Buffer stencil write state (models_scope_zwrite sets cmp_func.equal ref=2)
 		RCache.set_Stencil(TRUE, D3DCMP_ALWAYS, 0x01, 0xff, 0x7f, D3DSTENCILOP_KEEP, D3DSTENCILOP_REPLACE, D3DSTENCILOP_KEEP);
 	}
 	if (_clear)

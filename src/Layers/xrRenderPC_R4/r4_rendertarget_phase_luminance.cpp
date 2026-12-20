@@ -31,7 +31,9 @@ void CRenderTarget::phase_luminance()
 		const float optic_mgrey = optic_config.typed_route ? optic_config.middle_grey : ps_s3ds_middle_grey;
 		const float tm_adapt = (svp_tm && optic_adapt > 0.f) ? optic_adapt : ps_r2_tonemap_adaptation;
 		const float tm_mgrey = (svp_tm && optic_mgrey > 0.f) ? optic_mgrey : ps_r2_tonemap_middlegray;
-		const float adaptDt = Device.m_rt_view.fTimeDelta * tm_adapt;
+		const float dtClamped = clampr(Device.m_rt_view.fTimeDelta, 0.0f, 0.05f);
+		f_luminance_adapt = 0.9f * f_luminance_adapt + 0.1f * dtClamped * tm_adapt;
+		const float adaptDt = clampr(f_luminance_adapt, 0.0f, 0.25f);
 		const float amount = ps_r2_ls_flags.test(R2FLAG_TONEMAP) ? ps_r2_tonemap_amount : 0.0f;
 
 		if (m_native_gfx->DispatchAndExportHistogramExposure(

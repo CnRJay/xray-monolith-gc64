@@ -341,7 +341,47 @@ void IGame_Level::SoundEvent_Register(ref_sound_data_ptr S, float range)
 		VERIFY(_valid(Power));
 		if (Power > EPS_S)
 		{
-			float occ = Sound->get_occlusion_to((*it)->spatial.sphere.P, snd_position);
+			// Short-TTL per-(source, listener) occlusion cache cuts redundant CDB raycasts during large firefights
+			struct SSndOccCacheEntry
+			{
+				u32 key = 0;
+				u32 time_ms = 0;
+				Fvector src_pos = { 0.f, 0.f, 0.f };
+				Fvector dst_pos = { 0.f, 0.f, 0.f };
+				float occ = 1.f;
+			};
+			constexpr u32 kOccCacheSize = 256u;
+			static SSndOccCacheEntry s_occCache[kOccCacheSize];
+
+			const Fvector& listener_pos = (*it)->spatial.sphere.P;
+			const u32 src_id = S->g_object ? u32(S->g_object->ID()) : 0xFFFFu;
+			const u32 dst_id = u32(CO->ID());
+			const u32 pair_key = (src_id << 16u) | (dst_id & 0xFFFFu);
+			const u32 slot = ((pair_key * 2654435761u) >> 24u) & (kOccCacheSize - 1u);
+			const u32 now_ms = Device.dwTimeGlobal;
+
+			float occ = 1.f;
+			SSndOccCacheEntry& entry = s_occCache[slot];
+			if (S->g_object && entry.key == pair_key &&
+				now_ms >= entry.time_ms && (now_ms - entry.time_ms) <= 200u &&
+				entry.src_pos.distance_to_sqr(snd_position) <= 2.25f &&
+				entry.dst_pos.distance_to_sqr(listener_pos) <= 2.25f)
+			{
+				occ = entry.occ;
+			}
+			else
+			{
+				occ = Sound->get_occlusion_to(listener_pos, snd_position);
+				if (S->g_object)
+				{
+					entry.key = pair_key;
+					entry.time_ms = now_ms;
+					entry.src_pos = snd_position;
+					entry.dst_pos = listener_pos;
+					entry.occ = occ;
+				}
+			}
+
 			VERIFY(_valid(occ));
 			Power *= occ;
 			if (Power > EPS_S)

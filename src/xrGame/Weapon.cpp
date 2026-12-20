@@ -749,6 +749,7 @@ void CWeapon::ForceSetZoomType(float val)
 	}
 	if (scope_svp_enabled >= 2)
 		UpdateZoomParams();
+	UpdateSecondVP();
 }
 
 extern float g_ironsights_factor;

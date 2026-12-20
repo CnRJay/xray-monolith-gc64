@@ -322,7 +322,9 @@ void CLevel::ClientReceive()
 					if (xr_strlen(saved_name) && ai().get_alife())
 					{
 						CSavedGameWrapper wrapper(saved_name);
-						if (wrapper.level_id() == ai().level_graph().level_id())
+						const LPCSTR saved_level = wrapper.level_name();
+						const bool level_name_matches = (!saved_level || !saved_level[0] || (0 == _stricmp(saved_level, name().c_str())));
+						if (wrapper.level_id() == ai().level_graph().level_id() && level_name_matches)
 						{
 							Engine.Event.Defer("Game:QuickLoad", size_t(xr_strdup(saved_name)), 0);
 

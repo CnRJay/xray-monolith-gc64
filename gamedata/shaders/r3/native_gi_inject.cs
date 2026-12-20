@@ -57,8 +57,10 @@ void main(uint3 id : SV_DispatchThreadID)
     float3 worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
     float3 worldN = normalize(mul(float4(viewN, 0.0f), mInvView).xyz);
 
-    // Physical diffuse exitance: linear albedo * direct lighting (soft-compressed against HDR fireflies)
-    float3 albedoLin = pow(saturate(gcol.rgb), 2.2f);
+    // Physical diffuse exitance: linear albedo * direct lighting (soft-compressed against HDR fireflies
+    // and high-albedo winter/snow packs so snow bounce never blows out overcast outdoor lighting).
+    float3 albedoRaw = pow(saturate(gcol.rgb), 2.2f);
+    float3 albedoLin = albedoRaw / (1.0f + albedoRaw * 0.65f);
     float3 directLit = max(gacc.rgb, 0.0f);
     float directLum = dot(directLit, float3(0.2126f, 0.7152f, 0.0722f));
     if (directLum > 2.5f)

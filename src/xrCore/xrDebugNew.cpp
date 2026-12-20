@@ -89,26 +89,66 @@ class xr_StackWalker : public StackWalker {
 public:
     xr_StackWalker() : StackWalker(StackWalker::StackWalkOptions::RetrieveSymbol
         | StackWalker::StackWalkOptions::RetrieveLine
+        | StackWalker::StackWalkOptions::RetrieveModuleInfo
         | StackWalker::StackWalkOptions::SymBuildPath
     ) {}
 protected:    
-    virtual void OnOutput(LPCSTR szText) {
+    virtual void OnLoadModule(LPCSTR /*img*/, LPCSTR /*mod*/, DWORD64 /*baseAddr*/, DWORD /*size*/, DWORD /*result*/, LPCSTR /*symType*/, LPCSTR /*pdbName*/, ULONGLONG /*fileVersion*/) override
+    {
+        // Suppress noisy per-DLL module load spam; CallstackEntry logs module+RVA per frame directly.
+    }
+    virtual void OnCallstackEntry(CallstackEntryType eType, CallstackEntry& entry) override
+    {
+        if ((eType != lastEntry) && (entry.offset != 0))
+        {
+            char modName[MAX_PATH] = {};
+            DWORD64 rva = 0;
+            HMODULE hMod = nullptr;
+            if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                reinterpret_cast<LPCSTR>(entry.offset), &hMod) && hMod)
+            {
+                char fullPath[MAX_PATH] = {};
+                if (GetModuleFileNameA(hMod, fullPath, sizeof(fullPath)))
+                {
+                    const char* slash = strrchr(fullPath, '\\');
+                    xr_strcpy(modName, slash ? (slash + 1) : fullPath);
+                }
+                rva = entry.offset - reinterpret_cast<DWORD64>(hMod);
+            }
+            else if (entry.moduleName[0])
+            {
+                xr_strcpy(modName, entry.moduleName);
+                rva = entry.offset - entry.baseOfImage;
+            }
+            else
+            {
+                xr_strcpy(modName, "<unknown>");
+            }
+
+            const bool hasFunc = (entry.undFullName[0] != 0 || entry.undName[0] != 0 || entry.name[0] != 0);
+            const char* func = entry.undFullName[0] ? entry.undFullName : (entry.undName[0] ? entry.undName : (entry.name[0] ? entry.name : ""));
+            if (hasFunc && entry.lineFileName[0])
+                Msg("  0x%016llX %s+0x%llX %s() [%s:%u]", entry.offset, modName, rva, func, entry.lineFileName, entry.lineNumber);
+            else if (hasFunc)
+                Msg("  0x%016llX %s+0x%llX %s()", entry.offset, modName, rva, func);
+            else
+                Msg("  0x%016llX %s+0x%llX", entry.offset, modName, rva);
+        }
+    }
+    virtual void OnOutput(LPCSTR szText) override {
         std::string s = szText;
         std::string sLowered = s;
         toLowerCase(sLowered);
-        if (sLowered.find(".dll") != std::string::npos) return;
-        if (sLowered.find(".drv") != std::string::npos) return;
         if (sLowered.find("__scrt_common_main_seh") != std::string::npos) return;
         if (s.find("ERROR: SymGetSymFromAddr64") != std::string::npos) return;
         if (s.find("ERROR: SymGetLineFromAddr64") != std::string::npos) return;
-        if (sLowered.find("filename not available") != std::string::npos) return;
-        if (sLowered.find("function-name not available") != std::string::npos) return;
         trim(s);
-        Msg("%s", s.c_str());
+        if (!s.empty())
+            Msg("%s", s.c_str());
     }
 };
 extern void printLuaStack();
-void LogStackTrace(LPCSTR header = nullptr, bool printStack = false)
+void LogStackTrace(LPCSTR header = nullptr, bool printStack = false, const CONTEXT* pContext = nullptr)
 {
 	if (!shared_str_initialized)
 		return;
@@ -120,7 +160,7 @@ void LogStackTrace(LPCSTR header = nullptr, bool printStack = false)
         printLuaStack();
         Msg("\n");
         auto s = xr_StackWalker();
-        s.ShowCallstack();
+        s.ShowCallstack(GetCurrentThread(), pContext);
     }
 }
 
@@ -817,7 +857,38 @@ LONG WINAPI UnhandledFilter(_EXCEPTION_POINTERS* pExceptionInfo)
 	if (shared_str_initialized)
 		Msg("stack trace:\n");
 
-    LogStackTrace(nullptr, true);
+	if (pExceptionInfo->ExceptionRecord)
+	{
+		const EXCEPTION_RECORD* er = pExceptionInfo->ExceptionRecord;
+		char modName[MAX_PATH] = "<unknown>";
+		DWORD64 rva = 0;
+		HMODULE hMod = nullptr;
+		if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+			reinterpret_cast<LPCSTR>(er->ExceptionAddress), &hMod) && hMod)
+		{
+			char fullPath[MAX_PATH] = {};
+			if (GetModuleFileNameA(hMod, fullPath, sizeof(fullPath)))
+			{
+				const char* slash = strrchr(fullPath, '\\');
+				xr_strcpy(modName, slash ? (slash + 1) : fullPath);
+			}
+			rva = reinterpret_cast<DWORD64>(er->ExceptionAddress) - reinterpret_cast<DWORD64>(hMod);
+		}
+		if (er->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && er->NumberParameters >= 2)
+		{
+			const char* op = (er->ExceptionInformation[0] == 0) ? "read" : ((er->ExceptionInformation[0] == 1) ? "write" : "DEP");
+			Msg("Exception 0x%08X (ACCESS_VIOLATION %s 0x%016llX) at 0x%p (%s+0x%llX) [tid=%lu]",
+				er->ExceptionCode, op, static_cast<unsigned long long>(er->ExceptionInformation[1]),
+				er->ExceptionAddress, modName, rva, GetCurrentThreadId());
+		}
+		else
+		{
+			Msg("Exception 0x%08X at 0x%p (%s+0x%llX) [tid=%lu]",
+				er->ExceptionCode, er->ExceptionAddress, modName, rva, GetCurrentThreadId());
+		}
+	}
+
+    LogStackTrace(nullptr, true, pExceptionInfo->ContextRecord);
 
 	if (!IsDebuggerPresent())
 	{

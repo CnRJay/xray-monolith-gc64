@@ -479,6 +479,9 @@ void CRender::level_Unload()
 	if (0 == g_pGameLevel) return;
 	if (!b_loaded) return;
 
+	extern xr_task_group textures_load_tasks;
+	textures_load_tasks.wait();
+
 	GMBase.clear();
 	GMRainWet.clear();
 	extern void ClearStaticShadowCache();

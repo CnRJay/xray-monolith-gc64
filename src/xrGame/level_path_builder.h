@@ -59,6 +59,10 @@ public:
 		m_start_vertex_id = start_vertex_id;
 
 		VERIFY(ai().level_graph().valid_vertex_id(dest_vertex_id));
+		// Clear fail-backoff timer when the AI picks a new destination so moving targets
+		// or cover switches never leave monsters/stalkers frozen for 1.5-2.5 seconds.
+		if (m_dest_vertex_id != dest_vertex_id)
+			m_next_retry_time = 0;
 		m_dest_vertex_id = dest_vertex_id;
 
 		m_extrapolate_path = extrapolate_path;

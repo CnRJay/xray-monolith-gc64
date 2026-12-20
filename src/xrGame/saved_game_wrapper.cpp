@@ -168,6 +168,19 @@ CSavedGameWrapper::CSavedGameWrapper(LPCSTR saved_game_name)
 
 		if (level_known)
 		{
+			// Heal legacy transition autosaves written before the change_level() level_id fix:
+			// if the active game graph matches this save's spawn GUID, verify against actor->m_tGraphID.
+			if (ai().get_alife() && ai().get_game_graph() &&
+				ai().alife().spawns().header().guid() == save_guid &&
+				ai().game_graph().valid_vertex_id(object->m_tGraphID))
+			{
+				const _LEVEL_ID graph_level_id = ai().game_graph().vertex(object->m_tGraphID)->level_id();
+				if (graph_level_id != m_level_id)
+				{
+					m_level_id = graph_level_id;
+					m_level_name = ai().game_graph().header().level(graph_level_id).name();
+				}
+			}
 			F_entity_Destroy(object);
 			xr_free(source_data);
 			return;

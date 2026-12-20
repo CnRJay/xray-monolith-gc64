@@ -706,9 +706,16 @@ ShaderElement* CBlender_Compile::_lua_Compile(LPCSTR namesp, LPCSTR name)
 	element(ac, t_0, t_1, t_d);
 
 	// pip auto-flag the 3DSS reflex reticle blenders as scopelense(10) so the engine routes them through
-	// draw_reflex (the GAMMA 4.17 3DSS port dropped the flag), reticle variants only and only if unset
-	if (E.flags.iScopeLense == 0 && namesp && strstr(namesp, "models_reflex_reticle") == namesp)
-		E.flags.iScopeLense = 10;
+	// draw_reflex (the GAMMA 4.17 3DSS port dropped the flag). Also tag thermal-passthrough reflex variants
+	// (models_reflex_reticle*_thermal_overlay, declared scopelense(3) for legacy 3DSS) as scopelense(12) so
+	// True PIP routes canted red dots on thermal rifles to draw_reflex while legacy 3DSS keeps ScopeHUDSorted order.
+	if (namesp && strstr(namesp, "models_reflex_reticle") == namesp)
+	{
+		if (E.flags.iScopeLense == 0)
+			E.flags.iScopeLense = 10;
+		else if (E.flags.iScopeLense == 3)
+			E.flags.iScopeLense = 12;
+	}
 
 	// pip reclassify 3DSS ADS Shader Switcher (models_transparent_hud) and scripted canted cutout
 	// (models_dummy_cutout), tagged scopelense(3) for legacy 3DSS, as scopelense(11) so True PIP

@@ -158,7 +158,17 @@ void stalker_movement_manager_obstacles::move_along_path_impl(CPHMovementControl
 		}
 	}
 
-	m_static_obstacles.update();
+	const u32 now = Device.dwTimeGlobal;
+	const Fvector& cur_pos = object().Position();
+	const bool static_due = (m_last_static_obstacle_update_time == 0) ||
+		(now - m_last_static_obstacle_update_time >= 150u) ||
+		(cur_pos.distance_to_sqr(m_last_static_obstacle_pos) >= 0.25f);
+	if (static_due)
+	{
+		m_last_static_obstacle_update_time = now;
+		m_last_static_obstacle_pos = cur_pos;
+		m_static_obstacles.update();
+	}
 
 	if (
 #ifndef MASTER_GOLD

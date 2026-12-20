@@ -155,7 +155,6 @@ struct ProcessNetPacket : public intrusive_base_nonatomic
 
 struct ProcessGameEventsData : ProcessNetPacket
 {
-    prefetch_event E;
     NET_Packet PRespond;
 };
 
@@ -649,8 +648,8 @@ void CLevel::ProcessPrefetchEvents(void* args)
             xrSRWLockGuard g(prefetch_lock);
             for (auto& E : saved_prefetch_events)
             {
-                (E.is_owned ? spawn_events_owned : spawn_events)->insert(E.p);
-                spawn_events_data->emplace(E.id, E); // store the prefetch event data for later use in ProcessSpawnEvents
+                (E.is_owned ? spawn_events_owned : spawn_events)->queue.push_back(std::move(E.ev));
+                spawn_events_data->emplace(E.id, E.hasAlifeObject); // store compact 1-byte alife flag for ProcessSpawnEvents
             }
 
             if (spawn_antifreeze_debug) Msg("[ProcessPrefetchEvents] finished, spawn_events queue size %d (owned %d)", spawn_events->queue.size(), spawn_events_owned->queue.size());
@@ -663,21 +662,30 @@ void CLevel::ProcessSpawnEvents()
 {
     PROF_EVENT("ProcessSpawnEvents", PROF_CAT(GameLogic));
 
-    xr_vector<NET_Event> root_events;
-    xr_vector<NET_Event> owned_events;
-    spawn_events_data_map spawn_events_data_copy;
+	// Drain newly prefetched events in O(new items) into persistent main-thread FIFO deques.
+	// Never copy or rehash deferred entries on budget breaks (eliminates O(N^2) stalls on large waves / fast travel).
 	{
 		xrSRWLockGuard g(prefetch_lock);
 		if (!spawn_events->queue.empty())
-			root_events.swap(spawn_events->queue);
+		{
+			for (auto& ev : spawn_events->queue)
+				m_pending_root_spawns.push_back(std::move(ev));
+			spawn_events->queue.clear();
+		}
 		if (!spawn_events_owned->queue.empty())
-			owned_events.swap(spawn_events_owned->queue);
-        if (!spawn_events_data->empty())
-            spawn_events_data_copy.swap(*spawn_events_data);
+		{
+			for (auto& ev : spawn_events_owned->queue)
+				m_pending_owned_spawns.push_back(std::move(ev));
+			spawn_events_owned->queue.clear();
+		}
+		if (!spawn_events_data->empty())
+		{
+			for (const auto& kv : *spawn_events_data)
+				m_pending_spawn_alife.emplace(kv.first, kv.second);
+		}
 	}
 
-	const size_t root_count = root_events.size();
-	const size_t total_count = root_count + owned_events.size();
+	const size_t total_count = m_pending_root_spawns.size() + m_pending_owned_spawns.size();
 	if (total_count == 0)
 		return;
 
@@ -687,48 +695,32 @@ void CLevel::ProcessSpawnEvents()
 
 	// Reuse a single 16 KiB NET_Packet scratch buffer across the entire frame batch.
 	auto data = make_intrusive<ProcessNetPacket>();
+	static xr_vector<ALife::_OBJECT_ID> processed_ids;
+	processed_ids.clear();
+	static xr_vector<NET_Event> requeue_root;
+	static xr_vector<NET_Event> requeue_owned;
+	requeue_root.clear();
+	requeue_owned.clear();
 
-	for (size_t idx = 0; idx < total_count; ++idx)
+	size_t processed_count = 0;
+	while (!m_pending_root_spawns.empty() || !m_pending_owned_spawns.empty())
 	{
-		if (use_budget && idx > 0 && (CPU::QPC() - budget_start) >= budget_cycles)
+		if (use_budget && processed_count > 0 && (CPU::QPC() - budget_start) >= budget_cycles)
 		{
-			xrSRWLockGuard g(prefetch_lock);
-			// Prepend remaining unprocessed events to the front of their respective FIFO queues
-			// to preserve strict parent-before-child ordering for A-Life spawns.
-			if (idx < root_count)
-			{
-				xr_vector<NET_Event> merged_root;
-				merged_root.reserve((root_count - idx) + spawn_events->queue.size());
-				for (size_t rem = idx; rem < root_count; ++rem)
-					merged_root.push_back(root_events[rem]);
-				for (const auto& queued : spawn_events->queue)
-					merged_root.push_back(queued);
-				spawn_events->queue.swap(merged_root);
-			}
-			const size_t owned_start = (idx > root_count) ? (idx - root_count) : 0;
-			if (owned_start < owned_events.size())
-			{
-				xr_vector<NET_Event> merged_owned;
-				merged_owned.reserve((owned_events.size() - owned_start) + spawn_events_owned->queue.size());
-				for (size_t rem = owned_start; rem < owned_events.size(); ++rem)
-					merged_owned.push_back(owned_events[rem]);
-				for (const auto& queued : spawn_events_owned->queue)
-					merged_owned.push_back(queued);
-				spawn_events_owned->queue.swap(merged_owned);
-			}
-
-			for (const auto& kv : spawn_events_data_copy)
-			{
-				if (spawn_events_data->find(kv.first) == spawn_events_data->end())
-					spawn_events_data->insert(kv);
-			}
 			if (spawn_antifreeze_debug)
 				Msg("[ProcessSpawnEvents] budget %.2fms reached after %zu/%zu spawns, deferring %zu to next frame",
-					spawn_antifreeze_budget_ms, idx, total_count, total_count - idx);
+					spawn_antifreeze_budget_ms, processed_count, total_count,
+					m_pending_root_spawns.size() + m_pending_owned_spawns.size());
 			break;
 		}
-		const bool is_owned_event = (idx >= root_count);
-		const auto& E = is_owned_event ? owned_events[idx - root_count] : root_events[idx];
+		const bool is_owned_event = m_pending_root_spawns.empty();
+		NET_Event E = std::move(is_owned_event ? m_pending_owned_spawns.front() : m_pending_root_spawns.front());
+		if (is_owned_event)
+			m_pending_owned_spawns.pop_front();
+		else
+			m_pending_root_spawns.pop_front();
+		++processed_count;
+
 		u16 ID, type;
 		ALife::_OBJECT_ID dest;
 		NET_Packet& P = data->P;
@@ -746,7 +738,11 @@ void CLevel::ProcessSpawnEvents()
 		{
 			CObject* parent = Objects.net_Find(parent_id);
 			if (!parent || parent->getDestroy())
+			{
+				m_pending_spawn_alife.erase(obj_id);
+				processed_ids.push_back(obj_id);
 				continue;
+			}
 		}
 
 		// The same object can be queued twice when it went online, offline and online again while
@@ -758,14 +754,14 @@ void CLevel::ProcessSpawnEvents()
 			{
 				if (present->getDestroy())
 				{
-					xrSRWLockGuard g(prefetch_lock);
-					(is_owned_event ? spawn_events_owned : spawn_events)->queue.push_back(E);
-					auto waiting = spawn_events_data_copy.find(obj_id);
-					if (waiting != spawn_events_data_copy.end() && spawn_events_data->find(obj_id) == spawn_events_data->end())
-						spawn_events_data->insert(*waiting);
+					(is_owned_event ? requeue_owned : requeue_root).push_back(std::move(E));
 				}
 				else
+				{
 					Msg("* spawn of [%s][%d] skipped: the object is already on the level", section.c_str(), obj_id);
+					m_pending_spawn_alife.erase(obj_id);
+					processed_ids.push_back(obj_id);
+				}
 				continue;
 			}
 		}
@@ -773,7 +769,10 @@ void CLevel::ProcessSpawnEvents()
 		if (spawn_antifreeze_debug) Msg("[ProcessSpawnEvents] spawning section %s, obj_id %d, parent_id %d, event_id %d", section.c_str(), obj_id, parent_id, dest);
 
         // If the object was in alife, but now its absent, skip it
-        auto spawn_data_it = spawn_events_data_copy.find(obj_id);
+        auto spawn_data_it = m_pending_spawn_alife.find(obj_id);
+        const bool hadAlifeObj = (spawn_data_it != m_pending_spawn_alife.end()) ? spawn_data_it->second : false;
+        m_pending_spawn_alife.erase(obj_id);
+        processed_ids.push_back(obj_id);
 
 		// demonized: If item is II_BOLT class - go through anyway
 		if (pSettings->line_exist(section.c_str(), "class") && strstr(pSettings->r_string(section.c_str(), "class"), "II_BOLT") != nullptr)
@@ -782,18 +781,15 @@ void CLevel::ProcessSpawnEvents()
 			goto spawn;
 		}
 
-        if (spawn_data_it != spawn_events_data_copy.end())
+        if (hadAlifeObj)
         {
-            if (spawn_data_it->second.hasAlifeObject)
+            auto obj = ai().alife().objects().object(obj_id, true);
+            if (!obj || !obj->m_bOnline)
             {
-                auto obj = ai().alife().objects().object(obj_id, true);
-                if (!obj || !obj->m_bOnline)
-                {
-                    if (spawn_antifreeze_debug) Msg("![ProcessSpawnEvents] object absent or offline, do not spawn, section %s, obj_id %d, parent_id %d, event_id %d", section.c_str(), obj_id, parent_id, dest);
-                    continue;
-                }
+                if (spawn_antifreeze_debug) Msg("![ProcessSpawnEvents] object absent or offline, do not spawn, section %s, obj_id %d, parent_id %d, event_id %d", section.c_str(), obj_id, parent_id, dest);
+                continue;
             }
-        }        
+        }
 
 		// If there is a parent of this object, check if its still in alife
 		if (parent_id != 0xffff)
@@ -810,6 +806,19 @@ void CLevel::ProcessSpawnEvents()
 		u16 dummy16;
 		P.r_begin(dummy16);
 		cl_Process_Spawn(P);
+	}
+
+	// Re-append events waiting for a pending destroy to the back of the deques for the next frame
+	for (auto& ev : requeue_root)
+		m_pending_root_spawns.push_back(std::move(ev));
+	for (auto& ev : requeue_owned)
+		m_pending_owned_spawns.push_back(std::move(ev));
+
+	if (!processed_ids.empty())
+	{
+		xrSRWLockGuard g(prefetch_lock);
+		for (ALife::_OBJECT_ID done_id : processed_ids)
+			spawn_events_data->erase(done_id);
 	}
 }
 #endif
@@ -828,8 +837,10 @@ void CLevel::ProcessGameEvents()
 		}
 	}
 
-	// Game events
+	// Game events (reuse one 32 KiB scratch buffer across the entire frame batch instead of allocating per event)
+	if (!events_to_process.empty())
 	{
+		auto data = make_intrusive<ProcessGameEventsData>();
 		for (auto it = events_to_process.begin(); it != events_to_process.end(); )
 		{
 			PROF_EVENT("ProcessGameEvents game_events queue", PROF_CAT(GameLogic));
@@ -837,7 +848,6 @@ void CLevel::ProcessGameEvents()
 			ALife::_OBJECT_ID dest = it->destination;
 			u16 type = it->type;
 
-			auto data = make_intrusive<ProcessGameEventsData>();
 			auto& P = data->P;
 			it->implication(P);
 
@@ -931,14 +941,14 @@ void CLevel::ProcessGameEvents()
 
 						if (!models.empty())
 						{
-							auto& E = data->E;
-							E.p = P;
-							E.models = models;
+							prefetch_event E;
+							E.ev = std::move(*it);
+							E.models = std::move(models);
                             E.id = obj_id;
                             E.hasAlifeObject = obj != nullptr;
                             E.is_owned = (parent_id != ALife::INVALID_OBJECT_ID);
 
-							events_to_prefetch.push_back(E);
+							events_to_prefetch.push_back(std::move(E));
 
 							if (spawn_antifreeze_debug) Msg("[ProcessGameEvents] added M_SPAWN to prefetch_events: section %s, obj_id %d, parent_id %d, event_id %d", section.c_str(), obj_id, parent_id, dest);
 							it++; // Move to next event
@@ -949,13 +959,13 @@ void CLevel::ProcessGameEvents()
 					// A child spawned before its postponed parent would drop to the ground where the parent stands
 					if (parent_id != 0xffff && !Objects.net_Find(parent_id))
 					{
-						auto& E = data->E;
-						E.p = P;
+						prefetch_event E;
+						E.ev = std::move(*it);
 						E.id = obj_id;
 						E.hasAlifeObject = ai().alife().objects().object(obj_id, true) != nullptr;
 						E.is_owned = true;
 
-						events_to_prefetch.push_back(E);
+						events_to_prefetch.push_back(std::move(E));
 						it++; // Move to next event
 						continue;
 					}
@@ -1044,7 +1054,9 @@ void CLevel::ProcessGameEvents()
 	if (!events_to_prefetch.empty())
 	{
 		xrSRWLockGuard g(prefetch_lock);
-		prefetch_events->insert(prefetch_events->end(), events_to_prefetch.begin(), events_to_prefetch.end());
+		prefetch_events->reserve(prefetch_events->size() + events_to_prefetch.size());
+		for (auto& E : events_to_prefetch)
+			prefetch_events->push_back(std::move(E));
 		unpausePrefetchThreadSignal();
 	}
 #endif
@@ -1155,7 +1167,8 @@ void CLevel::OnFrame()
 		bool queueEmpty = false;
 		{
 			xrSRWLockGuard g(prefetch_lock, true);
-			queueEmpty = spawn_events->queue.empty() && spawn_events_owned->queue.empty();
+			queueEmpty = m_pending_root_spawns.empty() && m_pending_owned_spawns.empty() &&
+				spawn_events->queue.empty() && spawn_events_owned->queue.empty();
 		}
 		if (!queueEmpty)
 		{

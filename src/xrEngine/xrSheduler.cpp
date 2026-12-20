@@ -368,8 +368,8 @@ void CSheduler::ProcessStep()
 	static xr_vector<Item> ItemsProcessed;
 	ItemsProcessed.clear();
 	constexpr u32 kHeavyThresholdUs = 1750u;
-	constexpr u32 kBackoffThresholdUs = 6000u;
-	constexpr u16 kMaxDeferrals = 8u;
+	constexpr u32 kBackoffThresholdUs = 8000u;
+	constexpr u16 kMaxDeferrals = 4u;
 	constexpr u32 kJitterMs = 12u;
 	u32 heavy_callbacks_started = 0;
 	int i = 0;
@@ -401,7 +401,7 @@ void CSheduler::ProcessStep()
 				const u64 rem_ticks = (cycles_limit > now_qpc) ? (cycles_limit - now_qpc) : 0ull;
 				const u64 rem_us = CPU::qpc_freq ? (rem_ticks * 1000000ull / CPU::qpc_freq) : 0ull;
 				const bool over_budget = (i > 0) && (predicted_cost_us > rem_us);
-				const bool over_heavy_cap = predicted_heavy && (heavy_callbacks_started >= 1u);
+				const bool over_heavy_cap = predicted_heavy && (heavy_callbacks_started >= 3u);
 				if (over_budget || over_heavy_cap)
 				{
 					Item deferred = std::move(T);
@@ -473,12 +473,14 @@ void CSheduler::ProcessStep()
 				}
 			}
 
-			// Repeatedly slow callbacks back off toward the slow end of their declared [t_min, t_max] window
-			if (Device.dwPrecacheFrame == 0 && learned_cost_us >= kBackoffThresholdUs && TNext.slow_strikes >= 2)
+			// Repeatedly slow callbacks back off moderately within their declared [t_min, t_max] window
+			// without starving close-range combat AI down to 2 Hz (cap slow backoff at 220 ms).
+			if (Device.dwPrecacheFrame == 0 && learned_cost_us >= kBackoffThresholdUs && TNext.slow_strikes >= 3)
 			{
-				const u32 spread = (dwMax > dwMin) ? (dwMax - dwMin) : 0u;
-				const u32 slow_floor = dwMin + (spread * 3u) / 4u;
-				const u32 slow_span = (dwMax >= slow_floor) ? (dwMax - slow_floor + 1u) : 1u;
+				const u32 capped_max = _min(dwMax, _max(dwMin, u32(220)));
+				const u32 spread = (capped_max > dwMin) ? (capped_max - dwMin) : 0u;
+				const u32 slow_floor = dwMin + (spread * 2u) / 3u;
+				const u32 slow_span = (capped_max >= slow_floor) ? (capped_max - slow_floor + 1u) : 1u;
 				const u32 jitter = static_cast<u32>(reinterpret_cast<uintptr_t>(T.Object) >> 4u);
 				dwUpdate = slow_floor + (jitter % slow_span);
 			}

@@ -81,9 +81,8 @@ bool CRenderTarget::svp_nvg_pass()
 	RCache.set_Stencil(FALSE);
 	if (m_post_display_res && rt_scene_aa)
 	{
-		SRVSManager.UnbindPSResource(rt_scene_aa->pTexture->get_SRView());
-		SRVSManager.UnbindPSResource(destination->pTexture->get_SRView());
-		SRVSManager.Apply();
+		RCache.unbind_texture(rt_scene_aa->pTexture._get());
+		RCache.unbind_texture(destination->pTexture._get());
 		HW.pContext->CopyResource(rt_scene_aa->pSurface, destination->pSurface);
 	}
 	else

@@ -209,7 +209,8 @@ void CRenderTarget::phase_ssfx_taa()
 
 	// When Native Graphics is enabled, never silently fall back to external shader-pack TAA if the user turned
 	// off upscaling/TAA (r4_upscaler 0 or r4_native_taa 0) or if s_ssfx_taa is unavailable.
-	if (ps_r4_native_graphics != 0 || !RImplementation.o.ssfx_taa)
+	// If engine upscaling/Native TAA is disabled, allow external SSS TAA to run cleanly when enabled in SSS MCM.
+	if (!RImplementation.o.ssfx_taa || ps_ssfx_taa.x <= 0.0f)
 		return;
 
 	// a scope edge swaps the content source under the resolve, seed the history with the current

@@ -181,6 +181,7 @@ void light::set_active(bool a)
 			return;
 
 		flags.bActive = true;
+		m_spatial_range = 0.f;
 		spatial_register();
 		spatial_move();
 		//Msg("!!! L-register: %X",u32(this));
@@ -217,8 +218,10 @@ void light::set_range(float R)
 	if (fsimilar(range, R, EPS))
 		return;
 
-	const float eps = _max(range * 0.1f, EPS);
-	const bool need_spatial = !fsimilar(range, R, eps);
+	// Compare against the last spatialized range (not previous frame's range) so smoothly ramping
+	// lights like campfires (0m -> 8..12m in small per-frame steps) never freeze their spatial sphere at ~0.2m.
+	const float eps = _max(m_spatial_range * 0.1f, EPS);
+	const bool need_spatial = (m_spatial_range <= 0.f) || !fsimilar(m_spatial_range, R, eps);
 	range = R;
 	if (need_spatial)
 		spatial_move();
@@ -340,6 +343,7 @@ bool light::has_outdoor_light()
 
 void light::spatial_move()
 {
+	m_spatial_range = range;
 	switch (flags.type)
 	{
 		case IRender_Light::DIRECT: return;//sun ?

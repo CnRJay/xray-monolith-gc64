@@ -670,9 +670,9 @@ void CRenderTarget::phase_combine()
 			// Restore Viewport
 			set_viewport_size(HW.pContext, w, h);
 
-			// Save Frame
+			// Save Frame (use pSurface directly to avoid leaking 2 COM refs/frame from surface_get())
 			svp_copy_begin(SVP_CP_SCENE, rt_copy_bytes(rt_ssfx_water));
-			HW.pContext->CopyResource(rt_ssfx_water->pTexture->surface_get(), rt_ssfx_temp->pTexture->surface_get());
+			HW.pContext->CopyResource(rt_ssfx_water->pSurface, rt_ssfx_temp->pSurface);
 			svp_copy_end(SVP_CP_SCENE);
 
 			// Water SSR Blur
@@ -937,7 +937,8 @@ void CRenderTarget::phase_combine()
 	const bool native_temporal_wanted = (ps_r4_native_graphics != 0) &&
 		((ps_r4_upscaler >= 2) || (ps_r4_upscaler == 1 && ps_r4_native_taa != 0));
 	const bool native_taa_ready = (native_temporal_wanted && m_native_gfx && m_native_gfx->HasHiZThisFrame());
-	const bool legacy_taa_wanted = (ps_r4_native_graphics == 0) && RImplementation.o.ssfx_taa && (ps_ssfx_taa.x > 0);
+	// Allow SSS TAA to run cleanly whenever engine upscaling/Native TAA is disabled (r4_upscaler 0 or r4_native_taa 0)
+	const bool legacy_taa_wanted = (!native_temporal_wanted) && RImplementation.o.ssfx_taa && (ps_ssfx_taa.x > 0);
 
 	// pip the SVP runs TAA before motion blur + the lens paint so it reprojects with the SVP's own
 	// motion vectors, the main view keeps its TAA at the end (below)
@@ -1088,8 +1089,10 @@ void CRenderTarget::phase_combine()
         RCache.set_Stencil(FALSE);
     }
 	
+	const bool legacy_svp_frame_now = !Device.true_pip_on && (Device.m_rt_view.legacy_svp_frame || Device.m_SecondViewport.IsSVPFrame());
 	if ((native_taa_ready || legacy_taa_wanted || hwUpscalerReady || isScaledMain) &&
-		!(Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp))
+		!(Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp) &&
+		!legacy_svp_frame_now)
 	{
 		tm_beg(svp_stats::SEC_C_TAA);
 		phase_ssfx_taa();
@@ -1198,6 +1201,11 @@ void CRenderTarget::phase_combine()
 
 			RImplementation.render_Reticle();
 
+			RCache.set_Stencil(FALSE);
+			RCache.set_CullMode(CULL_CCW);
+			RCache.set_ColorWriteEnable();
+			u_setrt(rt_scene_aa, nullptr, nullptr, HW.secret_pBaseZB);
+
 			if (rt_Generic_temp && rt_Generic_temp->pTexture)
 				RCache.override_Texture(s_rtNameGenericTemp, rt_Generic_temp->pTexture);
 			if (rt_Generic_2 && rt_Generic_2->pTexture)
@@ -1206,6 +1214,10 @@ void CRenderTarget::phase_combine()
 				RCache.override_Texture(s_rtNameUpscaledPos, rt_upscaled_pos->pTexture);
 			if (rt_Heat && rt_Heat->pTexture)
 				RCache.override_Texture(s_rtNameHeat, scaledHeatOverride ? rt_upscaled_heat->pTexture : rt_Heat->pTexture);
+			if (rt_upscaled_heat && rt_upscaled_heat->pTexture)
+				RCache.override_Texture(s_rtNameUpscaledHeat, rt_upscaled_heat->pTexture);
+			else if (rt_Heat && rt_Heat->pTexture)
+				RCache.override_Texture(s_rtNameUpscaledHeat, rt_Heat->pTexture);
 		}
 		else
 		{

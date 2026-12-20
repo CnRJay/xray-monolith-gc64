@@ -544,8 +544,7 @@ void CRender::draw_sun_cascade_smap(u32 cascade_ind)
 	auto smap = useFarCache ? TargetMain->rt_smap_depth_far : Target->rt_smap_depth;
 	if (useFarCache)
 	{
-		SRVSManager.UnbindPSResource(smap->pTexture->get_SRView());
-		SRVSManager.Apply();
+		RCache.unbind_texture(smap->pTexture._get());
 	}
 	Target->phase_smap_spot_clear(smap);
 

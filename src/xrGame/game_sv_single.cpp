@@ -361,6 +361,17 @@ void game_sv_Single::restart_simulator(LPCSTR saved_game_name)
 	pApp->ls_tip[0] = '\0';
 	pApp->LoadBegin();
 	m_alife_simulator = xr_new<CALifeSimulator>(&server(), &options);
+	// Defense-in-depth: never spawn a different level's A-Life state into the currently loaded CFORM.
+	if (m_alife_simulator && Level().name().size() && alife().level_name().size() &&
+		0 != _stricmp(alife().level_name().c_str(), Level().name().c_str()))
+	{
+		Msg("! [QuickLoad] Level mismatch after simulator reload (loaded='%s', current='%s') - forcing full reconnect",
+			alife().level_name().c_str(), Level().name().c_str());
+		pApp->LoadEnd();
+		Engine.Event.Defer("kernel:disconnect");
+		Engine.Event.Defer("kernel:start", size_t(xr_strdup(*Level().m_caServerOptions)), size_t(xr_strdup(*Level().m_caClientOptions)));
+		return;
+	}
 	//	g_pGamePersistent->LoadTitle		("st_client_synchronising");
 	g_pGamePersistent->LoadTitle();
 	Device.PreCache(60, true, true);

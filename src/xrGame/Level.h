@@ -55,14 +55,14 @@ namespace file_transfer
 using models_set = xr_unordered_set<xr_string>;
 struct prefetch_event  
 {  
-    NET_Packet p;  
+    NET_Event ev;
 	models_set models;
     ALife::_OBJECT_ID id;
     bool hasAlifeObject;
     bool is_owned = false;
 };
 using prefetch_event_queue = xr_vector<prefetch_event>;
-using spawn_events_data_map = xr_unordered_flat_map<ALife::_OBJECT_ID, prefetch_event>;
+using spawn_events_data_map = xr_unordered_flat_map<ALife::_OBJECT_ID, bool>;
 
 class CLevel :
 	public IGame_Level,
@@ -262,6 +262,9 @@ public:
 public:
 	NET_Queue_Event* spawn_events = nullptr;
 	NET_Queue_Event* spawn_events_owned = nullptr;
+	xr_deque<NET_Event> m_pending_root_spawns;
+	xr_deque<NET_Event> m_pending_owned_spawns;
+	spawn_events_data_map m_pending_spawn_alife;
     spawn_events_data_map* spawn_events_data = nullptr;
 	prefetch_event_queue* prefetch_events = nullptr;
 	models_set* prefetched_models = nullptr;

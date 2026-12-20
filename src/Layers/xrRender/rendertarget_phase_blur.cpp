@@ -561,6 +561,8 @@ void CRenderTarget::phase_ssfx_water_waves()
 		RCache.set_Geometry(g_combine);
 		RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
+		// Unbind rt_ssfx_water_waves from RTV0 before GenerateMips so D3D11 never sees an RTV/SRV hazard
+		u_setrt(NULL, NULL, NULL, NULL);
 		if (rt_ssfx_water_waves->pTexture && rt_ssfx_water_waves->pTexture->get_SRView())
 			HW.pContext->GenerateMips(rt_ssfx_water_waves->pTexture->get_SRView());
 
@@ -633,21 +635,14 @@ bool CRenderTarget::phase_ssfx_build_terrain()
 #if defined(USE_DX11)
 	// Ensure all 4 terrain height/detail source textures have finished async loading before baking
 	// into $user$ssfx_terrain_h; otherwise apply_load() would bind NULL and permanently bake zeros.
-	extern xr_task_group textures_load_tasks;
 	bool allLoaded = true;
 	for (auto& entry : *E->passes[0]->T)
 	{
 		CTexture* T = entry.second._get();
-		if (!T || T->flags.bLoaded)
+		if (!T || T->IsLoaded())
 			continue;
 		allLoaded = false;
-		if (!T->flags.bLoading)
-		{
-			textures_load_tasks.run([T]()
-			{
-				T->Load();
-			});
-		}
+		T->QueueAsyncLoad();
 	}
 	if (!allLoaded)
 		return false;

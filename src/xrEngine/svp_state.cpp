@@ -549,7 +549,15 @@ void CSecondVPParams::SetOpticScopeMode(u8 mode)
 	if (previous == mode)
 		return;
 	if (!mode)
+	{
 		m_optic_scope_mode.store(0, std::memory_order_release);
+		SetSVPActive(false);
+		m_render_pass_is_svp = false;
+		isCamReady = false;
+		eyepiece.radius = 0.f;
+		objective.radius = 0.f;
+		svp_alt_sight = false;
+	}
 
 	xrCriticalSectionGuard guard(m_snapshot_lock);
 	ResetOpticConfigLocked();
