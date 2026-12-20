@@ -1275,6 +1275,13 @@ static class ssfx_pom : public R_constant_setup
 	}
 }    ssfx_pom;
 
+#if defined(USE_DX11)
+// Set during post-upscaling/post-TAA draws (HUD_AFTER_UPSCALING: 3D PDA pda_overlay, reflex reticles,
+// laser dots, and deferred legacy 3DSS scopes) so shaders that call ssfx_taa_jitter() do not shake
+// on top of the already-unjittered display-resolution frame.
+bool g_post_upscaling_suppress_jitter = false;
+#endif
+
 static class ssfx_jitter : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
@@ -1284,6 +1291,11 @@ static class ssfx_jitter : public R_constant_setup
 		float activeFlag = ps_ssfx_taa.x;
 
 #if defined(USE_DX11)
+		if (g_post_upscaling_suppress_jitter)
+		{
+			RCache.set_c(C, 0.0f, 0.0f, 0.0f, 0.0f);
+			return;
+		}
 		// SVP renders unjittered; skip main jitter on SVP pass so its gbuffer decode stays exact.
 		const bool isSvpPass = (Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp);
 		const bool engineTemporalActive = (ps_r4_native_graphics != 0) &&

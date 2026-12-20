@@ -1127,6 +1127,21 @@ void CRenderTarget::phase_combine()
 			RCache.override_Texture(s_rtNameHeat, rt_upscaled_heat->pTexture);
 	}
 
+	// Suppress ssfx_jitter for all post-upscaling/post-TAA draws (deferred 3DSS, eye overlays,
+	// and HUD_AFTER_UPSCALING: 3D PDA pda_overlay, reflex reticles, weapon laser dots) so shaders
+	// calling ssfx_taa_jitter() stay rock-solid on the unjittered display-resolution frame.
+	extern bool g_post_upscaling_suppress_jitter;
+	struct SPostUpscaleJitterGuard
+	{
+		bool prev;
+		explicit SPostUpscaleJitterGuard(bool active) : prev(g_post_upscaling_suppress_jitter)
+		{
+			if (active)
+				g_post_upscaling_suppress_jitter = true;
+		}
+		~SPostUpscaleJitterGuard() { g_post_upscaling_suppress_jitter = prev; }
+	} postUpscaleJitterGuard(!svp_pass_now);
+
 	// Deferred legacy 3DSS reticle pass (r__svpscope 0 + DLSS/FSR/Native TAA):
 	// Renders after upscaling/TAA at full display resolution so scopes sample crisp upscaled pixels
 	// and neither the magnified view nor the reticle is smeared by temporal accumulation.

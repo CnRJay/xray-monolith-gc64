@@ -34,6 +34,7 @@ struct SNativeUpscalerInputs
 	ID3D11ShaderResourceView* posSrv = nullptr;
 	ID3D11ShaderResourceView* motionVecSrv = nullptr;
 	ID3D11ShaderResourceView* exposureSrv = nullptr;
+	ID3D11ShaderResourceView* rawLensSrv = nullptr;
 
 	u32 frameIndex = 0;
 	u32 renderWidth = 0;
@@ -235,8 +236,11 @@ public:
 
 				if (ok)
 				{
+					const float jitterU = jx / float(_max(in.renderWidth, 1u));
+					const float jitterV = -jy / float(_max(in.renderHeight, 1u));
 					nativeGfx->ApplyUpscaledColorWithRCAS(outSrv, in.motionVecSrv, in.colorRtv,
-						in.displayWidth, in.displayHeight, in.sharpness, in.msaa);
+						in.displayWidth, in.displayHeight, in.sharpness, in.msaa,
+						in.rawLensSrv, jitterU, jitterV);
 					return true;
 				}
 			}
@@ -290,8 +294,11 @@ public:
 
 				if (ok)
 				{
+					const float jitterU = jx / float(_max(in.renderWidth, 1u));
+					const float jitterV = -jy / float(_max(in.renderHeight, 1u));
 					nativeGfx->ApplyUpscaledColorWithRCAS(outSrv, in.motionVecSrv, in.colorRtv,
-						in.displayWidth, in.displayHeight, in.sharpness, in.msaa);
+						in.displayWidth, in.displayHeight, in.sharpness, in.msaa,
+						in.rawLensSrv, jitterU, jitterV);
 					return true;
 				}
 			}

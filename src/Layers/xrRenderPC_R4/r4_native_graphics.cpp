@@ -2276,7 +2276,8 @@ bool CNativeGraphics::EnsureUpscaleOutput(u32 displayW, u32 displayH, bool isHDR
 }
 
 void CNativeGraphics::ApplyUpscaledColorWithRCAS(ID3D11ShaderResourceView* srcSrv, ID3D11ShaderResourceView* motionVecSrv,
-	ID3D11RenderTargetView* dstRtv, u32 displayW, u32 displayH, float sharpness, bool msaa)
+	ID3D11RenderTargetView* dstRtv, u32 displayW, u32 displayH, float sharpness, bool msaa,
+	ID3D11ShaderResourceView* rawLensSrv, float jitterU, float jitterV)
 {
 	if (!srcSrv || !dstRtv || !HW.pContext || displayW == 0 || displayH == 0)
 		return;
@@ -2286,10 +2287,11 @@ void CNativeGraphics::ApplyUpscaledColorWithRCAS(ID3D11ShaderResourceView* srcSr
 	PIX_EVENT(NATIVE_UPSCALER_RCAS_APPLY);
 
 	m_cbData.vScreenParams.set(float(displayW), float(displayH), 1.0f / float(displayW), 1.0f / float(displayH));
-	m_cbData.vTaaParams.set(1.0f, clampr(sharpness, 0.0f, 1.0f), 0.0f, 0.0f);
+	m_cbData.vTaaParams.set(rawLensSrv ? 2.0f : 1.0f, clampr(sharpness, 0.0f, 1.0f),
+		rawLensSrv ? jitterU : 0.0f, rawLensSrv ? jitterV : 0.0f);
 	UploadFrameCB();
 
-	SNativePassStateGuard guard(HW.pContext, 2u, true);
+	SNativePassStateGuard guard(HW.pContext, 3u, true);
 
 	ID3D11RenderTargetView* outRtv[1] = { dstRtv };
 	HW.pContext->OMSetRenderTargets(1, outRtv, nullptr);
@@ -2311,9 +2313,10 @@ void CNativeGraphics::ApplyUpscaledColorWithRCAS(ID3D11ShaderResourceView* srcSr
 	HW.pContext->GSSetShader(nullptr, nullptr, 0);
 	HW.pContext->PSSetShader(msaa ? m_psRcasApplyMsaa : m_psRcasApply, nullptr, 0);
 
-	ID3D11ShaderResourceView* psSrvs[2] = { srcSrv, motionVecSrv };
+	ID3D11ShaderResourceView* psSrvs[3] = { srcSrv, motionVecSrv, rawLensSrv };
 	HW.pContext->PSSetConstantBuffers(0, 1, &m_cbFrame);
-	HW.pContext->PSSetShaderResources(0, 2, psSrvs);
+	HW.pContext->PSSetShaderResources(0, 3, psSrvs);
+	HW.pContext->PSSetSamplers(0, 1, &m_smpLinearClamp);
 	HW.pContext->Draw(3, 0);
 }
 

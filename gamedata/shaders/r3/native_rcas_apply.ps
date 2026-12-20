@@ -6,6 +6,8 @@ Texture2DMS<float4> g_MotionVectors : register(t1);
 #else
 Texture2D<float4>   g_MotionVectors : register(t1);
 #endif
+Texture2D<float4> g_RawSceneColor : register(t2);
+SamplerState g_SmpLinear : register(s0);
 
 struct PSIn
 {
@@ -32,13 +34,14 @@ float4 main(PSIn i) : SV_Target
     float3 e = g_TaaColor.Load(int3(p, 0)).rgb;
 
     float sharpness = saturate(vTaaParams.y);
+    float2 mvUv = saturate(i.uv + vTaaParams.zw);
     float skipMask = 0.0f;
 #ifdef USE_MSAA
     uint mvW = 0, mvH = 0, mvS = 0;
     g_MotionVectors.GetDimensions(mvW, mvH, mvS);
     if (mvW > 0 && mvH > 0)
     {
-        int2 mvP = clamp(int2(i.uv * float2(mvW, mvH)), int2(0, 0), int2(mvW, mvH) - 1);
+        int2 mvP = clamp(int2(mvUv * float2(mvW, mvH)), int2(0, 0), int2(mvW, mvH) - 1);
         skipMask = g_MotionVectors.Load(mvP, 0).w;
     }
 #else
@@ -46,13 +49,25 @@ float4 main(PSIn i) : SV_Target
     g_MotionVectors.GetDimensions(mvW, mvH);
     if (mvW > 0 && mvH > 0)
     {
-        int2 mvP = clamp(int2(i.uv * float2(mvW, mvH)), int2(0, 0), int2(mvW, mvH) - 1);
+        int2 mvP = clamp(int2(mvUv * float2(mvW, mvH)), int2(0, 0), int2(mvW, mvH) - 1);
         skipMask = g_MotionVectors.Load(int3(mvP, 0)).w;
     }
 #endif
 
-    // Bypass sharpening when disabled or inside True PIP scope lens mask
-    if (sharpness < 0.01f || skipMask >= 0.25f)
+    // Hard-bypass DLSS/DLAA/FSR inside True PIP scope lens mask so neural temporal reconstruction
+    // never blurs the already-AA'd magnified scope image or fine reticle text.
+    if (skipMask >= 0.25f)
+    {
+        if (vTaaParams.x > 1.5f)
+        {
+            float3 rawLens = g_RawSceneColor.SampleLevel(g_SmpLinear, mvUv, 0.0f).rgb;
+            return float4(rawLens, 1.0f);
+        }
+        return float4(e, 1.0f);
+    }
+
+    // Bypass sharpening when disabled
+    if (sharpness < 0.01f)
         return float4(e, 1.0f);
 
     float3 b = g_TaaColor.Load(int3(clamp(p + int2( 0, -1), 0, dims - 1), 0)).rgb;
