@@ -490,6 +490,7 @@ void CRender::level_Unload()
 	if (TargetSVP && TargetSVP->m_native_gfx)
 		TargetSVP->m_native_gfx->InvalidateHistory();
 	UpdateSSFXTerrain_Textures = false;
+	ZeroMemory(MapTextures, sizeof(MapTextures));
 	if (TargetMain)
 		TargetMain->s_ssfx_terrain.destroy();
 	CMeshletManager::Instance().UnloadLevel();

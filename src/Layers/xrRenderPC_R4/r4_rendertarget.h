@@ -617,7 +617,7 @@ public:
 	void phase_ssfx_ao(); // AO
 	void phase_ssfx_il(); // IL
 	void phase_ssfx_special_pos(); // SSS24 Special Pos (No-HUD depth + MatID)
-	void phase_ssfx_build_terrain(); // SSS24 Terrain 4-layer height map bake
+	bool phase_ssfx_build_terrain(); // SSS24 Terrain 4-layer height map bake
 	void phase_ssfx_rain_ripples(); // SSS24 Dynamic rain ripples simulation
 	void set_viewport_size(ID3DDeviceContext* dev, float w, float h);
 

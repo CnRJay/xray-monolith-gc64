@@ -27,6 +27,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed ghosting and smearing around night vision tube edges, gasmask overlays, and held weapons when moving the camera quickly with DLAA, DLSS, FSR, or TAA
 - Fixed blurry True PIP scopes and reticles when using DLAA, DLSS, or FSR
 - Fixed 3D PDA screens, reflex sights, and weapon laser dots shaking when upscaling or TAA is enabled
+- Fixed terrain puddles and the SSS Parallax Water Level slider not responding when using DLSS/FSR scaling or after changing video settings
 - Fixed framerate drops and grass stutters after fast traveling across large maps like the Swamps
 
 ---
