@@ -2,7 +2,7 @@
 
 <br />
 
-# X-Ray Monolith: Next Gen
+# NextRay Engine
 
 ### High-FPS Multithreaded DirectX 11 Engine for S.T.A.L.K.E.R. Anomaly 1.5.3
 
