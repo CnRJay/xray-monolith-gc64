@@ -360,6 +360,7 @@ int ps_r4_native_ssr = 1;
 int ps_r4_native_ssr_quality = 1;
 float ps_r4_native_ssr_intensity = 1.0f;
 float ps_r4_native_ssr_max_roughness = 0.72f;
+float ps_r4_puddle_level_scale = 1.0f;
 int ps_r4_native_rain = 1;
 float ps_r4_native_rain_intensity = 1.0f;
 int ps_r4_native_taa = 1;
@@ -1830,6 +1831,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_native_ssr_quality", &ps_r4_native_ssr_quality, 0, 2);
 	CMD4(CCC_Float, "r4_native_ssr_intensity", &ps_r4_native_ssr_intensity, 0.0f, 2.0f);
 	CMD4(CCC_Float, "r4_native_ssr_max_roughness", &ps_r4_native_ssr_max_roughness, 0.1f, 0.95f);
+	CMD4(CCC_Float, "r4_puddle_level_scale", &ps_r4_puddle_level_scale, 0.0f, 4.0f);
 	CMD4(CCC_Integer, "r4_native_rain", &ps_r4_native_rain, 0, 1);
 	CMD4(CCC_Float, "r4_native_rain_intensity", &ps_r4_native_rain_intensity, 0.0f, 2.0f);
 	CMD4(CCC_Integer, "r4_native_taa", &ps_r4_native_taa, 0, 1);
@@ -2338,7 +2340,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "ssfx_terrain_pom_refine", &ps_ssfx_terrain_pom_refine, 0, 1);
 	CMD4(CCC_Integer, "ssfx_terrain_grass_align", &ps_ssfx_terrain_grass_align, 0, 1);
 	CMD4(CCC_Float, "ssfx_terrain_grass_slope", &ps_ssfx_terrain_grass_slope, 0, 1);
-	CMD4(CCC_Vector4, "ssfx_terrain_pom", &ps_ssfx_terrain_pom, Fvector4().set(0, 0, 0, 0), Fvector4().set(36, 60, 1, 2));
+	CMD4(CCC_Vector4, "ssfx_terrain_pom", &ps_ssfx_terrain_pom, Fvector4().set(0, 0, 0, 0), Fvector4().set(36, 60, 1, 4));
 
 	CMD4(CCC_Integer, "ssfx_bloom_use_presets", &ps_ssfx_bloom_use_presets, 0, 1);
 	CMD4(CCC_Vector4, "ssfx_bloom_1", &ps_ssfx_bloom_1, Fvector4().set(1, 1, 0, 0), Fvector4().set(10, 100, 100, 10));

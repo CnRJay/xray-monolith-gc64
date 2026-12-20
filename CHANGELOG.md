@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 **New**
 - Added a gameplay option to finish inserting the current shotgun shell before cancelling a reload (`g_shotgun_finish_shell_on_cancel`)
+- Added a Terrain Puddle Level Scale slider in Visual -> Native Graphics (`r4_puddle_level_scale`) so terrain texture packs like IXRTR or Misery can push puddle levels higher without resetting on map loads
 - Added a startup warning popup if you accidentally launch the wrong executable (like `AnomalyDX11AVX.exe` instead of `AnomalyDX11.exe`)
 
 **Fixes**
