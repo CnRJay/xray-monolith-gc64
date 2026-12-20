@@ -313,6 +313,7 @@ extern ECORE_API int ps_r4_native_ssr;
 extern ECORE_API int ps_r4_native_ssr_quality;
 extern ECORE_API float ps_r4_native_ssr_intensity;
 extern ECORE_API float ps_r4_native_ssr_max_roughness;
+extern ECORE_API float ps_r4_puddle_level_scale;
 extern ECORE_API int ps_r4_native_rain;
 extern ECORE_API float ps_r4_native_rain_intensity;
 extern ECORE_API int ps_r4_native_taa;

@@ -1921,6 +1921,12 @@
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_ssr_max_roughness_desc">
 		<text>Maximum surface roughness that receives reflections. Lowering this restricts SSR to wetter or shinier surfaces for higher FPS.\nDefault: 0.72. (r4_native_ssr_max_roughness)</text>
 	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_puddle_level_scale">
+		<text>Terrain Puddle Level Scale</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_puddle_level_scale_desc">
+		<text>Multiplies the SSS terrain puddle water level and saves to user.ltx so it never resets on map transitions. Raise above 1.0 for terrain texture packs with higher heightmaps (such as IXRTR or Misery), or lower below 1.0 for smaller puddles.\nDefault: 1.0. (r4_puddle_level_scale)</text>
+	</string>
 
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rain">
 		<text>Volumetric Rain</text>

@@ -1263,7 +1263,8 @@ static class ssfx_terrain_pom : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
 	{
-		RCache.set_c(C, ps_ssfx_terrain_pom);
+		RCache.set_c(C, ps_ssfx_terrain_pom.x, ps_ssfx_terrain_pom.y, ps_ssfx_terrain_pom.z,
+			ps_ssfx_terrain_pom.w * ps_r4_puddle_level_scale);
 	}
 }    ssfx_terrain_pom;
 
