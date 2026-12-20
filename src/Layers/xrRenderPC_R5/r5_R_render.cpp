@@ -1473,8 +1473,8 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 	if (!svp_pass && o.ssfx_terrain && o.ssfx_terrain_build &&
 		UpdateSSFXTerrain_Textures && Target->s_ssfx_terrain && Target->rt_ssfx_terrain_height)
 	{
-		UpdateSSFXTerrain_Textures = false;
-		Target->phase_ssfx_build_terrain();
+		if (Target->phase_ssfx_build_terrain())
+			UpdateSSFXTerrain_Textures = false;
 	}
 
 	// Deferred dynamic wet surfaces (rain occlusion SMAP + normal/gloss patching)

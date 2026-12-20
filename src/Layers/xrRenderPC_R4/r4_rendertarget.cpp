@@ -1047,6 +1047,16 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 
 	s_ssfx_ao.create(b_ssfx_ao, "ssfx_ao"); // SSR
 
+	// Recreate SSS24 terrain height build shader when TargetMain is rebuilt mid-level
+	// (e.g. DLSS/FSR dynamic render scale resize or vid_restart/device reset) so $user$ssfx_terrain_h
+	// is re-baked instead of staying cleared to zeros.
+	if (isMain && RImplementation.b_loaded && RImplementation.o.ssfx_terrain && RImplementation.o.ssfx_terrain_build &&
+		RImplementation.MapTextures[0][0] && b_ssfx_terrain)
+	{
+		s_ssfx_terrain.create(b_ssfx_terrain, "ssfx_terrain_build");
+		RImplementation.UpdateSSFXTerrain_Textures = true;
+	}
+
 	// SSS 23: Deprecated
 	/*string32 cskin_buffer;
 	for (int skin_num = 0; skin_num < 5; skin_num++)

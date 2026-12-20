@@ -1418,8 +1418,8 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 	if (!svp_pass && RImplementation.o.ssfx_terrain && RImplementation.o.ssfx_terrain_build &&
 		UpdateSSFXTerrain_Textures && Target->s_ssfx_terrain && Target->rt_ssfx_terrain_height)
 	{
-		UpdateSSFXTerrain_Textures = false;
-		Target->phase_ssfx_build_terrain();
+		if (Target->phase_ssfx_build_terrain())
+			UpdateSSFXTerrain_Textures = false;
 	}
 
 	if (ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF) && (!preExtracted || m_rt_rain))

@@ -486,7 +486,7 @@ public:
 	void phase_ssfx_ao();
 	void phase_ssfx_il();
 	void phase_ssfx_special_pos();
-	void phase_ssfx_build_terrain();
+	bool phase_ssfx_build_terrain();
 	void phase_ssfx_rain_ripples();
 	void phase_copy_to_backbuffer(const ref_rt& src);
 	void InvalidateNativeHistory();

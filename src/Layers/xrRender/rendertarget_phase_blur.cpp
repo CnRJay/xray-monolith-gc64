@@ -645,10 +645,37 @@ void CRenderTarget::phase_ssfx_special_pos()
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 }
 
-void CRenderTarget::phase_ssfx_build_terrain()
+bool CRenderTarget::phase_ssfx_build_terrain()
 {
 	if (!s_ssfx_terrain || !rt_ssfx_terrain_height)
-		return;
+		return false;
+
+	ShaderElement* E = s_ssfx_terrain->E[0]._get();
+	if (!E || E->passes.empty() || !E->passes[0] || !E->passes[0]->T)
+		return false;
+
+#if defined(USE_DX11)
+	// Ensure all 4 terrain height/detail source textures have finished async loading before baking
+	// into $user$ssfx_terrain_h; otherwise apply_load() would bind NULL and permanently bake zeros.
+	extern xr_task_group textures_load_tasks;
+	bool allLoaded = true;
+	for (auto& entry : *E->passes[0]->T)
+	{
+		CTexture* T = entry.second._get();
+		if (!T || T->flags.bLoaded)
+			continue;
+		allLoaded = false;
+		if (!T->flags.bLoading)
+		{
+			textures_load_tasks.run([T]()
+			{
+				T->Load();
+			});
+		}
+	}
+	if (!allLoaded)
+		return false;
+#endif
 
 	PIX_EVENT(phase_ssfx_build_terrain);
 	u32 Offset = 0;
@@ -656,9 +683,8 @@ void CRenderTarget::phase_ssfx_build_terrain()
 	float w = float(Device.m_rt_view.dwWidth);
 	float h = float(Device.m_rt_view.dwHeight);
 
-	set_viewport_size(HW.pContext, 2048.0f, 2048.0f);
-
 	u_setrt(rt_ssfx_terrain_height, nullptr, nullptr, nullptr);
+	set_viewport_size(HW.pContext, 2048.0f, 2048.0f);
 	RCache.set_CullMode(CULL_NONE);
 	RCache.set_Stencil(FALSE);
 
@@ -673,9 +699,13 @@ void CRenderTarget::phase_ssfx_build_terrain()
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
+#if defined(USE_DX11)
+	RCache.set_RT(nullptr, 0);
+#endif
 	SSFX_GEN_MIPS(rt_ssfx_terrain_height);
 
 	set_viewport_size(HW.pContext, w, h);
+	return true;
 }
 
 void CRenderTarget::phase_ssfx_rain_ripples()

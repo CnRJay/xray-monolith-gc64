@@ -464,6 +464,7 @@ void CRender::level_Unload()
 	GMBaseSVP.clear();
 	GMRainWet.clear();
 	UpdateSSFXTerrain_Textures = false;
+	ZeroMemory(MapTextures, sizeof(MapTextures));
 	if (TargetMain)
 		TargetMain->s_ssfx_terrain.destroy();
 	for (sun::cascade& cascade : m_sun_cascades)

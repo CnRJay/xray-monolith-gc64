@@ -387,6 +387,16 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 	if (RImplementation.o.ssfx_ao || RImplementation.o.ssfx_il)
 		s_ssfx_ao.create(b_ssfx_ao, "ssfx_ao");
 
+	// Recreate SSS24 terrain height build shader when TargetMain is rebuilt mid-level
+	// (e.g. DLSS/FSR dynamic render scale resize or vid_restart/device reset) so $user$ssfx_terrain_h
+	// is re-baked instead of staying cleared to zeros.
+	if (isMain && RImplementation.b_loaded && RImplementation.o.ssfx_terrain && RImplementation.o.ssfx_terrain_build &&
+		RImplementation.MapTextures[0][0] && b_ssfx_terrain)
+	{
+		s_ssfx_terrain.create(b_ssfx_terrain, "ssfx_terrain_build");
+		RImplementation.UpdateSSFXTerrain_Textures = true;
+	}
+
 	if (isMain)
 	{
 		const s32 saved_skinning = Engine.External.GetSkinningMode();
