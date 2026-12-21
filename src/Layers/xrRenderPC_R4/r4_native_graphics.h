@@ -75,7 +75,7 @@ public:
 	void ApplyNightContactShadowsToScene(ID3D11RenderTargetView* sceneRtv, ID3D11ShaderResourceView* posSrv,
 		u32 width, u32 height, bool msaa);
 
-	// Tier 2: Intel XeGTAO + Bent Normals (Hi-Z horizon search + bilateral/temporal denoise)
+	// Tier 2: Intel XeGTAO (Hi-Z horizon search + bilateral/temporal denoise)
 	void DispatchGTAO(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* motionVecSrv,
 		bool msaa, bool isSVP);
 
@@ -286,7 +286,7 @@ private:
 	ID3D11ShaderResourceView* m_hizMipSrvs[MAX_HIZ_MIPS]{};
 	ID3D11UnorderedAccessView* m_hizMipUavs[MAX_HIZ_MIPS]{};
 
-	// Tier 2: XeGTAO + Bent Normals buffers (R16G16B16A16_FLOAT)
+	// Tier 2: XeGTAO buffers (raw R16_FLOAT visibility + double-buffered RGBA16F signed depth / visibility history)
 	ID3D11Texture2D* m_gtaoRawTex = nullptr;
 	ID3D11ShaderResourceView* m_gtaoRawSrv = nullptr;
 	ID3D11UnorderedAccessView* m_gtaoRawUav = nullptr;

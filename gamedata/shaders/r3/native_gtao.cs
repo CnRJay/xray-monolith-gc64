@@ -12,7 +12,18 @@ Texture3D<float4>   g_STBN          : register(t2);
 
 SamplerState g_SmpPoint : register(s0);
 
-RWTexture2D<float4> g_GtaoOut : register(u0);
+RWTexture2D<float> g_GtaoOut : register(u0);
+
+// Raise the horizon to the sample, or let it sink a little when a nearby sample shows open space
+// behind the current occluder. Solid walls keep raising it, so only wires, branches and fence bars
+// lose the wide dark halo a plain max() gives them.
+static const float THIN_OCCLUDER_DECAY = 0.30f;
+
+float UpdateHorizon(float horizon, float lowHorizon, float sampleCos, float weight)
+{
+    float s = lerp(lowHorizon, sampleCos, weight);
+    return (s >= horizon) ? s : lerp(horizon, max(sampleCos, lowHorizon), weight * THIN_OCCLUDER_DECAY);
+}
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID)
@@ -36,7 +47,7 @@ void main(uint3 id : SV_DispatchThreadID)
     float maxDist = vGtaoExtra.x;
     if (viewZ <= 0.001f || viewZ >= maxDist || isnan(viewZ) || isinf(viewZ))
     {
-        g_GtaoOut[id.xy] = float4(0.5f, 0.5f, 1.0f, 1.0f);
+        g_GtaoOut[id.xy] = 1.0f;
         return;
     }
 
@@ -71,7 +82,6 @@ void main(uint3 id : SV_DispatchThreadID)
     float maxMip = max(vMisc.x - 1.0f, 0.0f);
 
     float visibilitySum = 0.0f;
-    float3 bentNormalAccum = float3(0.0f, 0.0f, 0.0f);
 
     [loop]
     for (uint slice = 0; slice < sliceCount; ++slice)
@@ -149,9 +159,8 @@ void main(uint3 id : SV_DispatchThreadID)
                     if (dist0 > 1e-4f)
                     {
                         float hCos0 = dot(delta0, viewVec) / dist0;
-                        // Smooth radius falloff + thin-occluder thickness heuristic eliminates dark halos behind weapons & trees
-                        float weight0 = saturate((effWorldRadius - dist0) * invFalloffRange);
-                        horizonCos0 = max(horizonCos0, lerp(lowHorizonCos0, hCos0, weight0));
+                        horizonCos0 = UpdateHorizon(horizonCos0, lowHorizonCos0, hCos0,
+                            saturate((effWorldRadius - dist0) * invFalloffRange));
                     }
                 }
             }
@@ -188,8 +197,8 @@ void main(uint3 id : SV_DispatchThreadID)
                     if (dist1 > 1e-4f)
                     {
                         float hCos1 = dot(delta1, viewVec) / dist1;
-                        float weight1 = saturate((effWorldRadius - dist1) * invFalloffRange);
-                        horizonCos1 = max(horizonCos1, lerp(lowHorizonCos1, hCos1, weight1));
+                        horizonCos1 = UpdateHorizon(horizonCos1, lowHorizonCos1, hCos1,
+                            saturate((effWorldRadius - dist1) * invFalloffRange));
                     }
                 }
             }
@@ -220,11 +229,6 @@ void main(uint3 id : SV_DispatchThreadID)
         float iarc0 = (cosNorm + 2.0f * h0 * sin(n) - cos(2.0f * h0 - n)) * 0.25f;
         float iarc1 = (cosNorm + 2.0f * h1 * sin(n) - cos(2.0f * h1 - n)) * 0.25f;
         visibilitySum += projNormalLen * (iarc0 + iarc1);
-
-        // Analytical bent-normal direction within the unoccluded horizon wedge
-        float bentAngle = 0.5f * (h0 + h1);
-        float3 bentDir = viewVec * cos(bentAngle) + normalize(orthoDir) * sin(bentAngle);
-        bentNormalAccum += bentDir * projNormalLen;
     }
 
     float visibility = saturate(visibilitySum / float(sliceCount));
@@ -238,9 +242,5 @@ void main(uint3 id : SV_DispatchThreadID)
     float occFloor = isHud ? max(minOcc, 0.30f) : (isFlora ? max(minOcc, 0.26f) : minOcc);
     visibility = max(visibility, occFloor);
 
-    float3 bentNormal = (dot(bentNormalAccum, bentNormalAccum) > 1e-5f)
-        ? normalize(bentNormalAccum)
-        : viewNormal;
-
-    g_GtaoOut[id.xy] = float4(bentNormal * 0.5f + 0.5f, saturate(visibility));
+    g_GtaoOut[id.xy] = saturate(visibility);
 }

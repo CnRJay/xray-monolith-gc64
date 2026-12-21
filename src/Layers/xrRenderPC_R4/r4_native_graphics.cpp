@@ -932,8 +932,8 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	const u32 halfW = (width + 1u) / 2u;
 	const u32 halfH = (height + 1u) / 2u;
 
-	// XeGTAO + Bent Normal buffers (half-res trace raw buffer, full-res edge-aware bilateral upsample & history)
-	if (!CreateTex2DUavSrv(halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_gtaoRawTex, &m_gtaoRawSrv, &m_gtaoRawUav) ||
+	// XeGTAO buffers (half-res raw visibility, full-res edge-aware bilateral upsample & history)
+	if (!CreateTex2DUavSrv(halfW, halfH, DXGI_FORMAT_R16_FLOAT, &m_gtaoRawTex, &m_gtaoRawSrv, &m_gtaoRawUav) ||
 		!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_gtaoResolvedTex[0], &m_gtaoResolvedSrv[0], &m_gtaoResolvedUav[0]) ||
 		!CreateTex2DUavSrv(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, &m_gtaoResolvedTex[1], &m_gtaoResolvedSrv[1], &m_gtaoResolvedUav[1]))
 	{
@@ -998,7 +998,7 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	const FLOAT neutralShadow[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 	const FLOAT neutralContactHist[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
 	const FLOAT zero4[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-	HW.pContext->ClearUnorderedAccessViewFloat(m_gtaoRawUav, neutralGtao);
+	HW.pContext->ClearUnorderedAccessViewFloat(m_gtaoRawUav, neutralShadow);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_gtaoResolvedUav[0], neutralGtao);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_gtaoResolvedUav[1], neutralGtao);
 	HW.pContext->ClearUnorderedAccessViewFloat(m_contactRawUav, neutralShadow);
