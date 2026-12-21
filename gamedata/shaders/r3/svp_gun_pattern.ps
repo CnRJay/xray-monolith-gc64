@@ -1,0 +1,13 @@
+// Leaves every second scope pixel to the world while the weapon draws, then puts the world depth back
+#include "common.h"
+
+Texture2D rt_tempzb;
+
+uniform float4 svp_gun_params; // x restore
+
+float main(v2p_TL I) : SV_Depth
+{
+	int2 px = int2(I.HPos.xy);
+	clip(((px.x + px.y) & 1) ? -1.0f : 1.0f);
+	return svp_gun_params.x > 0.5f ? rt_tempzb.Load(int3(px, 0)).x : 0.0f;
+}

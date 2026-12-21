@@ -661,16 +661,16 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 	// SVP target builds $id-suffixed RTs and remaps them over the stock names in SetActive
 	// for the main target (name == nullptr) createUnique is a verbatim passthrough to rt.create
 	const bool isMain = (name == nullptr);
-	auto createUnique = [this, isMain, name](LPCSTR Name, u32 cw, u32 ch, D3DFORMAT f, u32 sc = 1, bool uav = false) -> ref_rt
+	auto createUnique = [this, isMain, name](LPCSTR Name, u32 cw, u32 ch, D3DFORMAT f, u32 sc = 1, bool uav = false, bool mips = false) -> ref_rt
 	{
 		ref_rt rt;
 		if (isMain)
-			rt.create(Name, cw, ch, f, sc, uav);
+			rt.create(Name, cw, ch, f, sc, uav, mips);
 		else
 		{
 			string256 rtname;
 			xr_sprintf(rtname, "%s$%s", Name, name);
-			rt.create(rtname, cw, ch, f, sc, uav);
+			rt.create(rtname, cw, ch, f, sc, uav, mips);
 		}
 		// remap entry, stock-named texture -> this target's RT, SetActive surface_sets the texture
 		// to rt->pSurface so the deferred shaders sample the active viewport, main restores the stock
@@ -864,6 +864,13 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 			rt_svp_nb_q4 = createUnique("$user$svp_nb_q4", q4W, q4H, D3DFMT_R16F);
 			rt_svp_nb_tile0 = createUnique("$user$svp_nb_tile0", tileW, tileH, D3DFMT_R16F);
 			rt_svp_nb_tile1 = createUnique("$user$svp_nb_tile1", tileW, tileH, D3DFMT_R16F);
+
+			const u32 gunW = (w + 1u) / 2u;
+			const u32 gunH = (h + 1u) / 2u;
+			rt_svp_gun = createUnique("$user$svp_gun", gunW, gunH, rt_Color->fmt, 1, false, true);
+			rt_svp_gun_size = createUnique("$user$svp_gun_size", gunW, gunH, D3DFMT_R16F);
+			rt_svp_gun_blur = createUnique("$user$svp_gun_blur", gunW, gunH, rt_Color->fmt);
+			rt_svp_gun_tmp = createUnique("$user$svp_gun_tmp", w, h, D3DFMT_A16B16G16R16F);
 		}
 
 		// TODO: R11G11B10F? needs another horrible hack + cast + update to converter function

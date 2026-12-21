@@ -1,0 +1,36 @@
+// Lifts the weapon out of the scope image at half size, premultiplied color with coverage and its blur radius
+#include "common.h"
+#include "svp_gun_common.h"
+
+Texture2D s_gun_image;
+Texture2D s_gun_pos;
+Texture2D rt_tempzb;
+
+uniform float4 svp_gun_params; // x focus m, y thin-lens k px*m, z max radius px
+
+struct gun_out
+{
+	float4 color : SV_Target0;
+	float4 size : SV_Target1;
+};
+
+gun_out main(v2p_TL I)
+{
+	gun_out o;
+	o.color = 0.0f;
+	o.size = 0.0f;
+	int2 base = int2(I.HPos.xy) * 2;
+	[unroll]
+	for (int i = 0; i < 2; ++i)
+	{
+		int3 px = int3(base + int2(i, 1 - i), 0); // the two weapon pixels of the block
+		if (svp_gun_depth(rt_tempzb.Load(px).x))
+		{
+			float z = max(s_gun_pos.Load(px).z, 0.05f);
+			float coc = svp_gun_params.y * max(1.0f / z - 1.0f / svp_gun_params.x, 0.0f);
+			o.color += float4(s_gun_image.Load(px).rgb, 1.0f) * 0.5f;
+			o.size.x = max(o.size.x, clamp(coc, 1.0f, svp_gun_params.z));
+		}
+	}
+	return o;
+}

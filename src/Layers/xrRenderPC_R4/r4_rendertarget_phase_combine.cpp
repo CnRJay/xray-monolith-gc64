@@ -954,11 +954,15 @@ void CRenderTarget::phase_combine()
 
 	// pip the SVP runs TAA before motion blur + the lens paint so it reprojects with the SVP's own
 	// motion vectors, the main view keeps its TAA at the end (below)
+	if (svp_pass)
+		svp_gun_split();
 	if ((native_taa_ready || legacy_taa_wanted) &&
 		Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp && !svp_dlss_skip_aa)
 	{
 		phase_ssfx_taa();
 	}
+	if (svp_pass)
+		svp_gun_composite();
 
 	// pip r__svp_skip_motionblur drops motion blur on the scope pass, magnified blur is an artifact
 	if (RImplementation.o.ssfx_motionblur && ps_ssfx_motionblur.y > 0 && !svp_dlss_skip_aa

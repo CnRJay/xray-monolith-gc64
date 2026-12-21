@@ -1298,6 +1298,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 				const auto& svp_mat = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.matrices[1] : Device.matrices[1];
 				RCache.set_xform_view(svp_mat.mView);
 				RCache.set_xform_project(svp_mat.mProjectHud);
+				Target->svp_gun_fade_begin();
 				rmNear();
 				extern bool g_svp_hud_frozen_pass;
 				extern bool g_svp_hud_history_write;
@@ -1311,6 +1312,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 				g_svp_hud_frozen_pass = frozen_was;
 				g_svp_hud_history_write = history_was;
 				rmNormal();
+				Target->svp_gun_fade_end();
 				RCache.set_xform_project(svp_mat.mProject);
 			}
 			else

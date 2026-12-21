@@ -16,6 +16,24 @@ static float svp_objective_mm()
 	return Device.m_SecondViewport.svp_opt_obj_mm;
 }
 
+// thin-lens blur of the scope objective, y = k in px*m (CoC px = k * (1/z - 1/focus)), maxR at the svp near plane
+void svp_near_coc(float w, float h, float& focus, float& k, float& maxR)
+{
+	extern float ps_r__svp_near_blur;
+	extern float ps_r__svp_focus_m;
+	const bool on_rt = CRenderThread::IsOnRenderThread();
+	const float omm = on_rt ? Device.m_rt_view.svp_opt_obj_mm : svp_objective_mm();
+	const float A = (omm > 0.01f) ? omm * 0.001f : 0.024f; // typical 24mm when no per-scope data
+	const float raw_fov = on_rt ? Device.m_rt_view.svp_fov : Device.m_SecondViewport.svp_fov;
+	const float vfov = (raw_fov > 0.01f) ? raw_fov : 0.35f;
+	k = A * h / vfov * _min(ps_r__svp_near_blur, 3.f);
+	focus = _max(ps_r__svp_focus_m, 1.f);
+	// max radius is the physical coc at the svp near plane capped at the inscribed disc
+	const float z_near = on_rt ? Device.m_rt_view.svp_near : Device.m_SecondViewport.svp_near;
+	const float coc_near = k * _max(1.f / _max(z_near, 0.05f) - 1.f / focus, 0.f);
+	maxR = _min(coc_near, 0.5f * _min(w, h));
+}
+
 // pip near-field defocus pass, true when it dispatched else the caller copies
 bool CRenderTarget::svp_nearblur_pass()
 {
@@ -57,15 +75,9 @@ bool CRenderTarget::svp_nearblur_pass()
 			const float w = float(Width), h = float(Height);
 
 			// near-field defocus by the real thin-lens CoC of the objective aperture
-			// y = k in px*m (CoC px = k * (1/z - 1/focus))
-			extern float ps_r__svp_focus_m;
 			const bool on_rt = CRenderThread::IsOnRenderThread();
-			const float omm = on_rt ? Device.m_rt_view.svp_opt_obj_mm : svp_objective_mm();
-			const float A = (omm > 0.01f) ? omm * 0.001f : 0.024f; // typical 24mm when no per-scope data
-			const float raw_fov = on_rt ? Device.m_rt_view.svp_fov : Device.m_SecondViewport.svp_fov;
-			const float vfov = (raw_fov > 0.01f) ? raw_fov : 0.35f;
-			const float k = A * h / vfov * _min(ps_r__svp_near_blur, 3.f);
-			const float focus = _max(ps_r__svp_focus_m, 1.f);
+			float focus, k, maxR;
+			svp_near_coc(w, h, focus, k, maxR);
 			// the near field ends at the real muzzle, per weapon, clamped to the old design bound
 			float md = 1.5f;
 			CSecondVPParams::WeaponPoseSnapshot pose;
@@ -75,10 +87,6 @@ bool CRenderTarget::svp_nearblur_pass()
 				&& pose.frame == cur_frame && pose.session == Device.GetRenderSVPSession()
 				&& pose.muzzle_pos.square_magnitude() > EPS)
 				md = clampr(pose.muzzle_pos.distance_to(cam_pos), 0.5f, 3.f);
-			// max radius is the physical coc at the svp near plane capped at the inscribed disc
-			const float z_near = on_rt ? Device.m_rt_view.svp_near : Device.m_SecondViewport.svp_near;
-			const float coc_near = k * _max(1.f / _max(z_near, 0.05f) - 1.f / focus, 0.f);
-			const float maxR = _min(coc_near, 0.5f * _min(w, h));
 
 			auto drawFsTri = [](float tw, float th)
 			{
