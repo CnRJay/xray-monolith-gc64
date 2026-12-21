@@ -155,6 +155,7 @@ public:
 
 	// Neutral-cleared named mod/SSFX compatibility RTs
 	ref_rt rt_tempzb;
+	ref_rt rt_scope_opening; // 3DSS lens opening mask, main target with PIP off
 	ref_rt rt_ssao_temp;
 	ref_rt rt_half_depth;
 	ref_rt rt_ssfx;
@@ -257,6 +258,8 @@ public:
 	ref_shader s_ssfx_water_ssr;
 	ref_shader s_ssfx_water;
 	ref_shader s_ssfx_water_blur;
+	ref_shader s_scope_opening_depth;
+	u32 m_scope_opening_frame = u32(-1);
 	ref_shader s_ssfx_ao;
 	ref_shader s_ssfx_special_pos;
 	ref_shader s_ssfx_terrain;
@@ -380,6 +383,9 @@ public:
 	xrDX12::CDx12RenderTarget* GetScaledDepthRt() const { return (rt_scaledDepth && rt_scaledDepth->pSurface) ? rt_scaledDepth->pSurface->renderTarget : nullptr; }
 	void SwitchToDisplayResolution();
 	void SwitchToRenderResolution();
+	ID3DRenderTargetView* scope_opening_begin();
+	bool scope_opening_ready() const;
+	void scope_opening_depth(bool restore);
 	void EnsureScopeShaders();
 	void phase_scope_debug();
 	void stamp_svp_corner_mask();

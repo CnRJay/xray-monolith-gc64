@@ -206,6 +206,7 @@
     <ClCompile Include="..\xrRender\svp_hud_latch.cpp" />
     <ClCompile Include="..\xrRender\svp_lens_detect.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\svp_target.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\scope_opening.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\svp_optics.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\svp_nearblur.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\svp_nvg.cpp" />
