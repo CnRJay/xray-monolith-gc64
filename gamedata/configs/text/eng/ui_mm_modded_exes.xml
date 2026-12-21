@@ -2031,6 +2031,12 @@
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_quality_desc">
 		<text>Fast skips expensive secondary effects inside the scope lens for higher FPS while aiming. Full Quality runs every effect inside the scope.\nDefault: Fast. (r__svp_quality)</text>
 	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_gun_fade">
+		<text>Weapon Fade in Scope</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_gun_fade_desc">
+		<text>Makes your gun and its attachments see-through inside the scope and fades them out as you zoom in. Set to 0 for a solid gun.\nDefault: 1.00. (r__svp_gun_fade)</text>
+	</string>
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_skip_grass">
 		<text>Skip Near Grass in Scope</text>
 	</string>

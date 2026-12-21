@@ -1,0 +1,12 @@
+// Blends the blurred weapon over the finished world image
+#include "common.h"
+
+Texture2D s_gun;
+
+float4 main(v2p_TL I) : SV_Target
+{
+	float2 dims;
+	s_gun.GetDimensions(dims.x, dims.y);
+	float2 margin = 0.5f / dims;
+	return s_gun.SampleLevel(smp_base, clamp(I.HPos.xy * 0.5f / dims, margin, 1.0f - margin), 0);
+}

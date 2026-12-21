@@ -75,11 +75,11 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 		return out;
 	};
 
-	auto createMappedRT = [&](ref_rt& rt, const char* canonicalName, u32 rw, u32 rh, D3DFORMAT fmt, bool useUAV = false)
+	auto createMappedRT = [&](ref_rt& rt, const char* canonicalName, u32 rw, u32 rh, D3DFORMAT fmt, bool useUAV = false, bool mips = false)
 	{
 		string256 actualName;
 		makeSuffix(canonicalName, actualName);
-		rt.create(actualName, rw, rh, fmt, 1, useUAV);
+		rt.create(actualName, rw, rh, fmt, 1, useUAV, mips);
 		if (DEV && rt)
 		{
 			ref_texture canonicalTex;
@@ -122,7 +122,7 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 			rt_smap_cache.create("$user$smap_cache", smapSize * 2, smapSize, D3DFMT_D24S8);
 		// 3D PDA UI is copied directly from the swapchain backbuffer, so keep rt_ui_pda at native display resolution
 		rt_ui_pda.create(r2_RT_ui, dispW, dispH, D3DFMT_A8R8G8B8);
-		rt_tempzb.create("$user$temp_zb", dwWidth, dwHeight, D3DFMT_D24S8);
+		createMappedRT(rt_tempzb, "$user$temp_zb", dwWidth, dwHeight, D3DFMT_D24S8);
 		rt_scope_opening.create("$user$scope_opening", dwWidth, dwHeight, D3DFMT_L8);
 		createMappedRT(rt_secondVP, r2_RT_secondVP, dwWidth, dwHeight, ldrFmt);
 
@@ -146,6 +146,14 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 		createMappedRT(rt_svp_nb_q4, "$user$svp_nb_q4", q4W, q4H, D3DFMT_R16F);
 		createMappedRT(rt_svp_nb_tile0, "$user$svp_nb_tile0", tileW, tileH, D3DFMT_R16F);
 		createMappedRT(rt_svp_nb_tile1, "$user$svp_nb_tile1", tileW, tileH, D3DFMT_R16F);
+
+		const u32 gunW = (dwWidth + 1u) / 2u;
+		const u32 gunH = (dwHeight + 1u) / 2u;
+		createMappedRT(rt_tempzb, "$user$temp_zb", dwWidth, dwHeight, D3DFMT_D24S8);
+		createMappedRT(rt_svp_gun, "$user$svp_gun", gunW, gunH, ldrFmt, false, true);
+		createMappedRT(rt_svp_gun_size, "$user$svp_gun_size", gunW, gunH, D3DFMT_R16F);
+		createMappedRT(rt_svp_gun_blur, "$user$svp_gun_blur", gunW, gunH, ldrFmt);
+		createMappedRT(rt_svp_gun_tmp, "$user$svp_gun_tmp", dwWidth, dwHeight, D3DFMT_A16B16G16R16F);
 		if (RImplementation.TargetMain)
 			rt_smap_depth = RImplementation.TargetMain->rt_smap_depth;
 	}

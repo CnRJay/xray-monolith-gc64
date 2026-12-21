@@ -99,6 +99,14 @@ public:
 	ref_rt rt_svp_nb_q4;
 	ref_rt rt_svp_nb_tile0;
 	ref_rt rt_svp_nb_tile1;
+	ref_rt rt_svp_gun;      // half-size weapon lifted out of the scope image, with mips
+	ref_rt rt_svp_gun_size; // half-size blur radius of that weapon
+	ref_rt rt_svp_gun_blur; // half-size blurred weapon with its opacity
+	ref_rt rt_svp_gun_tmp;  // copy of the positions or motion vectors while they are filled
+	u32 m_svp_gun_frame = u32(-1);
+	int m_svp_gun_mode = 0;
+	float m_svp_gun_opacity = 1.f;
+	bool m_svp_gun_split = false;
 	xr_vector<std::pair<ref_texture, ref_rt>> RenderTargetRemaps;
 
 	// Display-resolution upscaler & 3DSS targets (Main only)
@@ -278,6 +286,12 @@ public:
 	ref_shader s_scope_lensfx;
 	ref_shader s_svp_nearblur;
 	ref_shader s_svp_nearblur_tile;
+	ref_shader s_svp_gun_pattern; // see-through weapon in the scope image
+	ref_shader s_svp_gun_extract;
+	ref_shader s_svp_gun_blur;
+	ref_shader s_svp_gun_fill_color;
+	ref_shader s_svp_gun_fill_data;
+	ref_shader s_svp_gun_composite;
 	ref_shader s_svp_distort_stamp;
 	ref_shader s_svp_taa_stamp;
 	ref_texture t_svp_nearblur_src;
@@ -392,6 +406,13 @@ public:
 	void stamp_svp_corner_mask();
 	void phase_svp_capture();
 	bool svp_nearblur_pass();
+	void svp_gun_fade_begin();
+	void svp_gun_fade_end();
+	bool svp_gun_blended() const;
+	bool svp_gun_hidden() const;
+	void svp_gun_pattern(bool restore);
+	void svp_gun_split();
+	void svp_gun_composite();
 	void draw_scope(ref_shader se, std::function<void()> bind);
 	void svp_objective_hud_prepare(bool svp_follows);
 	void svp_objective_hud_report();

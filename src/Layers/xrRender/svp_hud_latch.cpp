@@ -616,6 +616,9 @@ void CDSGraphManager::svp_classify_objective_hud(dxRender_Visual* visual, Fmatri
 }
 
 // pip drain only the weapon list into the scope image, the caller owns the view/projection
+// the faded out weapon still has to be measured for the objective camera
+bool g_svp_hud_measure_only = false;
+
 void CDSGraphManager::r_dsgraph_render_hud_svp()
 {
 	PROF_EVENT("r_dsgraph_render_hud_svp");
@@ -983,11 +986,14 @@ void CDSGraphManager::r_dsgraph_render_hud_svp()
 					}
 				}
 			}
-			RCache.set_Element(item.pSE);
-			RCache.set_xform_world(*svp_pose_of(item.pMatrix));
-			RImplementation.apply_object(item.pObject);
-			RImplementation.apply_lmaterial();
-			V->Render(svp_drain_lod(item.ssa, V->vis.sphere.R));
+			if (!g_svp_hud_measure_only)
+			{
+				RCache.set_Element(item.pSE);
+				RCache.set_xform_world(*svp_pose_of(item.pMatrix));
+				RImplementation.apply_object(item.pObject);
+				RImplementation.apply_lmaterial();
+				V->Render(svp_drain_lod(item.ssa, V->vis.sphere.R));
+			}
 #if RENDER == R_R4 || RENDER == R_R5
 			extern void svp_objective_hud_note_draw(u8);
 			svp_objective_hud_note_draw(item.hud_role);

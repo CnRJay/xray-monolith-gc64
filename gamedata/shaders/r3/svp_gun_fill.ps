@@ -1,0 +1,25 @@
+// Replaces the weapon pixels with the world around them, those neighbours never hold the weapon
+#include "common.h"
+#include "svp_gun_common.h"
+
+Texture2D s_fill;
+Texture2D rt_tempzb;
+
+uniform float4 svp_gun_params; // x average the neighbours, 0 takes one
+
+float4 main(v2p_TL I) : SV_Target
+{
+	int2 px = int2(I.HPos.xy);
+	clip(((px.x + px.y) & 1) ? 1.0f : -1.0f);
+	clip(svp_gun_depth(rt_tempzb.Load(int3(px, 0)).x) ? 1.0f : -1.0f);
+
+	int2 dims;
+	s_fill.GetDimensions(dims.x, dims.y);
+	// mirrored at the border, so the neighbour keeps the world side of the pattern
+	int2 lo = int2(px.x > 0 ? px.x - 1 : px.x + 1, px.y > 0 ? px.y - 1 : px.y + 1);
+	int2 hi = int2(px.x + 1 < dims.x ? px.x + 1 : px.x - 1, px.y + 1 < dims.y ? px.y + 1 : px.y - 1);
+	float4 a = s_fill.Load(int3(lo.x, px.y, 0));
+	if (svp_gun_params.x < 0.5f)
+		return a;
+	return (a + s_fill.Load(int3(hi.x, px.y, 0)) + s_fill.Load(int3(px.x, lo.y, 0)) + s_fill.Load(int3(px.x, hi.y, 0))) * 0.25f;
+}

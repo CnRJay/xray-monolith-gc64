@@ -1,0 +1,59 @@
+// Spreads each weapon pixel over its thin lens disc, so close parts turn into a faint veil
+#include "common.h"
+
+Texture2D s_gun;
+Texture2D s_gun_size;
+
+uniform float4 svp_gun_params; // x opacity, y max radius px, z round eyepiece, w image height px
+
+#define GUN_TAPS 48
+
+float4 main(v2p_TL I) : SV_Target
+{
+	float2 dims;
+	s_gun_size.GetDimensions(dims.x, dims.y);
+	float2 uv = I.HPos.xy / dims;
+	if (svp_gun_params.z > 0.5f && length((uv - 0.5f) * 2.0f) > 1.1f)
+		return 0.0f;
+
+	// everything below is in half size pixels
+	float R = max(svp_gun_params.y * 0.5f, 0.5f) + 0.5f; // reaches past the soft edge of the largest disc
+	float ign = frac(52.9829189f * frac(dot(I.HPos.xy, float2(0.06711056f, 0.00583715f))));
+	float2 dir;
+	sincos(ign * 6.2831853f, dir.y, dir.x);
+	const float2x2 rot = float2x2(-0.73736f, -0.67549f, 0.67549f, -0.73736f);
+
+	float4 sum = 0.0f;
+	float sizeSum = 0.0f;
+	float size = R;
+	[loop]
+	for (int i = 0; i < GUN_TAPS; ++i)
+	{
+		float t = (i + 0.5f) / GUN_TAPS;
+		float r = R * t * sqrt(t);
+		// share of the full disc this tap stands for, and the mip that covers it
+		float area = 3.0f * t * t / GUN_TAPS;
+		float cell = max(R * sqrt(area * 3.14159265f), 1.0f);
+		float2 margin = min(0.5f * cell / dims, 0.5f);
+		float2 tc = uv + dir * r / dims;
+		dir = mul(rot, dir);
+
+		float own = s_gun_size.Load(int3(clamp(int2(tc * dims), int2(0, 0), int2(dims) - 1), 0)).x * 0.5f;
+		if (own > 0.0f)
+			size = own;
+		if (r < size + 0.5f)
+		{
+			float weight = area * (R * R) / max(size * size, 0.25f) * saturate(size - r + 0.5f);
+			float4 s = s_gun.SampleLevel(smp_base, clamp(tc, margin, 1.0f - margin), log2(cell));
+			sum += s * weight;
+			sizeSum += s.a * weight * size;
+		}
+	}
+	if (sum.a <= 0.001f)
+		return 0.0f;
+
+	float coverage = saturate(sum.a);
+	// parts right in front of the lens cover most of it, they get fainter
+	float near_lens = saturate(sizeSum / sum.a / (0.125f * svp_gun_params.w));
+	return float4(sum.rgb / sum.a, 1.0f) * (coverage * svp_gun_params.x * lerp(1.0f, 0.6f, near_lens));
+}

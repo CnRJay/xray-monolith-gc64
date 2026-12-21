@@ -2012,6 +2012,8 @@ void CRenderTarget::phase_combine()
 	const bool native_taa_enabled = (native_temporal_wanted && hasHiZ && gen0Rt && posRt);
 	// Allow SSS TAA to run cleanly whenever engine upscaling/Native TAA is disabled (r4_upscaler 0 or r4_native_taa 0)
 	const bool legacy_taa_wanted = (!native_temporal_wanted && RImplementation.o.ssfx_taa && ps_ssfx_taa.x > 0.0f && s_ssfx_taa);
+	if (svp_pass)
+		svp_gun_split();
 	if (svp_pass && !svp_dlss_skip_aa)
 	{
 		if (native_taa_enabled)
@@ -2024,6 +2026,9 @@ void CRenderTarget::phase_combine()
 			phase_ssfx_taa();
 		}
 	}
+
+	if (svp_pass)
+		svp_gun_composite();
 
 	// 4b1b. SSS Motion Blur (skipped on SVP when r__svp_skip_motionblur is set)
 	if (!_menu_pp && RImplementation.o.ssfx_motionblur && ps_ssfx_motionblur.y > 0.0f && s_ssfx_motion_blur &&

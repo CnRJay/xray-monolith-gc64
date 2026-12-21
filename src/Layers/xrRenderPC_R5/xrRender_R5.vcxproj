@@ -209,6 +209,7 @@
     <ClCompile Include="..\xrRenderPC_R4\scope_opening.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\svp_optics.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\svp_nearblur.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\svp_gun_fade.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\svp_nvg.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\svp_camera.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\svp_stats.cpp" />

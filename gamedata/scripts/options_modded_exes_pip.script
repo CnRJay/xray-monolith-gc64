@@ -61,6 +61,7 @@ local function ensure_live_refresh_hook()
 				clear_cached_controls(self, {
 					"r__svp_scale",
 					"r__svp_quality",
+					"r__svp_gun_fade",
 					"r__svp_skip_grass",
 					"r__svp_skip_ssr",
 					"r__svp_stats",
@@ -168,6 +169,13 @@ local _full = filter_false(page {
 			{"0", "svp_quality_fast"},
 			{"1", "svp_quality_full"}
 		},
+	})),
+	with_pip_precond(get_item_if_exists(track {
+		id = "r__svp_gun_fade",
+		def = 1,
+		min = 0,
+		max = 1,
+		step = 0.05,
 	})),
 	with_pip_precond(get_item_if_exists(list_bool { id = "r__svp_skip_grass", def = "0" })),
 	with_pip_precond(get_item_if_exists(list {

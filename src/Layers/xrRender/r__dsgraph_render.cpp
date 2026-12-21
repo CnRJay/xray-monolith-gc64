@@ -174,6 +174,40 @@ static bool svp_reject_hud_window()
 	return svp_mode2_hud_window() && !svp_objective_hud_window();
 }
 
+// the weapon is faded out of the scope image, its glow, marks and heat go with it
+static bool svp_gun_hidden_window()
+{
+#if RENDER == R_R4 || RENDER == R_R5
+	return svp_mode2_hud_window() && RImplementation.Target->svp_gun_hidden();
+#else
+	return false;
+#endif
+}
+
+// weapon glow stays inside the weapon's half of the see-through scope pixels
+struct SSvpGunPatternPass
+{
+	bool on = false;
+	SSvpGunPatternPass(bool wanted)
+	{
+#if RENDER == R_R4 || RENDER == R_R5
+		on = wanted && svp_mode2_hud_window() && RImplementation.Target->svp_gun_blended();
+		if (on)
+			RImplementation.Target->svp_gun_pattern(false);
+#endif
+	}
+	~SSvpGunPatternPass()
+	{
+#if RENDER == R_R4 || RENDER == R_R5
+		if (on)
+			RImplementation.Target->svp_gun_pattern(true);
+#endif
+	}
+};
+
+// laser beams and dots stay visible when the weapon is faded out
+static bool s_svp_gun_lasers_only = false;
+
 struct SSvpHudPosePass
 {
 #if RENDER == R_R4 || RENDER == R_R5
@@ -239,6 +273,8 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 		if (ps_r__svp_stats && !Device.m_SecondViewport.m_render_pass_is_svp && item.ssa < r_ssaLOD_A) ++svp_stats_tiny; // overlay count only, main view
 		dxRender_Visual* V = item.pVisual;
 		VERIFY(V && V->shader._get());
+		if (s_svp_gun_lasers_only && !(V->dbg_shader.size() && strstr(*V->dbg_shader, "laser")))
+			continue;
 		if (Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp)
 		{
 			// Weapon muzzle flash / shell / smoke particles submit through CParticlesObject into
@@ -1155,7 +1191,9 @@ void CDSGraphManager::r_dsgraph_render_sorted_hud()
 	// combine order, main clears last so hud-sorted overlays survive the scope pass
 	s_svp_objective_suppress_wpnfx = objective_hud;
 	s_svp_objective_hud_bucket = objective_hud ? "sorted" : nullptr;
+	s_svp_gun_lasers_only = svp_gun_hidden_window();
 	r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Sorted, clear_hud);
+	s_svp_gun_lasers_only = false;
 	s_svp_objective_suppress_wpnfx = false;
 	s_svp_objective_hud_bucket = nullptr;
 	RImplementation.rmNormal();
@@ -1170,12 +1208,13 @@ void CDSGraphManager::r_dsgraph_render_emissive(bool clear, bool renderHUD)
 	r_dsgraph_render_graph_sorted(RGraph.mapStaticSorted.Emissive, clear);
 	r_dsgraph_render_graph_sorted(RGraph.mapDynamicSorted.Emissive, clear);
 	r_dsgraph_render_graph_sorted(RGraph.mapCustomFOVSorted.Emissive, clear);
-	if (svp_reject_hud_window())
+	if (svp_reject_hud_window() || svp_gun_hidden_window())
 	{
 		if (clear)
 			RGraph.mapHUDSorted.Emissive.clear();
 		return;
 	}
+	SSvpGunPatternPass pattern(!RGraph.mapHUDSorted.Emissive.empty() || (renderHUD && !RGraph.mapHUDSorted.Sorted.empty()));
 
 #if RENDER == R_R4 || RENDER == R_R5
 	// with PIP off the lens hides the weapon behind it, keep its glowing sights hidden there too
@@ -1291,12 +1330,13 @@ void CDSGraphManager::r_dsgraph_render_wmarks()
 	const bool clear_wmark = svp_clear_shared_list(false);
 	r_dsgraph_render_graph_sorted(RGraph.mapStaticSorted.Wmark, clear_wmark);
 	r_dsgraph_render_graph_sorted(RGraph.mapDynamicSorted.Wmark, clear_wmark);
-	if (svp_reject_hud_window())
+	if (svp_reject_hud_window() || svp_gun_hidden_window())
 	{
 		if (clear_wmark)
 			RGraph.mapHUDSorted.Wmark.clear();
 		return;
 	}
+	SSvpGunPatternPass pattern(!RGraph.mapHUDSorted.Wmark.empty());
 	const bool objective_hud = svp_objective_hud_window();
 	const bool frozen_hud = svp_exact_hud_pose_window();
 	CHudInitializer initalizer(!objective_hud);
@@ -1329,7 +1369,7 @@ void CDSGraphManager::r_dsgraph_render_distort()
 	// image, world distortion above stays, the hud layer is skipped
 	if (ps_r__svp_skip_hud_distort && Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp)
 		return;
-	if (svp_reject_hud_window())
+	if (svp_reject_hud_window() || svp_gun_hidden_window())
 	{
 		if (_clear)
 			RGraph.mapHUDSorted.Distort.clear();

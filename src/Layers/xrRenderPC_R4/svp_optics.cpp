@@ -425,6 +425,12 @@ void CRenderTarget::EnsureScopeShaders()
 	s_scope_debug.create("scope_debug");
 	s_svp_nearblur.create("svp_nearblur");
 	s_svp_nearblur_tile.create("svp_nearblur_tile");
+	s_svp_gun_pattern.create("svp_gun_pattern");
+	s_svp_gun_extract.create("svp_gun_extract");
+	s_svp_gun_blur.create("svp_gun_blur");
+	s_svp_gun_fill_color.create("svp_gun_fill_color");
+	s_svp_gun_fill_data.create("svp_gun_fill_data");
+	s_svp_gun_composite.create("svp_gun_composite");
 	s_svp_distort_stamp.create("svp_distort_stamp");
 	s_svp_taa_stamp.create("svp_taa_stamp");
 	t_svp_nearblur_src.create("$user$svp_nearblur_src");
