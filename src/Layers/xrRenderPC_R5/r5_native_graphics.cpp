@@ -471,7 +471,7 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	//   Group D: m_bloomDownTex[0..5] + m_bloomUpTex[0..4] (offset 0)
 	auto alignUp = [](uint64_t v, uint64_t a) -> uint64_t { return (v + a - 1ull) & ~(a - 1ull); };
 	uint64_t aGtao = 0, aContact = 0, aSsrRaw = 0, aSsrMeta = 0;
-	const uint64_t szGtao    = CDx12NativeTexture2D::QueryAllocationInfo(halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true, aGtao);
+	const uint64_t szGtao    = CDx12NativeTexture2D::QueryAllocationInfo(halfW, halfH, DXGI_FORMAT_R16_FLOAT, 1, true, aGtao);
 	const uint64_t szContact = CDx12NativeTexture2D::QueryAllocationInfo(width, height, DXGI_FORMAT_R8_UNORM, 1, true, aContact);
 	const uint64_t szSsrRaw  = CDx12NativeTexture2D::QueryAllocationInfo(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true, aSsrRaw);
 	const uint64_t szSsrMeta = CDx12NativeTexture2D::QueryAllocationInfo(width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 1, true, aSsrMeta);
@@ -511,7 +511,7 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	if (aliasedOk)
 	{
 		aliasedOk =
-			m_gtaoRawTex.CreatePlaced(m_scratchTransientHeap, 0, "NativeGtaoRaw", halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) &&
+			m_gtaoRawTex.CreatePlaced(m_scratchTransientHeap, 0, "NativeGtaoRaw", halfW, halfH, DXGI_FORMAT_R16_FLOAT, 1, true) &&
 			m_contactRawTex.CreatePlaced(m_scratchTransientHeap, 0, "NativeContactRaw", width, height, DXGI_FORMAT_R8_UNORM, 1, true) &&
 			m_ssrRawTex.CreatePlaced(m_scratchTransientHeap, 0, "NativeSsrRaw", width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) &&
 			m_ssrMetaTex.CreatePlaced(m_scratchTransientHeap, offSsrMeta, "NativeSsrMeta", width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 1, true);
@@ -547,7 +547,7 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 
 	if (!aliasedOk)
 	{
-		if (!m_gtaoRawTex.Create("NativeGtaoRaw", halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) ||
+		if (!m_gtaoRawTex.Create("NativeGtaoRaw", halfW, halfH, DXGI_FORMAT_R16_FLOAT, 1, true) ||
 			!m_contactRawTex.Create("NativeContactRaw", width, height, DXGI_FORMAT_R8_UNORM, 1, true) ||
 			!m_ssrRawTex.Create("NativeSsrRaw", width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) ||
 			!m_ssrMetaTex.Create("NativeSsrMeta", width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 1, true))
@@ -587,7 +587,7 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	m_taaHistoryTex[1].ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
 	if (!aliasedOk)
 	{
-		m_gtaoRawTex.ClearUavFloat(cmd, 0.0f, 0.5f, 1.0f, 1.0f);
+		m_gtaoRawTex.ClearUavFloat(cmd, 1.0f, 1.0f, 1.0f, 1.0f);
 		m_contactRawTex.ClearUavFloat(cmd, 1.0f, 1.0f, 1.0f, 1.0f);
 		m_ssrRawTex.ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
 		m_ssrMetaTex.ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
