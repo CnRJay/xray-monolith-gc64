@@ -562,7 +562,8 @@ void CRenderTarget::phase_ssfx_water_waves()
 		RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
 		// Unbind rt_ssfx_water_waves from RTV0 before GenerateMips so D3D11 never sees an RTV/SRV hazard
-		u_setrt(NULL, NULL, NULL, NULL);
+		RCache.set_RT(nullptr, 0);
+		RCache.set_ZB(nullptr);
 		if (rt_ssfx_water_waves->pTexture && rt_ssfx_water_waves->pTexture->get_SRView())
 			HW.pContext->GenerateMips(rt_ssfx_water_waves->pTexture->get_SRView());
 
