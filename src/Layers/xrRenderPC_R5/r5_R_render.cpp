@@ -3153,6 +3153,8 @@ void CRender::shadowmap_rain_submit()
 	if (!Lights.rain_light || !TargetMain || !TargetMain->rt_smap_depth)
 		return;
 	light& RainLight = *Lights.rain_light;
+	// The map still holds the last sun or lamp shadows here, leftovers would read as a roof and keep the ground dry
+	TargetMain->phase_smap_spot_clear(TargetMain->rt_smap_depth);
 	const bool bHasGeom = !GMRainWet.RGraph.mapStaticPasses[0][0].empty() ||
 		!GMRainWet.RGraph.mapDynamicPasses[0][0].empty() ||
 		!GMRainWet.RGraph.mapStaticPasses[1][0].empty() ||

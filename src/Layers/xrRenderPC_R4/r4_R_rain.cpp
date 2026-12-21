@@ -229,6 +229,9 @@ void CRender::shadowmap_rain_submit()
 	PIX_EVENT(RENDER_RAIN_SMAP);
 	light& RainLight = *Lights.rain_light;
 
+	// The map still holds the last sun or lamp shadows here, leftovers would read as a roof and keep the ground dry
+	TargetMain->phase_smap_spot_clear(TargetMain->rt_smap_depth);
+
 	// Render shadow-map into TargetMain->rt_smap_depth
 	bool bDeffered_Shadows = GMRainWet.RGraph.mapStaticPasses[0][0].size() || GMRainWet.RGraph.mapDynamicPasses[0][0].size();
 	bool bForward_Shadows = GMRainWet.RGraph.mapStaticPasses[1][0].size() || GMRainWet.RGraph.mapDynamicPasses[1][0].size() || GMRainWet.RGraph.mapStaticSorted.Sorted.size() || GMRainWet.RGraph.mapDynamicSorted.Sorted.size();
