@@ -2031,7 +2031,11 @@ void CRenderTarget::phase_combine()
 	const bool isScaledMain = (isMain && !svp_pass && IsScaled() && rt_scene_aa && rt_scene_final);
 	const bool defer_legacy_3dss = (isMain && !Device.true_pip_on && scope_3D_fake_enabled &&
 		m_native_gfx && (isScaledMain || hw_upscaler_ready || native_taa_enabled));
-	if (isMain && !defer_legacy_3dss &&
+	// When True PIP is ON and DLSS / FSR is active, also defer lens/reticle compositing until AFTER
+	// upscaling + SwitchToDisplayResolution() so the SVP image and crisp reticle render at 100% display resolution.
+	const bool defer_true_pip = (isMain && Device.true_pip_on && m_native_gfx &&
+		(isScaledMain || hw_upscaler_ready));
+	if (isMain && !defer_legacy_3dss && !defer_true_pip &&
 		(scope_3D_fake_enabled ||
 			(Device.true_pip_on &&
 				(Device.IsRenderSVPActive() ||
@@ -2233,6 +2237,30 @@ void CRenderTarget::phase_combine()
 		{
 			phase_3DSSReticle();
 		}
+	}
+
+	// 4e1b. Deferred True PIP lens/reticle composite under DLSS / FSR at 100% native display resolution
+	if (isMain && defer_true_pip &&
+		(Device.IsRenderSVPActive() ||
+			!RImplementation.GMBase.RGraph.mapReflexHUDSorted.empty() ||
+			!RImplementation.GMBase.RGraph.mapTransparentHUDSorted.empty() ||
+			!RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty()))
+	{
+		if (isScaledMain && !displayDepthCopied)
+		{
+			if (auto* scaledDepthRt = GetScaledDepthRt(); scaledDepthRt && HW.secret_pBaseZB && m_native_gfx)
+			{
+				m_native_gfx->CopyDepthToDsv(scaledDepthRt, HW.secret_pBaseZB, DisplayWidth, DisplayHeight);
+				displayDepthCopied = true;
+			}
+			else if (HW.secret_pBaseZB)
+			{
+				clear_dsv(HW.secret_pBaseZB, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0);
+			}
+		}
+		m_post_display_res = isScaledMain;
+		phase_3DSSReticle();
+		m_post_display_res = false;
 	}
 
 	// 4e2. Post-upscaling / post-TAA eye-side overlays (gasmask, raindrops, NVG, heatvision, fakescope)
@@ -3004,9 +3032,13 @@ void CRenderTarget::phase_ssfx_taa()
 {
 	const bool isSVPPass = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
 
-	// True PIP TAA hard-skip mask over the composited scope lens (shared by Native TAA, DLSS, FSR, and legacy SSFX TAA)
+	// True PIP TAA hard-skip mask over the composited scope lens (Native TAA & legacy SSFX TAA only;
+	// under DLSS/FSR True PIP is deferred post-upscaling at full display resolution so no mask or raw copy is needed).
+	const bool isScaledMain = (isMain && !isSVPPass && IsScaled() && rt_scene_aa && rt_scene_aa->pSurface);
+	const bool hwUpscalerActive = (isMain && !isSVPPass && ps_r4_upscaler >= 2 &&
+		CNativeUpscalerManager::Instance().IsHardwareUpscalerActive(ps_r4_upscaler));
 	bool svpLensMasked = false;
-	if (ps_r__svp_taa_mask && Device.true_pip_on && !isSVPPass && isMain && Device.IsRenderSVPActive() &&
+	if (!hwUpscalerActive && !isScaledMain && ps_r__svp_taa_mask && Device.true_pip_on && !isSVPPass && isMain && Device.IsRenderSVPActive() &&
 		!RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty() && rt_ssfx_motion_vectors)
 	{
 		EnsureScopeShaders();
@@ -3022,7 +3054,6 @@ void CRenderTarget::phase_ssfx_taa()
 	}
 
 	// Unified DX12 Upscaler & Temporal AA (DLSS 4.5 / FSR 3.1.2 DX12 / Native Compute TAA + RCAS)
-	const bool isScaledMain = (isMain && !isSVPPass && IsScaled() && rt_scene_aa && rt_scene_aa->pSurface);
 	const bool native_temporal_wanted = (ps_r4_native_graphics != 0) &&
 		((ps_r4_upscaler >= 2) || (ps_r4_upscaler == 1 && ps_r4_native_taa != 0));
 	if ((native_temporal_wanted || isScaledMain) && m_native_gfx &&

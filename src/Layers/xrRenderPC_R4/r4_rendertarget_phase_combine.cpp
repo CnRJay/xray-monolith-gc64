@@ -967,8 +967,13 @@ void CRenderTarget::phase_combine()
 	const bool isScaledMain = (isMainTarget && !svp_pass_now && IsScaled() && rt_scene_aa && rt_scene_final);
 	const bool defer_legacy_3dss = (isMainTarget && !Device.true_pip_on && scope_3D_fake_enabled
 		&& m_native_gfx && (isScaledMain || native_taa_ready || hwUpscalerReady));
+	// When True PIP is ON and DLSS / FSR is active, also defer lens/reticle compositing until AFTER
+	// upscaling + SwitchToDisplayResolution() so the SVP image and crisp reticle render directly at
+	// 100% display resolution instead of being drawn onto low-res rt_Generic_0 and bilinear-stretched.
+	const bool defer_true_pip = (isMainTarget && Device.true_pip_on && m_native_gfx
+		&& (isScaledMain || hwUpscalerReady) && !RImplementation.o.dx10_msaa);
 
-	if (isMainTarget && !defer_legacy_3dss
+	if (isMainTarget && !defer_legacy_3dss && !defer_true_pip
 		&& (scope_3D_fake_enabled
 			|| (Device.true_pip_on
 				&& (Device.IsRenderSVPActive()
@@ -1223,6 +1228,32 @@ void CRenderTarget::phase_combine()
 		{
 			phase_3DSSReticle();
 		}
+		svp_stats::cpu_end(svp_stats::CPU_LENS);
+	}
+
+	// Deferred True PIP lens/reticle composite under DLSS / FSR:
+	// Renders AFTER upscaling at 100% display resolution onto rt_scene_aa (or rt_Generic_0 for DLAA/FSR Native)
+	// with display-res depth so magnified SVP optics and fine reticle markings never suffer low-res bilinear blur.
+	if (defer_true_pip
+		&& (Device.IsRenderSVPActive()
+			|| !RImplementation.GMBase.RGraph.mapReflexHUDSorted.empty()
+			|| !RImplementation.GMBase.RGraph.mapTransparentHUDSorted.empty()
+			|| !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty()))
+	{
+		svp_stats::cpu_begin(svp_stats::CPU_LENS);
+		if (isScaledMain && !displayDepthCopied)
+		{
+			if (m_scaledDepthSrv && HW.secret_pBaseZB)
+			{
+				m_native_gfx->CopyDepthToDsv(m_scaledDepthSrv, HW.secret_pBaseZB, DisplayWidth, DisplayHeight);
+				displayDepthCopied = true;
+			}
+			else if (HW.secret_pBaseZB)
+				HW.pContext->ClearDepthStencilView(HW.secret_pBaseZB, D3D_CLEAR_DEPTH | D3D_CLEAR_STENCIL, 1.0f, 0);
+		}
+		m_post_display_res = isScaledMain;
+		phase_3DSSReticle();
+		m_post_display_res = false;
 		svp_stats::cpu_end(svp_stats::CPU_LENS);
 	}
 
