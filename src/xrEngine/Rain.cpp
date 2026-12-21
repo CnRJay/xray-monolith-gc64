@@ -6,6 +6,8 @@
 #include "environment.h"
 
 #include "../../xrEngine/perlin.h"
+#include <tbb/parallel_for.h>
+#include <tbb/blocked_range.h>
 
 #ifdef _EDITOR
 #include "ui_toolscustom.h"
@@ -138,9 +140,9 @@ void CEffect_Rain::Born(Item& dest, float radius, float speed)
 	// Set speed
 	dest.fSpeed = ::Random.randF(drop_speed_min, drop_speed_max) * speed * clampr(Wind_Velocity * 1.5f, 0.5f, 1.0f);
 
-	// Born
+	// Born (static level geometry only; avoids querying hundreds of dynamic objects per raindrop)
 	float height = max_distance;
-	RenewItem(dest, height, RayPick(dest.P, dest.D, height, collide::rqtBoth));
+	RenewItem(dest, height, RayPick(dest.P, dest.D, height, collide::rqtStatic));
 }
 
 BOOL CEffect_Rain::RayPick(const Fvector& s, const Fvector& d, float& range, collide::rq_target tgt)
@@ -299,92 +301,137 @@ void CEffect_Rain::UpdateItems()
 
 	u32 desired_items = iFloor(0.01f * (1.f + factor * r_rain_k) * float(rain_max_particles));
 
-	// Shrink immediately when density goes down, so visual density follows weather in real time.
-	if (items.size() > desired_items)
-		items.resize(desired_items);
-
-	// born _new_ if needed
-	// owner.items.reserve		(desired_items);
-	while (items.size() < desired_items)
-	{
-		Born(items.emplace_back(), rain_radius, _drop_speed);
-	}
+	const size_t old_size = items.size();
+	items.resize(desired_items);
 	current_items.store(desired_items, std::memory_order_relaxed);
+	if (items.empty())
+		return;
 
-	// build source plane
+	// Hoist per-frame wind / source-plane constants once instead of recomputing Perlin + trig per drop
+	Fvector Rain_Axis = { 0.f, -1.f, 0.f };
+	Fvector2 Rain_Offset;
+	const float Wind_Direction = -g_pGamePersistent->Environment().CurrentEnv->wind_direction;
+	float Wind_Velocity = g_pGamePersistent->Environment().CurrentEnv->wind_velocity * 0.001f;
+	clamp(Wind_Velocity, 0.0f, 1.0f);
+	Prepare(Rain_Offset, Rain_Axis, Wind_Velocity, Wind_Direction);
+
+	const Fvector vEye = Device.vCameraPosition;
+	const Fvector FinalView = Fvector().mad(vEye, Device.vCameraDirection, 5.0f);
+	const float halfRadius = rain_radius * 0.5f;
+	const float speedScale = _drop_speed * clampr(Wind_Velocity * 1.5f, 0.5f, 1.0f);
+	const float angleScale = 1.5f - Wind_Velocity;
+	const u32 nowMs = Device.dwTimeGlobal;
+	const u32 deltaMs = Device.dwTimeDelta;
+	const float dt = Device.fTimeDelta;
+	const u32 frameSeed = Device.dwFrame * 2654435761u;
+
 	Fplane src_plane;
 	Fvector norm = { 0.f, -1.f, 0.f };
 	Fvector upper;
-	upper.set(Device.vCameraPosition.x, Device.vCameraPosition.y + source_offset, Device.vCameraPosition.z);
+	upper.set(vEye.x, vEye.y + source_offset, vEye.z);
 	src_plane.build(upper, norm);
 
-	// perform update
-	const Fvector& vEye = Device.vCameraPosition;
-	for (CEffect_Rain::Item& one : items)
+	static xr_vector<u8> hitFlags;
+	hitFlags.assign(items.size(), 0);
+
+	auto renewFast = [nowMs, deltaMs](Item& dest, float height, BOOL bHit, CRandom& rng)
 	{
-		if (one.dwTime_Hit < Device.dwTimeGlobal)
+		dest.uv_set = rng.randI(2);
+		const int lifeMs = iFloor(1000.f * height / dest.fSpeed);
+		if (bHit)
 		{
-			Hit(one.Phit);
-			if (current_items.load(std::memory_order_relaxed) > desired_items)
-				current_items.fetch_sub(1, std::memory_order_relaxed); // Hit something
+			dest.dwTime_Life = nowMs + lifeMs - deltaMs;
+			dest.dwTime_Hit = nowMs + lifeMs - deltaMs;
+			dest.Phit.mad(dest.P, dest.D, height);
 		}
-		if (one.dwTime_Life < Device.dwTimeGlobal)
+		else
 		{
-			Born(one, rain_radius, _drop_speed);
-			if (current_items.load(std::memory_order_relaxed) > desired_items)
-				current_items.fetch_sub(1, std::memory_order_relaxed); // Out of life ( invalidated, never hit something, etc. )
+			dest.dwTime_Life = nowMs + lifeMs - deltaMs;
+			dest.dwTime_Hit = nowMs + 2 * lifeMs - deltaMs;
+			dest.Phit.set(dest.P);
 		}
+	};
 
-		// последняя дельта ??
-		//.		float xdt		= float(one.dwTime_Hit-Device.dwTimeGlobal)/1000.f;
-		//.		float dt		= Device.fTimeDelta;//xdt<Device.fTimeDelta?xdt:Device.fTimeDelta;
-		float dt = Device.fTimeDelta;
-		one.P.mad(one.D, one.fSpeed * dt);
+	auto bornFast = [&](Item& dest, CRandom& rng)
+	{
+		const float rx = rng.randF(-halfRadius, halfRadius);
+		const float rz = rng.randF(-halfRadius, halfRadius);
+		dest.D.random_dir(Rain_Axis, rng.randF(-drop_angle, drop_angle) * angleScale, rng);
+		dest.P.set(Rain_Offset.x + FinalView.x + rx, source_offset + vEye.y, Rain_Offset.y + FinalView.z + rz);
+		dest.fSpeed = rng.randF(drop_speed_min, drop_speed_max) * speedScale;
+		float height = max_distance;
+		// collide::rqtStatic uses thread_local xrXRC against read-only Static CDB (lock-free & parallel-safe)
+		renewFast(dest, height, RayPick(dest.P, dest.D, height, collide::rqtStatic), rng);
+	};
 
-		Fvector wdir;
-		wdir.set(one.P.x - vEye.x, 0, one.P.z - vEye.z);
-		float wlen = wdir.square_magnitude();
-		if (wlen > b_radius_wrap_sqr)
+	// Parallelize raindrop raycasts & advection across TBB workers (eliminates multi-ms storm spikes on 1 thread)
+	const size_t totalItems = items.size();
+	tbb::parallel_for(tbb::blocked_range<size_t>(0, totalItems, 64), [&](const tbb::blocked_range<size_t>& range)
+	{
+		CRandom rng(s32(frameSeed ^ (u32(range.begin()) * 2246822519u + 1u)));
+		for (size_t i = range.begin(); i < range.end(); ++i)
 		{
-			wlen = _sqrt(wlen);
-			if ((one.P.y - vEye.y) < sink_offset)
+			Item& one = items[i];
+			if (i >= old_size)
 			{
-				// need born
-				one.invalidate();
+				bornFast(one, rng);
 			}
 			else
 			{
-				Fvector inv_dir, src_p;
-				inv_dir.invert(one.D);
-				wdir.div(wlen);
-				one.P.mad(one.P, wdir, -(wlen + rain_radius));
-				if (src_plane.intersectRayPoint(one.P, inv_dir, src_p))
+				if (one.dwTime_Hit < nowMs)
+					hitFlags[i] = 1;
+				if (one.dwTime_Life < nowMs)
+					bornFast(one, rng);
+			}
+
+			one.P.mad(one.D, one.fSpeed * dt);
+
+			Fvector wdir;
+			wdir.set(one.P.x - vEye.x, 0.f, one.P.z - vEye.z);
+			float wlen = wdir.square_magnitude();
+			if (wlen > b_radius_wrap_sqr)
+			{
+				wlen = _sqrt(wlen);
+				if ((one.P.y - vEye.y) < sink_offset)
 				{
-					float dist_sqr = one.P.distance_to_sqr(src_p);
-					float height = max_distance;
-					if (RayPick(src_p, one.D, height, collide::rqtBoth))
+					one.invalidate();
+				}
+				else
+				{
+					Fvector inv_dir, src_p;
+					inv_dir.invert(one.D);
+					wdir.div(wlen);
+					one.P.mad(one.P, wdir, -(wlen + rain_radius));
+					if (src_plane.intersectRayPoint(one.P, inv_dir, src_p))
 					{
-						if (_sqr(height) <= dist_sqr)
+						const float dist_sqr = one.P.distance_to_sqr(src_p);
+						float height = max_distance;
+						if (RayPick(src_p, one.D, height, collide::rqtStatic))
 						{
-							one.invalidate(); // need born
+							if (_sqr(height) <= dist_sqr)
+								one.invalidate();
+							else
+								renewFast(one, height - _sqrt(dist_sqr), TRUE, rng);
 						}
 						else
 						{
-							RenewItem(one, height - _sqrt(dist_sqr), TRUE); // fly to point
+							renewFast(one, max_distance - _sqrt(dist_sqr), FALSE, rng);
 						}
 					}
 					else
 					{
-						RenewItem(one, max_distance - _sqrt(dist_sqr), FALSE); // fly ...
+						one.invalidate();
 					}
-				}
-				else
-				{
-					// need born
-					one.invalidate();
 				}
 			}
 		}
+	});
+
+	// Spawn splash particles sequentially on particle_idle/particle_active linked lists
+	for (size_t i = 0; i < totalItems; ++i)
+	{
+		if (hitFlags[i])
+			Hit(items[i].Phit);
 	}
 }
 
