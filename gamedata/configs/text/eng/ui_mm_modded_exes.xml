@@ -2040,7 +2040,7 @@
 		<text>Distant Sun Cascade Cache</text>
 	</string>
 	<string id="ui_mm_modded_exes_optimizations_r4_sun_cascade_cache_desc">
-		<text>Reuses the far sun shadow cascade across multiple frames instead of redrawing distant shadows every frame (0 = Off, 1 = Recommended).\nDefault: 1. (r4_sun_cascade_cache)</text>
+		<text>Reuses mid-range and distant sun shadows for a few frames instead of redrawing them every frame (0 = Off, 1 = Recommended).\nDefault: 1. (r4_sun_cascade_cache)</text>
 	</string>
 
 	<!-- Dropdown List Option Labels (ui_mm_lst_*) -->

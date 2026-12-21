@@ -63,6 +63,7 @@ void CRender::init_cacades()
 	m_sun_cascades[2].size = ps_ssfx_shadow_cascades.z; //160
 	m_sun_cascades[2].bias = m_sun_cascades[2].size * fBias;
 #if RENDER == R_R4
+	m_cascade1_cache.valid = false;
 	m_cascade2_cache.valid = false;
 #endif
 
@@ -94,6 +95,50 @@ static void smap_null_arm(bool) {}
 void CRender::shadowmap_sun_cascades()
 {
 	PIX_EVENT(SHADOWMAP_SUN_CASCADES);
+}
+
+// The middle and far cascades keep their own depth maps so they can be reused between redraws
+CRender::CascadeCache* CRender::sun_cascade_cache(u32 cascade_ind)
+{
+	if (ps_r4_sun_cascade_cache <= 0 || cascade_ind == 0 || !TargetMain)
+		return nullptr;
+	if (cascade_ind == m_sun_cascades.size() - 1)
+		return TargetMain->rt_smap_depth_far ? &m_cascade2_cache : nullptr;
+	return (cascade_ind == 1 && TargetMain->rt_smap_depth_mid) ? &m_cascade1_cache : nullptr;
+}
+
+const ref_rt& CRender::sun_cascade_smap(u32 cascade_ind)
+{
+	if (!sun_cascade_cache(cascade_ind))
+		return TargetMain->rt_smap_depth;
+	return (cascade_ind == m_sun_cascades.size() - 1) ? TargetMain->rt_smap_depth_far : TargetMain->rt_smap_depth_mid;
+}
+
+// Reusing the middle cascade under a moving character makes it flicker with its own stale shadow,
+// so record whether any caster in it moved. Casters close to the camera are lit by the near cascade.
+void CRender::note_sun_casters(u32 cascade_ind)
+{
+	if (cascade_ind != 1 || !sun_cascade_cache(cascade_ind))
+		return;
+
+	const float nearDist = m_sun_cascades[0].size * 0.4f;
+	u64 sig = 14695981039346656037ull;
+	for (const ISpatialShared& spatial : m_sun_cascades[cascade_ind].GMCascade.lstRenderables)
+	{
+		if (!spatial || spatial->spatial.sphere.P.distance_to_sqr(Device.vCameraPosition) < nearDist * nearDist)
+			continue;
+		IRenderable* renderable = spatial->dcast_Renderable();
+		if (!renderable)
+			continue;
+		sig = (sig ^ u64(size_t(renderable))) * 1099511628211ull;
+		u32 words[16];
+		static_assert(sizeof(words) == sizeof(Fmatrix), "unexpected matrix size");
+		CopyMemory(words, &renderable->renderable.xform, sizeof(words));
+		for (u32 w : words)
+			sig = (sig ^ w) * 1099511628211ull;
+	}
+	m_cascade1_cache.casters_still = (sig == m_cascade1_cache.caster_sig);
+	m_cascade1_cache.caster_sig = sig;
 }
 
 void CRender::extract_sun_cascades()
@@ -148,6 +193,7 @@ void CRender::extract_sun_cascades()
 		for (u32 ci : activeCascades)
 		{
 			m_sun_cascades[ci].GMCascade.r_dsgraph_capture_dynamic();
+			note_sun_casters(ci);
 		}
 	}
 }
@@ -162,7 +208,8 @@ void CRender::render_sun_cascades_submit()
 
 	for (u32 i = 0; i < cascadeCount; ++i)
 	{
-		const bool useFarCache = (ps_r4_sun_cascade_cache > 0) && (i == cascadeCount - 1) && TargetMain->rt_smap_depth_far;
+		const ref_rt& smap = sun_cascade_smap(i);
+		const bool useCache = (sun_cascade_cache(i) != nullptr);
 		const bool needsRender = (i < m_rt_sun_needs_render.size()) && (m_rt_sun_needs_render[i] != 0);
 
 		TargetMain->SetActive();
@@ -171,20 +218,19 @@ void CRender::render_sun_cascades_submit()
 			phase = PHASE_SMAP;
 			draw_sun_cascade_smap(i);
 		}
-		else if (useFarCache && Target->use_minmax_sm_this_frame())
+		else if (useCache && Target->use_minmax_sm_this_frame())
 		{
-			RCache.override_Texture(rtNameSmapDepth, TargetMain->rt_smap_depth_far->pTexture);
+			RCache.override_Texture(rtNameSmapDepth, smap->pTexture);
 			PIX_EVENT(SE_SUN_NEAR_MINMAX_GENERATE);
 			Target->create_minmax_SM();
 			RCache.override_Texture(rtNameSmapDepth, TargetMain->rt_smap_depth->pTexture);
 		}
 
-		if (useFarCache)
-			RCache.override_Texture(rtNameSmapDepth, TargetMain->rt_smap_depth_far->pTexture);
+		if (useCache)
+			RCache.override_Texture(rtNameSmapDepth, smap->pTexture);
 
 		if (ps_r4_native_graphics && ps_r4_volumetric_froxels && TargetMain->m_froxels)
 		{
-			auto smap = useFarCache ? TargetMain->rt_smap_depth_far : TargetMain->rt_smap_depth;
 			const float zMin = (i == 0) ? 0.0f : m_sun_cascades[i - 1].size * 0.45f;
 			const float zMax = (i == cascadeCount - 1) ? ps_r4_volumetric_range : m_sun_cascades[i].size * 0.45f;
 			TargetMain->m_froxels->EvaluateSunCascade(i, smap->pTexture->get_SRView(),
@@ -195,16 +241,16 @@ void CRender::render_sun_cascades_submit()
 		{
 			TargetSVP->SetActive();
 			share_main_smaps();
-			if (useFarCache)
-				RCache.override_Texture(rtNameSmapDepth, TargetMain->rt_smap_depth_far->pTexture);
+			if (useCache)
+				RCache.override_Texture(rtNameSmapDepth, smap->pTexture);
 			render_sun_cascade(i);
 		}
 		TargetMain->SetActive();
-		if (useFarCache)
-			RCache.override_Texture(rtNameSmapDepth, TargetMain->rt_smap_depth_far->pTexture);
+		if (useCache)
+			RCache.override_Texture(rtNameSmapDepth, smap->pTexture);
 		render_sun_cascade(i);
 
-		if (useFarCache)
+		if (useCache)
 			RCache.override_Texture(rtNameSmapDepth, TargetMain->rt_smap_depth->pTexture);
 	}
 
@@ -268,29 +314,30 @@ void CRender::render_sun_cascades()
 
 	for (u32 i = 0; i < cascadeCount; ++i)
 	{
-		const bool useFarCache = (ps_r4_sun_cascade_cache > 0) && (i == cascadeCount - 1) && TargetMain->rt_smap_depth_far;
+		const ref_rt& smap = sun_cascade_smap(i);
+		const bool useCache = (sun_cascade_cache(i) != nullptr);
 
 		TargetMain->SetActive();
 		if (needsRender[i])
 		{
 			phase = PHASE_SMAP;
 			m_sun_cascades[i].GMCascade.r_dsgraph_capture_dynamic();
+			note_sun_casters(i);
 			draw_sun_cascade_smap(i);
 		}
-		else if (useFarCache && Target->use_minmax_sm_this_frame())
+		else if (useCache && Target->use_minmax_sm_this_frame())
 		{
-			RCache.override_Texture(rtNameSmapDepth, TargetMain->rt_smap_depth_far->pTexture);
+			RCache.override_Texture(rtNameSmapDepth, smap->pTexture);
 			PIX_EVENT(SE_SUN_NEAR_MINMAX_GENERATE);
 			Target->create_minmax_SM();
 			RCache.override_Texture(rtNameSmapDepth, TargetMain->rt_smap_depth->pTexture);
 		}
 
-		if (useFarCache)
-			RCache.override_Texture(rtNameSmapDepth, TargetMain->rt_smap_depth_far->pTexture);
+		if (useCache)
+			RCache.override_Texture(rtNameSmapDepth, smap->pTexture);
 
 		if (ps_r4_native_graphics && ps_r4_volumetric_froxels && TargetMain->m_froxels)
 		{
-			auto smap = useFarCache ? TargetMain->rt_smap_depth_far : TargetMain->rt_smap_depth;
 			const float zMin = (i == 0) ? 0.0f : m_sun_cascades[i - 1].size * 0.45f;
 			const float zMax = (i == cascadeCount - 1) ? ps_r4_volumetric_range : m_sun_cascades[i].size * 0.45f;
 			TargetMain->m_froxels->EvaluateSunCascade(i, smap->pTexture->get_SRView(),
@@ -301,16 +348,16 @@ void CRender::render_sun_cascades()
 		{
 			TargetSVP->SetActive();
 			share_main_smaps();
-			if (useFarCache)
-				RCache.override_Texture(rtNameSmapDepth, TargetMain->rt_smap_depth_far->pTexture);
+			if (useCache)
+				RCache.override_Texture(rtNameSmapDepth, smap->pTexture);
 			render_sun_cascade(i);
 		}
 		TargetMain->SetActive();
-		if (useFarCache)
-			RCache.override_Texture(rtNameSmapDepth, TargetMain->rt_smap_depth_far->pTexture);
+		if (useCache)
+			RCache.override_Texture(rtNameSmapDepth, smap->pTexture);
 		render_sun_cascade(i);
 
-		if (useFarCache)
+		if (useCache)
 			RCache.override_Texture(rtNameSmapDepth, TargetMain->rt_smap_depth->pTexture);
 	}
 
@@ -326,18 +373,31 @@ bool CRender::prepare_sun_cascade(u32 cascade_ind)
 	light* fuckingsun = (light*)Lights.sun_adapted._get();
 	sun::cascade& cascade = m_sun_cascades[cascade_ind];
 
-	const bool isFarCascade = (cascade_ind == m_sun_cascades.size() - 1);
-	const bool useFarCache = isFarCascade && (ps_r4_sun_cascade_cache > 0) && TargetMain->rt_smap_depth_far;
-	if (useFarCache && m_cascade2_cache.valid)
+	const CascadeCache* cache = sun_cascade_cache(cascade_ind);
+	if (cache && cache->valid)
 	{
-		const u32 maxAge = (ps_r4_sun_cascade_cache == 1) ? 4u : (u32)ps_r4_sun_cascade_cache;
-		const u32 age = Device.dwFrame - m_cascade2_cache.last_frame;
-		const float camMoveSq = Device.vCameraPosition.distance_to_sqr(m_cascade2_cache.cam_pos);
-		const float sunDot = fuckingsun->direction.dotproduct(m_cascade2_cache.sun_dir);
-		if (age < maxAge && camMoveSq < 16.0f && sunDot > 0.99999f)
+		const bool isFarCascade = (cascade_ind == m_sun_cascades.size() - 1);
+		u32 maxAge = (ps_r4_sun_cascade_cache == 1) ? 4u : (u32)ps_r4_sun_cascade_cache;
+		float maxMoveSq = 16.0f;
+		float minDirDot = -1.0f;
+		if (!isFarCascade)
 		{
-			cascade.xform = m_cascade2_cache.xform;
-			fuckingsun->X.D.combine = m_cascade2_cache.xform;
+			// Every other frame at most, and only while the view and the casters hold still enough
+			maxAge = cache->casters_still ? 2u : 0u;
+			maxMoveSq = 0.25f;
+			minDirDot = 0.99985f; // 1 degree
+		}
+		else if (maxAge == 4u && m_cascade1_cache.valid && m_cascade1_cache.last_frame == cache->last_frame)
+			maxAge = 3u; // both were redrawn on the same frame, so step apart to even out frame times
+
+		const u32 age = Device.dwFrame - cache->last_frame;
+		const float camMoveSq = Device.vCameraPosition.distance_to_sqr(cache->cam_pos);
+		const float dirDot = Device.vCameraDirection.dotproduct(cache->cam_dir);
+		const float sunDot = fuckingsun->direction.dotproduct(cache->sun_dir);
+		if (age < maxAge && camMoveSq < maxMoveSq && dirDot >= minDirDot && sunDot > 0.99999f)
+		{
+			cascade.xform = cache->xform;
+			fuckingsun->X.D.combine = cache->xform;
 			return false;
 		}
 	}
@@ -539,10 +599,10 @@ void CRender::draw_sun_cascade_smap(u32 cascade_ind)
 	Lights.sun_adapted = Lights.sun_cascades[cascade_ind];
 	light* fuckingsun = (light*)Lights.sun_adapted._get();
 	sun::cascade& cascade = m_sun_cascades[cascade_ind];
-	const bool useFarCache = (cascade_ind == m_sun_cascades.size() - 1) && (ps_r4_sun_cascade_cache > 0) && TargetMain->rt_smap_depth_far;
+	CascadeCache* cache = sun_cascade_cache(cascade_ind);
 
-	auto smap = useFarCache ? TargetMain->rt_smap_depth_far : Target->rt_smap_depth;
-	if (useFarCache)
+	ref_rt smap = cache ? sun_cascade_smap(cascade_ind) : Target->rt_smap_depth;
+	if (cache)
 	{
 		RCache.unbind_texture(smap->pTexture._get());
 	}
@@ -603,23 +663,24 @@ void CRender::draw_sun_cascade_smap(u32 cascade_ind)
 		}
 	}
 
-	if (useFarCache)
+	if (cache)
 	{
-		m_cascade2_cache.valid = true;
-		m_cascade2_cache.last_frame = Device.m_rt_view.dwFrame;
-		m_cascade2_cache.xform = cascade.xform;
-		m_cascade2_cache.cam_pos = Device.m_rt_view.vCameraPosition;
-		m_cascade2_cache.sun_dir = fuckingsun->direction;
+		cache->valid = true;
+		cache->last_frame = Device.m_rt_view.dwFrame;
+		cache->xform = cascade.xform;
+		cache->cam_pos = Device.m_rt_view.vCameraPosition;
+		cache->cam_dir = Device.m_rt_view.vCameraDirection;
+		cache->sun_dir = fuckingsun->direction;
 	}
 
 	if (Target->use_minmax_sm_this_frame())
 	{
 		static const shared_str rtNameSmapDepth(r2_RT_smap_depth);
-		if (useFarCache)
-			RCache.override_Texture(rtNameSmapDepth, TargetMain->rt_smap_depth_far->pTexture);
+		if (cache)
+			RCache.override_Texture(rtNameSmapDepth, smap->pTexture);
 		PIX_EVENT(SE_SUN_NEAR_MINMAX_GENERATE);
 		Target->create_minmax_SM();
-		if (useFarCache)
+		if (cache)
 			RCache.override_Texture(rtNameSmapDepth, TargetMain->rt_smap_depth->pTexture);
 	}
 

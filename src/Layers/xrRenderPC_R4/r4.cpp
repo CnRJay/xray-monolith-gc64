@@ -568,6 +568,7 @@ void CRender::create()
 	Target = xr_new<CRenderTarget>();
 	TargetMain = Target;
 	TargetSVP = nullptr;
+	m_cascade1_cache.valid = false;
 	m_cascade2_cache.valid = false;
 
 	Models = xr_new<CModelPool>();
@@ -599,6 +600,7 @@ void CRender::destroy()
 	xr_delete(Target);
 	TargetMain = nullptr;
 	xr_delete(TargetSVP);
+	m_cascade1_cache.valid = false;
 	m_cascade2_cache.valid = false;
 	PSLibrary.OnDestroy();
 	Device.seqFrame.Remove(this);
@@ -620,6 +622,7 @@ void CRender::reset_begin()
 	xr_delete(Target);
 	TargetMain = nullptr;
 	xr_delete(TargetSVP);
+	m_cascade1_cache.valid = false;
 	m_cascade2_cache.valid = false;
 	HWOCC.occq_destroy();
 	svp_stats::release(); // pip release the stats queries before ResizeBuffers, re-lazy-alloc on next enabled frame
@@ -633,6 +636,7 @@ void CRender::reset_end()
 
 	Target = xr_new<CRenderTarget>();
 	TargetMain = Target;
+	m_cascade1_cache.valid = false;
 	m_cascade2_cache.valid = false;
 
 	//AVO: let's reload details while changed details options on vid_restart
@@ -649,6 +653,7 @@ void CRender::reset_end()
 	// Set this flag true to skip the first render frame,
 	// that some data is not ready in the first frame (for example device camera position)
 	m_bFirstFrameAfterReset = true;
+	m_cascade1_cache.valid = false;
 	m_cascade2_cache.valid = false;
 }
 
