@@ -307,6 +307,7 @@ extern ECORE_API float ps_r4_native_gtao_intensity;
 extern ECORE_API int ps_r4_native_contact_shadows;
 extern ECORE_API int ps_r4_native_contact_shadows_quality;
 extern ECORE_API float ps_r4_native_contact_shadows_len;
+extern ECORE_API float ps_r4_native_contact_shadows_strength;
 extern ECORE_API int ps_r4_native_world_gi;
 extern ECORE_API float ps_r4_native_world_gi_intensity;
 extern ECORE_API int ps_r4_native_ssr;

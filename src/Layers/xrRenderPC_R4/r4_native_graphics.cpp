@@ -1274,6 +1274,7 @@ void CNativeGraphics::DispatchContactShadows(ID3D11ShaderResourceView* posSrv, I
 	static const float kStepsByQuality[3] = { 8.0f, 12.0f, 18.0f };
 	const int q = clampr(ps_r4_native_contact_shadows_quality, 0, 2);
 	const float userLen = clampr(ps_r4_native_contact_shadows_len, 0.2f, 3.0f);
+	const float userStrength = clampr(ps_r4_native_contact_shadows_strength, 0.1f, 1.5f);
 	const float compatLen = (ps_ssfx_sss.x > 0.05f) ? clampr(ps_ssfx_sss.x, 0.35f, 2.5f) : 1.0f;
 
 	const float contactTemporal = (m_contactHistoryValid && !isSVP) ? 0.45f : 0.0f;
@@ -1281,7 +1282,7 @@ void CNativeGraphics::DispatchContactShadows(ID3D11ShaderResourceView* posSrv, I
 	m_cbData.vGtaoExtra.z = contactTemporal;
 	m_cbData.vGtaoExtra.w = float(m_frameCounter & 63u);
 	m_cbData.vContactParams.set(userLen * compatLen, kStepsByQuality[q], 0.055f, 0.18f * userLen);
-	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, 0.0f, 0.92f);
+	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, 0.0f, clampr(0.92f * userStrength, 0.05f, 1.0f));
 	UploadFrameCB();
 
 	ID3D11RenderTargetView* oldRtvs[8]{};

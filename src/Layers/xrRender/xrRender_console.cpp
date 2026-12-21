@@ -347,6 +347,7 @@ float ps_r4_native_gtao_intensity = 1.0f;
 int ps_r4_native_contact_shadows = 1;
 int ps_r4_native_contact_shadows_quality = 1;
 float ps_r4_native_contact_shadows_len = 1.0f;
+float ps_r4_native_contact_shadows_strength = 1.0f;
 int ps_r4_native_world_gi = 1;
 float ps_r4_native_world_gi_intensity = 1.0f;
 int ps_r4_native_ssr = 1;
@@ -1797,6 +1798,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_native_contact_shadows", &ps_r4_native_contact_shadows, 0, 1);
 	CMD4(CCC_Integer, "r4_native_contact_shadows_quality", &ps_r4_native_contact_shadows_quality, 0, 2);
 	CMD4(CCC_Float, "r4_native_contact_shadows_len", &ps_r4_native_contact_shadows_len, 0.2f, 3.0f);
+	CMD4(CCC_Float, "r4_native_contact_shadows_strength", &ps_r4_native_contact_shadows_strength, 0.1f, 1.5f);
 	CMD4(CCC_Integer, "r4_native_world_gi", &ps_r4_native_world_gi, 0, 1);
 	CMD4(CCC_Float, "r4_native_world_gi_intensity", &ps_r4_native_world_gi_intensity, 0.0f, 3.0f);
 	CMD4(CCC_Integer, "r4_native_ssr", &ps_r4_native_ssr, 0, 1);
