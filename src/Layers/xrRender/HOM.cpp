@@ -400,21 +400,9 @@ class pred_fb
 {
 public:
 	occTri* m_pTris;
-	Fvector camera;
 public:
 	pred_fb(occTri* _t) : m_pTris(_t)
 	{
-	}
-
-	pred_fb(occTri* _t, Fvector& _c) : m_pTris(_t), camera(_c)
-	{
-	}
-
-	ICF bool operator()(const CDB::RESULT& _1, const CDB::RESULT& _2) const
-	{
-		occTri& t0 = m_pTris[_1.id];
-		occTri& t1 = m_pTris[_2.id];
-		return camera.distance_to_sqr(t0.center) < camera.distance_to_sqr(t1.center);
 	}
 
 	ICF bool operator()(const CDB::RESULT& _1) const
@@ -577,8 +565,6 @@ void CHOM::Render_DB(CFrustum& base)
 	const bool skip_filter = m_occ_query->wants_skip_filter() && !m_occ_masked;
 	if (skip_filter)
 		end = std::remove_if(it, end, pred_fb(m_pTris));
-	std::sort(it, end, pred_fb(m_pTris, COP));
-
 	u32 _frame = Device.dwFrame;
 	const bool tally = (ps_r__svp_stats != 0);
 	if (tally)
@@ -590,26 +576,34 @@ void CHOM::Render_DB(CFrustum& base)
 	tris_in_frame				= xrc.r_count();
 #endif
 
-	// Perfrom selection, sorting, culling
+	// Drop back-facing occluders first, then sort small keys front to back instead of whole query results
+	m_occluders.clear();
 	for (; it != end; it++)
 	{
-		// Control skipping
 		occTri& T = m_pTris[it->id];
-		// the skip cadence is the only reader, a masked frame draws no shared random at all
-		u32 next = skip_filter ? _frame + ::Random.randI(3, 10) : 0;
 
 		// Test for good occluder - should be improved :)
 		if (!(T.flags || (T.plane.classify(COP) > 0)))
 		{
+			// the skip cadence is the only reader, a masked frame draws no shared random at all
 			if (skip_filter)
-				T.skip = next;
+				T.skip = _frame + ::Random.randI(3, 10);
 			continue;
 		}
+		m_occluders.push_back({ COP.distance_to_sqr(T.center), u32(it->id) });
+	}
+	std::sort(m_occluders.begin(), m_occluders.end(),
+		[](const occluder_key& a, const occluder_key& b) { return a.d2 < b.d2; });
+
+	for (const occluder_key& key : m_occluders)
+	{
+		occTri& T = m_pTris[key.id];
+		const u32 next = skip_filter ? _frame + ::Random.randI(3, 10) : 0;
 		if (tally)
 			++svp_stats_hom_tris_emitted;
 
 		// Access to triangle vertices
-		CDB::TRI& t = m_pModel->get_tris()[it->id];
+		CDB::TRI& t = m_pModel->get_tris()[key.id];
 		Fvector* v = m_pModel->get_verts();
 		const Fvector tri[3] = { v[t.verts[0]], v[t.verts[1]], v[t.verts[2]] };
 
@@ -689,12 +683,21 @@ void CHOM::Render(CFrustum& base)
 	const u64 t0 = CPU::QPC();
 	if (m_occ_raster) m_occ_raster->begin_frame(Device.mFullTransform, Device.vCameraPosition, near_w);
 	if (m_occ_masked) m_occ_masked->begin_frame(Device.mFullTransform, Device.vCameraPosition, near_w);
-	Render_DB(base);
+	{
+		PROF_EVENT("HOM: Occluders");
+		Render_DB(base);
+	}
 	// the hom loop can bail on an empty frustum query so terrain rides outside it
 	if (m_occ_masked && m_terr_ready && ps_r__hom_terrain)
+	{
+		PROF_EVENT("HOM: Terrain");
 		terrain_emit(base, Device.vCameraPosition);
-	if (m_occ_raster) m_occ_raster->end_frame();
-	if (m_occ_masked) m_occ_masked->end_frame();
+	}
+	{
+		PROF_EVENT("HOM: Rasterize");
+		if (m_occ_raster) m_occ_raster->end_frame();
+		if (m_occ_masked) m_occ_masked->end_frame();
+	}
 	svp_stats_hom_render_us = u32((CPU::QPC() - t0) * 1000000ull / CPU::qpc_freq);
 	MT_frame_rendered.store(Device.dwFrame, std::memory_order_release);
 	Device.Statistic->RenderCALC_HOM.End();
