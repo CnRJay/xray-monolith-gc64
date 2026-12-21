@@ -185,6 +185,40 @@ void CTexture::view_set(ID3DBaseTexture* surf, ID3DShaderResourceView* view)
 	desc_update();
 }
 
+// Fast zero-allocation remap for per-viewport render target swapping (SetActive / share_main_smaps):
+// reuses a pre-created SRV + D3D_TEXTURE2D_DESC instead of destroying and recreating SRVs every switch.
+void CTexture::surface_set_cached(ID3DBaseTexture* surf, ID3DShaderResourceView* srv, const D3D_TEXTURE2D_DESC& cachedDesc)
+{
+	if (!flags.bUser && cName.size() && strstr(cName.c_str(), "$user$"))
+		flags.bUser = true;
+
+	if (pSurface == surf && m_pSRView == srv)
+	{
+		if (pSurface && flags.bUser && m_load_state.load(std::memory_order_acquire) == 0)
+		{
+			flags.bLoaded = true;
+			m_load_state.store(2, std::memory_order_release);
+		}
+		return;
+	}
+
+	if (surf) surf->AddRef();
+	if (srv) srv->AddRef();
+	_RELEASE(pSurface);
+	_RELEASE(m_pSRView);
+
+	pSurface = surf;
+	m_pSRView = srv;
+	desc = cachedDesc;
+	desc_cache = surf;
+
+	if (pSurface && flags.bUser && m_load_state.load(std::memory_order_acquire) == 0)
+	{
+		flags.bLoaded = true;
+		m_load_state.store(2, std::memory_order_release);
+	}
+}
+
 ID3DBaseTexture* CTexture::surface_get()
 {
 	PROF_WAIT_LOADING()

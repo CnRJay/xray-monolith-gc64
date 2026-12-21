@@ -25,6 +25,8 @@ public:
 	ID3DRenderTargetView* pRT;
 #if defined(USE_DX10) || defined(USE_DX11)
 	ID3DDepthStencilView*	pZRT;
+	ID3DShaderResourceView* pCachedSRV;
+	D3D_TEXTURE2D_DESC		CachedDesc;
 
 #ifdef USE_DX11
 	ID3D11UnorderedAccessView*	pUAView;
