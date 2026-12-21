@@ -82,13 +82,18 @@ void CNativeWorldGI::ResetHistory()
 	m_clipValid = false;
 	m_builtThisFrame = false;
 	m_forceClearNext = true;
+	m_giHistoryValid = false;
 }
 
 void CNativeWorldGI::DestroySizeResources()
 {
-	SafeRelWgi(m_giHalfUav);
-	SafeRelWgi(m_giHalfSrv);
-	SafeRelWgi(m_giHalfTex);
+	for (int i = 0; i < 2; ++i)
+	{
+		SafeRelWgi(m_giHalfUav[i]);
+		SafeRelWgi(m_giHalfSrv[i]);
+		SafeRelWgi(m_giHalfTex[i]);
+	}
+	m_giHistoryValid = false;
 	m_width = 0;
 	m_height = 0;
 	m_halfW = 0;
@@ -247,7 +252,7 @@ bool CNativeWorldGI::EnsureSizeResources(u32 width, u32 height)
 		return false;
 	const u32 halfW = std::max(width / 2u, 1u);
 	const u32 halfH = std::max(height / 2u, 1u);
-	if (m_width == width && m_height == height && m_halfW == halfW && m_halfH == halfH && m_giHalfTex)
+	if (m_width == width && m_height == height && m_halfW == halfW && m_halfH == halfH && m_giHalfTex[1])
 		return true;
 
 	DestroySizeResources();
@@ -261,12 +266,16 @@ bool CNativeWorldGI::EnsureSizeResources(u32 width, u32 height)
 	td.SampleDesc.Count = 1;
 	td.Usage = D3D11_USAGE_DEFAULT;
 	td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-	if (FAILED(HW.pDevice->CreateTexture2D(&td, nullptr, &m_giHalfTex)))
-		return false;
-	if (FAILED(HW.pDevice->CreateShaderResourceView(m_giHalfTex, nullptr, &m_giHalfSrv)))
-		return false;
-	if (FAILED(HW.pDevice->CreateUnorderedAccessView(m_giHalfTex, nullptr, &m_giHalfUav)))
-		return false;
+	for (int i = 0; i < 2; ++i)
+	{
+		if (FAILED(HW.pDevice->CreateTexture2D(&td, nullptr, &m_giHalfTex[i])) ||
+			FAILED(HW.pDevice->CreateShaderResourceView(m_giHalfTex[i], nullptr, &m_giHalfSrv[i])) ||
+			FAILED(HW.pDevice->CreateUnorderedAccessView(m_giHalfTex[i], nullptr, &m_giHalfUav[i])))
+		{
+			DestroySizeResources();
+			return false;
+		}
+	}
 
 	m_width = width;
 	m_height = height;
@@ -323,15 +332,27 @@ void CNativeWorldGI::Dispatch(
 		};
 	};
 
+	// Cascade 1 covers mid-distance bounce and changes slowly, so it updates every other frame.
+	// Skipped frames keep the origin its contents were built with.
+	const bool updateClip1 = m_forceClearNext || (m_frameCounter & 1u) == 0u;
+
 	const Fvector curOrigin[2] = {
 		snapOrigin(vc.vCameraPos, CLIP0_VOX_XZ, CLIP0_VOX_Y),
-		snapOrigin(vc.vCameraPos, CLIP1_VOX_XZ, CLIP1_VOX_Y)
+		updateClip1 ? snapOrigin(vc.vCameraPos, CLIP1_VOX_XZ, CLIP1_VOX_Y) : m_prevOrigin[1]
 	};
 	if (m_forceClearNext)
 	{
 		m_prevOrigin[0] = curOrigin[0];
 		m_prevOrigin[1] = curOrigin[1];
+		m_giHistoryValid = false;
 	}
+
+	// Fade by elapsed time, not per frame, so light memory lasts the same at any frame rate
+	const float frameDt = clampr(vc.fDeltaTime, 0.0f, 0.1f);
+	m_clip1Dt = _min(m_clip1Dt + frameDt, 0.2f);
+	const float clipDt[2] = { frameDt, m_clip1Dt };
+	constexpr float RADIANCE_FADE_SEC = 0.8f;
+	constexpr float OCCUPANCY_FADE_SEC = 3.0f;
 
 	// Build base constant buffer
 	SWgiCB cb = {};
@@ -352,7 +373,9 @@ void CNativeWorldGI::Dispatch(
 		clampr(ps_r4_native_world_gi_intensity, 0.0f, 3.0f),
 		float(m_frameCounter & 15u),
 		float(dynLightsSrv ? std::min(dynLightCount, 48u) : 0u),
-		0.0f);
+		updateClip1 ? 1.0f : 0.0f);
+	cb.mPrevViewProj = m_prevViewProj;
+	cb.vTemporal.set(m_giHistoryValid ? 0.90f : 0.0f, m_giHistoryValid ? float(m_frameCounter & 63u) : 0.0f, 0.0f, 0.0f);
 
 	const u32 volGX = GRID_XZ / 4u;
 	const u32 volGY = GRID_Y / 4u;
@@ -367,12 +390,20 @@ void CNativeWorldGI::Dispatch(
 	u32 decayedNorm[2]{};
 	for (u32 c = 0; c < 2; ++c)
 	{
+		if (c == 1u && !updateClip1)
+		{
+			decayedRad[c] = m_radCur[c];
+			decayedNorm[c] = m_normCur[c];
+			continue;
+		}
+
 		const u32 prevR = m_radCur[c];
 		const u32 nextR = 1u - prevR;
 		const u32 prevN = m_normCur[c];
 		const u32 nextN = 1u - prevN;
 
-		cb.vCascadeSel.set(float(c), m_forceClearNext ? 1.0f : 0.0f, 0.72f, (c == 0u) ? 0.945f : 0.955f);
+		cb.vCascadeSel.set(float(c), m_forceClearNext ? 1.0f : 0.0f,
+			expf(-clipDt[c] / OCCUPANCY_FADE_SEC), expf(-clipDt[c] / RADIANCE_FADE_SEC));
 		UpdateCB(cb);
 
 		rg.Pass(c == 0u ? "WorldGI_Decay_C0" : "WorldGI_Decay_C1")
@@ -432,7 +463,7 @@ void CNativeWorldGI::Dispatch(
 	// ------------------------------------------------------------------------
 	// Pass 2: Anisotropic Wall-Leak-Free 3D Multi-Bounce Radiance Propagation (Cascade 0 & 1)
 	// ------------------------------------------------------------------------
-	for (u32 c = 0; c < 2; ++c)
+	for (u32 c = 0; c < (updateClip1 ? 2u : 1u); ++c)
 	{
 		const u32 srcR = decayedRad[c];
 		const u32 dstR = 1u - srcR;
@@ -458,9 +489,11 @@ void CNativeWorldGI::Dispatch(
 	}
 
 	// ------------------------------------------------------------------------
-	// Pass 3: Half-Res 5-Cone World-Space Diffuse GI Raymarch
+	// Pass 3: Half-Res World-Space Diffuse GI Cone Raymarch + Temporal Accumulation
 	// ------------------------------------------------------------------------
 	ID3D11ComputeShader* csGather = m_csGather[msaa ? 1 : 0];
+	const u32 giPrev = m_giCur;
+	const u32 giNext = 1u - giPrev;
 	if (csGather)
 	{
 		rg.Pass("WorldGI_ConeGather")
@@ -469,21 +502,24 @@ void CNativeWorldGI::Dispatch(
 			.ReadSRV(m_radSrv[0][m_radCur[0]])
 			.ReadSRV(m_radSrv[1][m_radCur[1]])
 			.ReadSRV(stbnSrv)
-			.WriteUAV(m_giHalfUav)
+			.ReadSRV(m_giHalfSrv[giPrev])
+			.WriteUAV(m_giHalfUav[giNext])
 			.Execute(HW.pContext, [&](ID3D11DeviceContext* ctx)
 			{
-				ID3D11ShaderResourceView* srvs[5] = {
+				ID3D11ShaderResourceView* srvs[6] = {
 					posSrv, mvSrv,
 					m_radSrv[0][m_radCur[0]], m_radSrv[1][m_radCur[1]],
-					stbnSrv
+					stbnSrv, m_giHalfSrv[giPrev]
 				};
 				ctx->CSSetShader(csGather, nullptr, 0);
 				ctx->CSSetConstantBuffers(0, 1, &m_cb);
-				ctx->CSSetShaderResources(0, 5, srvs);
+				ctx->CSSetShaderResources(0, 6, srvs);
 				ctx->CSSetSamplers(0, 1, &m_smpLinearWrap);
-				ctx->CSSetUnorderedAccessViews(0, 1, &m_giHalfUav, nullptr);
+				ctx->CSSetUnorderedAccessViews(0, 1, &m_giHalfUav[giNext], nullptr);
 				ctx->Dispatch((m_halfW + 7u) / 8u, (m_halfH + 7u) / 8u, 1u);
 			});
+		m_giCur = giNext;
+		m_giHistoryValid = true;
 	}
 
 	// Update tiny Local Specular IBL fallback CB for native_ssr_trace.cs
@@ -504,6 +540,9 @@ void CNativeWorldGI::Dispatch(
 
 	m_prevOrigin[0] = curOrigin[0];
 	m_prevOrigin[1] = curOrigin[1];
+	if (updateClip1)
+		m_clip1Dt = 0.0f;
+	m_prevViewProj = vc.mViewProj;
 	m_forceClearNext = false;
 	m_clipValid = true;
 	m_builtThisFrame = true;
@@ -519,7 +558,7 @@ void CNativeWorldGI::ApplyToAccumulator(
 	u32 width, u32 height,
 	bool msaa)
 {
-	if (!m_builtThisFrame || !accumRtv || !posSrv || !colorSrv || !gtaoSrv || !m_giHalfSrv)
+	if (!m_builtThisFrame || !accumRtv || !posSrv || !colorSrv || !gtaoSrv || !m_giHalfSrv[m_giCur])
 		return;
 	ID3D11PixelShader* ps = m_psApply[msaa ? 1 : 0];
 	if (!ps || !m_vsFullscreen)
@@ -527,7 +566,7 @@ void CNativeWorldGI::ApplyToAccumulator(
 
 	PIX_EVENT(NATIVE_WORLD_GI_APPLY);
 	rg.Pass("WorldGI_Apply")
-		.ReadSRV(m_giHalfSrv)
+		.ReadSRV(m_giHalfSrv[m_giCur])
 		.ReadSRV(posSrv)
 		.ReadSRV(colorSrv)
 		.ReadSRV(gtaoSrv)
@@ -557,7 +596,7 @@ void CNativeWorldGI::ApplyToAccumulator(
 			ctx->PSSetShader(ps, nullptr, 0);
 			ctx->PSSetConstantBuffers(0, 1, &m_cb);
 
-			ID3D11ShaderResourceView* srvs[4] = { m_giHalfSrv, posSrv, colorSrv, gtaoSrv };
+			ID3D11ShaderResourceView* srvs[4] = { m_giHalfSrv[m_giCur], posSrv, colorSrv, gtaoSrv };
 			ctx->PSSetShaderResources(0, 4, srvs);
 			ctx->PSSetSamplers(0, 1, &m_smpLinearClamp);
 			ctx->Draw(3, 0);

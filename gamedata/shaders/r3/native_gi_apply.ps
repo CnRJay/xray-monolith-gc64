@@ -47,7 +47,6 @@ float4 main(PSIn i) : SV_Target0
 
     float invDepthSigma = 1.0f / max(centerZ * 0.045f, 0.03f);
     float3 sumRgb = float3(0.0f, 0.0f, 0.0f);
-    float sumSkyVis = 0.0f;
     float sumW = 0.0f;
 
     [unroll]
@@ -70,15 +69,12 @@ float4 main(PSIn i) : SV_Target0
             float wNorm = pow(saturate(dot(centerN, sN)), 6.0f);
 
             float w = max(wBil * wDepth * wNorm, 1e-5f);
-            float4 giTap = tGiHalf.Load(int3(hp, 0));
-            sumRgb += giTap.rgb * w;
-            sumSkyVis += giTap.a * w;
+            sumRgb += tGiHalf.Load(int3(hp, 0)).rgb * w;
             sumW += w;
         }
     }
 
     float3 worldIrradiance = sumRgb / max(sumW, 1e-4f);
-    float skyVis = saturate(sumSkyVis / max(sumW, 1e-4f));
 
     // Ground indirect room bounce cleanly in dark corners via XeGTAO
     float ao = saturate(tGtao.SampleLevel(smpLinearClamp, i.uv, 0.0f).a);

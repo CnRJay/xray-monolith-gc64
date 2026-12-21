@@ -51,7 +51,7 @@ public:
 		u32 width, u32 height,
 		bool msaa);
 
-	bool HasGIThisFrame() const { return m_builtThisFrame && m_ready && m_giHalfSrv != nullptr; }
+	bool HasGIThisFrame() const { return m_builtThisFrame && m_ready && m_giHalfSrv[m_giCur] != nullptr; }
 	bool HasClipmapValid() const { return m_ready && m_clipValid && m_radSrv[0][m_radCur[0]] && m_radSrv[1][m_radCur[1]]; }
 
 	// Exposed to native_ssr_trace.cs for World-Space Local Specular IBL fallback
@@ -82,6 +82,9 @@ private:
 		Fvector4 vSkyColor;
 		Fvector4 vParams;
 		Fvector4 vCascadeSel;
+
+		Fmatrix mPrevViewProj;
+		Fvector4 vTemporal;
 	};
 
 	struct SWgiSpecFallbackCB
@@ -108,6 +111,10 @@ private:
 	u32 m_halfW = 0;
 	u32 m_halfH = 0;
 	u32 m_frameCounter = 0;
+	u32 m_giCur = 0;
+	bool m_giHistoryValid = false;
+	float m_clip1Dt = 0.0f; // time since cascade 1 was last updated
+	Fmatrix m_prevViewProj = Fidentity;
 	u32 m_radCur[2] = { 0, 0 };
 	u32 m_normCur[2] = { 0, 0 };
 
@@ -139,8 +146,8 @@ private:
 	ID3D11ShaderResourceView* m_normSrv[2][2]{};
 	ID3D11UnorderedAccessView* m_normUav[2][2]{};
 
-	// Half-res gathered diffuse GI output
-	ID3D11Texture2D* m_giHalfTex = nullptr;
-	ID3D11ShaderResourceView* m_giHalfSrv = nullptr;
-	ID3D11UnorderedAccessView* m_giHalfUav = nullptr;
+	// Half-res gathered diffuse GI, double-buffered so each frame can accumulate onto the last
+	ID3D11Texture2D* m_giHalfTex[2]{};
+	ID3D11ShaderResourceView* m_giHalfSrv[2]{};
+	ID3D11UnorderedAccessView* m_giHalfUav[2]{};
 };

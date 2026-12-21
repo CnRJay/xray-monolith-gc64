@@ -45,10 +45,10 @@ void main(uint3 id : SV_DispatchThreadID)
     if (any(isnan(nrm)) || any(isinf(nrm))) nrm = float4(0.0f, 0.0f, 0.0f, 0.0f);
 
     // Smooth temporal persistence so off-screen rooms & campfires remain lit in world-space memory
-    float decay = clamp(vCascadeSel.w, 0.85f, 0.995f);
+    float decay = clamp(vCascadeSel.w, 0.80f, 0.998f);
     rad.rgb *= decay;
-    rad.a   *= 0.992f;
-    nrm.w   *= 0.992f;
+    rad.a   *= vCascadeSel.z;
+    nrm.w   *= vCascadeSel.z;
 
     // Re-illuminate populated solid voxels from live dynamic lights (even when completely behind the camera!)
     uint numLights = min(uint(vParams.z), 48u);
