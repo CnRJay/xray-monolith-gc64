@@ -382,6 +382,18 @@ public:
 };
 
 //-----------------------------------------------------------------------
+// DX11 and DX12 share one user.ltx. A renderer setting this exe does not have belongs to the other one.
+static bool other_renderer_setting(LPCSTR line)
+{
+	if (strncmp(line, "r4_", 3) != 0 && strncmp(line, "r5_", 3) != 0)
+		return false;
+	string1024 name;
+	xr_strcpy(name, line);
+	if (char* end = strpbrk(name, " \t\r\n"))
+		*end = 0;
+	return Console->Commands.find(name) == Console->Commands.end();
+}
+
 class CCC_SaveCFG : public IConsole_Command
 {
 public:
@@ -407,10 +419,28 @@ public:
 
 		if (b_allow)
 		{
+			xr_vector<xr_string> keep;
+			if (FS.exist(cfg_full_name))
+			{
+				if (IReader* R = FS.r_open(cfg_full_name))
+				{
+					string1024 line;
+					while (!R->eof())
+					{
+						R->r_string(line, sizeof(line));
+						if (other_renderer_setting(line))
+							keep.push_back(line);
+					}
+					FS.r_close(R);
+				}
+			}
+
 			IWriter* F = FS.w_open(cfg_full_name);
 			CConsole::vecCMD_IT it;
 			for (it = Console->Commands.begin(); it != Console->Commands.end(); it++)
 				it->second->Save(F);
+			for (const xr_string& line : keep)
+				F->w_printf("%s\r\n", line.c_str());
 			FS.w_close(F);
 			Msg("Config-file [%s] saved successfully", cfg_full_name);
 		}
@@ -450,7 +480,7 @@ void CCC_LoadCFG::Execute(LPCSTR args)
 		while (!F->eof())
 		{
 			F->r_string(str, sizeof(str));
-			if (allow(str))
+			if (allow(str) && !other_renderer_setting(str))
 				Console->Execute(str);
 		}
 		FS.r_close(F);
