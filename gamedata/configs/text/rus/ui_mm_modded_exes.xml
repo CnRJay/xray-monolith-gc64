@@ -674,6 +674,36 @@
 	<string id="ui_mm_modded_exes_control_mouse_mouse_sens_vertical">
 		<text>Коэф. вертикальной чувствительности мыши (mouse_sens_vertical)</text>
 	</string>
+	<string id="ui_mm_modded_exes_control_mouse_g_zoom_sens_1x">
+		<text>Чувствительность прицеливания, 1x: мушка и коллиматоры</text>
+	</string>
+	<string id="ui_mm_modded_exes_control_mouse_g_zoom_sens_1x_desc">
+		<text>Множитель чувствительности мыши при прицеливании с этим увеличением. Промежуточные значения сглаживаются.\nПо умолчанию: 1. (g_zoom_sens_1x)</text>
+	</string>
+	<string id="ui_mm_modded_exes_control_mouse_g_zoom_sens_2x">
+		<text>Чувствительность прицеливания, 2x</text>
+	</string>
+	<string id="ui_mm_modded_exes_control_mouse_g_zoom_sens_2x_desc">
+		<text>Множитель чувствительности мыши при прицеливании с этим увеличением. Промежуточные значения сглаживаются.\nПо умолчанию: 1. (g_zoom_sens_2x)</text>
+	</string>
+	<string id="ui_mm_modded_exes_control_mouse_g_zoom_sens_4x">
+		<text>Чувствительность прицеливания, 4x</text>
+	</string>
+	<string id="ui_mm_modded_exes_control_mouse_g_zoom_sens_4x_desc">
+		<text>Множитель чувствительности мыши при прицеливании с этим увеличением. Промежуточные значения сглаживаются.\nПо умолчанию: 1. (g_zoom_sens_4x)</text>
+	</string>
+	<string id="ui_mm_modded_exes_control_mouse_g_zoom_sens_8x">
+		<text>Чувствительность прицеливания, 8x</text>
+	</string>
+	<string id="ui_mm_modded_exes_control_mouse_g_zoom_sens_8x_desc">
+		<text>Множитель чувствительности мыши при прицеливании с этим увеличением. Промежуточные значения сглаживаются.\nПо умолчанию: 1. (g_zoom_sens_8x)</text>
+	</string>
+	<string id="ui_mm_modded_exes_control_mouse_g_zoom_sens_16x">
+		<text>Чувствительность прицеливания, 16x и выше</text>
+	</string>
+	<string id="ui_mm_modded_exes_control_mouse_g_zoom_sens_16x_desc">
+		<text>Множитель чувствительности мыши при прицеливании с этим увеличением. Промежуточные значения сглаживаются.\nПо умолчанию: 1. (g_zoom_sens_16x)</text>
+	</string>
 	<string id="ui_mm_modded_exes_control_mouse_mouse_wheel_change_weapon">
 		<text>Менять оружие колесом мыши (mouse_wheel_change_weapon)</text>
 	</string>

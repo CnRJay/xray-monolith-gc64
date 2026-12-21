@@ -20,6 +20,16 @@ int g_svp_crescent = 0; // pip swing crescent master switch, 0 hides the paralla
 float g_svp_sens = 1.f; // pip scoped mouse sensitivity multiplier, applies only while the svp renders
 float g_svp_sens_curve = 1.f; // pip zoom sens response exponent, 1 = proportional to magnification, 0 = flat
 
+// aim sensitivity per magnification, 1 = unchanged
+static float s_zoom_sens[5] = { 1.f, 1.f, 1.f, 1.f, 1.f }; // 1x, 2x, 4x, 8x, 16x and up
+
+float zoom_sens_multiplier(float magnification)
+{
+	const float stop = clampr(log2f(_max(magnification, 1.f)), 0.f, 4.f);
+	const int low = _min(iFloor(stop), 3);
+	return s_zoom_sens[low] + (s_zoom_sens[low + 1] - s_zoom_sens[low]) * (stop - float(low));
+}
+
 bool svp_optic_api_active()
 {
 	return Device.m_SecondViewport.IsOpticApiEnabled();
@@ -138,5 +148,10 @@ void svp_gameplay_cvars_init()
 	CMD4(CCC_SvpFixedInteger, "g_svp_crescent", &g_svp_crescent, 0, 1);
 	CMD4(CCC_Float, "g_svp_sens", &g_svp_sens, 0.1f, 3.f);
 	CMD4(CCC_Float, "g_svp_sens_curve", &g_svp_sens_curve, 0.f, 2.f);
+	CMD4(CCC_Float, "g_zoom_sens_1x", &s_zoom_sens[0], 0.1f, 3.f);
+	CMD4(CCC_Float, "g_zoom_sens_2x", &s_zoom_sens[1], 0.1f, 3.f);
+	CMD4(CCC_Float, "g_zoom_sens_4x", &s_zoom_sens[2], 0.1f, 3.f);
+	CMD4(CCC_Float, "g_zoom_sens_8x", &s_zoom_sens[3], 0.1f, 3.f);
+	CMD4(CCC_Float, "g_zoom_sens_16x", &s_zoom_sens[4], 0.1f, 3.f);
 	CMD1(CCC_SvpDumpOptic, "svp_dump_optic");
 }

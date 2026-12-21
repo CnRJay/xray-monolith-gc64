@@ -3,14 +3,39 @@
 -- Import smart constructors
 options_builder.import_into(this)
 
-PAGE = page {
+PAGE = filter_false(page {
 	{ id = "mouse" },
 	track {
 		id = "mouse_sens_vertical",
 		def = 1,
 		step = 0.01,
 	},
+	get_item_if_exists(track {
+		id = "g_zoom_sens_1x",
+		def = 1,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "g_zoom_sens_2x",
+		def = 1,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "g_zoom_sens_4x",
+		def = 1,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "g_zoom_sens_8x",
+		def = 1,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "g_zoom_sens_16x",
+		def = 1,
+		step = 0.05,
+	}),
 	list_bool { id = "mouse_wheel_change_weapon", def = "1" },
 	list_bool { id = "mouse_wheel_invert_change_weapon", def = "0" },
 	list_bool { id = "mouse_wheel_invert_zoom", def = "0" },
-}
+})

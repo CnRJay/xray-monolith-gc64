@@ -706,6 +706,36 @@
 	<string id="ui_mm_modded_exes_control_mouse_mouse_sens_vertical">
 		<text>Vertical Mouse Sensitivity Factor (mouse_sens_vertical)</text>
 	</string>
+	<string id="ui_mm_modded_exes_control_mouse_g_zoom_sens_1x">
+		<text>Aim Sensitivity, 1x: iron sights and red dots</text>
+	</string>
+	<string id="ui_mm_modded_exes_control_mouse_g_zoom_sens_1x_desc">
+		<text>Mouse sensitivity multiplier while aiming at this zoom. Zoom levels in between are blended.\nDefault: 1. (g_zoom_sens_1x)</text>
+	</string>
+	<string id="ui_mm_modded_exes_control_mouse_g_zoom_sens_2x">
+		<text>Aim Sensitivity, 2x zoom</text>
+	</string>
+	<string id="ui_mm_modded_exes_control_mouse_g_zoom_sens_2x_desc">
+		<text>Mouse sensitivity multiplier while aiming at this zoom. Zoom levels in between are blended.\nDefault: 1. (g_zoom_sens_2x)</text>
+	</string>
+	<string id="ui_mm_modded_exes_control_mouse_g_zoom_sens_4x">
+		<text>Aim Sensitivity, 4x zoom</text>
+	</string>
+	<string id="ui_mm_modded_exes_control_mouse_g_zoom_sens_4x_desc">
+		<text>Mouse sensitivity multiplier while aiming at this zoom. Zoom levels in between are blended.\nDefault: 1. (g_zoom_sens_4x)</text>
+	</string>
+	<string id="ui_mm_modded_exes_control_mouse_g_zoom_sens_8x">
+		<text>Aim Sensitivity, 8x zoom</text>
+	</string>
+	<string id="ui_mm_modded_exes_control_mouse_g_zoom_sens_8x_desc">
+		<text>Mouse sensitivity multiplier while aiming at this zoom. Zoom levels in between are blended.\nDefault: 1. (g_zoom_sens_8x)</text>
+	</string>
+	<string id="ui_mm_modded_exes_control_mouse_g_zoom_sens_16x">
+		<text>Aim Sensitivity, 16x zoom and higher</text>
+	</string>
+	<string id="ui_mm_modded_exes_control_mouse_g_zoom_sens_16x_desc">
+		<text>Mouse sensitivity multiplier while aiming at this zoom. Zoom levels in between are blended.\nDefault: 1. (g_zoom_sens_16x)</text>
+	</string>
 	<string id="ui_mm_modded_exes_control_mouse_mouse_wheel_change_weapon">
 		<text>Change weapons with mouse wheel (mouse_wheel_change_weapon)</text>
 	</string>
