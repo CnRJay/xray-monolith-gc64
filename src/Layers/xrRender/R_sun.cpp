@@ -373,7 +373,9 @@ bool CRender::prepare_sun_cascade(u32 cascade_ind)
 	light* fuckingsun = (light*)Lights.sun_adapted._get();
 	sun::cascade& cascade = m_sun_cascades[cascade_ind];
 
-	const CascadeCache* cache = sun_cascade_cache(cascade_ind);
+	CascadeCache* cache = sun_cascade_cache(cascade_ind);
+	if (cache)
+		cache->reused = false;
 	if (cache && cache->valid)
 	{
 		const bool isFarCascade = (cascade_ind == m_sun_cascades.size() - 1);
@@ -387,8 +389,8 @@ bool CRender::prepare_sun_cascade(u32 cascade_ind)
 			maxMoveSq = 0.25f;
 			minDirDot = 0.99985f; // 1 degree
 		}
-		else if (maxAge == 4u && m_cascade1_cache.valid && m_cascade1_cache.last_frame == cache->last_frame)
-			maxAge = 3u; // both were redrawn on the same frame, so step apart to even out frame times
+		else if (maxAge == 4u && m_cascade1_cache.reused)
+			maxAge = 3u; // redraw a frame early if the middle one is skipped now, so they do not land together
 
 		const u32 age = Device.dwFrame - cache->last_frame;
 		const float camMoveSq = Device.vCameraPosition.distance_to_sqr(cache->cam_pos);
@@ -396,6 +398,7 @@ bool CRender::prepare_sun_cascade(u32 cascade_ind)
 		const float sunDot = fuckingsun->direction.dotproduct(cache->sun_dir);
 		if (age < maxAge && camMoveSq < maxMoveSq && dirDot >= minDirDot && sunDot > 0.99999f)
 		{
+			cache->reused = true;
 			cascade.xform = cache->xform;
 			fuckingsun->X.D.combine = cache->xform;
 			return false;
