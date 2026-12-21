@@ -8,7 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+**New**
+- Added aim sensitivity sliders for 1x, 2x, 4x, 8x and 16x zoom in Control -> Mouse
+
 **Fixes**
+- Fixed the game shrinking into the corner of a white or black screen with DLSS or FSR while holding some scopes and sights
+- Fixed True PIP scopes getting darker the more you zoom in
+- Fixed rain drops landing on the scope lens while you are indoors
 - Fixed saves taking minutes to load on big mod lists
 - Fixed a false freeze report in the log every time the game starts
 - Fixed Native Bloom barely showing up in most weathers, so lamps, fires and the sun glow again
