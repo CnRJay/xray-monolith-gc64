@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include "../../xrEngine/render.h"
+#include "../../xrEngine/Fmesh.h"
 #include "FBasicVisual.h"
 
 // pip SVP geometry cull, rejects items outside the SVP frustum before the draw, armed only
@@ -37,9 +38,10 @@ bool CDSGraphManager::svp_cull_reject(dxRender_Visual* V, Fmatrix* M)
 {
 	if (!s_svp_cull_on || !s_svp_cull_world || !V)
 		return false;
-	// dynamic vis spheres are rest-pose baked and drop animated parts, only world statics cull,
-	// the sorted lists tag world statics with &Fidentity so accept that alongside a null matrix
-	if (M && M != &Fidentity)
+	// dynamic vis spheres are rest-pose baked and drop animated parts, only world statics
+	// and world-space particle effects (MT_PARTICLE_EFFECT, whose vis.sphere is updated in
+	// world space every frame) cull safely; sorted lists tag world statics with &Fidentity.
+	if (M && M != &Fidentity && V->Type != MT_PARTICLE_EFFECT)
 		return false;
 	// world static: the geometry (and so vis.sphere) is already in world space
 	Fvector wc; wc.set(V->vis.sphere.P);
