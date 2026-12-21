@@ -531,6 +531,14 @@ void CRenderTarget::phase_combine()
 
 	const bool svp_pass = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
 
+	// Before the snapshot below so reflections and water see the dimmed rooms too
+	if (ps_r4_native_graphics && ps_r4_native_interior_darkness > 0.0f && !_menu_pp && m_native_gfx && rt_Position && rt_Accumulator)
+	{
+		m_native_gfx->ApplyInteriorDarkness(RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT,
+			rt_Position->pTexture->get_SRView(), rt_Accumulator->pTexture->get_SRView(),
+			Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, RImplementation.o.dx10_msaa != 0);
+	}
+
 	// Apply Night/Underground Contact Shadows BEFORE snapshotting rt_Generic_temp so both SSR
 	// and water refractions see the exact shadowed scene without ever baking terrain SSR puddles
 	// back into rt_Generic_temp ($user$generic_temp / s_rimage).

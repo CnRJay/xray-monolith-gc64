@@ -689,8 +689,8 @@ bool CNativeGraphics::EnsureShaders()
 
 	const D3D_SHADER_MACRO msaaOnlyMacros[] = { { "USE_MSAA", "1" }, { nullptr, nullptr } };
 	const D3D_SHADER_MACRO depthOnlyMacros[] = { { "DEPTH_ONLY", "1" }, { nullptr, nullptr } };
-	if (!loadPS("native_apply.ps", nullptr, &m_psApply) ||
-		!loadPS("native_apply.ps", msaaOnlyMacros, &m_psApplyMsaa) ||
+	if (!loadPS("native_apply.ps", pBaseMacros, &m_psApply) ||
+		!loadPS("native_apply.ps", msaaMacros, &m_psApplyMsaa) ||
 		!loadPS("native_ssr_apply.ps", nullptr, &m_psSsrApply) ||
 		!loadPS("native_rcas_apply.ps", nullptr, &m_psRcasApply) ||
 		!loadPS("native_rcas_apply.ps", msaaOnlyMacros, &m_psRcasApplyMsaa) ||
@@ -1506,6 +1506,33 @@ void CNativeGraphics::ApplyNightContactShadowsToScene(ID3D11RenderTargetView* sc
 		return;
 	PIX_EVENT(NATIVE_NIGHT_CONTACT_APPLY);
 	DrawFullscreenApply(sceneRtv, m_contactResolvedSrv[m_contactCurrentIdx], posSrv, nullptr, nullptr, width, height, 4, 1, msaa);
+}
+
+void CNativeGraphics::ApplyInteriorDarkness(ID3D11RenderTargetView* sceneRtv, ID3D11ShaderResourceView* posSrv,
+	ID3D11ShaderResourceView* accumSrv, u32 width, u32 height, bool msaa)
+{
+	// Underground levels are already lit for darkness, night vision packs other data into the scene color
+	extern Fvector4 ps_dev_param_8;
+	if (!m_hizBuiltThisFrame || !sceneRtv || !posSrv || !accumSrv ||
+		ps_ssfx_is_underground || ps_dev_param_8.x >= 1.f)
+		return;
+
+	Fvector4 hemi = { 0.f, 0.f, 0.f, 0.f };
+	const auto& RE = Device.m_rt_env;
+	if (RE.valid)
+		hemi.set(RE.hemi_color.x, RE.hemi_color.y, RE.hemi_color.z, 0.f);
+	else if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
+		hemi = g_pGamePersistent->Environment().CurrentEnv->hemi_color;
+
+	// Labs without the underground flag and pitch black nights give almost no sky light, fade out there
+	const float day = clampr((hemi.x * 0.2126f + hemi.y * 0.7152f + hemi.z * 0.0722f - 0.05f) / 0.10f, 0.0f, 1.0f);
+	const float strength = clampr(ps_r4_native_interior_darkness, 0.0f, 1.0f) * 0.85f * day;
+	if (strength < 0.001f)
+		return;
+
+	m_cbData.vSsrExtra.z = strength;
+	PIX_EVENT(NATIVE_INTERIOR_DARKNESS);
+	DrawFullscreenApply(sceneRtv, m_hizSrv, posSrv, nullptr, accumSrv, width, height, 7, 1, msaa);
 }
 
 void CNativeGraphics::DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* diffuseSrv,
