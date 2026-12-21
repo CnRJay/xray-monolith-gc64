@@ -862,7 +862,9 @@ void CNativeGraphics::DispatchContactShadows(CDx12RenderTarget* posRt, CDx12Rend
 	m_cbData.vGtaoExtra.z = contactTemporal;
 	m_cbData.vGtaoExtra.w = float(m_frameCounter & 63u);
 	m_cbData.vContactParams.set(userLen * compatLen, kStepsByQuality[q], 0.055f, 0.18f * userLen);
-	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, 0.0f, clampr(0.92f * userStrength, 0.05f, 1.0f));
+	// Low and medium trace a fixed checkerboard and let the denoiser fill the gaps, high traces every pixel
+	const bool checkerboard = (q < 2);
+	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, checkerboard ? 1.0f : 0.0f, clampr(0.92f * userStrength, 0.05f, 1.0f));
 	const SCbvSlice cb = UploadFrameCB();
 
 	const u32 gx = (m_width + 7u) / 8u;
@@ -880,7 +882,8 @@ void CNativeGraphics::DispatchContactShadows(CDx12RenderTarget* posRt, CDx12Rend
 		};
 		SUavBind uavs[1] = { SUavBind::FromTex2D(m_contactRawTex) };
 		SDescriptorIndex smps[1] = { SmpPointClamp() };
-		DispatchCS(m_shared->csContact.get(), cb, {}, srvs, 4, uavs, 1, smps, 1, gx, gy, 1u);
+		DispatchCS(m_shared->csContact.get(), cb, {}, srvs, 4, uavs, 1, smps, 1,
+			checkerboard ? ((m_width + 1u) / 2u + 7u) / 8u : gx, gy, 1u);
 	}
 
 	// Pass 2: 3x3 depth+normal edge-preserving bilateral denoise + border-aware temporal stabilization
