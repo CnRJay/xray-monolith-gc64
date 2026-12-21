@@ -632,7 +632,7 @@ namespace xrDX12
 			uint64_t vramBudget = s_cachedVramBudget.load(std::memory_order_relaxed);
 			if (vramBudget == 0 || (nowTick - prevTick) >= 250ull)
 			{
-				dev.QueryVramBudget(vramUsed, vramBudget);
+				dev.QueryVramPressure(vramUsed, vramBudget);
 				s_cachedVramUsed.store(vramUsed, std::memory_order_relaxed);
 				s_cachedVramBudget.store(vramBudget, std::memory_order_relaxed);
 				s_lastVramQueryTick.store(nowTick, std::memory_order_relaxed);

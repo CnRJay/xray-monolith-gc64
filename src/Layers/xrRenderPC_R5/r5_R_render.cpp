@@ -1204,14 +1204,18 @@ void CRender::RenderSubmit()
 			const auto& be = xrDX12::CDx12Backend::Instance();
 			uint64_t vramUsed = 0, vramBudget = 0, upBytes = 0;
 			uint32_t upOverflow = 0;
+			uint64_t liveBytes = 0, heapBytes = 0;
 			dxDev.QueryVramBudget(vramUsed, vramBudget);
+			xrDX12::CDx12Allocator::Instance().GetOwnUsage(liveBytes, heapBytes);
 			xrDX12::CDx12Allocator::Instance().GetFrameUploadUsage(dxDev.GetFrameIndex(), upBytes, upOverflow);
-			Msg("* [DX12 GPU] total=%.2fms | GBuf0=%.2f GBuf1=%.2f Sun=%.2f DynL=%.2f Comb1=%.2f Fwd=%.2f Bloom=%.2f Comb2=%.2f | draws=%u prims=%u lights=(p=%u,s=%u,sh=%u) vram=%llu/%lluMB up=%.1fMB(ov=%u)",
+			Msg("* [DX12 GPU] total=%.2fms | GBuf0=%.2f GBuf1=%.2f Sun=%.2f DynL=%.2f Comb1=%.2f Fwd=%.2f Bloom=%.2f Comb2=%.2f | draws=%u prims=%u lights=(p=%u,s=%u,sh=%u) vram=%llu/%lluMB (heaps=%llu live=%llu) up=%.1fMB(ov=%u)",
 				s_acc[0] * inv, s_acc[1] * inv, s_acc[2] * inv, s_acc[3] * inv, s_acc[4] * inv,
 				s_acc[5] * inv, s_acc[6] * inv, s_acc[7] * inv, s_acc[8] * inv,
 				be.GetFrameDrawCalls(), be.GetFramePrimitives(), dbgLP, dbgLS, dbgLSh,
 				static_cast<unsigned long long>(vramUsed >> 20),
 				static_cast<unsigned long long>(vramBudget >> 20),
+				static_cast<unsigned long long>(heapBytes >> 20),
+				static_cast<unsigned long long>(liveBytes >> 20),
 				double(upBytes) / (1024.0 * 1024.0), upOverflow);
 			for (double& v : s_acc) v = 0.0;
 			s_samples = 0;

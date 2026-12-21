@@ -1862,6 +1862,18 @@ namespace xrDX12
 		}
 	}
 
+	void CDx12Device::QueryVramPressure(uint64_t& outUsageBytes, uint64_t& outBudgetBytes) const
+	{
+		QueryVramBudget(outUsageBytes, outBudgetBytes);
+		// Close to the limit only what Windows reports counts
+		if (outUsageBytes > (outBudgetBytes * 97ull) / 100ull)
+			return;
+		uint64_t live = 0, reserved = 0;
+		CDx12Allocator::Instance().GetOwnUsage(live, reserved);
+		const uint64_t reusable = (reserved > live) ? (reserved - live) : 0;
+		outUsageBytes = (outUsageBytes > reusable) ? (outUsageBytes - reusable) : 0;
+	}
+
 	void CDx12Device::FreeVidModeList()
 	{
 		if (!vid_mode_token)

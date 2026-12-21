@@ -166,6 +166,9 @@ namespace xrDX12
 
 		// DXGI 1.4 live VRAM query
 		void QueryVramBudget(uint64_t& outUsageBytes, uint64_t& outBudgetBytes) const;
+		// Same, minus the free space inside heaps we already hold. Freed textures land there and new ones reuse it,
+		// so counting it as used makes the streamer throw textures out without getting anything back.
+		void QueryVramPressure(uint64_t& outUsageBytes, uint64_t& outBudgetBytes) const;
 
 		// Zero-stall GPU pass timestamp profiler (3-frame ring readback)
 		static constexpr uint32_t kMaxGpuTimestamps = 32;

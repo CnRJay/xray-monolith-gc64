@@ -977,7 +977,7 @@ void CTextureStreamerDX12::PollDxgiVramBudget(u32 curFrame)
 		return;
 	m_lastVramPollFrame = curFrame;
 
-	xrDX12::CDx12Device::Instance().QueryVramBudget(m_dxgiUsageBytes, m_dxgiBudgetBytes);
+	xrDX12::CDx12Device::Instance().QueryVramPressure(m_dxgiUsageBytes, m_dxgiBudgetBytes);
 
 	if (ps_r4_tex_stream_budget_mb > 0)
 	{
