@@ -166,6 +166,7 @@ extern ECORE_API float ps_r__svp_twilight;
 extern ECORE_API float ps_r__svp_parallax;
 extern ECORE_API float ps_r__svp_near_blur;
 extern ECORE_API float ps_r__svp_gun_fade;
+extern ECORE_API int ps_r__svp_hide_gun;
 extern ECORE_API float ps_r__svp_focus_m;
 extern ECORE_API int ps_r__svp_authored_optics;
 extern ECORE_API float ps_r__svp_eyebox;

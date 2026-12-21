@@ -2037,6 +2037,12 @@
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_quality_desc">
 		<text>Fast skips expensive secondary effects inside the scope lens for higher FPS while aiming. Full Quality runs every effect inside the scope.\nDefault: Fast. (r__svp_quality)</text>
 	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_hide_gun">
+		<text>Hide Weapon in Scope</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_pip_r__svp_hide_gun_desc">
+		<text>Never shows your gun and its attachments inside the scope, at any zoom. Laser beams and dots stay visible.\nDefault: Off. (r__svp_hide_gun)</text>
+	</string>
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_gun_fade">
 		<text>Weapon Fade in Scope</text>
 	</string>

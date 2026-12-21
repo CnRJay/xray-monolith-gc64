@@ -20,6 +20,8 @@ enum
 // 1 is the solid weapon, constant up to 2x and gone from 4x
 static float svp_gun_opacity()
 {
+	if (ps_r__svp_hide_gun)
+		return 0.f;
 	const float fade = clampr(ps_r__svp_gun_fade, 0.f, 1.f);
 	const float mag = _max(g_pip_scope_ratio * g_pip_scope_magnification, 1.f);
 	const float t = clampr((mag - 2.f) * 0.5f, 0.f, 1.f);

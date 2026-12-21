@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 **New**
 - Added aim sensitivity sliders for 1x, 2x, 4x, 8x and 16x zoom in Control -> Mouse
 - Your gun and its attachments are now see-through in True PIP scopes and fade out as you zoom in, with a Weapon Fade in Scope slider if you want the solid gun back
+- Added a Hide Weapon in Scope option to the PIP menu if you never want to see your gun in the scope
 - Added headings to the Advanced Graphics menu, so settings like Contact Shadows Strength are easier to find
 
 **Fixes**
