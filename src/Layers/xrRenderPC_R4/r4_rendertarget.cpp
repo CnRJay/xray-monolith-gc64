@@ -432,7 +432,12 @@ void CRenderTarget::SetActive(bool force)
 			RCache.set_ZB(baseZB);
 		}
 		for (auto& r : RenderTargetRemaps)
-			r.first->surface_set(r.second->pSurface);
+		{
+			if (r.second->pCachedSRV)
+				r.first->surface_set_cached(r.second->pSurface, r.second->pCachedSRV, r.second->CachedDesc);
+			else
+				r.first->surface_set(r.second->pSurface);
+		}
 		syncGenericOverrides();
 		return;
 	}
@@ -466,7 +471,12 @@ void CRenderTarget::SetActive(bool force)
 
 	// point the stock-named textures at this viewport's RTs (restore for the main)
 	for (auto& r : RenderTargetRemaps)
-		r.first->surface_set(r.second->pSurface);
+	{
+		if (r.second->pCachedSRV)
+			r.first->surface_set_cached(r.second->pSurface, r.second->pCachedSRV, r.second->CachedDesc);
+		else
+			r.first->surface_set(r.second->pSurface);
+	}
 	syncGenericOverrides();
 
 	set_viewport_size(HW.pContext, (float)Width, (float)Height);

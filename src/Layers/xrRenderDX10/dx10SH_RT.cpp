@@ -14,6 +14,10 @@ CRT::CRT()
 	pSurface = NULL;
 	pRT = NULL;
 	pZRT = NULL;
+#if defined(USE_DX10) || defined(USE_DX11)
+	pCachedSRV = NULL;
+	ZeroMemory(&CachedDesc, sizeof(CachedDesc));
+#endif
 #ifdef USE_DX11
 	pUAView = NULL;
 #endif
@@ -204,6 +208,12 @@ void CRT::create(LPCSTR Name, u32 w, u32 h, D3DFORMAT f, u32 SampleCount, bool m
 
 	pTexture = DEV->_CreateTexture(Name);
 	pTexture->surface_set(pSurface);
+	_RELEASE(pCachedSRV);
+	pCachedSRV = pTexture->get_SRView();
+	if (pCachedSRV)
+		pCachedSRV->AddRef();
+	if (pSurface)
+		pSurface->GetDesc(&CachedDesc);
 }
 
 void CRT::destroy()
@@ -214,6 +224,7 @@ void CRT::destroy()
 		pTexture.destroy();
 		pTexture = nullptr;		 
 	}
+	_RELEASE(pCachedSRV);
 	_RELEASE(pRT);
 	_RELEASE(pZRT);
 

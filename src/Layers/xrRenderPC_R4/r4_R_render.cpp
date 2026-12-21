@@ -1547,7 +1547,12 @@ void CRender::share_main_smaps()
 	for (auto& r : TargetMain->RenderTargetRemaps)
 		if (r.second == TargetMain->rt_smap_depth ||
 			(TargetMain->rt_smap_depth_minmax && r.second == TargetMain->rt_smap_depth_minmax))
-			r.first->surface_set(r.second->pSurface);
+		{
+			if (r.second->pCachedSRV)
+				r.first->surface_set_cached(r.second->pSurface, r.second->pCachedSRV, r.second->CachedDesc);
+			else
+				r.first->surface_set(r.second->pSurface);
+		}
 	RCache.Invalidate(false);
 }
 
