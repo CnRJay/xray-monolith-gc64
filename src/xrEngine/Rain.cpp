@@ -217,6 +217,7 @@ void CEffect_Rain::OnFrame()
 		clamp(t, 0.001f, 1.0f);
 		hemi_factor = hemi_factor * (1.0f - t) + f * t;
 		rain_hemi = hemi_val;
+		rain_hemi_smooth = hemi_factor;
 	}
 #endif
 

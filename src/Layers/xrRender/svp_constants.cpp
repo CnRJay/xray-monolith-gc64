@@ -138,6 +138,9 @@ static class svp_env_binder : public R_constant_setup
 		extern int ps_r__svp_uv_debug;
 		extern int ps_r__svp_autoflip;
 		float rain = (ps_r__svp_rain_optic > 0.f) ? desc.rain_density * ps_r__svp_rain_optic : 0.f;
+		// no fresh drops land on the glass under a roof, same 0.1..0.25 cover range the rain scripts use
+		const float open = clampr((g_pGamePersistent->Environment().sky_open - 0.1f) / 0.15f, 0.f, 1.f);
+		rain *= open * open * (3.f - 2.f * open);
 		// debug forces the droplets in any weather, the value stands in for the density product
 		if (ps_r__svp_rain_debug > 0.f)
 			rain = ps_r__svp_rain_debug;

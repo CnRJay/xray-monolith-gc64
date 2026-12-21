@@ -331,6 +331,7 @@ public:
 	EnvAmbVec Ambients;
 
 	CEffect_Rain* eff_Rain;
+	float sky_open = 0.f; // open sky over the view entity, 0 = under a roof, eased
 	CLensFlare* eff_LensFlare;
 	CEffect_Thunderbolt* eff_Thunderbolt;
 
