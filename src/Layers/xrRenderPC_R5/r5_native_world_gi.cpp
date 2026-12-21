@@ -106,6 +106,76 @@ bool CNativeWorldGI::EnsureSizeResources(u32 width, u32 height)
 	return true;
 }
 
+void CNativeWorldGI::FillViewCB(SWgiCB& cb, const SR5ViewContext& vc) const
+{
+	cb.mView = vc.mView;
+	cb.mInvView = vc.mInvView;
+	cb.mProj = vc.mProj;
+	cb.vScreenParams.set(float(m_width), float(m_height), 1.0f / float(m_width), 1.0f / float(m_height));
+	cb.vHalfParams.set(float(m_halfW), float(m_halfH), 1.0f / float(m_halfW), 1.0f / float(m_halfH));
+	cb.vProjParams.set(vc.mProj._11, vc.mProj._22, vc.mProj._31, vc.mProj._32);
+	cb.mPrevViewProj = m_prevViewProj;
+	cb.vTemporal.set(m_giHistoryValid ? 0.90f : 0.0f, m_giHistoryValid ? float(m_frameCounter & 63u) : 0.0f, 0.0f, 0.0f);
+}
+
+void CNativeWorldGI::RecordGather(const SWgiCB& cb, xrDX12::CDx12RenderTarget* posRt, xrDX12::CDx12RenderTarget* mvRt,
+	xrDX12::CDx12NativeTexture3D& stbnTex, ID3D12GraphicsCommandList* asyncCmd)
+{
+	using namespace xrDX12::NativePass;
+	const auto bind = [asyncCmd](const SSrvBind& b) { return asyncCmd ? b.ReadOnly() : b; };
+	const u32 giPrev = m_giCur;
+	const u32 giNext = 1u - giPrev;
+	const auto cbSlice = UploadCB(&cb, sizeof(cb));
+	const SSrvBind srvs[6] = {
+		SSrvBind::FromRT(posRt), SSrvBind::FromRT(mvRt),
+		bind(SSrvBind::FromTex3D(m_radTex[0][m_radCur[0]])),
+		bind(SSrvBind::FromTex3D(m_radTex[1][m_radCur[1]])),
+		bind(SSrvBind::FromTex3D(stbnTex)),
+		bind(SSrvBind::FromTex2D(m_giHalfTex[giPrev]))
+	};
+	const SUavBind uavs[1] = { SUavBind::FromTex2D(m_giHalfTex[giNext]) };
+	const xrDX12::SDescriptorIndex smp[1] = { SmpLinearWrap() };
+	DispatchCS(m_csGather.get(), cbSlice, {}, srvs, 6, uavs, 1, smp, 1, (m_halfW + 7u) / 8u, (m_halfH + 7u) / 8u, 1u, asyncCmd);
+	m_giCur = giNext;
+	m_giHistoryValid = true;
+}
+
+bool CNativeWorldGI::PrepareEarlyGather(ID3D12GraphicsCommandList* directCmd, const SR5ViewContext& vc, u32 width, u32 height)
+{
+	if (!m_ready || !m_clipValid || m_forceClearNext || !m_giHistoryValid || vc.isSVP || m_width != width || m_height != height)
+		return false;
+	// Dispatch() clears the volumes after a jump like this, so last frame's light is for another place
+	if (vc.vCameraPos.distance_to(m_prevCamPos) > 24.0f)
+		return false;
+
+	const D3D12_RESOURCE_STATES srvAll = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+	m_radTex[0][m_radCur[0]].TransitionTo(directCmd, srvAll);
+	m_radTex[1][m_radCur[1]].TransitionTo(directCmd, srvAll);
+	m_giHalfTex[m_giCur].TransitionTo(directCmd, srvAll);
+	m_giHalfTex[1u - m_giCur].TransitionTo(directCmd, D3D12_RESOURCE_STATE_COMMON);
+	return true;
+}
+
+void CNativeWorldGI::DispatchEarlyGather(
+	const SR5ViewContext& vc,
+	xrDX12::CDx12RenderTarget* posRt,
+	xrDX12::CDx12RenderTarget* mvRt,
+	xrDX12::CDx12NativeTexture3D& stbnTex,
+	ID3D12GraphicsCommandList* asyncCmd)
+{
+	SWgiCB cb{};
+	FillViewCB(cb, vc);
+	// The volumes still sit where last frame built them
+	cb.vClip0Origin.set(m_prevOrigin[0].x, m_prevOrigin[0].y, m_prevOrigin[0].z, CLIP0_VOX_XZ);
+	cb.vClip0Prev.set(m_prevOrigin[0].x, m_prevOrigin[0].y, m_prevOrigin[0].z, CLIP0_VOX_Y);
+	cb.vClip1Origin.set(m_prevOrigin[1].x, m_prevOrigin[1].y, m_prevOrigin[1].z, CLIP1_VOX_XZ);
+	cb.vClip1Prev.set(m_prevOrigin[1].x, m_prevOrigin[1].y, m_prevOrigin[1].z, CLIP1_VOX_Y);
+
+	RecordGather(cb, posRt, mvRt, stbnTex, asyncCmd);
+	m_giHalfTex[m_giCur].TransitionTo(asyncCmd, D3D12_RESOURCE_STATE_COMMON);
+	m_earlyGatherFrame = Device.m_rt_view.dwFrame;
+}
+
 void CNativeWorldGI::Dispatch(
 	const SR5ViewContext& vc,
 	xrDX12::CDx12RenderTarget* posRt,
@@ -162,12 +232,7 @@ void CNativeWorldGI::Dispatch(
 	constexpr float OCCUPANCY_FADE_SEC = 3.0f;
 
 	SWgiCB cb{};
-	cb.mView = vc.mView;
-	cb.mInvView = vc.mInvView;
-	cb.mProj = vc.mProj;
-	cb.vScreenParams.set(float(width), float(height), 1.0f / float(width), 1.0f / float(height));
-	cb.vHalfParams.set(float(m_halfW), float(m_halfH), 1.0f / float(m_halfW), 1.0f / float(m_halfH));
-	cb.vProjParams.set(vc.mProj._11, vc.mProj._22, vc.mProj._31, vc.mProj._32);
+	FillViewCB(cb, vc);
 	cb.vClip0Origin.set(curOrigin[0].x, curOrigin[0].y, curOrigin[0].z, CLIP0_VOX_XZ);
 	cb.vClip0Prev.set(m_prevOrigin[0].x, m_prevOrigin[0].y, m_prevOrigin[0].z, CLIP0_VOX_Y);
 	cb.vClip1Origin.set(curOrigin[1].x, curOrigin[1].y, curOrigin[1].z, CLIP1_VOX_XZ);
@@ -180,8 +245,6 @@ void CNativeWorldGI::Dispatch(
 		float(m_frameCounter & 15u),
 		float(dynLightsSrv.srv.IsValid() ? std::min(dynLightCount, 48u) : 0u),
 		updateClip1 ? 1.0f : 0.0f);
-	cb.mPrevViewProj = m_prevViewProj;
-	cb.vTemporal.set(m_giHistoryValid ? 0.90f : 0.0f, m_giHistoryValid ? float(m_frameCounter & 63u) : 0.0f, 0.0f, 0.0f);
 
 	using namespace xrDX12::NativePass;
 	const u32 volGX = GRID_XZ / 4u;
@@ -253,25 +316,12 @@ void CNativeWorldGI::Dispatch(
 	}
 
 	// Pass 3: Half-Res World-Space Diffuse GI Cone Raymarch + Temporal Accumulation (skipped when DXR Hybrid RTGI owns gather)
-	if (!skipGather)
+	const bool gatheredEarly = (m_earlyGatherFrame == Device.m_rt_view.dwFrame);
+	if (!skipGather && !gatheredEarly)
 	{
-		const u32 giPrev = m_giCur;
-		const u32 giNext = 1u - giPrev;
-		const auto cbSlice = UploadCB(&cb, sizeof(cb));
-		const SSrvBind srvs[6] = {
-			SSrvBind::FromRT(posRt), SSrvBind::FromRT(mvRt),
-			SSrvBind::FromTex3D(m_radTex[0][m_radCur[0]]),
-			SSrvBind::FromTex3D(m_radTex[1][m_radCur[1]]),
-			SSrvBind::FromTex3D(stbnTex),
-			SSrvBind::FromTex2D(m_giHalfTex[giPrev])
-		};
-		const SUavBind uavs[1] = { SUavBind::FromTex2D(m_giHalfTex[giNext]) };
-		const xrDX12::SDescriptorIndex smp[1] = { SmpLinearWrap() };
-		DispatchCS(m_csGather.get(), cbSlice, {}, srvs, 6, uavs, 1, smp, 1, (m_halfW + 7u) / 8u, (m_halfH + 7u) / 8u, 1u);
-		m_giCur = giNext;
-		m_giHistoryValid = true;
+		RecordGather(cb, posRt, mvRt, stbnTex, nullptr);
 	}
-	else
+	else if (skipGather)
 	{
 		m_giHistoryValid = false;
 	}

@@ -228,6 +228,8 @@ namespace xrDX12
 				if (t.IsValid()) { b.srv = t.GetSrv(); b.res = t.GetResource(); b.statePtr = t.StatePtr(); b.isDepth = t.IsDepth(); }
 				return b;
 			}
+			// Caller already put the texture in a state both queues can read, so record no barrier
+			SSrvBind ReadOnly() const { SSrvBind b = *this; b.statePtr = nullptr; return b; }
 			static SSrvBind FromTex2DMip(CDx12NativeTexture2D& t, uint32_t mip)
 			{
 				SSrvBind b;

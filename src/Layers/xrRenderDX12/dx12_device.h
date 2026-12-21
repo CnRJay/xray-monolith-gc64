@@ -67,6 +67,8 @@ namespace xrDX12
 		uint64_t                   EndAsyncCompute();
 		void                       SyncDirectAfterAsyncCompute();
 		bool                       HasPendingAsyncCompute() const { return m_pendingAsyncFence != 0; }
+		uint64_t                   GetPendingAsyncFence() const { return m_pendingAsyncFence; }
+		bool                       HasDirectWaitedFor(uint64_t asyncFence) const { return asyncFence <= m_directWaitedAsyncFence; }
 		uint32_t                   GetLastFrameAsyncDispatches() const { return m_lastFrameAsyncDispatches; }
 		void                       NoteAsyncComputeDispatch() { ++m_asyncDispatchesThisFrame; }
 
@@ -224,6 +226,7 @@ namespace xrDX12
 		Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList7>  m_computeCmdList7;
 		std::atomic<uint64_t>                               m_computeFrameFenceValues[kMaxFramesInFlight]{};
 		uint64_t                                            m_pendingAsyncFence = 0;
+		uint64_t                                            m_directWaitedAsyncFence = 0; // newest async fence Direct already waits on
 		bool                                                m_asyncComputeOpen = false;
 		uint32_t                                            m_asyncDispatchesThisFrame = 0;
 		uint32_t                                            m_lastFrameAsyncDispatches = 0;

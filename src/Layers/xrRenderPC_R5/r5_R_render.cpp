@@ -1542,7 +1542,48 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		Target->m_native_gfx->BuildHiZPyramid(posRt, mvRt, Target->Width, Target->Height, svp_pass);
 
 		// Expanded Async Compute: run 256x256 GPU Wind Field on Async Compute Queue overlapping Sun Cascades + Dynamic Lights
-		if (!svp_pass && Target->m_native_wind && Target->m_native_gfx->HasHiZThisFrame())
+		// XeGTAO and the World GI gather only need the G-buffer, so they join it there.
+		bool windDone = false;
+		auto* stbnTex = Target->m_native_gfx->GetSTBNTex();
+		if (!svp_pass && ps_r5_async_ao_gi && mvRt && stbnTex && stbnTex->IsValid() &&
+			Target->m_native_gfx->HasHiZThisFrame() && dxDev.IsAsyncComputeAvailable() && !dxDev.HasPendingAsyncCompute())
+		{
+			ID3D12GraphicsCommandList* directCmd = dxDev.GetCommandList();
+			const auto& vc = Target->m_native_gfx->GetViewContext();
+			const bool asyncAo = ps_r4_native_gtao && !(ps_r5_dxr && ps_r5_dxr_ao);
+			const bool asyncGi = ps_r4_native_world_gi && ps_r4_native_world_gi_intensity > 0.001f &&
+				!(ps_r5_dxr && ps_r5_dxr_gi) && Target->m_native_world_gi &&
+				Target->m_native_world_gi->PrepareEarlyGather(directCmd, vc, Target->Width, Target->Height);
+			if (asyncAo || asyncGi)
+			{
+				const bool asyncWind = Target->m_native_wind && Target->m_native_wind->IsReady();
+				posRt->TransitionTo(directCmd, xrDX12::EResourceState::ShaderResourceAll);
+				mvRt->TransitionTo(directCmd, xrDX12::EResourceState::ShaderResourceAll);
+				stbnTex->TransitionTo(directCmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+				if (asyncAo)
+					Target->m_native_gfx->PrepareAsyncGTAO(directCmd);
+				if (asyncWind)
+					Target->m_native_wind->TransitionToCommon(directCmd);
+
+				if (ID3D12GraphicsCommandList* asyncCmd = dxDev.BeginAsyncComputeFromDirect())
+				{
+					if (asyncWind)
+					{
+						Target->m_native_wind->Update(vc, false, asyncCmd);
+						Target->m_native_wind->TransitionToCommon(asyncCmd);
+						windDone = true;
+					}
+					if (asyncAo)
+						Target->m_native_gfx->DispatchGTAO(posRt, mvRt, false, asyncCmd);
+					if (asyncGi)
+						Target->m_native_world_gi->DispatchEarlyGather(vc, posRt, mvRt, *stbnTex, asyncCmd);
+					Target->m_asyncAoGiFence = dxDev.EndAsyncCompute();
+					RCache.MarkRTDirty();
+				}
+			}
+		}
+
+		if (!windDone && !svp_pass && Target->m_native_wind && Target->m_native_gfx->HasHiZThisFrame())
 			Target->m_native_wind->Update(Target->m_native_gfx->GetViewContext(), ps_r5_async_compute != 0);
 
 		const bool sunActive = ps_r2_ls_flags.test(R2FLAG_SUN) && Lights.sun_adapted != nullptr;

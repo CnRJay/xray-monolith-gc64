@@ -83,7 +83,8 @@ public:
 		u32 width, u32 height);
 
 	// Tier 2: Intel XeGTAO + Bent Normals
-	void DispatchGTAO(xrDX12::CDx12RenderTarget* posRt, xrDX12::CDx12RenderTarget* mvRt, bool isSVP);
+	void PrepareAsyncGTAO(ID3D12GraphicsCommandList* directCmd);
+	void DispatchGTAO(xrDX12::CDx12RenderTarget* posRt, xrDX12::CDx12RenderTarget* mvRt, bool isSVP, ID3D12GraphicsCommandList* asyncCmd = nullptr);
 	void ExportGTAO(xrDX12::CDx12RenderTarget* dstRt, u32 width, u32 height);
 	void ExportExternalAO(xrDX12::CDx12RenderTarget* dstRt, const xrDX12::NativePass::SSrvBind& srcBind, u32 width, u32 height);
 	void ApplyExternalAOStandalone(xrDX12::CDx12RenderTarget* sceneRt, const xrDX12::NativePass::SSrvBind& srcBind,

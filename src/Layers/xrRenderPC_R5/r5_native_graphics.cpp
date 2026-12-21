@@ -451,6 +451,7 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	const u32 halfH = (height + 1u) / 2u;
 
 	if (!m_hizTex.Create("NativeHiZ", width, height, DXGI_FORMAT_R16G16_FLOAT, mips, true, false, false) ||
+		!m_gtaoRawTex.Create("NativeGtaoRaw", halfW, halfH, DXGI_FORMAT_R16_FLOAT, 1, true) ||
 		!m_gtaoResolvedTex[0].Create("NativeGtaoRes0", width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) ||
 		!m_gtaoResolvedTex[1].Create("NativeGtaoRes1", width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) ||
 		!m_contactResolvedTex[0].Create("NativeContactRes0", width, height, DXGI_FORMAT_R16G16_FLOAT, 1, true) ||
@@ -465,13 +466,12 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	}
 
 	// Alias non-overlapping transient scratch textures on a single placed DEFAULT heap:
-	//   Group A: m_gtaoRawTex (offset 0)
-	//   Group B: m_contactRawTex (offset 0)
+	//   Group A: m_contactRawTex (offset 0)
 	//   Group C: m_ssrRawTex (offset 0) + m_ssrMetaTex
 	//   Group D: m_bloomDownTex[0..5] + m_bloomUpTex[0..4] (offset 0)
+	// m_gtaoRawTex stays out, XeGTAO can run on the async queue while contact shadows run on Direct.
 	auto alignUp = [](uint64_t v, uint64_t a) -> uint64_t { return (v + a - 1ull) & ~(a - 1ull); };
-	uint64_t aGtao = 0, aContact = 0, aSsrRaw = 0, aSsrMeta = 0;
-	const uint64_t szGtao    = CDx12NativeTexture2D::QueryAllocationInfo(halfW, halfH, DXGI_FORMAT_R16_FLOAT, 1, true, aGtao);
+	uint64_t aContact = 0, aSsrRaw = 0, aSsrMeta = 0;
 	const uint64_t szContact = CDx12NativeTexture2D::QueryAllocationInfo(width, height, DXGI_FORMAT_R8_UNORM, 1, true, aContact);
 	const uint64_t szSsrRaw  = CDx12NativeTexture2D::QueryAllocationInfo(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true, aSsrRaw);
 	const uint64_t szSsrMeta = CDx12NativeTexture2D::QueryAllocationInfo(width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 1, true, aSsrMeta);
@@ -504,14 +504,13 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 		}
 	}
 	const uint64_t endGroupD = curBloom;
-	const uint64_t heapBytes = std::max<uint64_t>({ szGtao, szContact, endGroupC, endGroupD });
-	const uint64_t logicalBytes = szGtao + szContact + endGroupC + endGroupD;
+	const uint64_t heapBytes = std::max<uint64_t>({ szContact, endGroupC, endGroupD });
+	const uint64_t logicalBytes = szContact + endGroupC + endGroupD;
 
 	bool aliasedOk = (heapBytes > 0) && m_scratchTransientHeap.Create("NativeScratchTransientHeap", heapBytes);
 	if (aliasedOk)
 	{
 		aliasedOk =
-			m_gtaoRawTex.CreatePlaced(m_scratchTransientHeap, 0, "NativeGtaoRaw", halfW, halfH, DXGI_FORMAT_R16_FLOAT, 1, true) &&
 			m_contactRawTex.CreatePlaced(m_scratchTransientHeap, 0, "NativeContactRaw", width, height, DXGI_FORMAT_R8_UNORM, 1, true) &&
 			m_ssrRawTex.CreatePlaced(m_scratchTransientHeap, 0, "NativeSsrRaw", width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) &&
 			m_ssrMetaTex.CreatePlaced(m_scratchTransientHeap, offSsrMeta, "NativeSsrMeta", width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 1, true);
@@ -535,7 +534,6 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 		else
 		{
 			// Fallback to independent allocations if placed resource creation failed
-			m_gtaoRawTex.Destroy();
 			m_contactRawTex.Destroy();
 			m_ssrRawTex.Destroy();
 			m_ssrMetaTex.Destroy();
@@ -547,8 +545,7 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 
 	if (!aliasedOk)
 	{
-		if (!m_gtaoRawTex.Create("NativeGtaoRaw", halfW, halfH, DXGI_FORMAT_R16_FLOAT, 1, true) ||
-			!m_contactRawTex.Create("NativeContactRaw", width, height, DXGI_FORMAT_R8_UNORM, 1, true) ||
+		if (!m_contactRawTex.Create("NativeContactRaw", width, height, DXGI_FORMAT_R8_UNORM, 1, true) ||
 			!m_ssrRawTex.Create("NativeSsrRaw", width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) ||
 			!m_ssrMetaTex.Create("NativeSsrMeta", width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 1, true))
 		{
@@ -577,6 +574,7 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	}
 
 	ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
+	m_gtaoRawTex.ClearUavFloat(cmd, 1.0f, 1.0f, 1.0f, 1.0f);
 	m_gtaoResolvedTex[0].ClearUavFloat(cmd, 0.0f, 0.5f, 1.0f, 1.0f);
 	m_gtaoResolvedTex[1].ClearUavFloat(cmd, 0.0f, 0.5f, 1.0f, 1.0f);
 	m_contactResolvedTex[0].ClearUavFloat(cmd, 1.0f, 0.0f, 0.0f, 0.0f);
@@ -587,7 +585,6 @@ bool CNativeGraphics::EnsureSizeResources(u32 width, u32 height)
 	m_taaHistoryTex[1].ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
 	if (!aliasedOk)
 	{
-		m_gtaoRawTex.ClearUavFloat(cmd, 1.0f, 1.0f, 1.0f, 1.0f);
 		m_contactRawTex.ClearUavFloat(cmd, 1.0f, 1.0f, 1.0f, 1.0f);
 		m_ssrRawTex.ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
 		m_ssrMetaTex.ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
@@ -906,7 +903,16 @@ void CNativeGraphics::DispatchContactShadows(CDx12RenderTarget* posRt, CDx12Rend
 	m_contactBuiltThisFrame = true;
 }
 
-void CNativeGraphics::DispatchGTAO(CDx12RenderTarget* posRt, CDx12RenderTarget* mvRt, bool isSVP)
+void CNativeGraphics::PrepareAsyncGTAO(ID3D12GraphicsCommandList* directCmd)
+{
+	const D3D12_RESOURCE_STATES srvAll = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+	m_hizTex.TransitionTo(directCmd, srvAll);
+	m_gtaoResolvedTex[m_gtaoCurrentIdx].TransitionTo(directCmd, srvAll);
+	m_gtaoResolvedTex[1u - m_gtaoCurrentIdx].TransitionTo(directCmd, D3D12_RESOURCE_STATE_COMMON);
+	m_gtaoRawTex.TransitionTo(directCmd, D3D12_RESOURCE_STATE_COMMON);
+}
+
+void CNativeGraphics::DispatchGTAO(CDx12RenderTarget* posRt, CDx12RenderTarget* mvRt, bool isSVP, ID3D12GraphicsCommandList* asyncCmd)
 {
 	m_gtaoBuiltThisFrame = false;
 
@@ -937,17 +943,20 @@ void CNativeGraphics::DispatchGTAO(CDx12RenderTarget* posRt, CDx12RenderTarget* 
 
 	// Pass 1: Half-res Intel XeGTAO horizon integration + Bent Normals
 	{
-		if (m_gtaoRawTex.IsPlaced())
-			CDx12Device::Instance().QueueAliasingBarrier(CDx12Device::Instance().GetCommandList(), nullptr, m_gtaoRawTex.GetResource());
 		SSrvBind srvs[4] = {
 			SSrvBind::FromTex2D(m_hizTex),
 			SSrvBind::FromRT(posRt),
 			SSrvBind::FromTex3D(m_shared->stbnTex),
 			SSrvBind::FromRT(mvRt)
 		};
+		if (asyncCmd)
+		{
+			srvs[0] = srvs[0].ReadOnly();
+			srvs[2] = srvs[2].ReadOnly();
+		}
 		SUavBind uavs[1] = { SUavBind::FromTex2D(m_gtaoRawTex) };
 		SDescriptorIndex smps[1] = { SmpPointClamp() };
-		DispatchCS(m_shared->csGtao.get(), cb, {}, srvs, 4, uavs, 1, smps, 1, hgx, hgy, 1u);
+		DispatchCS(m_shared->csGtao.get(), cb, {}, srvs, 4, uavs, 1, smps, 1, hgx, hgy, 1u, asyncCmd);
 	}
 
 	// Pass 2: 3x3 depth+normal bilateral denoise + neighborhood-clamped temporal stabilization
@@ -957,12 +966,17 @@ void CNativeGraphics::DispatchGTAO(CDx12RenderTarget* posRt, CDx12RenderTarget* 
 		SSrvBind srvs[4] = {
 			SSrvBind::FromTex2D(m_gtaoRawTex),
 			SSrvBind::FromRT(posRt),
-			SSrvBind::FromTex2D(m_gtaoResolvedTex[prevIdx]),
+			asyncCmd ? SSrvBind::FromTex2D(m_gtaoResolvedTex[prevIdx]).ReadOnly() : SSrvBind::FromTex2D(m_gtaoResolvedTex[prevIdx]),
 			SSrvBind::FromRT(mvRt)
 		};
 		SUavBind uavs[1] = { SUavBind::FromTex2D(m_gtaoResolvedTex[curIdx]) };
 		SDescriptorIndex smps[1] = { SmpLinearClamp() };
-		DispatchCS(m_shared->csGtaoDenoise.get(), cb, {}, srvs, 4, uavs, 1, smps, 1, gx, gy, 1u);
+		DispatchCS(m_shared->csGtaoDenoise.get(), cb, {}, srvs, 4, uavs, 1, smps, 1, gx, gy, 1u, asyncCmd);
+	}
+	if (asyncCmd)
+	{
+		m_gtaoRawTex.TransitionTo(asyncCmd, D3D12_RESOURCE_STATE_COMMON);
+		m_gtaoResolvedTex[curIdx].TransitionTo(asyncCmd, D3D12_RESOURCE_STATE_COMMON);
 	}
 
 	m_gtaoCurrentIdx = curIdx;

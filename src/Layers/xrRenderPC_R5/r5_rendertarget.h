@@ -360,6 +360,7 @@ public:
 	CNativeWindField*  m_native_wind = nullptr;
 	bool               m_taa_seed_history = false;
 	bool               m_ssfx_il_cleared = false;
+	uint64_t           m_asyncAoGiFence = 0; // async batch holding this frame's AO and GI gather
 
 	// Deferred frame state
 	bool     m_bHasActiveVolumetric = false;

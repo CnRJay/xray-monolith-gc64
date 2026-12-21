@@ -1477,6 +1477,12 @@ void CRenderTarget::phase_combine()
 		CDxrManagerDX12::Instance().HasAoThisFrame() && hasHiZ && posRt != nullptr);
 	const bool use_native_gtao = (!use_dxr_ao && ps_r4_native_graphics && ps_r4_native_gtao && hasHiZ && posRt != nullptr);
 	bool native_gtao_consumed_in_combine1 = false;
+	// AO and the GI gather may still be running on the async queue
+	if (auto& dev = xrDX12::CDx12Device::Instance(); dev.HasPendingAsyncCompute() && !dev.HasDirectWaitedFor(m_asyncAoGiFence))
+	{
+		dev.SyncDirectAfterAsyncCompute();
+		RCache.MarkRTDirty();
+	}
 	bool ssfx_PrevPos_Required = false;
 	if (!_menu_pp && (Device.true_pip_on || !svp_pass))
 	{
@@ -1502,7 +1508,8 @@ void CRenderTarget::phase_combine()
 		}
 		else if (use_native_gtao)
 		{
-			m_native_gfx->DispatchGTAO(posRt, mvRt, svp_pass);
+			if (!m_native_gfx->HasGtaoThisFrame()) // may already have run on the async queue
+				m_native_gfx->DispatchGTAO(posRt, mvRt, svp_pass);
 			if (m_native_gfx->HasGtaoThisFrame())
 			{
 				if (RImplementation.o.ssfx_ao)

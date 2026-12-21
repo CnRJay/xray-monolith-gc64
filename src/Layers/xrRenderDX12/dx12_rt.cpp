@@ -339,6 +339,10 @@ namespace xrDX12
 	{
 		if (!cmdList || !m_alloc.resource || m_state == targetState)
 			return;
+		// Already readable by every stage. Narrowing it would be a barrier on a texture async compute may be reading.
+		if (m_state == EResourceState::ShaderResourceAll &&
+			(targetState == EResourceState::ShaderResourcePS || targetState == EResourceState::ShaderResourceCS))
+			return;
 		CDx12Device::Instance().QueueTransition(cmdList, m_alloc.resource, m_state, targetState, m_isDepth);
 		m_state = targetState;
 	}

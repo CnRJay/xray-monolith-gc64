@@ -21,6 +21,13 @@ public:
 	void PushShockwave(const Fvector& worldPos, float maxRadius, float strength);
 	void Update(const SR5ViewContext& vc, bool allowAsyncCompute = false, ID3D12GraphicsCommandList* overrideCmdList = nullptr);
 
+	// Hands both field textures over between queues
+	void TransitionToCommon(ID3D12GraphicsCommandList* cmd)
+	{
+		m_fieldTex[0].TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
+		m_fieldTex[1].TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
+	}
+
 	xrDX12::NativePass::SSrvBind GetWindFieldSrvBind()
 	{
 		return IsReady() ? xrDX12::NativePass::SSrvBind::FromTex2D(m_fieldTex[m_curIdx]) : xrDX12::NativePass::SSrvBind::Null();

@@ -41,6 +41,16 @@ public:
 		u32 width, u32 height,
 		bool skipGather = false);
 
+	// Gather on the async queue right after the G-buffer, from the light volumes as last frame left them.
+	// Dispatch() then only updates the volumes. Prepare returns false when this frame has to gather in Dispatch().
+	bool PrepareEarlyGather(ID3D12GraphicsCommandList* directCmd, const SR5ViewContext& vc, u32 width, u32 height);
+	void DispatchEarlyGather(
+		const SR5ViewContext& vc,
+		xrDX12::CDx12RenderTarget* posRt,
+		xrDX12::CDx12RenderTarget* mvRt,
+		xrDX12::CDx12NativeTexture3D& stbnTex,
+		ID3D12GraphicsCommandList* asyncCmd);
+
 	void ApplyToAccumulator(
 		xrDX12::CDx12RenderTarget* accumRt,
 		xrDX12::CDx12RenderTarget* posRt,
@@ -89,6 +99,9 @@ private:
 		Fvector4 vTemporal;
 	};
 
+	void FillViewCB(SWgiCB& cb, const SR5ViewContext& vc) const;
+	void RecordGather(const SWgiCB& cb, xrDX12::CDx12RenderTarget* posRt, xrDX12::CDx12RenderTarget* mvRt,
+		xrDX12::CDx12NativeTexture3D& stbnTex, ID3D12GraphicsCommandList* asyncCmd);
 	bool EnsureResources();
 	bool EnsureSizeResources(u32 width, u32 height);
 	void DestroySizeResources();
@@ -103,6 +116,7 @@ private:
 	u32 m_frameCounter = 0;
 	u32 m_giCur = 0;
 	bool m_giHistoryValid = false;
+	u32 m_earlyGatherFrame = u32(-1);
 	float m_clip1Dt = 0.0f; // time since cascade 1 was last updated
 	Fmatrix m_prevViewProj = Fidentity;
 	u32 m_radCur[2] = { 0, 0 };

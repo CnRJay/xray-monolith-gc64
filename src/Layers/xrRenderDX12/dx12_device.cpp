@@ -649,6 +649,7 @@ namespace xrDX12
 			m_computeFrameFenceValues[i].store(0, std::memory_order_relaxed);
 		}
 		m_pendingAsyncFence = 0;
+		m_directWaitedAsyncFence = 0;
 		m_asyncComputeOpen = false;
 		m_asyncDispatchesThisFrame = 0;
 		m_lastFrameAsyncDispatches = 0;
@@ -731,6 +732,7 @@ namespace xrDX12
 			m_copyBatchFences[i] = 0;
 		}
 		m_pendingAsyncFence = 0;
+		m_directWaitedAsyncFence = 0;
 		m_asyncComputeOpen = false;
 		m_directBarriers.DiscardPending();
 		m_computeBarriers.DiscardPending();
@@ -862,6 +864,7 @@ namespace xrDX12
 			m_computeFrameFenceValues[i].store(0, std::memory_order_relaxed);
 		}
 		m_pendingAsyncFence = 0;
+		m_directWaitedAsyncFence = 0;
 		m_asyncComputeOpen = false;
 		m_asyncDispatchesThisFrame = 0;
 		m_lastFrameAsyncDispatches = 0;
@@ -1536,6 +1539,14 @@ namespace xrDX12
 		m_directCmdList->SetDescriptorHeaps(2, heaps);
 		CDx12Backend::Instance().InvalidateBoundPipeline();
 
+		// Direct is split here anyway, so let what follows wait for the async work already in flight.
+		// Otherwise its consumers would have to wait for the batch opened below as well.
+		if (m_pendingAsyncFence > m_directWaitedAsyncFence)
+		{
+			WaitQueueOnFence(EQueueType::Direct, EQueueType::AsyncCompute, m_pendingAsyncFence);
+			m_directWaitedAsyncFence = m_pendingAsyncFence;
+		}
+
 		// 3. Make AsyncCompute queue wait on Direct's producer fence, then open AsyncCompute cmdList
 		WaitQueueOnFence(EQueueType::AsyncCompute, EQueueType::Direct, directFence);
 		hr = m_computeCmdList->Reset(m_computeAllocators[m_frameIndex].Get(), nullptr);
@@ -1597,6 +1608,7 @@ namespace xrDX12
 
 		// Hardware GPU-side fence wait: Direct waits for AsyncCompute before reading Async outputs
 		WaitQueueOnFence(EQueueType::Direct, EQueueType::AsyncCompute, m_pendingAsyncFence);
+		m_directWaitedAsyncFence = m_pendingAsyncFence;
 		m_pendingAsyncFence = 0;
 
 		// Reopen Direct cmdList on same per-frame allocator for consumer passes
