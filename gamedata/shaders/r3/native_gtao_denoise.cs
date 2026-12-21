@@ -1,6 +1,6 @@
 #include "native_common.hlsli"
 
-Texture2D<float4>   g_GtaoRaw     : register(t0);
+Texture2D<float>    g_GtaoRaw     : register(t0);
 #ifdef USE_MSAA
 Texture2DMS<float4> g_Position      : register(t1);
 Texture2DMS<float4> g_MotionVectors : register(t3);
@@ -31,7 +31,7 @@ void main(uint3 id : SV_DispatchThreadID)
     float centerZ = centerPos.z;
     if (centerZ <= 0.001f || isnan(centerZ) || isinf(centerZ))
     {
-        g_GtaoResolved[id.xy] = float4(0.0f, 0.5f, 1.0f, 1.0f);
+        g_GtaoResolved[id.xy] = float4(0.0f, 0.0f, 0.0f, 1.0f);
         return;
     }
 
@@ -41,12 +41,12 @@ void main(uint3 id : SV_DispatchThreadID)
     float3 centerN = UnpackGBufNormal(centerPos.xy);
     int2 halfDims = max(int2(vHalfScreenParams.xy), int2(1, 1));
     int2 baseHp = clamp(int2(id.xy >> 1), int2(0, 0), halfDims - 1);
-    float4 fallbackVal = g_GtaoRaw.Load(int3(baseHp, 0));
+    float fallbackVal = g_GtaoRaw.Load(int3(baseHp, 0));
 
     float depthSigma = max(centerZ * 0.03f, 0.02f);
     float invDepthSigma = 1.0f / depthSigma;
 
-    float4 sumVal = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    float sumVal = 0.0f;
     float sumWeight = 0.0f;
     float minAO = 1.0f;
     float maxAO = 0.0f;
@@ -80,24 +80,24 @@ void main(uint3 id : SV_DispatchThreadID)
             float wSpatial = exp(-dot(dPx, dPx) * 0.14f);
             float w = wSpatial * wDepth * wNorm;
 
-            float4 sVal = g_GtaoRaw.Load(int3(hp, 0));
+            float sVal = g_GtaoRaw.Load(int3(hp, 0));
             sumVal += sVal * w;
             sumWeight += w;
 
             if (wDepth > 0.35f)
             {
-                minAO = min(minAO, sVal.a);
-                maxAO = max(maxAO, sVal.a);
+                minAO = min(minAO, sVal);
+                maxAO = max(maxAO, sVal);
                 hasValidAoBounds = true;
             }
         }
     }
 
-    float4 filtered = (sumWeight > 1e-4f) ? (sumVal / sumWeight) : fallbackVal;
+    float filtered = (sumWeight > 1e-4f) ? (sumVal / sumWeight) : fallbackVal;
     if (!hasValidAoBounds)
     {
-        minAO = filtered.a;
-        maxAO = filtered.a;
+        minAO = filtered;
+        maxAO = filtered;
     }
 
     // Depth-rejected + motion-vector temporal stabilization (zero ghost trails behind moving guns or walking NPCs).
@@ -151,7 +151,7 @@ void main(uint3 id : SV_DispatchThreadID)
                         float velReject = saturate(1.0f - length(vel) * 0.04f);
                         float depthReject = 1.0f - smoothstep(0.03f, 0.08f, maxDepthErr);
                         float wBlend = temporalWeight * velReject * depthReject;
-                        filtered.a = lerp(filtered.a, hist.a, wBlend);
+                        filtered = lerp(filtered, hist.a, wBlend);
                     }
                 }
             }
@@ -159,5 +159,5 @@ void main(uint3 id : SV_DispatchThreadID)
     }
 
     float signedZ = isHud ? -centerZ : centerZ;
-    g_GtaoResolved[id.xy] = float4(signedZ, saturate(filtered.gb), saturate(filtered.a));
+    g_GtaoResolved[id.xy] = float4(signedZ, 0.0f, 0.0f, saturate(filtered));
 }
