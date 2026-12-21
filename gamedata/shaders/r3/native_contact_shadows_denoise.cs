@@ -15,6 +15,12 @@ SamplerState g_SmpLinear : register(s0);
 // .r = resolved contact shadow visibility [0..1], .g = signed linear viewZ (< 0 for HUD, > 0 for world, 0 for sky)
 RWTexture2D<float2> g_ContactOut : register(u0);
 
+// In checkerboard mode only every other pixel of g_ContactRaw was traced this frame
+bool IsTraced(int2 p)
+{
+    return vMisc.z < 0.5f || ((p.x ^ p.y) & 1) == 0;
+}
+
 float ComputeOutwardEdgeDistPx(float2 uv, float2 sunScrDir, float2 dimsF)
 {
     float distPx = 1e5f;
@@ -59,15 +65,16 @@ void main(uint3 id : SV_DispatchThreadID)
     bool isFlora = !isHud && (IsFloraMtl(centerMtl) || IsAtmosFloraTag(mvCenter.b));
 
     float3 centerN = UnpackGBufNormal(centerPos.xy);
-    float centerShadow = g_ContactRaw.Load(int3(id.xy, 0));
+    bool centerTraced = IsTraced(int2(id.xy));
+    float centerShadow = centerTraced ? g_ContactRaw.Load(int3(id.xy, 0)) : 1.0f;
 
     float depthSigma = max(centerZ * (isFlora ? 0.045f : 0.025f), 0.015f);
     float invDepthSigma = 1.0f / depthSigma;
 
-    float sum = centerShadow * 2.0f;
-    float weightSum = 2.0f;
-    float minS = centerShadow;
-    float maxS = centerShadow;
+    float sum = centerTraced ? (centerShadow * 2.0f) : 0.0f;
+    float weightSum = centerTraced ? 2.0f : 0.0f;
+    float minS = centerTraced ? centerShadow : 1.0f;
+    float maxS = centerTraced ? centerShadow : 0.0f;
 
     static const int2 kOffsets[8] = {
         int2(-1, -1), int2(0, -1), int2(1, -1),
@@ -84,6 +91,8 @@ void main(uint3 id : SV_DispatchThreadID)
     for (int i = 0; i < 8; ++i)
     {
         int2 sp = clamp(int2(id.xy) + kOffsets[i], int2(0, 0), int2(dims) - 1);
+        if (!IsTraced(sp))
+            continue;
 #ifdef USE_MSAA
         float4 sPos = g_Position.Load(sp, 0);
         float  sMvZ = g_MotionVectors.Load(sp, 0).b;
@@ -98,19 +107,25 @@ void main(uint3 id : SV_DispatchThreadID)
         float3 sN = UnpackGBufNormal(sPos.xy);
         float wDepth = exp(-abs(sZ - centerZ) * invDepthSigma);
         float wNorm = isFlora ? (0.35f + 0.65f * saturate(abs(dot(centerN, sN)))) : pow(saturate(dot(centerN, sN)), 8.0f);
-        float w = kSpatial[i] * wDepth * wNorm;
+        // The floor only matters for untraced pixels whose neighbours all sit on other surfaces
+        float w = max(kSpatial[i] * wDepth * wNorm, 1e-3f);
 
         float sVal = g_ContactRaw.Load(int3(sp, 0));
         sum += sVal * w;
         weightSum += w;
-        if (wDepth > 0.35f)
+        if (wDepth > 0.35f || !centerTraced)
         {
             minS = min(minS, sVal);
             maxS = max(maxS, sVal);
         }
     }
 
-    float filtered = saturate(sum / max(weightSum, 1e-4f));
+    float filtered = (weightSum > 0.0f) ? saturate(sum / weightSum) : 1.0f;
+    if (minS > maxS)
+    {
+        minS = filtered;
+        maxS = filtered;
+    }
 
     // Compute screen-space sun march direction so we know if this pixel sits near the sun-facing viewport edge
     float2 uv = (float2(id.xy) + 0.5f) * vScreenParams.zw;
@@ -148,6 +163,8 @@ void main(uint3 id : SV_DispatchThreadID)
         for (int k = 0; k < 4; ++k)
         {
             int2 ip = clamp(int2(round(float2(id.xy) - sunScrDir * kInwardSteps[k])), int2(0, 0), int2(dims) - 1);
+            if (!IsTraced(ip))
+                ip.x += (ip.x > 0) ? -1 : 1;
 #ifdef USE_MSAA
             float4 iPos = g_Position.Load(ip, 0);
             float  iMvZ = g_MotionVectors.Load(ip, 0).b;

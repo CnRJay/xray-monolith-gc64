@@ -1282,7 +1282,9 @@ void CNativeGraphics::DispatchContactShadows(ID3D11ShaderResourceView* posSrv, I
 	m_cbData.vGtaoExtra.z = contactTemporal;
 	m_cbData.vGtaoExtra.w = float(m_frameCounter & 63u);
 	m_cbData.vContactParams.set(userLen * compatLen, kStepsByQuality[q], 0.055f, 0.18f * userLen);
-	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, 0.0f, clampr(0.92f * userStrength, 0.05f, 1.0f));
+	// Low and medium trace a fixed checkerboard and let the denoiser fill the gaps, high traces every pixel
+	const bool checkerboard = (q < 2);
+	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, checkerboard ? 1.0f : 0.0f, clampr(0.92f * userStrength, 0.05f, 1.0f));
 	UploadFrameCB();
 
 	ID3D11RenderTargetView* oldRtvs[8]{};
@@ -1302,7 +1304,7 @@ void CNativeGraphics::DispatchContactShadows(ID3D11ShaderResourceView* posSrv, I
 		HW.pContext->CSSetShaderResources(0, 4, srvs);
 		HW.pContext->CSSetSamplers(0, 1, &m_smpPointClamp);
 		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_contactRawUav, nullptr);
-		HW.pContext->Dispatch(gx, gy, 1u);
+		HW.pContext->Dispatch(checkerboard ? ((m_width + 1u) / 2u + 7u) / 8u : gx, gy, 1u);
 		UnbindComputeSlots();
 	}
 
