@@ -1765,6 +1765,27 @@
 	<string id="ui_mm_native_graphics_modded_exes">
 		<text>ADVANCED GRAPHICS</text>
 	</string>
+	<string id="ui_mm_native_graphics_header_lighting">
+		<text>Exposure, Lights and Bloom</text>
+	</string>
+	<string id="ui_mm_native_graphics_header_ao">
+		<text>Ambient Occlusion</text>
+	</string>
+	<string id="ui_mm_native_graphics_header_contact">
+		<text>Contact Shadows</text>
+	</string>
+	<string id="ui_mm_native_graphics_header_gi">
+		<text>Global Illumination</text>
+	</string>
+	<string id="ui_mm_native_graphics_header_fog">
+		<text>Volumetric Fog</text>
+	</string>
+	<string id="ui_mm_native_graphics_header_ssr">
+		<text>Reflections and Puddles</text>
+	</string>
+	<string id="ui_mm_native_graphics_header_weather">
+		<text>Rain and Wind</text>
+	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_preset">
 		<text>Quality Preset</text>
 	</string>
