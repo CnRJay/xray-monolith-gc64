@@ -479,6 +479,10 @@ void CRender::level_Unload()
 	if (0 == g_pGameLevel) return;
 	if (!b_loaded) return;
 
+	// Ensure decoupled Render Thread has completely finished RenderSubmit before tearing down
+	// level HOM/Details/Sectors/Visuals/Models/Textures.
+	Device.FlushRenderThread();
+
 	extern xr_task_group textures_load_tasks;
 	textures_load_tasks.wait();
 

@@ -798,6 +798,24 @@ void CRenderDevice::on_idle()
 	{
 		// Stage 1: FrameMove + GameThread + CalculateBones for Frame N overlap with Render Thread executing Frame N-1.
 		FrameMove();
+
+		// FrameMove() can process eDisconnect / eStart / pause / menu / loading events that invalidate
+		// decoupled rendering mid-frame. Drain the Render Thread and let the next on_idle() tick take
+		// the loading or coupled path cleanly.
+		const bool still_can_decouple =
+			g_loading_events.empty() &&
+			b_is_Active && !dwPrecacheFrame && !Paused() &&
+			g_pGameLevel && g_hud &&
+			!(g_pGamePersistent && g_pGamePersistent->OnRenderPPUI_query()) &&
+			!(g_pGamePersistent && g_pGamePersistent->m_pMainMenu && g_pGamePersistent->m_pMainMenu->CanSkipSceneRendering());
+		if (!still_can_decouple)
+		{
+			FlushRenderThread();
+			if (Device.ModelDefferClear)
+				Device.ModelDefferClear();
+			return;
+		}
+
 		const bool record = frame_record_on;
 
 		vCameraPosition_bones = vCameraPosition;
