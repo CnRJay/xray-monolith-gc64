@@ -1,0 +1,105 @@
+// PIP_COMPAT_PATCH svp_nearblur_tile 20261221
+// 16x16 tile max-CoC reduction + separable conservative dilation for svp_nearblur early-out.
+#include "common.h"
+
+Texture2D s_nb_pos;
+Texture2D s_nb_tile;
+
+uniform float4 svp_nearblur_params; // x focus m, y thin-lens k px*m, z max radius px, w muzzle distance m
+uniform float4 svp_nb_tile_params;  // x srcW, y srcH, z dilateRadiusTiles, w mode (0=4x4 pos->CoC, 1=4x4 tile reduce, 2=H dilate, 3=V dilate)
+
+float nb_size(float z)
+{
+	float coc = svp_nearblur_params.y * max(1.0f / max(z, 0.05f) - 1.0f / svp_nearblur_params.x, 0.0f);
+	coc *= smoothstep(svp_nearblur_params.w * 2.0f, svp_nearblur_params.w, z);
+	return min(coc, svp_nearblur_params.z);
+}
+
+float4 main(p_screen I, float4 pos2d : SV_POSITION) : SV_Target
+{
+	int2 coord = int2(pos2d.xy);
+	int2 srcMax = max(int2(svp_nb_tile_params.xy) - 1, int2(0, 0));
+	int mode = int(svp_nb_tile_params.w + 0.5f);
+
+	if (mode == 0)
+	{
+		// Pass 1A: 4x4 block max near-field CoC from full-res SVP G-buffer depth
+		int2 basePix = coord * 4;
+		float nearEnd = svp_nearblur_params.w * 2.0f;
+		float maxCoC = 0.0f;
+		[unroll]
+		for (int dy = 0; dy < 4; ++dy)
+		{
+			[unroll]
+			for (int dx = 0; dx < 4; ++dx)
+			{
+				int2 p = min(basePix + int2(dx, dy), srcMax);
+				float z = s_nb_pos.Load(int3(p, 0)).z;
+				if (z >= 0.02f && z < nearEnd)
+					maxCoC = max(maxCoC, nb_size(z));
+			}
+		}
+		return float4(maxCoC, 0.0f, 0.0f, 0.0f);
+	}
+	else if (mode == 1)
+	{
+		// Pass 1B: 4x4 max reduction from 1/4-res CoC -> 1/16-res (16x16 px) tile max CoC
+		int2 basePix = coord * 4;
+		float maxCoC = 0.0f;
+		[unroll]
+		for (int dy = 0; dy < 4; ++dy)
+		{
+			[unroll]
+			for (int dx = 0; dx < 4; ++dx)
+			{
+				int2 p = min(basePix + int2(dx, dy), srcMax);
+				maxCoC = max(maxCoC, s_nb_tile.Load(int3(p, 0)).r);
+			}
+		}
+		return float4(maxCoC, 0.0f, 0.0f, 0.0f);
+	}
+	else if (mode == 2)
+	{
+		// Pass 2A: Horizontal conservative CoC dilation
+		int rTiles = int(svp_nb_tile_params.z + 0.5f);
+		float maxReach = s_nb_tile.Load(int3(coord, 0)).r;
+		[loop]
+		for (int d = 1; d <= rTiles; ++d)
+		{
+			float minDistPx = max(float(d - 1) * 16.0f - 1.0f, 0.25f);
+			if (coord.x >= d)
+			{
+				float c = s_nb_tile.Load(int3(coord.x - d, coord.y, 0)).r;
+				if (c > minDistPx) maxReach = max(maxReach, c);
+			}
+			if (coord.x + d <= srcMax.x)
+			{
+				float c = s_nb_tile.Load(int3(coord.x + d, coord.y, 0)).r;
+				if (c > minDistPx) maxReach = max(maxReach, c);
+			}
+		}
+		return float4(maxReach, 0.0f, 0.0f, 0.0f);
+	}
+	else
+	{
+		// Pass 2B: Vertical conservative CoC dilation
+		int rTiles = int(svp_nb_tile_params.z + 0.5f);
+		float maxReach = s_nb_tile.Load(int3(coord, 0)).r;
+		[loop]
+		for (int d = 1; d <= rTiles; ++d)
+		{
+			float minDistPx = max(float(d - 1) * 16.0f - 1.0f, 0.25f);
+			if (coord.y >= d)
+			{
+				float c = s_nb_tile.Load(int3(coord.x, coord.y - d, 0)).r;
+				if (c > minDistPx) maxReach = max(maxReach, c);
+			}
+			if (coord.y + d <= srcMax.y)
+			{
+				float c = s_nb_tile.Load(int3(coord.x, coord.y + d, 0)).r;
+				if (c > minDistPx) maxReach = max(maxReach, c);
+			}
+		}
+		return float4(maxReach, 0.0f, 0.0f, 0.0f);
+	}
+}

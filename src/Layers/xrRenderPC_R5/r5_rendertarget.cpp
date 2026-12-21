@@ -137,6 +137,13 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 	{
 		createMappedRT(rt_secondVP, r2_RT_secondVP, dwWidth, dwHeight, ldrFmt);
 		m_svp_nb_mip_rt.create("$user$svp_nb_mip", dwWidth, dwHeight, ldrFmt, 1, false, true);
+		const u32 q4W = std::max((dwWidth + 3u) / 4u, 1u);
+		const u32 q4H = std::max((dwHeight + 3u) / 4u, 1u);
+		const u32 tileW = std::max((q4W + 3u) / 4u, 1u);
+		const u32 tileH = std::max((q4H + 3u) / 4u, 1u);
+		createMappedRT(rt_svp_nb_q4, "$user$svp_nb_q4", q4W, q4H, D3DFMT_R16F);
+		createMappedRT(rt_svp_nb_tile0, "$user$svp_nb_tile0", tileW, tileH, D3DFMT_R16F);
+		createMappedRT(rt_svp_nb_tile1, "$user$svp_nb_tile1", tileW, tileH, D3DFMT_R16F);
 		if (RImplementation.TargetMain)
 			rt_smap_depth = RImplementation.TargetMain->rt_smap_depth;
 	}

@@ -96,6 +96,9 @@ public:
 	ref_rt rt_baseZB;
 	ref_rt rt_scaledDepth;
 	ref_rt m_svp_nb_mip_rt;
+	ref_rt rt_svp_nb_q4;
+	ref_rt rt_svp_nb_tile0;
+	ref_rt rt_svp_nb_tile1;
 	xr_vector<std::pair<ref_texture, ref_rt>> RenderTargetRemaps;
 
 	// Display-resolution upscaler & 3DSS targets (Main only)
@@ -270,10 +273,12 @@ public:
 	ref_shader s_scope_debug;
 	ref_shader s_scope_lensfx;
 	ref_shader s_svp_nearblur;
+	ref_shader s_svp_nearblur_tile;
 	ref_shader s_svp_distort_stamp;
 	ref_shader s_svp_taa_stamp;
 	ref_texture t_svp_nearblur_src;
 	ref_texture t_svp_nearblur_pos;
+	ref_texture t_svp_nearblur_tile;
 	ref_texture t_svp_secondvp;
 	ref_texture t_svp_generic2;
 	ref_texture t_svp_heat;

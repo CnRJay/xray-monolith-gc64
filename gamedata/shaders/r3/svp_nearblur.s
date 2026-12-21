@@ -3,6 +3,7 @@ function normal(shader, t_base, t_second, t_detail)
 	: zb(false, false)
 	shader:dx10texture("s_nb_image", "$user$svp_nearblur_src")
 	shader:dx10texture("s_nb_pos", "$user$svp_nearblur_pos")
+	shader:dx10texture("s_nb_tile", "$user$svp_nearblur_tile")
 	shader:dx10sampler("smp_base")
 	shader:dx10sampler("smp_nofilter")
 end

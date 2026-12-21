@@ -150,7 +150,11 @@ public:
 
 	ref_rt rt_secondVP;	// 32bit		(r,g,b,a) --//#SM+#-- +SecondVP+
 	ID3DTexture2D* m_svp_nb_mip_surf = nullptr; // pip mip-prefiltered svp color for near-blur
+	D3D_TEXTURE2D_DESC m_svp_nb_mip_desc = {};
 	ref_texture m_svp_nb_mip_tex; // pip holds the all-mip srv for GenerateMips
+	ref_rt rt_svp_nb_q4;    // 1/4-res max near-field CoC (R16F)
+	ref_rt rt_svp_nb_tile0; // 1/16-res (16x16 px) tile max CoC / final dilated CoC (R16F)
+	ref_rt rt_svp_nb_tile1; // 1/16-res horizontal-dilated CoC scratch (R16F)
 
 
 	ref_rt rt_fakescope;	// crookr fakescope
@@ -318,11 +322,13 @@ public:
 	ref_shader s_scope_debug; // pip r__scope_debug on-screen multi-view inspector overlay
 	ref_shader s_scope_lensfx; // pip r__svp_lensfx additive lens FX (CA, distortion, exit-pupil dimming)
 	ref_shader s_svp_nearblur; // pip near-field defocus on the scope image (svpscope 2)
+	ref_shader s_svp_nearblur_tile; // pip 16x16 tile max-CoC reduction + dilation prepass
 	ref_shader s_svp_distort_stamp; // pip neutral distort-mask stamp over the composited lens
 	ref_shader s_svp_taa_stamp; // pip raw taa skip mask over the composited lens
 	// Pre-created texture alias handles (initialized on Main Thread in EnsureScopeShaders)
 	ref_texture t_svp_nearblur_src;
 	ref_texture t_svp_nearblur_pos;
+	ref_texture t_svp_nearblur_tile;
 	ref_texture t_svp_secondvp;
 	ref_texture t_svp_generic2;
 	ref_texture t_svp_heat;
