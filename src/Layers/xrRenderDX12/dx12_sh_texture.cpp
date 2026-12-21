@@ -7,7 +7,7 @@
 #include "../xrRender/ResourceManager.h"
 #include "../xrRender/dxRenderDeviceRender.h"
 
-xr_task_group textures_load_tasks;
+xr_dedicated_task_group textures_load_tasks;
 
 void fix_texture_name(LPSTR fn)
 {
