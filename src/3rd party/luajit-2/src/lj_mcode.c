@@ -74,9 +74,16 @@ static void *mcode_alloc_at(jit_State *J, uintptr_t hint, size_t sz, DWORD prot)
   return p;
 }
 
+#if LJ_64
+static int mcpool_free(void *p, size_t sz);
+#endif
+
 static void mcode_free(jit_State *J, void *p, size_t sz)
 {
   UNUSED(J); UNUSED(sz);
+#if LJ_64
+  if (mcpool_free(p, sz)) return;
+#endif
   VirtualFree(p, 0, MEM_RELEASE);
 }
 
@@ -212,7 +219,8 @@ typedef struct _LJ_MEM_EXTENDED_PARAMETER {
   PVOID Pointer;
 } LJ_MEM_EXTENDED_PARAMETER;
 
-static void *mcode_alloc_win64_range(uintptr_t lo, uintptr_t hi, size_t sz, DWORD prot)
+static void *mcode_alloc_win64_range(uintptr_t lo, uintptr_t hi, size_t sz,
+				     DWORD type, DWORD prot)
 {
   /* 1. Fast path: VirtualAlloc2 (Windows 10 1803+) asks the kernel VAD tree directly in 1 syscall. */
   static LJ_PFN_VirtualAlloc2 s_pfnVirtualAlloc2 = NULL;
@@ -240,9 +248,13 @@ static void *mcode_alloc_win64_range(uintptr_t lo, uintptr_t hi, size_t sz, DWOR
     ext.TypeAndReserved = 1u; /* MemExtendedParameterAddressRequirements */
     ext.Pointer = &req;
     void *p = s_pfnVirtualAlloc2(GetCurrentProcess(), NULL, sz,
-                                 MEM_RESERVE | MEM_COMMIT, prot, &ext, 1);
+                                 type, prot, &ext, 1);
     if (p)
       return p;
+    /* The kernel searched the whole range. Walking it again can't find more,
+    ** and is very slow once the range is full of small heap regions. */
+    if (GetLastError() == ERROR_NOT_ENOUGH_MEMORY)
+      return NULL;
   }
 
   /* 2. Fallback: VirtualQuery walk finds the first actual MEM_FREE hole instead of blind probing. */
@@ -256,7 +268,7 @@ static void *mcode_alloc_win64_range(uintptr_t lo, uintptr_t hi, size_t sz, DWOR
     if (mbi.State == MEM_FREE) {
       uintptr_t cand = (cur + 0xFFFFu) & ~(uintptr_t)0xFFFFu;
       if (cand >= regBase && cand + sz <= regEnd && cand + sz <= hi + 1u) {
-        void *p = LJ_WIN_VALLOC((void *)cand, sz, MEM_RESERVE | MEM_COMMIT, prot);
+        void *p = LJ_WIN_VALLOC((void *)cand, sz, type, prot);
         if (p)
           return p;
       }
@@ -266,6 +278,75 @@ static void *mcode_alloc_win64_range(uintptr_t lo, uintptr_t hi, size_t sz, DWOR
     cur = (regEnd + 0xFFFFu) & ~(uintptr_t)0xFFFFu;
   }
   return NULL;
+}
+
+/* Address space near our code, set aside before the process heap grows into it.
+** Every MCode area must be within jump range of the VM, but heap allocations
+** eventually fill that range. No area could be allocated from then on, so each
+** hot loop was recorded, assembled, thrown away and tried again forever.
+** Only address space is reserved. Memory is committed one area at a time.
+*/
+#define MCPOOL_SLOT	((size_t)0x10000u)
+#define MCPOOL_SLOTS	1024u
+
+static SRWLOCK mcpool_lock = SRWLOCK_INIT;  /* Shared by all Lua states. */
+static char *mcpool_base = NULL;
+static int mcpool_tried = 0;
+static uint8_t mcpool_used[MCPOOL_SLOTS];
+
+/* Allowed address range for MCode areas. */
+static void mcode_win64_window(uintptr_t *lo, uintptr_t *hi)
+{
+  uintptr_t target = (uintptr_t)(void *)lj_vm_exit_handler & ~(uintptr_t)0xffff;
+  uintptr_t range = (1u << (LJ_TARGET_JUMPRANGE-1)) - (1u << 21) - 0x10000u;
+  *lo = (target > range) ? (target - range) : 0x10000u;
+  *hi = target + range;
+}
+
+/* Reserve the pool. Called when a Lua state sets up the JIT compiler. */
+void lj_mcode_pool_init(void)
+{
+  AcquireSRWLockExclusive(&mcpool_lock);
+  if (!mcpool_tried) {
+    uintptr_t lo, hi;
+    mcpool_tried = 1;
+    mcode_win64_window(&lo, &hi);
+    mcpool_base = (char *)mcode_alloc_win64_range(lo, hi,
+      MCPOOL_SLOT*MCPOOL_SLOTS, MEM_RESERVE, PAGE_NOACCESS);
+  }
+  ReleaseSRWLockExclusive(&mcpool_lock);
+}
+
+static void *mcpool_alloc(size_t sz, DWORD prot)
+{
+  uint32_t need = (uint32_t)((sz + MCPOOL_SLOT-1) / MCPOOL_SLOT);
+  uint32_t i, run = 0;
+  void *p = NULL;
+  if (!mcpool_base) return NULL;
+  AcquireSRWLockExclusive(&mcpool_lock);
+  for (i = 0; i < MCPOOL_SLOTS; i++) {
+    run = mcpool_used[i] ? 0 : run+1;
+    if (run == need) {
+      uint32_t first = i+1-need;
+      p = VirtualAlloc(mcpool_base + first*MCPOOL_SLOT, sz, MEM_COMMIT, prot);
+      if (p) memset(mcpool_used + first, 1, need);
+      break;
+    }
+  }
+  ReleaseSRWLockExclusive(&mcpool_lock);
+  return p;
+}
+
+/* Returns 0 if the area doesn't belong to the pool. */
+static int mcpool_free(void *p, size_t sz)
+{
+  size_t ofs = (size_t)((char *)p - mcpool_base);
+  if (!mcpool_base || ofs >= MCPOOL_SLOT*MCPOOL_SLOTS) return 0;
+  AcquireSRWLockExclusive(&mcpool_lock);
+  VirtualFree(p, sz, MEM_DECOMMIT);
+  memset(mcpool_used + ofs/MCPOOL_SLOT, 0, (sz + MCPOOL_SLOT-1)/MCPOOL_SLOT);
+  ReleaseSRWLockExclusive(&mcpool_lock);
+  return 1;
 }
 #endif
 
@@ -287,6 +368,10 @@ static void *mcode_alloc(jit_State *J, size_t sz)
   /* First try a contiguous area below the last one. */
   uintptr_t hint = J->mcarea ? (uintptr_t)J->mcarea - sz : 0;
 #if LJ_TARGET_WINDOWS && LJ_64
+  {
+    void *p = mcpool_alloc(sz, MCPROT_GEN);
+    if (p) return p;
+  }
   if (mcode_validptr(hint)) {
     void *p = mcode_alloc_at(J, hint, sz, MCPROT_GEN);
     if (mcode_validptr(p) &&
@@ -295,10 +380,10 @@ static void *mcode_alloc(jit_State *J, size_t sz)
     if (p) mcode_free(J, p, sz);
   }
   {
-    uintptr_t safeRange = range - 0x10000u;
-    uintptr_t lo = (target > safeRange) ? (target - safeRange) : 0x10000u;
-    uintptr_t hi = target + safeRange;
-    void *p = mcode_alloc_win64_range(lo, hi, sz, MCPROT_GEN);
+    uintptr_t lo, hi;
+    void *p;
+    mcode_win64_window(&lo, &hi);
+    p = mcode_alloc_win64_range(lo, hi, sz, MEM_RESERVE|MEM_COMMIT, MCPROT_GEN);
     if (mcode_validptr(p) &&
 	((uintptr_t)p + sz - target < range || target - (uintptr_t)p < range))
       return p;
