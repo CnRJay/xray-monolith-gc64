@@ -21,7 +21,7 @@ cbuffer NativeFrameCB : register(b0)
     float4 vSsrConfig;        // x = numSteps, y = maxRoughness, z = temporalWeight, w = envBlendWeight
     float4 vSsrEnv;           // xyz = hemiSkyColor (0 if underground), w = rainDensity
     float4 vSsrFog;           // x = fogNear, y = invFogRange, z = maxDist, w = isUnderground
-    float4 vSsrExtra;         // x = sunLuma, y = skyRotation, z = unused, w = unused
+    float4 vSsrExtra;         // x = sunLuma, y = skyRotation, z = interior darkness (apply mode 7), w = unused
     float4 vSkyColor;         // xyz = live weather sky_color, w = unused
     float4 vFogColorWorld;    // xyz = live weather fog_color, w = fogFar
     float4 vTaaParams;        // x = historyValid (0/1), y = rcasSharpness (0..1), z = jitterX_uv, w = jitterY_uv

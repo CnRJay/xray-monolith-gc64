@@ -82,6 +82,10 @@ public:
 	void ApplyNightContactShadowsToScene(xrDX12::CDx12RenderTarget* sceneRt, xrDX12::CDx12RenderTarget* posRt,
 		u32 width, u32 height);
 
+	// Dim surfaces that see little sky (multiplicative blend onto scene)
+	void ApplyInteriorDarkness(xrDX12::CDx12RenderTarget* sceneRt, xrDX12::CDx12RenderTarget* posRt,
+		xrDX12::CDx12RenderTarget* accumRt, u32 width, u32 height);
+
 	// Tier 2: Intel XeGTAO + Bent Normals
 	void PrepareAsyncGTAO(ID3D12GraphicsCommandList* directCmd);
 	void DispatchGTAO(xrDX12::CDx12RenderTarget* posRt, xrDX12::CDx12RenderTarget* mvRt, bool isSVP, ID3D12GraphicsCommandList* asyncCmd = nullptr);

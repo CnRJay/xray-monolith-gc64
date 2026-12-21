@@ -1081,6 +1081,33 @@ void CNativeGraphics::ApplyNightContactShadowsToScene(CDx12RenderTarget* sceneRt
 		SSrvBind::FromRT(posRt), SSrvBind::Null(), SSrvBind::Null(), width, height, 4, EBlendMode::Multiply);
 }
 
+void CNativeGraphics::ApplyInteriorDarkness(CDx12RenderTarget* sceneRt, CDx12RenderTarget* posRt,
+	CDx12RenderTarget* accumRt, u32 width, u32 height)
+{
+	// Underground levels are already lit for darkness, night vision packs other data into the scene color
+	extern Fvector4 ps_dev_param_8;
+	if (!m_hizBuiltThisFrame || !sceneRt || !posRt || !accumRt ||
+		ps_ssfx_is_underground || ps_dev_param_8.x >= 1.f)
+		return;
+
+	Fvector4 hemi = { 0.f, 0.f, 0.f, 0.f };
+	const auto& RE = Device.m_rt_env;
+	if (RE.valid)
+		hemi.set(RE.hemi_color.x, RE.hemi_color.y, RE.hemi_color.z, 0.f);
+	else if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
+		hemi = g_pGamePersistent->Environment().CurrentEnv->hemi_color;
+
+	// Labs without the underground flag and pitch black nights give almost no sky light, fade out there
+	const float day = clampr((hemi.x * 0.2126f + hemi.y * 0.7152f + hemi.z * 0.0722f - 0.05f) / 0.10f, 0.0f, 1.0f);
+	const float strength = clampr(ps_r4_native_interior_darkness, 0.0f, 1.0f) * 0.85f * day;
+	if (strength < 0.001f)
+		return;
+
+	m_cbData.vSsrExtra.z = strength;
+	DrawFullscreenApply(sceneRt, SSrvBind::FromRT(posRt), SSrvBind::FromRT(posRt), SSrvBind::Null(), SSrvBind::FromRT(accumRt),
+		width, height, 7, EBlendMode::Multiply);
+}
+
 void CNativeGraphics::DispatchSSR(CDx12RenderTarget* posRt, CDx12RenderTarget* diffuseRt,
 	CDx12RenderTarget* sceneRt, CDx12RenderTarget* mvRt,
 	const SSrvBind& env0Bind, const SSrvBind& env1Bind,

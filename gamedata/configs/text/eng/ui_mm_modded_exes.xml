@@ -2013,6 +2013,12 @@
 		<text>Controls density and visibility of falling 3D raindrops during storms.\nDefault: 1.0. (r4_native_rain_intensity)</text>
 	</string>
 
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_interior_darkness">
+		<text>Interior Darkness</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_interior_darkness_desc">
+		<text>Makes the inside of buildings darker without changing the outdoors. Sunlight through windows, lamps and flashlights stay bright. Has no effect in underground levels or through night vision.\nDefault: 0. (r4_native_interior_darkness)</text>
+	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_exposure">
 		<text>Auto-Exposure (Eye Adaptation)</text>
 	</string>

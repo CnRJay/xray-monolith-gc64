@@ -44,6 +44,11 @@ local _full = filter_false(page {
 	-- Exposure, Shadow Stabilization, Clustered Lights & Bloom
 	{ id = "title_lighting", type = "title", text = "ui_mm_native_graphics_header_lighting", align = "l", clr = { 255, 220, 200, 150 } },
 	get_item_if_exists(list_bool { id = "r4_native_exposure", def = "1" }),
+	get_item_if_exists(track {
+		id = "r4_native_interior_darkness",
+		def = 0,
+		step = 0.05,
+	}),
 	get_item_if_exists(list_bool { id = "r4_native_shadow_stab", def = "1" }),
 	get_item_if_exists(list_bool { id = "r4_clustered_lights", def = "1" }),
 	get_item_if_exists(list_bool { id = "r4_native_bloom", def = "1" }),

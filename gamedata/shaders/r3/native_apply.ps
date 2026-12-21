@@ -90,6 +90,32 @@ float4 main(PSIn i) : SV_Target
         return g_SourceTex.SampleLevel(g_SmpLinear, i.uv, 0.0f);
     }
 
+    // Mode 7: Interior darkness, dims surfaces that see little sky (multiplicative blend onto scene)
+    if (mode == 7)
+    {
+        int2 pix = int2(i.pos.xy);
+#ifdef USE_MSAA
+        float4 gpos = g_Position.Load(pix, 0);
+        float4 accum = g_Accumulator.Load(pix, 0);
+#else
+        float4 gpos = g_Position.Load(int3(pix, 0));
+        float4 accum = g_Accumulator.Load(int3(pix, 0));
+#endif
+        // Fades out with distance so the fog in front of far buildings is not dimmed
+        float indoor = 1.0f - smoothstep(60.0f, 150.0f, gpos.z);
+        if (gpos.z <= 0.001f || indoor <= 0.0f)
+            return float4(1.0f, 1.0f, 1.0f, 1.0f);
+
+        indoor *= 1.0f - smoothstep(0.02f, 0.30f, UnpackGBufHemi(gpos.w));
+
+        // Sun patches, lamps and flashlights keep their brightness
+        float directLum = dot(max(accum.rgb, 0.0f), float3(0.3f, 0.59f, 0.11f));
+        indoor /= 1.0f + directLum * 6.0f;
+
+        float s = 1.0f - saturate(vSsrExtra.z) * indoor;
+        return float4(s, s, s, 1.0f);
+    }
+
     // Mode 3: Standalone Hi-Z Contact Shadow multiplicative composite onto direct sun accumulator
     {
         float s = saturate(g_SourceTex.SampleLevel(g_SmpLinear, i.uv, 0.0f).r);

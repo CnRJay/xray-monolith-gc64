@@ -1728,6 +1728,10 @@ void CRenderTarget::phase_combine()
 		m_native_gfx->ApplyGTAOStandalone(gen0Rt, posRt, colRt, accRt, Width, Height);
 	}
 
+	// Before the snapshot below so reflections and water see the dimmed rooms too
+	if (ps_r4_native_graphics && ps_r4_native_interior_darkness > 0.0f && !_menu_pp && hasHiZ)
+		m_native_gfx->ApplyInteriorDarkness(gen0Rt, posRt, accRt, Width, Height);
+
 	// 2c. Night / underground dominant dynamic-light contact shadow grounding (before pre-SSR snapshot)
 	if (!_menu_pp && !svp_pass && ps_r4_native_graphics && ps_r4_native_contact_shadows &&
 		hasHiZ && gen0Rt && posRt && m_native_gfx->HasContactShadowsThisFrame() &&
