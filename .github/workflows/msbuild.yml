@@ -194,6 +194,8 @@ jobs:
         with:
           path: |
             _build/intermediate/${{ matrix.config }}
+            _build/_game/bin_dbg/x64/Profiled*/*.lib
+            _build/_game/bin_dbg/x64/Profiled*/*.pdb
             _build/_game/bin_dbg/x64/Release/*.lib
             _build/_game/bin_dbg/x64/Release/*.pdb
             _build/lib/${{ matrix.lib_dir }}
