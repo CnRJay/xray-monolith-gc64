@@ -1667,6 +1667,25 @@ void CRenderTarget::phase_3DSSReticle()
 		auto M = RImplementation.TargetMain;
 		auto S = RImplementation.TargetSVP;
 
+		// When deferred post-upscaling under DLSS/FSR dynamic scaling, composite directly onto 100% display-res
+		// rt_scene_aa + rt_upscaled_pos + HW.secret_pBaseZB so both the SVP image and reticle stay razor-sharp.
+		const bool post_display = (this == M && m_post_display_res && IsScaled() && M->rt_scene_aa && M->rt_upscaled_pos);
+		ref_rt& outColorRt = post_display ? M->rt_scene_aa : M->rt_Generic_0;
+		ref_rt& outPosRt = post_display ? M->rt_upscaled_pos : M->rt_Position;
+		ID3DDepthStencilView* outZB = post_display ? HW.secret_pBaseZB : M->baseZB;
+		const u32 outW = post_display ? M->DisplayWidth : M->Width;
+		const u32 outH = post_display ? M->DisplayHeight : M->Height;
+		Fvector4 outResVec;
+		outResVec.set((float)outW, (float)outH, 1.0f / (float)_max(outW, 1u), 1.0f / (float)_max(outH, 1u));
+
+		static const shared_str s_rtNameGeneric0(r2_RT_generic0);
+		static const shared_str s_rtNameGenericTemp("$user$generic_temp");
+		static const shared_str s_rtNameGeneric2(r2_RT_generic2);
+		static const shared_str s_rtNamePos(r2_RT_P);
+		static const shared_str s_rtNameHeat(r2_RT_heat);
+		bool overrodePrevFrame = false;
+		bool overrodePosCopy = false;
+
 		// a hybrid magnifier drew the holo dot inside the svp already, skip the 1x main-view overlay
 		extern int ps_r__svp_reflex_capture;
 		// Suppress the fallback only for the captured optic identity
@@ -1679,16 +1698,59 @@ void CRenderTarget::phase_3DSSReticle()
 		// the scope path repoints that name at the svp position surface below so the copy feeds nothing
 		if (!(svp && ps_r__svp_skip_pos_copy))
 		{
-			svp_copy_begin(SVP_CP_PASS, rt_copy_bytes(rt_Generic_2));
-			HW.pContext->CopyResource(rt_Generic_2->pTexture->surface_get(), RImplementation.Target->rt_Position->pTexture->surface_get());
-			svp_copy_end(SVP_CP_PASS);
+			if (post_display)
+			{
+				if (M->rt_upscaled_pos_copy && M->rt_upscaled_pos_copy->pTexture && M->rt_upscaled_pos && M->rt_upscaled_pos->pTexture)
+				{
+					ID3DBaseTexture* dstP = M->rt_upscaled_pos_copy->pTexture->surface_get();
+					ID3DBaseTexture* srcP = M->rt_upscaled_pos->pTexture->surface_get();
+					if (dstP && srcP)
+						HW.pContext->CopyResource(dstP, srcP);
+					_RELEASE(dstP);
+					_RELEASE(srcP);
+					RCache.override_Texture(s_rtNameGeneric2, M->rt_upscaled_pos_copy->pTexture);
+					overrodePosCopy = true;
+				}
+			}
+			else
+			{
+				svp_copy_begin(SVP_CP_PASS, rt_copy_bytes(rt_Generic_2));
+				ID3DBaseTexture* dstP = rt_Generic_2->pTexture->surface_get();
+				ID3DBaseTexture* srcP = RImplementation.Target->rt_Position->pTexture->surface_get();
+				if (dstP && srcP)
+					HW.pContext->CopyResource(dstP, srcP);
+				_RELEASE(dstP);
+				_RELEASE(srcP);
+				svp_copy_end(SVP_CP_PASS);
+			}
 		}
 
 		// Feed s_prev_frame ($user$generic_temp) only when 3DSS ADS Shader Switcher transparent HUD meshes are present
-		if (!RImplementation.GMBase.RGraph.mapTransparentHUDSorted.empty() && rt_Generic_temp && rt_Generic_0)
-			HW.pContext->CopyResource(rt_Generic_temp->pTexture->surface_get(), rt_Generic_0->pTexture->surface_get());
+		if (!RImplementation.GMBase.RGraph.mapTransparentHUDSorted.empty())
+		{
+			if (post_display && M->rt_scene_final && M->rt_scene_final->pTexture && M->rt_scene_aa && M->rt_scene_aa->pTexture)
+			{
+				ID3DBaseTexture* dstC = M->rt_scene_final->pTexture->surface_get();
+				ID3DBaseTexture* srcC = M->rt_scene_aa->pTexture->surface_get();
+				if (dstC && srcC)
+					HW.pContext->CopyResource(dstC, srcC);
+				_RELEASE(dstC);
+				_RELEASE(srcC);
+				RCache.override_Texture(s_rtNameGenericTemp, M->rt_scene_final->pTexture);
+				overrodePrevFrame = true;
+			}
+			else if (!post_display && rt_Generic_temp && rt_Generic_0)
+			{
+				ID3DBaseTexture* dstC = rt_Generic_temp->pTexture->surface_get();
+				ID3DBaseTexture* srcC = rt_Generic_0->pTexture->surface_get();
+				if (dstC && srcC)
+					HW.pContext->CopyResource(dstC, srcC);
+				_RELEASE(dstC);
+				_RELEASE(srcC);
+			}
+		}
 
-		u_setrt(RImplementation.Target->rt_Generic_0, nullptr, RImplementation.Target->rt_Position, RImplementation.Target->baseZB);
+		u_setrt(outColorRt, nullptr, outPosRt, outZB);
 		RCache.set_CullMode(CULL_CCW);
 		RCache.set_Stencil(FALSE);
 		RCache.set_ColorWriteEnable();
@@ -1708,7 +1770,8 @@ void CRenderTarget::phase_3DSSReticle()
 		const bool has_scope_composite = (svp || (!RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty() && rt_eyepiece.radius > EPS));
 		if (!reflex_in_svp && need_pre_taa_reflex && !has_scope_composite)
 		{
-			u_setrt(M->rt_Generic_0, nullptr, rt_ssfx_motion_vectors ? rt_ssfx_motion_vectors : nullptr, M->baseZB);
+			ref_rt mvRtv = (!post_display && rt_ssfx_motion_vectors) ? rt_ssfx_motion_vectors : ref_rt(nullptr);
+			u_setrt(outColorRt, nullptr, mvRtv, outZB);
 			RCache.set_CullMode(CULL_CCW);
 			RCache.set_Stencil(FALSE);
 			RCache.set_ColorWriteEnable();
@@ -1718,9 +1781,10 @@ void CRenderTarget::phase_3DSSReticle()
 		// composite the captured eyepiece, inactive true PiP keeps clear glass over the main scene
 		if (has_scope_composite)
 		{
-			// JITTERFIX, cancel the TAA jitter in the VS so the lens edge has no ring, cvar 0 skips for the a/b
+			// JITTERFIX, cancel the TAA jitter in the VS so the lens edge has no ring (not needed when unjittered post-upscaling)
 			extern int ps_r__svp_jitterfix;
-			if (svp && ps_r__svp_jitterfix)
+			extern bool g_post_upscaling_suppress_jitter;
+			if (svp && ps_r__svp_jitterfix && !post_display && !g_post_upscaling_suppress_jitter)
 			{ PIX_EVENT(SCOPE_PHASE_JITTERFIX); draw_scope(s_scope_color_write, []() { RCache.set_c("scope_phase", SCOPE_PHASE_JITTERFIX); }); }
 
 			if (svp)
@@ -1736,20 +1800,18 @@ void CRenderTarget::phase_3DSSReticle()
 					t_svp_tonemap->surface_set(S->rt_LUM_pool[0]->pSurface);
 				RCache.Invalidate(false);
 
-				u_setrt(M->rt_Generic_0, nullptr, M->rt_Position, M->baseZB);
+				u_setrt(outColorRt, nullptr, outPosRt, outZB);
 				RCache.set_CullMode(CULL_CCW);
 				RCache.set_Stencil(FALSE);
 				RCache.set_ColorWriteEnable();
 
 				{ PIX_EVENT(SCOPE_PHASE_IMAGE);
-				draw_scope(s_scope_color_write, [&rt_objective, on_rt]() {
+				draw_scope(s_scope_color_write, [&rt_objective, on_rt, outResVec]() {
 					RCache.set_c("scope_phase", SCOPE_PHASE_IMAGE);
 					auto ts = RImplementation.TargetSVP;
 					Fvector4 sr; sr.set((float)ts->Width, (float)ts->Height, 1.0f / (float)ts->Width, 1.0f / (float)ts->Height);
 					RCache.set_c("screen_res", sr);
-					auto tm = RImplementation.TargetMain;
-					Fvector4 outr; outr.set((float)tm->Width, (float)tm->Height, 1.0f / (float)tm->Width, 1.0f / (float)tm->Height);
-					RCache.set_c("output_res", outr);
+					RCache.set_c("output_res", outResVec);
 					Fvector up = {0, 1, 0};
 					rt_objective.m_W.transform_dir(up);
 					(on_rt ? Device.m_rt_view.mView : Device.mView).transform_dir(up);
@@ -1760,19 +1822,21 @@ void CRenderTarget::phase_3DSSReticle()
 				});
 				}
 
-				// latch the on-screen eyepiece disc px for adaptive SVP resolution, learn only the
-				// settled aimed disc so a raise transient or quick peek never freezes a partial value
+				// latch the on-screen eyepiece disc px in DISPLAY resolution for adaptive SVP sizing
+				// so DLSS/FSR internal scaling never shrinks the SVP render target below native crispness
 				if (RImplementation.TargetSVP && rt_eyepiece.radius > EPS)
 				{
 					auto& vpd = Device.m_SecondViewport;
 					const Fmatrix& MH = on_rt ? Device.m_rt_view.mFullTransformHud : Device.mFullTransformHud;
+					const float discW = (float)(M->DisplayWidth ? M->DisplayWidth : M->Width);
+					const float discH = (float)(M->DisplayHeight ? M->DisplayHeight : M->Height);
 					auto toPx = [&](const Fvector& wp, float& sx, float& sy) {
 						const float x  = wp.x*MH._11 + wp.y*MH._21 + wp.z*MH._31 + MH._41;
 						const float y  = wp.x*MH._12 + wp.y*MH._22 + wp.z*MH._32 + MH._42;
 						const float w  = wp.x*MH._14 + wp.y*MH._24 + wp.z*MH._34 + MH._44;
 						const float iw = (fabsf(w) > 1e-6f) ? 1.0f/w : 0.0f;
-						sx = (x*iw*0.5f + 0.5f) * (float)M->Width;
-						sy = (1.0f - (y*iw*0.5f + 0.5f)) * (float)M->Height;
+						sx = (x*iw*0.5f + 0.5f) * discW;
+						sy = (1.0f - (y*iw*0.5f + 0.5f)) * discH;
 					};
 					Fvector ei, li; li.set(rt_eyepiece.radius, 0.f, 0.f);
 					rt_eyepiece.m_W.transform_tiny(ei, li);
@@ -1813,22 +1877,34 @@ void CRenderTarget::phase_3DSSReticle()
 			}
 
 
-			// restore the stock textures for the reticle/shadow/lens draws
+			// restore the stock textures for the reticle/shadow/lens draws; preserve display-res overrides when post-upscaling
 			M->SetActive(true);
-			u_setrt(M->rt_Generic_0, nullptr, M->rt_Position, M->baseZB);
+			if (post_display)
+			{
+				M->SwitchToDisplayResolution();
+				if (M->rt_scene_aa && M->rt_scene_aa->pTexture)
+					RCache.override_Texture(s_rtNameGeneric0, M->rt_scene_aa->pTexture);
+				if (M->rt_upscaled_pos && M->rt_upscaled_pos->pTexture)
+					RCache.override_Texture(s_rtNamePos, M->rt_upscaled_pos->pTexture);
+				if (M->rt_upscaled_heat && M->rt_upscaled_heat->pTexture && (ps_r2_heatvision > 0 || ps_r2_nightvision > 0))
+					RCache.override_Texture(s_rtNameHeat, M->rt_upscaled_heat->pTexture);
+				if (overrodePosCopy && M->rt_upscaled_pos_copy && M->rt_upscaled_pos_copy->pTexture)
+					RCache.override_Texture(s_rtNameGeneric2, M->rt_upscaled_pos_copy->pTexture);
+			}
+			u_setrt(outColorRt, nullptr, outPosRt, outZB);
 			RCache.set_CullMode(CULL_CCW);
 			RCache.set_Stencil(FALSE);
 			RCache.set_ColorWriteEnable();
 
-			{ PIX_EVENT(SCOPE_PHASE_RETICLE); draw_scope(s_scope_color_write, []() { RCache.set_c("scope_phase", SCOPE_PHASE_RETICLE); }); }
-			{ PIX_EVENT(SCOPE_PHASE_SHADOW);  draw_scope(s_scope_color_write, []() { RCache.set_c("scope_phase", SCOPE_PHASE_SHADOW); }); }
-			{ PIX_EVENT(SCOPE_PHASE_LENS);    draw_scope(s_scope_color_write, []() { RCache.set_c("scope_phase", SCOPE_PHASE_LENS); }); }
+			{ PIX_EVENT(SCOPE_PHASE_RETICLE); draw_scope(s_scope_color_write, [outResVec]() { RCache.set_c("scope_phase", SCOPE_PHASE_RETICLE); RCache.set_c("output_res", outResVec); }); }
+			{ PIX_EVENT(SCOPE_PHASE_SHADOW);  draw_scope(s_scope_color_write, [outResVec]() { RCache.set_c("scope_phase", SCOPE_PHASE_SHADOW);  RCache.set_c("output_res", outResVec); }); }
+			{ PIX_EVENT(SCOPE_PHASE_LENS);    draw_scope(s_scope_color_write, [outResVec]() { RCache.set_c("scope_phase", SCOPE_PHASE_LENS);    RCache.set_c("output_res", outResVec); }); }
 
 			// The focus depth belongs only to a real SVP image
 			if (svp)
 			{
 				PIX_EVENT(SCOPE_PHASE_CUSTOM_DEPTH);
-				u_setrt(RImplementation.Target->rt_Position, 0, 0, 0, RImplementation.Target->baseZB);
+				u_setrt(outPosRt, 0, 0, 0, outZB);
 				draw_scope(s_scope_depth_write, []() {
 					RCache.set_c("scope_phase", SCOPE_PHASE_DEPTHWRITE | SCOPE_PHASE_CUSTOM_DEPTH);
 					RCache.set_c("scope_depth_value", 1.0f);
@@ -1840,7 +1916,8 @@ void CRenderTarget::phase_3DSSReticle()
 			// material IDs are never corrupted). Otherwise phase_combine draws it post-TAA/gasmask.
 			if (!reflex_in_svp && need_pre_taa_reflex)
 			{
-				u_setrt(M->rt_Generic_0, nullptr, rt_ssfx_motion_vectors ? rt_ssfx_motion_vectors : nullptr, M->baseZB);
+				ref_rt mvRtv = (!post_display && rt_ssfx_motion_vectors) ? rt_ssfx_motion_vectors : ref_rt(nullptr);
+				u_setrt(outColorRt, nullptr, mvRtv, outZB);
 				RCache.set_CullMode(CULL_CCW);
 				RCache.set_Stencil(FALSE);
 				RCache.set_ColorWriteEnable();
@@ -1848,9 +1925,17 @@ void CRenderTarget::phase_3DSSReticle()
 			}
 		}
 
+		if (overrodePrevFrame && rt_Generic_temp && rt_Generic_temp->pTexture)
+			RCache.override_Texture(s_rtNameGenericTemp, rt_Generic_temp->pTexture);
+		if (overrodePosCopy && rt_Generic_2 && rt_Generic_2->pTexture)
+			RCache.override_Texture(s_rtNameGeneric2, rt_Generic_2->pTexture);
+
 		// the capture maps clear at the main-pass combine tail now, past the nvg split and taa mask
 		// stamp that read them (deriveScopeLens already read them this frame)
-		u_setrt(RImplementation.Target->rt_Generic_0, RImplementation.Target->rt_Position, 0, HW.pBaseZB);
+		if (post_display)
+			u_setrt(outColorRt, nullptr, nullptr, outZB);
+		else
+			u_setrt(RImplementation.Target->rt_Generic_0, RImplementation.Target->rt_Position, 0, HW.pBaseZB);
 		return;
 	}
 

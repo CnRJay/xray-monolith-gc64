@@ -124,9 +124,11 @@ void CRenderTarget::phase_ssfx_taa()
 	// Unified Native Upscaler / Temporal Reconstruction seam (NVIDIA DLSS 4.5 / AMD FSR 3.1 / Native Compute TAA+RCAS)
 	if (hwUpscalerActive || nativeTaaActive)
 	{
-		// Preserve True PIP scope lens hard-skip mask in rt_ssfx_motion_vectors.a before upscaling / TAA resolve
+		// Preserve True PIP scope lens hard-skip mask in rt_ssfx_motion_vectors.a before Native TAA resolve.
+		// Under DLSS/FSR (hwUpscalerActive / isScaledMain), True PIP is deferred post-upscaling at full display
+		// resolution so no pre-upscale lens mask or raw low-res copy is needed.
 		bool svpLensMasked = false;
-		if (ps_r__svp_taa_mask && Device.true_pip_on && !isSvpPass
+		if (!hwUpscalerActive && !isScaledMain && ps_r__svp_taa_mask && Device.true_pip_on && !isSvpPass
 			&& isMainTarget && Device.IsRenderSVPActive()
 			&& !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty() && rt_ssfx_motion_vectors)
 		{
