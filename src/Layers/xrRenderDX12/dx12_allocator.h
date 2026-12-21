@@ -80,6 +80,10 @@ namespace xrDX12
 
 		D3D12MA::Allocator* GetMaAllocator() const { return m_allocator; }
 		void GetStats(uint64_t& outAllocatedBytes, uint64_t& outBudgetBytes) const;
+		// Video memory held by this allocator: bytes in live resources, and bytes reserved from the driver
+		void GetOwnUsage(uint64_t& outLiveBytes, uint64_t& outReservedBytes) const;
+		// Writes every live allocation with its name and size as JSON
+		bool DumpAllocations(const char* path) const;
 		void GetFrameUploadUsage(uint32_t frameSlot, uint64_t& outBytes, uint32_t& outOverflowSlabs) const;
 
 	private:

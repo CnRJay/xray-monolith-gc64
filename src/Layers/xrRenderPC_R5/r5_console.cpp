@@ -55,8 +55,8 @@ namespace
 			const auto& caps = dev.GetCaps();
 			uint64_t used = 0, budget = 0;
 			dev.QueryVramBudget(used, budget);
-			uint64_t maUsed = 0, maBudget = 0;
-			xrDX12::CDx12Allocator::Instance().GetStats(maUsed, maBudget);
+			uint64_t maLive = 0, maReserved = 0;
+			xrDX12::CDx12Allocator::Instance().GetOwnUsage(maLive, maReserved);
 
 			uint64_t trPhys = 0, trLogi = 0, trSaved = 0;
 			xrDX12::CDx12TransientHeap::GetGlobalStats(trPhys, trLogi, trSaved);
@@ -95,9 +95,10 @@ namespace
 				int(caps.supportsShaderModel66), int(caps.supportsEnhancedBarrier),
 				int(caps.supportsMeshShaders), int(caps.supportsSamplerFeedback),
 				int(caps.supportsRaytracing11), int(dsAvail));
-			Msg("* [DX12 R5] VRAM: %.1f / %.1f MB | D3D12MA: %.1f MB | TransientHeap: %.1f MB phys (saved %.1f MB) | Textures: %u",
+			Msg("* [DX12 R5] VRAM: %.1f / %.1f MB | D3D12MA: %.1f MB live, %.1f MB reserved | Outside: %.1f MB | TransientHeap: %.1f MB phys (saved %.1f MB) | Textures: %u",
 				double(used) / (1024.0 * 1024.0), double(budget) / (1024.0 * 1024.0),
-				double(maUsed) / (1024.0 * 1024.0),
+				double(maLive) / (1024.0 * 1024.0), double(maReserved) / (1024.0 * 1024.0),
+				double(used > maReserved ? used - maReserved : 0) / (1024.0 * 1024.0),
 				double(trPhys) / (1024.0 * 1024.0), double(trSaved) / (1024.0 * 1024.0),
 				xrDX12::CDx12TextureManager::Instance().GetLoadedCount());
 			Msg("* [DX12 R5] Descriptors: %u/%u | PSOs: %uG/%uC/%uM | Barriers/frame: %u queued (%u coalesced, %u flushes, Enhanced=%s)",
@@ -132,6 +133,21 @@ namespace
 		}
 	};
 
+	class CCC_R5MemDump final : public IConsole_Command
+	{
+	public:
+		CCC_R5MemDump(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; }
+		void Execute(LPCSTR /*args*/) override
+		{
+			string_path path;
+			FS.update_path(path, "$logs$", "dx12_memory.json");
+			if (xrDX12::CDx12Allocator::Instance().DumpAllocations(path))
+				Msg("* [DX12 R5] Wrote video memory report to %s", path);
+			else
+				Msg("! [DX12 R5] Could not write video memory report to %s", path);
+		}
+	};
+
 	class CCC_R5DxcTest final : public IConsole_Command
 	{
 	public:
@@ -155,6 +171,7 @@ void xrRenderR5_initconsole()
 
 	// Register DX12-specific diagnostics & toggles
 	CMD1(CCC_R5Info, "r5_info");
+	CMD1(CCC_R5MemDump, "r5_mem_dump");
 	CMD1(CCC_R5DxcTest, "r5_dxc_test");
 	CMD4(CCC_Integer, "r5_async_compute", &ps_r5_async_compute, 0, 1);
 	CMD4(CCC_Integer, "r5_mesh_shaders", &ps_r5_mesh_shaders, 0, 1);

@@ -154,7 +154,10 @@ namespace xrDX12
 		outAlloc.sizeBytes = alloc->GetSize();
 
 		if (debugName && outAlloc.resource)
+		{
 			outAlloc.resource->SetName(debugName);
+			alloc->SetName(debugName);
+		}
 
 		return true;
 	}
@@ -348,6 +351,45 @@ namespace xrDX12
 		m_allocator->GetBudget(&localBudget, nullptr);
 		outAllocatedBytes = localBudget.UsageBytes;
 		outBudgetBytes = localBudget.BudgetBytes;
+	}
+
+	void CDx12Allocator::GetOwnUsage(uint64_t& outLiveBytes, uint64_t& outReservedBytes) const
+	{
+		outLiveBytes = 0;
+		outReservedBytes = 0;
+		if (!m_allocator)
+			return;
+		D3D12MA::Budget localBudget{};
+		m_allocator->GetBudget(&localBudget, nullptr);
+		outLiveBytes = localBudget.Stats.AllocationBytes;
+		outReservedBytes = localBudget.Stats.BlockBytes;
+	}
+
+	bool CDx12Allocator::DumpAllocations(const char* path) const
+	{
+		if (!m_allocator || !path)
+			return false;
+		WCHAR* json = nullptr;
+		m_allocator->BuildStatsString(&json, TRUE);
+		if (!json)
+			return false;
+
+		bool ok = false;
+		const int bytes = WideCharToMultiByte(CP_UTF8, 0, json, -1, nullptr, 0, nullptr, nullptr);
+		if (bytes > 1)
+		{
+			std::vector<char> utf8(static_cast<size_t>(bytes));
+			WideCharToMultiByte(CP_UTF8, 0, json, -1, utf8.data(), bytes, nullptr, nullptr);
+			FILE* f = nullptr;
+			if (0 == fopen_s(&f, path, "wb") && f)
+			{
+				const size_t len = utf8.size() - 1;
+				ok = (fwrite(utf8.data(), 1, len, f) == len);
+				ok = (0 == fclose(f)) && ok;
+			}
+		}
+		m_allocator->FreeStatsString(json);
+		return ok;
 	}
 
 	void CDx12Allocator::GetFrameUploadUsage(uint32_t frameSlot, uint64_t& outBytes, uint32_t& outOverflowSlabs) const
