@@ -81,10 +81,10 @@ void main(uint3 id : SV_DispatchThreadID)
         return;
     }
 
-    // Distance-scaled ray length: tight & precise on HUD weapons/hands, proportional in the world
+    // Distance-scaled ray length: tight & precise on HUD weapons/hands, shorter on translucent flora/grass, proportional in the world
     float rayLen = isHud
         ? vContactParams.w
-        : (clamp(viewZ * 0.040f, 0.32f, isDynLight ? 0.80f : 2.2f) * vContactParams.x);
+        : (clamp(viewZ * 0.040f, 0.32f, isDynLight ? 0.80f : 2.2f) * vContactParams.x * (isFlora ? 0.55f : 1.0f));
     if (isDynLight)
         rayLen = min(rayLen, min(maxDynDist * 0.65f, 0.80f));
 
@@ -118,8 +118,8 @@ void main(uint3 id : SV_DispatchThreadID)
     float4 noise = SampleSTBN(g_STBN, id.xy, 0u);
     float jitter = noise.z;
 
-    float baseThickness = isHud ? 0.028f : (vContactParams.z + viewZ * 0.020f);
-    float depthBias = isHud ? 0.003f : (0.010f + viewZ * 0.0015f);
+    float baseThickness = isHud ? 0.028f : (isFlora ? (0.032f + viewZ * 0.012f) : (vContactParams.z + viewZ * 0.020f));
+    float depthBias = isHud ? 0.003f : (isFlora ? (0.018f + viewZ * 0.0020f) : (0.010f + viewZ * 0.0015f));
 
     float occlusion = 0.0f;
 
@@ -159,8 +159,8 @@ void main(uint3 id : SV_DispatchThreadID)
         }
         else
         {
-            // Mip 0 for near steps, Hi-Z Mip 1 for outer steps so thin foliage/grass blades are caught reliably
-            float hizMip = (s <= 3u) ? 0.0f : 1.0f;
+            // Use Mip 0 on flora so Hi-Z min-depth downsampling does not inflate thin grass blades into solid walls
+            float hizMip = (isFlora || s <= 3u) ? 0.0f : 1.0f;
             float coarseZ = g_HiZ.SampleLevel(g_SmpPoint, cur.xy, hizMip).x;
             if (coarseZ < cur.z - depthBias)
             {
@@ -169,6 +169,21 @@ void main(uint3 id : SV_DispatchThreadID)
                 if (delta > depthBias && delta < baseThickness)
                 {
                     float rayFade = 1.0f - smoothstep(0.66f, 1.0f, t);
+                    // Grass/foliage casting onto terrain/world surfaces produces soft translucent dappled shadow,
+                    // not a solid opaque wall cutout.
+                    if (!isFlora)
+                    {
+                        int2 sp = clamp(int2(cur.xy * float2(dims)), int2(0, 0), int2(dims) - 1);
+#ifdef USE_MSAA
+                        float hitMtl = UnpackGBufMtl(g_Position.Load(sp, 0).w);
+                        float hitMvB = g_MotionVectors.Load(sp, 0).b;
+#else
+                        float hitMtl = UnpackGBufMtl(g_Position.Load(int3(sp, 0)).w);
+                        float hitMvB = g_MotionVectors.Load(int3(sp, 0)).b;
+#endif
+                        if (IsFloraMtl(hitMtl) || IsAtmosFloraTag(hitMvB))
+                            rayFade *= 0.55f;
+                    }
                     occlusion = max(occlusion, rayFade);
                     if (occlusion > 0.98f)
                         break;
@@ -177,8 +192,8 @@ void main(uint3 id : SV_DispatchThreadID)
         }
     }
 
-    // Soft grazing & distance fade
-    float grazingFade = isFlora ? 1.0f : smoothstep(0.01f, 0.14f, nDotL);
+    // Soft grazing & distance fade; attenuate flora self-occlusion so translucent grass stays sunlit instead of crushing dark
+    float grazingFade = isFlora ? 0.52f : smoothstep(0.01f, 0.14f, nDotL);
     float distFade = isHud ? 1.0f : (1.0f - smoothstep(130.0f, 180.0f, viewZ));
     float shadow = 1.0f - saturate(occlusion * vMisc.w * grazingFade * distFade);
     g_ContactOut[id.xy] = shadow;
