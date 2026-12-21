@@ -1,4 +1,4 @@
-// PIP_COMPAT_PATCH svp_nearblur 20260713
+// PIP_COMPAT_PATCH svp_nearblur 20261221
 
 // defocus on the SVP scope image, golden-angle spiral bokeh gather after Gustafsson
 // (blog.voxagon.se), uniform sample density, thin lens circle of confusion about the parallax focus
@@ -6,13 +6,14 @@
 
 Texture2D s_nb_image;
 Texture2D s_nb_pos;
+Texture2D s_nb_tile;
 
 uniform float4 svp_nearblur_params; // x focus m, y thin-lens k px*m, z max radius px, w muzzle distance m
 uniform float4 s3ds_param_3; // 3DSS per-scope data, y = RETICLE_TYPE, 8 = flat/binocular panel
 uniform float4 svp_nearblur_mode; // x scatter mode (0 gather, 1 scatter accumulator)
 
 #define NB_GOLDEN_ANGLE 2.39996323f
-#define NB_TAP_BUDGET 150.0f
+#define NB_TAP_BUDGET 48.0f
 
 float nb_depth(float2 uv)
 {
@@ -31,15 +32,22 @@ float nb_size(float z) // near-field CoC radius in px from the objective apertur
 float4 main(p_screen I, float4 pos2d : SV_POSITION) : SV_Target
 {
 	float2 uv = pos2d.xy * screen_res.zw;
-	float centerDepth = nb_depth(uv);
-	float centerSize = nb_size(centerDepth);
 	float3 base = s_nb_image.SampleLevel(smp_base, uv, 0).rgb;
 
 	// flat/binocular panels fill the whole square, only round eyepieces clip to the inscribed disc
 	if ((int)s3ds_param_3.y != 8 && length((uv - 0.5f) * 2.0f) > 1.0f)
 		return float4(base, 1.0f);
 
-	float maxR = svp_nearblur_params.z;
+	// Whole-tile early-out: s_nb_tile holds the conservative dilated max near-field CoC (px)
+	// that can reach any pixel in this 16x16 tile. Uniform across the tile -> zero warp divergence.
+	float tileMaxCoC = s_nb_tile.Load(int3(int2(pos2d.xy) >> 4, 0)).r;
+	if (tileMaxCoC < 0.5f)
+		return float4(base, 1.0f);
+
+	float centerDepth = nb_depth(uv);
+	float centerSize = nb_size(centerDepth);
+
+	float maxR = min(svp_nearblur_params.z, tileMaxCoC + 1.0f);
 	// geometric ring growth holds the tap count near the budget for any radius, so the first
 	// ring stays sub-pixel and catches small coc while the count grows only with log(maxR)
 	float r0 = 1.0f;
@@ -64,7 +72,7 @@ float4 main(p_screen I, float4 pos2d : SV_POSITION) : SV_Target
 	float nearCov = 0.0f;
 	float radius = r0;
 	[loop]
-	for (float ang = 0.0f; radius < maxR && ang < 400.0f; ang += NB_GOLDEN_ANGLE)
+	for (float ang = 0.0f; radius < maxR && ang < 140.0f; ang += NB_GOLDEN_ANGLE)
 	{
 		float2 tc = uv + dir * screen_res.zw * radius;
 		float sampleDepth = nb_depth(tc);
@@ -72,26 +80,46 @@ float4 main(p_screen I, float4 pos2d : SV_POSITION) : SV_Target
 		if (sampleDepth > centerDepth)
 			sampleSize = clamp(sampleSize, 0.0f, centerSize * 2.0f);
 		float m = smoothstep(radius - 0.5f, radius + 0.5f, sampleSize);
-		float lod = log2(max(g * radius, 1.0f));
-		float3 sampleColor = s_nb_image.SampleLevel(smp_base, tc, lod).rgb;
-		if (scatter)
+		if (m <= 0.001f)
 		{
-			// near premultiplied over a far running average so a foreground disc covers the world
-			if (sampleDepth <= centerDepth)
+			// Zero-weight tap: skip s_nb_image fetch completely while preserving exact running weight.
+			if (scatter)
 			{
-				nearPremul += sampleColor * m;
-				nearCov += m;
+				if (sampleDepth > centerDepth)
+				{
+					farColor += farColor / farTot;
+					farTot += 1.0f;
+				}
 			}
 			else
 			{
-				farColor += lerp(farColor / farTot, sampleColor, m);
-				farTot += 1.0f;
+				color += color / tot;
+				tot += 1.0f;
 			}
 		}
 		else
 		{
-			color += lerp(color / tot, sampleColor, m);
-			tot += 1.0f;
+			float lod = log2(max(g * radius, 1.0f));
+			float3 sampleColor = s_nb_image.SampleLevel(smp_base, tc, lod).rgb;
+			if (scatter)
+			{
+				// near premultiplied over a far running average so a foreground disc covers the world
+				if (sampleDepth <= centerDepth)
+				{
+					nearPremul += sampleColor * m;
+					nearCov += m;
+				}
+				else
+				{
+					farColor += lerp(farColor / farTot, sampleColor, m);
+					farTot += 1.0f;
+				}
+			}
+			else
+			{
+				color += lerp(color / tot, sampleColor, m);
+				tot += 1.0f;
+			}
 		}
 		dir = mul(NB_ROT, dir);
 		radius += g * radius;

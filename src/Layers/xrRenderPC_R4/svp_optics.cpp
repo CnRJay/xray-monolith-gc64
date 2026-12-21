@@ -424,10 +424,12 @@ void CRenderTarget::EnsureScopeShaders()
 	s_scope_depth_write.create("scope_depth_write");
 	s_scope_debug.create("scope_debug");
 	s_svp_nearblur.create("svp_nearblur");
+	s_svp_nearblur_tile.create("svp_nearblur_tile");
 	s_svp_distort_stamp.create("svp_distort_stamp");
 	s_svp_taa_stamp.create("svp_taa_stamp");
 	t_svp_nearblur_src.create("$user$svp_nearblur_src");
 	t_svp_nearblur_pos.create("$user$svp_nearblur_pos");
+	t_svp_nearblur_tile.create("$user$svp_nearblur_tile");
 	t_svp_secondvp.create(r2_RT_secondVP);
 	t_svp_generic2.create(r2_RT_generic2);
 	t_svp_heat.create(r2_RT_heat);

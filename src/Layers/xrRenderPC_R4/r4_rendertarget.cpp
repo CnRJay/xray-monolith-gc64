@@ -850,8 +850,18 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 			md.MiscFlags = D3D_RESOURCE_MISC_GENERATE_MIPS;
 			md.CPUAccessFlags = 0;
 			R_CHK(HW.pDevice->CreateTexture2D(&md, 0, &m_svp_nb_mip_surf));
+			m_svp_nb_mip_surf->GetDesc(&m_svp_nb_mip_desc);
 			m_svp_nb_mip_tex = dxRenderDeviceRender::Instance().Resources->_CreateTexture("$user$svp_nb_mip");
 			m_svp_nb_mip_tex->surface_set(m_svp_nb_mip_surf);
+
+			// 16x16 tile max-CoC targets for fast whole-tile early-out in svp_nearblur
+			const u32 q4W = _max((w + 3u) / 4u, 1u);
+			const u32 q4H = _max((h + 3u) / 4u, 1u);
+			const u32 tileW = _max((q4W + 3u) / 4u, 1u);
+			const u32 tileH = _max((q4H + 3u) / 4u, 1u);
+			rt_svp_nb_q4 = createUnique("$user$svp_nb_q4", q4W, q4H, D3DFMT_R16F);
+			rt_svp_nb_tile0 = createUnique("$user$svp_nb_tile0", tileW, tileH, D3DFMT_R16F);
+			rt_svp_nb_tile1 = createUnique("$user$svp_nb_tile1", tileW, tileH, D3DFMT_R16F);
 		}
 
 		// TODO: R11G11B10F? needs another horrible hack + cast + update to converter function
@@ -1819,6 +1829,12 @@ void CRenderTarget::phase_ui_3d_icons_postprocess()
 
 CRenderTarget::~CRenderTarget()
 {
+	if (m_svp_nb_mip_tex)
+	{
+		m_svp_nb_mip_tex->surface_set(NULL);
+		m_svp_nb_mip_tex.destroy();
+	}
+	_RELEASE(m_svp_nb_mip_surf);
 	_RELEASE(m_scaledDepthSrv);
 	_RELEASE(m_scaledDepthDsv);
 	_RELEASE(m_scaledDepthTex);
