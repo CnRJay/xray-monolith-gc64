@@ -175,6 +175,8 @@ jobs:
         with:
           path: |
             _build/intermediate/ProfiledDX11
+            _build/_game/bin_dbg/x64/Profiled*/*.lib
+            _build/_game/bin_dbg/x64/Profiled*/*.pdb
             _build/_game/bin_dbg/x64/Release/*.lib
             _build/_game/bin_dbg/x64/Release/*.pdb
             _build/lib/ProfiledDX11
