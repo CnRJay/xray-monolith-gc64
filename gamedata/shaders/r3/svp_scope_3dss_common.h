@@ -221,9 +221,12 @@ float4 sample_shadow(float2 tc, float shadow_width)
 float4 sample_zoom_switch_shadow(float2 tc)
 {
 	float shift = zoomPercent();
+	float mid_fade = smoothstep(0.0, 0.04, shift) * smoothstep(1.0, 0.96, shift);
+	if (mid_fade <= 0.001)
+		return float4(0, 0, 0, 0);
 	float a = smoothstep(1.0 - 0.1, 1.0, distance(tc, float2(0.5 + shift * 3.0, 0.5)));
 	float b = smoothstep(1.0 - 0.4, 1.0, distance(tc, float2(-2.5 + shift * 3.0, 0.5)));
-	return float4(0, 0, 0, a * b);
+	return float4(0, 0, 0, a * b * mid_fade);
 }
 
 float2 project(float2 tc, float2 tangent, float distance, float size)

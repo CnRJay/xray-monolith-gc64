@@ -10,11 +10,14 @@ float scope_custom_shadow(v_out I, Scope S) {
 
 	float current_zoom = max((curMag() - minMag()) * 0.4 + 1.0, 1.0);
 
-	// Specter magnification switch transition shadow
+	// Specter/Valday magnification switch transition shadow (strictly transient under True PIP so
+	// mismatched scripted-attachment zoom factors never freeze a permanent dark moon at max zoom)
 	float4 zoom_switch_shadow = float4(0, 0, 0, 0);
 	if (RETICLE_TYPE == RT_SPECTER)
 	{
 		zoom_switch_shadow = sample_zoom_switch_shadow(S.tc0);
+		if (shader_scope_params.w < -1.5)
+			zoom_switch_shadow.a *= saturate(svp_glass4.z);
 	}
 
 	if (RETICLE_TYPE == RT_SCREEN || RETICLE_TYPE == RT_FLAT_SCREEN)

@@ -581,7 +581,7 @@ bool svpCamera()
 	// as g_pip_scope_max_mag), held through section churn so a flip cannot push the mag past the optic
 	{
 		const Fvector4& fovp_c = g_pGamePersistent->m_pGShaderConstants->hud_fov_params;
-		const float fscale_c = rad2deg(fov_aim) / 75.f;
+		const float fscale_c = (params.svp_fov_scale > EPS) ? params.svp_fov_scale : (rad2deg(fov_aim) / 75.f);
 		const float cfg_max = (fovp_c.x > EPS) ? fov_aim / deg2rad(svp_factor_to_fov(fovp_c.x, fscale_c)) : 0.f;
 		static float s_mag_ceiling = 0.f;
 		static u32 s_ceiling_frame = 0;
@@ -648,9 +648,8 @@ bool svpCamera()
 		g_pip_scope_ratio = ratio_use;
 		// derive min/max mag from hud_fov_params for variable reticles (fixed scope: x == y)
 		const Fvector4& fovp = g_pGamePersistent->m_pGShaderConstants->hud_fov_params;
-		// the 75-base bounds rescale to the aim fov, authored mins are 75-base too,
-		// only the legacy optical-model min already rides the aim fov and passes through
-		const float fscale = rad2deg(fov_aim) / 75.f;
+		// Match scope_magnification's exact svp_fov_scale so curMag == maxMag at the top stop even under scripted zoom.
+		const float fscale = (params.svp_fov_scale > EPS) ? params.svp_fov_scale : (rad2deg(fov_aim) / 75.f);
 		const float yscale = (_abs(fovp.y - fovp.x) < 0.01f || params.svp_min_75base) ? fscale : 1.f;
 		if (flat_window && !params.svp_authored_mag)
 		{

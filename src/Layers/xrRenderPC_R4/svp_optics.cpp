@@ -1078,9 +1078,25 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 					}
 				}
 				RCache.set_c("svp_glass3", ps_r__svp_sharpen, fs_onset, ps_r__svp_sharpen_falloff, ps_r__svp_sharpen_inner);
-				// pip glass4: x = nvg bleach roll-off, y = nvg auto-gain, w = shadow swing envelope
+				// pip glass4: x = nvg bleach roll-off, y = nvg auto-gain, z = active zoom-switch transition envelope, w = shadow swing envelope
 				extern float ps_r__svp_nvg_bleach, ps_r__svp_nvg_sensitivity;
-				RCache.set_c("svp_glass4", ps_r__svp_nvg_bleach, ps_r__svp_nvg_sensitivity, 0.f,
+				static float s_prev_zoom_mag = 0.f;
+				static float s_zoom_glide_env = 0.f;
+				static u32 s_zoom_glide_frame = u32(-1);
+				const u32 z_frame = Device.GetRenderFrame();
+				if (z_frame != s_zoom_glide_frame)
+				{
+					s_zoom_glide_frame = z_frame;
+					const float z_dt = clampr(on_rt ? Device.m_rt_view.fTimeDelta : Device.fTimeDelta, 0.f, 0.1f);
+					if (s_prev_zoom_mag > 0.01f && _abs(g_pip_scope_magnification - s_prev_zoom_mag) > 0.015f)
+						s_zoom_glide_env = 1.f;
+					else
+						s_zoom_glide_env *= expf(-z_dt / 0.12f);
+					if (s_zoom_glide_env < 0.005f)
+						s_zoom_glide_env = 0.f;
+					s_prev_zoom_mag = g_pip_scope_magnification;
+				}
+				RCache.set_c("svp_glass4", ps_r__svp_nvg_bleach, ps_r__svp_nvg_sensitivity, s_zoom_glide_env,
 					shadow_g);
 			}
 		}
