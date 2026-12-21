@@ -709,15 +709,12 @@ void CRender::model_Delete(IRenderVisual*& V, BOOL bDiscard)
 	dxRender_Visual* pVisual = (dxRender_Visual*)V;
     if (Models && pVisual)
     {
-        if (Device.IsDecoupledRenderBusy())
+        if (Device.isRendering || Device.IsDecoupledRenderBusy())
         {
-            if (bDiscard)
-            {
-                Device.FlushRenderThread();
-                Models->Delete(pVisual, bDiscard);
-            }
-            else
-                Models->DeleteDeffered(pVisual);
+            // Defer deletion while secondary tasks (CalculateBonesThread / GameThread) or the
+            // decoupled Render Thread are active so raw IKinematics* / dxRender_Visual* pointers
+            // are never freed or recycled mid-frame. Drained at the quiescent sync point.
+            Models->DeleteDeffered(pVisual);
         }
         else
             Models->Delete(pVisual, bDiscard);

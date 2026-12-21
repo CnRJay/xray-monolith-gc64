@@ -37,6 +37,10 @@ smem_value* smem_container::dock(u32 dwCRC, u32 dwLength, void* ptr)
 		container.emplace(key{dwCRC, dwLength, result->value, content_hash}, result);
 	}
 
+	// Increment reference count while still holding cs so a concurrent clean() can never free result.
+	if (0 != result)
+		result->dwReference.fetch_add(1, std::memory_order_relaxed);
+
 	return result;
 }
 

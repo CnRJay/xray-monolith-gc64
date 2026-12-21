@@ -277,6 +277,7 @@ MotionID CKinematicsAnimated::ID_Cycle(LPCSTR N)
 
 void CKinematicsAnimated::LL_FadeCycle(u16 part, float falloff, u8 mask_channel /*= (1<<0)*/)
 {
+	xrCriticalSectionGuard guard(&UCalc_Mutex);
 	BlendSVec& Blend = blend_cycles[part];
 
 	for (u32 I = 0; I < Blend.size(); I++)
@@ -296,6 +297,7 @@ void CKinematicsAnimated::LL_CloseCycle(u16 part, u8 mask_channel /*= (1<<0)*/)
 {
 	if (BI_NONE == part) return;
 	if (part >= MAX_PARTS) return;
+	xrCriticalSectionGuard guard(&UCalc_Mutex);
 
 	// destroy cycle(s)
 	BlendSVecIt I = blend_cycles[part].begin(), E = blend_cycles[part].end();
@@ -304,13 +306,17 @@ void CKinematicsAnimated::LL_CloseCycle(u16 part, u8 mask_channel /*= (1<<0)*/)
 		CBlend& B = *(*I);
 		if (!(mask_channel & (1 << B.channel)))
 			continue;
-		//B.blend = CBlend::eFREE_SLOT;
-		B.set_free_state();
 
 		CPartDef* P = (*m_Partition)[B.bone_or_part];
-		if (nullptr == P) return;
+		if (nullptr == P)
+		{
+			B.set_free_state();
+			return;
+		}
 		for (u32 i = 0; i < P->bones.size(); i++)
 			Bone_Motion_Stop_IM((*bones)[P->bones[i]], *I);
+		// Free slot only after all bones have dropped references to B
+		B.set_free_state();
 
 		blend_cycles[part].erase(I); // ?
 		E = blend_cycles[part].end();
@@ -415,6 +421,7 @@ CBlend* CKinematicsAnimated::LL_PlayCycle(u16 part, MotionID motion_ID, BOOL bMi
 		return 0;
 	}
 	if (part >= MAX_PARTS) return 0;
+	xrCriticalSectionGuard guard(&UCalc_Mutex);
 	if (0 == m_Partition->part(part)) return 0;
 
 	//	shared_motions* s_mots	= &m_Motions[motion.slot];
@@ -545,6 +552,7 @@ CBlend* CKinematicsAnimated::LL_PlayFX(u16 bone, MotionID motion_ID, float blend
                                        float Power)
 {
 	if (!motion_ID.valid()) return 0;
+	xrCriticalSectionGuard guard(&UCalc_Mutex);
 	if (blend_fx.size() >= MAX_BLENDED) return 0;
 	if (BI_NONE == bone) bone = iRoot;
 
@@ -561,14 +569,17 @@ CBlend* CKinematicsAnimated::LL_PlayFX(u16 bone, MotionID motion_ID, float blend
 
 void CKinematicsAnimated::DestroyCycle(CBlend& B)
 {
+	xrCriticalSectionGuard guard(&UCalc_Mutex);
 	if (GetBlendDestroyCallback())
 		GetBlendDestroyCallback()->BlendDestroy(B);
-	//B.blend 		= CBlend::eFREE_SLOT;
-	B.set_free_state();
 	const CPartDef* P = m_Partition->part(B.bone_or_part);
-	if (nullptr == P) return;
-	for (u32 i = 0; i < P->bones.size(); i++)
-		Bone_Motion_Stop_IM((*bones)[P->bones[i]], &B);
+	if (nullptr != P)
+	{
+		for (u32 i = 0; i < P->bones.size(); i++)
+			Bone_Motion_Stop_IM((*bones)[P->bones[i]], &B);
+	}
+	// Mark free only after all bone blend vectors have detached B
+	B.set_free_state();
 }
 
 
@@ -576,6 +587,7 @@ void CKinematicsAnimated::DestroyCycle(CBlend& B)
 
 void CKinematicsAnimated::LL_UpdateTracks(float dt, bool b_force, bool leave_blends)
 {
+	xrCriticalSectionGuard guard(&UCalc_Mutex);
 	BlendSVecIt I, E;
 	// Cycles
 	for (u16 part = 0; part < MAX_PARTS; part++)
@@ -615,6 +627,7 @@ void CKinematicsAnimated::LL_UpdateTracks(float dt, bool b_force, bool leave_ble
 
 void CKinematicsAnimated::LL_UpdateFxTracks(float dt)
 {
+	xrCriticalSectionGuard guard(&UCalc_Mutex);
 	// FX
 	BlendSVecIt I, E;
 	I = blend_fx.begin();
@@ -648,10 +661,9 @@ void CKinematicsAnimated::LL_UpdateFxTracks(float dt)
 			B.blendAmount -= dt * B.blendFalloff * B.blendPower * B.speed;
 			if (B.blendAmount <= 0)
 			{
-				// destroy fx
-				//B.blend = CBlend::eFREE_SLOT;
-				B.set_free_state();
+				// destroy fx: detach from bones before marking slot free
 				Bone_Motion_Stop((*bones)[B.bone_or_part], *I);
+				B.set_free_state();
 				blend_fx.erase(I);
 				E = blend_fx.end();
 				I--;
@@ -664,6 +676,7 @@ void CKinematicsAnimated::LL_UpdateFxTracks(float dt)
 
 void CKinematicsAnimated::UpdateTracks()
 {
+	xrCriticalSectionGuard guard(&UCalc_Mutex);
 	_DBG_SINGLE_USE_MARKER;
 	if (Update_LastTime == RDEVICE.dwTimeGlobal) return;
 	u32 DT = RDEVICE.dwTimeGlobal - Update_LastTime;
@@ -749,6 +762,7 @@ void CKinematicsAnimated::Copy(dxRender_Visual* P)
 
 void CKinematicsAnimated::Spawn()
 {
+	xrCriticalSectionGuard guard(&UCalc_Mutex);
 	inherited::Spawn();
 
 	IBlend_Startup();
@@ -771,6 +785,7 @@ void CKinematicsAnimated::LL_SetChannelFactor(u16 channel, float factor)
 
 void CKinematicsAnimated::IBlend_Startup()
 {
+	xrCriticalSectionGuard guard(&UCalc_Mutex);
 	_DBG_SINGLE_USE_MARKER;
 	CBlend B;
 	ZeroMemory(&B, sizeof(B));
@@ -1007,22 +1022,46 @@ void CKinematicsAnimated::LL_BuldBoneMatrixDequatize(const CBoneData* bd, u8 cha
 	for (CBlend* BI : Blend)
 	{
 		CBlend* B = BI;
-		int& b_count = keys.chanel_blend_conts[B->channel];
-		CKey* D = &keys.keys[B->channel][b_count];
+		if (!B || B->channel >= MAX_CHANNELS)
+			continue;
 		if (!(channel_mask & (1 << B->channel)))
 			continue;
 		u8 channel = B->channel;
+		int& b_count = keys.chanel_blend_conts[channel];
+		if (b_count >= MAX_BLENDED)
+			continue;
+		if (!B->motionID.valid() || B->motionID.slot >= m_Motions.size())
+			continue;
+		const auto& bm_vec = m_Motions[B->motionID.slot].bone_motions;
+		if (SelfID >= bm_vec.size())
+			continue;
+		MotionVec* bm = bm_vec[SelfID];
+		if (!bm || B->motionID.idx >= bm->size())
+			continue;
+		CMotion& M = bm->at(B->motionID.idx);
+		if (M.get_count() == 0 || !M._keysR._get())
+			continue;
+		CKey* D = &keys.keys[channel][b_count];
 		//keys.blend_factors[channel][b_count]	=  B->blendAmount;
 		keys.blends[channel][b_count] = B;
-		CMotion& M = *LL_GetMotion(B->motionID, SelfID);
 		Dequantize(*D, *B, M);
 		QR2Quat(M._keysR[0], BK[channel][b_count].Q);
 		if (M.test_flag(flTKeyPresent))
 		{
 			if (M.test_flag(flTKey16IsBit))
-				QT16_2T(M._keysT16[0], M, BK[channel][b_count].T);
+			{
+				if (M._keysT16._get())
+					QT16_2T(M._keysT16[0], M, BK[channel][b_count].T);
+				else
+					BK[channel][b_count].T.set(M._initT);
+			}
 			else
-				QT8_2T(M._keysT8[0], M, BK[channel][b_count].T);
+			{
+				if (M._keysT8._get())
+					QT8_2T(M._keysT8[0], M, BK[channel][b_count].T);
+				else
+					BK[channel][b_count].T.set(M._initT);
+			}
 		}
 		else
 			BK[channel][b_count].T.set(M._initT);

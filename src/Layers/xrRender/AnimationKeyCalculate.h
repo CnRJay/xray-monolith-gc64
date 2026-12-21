@@ -83,11 +83,18 @@ IC void Dequantize(CKey& K, const CBlend& BD, const CMotion& M)
 {
 	CKey* D = &K;
 	const CBlend* B = &BD;
-	float time = B->timeCurrent * float(SAMPLE_FPS);
-	VERIFY(time >= 0.f);
-	u32 frame = iFloor(time);
-	float delta = time - float(frame);
 	u32 count = M.get_count();
+	if (count == 0 || !M._keysR._get())
+	{
+		D->Q.identity();
+		D->T.set(M._initT);
+		return;
+	}
+	float time = B->timeCurrent * float(SAMPLE_FPS);
+	if (!_valid(time) || time < 0.f)
+		time = 0.f;
+	u32 frame = iFloor(time);
+	float delta = clampr(time - float(frame), 0.f, 1.f);
 	// rotation
 	if (M.test_flag(flRKeyAbsent))
 	{
@@ -101,7 +108,7 @@ IC void Dequantize(CKey& K, const CBlend& BD, const CMotion& M)
 		Fquaternion Q1, Q2;
 		QR2Quat(*K1r, Q1);
 		QR2Quat(*K2r, Q2);
-		D->Q.slerp(Q1, Q2, clampr(delta, 0.f, 1.f));
+		D->Q.slerp(Q1, Q2, delta);
 	}
 
 	// translate
@@ -110,6 +117,11 @@ IC void Dequantize(CKey& K, const CBlend& BD, const CMotion& M)
 		Fvector T1, T2;
 		if (M.test_flag(flTKey16IsBit))
 		{
+			if (!M._keysT16._get())
+			{
+				D->T.set(M._initT);
+				return;
+			}
 			const CKeyQT16* K1t = &M._keysT16[(frame + 0) % count];
 			const CKeyQT16* K2t = &M._keysT16[(frame + 1) % count];
 
@@ -119,6 +131,11 @@ IC void Dequantize(CKey& K, const CBlend& BD, const CMotion& M)
 		}
 		else
 		{
+			if (!M._keysT8._get())
+			{
+				D->T.set(M._initT);
+				return;
+			}
 			const CKeyQT8* K1t = &M._keysT8[(frame + 0) % count];
 			const CKeyQT8* K2t = &M._keysT8[(frame + 1) % count];
 

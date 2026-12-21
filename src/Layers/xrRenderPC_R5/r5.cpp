@@ -904,7 +904,7 @@ void CRender::model_Delete(IRenderVisual*& V, BOOL bDiscard)
 	if (Models)
 	{
 		dxRender_Visual* pVisual = reinterpret_cast<dxRender_Visual*>(V);
-		if (Device.IsDecoupledRenderBusy())
+		if (Device.isRendering || Device.IsDecoupledRenderBusy())
 			Models->DeleteDeffered(pVisual);
 		else
 			Models->Delete(pVisual, bDiscard);

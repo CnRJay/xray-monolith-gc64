@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed missing red dots on canted sights paired with thermal scopes
 - Fixed loading a level-transition autosave (such as Army Warehouses) spawning you and your companions out of bounds underneath the previous map
 - Fixed rare crashes and infinite loading screens during level transitions
+- Fixed random crashes during animation updates (such as pulling out a detector or switching equipment while nearby characters animate)
 - Fixed crash logs on release builds showing empty stack traces instead of readable crash info
 - Fixed standing on roofs above cellars or bunkers (such as in Rookie Village) causing the outdoor world to disappear
 - Fixed weather staying permanently stuck after closing the Debug Weather Editor and loading another save
