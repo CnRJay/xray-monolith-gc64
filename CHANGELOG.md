@@ -6,6 +6,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [1.0.7] - 2026-12-21
+
+**New**
+- Added a Contact Shadows Strength slider in Visual -> Native Graphics (`r4_native_contact_shadows_strength`)
+- Added automatic freeze stack dumps to the log if the game ever hangs during loading or gameplay
+- Added the NextRay Engine version and build type to the top of `xray_*.log`
+
+**Fixes**
+- Big performance boost when aiming down True PIP scopes (cut GPU overhead by over 60% and fixed CPU spikes from viewport switching and off-screen particles)
+- Overhauled Native TAA to look much sharper while moving the camera, clean up shimmering wires and fences, and run faster
+- Fixed True PIP scopes looking blurry when using DLSS or FSR upscaling
+- Fixed fixed-zoom switch scopes (like Specter and Valday) showing huge shadow moons at max zoom
+- Fixed freezes and infinite loading screens during level transitions (like Rostok to Garbage) and when loading saves with mods like zoneOS or Wearable Devices
+- Fixed rare gameplay freezes during animation updates, texture uploads, and model unloading
+- Fixed overly dark contact shadows on grass and foliage
+- Fixed heavy FPS drops during rain around dense areas like Rostok Bar
+- Fixed the frame limiter sleeping too long and tanking FPS when running below the cap
+
+---
+
 ## [1.0.6] - 2026-12-20
 
 **Fixes**
