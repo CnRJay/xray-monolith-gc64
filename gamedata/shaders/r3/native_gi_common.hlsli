@@ -44,7 +44,7 @@ struct SWgiLight
 
 float3 WGI_UnpackNormal(float2 enc)
 {
-#ifdef GBUF_NORMAL_STEREOGRAPHIC
+#if defined(GBUF_NORMAL_STEREOGRAPHIC) || defined(NATIVE_GBUF_STEREOGRAPHIC)
     float k = dot(enc, enc);
     float3 n = float3(2.0f * enc, k - 1.0f) / max(1.0f + k, 1e-6f);
     float lenSq = dot(n, n);
@@ -62,7 +62,7 @@ float3 WGI_UnpackNormal(float2 enc)
 float WGI_UnpackHemi(float mtlHemi)
 {
     float he = float((asuint(mtlHemi) >> 13u) & 255u) * (1.0f / 254.8f);
-#ifdef GBUF_HEMI_SQRT
+#if defined(GBUF_HEMI_SQRT) || defined(NATIVE_GBUF_HEMI_SQ)
     return he * he;
 #else
     return he;
