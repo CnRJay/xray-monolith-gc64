@@ -168,6 +168,41 @@ float4 SampleWgiClipmap(float3 worldPos)
     return lerp(c1 * w1, c0, w0);
 }
 
+// How much open sky a mirrored ray really sees past the screen edge (1 = open). The clipmap remembers trees and
+// buildings for a few seconds after they leave the view, so they keep blocking the sky instead of the ground
+// flashing bright. The first metres above the surface are skipped, the ground and grass fill those voxels.
+float TraceSkyVisibility(float3 originWorld, float3 worldRefl)
+{
+    if (vWgiClip0Extra.y < 0.5f || worldRefl.y < 0.02f)
+        return 1.0f;
+
+    float3 half0 = float3(32.0f * vWgiClip0Origin.w, 16.0f * vWgiClip0Extra.x, 32.0f * vWgiClip0Origin.w);
+    float start = 1.2f / worldRefl.y;
+    if (start > 50.0f)
+        return 1.0f;
+    float ratio = pow(60.0f / start, 1.0f / 9.0f);
+    float dist = start;
+    float vis = 1.0f;
+    [loop]
+    for (int s = 0; s < 10; ++s)
+    {
+        float3 p = originWorld + worldRefl * dist;
+        float3 rel0 = abs(p - vWgiClip0Origin.xyz) / half0;
+        float coarse = smoothstep(0.70f, 0.90f, max(rel0.x, max(rel0.y, rel0.z)));
+        float clearFrom = lerp(1.0f, 2.6f, coarse);
+        float clear = smoothstep(clearFrom, clearFrom * 1.6f, worldRefl.y * dist);
+        if (clear > 0.0f)
+        {
+            float occ = smoothstep(0.03f, 0.30f, SampleWgiClipmap(p).a);
+            vis *= 1.0f - occ * clear * 0.65f;
+            if (vis < 0.05f)
+                return 0.0f;
+        }
+        dist *= ratio;
+    }
+    return vis;
+}
+
 float4 TraceWorldGiSpecular(float3 originWorld, float3 worldRefl)
 {
     static const float kSpecDists[4] = { 1.15f, 2.85f, 6.50f, 14.0f };
@@ -414,6 +449,10 @@ void main(uint3 id : SV_DispatchThreadID)
         }
     }
 
+    // Puddles and open wet ground only, sheltered surfaces already use the clipmap above
+    float skyOpenMask = isHud ? 0.0f : (isPuddle ? 1.0f
+        : smoothstep(0.25f, 0.60f, hemiVis) * smoothstep(0.70f, 0.90f, worldN.y));
+
     // Rays pointing strongly toward the camera cannot reliably hit on-screen surfaces
     float cameraFade = smoothstep(-0.72f, -0.15f, reflDir.z);
     if (cameraFade <= 0.01f)
@@ -424,6 +463,8 @@ void main(uint3 id : SV_DispatchThreadID)
             float skyRatio = max(waterFresnel, puddleSkyFloor) / max(max(waterFresnel, steepSceneFloor), 1e-4f);
             missWeight *= skyRatio;
         }
+        if (skyOpenMask > 0.01f && missWeight > 0.004f)
+            missWeight *= lerp(1.0f, TraceSkyVisibility(worldPos, worldRefl), skyOpenMask);
         g_SsrRaw[id.xy] = float4(fallbackSky, 0.0f);
         g_SsrMeta[id.xy] = float4(missWeight, roughness, 0.0f, 0.0f);
         return;
@@ -569,6 +610,8 @@ void main(uint3 id : SV_DispatchThreadID)
     float3 outColor = fallbackSky;
     float hitConfidence = 0.0f;
     float hitDist = 0.0f;
+    float skySeen = 0.0f; // how surely the reflected sky itself is on screen
+    float3 hitColor = float3(0.0f, 0.0f, 0.0f);
     bool hitOnScreenSky = false;
 
     if (hitFound)
@@ -579,6 +622,7 @@ void main(uint3 id : SV_DispatchThreadID)
         float rayFade = 1.0f - smoothstep(0.86f, 1.0f, hitT);
         hitConfidence = saturate(edgeFade * rayFade * cameraFade);
 
+        hitColor = hitScene;
         outColor = lerp(fallbackSky, hitScene, hitConfidence);
 
         float3 hitViewPos = ReconstructViewPos(hitUV, hitZ);
@@ -607,10 +651,19 @@ void main(uint3 id : SV_DispatchThreadID)
                     // Apply identical shadowSkyMod * rainSkyMod to liveSky and fallbackSky so pitch transitions are seamless
                     outColor = lerp(fallbackSky, liveSky * (shadowSkyMod * rainSkyMod), skyFade * 0.96f);
                     hitOnScreenSky = true;
+                    skySeen = skyFade;
                     hitDist = 50.0f;
                 }
             }
         }
+    }
+
+    float skyVisible = 1.0f;
+    if (skyOpenMask > 0.01f && hitConfidence < 0.98f && skySeen < 0.98f && skyFallbackWeight > 0.01f)
+    {
+        skyVisible = lerp(1.0f, TraceSkyVisibility(worldPos, worldRefl), skyOpenMask * (1.0f - skySeen));
+        if (hitFound)
+            outColor = lerp(fallbackSky, hitColor, hitConfidence / max(hitConfidence + (1.0f - hitConfidence) * skyVisible, 1e-3f));
     }
 
     if (any(isnan(outColor)) || any(isinf(outColor)))
@@ -629,11 +682,11 @@ void main(uint3 id : SV_DispatchThreadID)
         // Keep sky weight consistent across on-screen vs off-screen sky so pitching down never drops reflection alpha
         float skyW = hitOnScreenSky ? max(skyFallbackWeight, smoothstep(0.04f, 0.35f, hemiVis)) : skyFallbackWeight;
         float skyRatio = max(waterFresnel, puddleSkyFloor) / max(max(waterFresnel, steepSceneFloor), 1e-4f);
-        finalReflectWeight = reflectWeight * lerp(skyW * skyRatio, 1.0f, hitConfidence);
+        finalReflectWeight = reflectWeight * lerp(skyW * skyRatio * skyVisible, 1.0f, hitConfidence);
     }
     else
     {
-        finalReflectWeight = reflectWeight * lerp(skyFallbackWeight, 1.0f, hitConfidence);
+        finalReflectWeight = reflectWeight * lerp(skyFallbackWeight * skyVisible, 1.0f, hitConfidence);
     }
 
     g_SsrRaw[id.xy] = float4(clamp(outColor, 0.0f, 16.0f), hitZ);
