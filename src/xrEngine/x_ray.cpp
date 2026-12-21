@@ -331,7 +331,7 @@ void destroyEngine()
 }
 
 extern int psEngineCfgVer;
-static constexpr int CURRENT_ENGINE_CFG_VER = 11;
+static constexpr int CURRENT_ENGINE_CFG_VER = 14;
 
 static void migrateCvar(LPCSTR name, LPCSTR value)
 {
@@ -421,6 +421,13 @@ static void migrateUserConfig()
 			}
 		}
 		psEngineCfgVer = 11;
+	}
+
+	if (psEngineCfgVer < 14)
+	{
+		// v14: Scope image keeps the same brightness at every zoom (12 and 13 are used by the DX12 build).
+		migrateCvar("r__svp_twilight", "0");
+		psEngineCfgVer = 14;
 	}
 
 	Msg("* [ConfigMigration] Migrated %s config v%d -> v%d", Console->ConfigFile, oldVer, psEngineCfgVer);
