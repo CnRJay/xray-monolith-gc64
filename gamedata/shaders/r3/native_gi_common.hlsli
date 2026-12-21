@@ -26,8 +26,11 @@ cbuffer NativeWorldGICB : register(b0)
     float4 vSunDirWorld;    // xyz = dir TOWARD sun, w = sunActive (0/1)
     float4 vSunColor;       // rgb = linear sun radiance, w = rainDensity
     float4 vSkyColor;       // rgb = linear outdoor sky/hemi radiance, w = underground (0/1)
-    float4 vParams;         // x = intensity, y = frameIdx, z = numLights, w = unused
-    float4 vCascadeSel;     // x = activeCascade (0/1), y = forceClear (0/1), z = propagateBounce, w = decayRate
+    float4 vParams;         // x = intensity, y = frameIdx, z = numLights, w = inject into cascade 1 this frame (0/1)
+    float4 vCascadeSel;     // x = activeCascade (0/1), y = forceClear (0/1), z = propagateBounce (decay pass: occupancy decay), w = decayRate
+
+    row_major float4x4 mPrevViewProj;
+    float4 vTemporal;       // x = history weight (0 = no history), y = noise slice, zw = unused
 };
 
 // Matches SNativeClusterLightGPU from CNativeLighting (view-space positions/dirs)

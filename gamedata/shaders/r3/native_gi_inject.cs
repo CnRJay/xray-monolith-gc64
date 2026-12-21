@@ -96,14 +96,15 @@ void main(uint3 id : SV_DispatchThreadID)
 
     // Inject into Cascade 1 (mid 128m x 48m x 128m @ 2.0m x 1.5m x 2.0m)
     uint3 tex1;
-    if (WGI_WorldToTexel(worldPos + worldN * 0.70f, 1u, tex1))
+    // Cascade 1 updates every other frame, so its blend rate is doubled to respond at the same speed
+    if (vParams.w > 0.5f && WGI_WorldToTexel(worldPos + worldN * 0.70f, 1u, tex1))
     {
         float4 prevR = uRad1[tex1];
         float4 prevN = uNorm1[tex1];
         bool oppFace = (prevN.w > 0.35f && dot(prevN.xyz, worldN) < -0.25f);
         if (!oppFace)
         {
-            float alpha = (prevR.a < 0.05f) ? 0.55f : 0.08f;
+            float alpha = (prevR.a < 0.05f) ? 0.55f : 0.15f;
             float3 newR = lerp(prevR.rgb, exitance, alpha);
             float  newO = max(prevR.a, 0.78f);
             float3 sumN = lerp(prevN.xyz, worldN, alpha);
