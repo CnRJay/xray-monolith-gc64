@@ -183,6 +183,7 @@ void CRenderTarget::phase_combine()
 		{
 			// Clear RT
 			FLOAT ColorRGBA[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+			PIX_EVENT(ambient_and_indirect);
 			HW.pContext->ClearRenderTargetView(rt_ssfx_temp->pRT, ColorRGBA);
 			HW.pContext->ClearRenderTargetView(rt_ssfx_temp2->pRT, ColorRGBA);
 
@@ -323,11 +324,17 @@ void CRenderTarget::phase_combine()
 			t_LUM_dest->surface_set(RImplementation.TargetMain->rt_LUM_pool[0]->pSurface);
 
 		tm_beg(svp_stats::SEC_C_SKY);
-		g_pGamePersistent->Environment().RenderSky();
+		{
+			PIX_EVENT(render_sky);
+			g_pGamePersistent->Environment().RenderSky();
+		}
 
 		//	Igor: Render clouds before compine without Z-test
 		//	to avoid siluets. HOwever, it's a bit slower process.
-		g_pGamePersistent->Environment().RenderClouds();
+		{
+			PIX_EVENT(render_clouds);
+			g_pGamePersistent->Environment().RenderClouds();
+		}
 		tm_end(svp_stats::SEC_C_SKY);
 
 		if (svp_nvg_sky)
@@ -542,6 +549,7 @@ void CRenderTarget::phase_combine()
 	// (e.g. Great Swamps terrain_marsh) receives terrain puddle sky reflections in rt_Generic_0,
 	// which must NOT leak into s_rimage or they shine through shallow water refraction as bright patches.
 	{
+		PIX_EVENT(copy_scene_opaque);
 		svp_copy_begin(SVP_CP_SCENE, rt_copy_bytes(rt_Generic_temp));
 		ID3DBaseTexture* dstTex = rt_Generic_temp->pTexture->surface_get();
 		ID3DBaseTexture* srcTex = (!RImplementation.o.dx10_msaa ? rt_Generic_0 : rt_Generic_0_r)->pTexture->surface_get();
@@ -623,6 +631,7 @@ void CRenderTarget::phase_combine()
 	}
 
 	{
+		PIX_EVENT(render_water);
 		RCache.set_Stencil(FALSE);
 		RCache.set_ColorWriteEnable();
 
@@ -706,6 +715,7 @@ void CRenderTarget::phase_combine()
 
 	tm_beg(svp_stats::SEC_C_RAIN);
 	{
+		PIX_EVENT(render_rain);
 		if (RImplementation.o.ssfx_rain)
 		{
 			phase_ssfx_rain(); // Render a small color buffer to do the refraction and more
@@ -738,6 +748,7 @@ void CRenderTarget::phase_combine()
 		svp_stats_lean_flags |= svp_stats::LEAN_GLASS;
 	if ((RImplementation.o.ssfx_glass && !lean_glass) || want_fwd_particle_lights)
 	{
+		PIX_EVENT(copy_scene_water);
 		svp_copy_begin(SVP_CP_SCENE, rt_copy_bytes(rt_Generic_temp));
 		ID3DBaseTexture* dstTex = rt_Generic_temp->pTexture->surface_get();
 		ID3DBaseTexture* srcTex = (!RImplementation.o.dx10_msaa ? rt_Generic_0 : rt_Generic_0_r)->pTexture->surface_get();
@@ -770,6 +781,7 @@ void CRenderTarget::phase_combine()
 		// Forward+ Clustered Dynamic Lighting on World Smoke, Gunsmoke, Campfire Plumes & Translucent Particles
 		if (want_fwd_particle_lights && RCache.stat.calls != fwd_calls0)
 		{
+			PIX_EVENT(forward_particle_lights);
 			ID3DBaseTexture* dstTex = rt_Generic->pTexture->surface_get();
 			ID3DBaseTexture* srcTex = rt_Generic_0->pTexture->surface_get();
 			HW.pContext->CopyResource(dstTex, srcTex);
@@ -1110,6 +1122,7 @@ void CRenderTarget::phase_combine()
 
 	if (ssfx_PrevPos_Requiered)
 	{
+		PIX_EVENT(copy_prev_position);
 		svp_copy_begin(SVP_CP_HIST, rt_copy_bytes(rt_ssfx_prevPos));
 		ID3DBaseTexture* dstPrevPos = rt_ssfx_prevPos->pTexture->surface_get();
 		ID3DBaseTexture* srcPos = rt_Position->pTexture->surface_get();
