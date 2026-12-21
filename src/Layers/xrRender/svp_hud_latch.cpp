@@ -450,6 +450,49 @@ static float svp_cone_entry(const CFrustum& F, const Fvector* corner,
 	return _valid(entry) ? entry : -1.f;
 }
 
+// does the sight axis cross a posed box past the start depth, extent scales the box about its centre
+static bool svp_axis_through_box(const Fvector* c8, const Fvector& origin, const Fvector& axis,
+	float start, float extent)
+{
+	Fmatrix box;
+	box.identity();
+	box.i.sub(c8[1], c8[0]); box.i.mul(0.5f);
+	box.j.sub(c8[2], c8[0]); box.j.mul(0.5f);
+	box.k.sub(c8[4], c8[0]); box.k.mul(0.5f);
+	box.c.add(c8[0], c8[7]); box.c.mul(0.5f);
+	Fmatrix inv;
+	if (!inv.invert_b(box))
+		return true;
+	Fvector o, d;
+	inv.transform_tiny(o, origin);
+	inv.transform_dir(d, axis);
+	float t0 = start, t1 = flt_max;
+	for (u32 i = 0; i < 3; ++i)
+	{
+		const float oc = (&o.x)[i];
+		const float dc = (&d.x)[i];
+		if (_abs(dc) < 1e-6f)
+		{
+			if (_abs(oc) > extent)
+				return false;
+			continue;
+		}
+		float ta = (-extent - oc) / dc;
+		float tb = (extent - oc) / dc;
+		if (ta > tb)
+		{
+			const float tt = ta;
+			ta = tb;
+			tb = tt;
+		}
+		t0 = _max(t0, ta);
+		t1 = _min(t1, tb);
+		if (t0 > t1)
+			return false;
+	}
+	return true;
+}
+
 static bool svp_objective_hud_filter_ready()
 {
 	extern int scope_svp_enabled;
@@ -549,8 +592,11 @@ void CDSGraphManager::svp_classify_objective_hud(dxRender_Visual* visual, Fmatri
 
 	admission.candidate = role_ok && size_ok && axis_overlap && bounds_ok;
 	admission.reject = admission.candidate && local && contains_objective;
+	// a clip-on sits around the sight axis, a laser or light on the rail in front only comes near it
+	// and stays part of the picture, otherwise the camera jumps past it and loses the weapon
 	admission.forward = admission.candidate
-		&& admission.axial_lo > tube + plane_epsilon;
+		&& admission.axial_lo > tube + plane_epsilon
+		&& svp_axis_through_box(admission.corners_w, origin, axis, tube, 0.75f);
 	if (admission.reject)
 		admission.reason = "objective-body";
 	else if (admission.forward)
@@ -670,43 +716,7 @@ void CDSGraphManager::r_dsgraph_render_hud_svp()
 		// camera not image content, it must not floor the near measure
 		auto axis_through_box = [&](const Fvector* c8)
 		{
-			Fmatrix box;
-			box.identity();
-			box.i.sub(c8[1], c8[0]); box.i.mul(0.5f);
-			box.j.sub(c8[2], c8[0]); box.j.mul(0.5f);
-			box.k.sub(c8[4], c8[0]); box.k.mul(0.5f);
-			box.c.add(c8[0], c8[7]); box.c.mul(0.5f);
-			Fmatrix inv;
-			if (!inv.invert_b(box))
-				return true;
-			Fvector o, d;
-			inv.transform_tiny(o, cone_origin);
-			inv.transform_dir(d, cone_axis);
-			float t0 = measure_front, t1 = flt_max;
-			for (u32 i = 0; i < 3; ++i)
-			{
-				const float oc = (&o.x)[i];
-				const float dc = (&d.x)[i];
-				if (_abs(dc) < 1e-6f)
-				{
-					if (_abs(oc) > 1.f)
-						return false;
-					continue;
-				}
-				float ta = (-1.f - oc) / dc;
-				float tb = (1.f - oc) / dc;
-				if (ta > tb)
-				{
-					const float tt = ta;
-					ta = tb;
-					tb = tt;
-				}
-				t0 = _max(t0, ta);
-				t1 = _min(t1, tb);
-				if (t0 > t1)
-					return false;
-			}
-			return true;
+			return svp_axis_through_box(c8, cone_origin, cone_axis, measure_front, 1.f);
 		};
 		// verts stand in for the boxes the axis disqualifies, the hud assembly is rigid to the
 		// scope for a session so the angles hold between rebuilds
