@@ -183,33 +183,41 @@ dxRender_Visual* CModelPool::Instance_Register(LPCSTR N, dxRender_Visual* V)
 {
 	// Registration
 	shared_str S(N);
-	xrSRWLockGuard g(ModelsLock);
-
-	// Double-check for duplicate model
-	for (auto& M : Models)
+	dxRender_Visual* existing = nullptr;
 	{
-		if (M.name == S)
+		xrSRWLockGuard g(ModelsLock);
+
+		// Double-check for duplicate model
+		for (auto& M : Models)
 		{
-			// Increment the reference count
-			M.refs++;
+			if (M.name == S)
+			{
+				// Increment the reference count
+				M.refs++;
+				existing = M.model;
+				break;
+			}
+		}
 
-			// Destroy the redundant one we just loaded
-			V->Release();
-			xr_delete(V);
+		if (!existing)
+		{
+			ModelDef M;
+			M.name = S;
+			M.model = V;
 
-			// Return the existing model
-			return M.model;
+			auto it = std::lower_bound(Models.begin(), Models.end(), V, std::less<>{});
+			Models.insert(it, std::move(M));
+
+			return V;
 		}
 	}
 
-	ModelDef M;
-	M.name = S;
-	M.model = V;
+	// Destroy the redundant visual outside ModelsLock to avoid inverting PoolLock -> ModelsLock order.
+	V->Release();
+	xr_delete(V);
 
-	auto it = std::lower_bound(Models.begin(), Models.end(), V, std::less<>{});
-	Models.insert(it, std::move(M));
-
-	return V;
+	// Return the existing model
+	return existing;
 }
 
 
@@ -372,25 +380,33 @@ void CModelPool::DeleteInternal(dxRender_Visual* & V, BOOL bDiscard)
 	}
 	else
 	{
-		//
-		xrCriticalSectionGuard pool_guard(&PoolLock);
-		REGISTRY_IT it = Registry.find(V);
-		if (it != Registry.end())
+		// Look up Registry under PoolLock, then release PoolLock before ResetShaderTexture()
+		// (which may FlushRenderThread and acquire ResourceManager locks).
+		shared_str reg_name;
 		{
-			// Registry entry found - move it to pool and reset changed shader/texture if necessary
+			xrCriticalSectionGuard pool_guard(&PoolLock);
+			REGISTRY_IT it = Registry.find(V);
+			if (it != Registry.end())
+				reg_name = it->second;
+		}
+
+		if (reg_name.size())
+		{
+			// Registry entry found - reset changed shader/texture and return instance to pool
 			xr_vector<IRenderVisual*>* children = V->get_children();
 			V->SetHudShaders(V->hud_def);
 			if (children)
 				for (auto* child : *children)
-                {
+				{
 					child->ResetShaderTexture();
-                }
+				}
 			else
-            {
+			{
 				V->ResetShaderTexture();
-            }
+			}
 
-			Pool.insert(mk_pair(it->second, V));
+			xrCriticalSectionGuard pool_guard(&PoolLock);
+			Pool.insert(mk_pair(reg_name, V));
 		}
 		else
 		{
@@ -443,15 +459,17 @@ void CModelPool::DeleteQueue()
 
 void CModelPool::DeleteQueuedDeffer()
 {
-	xrCriticalSectionGuard guard(&deffered_del_lock);
+	xr_vector<dxRender_Visual*> pending;
+	{
+		xrCriticalSectionGuard guard(&deffered_del_lock);
+		pending.swap(ModelsToDeleteDeffer);
+	}
 
-    for (dxRender_Visual* Vis : ModelsToDeleteDeffer)
-    {
-        if (Vis)
-            DeleteInternal(Vis);
-    }	
-
-	ModelsToDeleteDeffer.clear();
+	for (dxRender_Visual* Vis : pending)
+	{
+		if (Vis)
+			DeleteInternal(Vis);
+	}
 }
 
 void CModelPool::Discard(dxRender_Visual* & V, BOOL b_complete)
