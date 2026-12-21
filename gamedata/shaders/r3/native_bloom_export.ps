@@ -16,7 +16,7 @@ float4 main(PSIn i) : SV_Target
     float intensity = clamp(vBloomParams.z, 0.0f, 4.0f);
 
     // Soft energy-conserving filmic shoulder + subtle vibrance for direct additive scene compositing
-    b = b * (intensity * 0.28f);
+    b = b * (intensity * 0.08f);
     float lum = dot(b, float3(0.2126f, 0.7152f, 0.0722f));
     b = lerp(lum.xxx, b, 1.06f);
     b = max(b, 0.0f);

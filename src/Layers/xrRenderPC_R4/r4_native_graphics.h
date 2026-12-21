@@ -121,7 +121,9 @@ public:
 	ID3D11Texture2D* GetExposureTex() const { return m_exposureOutTex; }
 
 	// Tier 4: Native Compute 6-Mip Karis Dual-Kawase Bloom exported onto scene RT
-	void DispatchAndExportBloom(ID3D11ShaderResourceView* sceneSrv, ID3D11RenderTargetView* bloomDstRtv,
+	// emissiveSrv / motionVecSrv are optional and must be single-sampled
+	void DispatchAndExportBloom(ID3D11ShaderResourceView* sceneSrv, ID3D11ShaderResourceView* emissiveSrv,
+		ID3D11ShaderResourceView* motionVecSrv, ID3D11RenderTargetView* bloomDstRtv,
 		u32 dstWidth, u32 dstHeight, bool isSVP);
 
 	// Tier 5: 256-Bin Compute Log-Luminance Histogram Auto-Exposure
