@@ -54,6 +54,13 @@ private:
 		u32 cell;
 	};
 
+	struct occluder_key
+	{
+		float d2; // squared distance triangle center to camera
+		u32 id;
+	};
+
+	xr_vector<occluder_key> m_occluders; // per frame facing occluders, reused like m_terr_hit
 	xr_vector<terr_cell> m_terr_grid;
 	xr_vector<u32> m_terr_index;    // cform tri indices sorted by cell
 	xr_vector<terr_hit> m_terr_hit; // per frame survivor list, reused to keep the walk allocation free
