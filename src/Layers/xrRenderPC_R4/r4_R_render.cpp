@@ -2012,6 +2012,14 @@ void CRender::render_forward()
 	{
 		// level
 		phase = PHASE_NORMAL;
+		const bool svpFwdCull = (Target == TargetSVP && ps_r__svp_cull != 0);
+		if (svpFwdCull)
+		{
+			const auto& svp_mat = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.matrices[1] : Device.matrices[1];
+			Fmatrix svp_full;
+			svp_full.mul(svp_mat.mProject, svp_mat.mView);
+			CDSGraphManager::svp_cull_begin(svp_full, true);
+		}
 		//	Igor: we don't want to render old lods on next frame.
 		GMBase.r_dsgraph_render_static(1, fwd_clear); // normal level, secondary priority
 		CParticlesAsync::Wait();
@@ -2020,6 +2028,8 @@ void CRender::render_forward()
 		GMBase.r_dsgraph_render_dynamic(1, fwd_clear);
 		GMBase.fade_render(fwd_clear); // faded-portals
 		GMBase.r_dsgraph_render_sorted(false); // strict-sorted geoms
+		if (svpFwdCull)
+			CDSGraphManager::svp_cull_end();
 		if (busFwd) GMBase.r_dsgraph_render_bus_forward();
 		//g_pGamePersistent->Environment().RenderLast(); // rain/thunder-bolts (already drawn before render_forward in phase_combine)
 
