@@ -374,6 +374,18 @@ inline void GetUpscalerHalton16Px(u32 frameIndex, float& outJx, float& outJy)
 	outJx = kJx[idx];
 	outJy = kJy[idx];
 }
+
+// Tight 4-phase Rotated Grid (RGSS) sub-pixel jitter in [-0.28125, +0.28125] px for Native TAA.
+// Converges in 4 frames with zero DC bias and 4 distinct X & Y sub-pixel coordinates for clean
+// diagonal power-line/wire AA while keeping a tight ~0.296 px radius so textures stay sharp.
+inline void GetNativeTaaJitterPx(u32 frameIndex, float& outJx, float& outJy)
+{
+	static constexpr float kJx[4] = { -0.09375f,  0.28125f, -0.28125f,  0.09375f };
+	static constexpr float kJy[4] = { -0.28125f, -0.09375f,  0.09375f,  0.28125f };
+	const u32 idx = frameIndex & 3u;
+	outJx = kJx[idx];
+	outJy = kJy[idx];
+}
 extern ECORE_API Fvector4 ps_ssfx_ao_setup1;
 extern ECORE_API Fvector4 ps_ssfx_il_setup1;
 extern ECORE_API int ps_ssfx_is_underground;

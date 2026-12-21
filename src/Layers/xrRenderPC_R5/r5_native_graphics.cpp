@@ -20,8 +20,6 @@
 using namespace xrDX12;
 using namespace xrDX12::NativePass;
 
-extern void GetUpscalerHalton16Px(u32 frameIndex, float& outJx, float& outJy);
-
 namespace
 {
 	// Deterministic 32x32 toroidal Void-and-Cluster blue-noise tile generator (~1-2 ms at init)
@@ -1223,10 +1221,12 @@ void CNativeGraphics::DispatchAndApplyTAA(CDx12RenderTarget* sceneRt, CDx12Rende
 	{
 		const u32 f = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
 		float jx = 0.0f, jy = 0.0f;
-		GetUpscalerHalton16Px(f, jx, jy);
-		const float jitterScale = (ps_r4_upscaler == 1) ? 0.75f : 1.0f;
-		jitterU = (jx * jitterScale) / float(_max(width, 1u));
-		jitterV = -(jy * jitterScale) / float(_max(height, 1u));
+		if (ps_r4_upscaler == 1)
+			GetNativeTaaJitterPx(f, jx, jy);
+		else
+			GetUpscalerHalton16Px(f, jx, jy);
+		jitterU = jx / float(_max(width, 1u));
+		jitterV = -jy / float(_max(height, 1u));
 	}
 
 	m_cbData.vScreenParams.set(float(width), float(height), 1.0f / float(width), 1.0f / float(height));

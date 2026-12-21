@@ -2547,7 +2547,10 @@ void CRenderTarget::phase_combine()
 
 					const auto& RV = Device.m_rt_view;
 					float jx = 0.0f, jy = 0.0f;
-					GetUpscalerHalton16Px(RV.dwFrame, jx, jy);
+					if (ps_r4_upscaler == 1)
+						GetNativeTaaJitterPx(RV.dwFrame, jx, jy);
+					else
+						GetUpscalerHalton16Px(RV.dwFrame, jx, jy);
 
 					SFsrFrameGenInputs fgIn{};
 					fgIn.hudLessRes = hudLessRes;

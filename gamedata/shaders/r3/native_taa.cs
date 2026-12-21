@@ -30,7 +30,7 @@ float3 YCoCgToRGB(float3 ycc)
     return max(float3(r, g, b), 0.0f);
 }
 
-// Karis tone-weight compresses specular highlights during temporal blending to kill flicker
+// Karis tone-weight compresses bright specular highlights during temporal blending to prevent flicker
 float3 KarisForward(float3 c)
 {
     float l = dot(c, float3(0.2126f, 0.7152f, 0.0722f));
@@ -43,59 +43,39 @@ float3 KarisInverse(float3 c)
     return c / max(1.0f - l, 0.05f);
 }
 
-// 5-tap optimized Catmull-Rom bicubic filter (eliminates bilinear TAA history smearing)
-float3 SampleHistoryCatmullRom5(float2 uv, float2 texSize, float2 invTexSize)
+// CoD-style 1-tap unsharp bicubic history filter (Jimenez, Dynamic TAA & Upsampling):
+// Reuses the already-loaded 5-tap current cross to cancel sub-pixel bilinear reprojection blur
+// during camera panning (zero extra history texture fetches, zero effect when pixel-aligned).
+float3 FilterHistoryCoD(
+    float3 cTop, float3 cBot, float3 cLeft, float3 cRight, float3 cCenter,
+    float3 prevCenter, float2 prevUV, float2 texSize, float sharpnessScale)
 {
-    float2 samplePos = uv * texSize;
-    float2 tc1 = floor(samplePos - 0.5f) + 0.5f;
-    float2 f = samplePos - tc1;
-    float2 f2 = f * f;
-    float2 f3 = f2 * f;
-
-    float2 w0 = f2 - 0.5f * (f3 + f);
-    float2 w1 = 1.5f * f3 - 2.5f * f2 + 1.0f;
-    float2 w3 = 0.5f * (f3 - f2);
-    float2 w2 = 1.0f - w0 - w1 - w3;
-
-    float2 w12 = w1 + w2;
-    float2 tc0 = (tc1 - 1.0f) * invTexSize;
-    float2 tc3 = (tc1 + 2.0f) * invTexSize;
-    float2 tc12 = (tc1 + w2 / max(w12, 1e-5f)) * invTexSize;
-
-    float2 uv0 = saturate(float2(tc12.x, tc0.y));
-    float2 uv1 = saturate(float2(tc0.x,  tc12.y));
-    float2 uv2 = saturate(float2(tc12.x, tc12.y));
-    float2 uv3 = saturate(float2(tc3.x,  tc12.y));
-    float2 uv4 = saturate(float2(tc12.x, tc3.y));
-
-    float3 s0 = g_History.SampleLevel(g_SmpLinear, uv0, 0.0f).rgb;
-    float3 s1 = g_History.SampleLevel(g_SmpLinear, uv1, 0.0f).rgb;
-    float3 s2 = g_History.SampleLevel(g_SmpLinear, uv2, 0.0f).rgb;
-    float3 s3 = g_History.SampleLevel(g_SmpLinear, uv3, 0.0f).rgb;
-    float3 s4 = g_History.SampleLevel(g_SmpLinear, uv4, 0.0f).rgb;
-
-    float cw0 = w12.x * w0.y;
-    float cw1 = w0.x  * w12.y;
-    float cw2 = w12.x * w12.y;
-    float cw3 = w3.x  * w12.y;
-    float cw4 = w12.x * w3.y;
-
-    float3 res = s0 * cw0 + s1 * cw1 + s2 * cw2 + s3 * cw3 + s4 * cw4;
-    float wSum = cw0 + cw1 + cw2 + cw3 + cw4;
-    return max(res / max(wSum, 1e-4f), 0.0f);
+    float2 f = frac(texSize * prevUV - 0.5f);
+    float c = 0.8f * sharpnessScale * 0.01f;
+    float2 w = c * (f * f - f);
+    float4 col =
+        float4(lerp(cLeft, cRight, f.x), 1.0f) * w.x +
+        float4(lerp(cTop,  cBot,   f.y), 1.0f) * w.y;
+    col += float4((1.0f + col.w) * prevCenter - col.w * cCenter, 1.0f);
+    return max(col.xyz / max(col.w, 0.25f), 0.0f);
 }
 
-// Smooth ray-to-AABB clip in YCoCg space (fast, clean, zero k-DOP overhead)
-float3 ClipAABB(float3 aabbMin, float3 aabbMax, float3 cur, float3 hist)
+// Exact ray-to-AABB intersection from cur (guaranteed inside box) toward hist in YCoCg space.
+// Never pulls sharp 1px details (poppies, grass tips, fence bars) toward the 3x3 box-blur mean.
+float3 ClipTowardCurrent(float3 aabbMin, float3 aabbMax, float3 cur, float3 hist)
 {
-    float3 center = 0.5f * (aabbMax + aabbMin);
-    float3 extents = max(0.5f * (aabbMax - aabbMin), 1e-5f);
-    float3 offset = hist - center;
-    float3 vUnit = offset / extents;
-    float maxUnit = max(abs(vUnit.x), max(abs(vUnit.y), abs(vUnit.z)));
-    if (maxUnit > 1.0f)
-        return center + offset / maxUnit;
-    return hist;
+    float3 bMin = min(aabbMin, cur) - 1e-5f;
+    float3 bMax = max(aabbMax, cur) + 1e-5f;
+    float3 dir = hist - cur;
+    float3 t = float3(1.0f, 1.0f, 1.0f);
+    if (dir.x >  1e-6f)      t.x = (bMax.x - cur.x) / dir.x;
+    else if (dir.x < -1e-6f) t.x = (bMin.x - cur.x) / dir.x;
+    if (dir.y >  1e-6f)      t.y = (bMax.y - cur.y) / dir.y;
+    else if (dir.y < -1e-6f) t.y = (bMin.y - cur.y) / dir.y;
+    if (dir.z >  1e-6f)      t.z = (bMax.z - cur.z) / dir.z;
+    else if (dir.z < -1e-6f) t.z = (bMin.z - cur.z) / dir.z;
+    float tHit = saturate(min(min(t.x, t.y), t.z));
+    return cur + dir * tHit;
 }
 
 float LoadDepth(int2 p)
@@ -117,6 +97,15 @@ float4 LoadMV(int2 p)
 #endif
 }
 
+// Pack HUD/World sign + temporally smoothed velocity [0..1] into FP16 history alpha:
+// World = +(1.0 + 0.20 * velAcc) in [+1.00, +1.20]
+// HUD   = -(1.0 + 0.20 * velAcc) in [-1.20, -1.00]
+float PackHistoryMeta(bool isHud, float velAcc)
+{
+    float mag = 1.0f + 0.20f * saturate(velAcc);
+    return isHud ? -mag : mag;
+}
+
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
@@ -134,23 +123,17 @@ void main(uint3 id : SV_DispatchThreadID)
     // geometry (scope_vertex.vs) and 3D PDA screens stay rock-solid with zero sub-pixel vibration.
     float4 mvCenter = LoadMV(pix);
     float centerDepth = LoadDepth(pix);
-#ifdef USE_MSAA
-    float centerMtl = UnpackGBufMtl(g_Position.Load(pix, 0).w);
-#else
-    float centerMtl = UnpackGBufMtl(g_Position.Load(int3(pix, 0)).w);
-#endif
     bool centerIsHud = IsAtmosHudTag(mvCenter.z);
-    float signedCenterDepth = centerIsHud ? -centerDepth : centerDepth;
     bool pdaHudBypass = (vMisc.w > 0.5f) && centerIsHud;
     if (vTaaParams.x < 0.5f || mvCenter.w >= 0.25f || pdaHudBypass)
     {
         float3 unjitterRGB = g_Current.SampleLevel(g_SmpLinear, saturate(uv + vTaaParams.zw), 0.0f).rgb;
-        g_TaaOut[id.xy] = float4(unjitterRGB, signedCenterDepth);
+        g_TaaOut[id.xy] = float4(unjitterRGB, PackHistoryMeta(centerIsHud, 0.0f));
         return;
     }
 
     // 3x3 Closest-Depth Velocity Dilation (isolated across HUD/world boundaries so HUD weapon motion
-    // never overwrites adjacent world pixels and smears gun silhouettes onto background walls/ground).
+    // never overwrites adjacent world pixels; avoids LoadMV inside loop for distant world pixels).
     float bestDepth = centerDepth;
     int2 bestPix = pix;
     int skyCount = (bestDepth >= HIZ_SKY_DEPTH - 1.0f) ? 1 : 0;
@@ -169,8 +152,9 @@ void main(uint3 id : SV_DispatchThreadID)
                 skyCount++;
             if (nz < bestDepth)
             {
-                bool nIsHud = IsAtmosHudTag(LoadMV(np).z);
-                if (nIsHud == centerIsHud)
+                // HUD viewmodels live well under 2.5m view-space depth; skip MV fetch when safely world-world.
+                bool sameLayer = (!centerIsHud && nz >= 2.5f) ? true : (IsAtmosHudTag(LoadMV(np).z) == centerIsHud);
+                if (sameLayer)
                 {
                     bestDepth = nz;
                     bestPix = np;
@@ -179,34 +163,18 @@ void main(uint3 id : SV_DispatchThreadID)
         }
     }
 
-    float4 mvDilated = LoadMV(bestPix);
+    float4 mvDilated = (bestPix.x == pix.x && bestPix.y == pix.y) ? mvCenter : LoadMV(bestPix);
     float2 vel = mvDilated.xy;
     bool isHud = centerIsHud;
     bool isSkinned = (!isHud) && ((abs(mvCenter.z + 0.7f) < 0.05f) || (abs(mvDilated.z + 0.7f) < 0.05f));
-    bool isFlora = (!isHud) && (IsFloraMtl(centerMtl) || IsAtmosFloraTag(mvCenter.z) || IsAtmosFloraTag(mvDilated.z));
     bool isPureSky = (!isHud) && (centerDepth >= HIZ_SKY_DEPTH - 1.0f) && (skyCount == 9);
+    bool skyBorder = (!isHud) && (skyCount > 0 && skyCount < 9);
 
-    // Compute previous-frame camera reprojection for both empty-MV fallback and exact depth-disocclusion rejection.
-    float expectedPrevZ = centerDepth;
-    if (!isHud && centerDepth < HIZ_SKY_DEPTH - 1.0f)
+    // Camera-reprojection fallback ONLY when motion vector is empty (e.g. sky / un-MV'd geometry).
+    if (!isHud && !isSkinned && dot(vel, vel) < 1e-10f)
     {
-        float3 viewPos = ReconstructViewPos(uv, centerDepth);
-        float3 worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
-        float4 prevClip = mul(float4(worldPos, 1.0f), mPrevViewProj);
-        if (prevClip.w > 1e-4f)
-        {
-            expectedPrevZ = prevClip.w;
-            if (!isSkinned && dot(vel, vel) < 1e-10f)
-            {
-                float2 prevNdc = prevClip.xy / prevClip.w;
-                float2 prevUv = float2(prevNdc.x * 0.5f + 0.5f, 0.5f - prevNdc.y * 0.5f);
-                vel = uv - prevUv;
-            }
-        }
-    }
-    else if (!isHud && !isSkinned && dot(vel, vel) < 1e-10f)
-    {
-        float3 viewPos = ReconstructViewPos(uv, 2000.0f);
+        float reprojectZ = (centerDepth < HIZ_SKY_DEPTH - 1.0f) ? centerDepth : 2000.0f;
+        float3 viewPos = ReconstructViewPos(uv, reprojectZ);
         float3 worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
         float4 prevClip = mul(float4(worldPos, 1.0f), mPrevViewProj);
         if (prevClip.w > 1e-4f)
@@ -218,150 +186,107 @@ void main(uint3 id : SV_DispatchThreadID)
     }
 
     float2 prevUV = uv - vel;
+    float velNorm = saturate(length(vel) * 60.0f);
     if (any(prevUV <= 0.0005f) || any(prevUV >= 0.9995f))
     {
-        g_TaaOut[id.xy] = float4(curRGB, signedCenterDepth);
+        g_TaaOut[id.xy] = float4(curRGB, PackHistoryMeta(isHud, velNorm));
         return;
     }
 
-    // Exact signed-depth disocclusion check against previous frame's 2x2 history footprint.
-    // Kills dark-on-dark ghost trails immediately when a moving HUD weapon or walking character uncovers background geometry.
-    float2 histF = prevUV * float2(dims) - 0.5f;
-    int2 hp0 = clamp(int2(floor(histF)), int2(0, 0), dims - 1);
-    int2 hp1 = min(hp0 + int2(1, 1), dims - 1);
-    float hd00 = g_History.Load(int3(hp0.x, hp0.y, 0)).a;
-    float hd10 = g_History.Load(int3(hp1.x, hp0.y, 0)).a;
-    float hd01 = g_History.Load(int3(hp0.x, hp1.y, 0)).a;
-    float hd11 = g_History.Load(int3(hp1.x, hp1.y, 0)).a;
-
-    bool anyPrevHud = (hd00 < 0.0f) || (hd10 < 0.0f) || (hd01 < 0.0f) || (hd11 < 0.0f);
-    bool allPrevWorld = (hd00 > 0.0f) && (hd10 > 0.0f) && (hd01 > 0.0f) && (hd11 > 0.0f);
-    float hardDisocc = 0.0f;
-    if (!isHud && anyPrevHud)
-        hardDisocc = 1.0f;
-    else if (isHud && allPrevWorld)
-        hardDisocc = 1.0f;
-
-    float depthDisocc = 0.0f;
-    if (!isHud && !isPureSky && hardDisocc < 0.5f && expectedPrevZ < HIZ_SKY_DEPTH - 1.0f)
+    // 1-tap bilinear history fetch: carries both previous RGB and packed HUD/World sign + velAcc in .a.
+    float4 histTap = g_History.SampleLevel(g_SmpLinear, prevUV, 0.0f);
+    bool hudWorldMismatch = isHud ? (histTap.a > -0.95f) : (histTap.a < 0.95f);
+    if (hudWorldMismatch)
     {
-        float minPrevZ = min(min(hd00, hd10), min(hd01, hd11));
-        float maxPrevZ = max(max(hd00, hd10), max(hd01, hd11));
-        if (minPrevZ > 0.001f)
-        {
-            // Moving character walking away uncovers farther wall (expectedPrevZ > maxPrevZ);
-            // character stepping in front occludes wall (expectedPrevZ < minPrevZ).
-            float relUnder = (minPrevZ - expectedPrevZ) / max(expectedPrevZ, 0.35f);
-            float relOver  = (expectedPrevZ - maxPrevZ) / max(maxPrevZ, 0.35f);
-            float depthErr = max(max(relUnder, relOver), 0.0f);
-            depthDisocc = smoothstep(0.10f, 0.24f, depthErr);
-        }
-    }
-
-    if (hardDisocc > 0.5f)
-    {
-        g_TaaOut[id.xy] = float4(curRGB, signedCenterDepth);
+        g_TaaOut[id.xy] = float4(curRGB, PackHistoryMeta(isHud, velNorm));
         return;
     }
 
-    // Gather 3x3 neighborhood statistics in Karis-weighted YCoCg space
-    float3 m1 = float3(0.0f, 0.0f, 0.0f);
-    float3 m2 = float3(0.0f, 0.0f, 0.0f);
-    float3 minYcc = float3(1e5f, 1e5f, 1e5f);
-    float3 maxYcc = float3(-1e5f, -1e5f, -1e5f);
-    float3 curYcc = RGBToYCoCg(KarisForward(curRGB));
+    float prevVelAcc = saturate((abs(histTap.a) - 1.0f) * 5.0f);
+    float velAcc = lerp(velNorm, prevVelAcc, 0.5f);
 
-    [unroll]
-    for (int ny = -1; ny <= 1; ++ny)
-    {
-        [unroll]
-        for (int nx = -1; nx <= 1; ++nx)
-        {
-            int2 np = clamp(pix + int2(nx, ny), int2(0, 0), dims - 1);
-            float3 s = g_Current.Load(int3(np, 0)).rgb;
-            float3 ycc = RGBToYCoCg(KarisForward(s));
-            m1 += ycc;
-            m2 += ycc * ycc;
-            minYcc = min(minYcc, ycc);
-            maxYcc = max(maxYcc, ycc);
-        }
-    }
+    // Gather 3x3 current neighborhood (8 additional loads; center already loaded)
+    float3 cTL = g_Current.Load(int3(clamp(pix + int2(-1, -1), int2(0, 0), dims - 1), 0)).rgb;
+    float3 cT  = g_Current.Load(int3(clamp(pix + int2( 0, -1), int2(0, 0), dims - 1), 0)).rgb;
+    float3 cTR = g_Current.Load(int3(clamp(pix + int2( 1, -1), int2(0, 0), dims - 1), 0)).rgb;
+    float3 cL  = g_Current.Load(int3(clamp(pix + int2(-1,  0), int2(0, 0), dims - 1), 0)).rgb;
+    float3 cR  = g_Current.Load(int3(clamp(pix + int2( 1,  0), int2(0, 0), dims - 1), 0)).rgb;
+    float3 cBL = g_Current.Load(int3(clamp(pix + int2(-1,  1), int2(0, 0), dims - 1), 0)).rgb;
+    float3 cB  = g_Current.Load(int3(clamp(pix + int2( 0,  1), int2(0, 0), dims - 1), 0)).rgb;
+    float3 cBR = g_Current.Load(int3(clamp(pix + int2( 1,  1), int2(0, 0), dims - 1), 0)).rgb;
+
+    // 1-tap CoD unsharp bicubic history reprojection (kills bilinear motion smear at 1/5th the texture cost)
+    float3 histRGB = FilterHistoryCoD(cT, cB, cL, cR, curRGB, histTap.rgb, prevUV, vScreenParams.xy, 65.0f);
+
+    // Convert 3x3 neighborhood to Karis-weighted YCoCg for flicker-free clipping & blending
+    float3 yC  = RGBToYCoCg(KarisForward(curRGB));
+    float3 yTL = RGBToYCoCg(KarisForward(cTL));
+    float3 yT  = RGBToYCoCg(KarisForward(cT));
+    float3 yTR = RGBToYCoCg(KarisForward(cTR));
+    float3 yL  = RGBToYCoCg(KarisForward(cL));
+    float3 yR  = RGBToYCoCg(KarisForward(cR));
+    float3 yBL = RGBToYCoCg(KarisForward(cBL));
+    float3 yB  = RGBToYCoCg(KarisForward(cB));
+    float3 yBR = RGBToYCoCg(KarisForward(cBR));
+
+    float3 min5 = min(min(min(min(yC, yT), yB), yL), yR);
+    float3 max5 = max(max(max(max(yC, yT), yB), yL), yR);
+    float3 min3 = min(min(min(min(min5, yTL), yTR), yBL), yBR);
+    float3 max3 = max(max(max(max(max5, yTL), yTR), yBL), yBR);
+
+    // Playdead rounded min-max box: preserves crisp high-frequency corners without box-blurring
+    float3 minRound = 0.5f * (min3 + min5);
+    float3 maxRound = 0.5f * (max3 + max5);
 
     const float inv9 = 1.0f / 9.0f;
-    m1 *= inv9;
-    float3 sigma = sqrt(max(m2 * inv9 - m1 * m1, 0.0f));
+    float3 m1 = (yC + yTL + yT + yTR + yL + yR + yBL + yB + yBR) * inv9;
+    float3 m2 = (yC*yC + yTL*yTL + yT*yT + yTR*yTR + yL*yL + yR*yR + yBL*yBL + yB*yB + yBR*yBR) * inv9;
+    float3 sigma = sqrt(max(m2 - m1 * m1, 0.0f));
 
-    // Speed-adaptive variance gamma: generous when still so 16-phase Halton jitter converges rock-solid
-    // on gravel/grass/trees, tightening briskly under camera/object motion for crisp motion clarity.
-    float pixelSpeed = length(vel * vScreenParams.xy);
-    float motionFactor = smoothstep(0.05f, 1.20f, pixelSpeed);
-    float speedFactor = saturate(pixelSpeed * 0.28f);
-    bool skyBorder = (skyCount > 0 && skyCount < 9);
-
-    // 5-tap Catmull-Rom bicubic history lookup
-    float3 histRGB = SampleHistoryCatmullRom5(prevUV, vScreenParams.xy, vScreenParams.zw);
     float3 histYcc = RGBToYCoCg(KarisForward(histRGB));
 
-    // Stationary anti-flicker vs. disocclusion:
-    // Measure how far history sits OUTSIDE the raw 3x3 neighborhood [minYcc, maxYcc], using BOTH absolute
-    // and luminance-relative contrast so dark moving silhouettes (flying crows, swaying branches, weapons)
-    // against dark night/storm skies reject stale history immediately instead of leaving ghost trails.
-    float3 rawClamped = clamp(histYcc, minYcc, maxYcc);
-    float outOfBox = length(histYcc - rawClamped);
-    float absDisocc = smoothstep(0.020f, 0.095f, outOfBox);
-    float relOut = outOfBox / max(max(curYcc.x, m1.x), 0.030f);
-    float relDisocc = smoothstep(0.16f, 0.52f, relOut) * smoothstep(0.004f, 0.015f, outOfBox);
-    float staticDisocc = max(max(absDisocc, relDisocc), depthDisocc);
+    // Clipping strategy:
+    // - Sky-border edges (thin power cables, radio towers, fences, treetops against sky):
+    //   soft-clamp toward the rounded box when still so all 4 RGSS jitter samples reconstruct thin wires
+    //   smoothly without stair-stepping, tightening cleanly to full clamp on camera motion.
+    // - World, HUD & skinned geometry: variance-refined rounded box always containing curYcc,
+    //   clipped along the ray toward curYcc (never pulling crisp petals/foliage toward the 3x3 mean).
+    float3 clippedYcc;
+    if (skyBorder)
+    {
+        float skyClampMix = saturate(0.38f + velAcc * 1.65f);
+        clippedYcc = lerp(histYcc, clamp(histYcc, minRound, maxRound), skyClampMix);
+    }
+    else
+    {
+        float gamma = (isHud || isSkinned)
+            ? lerp(1.20f, 0.75f, velAcc)
+            : lerp(1.65f, 1.05f, velAcc);
+        float3 aabbMin = max(minRound, min(yC, m1 - gamma * sigma));
+        float3 aabbMax = min(maxRound, max(yC, m1 + gamma * sigma));
+        clippedYcc = ClipTowardCurrent(aabbMin, aabbMax, yC, histYcc);
+    }
 
-    float lumaContrast = abs(curYcc.x - histYcc.x) / max(max(curYcc.x, histYcc.x), 0.15f);
-    float stillAntiFlicker = (1.0f - motionFactor) * (1.0f - staticDisocc)
-                           * ((isHud || isSkinned || isPureSky || skyBorder || isFlora) ? 0.0f : 1.0f)
-                           * saturate(lumaContrast * 1.6f);
-
-    float gamma = isHud
-        ? lerp(1.00f, 0.62f, speedFactor)
+    // Smooth velocity-adaptive temporal blend:
+    // - Static sky-border thin geometry: ~94% history for silky continuous wires/towers
+    // - Static world surfaces/foliage:   ~90% history, decaying smoothly with camera speed
+    // - Pure open sky:                   ~50% cap to prevent bird/rain/smoke trails
+    // - HUD weapons & skinned NPCs:      ~82% still, shedding briskly under motion
+    float velDrop = min(velAcc * 0.60f, 0.60f);
+    float baseWeight = (isHud || isSkinned)
+        ? (0.82f - min(velAcc * 0.62f, 0.60f))
         : (isPureSky
-            ? lerp(1.00f, 0.68f, max(motionFactor, staticDisocc))
-            : (isSkinned
-                ? lerp(1.05f, 0.65f, speedFactor)
-                : (skyBorder
-                    ? lerp(1.55f, 0.72f, max(motionFactor, staticDisocc))
-                    : (isFlora
-                        ? lerp(1.20f, 0.68f, max(motionFactor, staticDisocc))
-                        : lerp(1.45f, 0.72f, speedFactor)))));
-    gamma += stillAntiFlicker * 0.35f;
-    gamma = lerp(gamma, 0.60f, staticDisocc);
+            ? (0.50f - min(velAcc * 0.35f, 0.30f))
+            : (skyBorder
+                ? (0.94f - velDrop)
+                : (0.90f - velDrop)));
 
-    float3 aabbMin = max(minYcc, m1 - gamma * sigma);
-    float3 aabbMax = min(maxYcc, m1 + gamma * sigma);
-    float3 clippedYcc = ClipAABB(aabbMin, aabbMax, curYcc, histYcc);
+    float histWeight = saturate(baseWeight - saturate(mvCenter.w * 4.0f));
 
-    // Adaptive temporal blend:
-    // - Static textured geometry uses ~90% history (preserves crisp distant concrete/brick/metal detail)
-    // - Static sky-border edges (fences, wires, roof trusses against sky) use ~93% for smooth anti-aliasing
-    // - Pure sky caps low (~50%) to kill flying bird/rain/smoke trails
-    // - HUD weapons & skinned characters shed history quickly under motion to avoid trailing silhouettes
-    float clipDist = length(histYcc - clippedYcc);
-    float disocc = max(saturate(clipDist * 10.0f) * motionFactor, staticDisocc);
-    float baseWeight = isHud
-        ? lerp(0.75f, 0.22f, speedFactor)
-        : (isPureSky
-            ? lerp(0.50f, 0.22f, speedFactor)
-            : (isSkinned
-                ? lerp(0.78f, 0.25f, speedFactor)
-                : (skyBorder
-                    ? lerp(0.92f, 0.38f, max(speedFactor, staticDisocc))
-                    : (isFlora
-                        ? lerp(0.84f, 0.36f, speedFactor)
-                        : lerp(0.89f, 0.38f, speedFactor)))));
-    float histWeight = baseWeight * (1.0f - disocc * 0.96f) * (1.0f - saturate(mvCenter.w * 4.0f));
-    float maxHist = isHud ? 0.78f : (isPureSky ? 0.50f : (isSkinned ? 0.80f : (skyBorder ? 0.94f : (isFlora ? 0.86f : 0.92f))));
-    histWeight = min(maxHist, histWeight + stillAntiFlicker * 0.015f);
-
-    float3 blendedYcc = lerp(curYcc, clippedYcc, saturate(histWeight));
+    float3 blendedYcc = lerp(yC, clippedYcc, histWeight);
     float3 outRGB = KarisInverse(YCoCgToRGB(blendedYcc));
     if (any(isnan(outRGB)) || any(isinf(outRGB)))
         outRGB = curRGB;
 
-    g_TaaOut[id.xy] = float4(saturate(outRGB), signedCenterDepth);
+    g_TaaOut[id.xy] = float4(saturate(outRGB), PackHistoryMeta(isHud, velAcc));
 }

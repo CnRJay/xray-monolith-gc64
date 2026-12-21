@@ -1177,10 +1177,12 @@ bool CMeshletManagerDX12::DispatchGBufferZPrepassMeshShaders(
 		if (engineTemporalActive)
 		{
 			float jx = 0.0f, jy = 0.0f;
-			GetUpscalerHalton16Px(f, jx, jy);
-			const float jitterScale = (ps_r4_upscaler == 1) ? 0.75f : 1.0f;
-			jitterX = (jx * jitterScale) * (2.0f / float(std::max(jw, 1u)));
-			jitterY = (jy * jitterScale) * (2.0f / float(std::max(jh, 1u)));
+			if (ps_r4_upscaler == 1)
+				GetNativeTaaJitterPx(f, jx, jy);
+			else
+				GetUpscalerHalton16Px(f, jx, jy);
+			jitterX = jx * (2.0f / float(std::max(jw, 1u)));
+			jitterY = jy * (2.0f / float(std::max(jh, 1u)));
 		}
 		else if (ps_r4_native_graphics == 0 && ps_ssfx_taa.x > 0.0f && RImplementation.o.ssfx_taa)
 		{
