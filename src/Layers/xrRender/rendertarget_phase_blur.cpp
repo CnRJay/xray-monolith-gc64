@@ -588,7 +588,8 @@ void CRenderTarget::phase_ssfx_water_waves()
 
 		// Unbind rt_ssfx_water_waves from RTV0 before GenerateMips so D3D11 never sees an RTV/SRV hazard
 #if !defined(USE_DX12)
-		u_setrt(NULL, NULL, NULL, NULL);
+		RCache.set_RT(nullptr, 0);
+		RCache.set_ZB(nullptr);
 #endif
 		SSFX_GEN_MIPS(rt_ssfx_water_waves);
 
