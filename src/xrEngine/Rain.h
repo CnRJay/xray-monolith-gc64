@@ -79,6 +79,7 @@ private:
 	ref_sound snd_Ambient;
 	float rain_volume;
 	float rain_hemi = 0.0f;
+	float rain_hemi_smooth = 0.0f;   // same, eased over about a second
 	float rain_volume_mult = 1.0f;   // set once at rain onset by COnRainSound; 1.0 = vanilla
 
 	// Utilities
@@ -116,6 +117,7 @@ public:
 
 	float GetRainVolume() { return rain_volume; }
 	float GetRainHemi() { return rain_hemi; }
+	float GetRainHemiSmooth() { return rain_hemi_smooth; }
 	void UpdateItems();
 };
 

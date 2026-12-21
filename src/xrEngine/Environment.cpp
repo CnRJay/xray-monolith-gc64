@@ -692,6 +692,7 @@ void CEnvironment::OnFrame()
 	eff_LensFlare->OnFrame(l_id);
 	eff_Thunderbolt->OnFrame(t_id, CurrentEnv->bolt_period, CurrentEnv->bolt_duration);
 	eff_Rain->OnFrame();
+	sky_open = eff_Rain->GetRainHemiSmooth();
 
 #ifndef _EDITOR
 	if (ShaderBus::declared(bus_sun_los) && g_pGameLevel && g_pGameLevel->bReady)
