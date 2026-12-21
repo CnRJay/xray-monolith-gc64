@@ -361,9 +361,12 @@ namespace
 			if (periodTicks <= 0)
 				return;
 
-			// Initialize or resync if we fell behind by more than 1 full frame
-			if (m_nextDeadlineQpc == 0 || (now - m_nextDeadlineQpc) > periodTicks)
+			// Initialize or resync if we are already at/past the deadline (never sleep a full extra period when behind!)
+			if (m_nextDeadlineQpc == 0 || now >= m_nextDeadlineQpc)
+			{
 				m_nextDeadlineQpc = now + periodTicks;
+				return;
+			}
 
 			const s64 spinMarginTicks = s64(0.0008 * m_qpcFreq); // 0.8 ms fine spin window
 			const s64 remaining = m_nextDeadlineQpc - now;
