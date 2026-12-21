@@ -1379,6 +1379,7 @@ void CRenderDevice::Run()
 	}
 
 	// Start extra threads
+	FreezeTimer.Start(); // on_idle has not run yet, an unset timer reads as time since boot
 	thread_spawn(mt_FreezeThread, "Freeze detecting thread", 0, 0);
 	thread_spawn(mt_DiscordThread, "X-RAY Discord thread", 0, 0);
 	m_render_thread.Start();
