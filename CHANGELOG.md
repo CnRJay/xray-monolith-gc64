@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 **Fixes**
+- Fixed saves taking minutes to load on big mod lists
 - Fixed Native Bloom barely showing up in most weathers, so lamps, fires and the sun glow again
 - Fixed wide dark halos around thin things like grass, wires and fences with Native AO
 - Fixed World GI fading at a different speed depending on your FPS, and made it smoother and cheaper to run
