@@ -4052,9 +4052,14 @@ float CWeapon::GetZoomFactorScript() const
 
 void CWeapon::SetZoomFactorScript(float f)
 {
-	// script authored factors already carry the user fov, the svp scale passes them through
+	// Scripts like zoomed_out_scope_draw and magnifier_switch restore 75-base engine/LTX zoom factors;
+	// only mark m_bScriptedZoom when the script authors a factor outside the weapon's own dynamic zoom range.
+	const bool is_engine_dynamic_range = m_zoom_params.m_bUseDynamicZoom &&
+		m_zoom_params.m_fScopeZoomFactor > EPS &&
+		f >= m_zoom_params.m_fScopeZoomFactor * 0.95f &&
+		f <= GetMinScopeZoomFactor() * 1.05f;
 	SetZoomFactor(f);
-	m_zoom_params.m_bScriptedZoom = true;
+	m_zoom_params.m_bScriptedZoom = !is_engine_dynamic_range;
 }
 
 void CWeapon::ZoomInc()
@@ -4137,7 +4142,10 @@ void CWeapon::ZoomInc()
 				(g_zoom_analog > 0.f ? "analog" : "delta")));
 
 	if (smooth)
+	{
 		m_zoom_params.m_fZoomTargetFactor = f / power; // pip target, UpdateCL eases the current toward it, the step inherits the base factor's author
+		m_zoom_params.m_bScriptedZoom = false; // wheel scroll is an engine-authored 75-base zoom write
+	}
 	else
 		SetZoomFactor(f / power);
 
@@ -4241,7 +4249,10 @@ void CWeapon::ZoomDec()
 				(g_zoom_analog > 0.f ? "analog" : "delta")));
 
 	if (smooth)
+	{
 		m_zoom_params.m_fZoomTargetFactor = f / power; // pip target, UpdateCL eases the current toward it, the step inherits the base factor's author
+		m_zoom_params.m_bScriptedZoom = false; // wheel scroll is an engine-authored 75-base zoom write
+	}
 	else
 		SetZoomFactor(f / power);
 
