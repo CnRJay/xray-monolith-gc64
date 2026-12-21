@@ -421,6 +421,8 @@ CBlend* CKinematicsAnimated::LL_PlayCycle(u16 part, MotionID motion_ID, BOOL bMi
 		return 0;
 	}
 	if (part >= MAX_PARTS) return 0;
+	// Flush expired tracks before acquiring UCalc_Mutex so animation end callbacks never run locked.
+	UpdateTracks();
 	xrCriticalSectionGuard guard(&UCalc_Mutex);
 	if (0 == m_Partition->part(part)) return 0;
 
@@ -552,6 +554,8 @@ CBlend* CKinematicsAnimated::LL_PlayFX(u16 bone, MotionID motion_ID, float blend
                                        float Power)
 {
 	if (!motion_ID.valid()) return 0;
+	// Flush expired tracks before acquiring UCalc_Mutex so animation end callbacks never run locked.
+	UpdateTracks();
 	xrCriticalSectionGuard guard(&UCalc_Mutex);
 	if (blend_fx.size() >= MAX_BLENDED) return 0;
 	if (BI_NONE == bone) bone = iRoot;
@@ -569,17 +573,26 @@ CBlend* CKinematicsAnimated::LL_PlayFX(u16 bone, MotionID motion_ID, float blend
 
 void CKinematicsAnimated::DestroyCycle(CBlend& B)
 {
-	xrCriticalSectionGuard guard(&UCalc_Mutex);
-	if (GetBlendDestroyCallback())
-		GetBlendDestroyCallback()->BlendDestroy(B);
-	const CPartDef* P = m_Partition->part(B.bone_or_part);
-	if (nullptr != P)
+	IBlendDestroyCallback* dcb = nullptr;
 	{
-		for (u32 i = 0; i < P->bones.size(); i++)
-			Bone_Motion_Stop_IM((*bones)[P->bones[i]], &B);
+		xrCriticalSectionGuard guard(&UCalc_Mutex);
+		const CPartDef* P = m_Partition->part(B.bone_or_part);
+		if (nullptr != P)
+		{
+			for (u32 i = 0; i < P->bones.size(); i++)
+				Bone_Motion_Stop_IM((*bones)[P->bones[i]], &B);
+		}
+		dcb = GetBlendDestroyCallback();
+		// Mark free immediately if no external destroy callback needs the CBlend reference.
+		if (!dcb)
+			B.set_free_state();
 	}
-	// Mark free only after all bone blend vectors have detached B
-	B.set_free_state();
+	if (dcb)
+	{
+		dcb->BlendDestroy(B);
+		xrCriticalSectionGuard guard(&UCalc_Mutex);
+		B.set_free_state();
+	}
 }
 
 
@@ -587,42 +600,85 @@ void CKinematicsAnimated::DestroyCycle(CBlend& B)
 
 void CKinematicsAnimated::LL_UpdateTracks(float dt, bool b_force, bool leave_blends)
 {
-	xrCriticalSectionGuard guard(&UCalc_Mutex);
-	BlendSVecIt I, E;
-	// Cycles
-	for (u16 part = 0; part < MAX_PARTS; part++)
+	struct SDeferredPlayCb
 	{
-		if (nullptr == m_Partition->part(part))
-			continue;
-		I = blend_cycles[part].begin();
-		E = blend_cycles[part].end();
-		for (; I != E; I++)
+		PlayCallback fn;
+		CBlend* blend;
+	};
+	svector<SDeferredPlayCb, MAX_BLENDED_POOL> play_cbs;
+	svector<CBlend*, MAX_BLENDED_POOL> destroy_blends;
+
+	{
+		xrCriticalSectionGuard guard(&UCalc_Mutex);
+		BlendSVecIt I, E;
+		// Cycles
+		for (u16 part = 0; part < MAX_PARTS; part++)
 		{
-			CBlend& B = *(*I);
-			if (!b_force && B.dwFrame == RDEVICE.dwFrame)
+			if (nullptr == m_Partition->part(part))
 				continue;
-			B.dwFrame = RDEVICE.dwFrame;
-			if (B.update(dt, B.Callback) && !leave_blends)
+			I = blend_cycles[part].begin();
+			E = blend_cycles[part].end();
+			for (; I != E; I++)
 			{
-				DestroyCycle(B);
-				blend_cycles[part].erase(I);
-				E = blend_cycles[part].end();
-				I--;
+				CBlend& B = *(*I);
+				if (!b_force && B.dwFrame == RDEVICE.dwFrame)
+					continue;
+				B.dwFrame = RDEVICE.dwFrame;
+
+				const bool had_cb = (B.blend_state() == CBlend::eAccrue && B.Callback && B.stop_at_end_callback);
+				const PlayCallback cb_fn = B.Callback;
+
+				// Pass nullptr so PlayCallback runs outside UCalc_Mutex (avoids AB-BA deadlocks
+				// when gameplay/HUD callbacks flush the Render Thread or lock another skeleton).
+				if (B.update(dt, nullptr) && !leave_blends)
+				{
+					const CPartDef* P = m_Partition->part(B.bone_or_part);
+					if (nullptr != P)
+					{
+						for (u32 i = 0; i < P->bones.size(); i++)
+							Bone_Motion_Stop_IM((*bones)[P->bones[i]], &B);
+					}
+					if (GetBlendDestroyCallback() && destroy_blends.size() < MAX_BLENDED_POOL)
+					{
+						// Keep slot reserved until BlendDestroy(*B) runs outside UCalc_Mutex.
+						destroy_blends.push_back(&B);
+					}
+					else
+					{
+						B.set_free_state();
+					}
+					blend_cycles[part].erase(I);
+					E = blend_cycles[part].end();
+					I--;
+				}
+				else if (had_cb && !B.stop_at_end_callback && play_cbs.size() < MAX_BLENDED_POOL)
+				{
+					play_cbs.push_back({ cb_fn, &B });
+				}
 			}
-			//else{
-			//	CMotionDef* m_def						= m_Motions[B.motionID.slot].motions.motion_def(B.motionID.idx);
-			//	float timeCurrent						= B.timeCurrent;
-			//	xr_vector<motion_marks>::iterator it	= m_def->marks.begin();
-			//	xr_vector<motion_marks>::iterator it_e	= m_def->marks.end();
-			//	for(;it!=it_e; ++it)
-			//	{
-			//		if( (*it).pick_mark(timeCurrent) )
-			//	}
-			//}
 		}
+
+		LL_UpdateFxTracks(dt);
 	}
 
-	LL_UpdateFxTracks(dt);
+	// Run BlendDestroy and free reserved slots before PlayCallback so PlayCallback can reuse slots.
+	if (!destroy_blends.empty())
+	{
+		for (CBlend* B : destroy_blends)
+		{
+			if (IBlendDestroyCallback* dcb = GetBlendDestroyCallback())
+				dcb->BlendDestroy(*B);
+		}
+		xrCriticalSectionGuard guard(&UCalc_Mutex);
+		for (CBlend* B : destroy_blends)
+			B->set_free_state();
+	}
+
+	for (const SDeferredPlayCb& cb : play_cbs)
+	{
+		if (cb.fn)
+			cb.fn(cb.blend);
+	}
 }
 
 void CKinematicsAnimated::LL_UpdateFxTracks(float dt)
@@ -676,20 +732,30 @@ void CKinematicsAnimated::LL_UpdateFxTracks(float dt)
 
 void CKinematicsAnimated::UpdateTracks()
 {
-	xrCriticalSectionGuard guard(&UCalc_Mutex);
 	_DBG_SINGLE_USE_MARKER;
-	if (Update_LastTime == RDEVICE.dwTimeGlobal) return;
-	u32 DT = RDEVICE.dwTimeGlobal - Update_LastTime;
-	if (DT > 66) DT = 66;
-	float dt = float(DT) / 1000.f;
-
-	if (GetUpdateTracksCalback())
+	u32 DT = 0;
+	IUpdateTracksCallback* cb = nullptr;
 	{
-		if ((*GetUpdateTracksCalback())(float(RDEVICE.dwTimeGlobal - Update_LastTime) / 1000.f, *this))
+		xrCriticalSectionGuard guard(&UCalc_Mutex);
+		if (Update_LastTime == RDEVICE.dwTimeGlobal) return;
+		DT = RDEVICE.dwTimeGlobal - Update_LastTime;
+		cb = GetUpdateTracksCalback();
+		if (!cb)
 			Update_LastTime = RDEVICE.dwTimeGlobal;
+	}
+
+	if (cb)
+	{
+		if ((*cb)(float(DT) / 1000.f, *this))
+		{
+			xrCriticalSectionGuard guard(&UCalc_Mutex);
+			Update_LastTime = RDEVICE.dwTimeGlobal;
+		}
 		return;
 	}
-	Update_LastTime = RDEVICE.dwTimeGlobal;
+
+	if (DT > 66) DT = 66;
+	float dt = float(DT) / 1000.f;
 	LL_UpdateTracks(dt, false, false);
 }
 
@@ -814,7 +880,6 @@ void CKinematicsAnimated::IBlend_Startup()
 
 CBlend* CKinematicsAnimated::IBlend_Create()
 {
-	UpdateTracks();
 	_DBG_SINGLE_USE_MARKER;
 	CBlend *I = blend_pool.begin(), *E = blend_pool.end();
 	for (; I != E; I++)
