@@ -965,7 +965,7 @@ void CDxrManagerDX12::RefreshMaterialTable(ID3D12GraphicsCommandList* cmd, u32 f
 	{
 		const auto& src = m_materialsCpu[i];
 		u32 srvIdx = kInvalidSrv;
-		if (src.tex && src.tex->flags.bLoaded && src.tex->surface_get())
+		if (src.tex && src.tex->IsLoaded())
 		{
 			if (auto* srv = static_cast<xrDX12::SDx12SrvView*>(src.tex->get_SRView()))
 			{

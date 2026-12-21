@@ -138,6 +138,8 @@ void stalker_movement_manager_obstacles::build_level_path(bool separate_compute)
 
 	bool pure_search_tried = false;
 	bool pure_search_result = false;
+	u32 obstacle_iterations = 0;
+	constexpr u32 kMaxObstacleIterations = 3u;
 
 	do
 	{
@@ -170,6 +172,8 @@ void stalker_movement_manager_obstacles::build_level_path(bool separate_compute)
 				break;
 			}
 		}
+		if (++obstacle_iterations >= kMaxObstacleIterations)
+			break;
 	}
 	while (!simulate_path_navigation());
 

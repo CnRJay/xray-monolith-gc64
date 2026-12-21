@@ -1291,7 +1291,9 @@ void CRenderTarget::phase_luminance()
 		const float optic_mgrey = optic_config.typed_route ? optic_config.middle_grey : ps_s3ds_middle_grey;
 		const float tm_adapt = (svp_tm && optic_adapt > 0.f) ? optic_adapt : ps_r2_tonemap_adaptation;
 		const float tm_mgrey = (svp_tm && optic_mgrey > 0.f) ? optic_mgrey : ps_r2_tonemap_middlegray;
-		const float adaptDt = GetActiveTimeDelta() * tm_adapt;
+		const float dtClamped = clampr(GetActiveTimeDelta(), 0.0f, 0.05f);
+		f_luminance_adapt = 0.9f * f_luminance_adapt + 0.1f * dtClamped * tm_adapt;
+		const float adaptDt = clampr(f_luminance_adapt, 0.0f, 0.25f);
 		const float amount = ps_r2_ls_flags.test(R2FLAG_TONEMAP) ? ps_r2_tonemap_amount : 0.0f;
 
 		if (m_native_gfx->DispatchAndExportHistogramExposure(
@@ -1667,14 +1669,14 @@ void CRenderTarget::phase_combine()
 		{
 			auto& envdescren = *reinterpret_cast<dxEnvDescriptorMixerRender*>(&*envdesc.m_pDescriptorMixer);
 			const STextureList& sky_textures = envdescren.sky_r_textures;
-			if (sky_textures.size() >= 1 && sky_textures[0].second && !sky_textures[0].second->flags.bLoaded)
+			if (sky_textures.size() >= 1 && sky_textures[0].second && !sky_textures[0].second->IsLoaded())
 				sky_textures[0].second->Load();
-			if (sky_textures.size() >= 2 && sky_textures[1].second && !sky_textures[1].second->flags.bLoaded)
+			if (sky_textures.size() >= 2 && sky_textures[1].second && !sky_textures[1].second->IsLoaded())
 				sky_textures[1].second->Load();
 			const STextureList& env_textures = envdescren.sky_r_textures_env;
-			if (env_textures.size() >= 1 && env_textures[0].second && !env_textures[0].second->flags.bLoaded)
+			if (env_textures.size() >= 1 && env_textures[0].second && !env_textures[0].second->IsLoaded())
 				env_textures[0].second->Load();
-			if (env_textures.size() >= 2 && env_textures[1].second && !env_textures[1].second->flags.bLoaded)
+			if (env_textures.size() >= 2 && env_textures[1].second && !env_textures[1].second->IsLoaded())
 				env_textures[1].second->Load();
 			ID3DBaseTexture* e0 = (env_textures.size() >= 1 && env_textures[0].second) ? env_textures[0].second->surface_get() : nullptr;
 			ID3DBaseTexture* e1 = (env_textures.size() >= 2 && env_textures[1].second) ? env_textures[1].second->surface_get() : nullptr;
@@ -2001,7 +2003,8 @@ void CRenderTarget::phase_combine()
 	const bool native_temporal_wanted = (ps_r4_native_graphics != 0) &&
 		((ps_r4_upscaler >= 2) || (ps_r4_upscaler == 1 && ps_r4_native_taa != 0));
 	const bool native_taa_enabled = (native_temporal_wanted && hasHiZ && gen0Rt && posRt);
-	const bool legacy_taa_wanted = (ps_r4_native_graphics == 0 && RImplementation.o.ssfx_taa && ps_ssfx_taa.x > 0.0f && s_ssfx_taa);
+	// Allow SSS TAA to run cleanly whenever engine upscaling/Native TAA is disabled (r4_upscaler 0 or r4_native_taa 0)
+	const bool legacy_taa_wanted = (!native_temporal_wanted && RImplementation.o.ssfx_taa && ps_ssfx_taa.x > 0.0f && s_ssfx_taa);
 	if (svp_pass && !svp_dlss_skip_aa)
 	{
 		if (native_taa_enabled)
@@ -2105,7 +2108,8 @@ void CRenderTarget::phase_combine()
 	{
 		if (cameraCutThisFrame)
 			m_taa_seed_history = true;
-		if (hw_upscaler_ready || native_taa_enabled || legacy_taa_wanted || isScaledMain)
+		const bool legacy_svp_frame_now = !Device.true_pip_on && (Device.m_rt_view.legacy_svp_frame || Device.m_SecondViewport.IsSVPFrame());
+		if ((hw_upscaler_ready || native_taa_enabled || legacy_taa_wanted || isScaledMain) && !legacy_svp_frame_now)
 		{
 			phase_ssfx_taa();
 		}
@@ -2207,6 +2211,11 @@ void CRenderTarget::phase_combine()
 
 			RImplementation.render_Reticle();
 
+			RCache.set_Stencil(FALSE);
+			RCache.set_CullMode(CULL_CCW);
+			RCache.set_ColorWriteEnable();
+			u_setrt(rt_scene_aa, nullptr, nullptr, HW.secret_pBaseZB);
+
 			if (rt_Generic_temp && rt_Generic_temp->pTexture)
 				RCache.override_Texture(s_rtNameGenericTemp, rt_Generic_temp->pTexture);
 			if (rt_Generic_2 && rt_Generic_2->pTexture)
@@ -2215,6 +2224,10 @@ void CRenderTarget::phase_combine()
 				RCache.override_Texture(s_rtNameUpscaledPos, rt_upscaled_pos->pTexture);
 			if (rt_Heat && rt_Heat->pTexture)
 				RCache.override_Texture(s_rtNameHeat, scaledHeatOverride ? rt_upscaled_heat->pTexture : rt_Heat->pTexture);
+			if (rt_upscaled_heat && rt_upscaled_heat->pTexture)
+				RCache.override_Texture(s_rtNameUpscaledHeat, rt_upscaled_heat->pTexture);
+			else if (rt_Heat && rt_Heat->pTexture)
+				RCache.override_Texture(s_rtNameUpscaledHeat, rt_Heat->pTexture);
 		}
 		else
 		{
@@ -3066,7 +3079,8 @@ void CRenderTarget::phase_ssfx_taa()
 		return;
 	}
 
-	if (ps_r4_native_graphics != 0 || !RImplementation.o.ssfx_taa || !s_ssfx_taa || !s_ssfx_taa->E[0] || !s_ssfx_taa->E[1] || !s_ssfx_taa->E[2])
+	// Allow external SSS TAA to run cleanly whenever engine upscaling/Native TAA is disabled
+	if (!RImplementation.o.ssfx_taa || ps_ssfx_taa.x <= 0.0f || !s_ssfx_taa || !s_ssfx_taa->E[0] || !s_ssfx_taa->E[1] || !s_ssfx_taa->E[2])
 		return;
 
 	if (m_taa_seed_history)

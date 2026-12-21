@@ -291,8 +291,7 @@ bool CTextureStreamerDX12::IsStreamableName(LPCSTR lowerName, int& outPriorityBo
 		strstr(lowerName, "font") || strstr(lowerName, "crosshair") ||
 		strstr(lowerName, "reticle") || strstr(lowerName, "gasmask") ||
 		strstr(lowerName, "nvg") || strstr(lowerName, "pda") ||
-		strstr(lowerName, "lens") || strstr(lowerName, "scope") ||
-		strstr(lowerName, "optic") || strstr(lowerName, "noise") ||
+		strstr(lowerName, "lens") || strstr(lowerName, "noise") ||
 		strstr(lowerName, "rain") || strstr(lowerName, "sun") ||
 		strstr(lowerName, "moon") || strstr(lowerName, "flare") ||
 		strstr(lowerName, "cloud"))
@@ -973,7 +972,8 @@ void CTextureStreamerDX12::NotifyCameraTeleport(u32 curFrame)
 
 void CTextureStreamerDX12::PollDxgiVramBudget(u32 curFrame)
 {
-	if (m_lastVramPollFrame != 0 && curFrame >= m_lastVramPollFrame && (curFrame - m_lastVramPollFrame) < 30u && m_dxgiBudgetBytes > 0)
+	const u32 pollCadence = (m_teleportCleanupUntilFrame > 0 && curFrame <= m_teleportCleanupUntilFrame) ? 8u : 30u;
+	if (m_lastVramPollFrame != 0 && curFrame >= m_lastVramPollFrame && (curFrame - m_lastVramPollFrame) < pollCadence && m_dxgiBudgetBytes > 0)
 		return;
 	m_lastVramPollFrame = curFrame;
 
@@ -1284,8 +1284,8 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 		const bool overBudget = (m_totalHiBytes + m_totalTailBytes) > m_effectivePoolBudgetBytes || m_vramEmergency;
 		const bool softTrim = (m_totalHiBytes + m_totalTailBytes) > ((m_effectivePoolBudgetBytes * 85ull) / 100ull) || teleportTrim;
 		const bool checkDemo = overBudget || softTrim;
-		const u32 minStaleFrames = m_vramEmergency ? 45u : (teleportTrim ? 24u : (overBudget ? 120u : 1800u));
-		const u32 minPromoAge = teleportTrim ? 30u : 90u;
+		const u32 minStaleFrames = m_vramEmergency ? 45u : (teleportTrim ? 8u : (overBudget ? 120u : 1800u));
+		const u32 minPromoAge = teleportTrim ? 12u : 90u;
 
 		for (SStreamEntry* e : m_entryList)
 		{

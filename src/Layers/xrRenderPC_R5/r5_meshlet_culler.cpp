@@ -108,6 +108,14 @@ namespace
 		return firstValid;
 	}
 
+	bool VisualIsLandscape(const Fvisual* fv)
+	{
+		if (!fv || !fv->shader)
+			return false;
+		ShaderElement* E = fv->shader->E[0]._get();
+		return E && (E->flags.isLandscape || E->flags.bLandscape);
+	}
+
 	bool VisualMayBeTwoSided(const Fvisual* fv)
 	{
 		if (!fv || !fv->shader)
@@ -412,6 +420,11 @@ void CMeshletManagerDX12::BuildFromVisuals(
 		Fvisual* fv = static_cast<Fvisual*>(baseV);
 		fv->m_meshletVisualId = u32(-1);
 		fv->m_meshletHwShadow = false;
+
+		// Keep terrain visuals on direct indexed draw so previous-frame Hi-Z occlusion behind
+		// dynamic fire/anomaly props or dense grass never causes ground chunks to vanish/pop.
+		if (VisualIsLandscape(fv))
+			continue;
 
 		if (fv->dwPrimitives < MIN_TRIS_FOR_MESHLETS || fv->iCount < MIN_TRIS_FOR_MESHLETS * 3u || (fv->iCount % 3u) != 0)
 			continue;

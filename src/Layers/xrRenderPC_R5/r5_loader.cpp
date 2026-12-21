@@ -457,6 +457,8 @@ void CRender::level_Unload()
 	// Ensure decoupled Render Thread has completely finished RenderSubmit before tearing down
 	// level Wallmarks/Details/Sectors/Visuals, then drain all GPU queues.
 	Device.FlushRenderThread();
+	extern xr_task_group textures_load_tasks;
+	textures_load_tasks.wait();
 	xrDX12::CDx12Device::Instance().FlushAllQueues();
 	CMeshletManagerDX12::Instance().UnloadLevel();
 

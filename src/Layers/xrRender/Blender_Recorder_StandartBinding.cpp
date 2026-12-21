@@ -1329,13 +1329,6 @@ static class ssfx_jitter : public R_constant_setup
 				RCache.set_c(C, JitterX, JitterY, 1.0f, 0.0f);
 				return;
 			}
-			else if (ps_r4_native_graphics != 0)
-			{
-				// Engine native graphics owns TAA/upscaling; when disabled (r4_upscaler 0 or r4_native_taa 0),
-				// suppress external TAA jitter regardless of script-driven ssfx_taa.x.
-				RCache.set_c(C, 0.0f, 0.0f, 0.0f, 0.0f);
-				return;
-			}
 			else if (ps_ssfx_taa.x > 0 && RImplementation.o.ssfx_taa)
 			{
 				static Fvector2 TAA_Offset[4] =
@@ -1349,7 +1342,7 @@ static class ssfx_jitter : public R_constant_setup
 				JitterY = TAA_Offset[f % 4].y / float(_max(h, 1u));
 			}
 		}
-		else if (ps_r4_native_graphics != 0)
+		else
 		{
 			RCache.set_c(C, 0.0f, 0.0f, 0.0f, 0.0f);
 			return;
@@ -1382,17 +1375,19 @@ static class cl_ssfx_upscaling_setup : public R_constant_setup
 		float upscalerCode = 0.0f;
 		float taaActive = 0.0f;
 #if defined(USE_DX11) || defined(USE_DX12)
-		if (ps_r4_native_graphics != 0)
+		const bool isSvpPass = (Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp);
+		if (isSvpPass && !ps_r__svp_dlss)
 		{
-#if defined(USE_DX12)
-			if (ps_r4_native_taa != 0)
-				taaActive = 1.0f;
-#else
+			RCache.set_c(C, 0.0f, 0.0f, 0.0f, 0.0f);
+			return;
+		}
+		const bool engineTemporalActive = (ps_r4_native_graphics != 0) &&
+			((ps_r4_upscaler >= 2) || (ps_r4_upscaler == 1 && ps_r4_native_taa != 0));
+		if (engineTemporalActive)
+		{
 			if (ps_r4_upscaler == 2) upscalerCode = 2.0f;
 			else if (ps_r4_upscaler == 3) upscalerCode = 1.0f;
-			if (ps_r4_upscaler >= 2 || (ps_r4_upscaler == 1 && ps_r4_native_taa != 0))
-				taaActive = 1.0f;
-#endif
+			taaActive = 1.0f;
 		}
 		else if (ps_ssfx_taa.x > 0 && RImplementation.o.ssfx_taa)
 		{

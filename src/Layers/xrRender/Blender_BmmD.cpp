@@ -149,6 +149,20 @@ void CBlender_BmmD::Compile(CBlender_Compile& C)
 	string256 mask;
 	strconcat(sizeof(mask), mask, C.L_textures[0].c_str(), "_mask");
 	bool z_prepass = ps_r2_ls_flags.test(R2FLAG_TERRAIN_PREPASS);
+#if RENDER == R_R4 || RENDER == R_R5
+	// Pass 0 uses unjittered shadow_direct_base while Pass 1 uses jittered terrain_high with D3DCMP_EQUAL,
+	// which causes terrain triangles to fail the depth test whenever temporal jitter (DLSS/FSR/TAA) is active.
+	if (z_prepass)
+	{
+		extern int ps_r4_native_graphics;
+		extern int ps_r4_upscaler;
+		extern int ps_r4_native_taa;
+		const bool temporalJitter = (ps_r4_native_graphics && (ps_r4_upscaler >= 2 || (ps_r4_upscaler == 1 && ps_r4_native_taa != 0)))
+			|| (RImplementation.o.ssfx_taa && ps_ssfx_taa.x > 0.0f);
+		if (temporalJitter)
+			z_prepass = false;
+	}
+#endif
 	switch (C.iElement)
 	{
 	case SE_R2_NORMAL_HQ: // deffer
@@ -219,6 +233,20 @@ void CBlender_BmmD::Compile(CBlender_Compile& C)
 	string256 mask;
 	strconcat(sizeof(mask), mask, C.L_textures[0].c_str(), "_mask");
 	bool z_prepass = ps_r2_ls_flags.test(R2FLAG_TERRAIN_PREPASS);
+#if RENDER == R_R4 || RENDER == R_R5
+	// Pass 0 uses unjittered shadow_direct_base while Pass 1 uses jittered terrain_high with D3DCMP_EQUAL,
+	// which causes terrain triangles to fail the depth test whenever temporal jitter (DLSS/FSR/TAA) is active.
+	if (z_prepass)
+	{
+		extern int ps_r4_native_graphics;
+		extern int ps_r4_upscaler;
+		extern int ps_r4_native_taa;
+		const bool temporalJitter = (ps_r4_native_graphics && (ps_r4_upscaler >= 2 || (ps_r4_upscaler == 1 && ps_r4_native_taa != 0)))
+			|| (RImplementation.o.ssfx_taa && ps_ssfx_taa.x > 0.0f);
+		if (temporalJitter)
+			z_prepass = false;
+	}
+#endif
 	switch (C.iElement)
 	{
 	case SE_R2_NORMAL_HQ: // deffer

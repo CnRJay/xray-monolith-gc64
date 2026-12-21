@@ -66,7 +66,7 @@ static void bus_textures_update()
 			if (!slot.target)
 				continue;
 
-			if (known && !slot.target->flags.bLoaded && !slot.target->flags.bLoading)
+			if (known && !slot.target->IsLoaded() && !slot.target->IsLoading())
 				slot.target->Load();
 
 			string_path alias;

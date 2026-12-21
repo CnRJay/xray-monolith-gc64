@@ -167,13 +167,14 @@ void main(uint3 id : SV_DispatchThreadID)
             float nz = LoadDepth(np);
             if (nz >= HIZ_SKY_DEPTH - 1.0f)
                 skyCount++;
-            bool nIsHud = IsAtmosHudTag(LoadMV(np).z);
-            if (nIsHud != centerIsHud)
-                continue;
             if (nz < bestDepth)
             {
-                bestDepth = nz;
-                bestPix = np;
+                bool nIsHud = IsAtmosHudTag(LoadMV(np).z);
+                if (nIsHud == centerIsHud)
+                {
+                    bestDepth = nz;
+                    bestPix = np;
+                }
             }
         }
     }
@@ -291,10 +292,10 @@ void main(uint3 id : SV_DispatchThreadID)
     float3 sigma = sqrt(max(m2 * inv9 - m1 * m1, 0.0f));
 
     // Speed-adaptive variance gamma: generous when still so 16-phase Halton jitter converges rock-solid
-    // on gravel/grass/trees, tightening cleanly under camera/object motion to prevent ghosting.
+    // on gravel/grass/trees, tightening briskly under camera/object motion for crisp motion clarity.
     float pixelSpeed = length(vel * vScreenParams.xy);
-    float motionFactor = smoothstep(0.05f, 1.50f, pixelSpeed);
-    float speedFactor = saturate(pixelSpeed * 0.16f);
+    float motionFactor = smoothstep(0.05f, 1.20f, pixelSpeed);
+    float speedFactor = saturate(pixelSpeed * 0.28f);
     bool skyBorder = (skyCount > 0 && skyCount < 9);
 
     // 5-tap Catmull-Rom bicubic history lookup
@@ -318,16 +319,16 @@ void main(uint3 id : SV_DispatchThreadID)
                            * saturate(lumaContrast * 1.6f);
 
     float gamma = isHud
-        ? lerp(1.00f, 0.65f, speedFactor)
+        ? lerp(1.00f, 0.62f, speedFactor)
         : (isPureSky
-            ? lerp(1.00f, 0.70f, max(motionFactor, staticDisocc))
+            ? lerp(1.00f, 0.68f, max(motionFactor, staticDisocc))
             : (isSkinned
-                ? lerp(1.10f, 0.68f, speedFactor)
+                ? lerp(1.05f, 0.65f, speedFactor)
                 : (skyBorder
-                    ? lerp(1.65f, 0.75f, max(motionFactor, staticDisocc))
+                    ? lerp(1.55f, 0.72f, max(motionFactor, staticDisocc))
                     : (isFlora
-                        ? lerp(1.25f, 0.72f, max(motionFactor, staticDisocc))
-                        : lerp(1.60f, 0.85f, speedFactor)))));
+                        ? lerp(1.20f, 0.68f, max(motionFactor, staticDisocc))
+                        : lerp(1.45f, 0.72f, speedFactor)))));
     gamma += stillAntiFlicker * 0.35f;
     gamma = lerp(gamma, 0.60f, staticDisocc);
 
@@ -343,16 +344,16 @@ void main(uint3 id : SV_DispatchThreadID)
     float clipDist = length(histYcc - clippedYcc);
     float disocc = max(saturate(clipDist * 10.0f) * motionFactor, staticDisocc);
     float baseWeight = isHud
-        ? lerp(0.76f, 0.25f, speedFactor)
+        ? lerp(0.75f, 0.22f, speedFactor)
         : (isPureSky
-            ? lerp(0.50f, 0.25f, speedFactor)
+            ? lerp(0.50f, 0.22f, speedFactor)
             : (isSkinned
-                ? lerp(0.80f, 0.30f, speedFactor)
+                ? lerp(0.78f, 0.25f, speedFactor)
                 : (skyBorder
-                    ? lerp(0.93f, 0.45f, max(speedFactor, staticDisocc))
+                    ? lerp(0.92f, 0.38f, max(speedFactor, staticDisocc))
                     : (isFlora
-                        ? lerp(0.84f, 0.46f, speedFactor)
-                        : lerp(0.90f, 0.62f, speedFactor)))));
+                        ? lerp(0.84f, 0.36f, speedFactor)
+                        : lerp(0.89f, 0.38f, speedFactor)))));
     float histWeight = baseWeight * (1.0f - disocc * 0.96f) * (1.0f - saturate(mvCenter.w * 4.0f));
     float maxHist = isHud ? 0.78f : (isPureSky ? 0.50f : (isSkinned ? 0.80f : (skyBorder ? 0.94f : (isFlora ? 0.86f : 0.92f))));
     histWeight = min(maxHist, histWeight + stillAntiFlicker * 0.015f);

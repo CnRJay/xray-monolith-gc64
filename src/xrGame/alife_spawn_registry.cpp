@@ -13,6 +13,9 @@
 #include "ai_space.h"
 #include "game_graph.h"
 #include "level_graph.h"
+#include "alife_simulator.h"
+#include "alife_graph_registry.h"
+#include "xrServer_Objects_ALife_Monsters.h"
 #include "spawn_overlays.h"
 #include "patrol_path_storage.h"
 
@@ -48,10 +51,23 @@ void CALifeSpawnRegistry::save(IWriter& memory_stream)
 	memory_stream.open_chunk(0);
 	memory_stream.w_stringZ(m_spawn_name);
 	memory_stream.w(&header().guid(), sizeof(header().guid()));
-	// current level id and name, so the save-slot UI needs no game graph (level packs renumber vertices)
-	if (ai().get_level_graph())
+	// current level id and name, so the save-slot UI needs no game graph (level packs renumber vertices).
+	// During change_level(), actor->m_tGraphID already points to the destination level while ai().level_graph()
+	// is still the source level, so resolve the level from the actor's graph vertex first!
+	GameGraph::_LEVEL_ID level_id = GameGraph::_LEVEL_ID(-1);
+	if (ai().get_alife() && ai().get_game_graph())
 	{
-		const GameGraph::_LEVEL_ID level_id = ai().level_graph().level_id();
+		if (CSE_ALifeCreatureActor* actor = ai().alife().graph().actor())
+		{
+			if (ai().game_graph().valid_vertex_id(actor->m_tGraphID))
+				level_id = ai().game_graph().vertex(actor->m_tGraphID)->level_id();
+		}
+	}
+	if (level_id == GameGraph::_LEVEL_ID(-1) && ai().get_level_graph())
+		level_id = ai().level_graph().level_id();
+
+	if (level_id != GameGraph::_LEVEL_ID(-1) && ai().get_game_graph())
+	{
 		memory_stream.w_u8(level_id);
 		memory_stream.w_stringZ(ai().game_graph().header().level(level_id).name());
 	}

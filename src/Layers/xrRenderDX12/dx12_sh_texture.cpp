@@ -7,6 +7,8 @@
 #include "../xrRender/ResourceManager.h"
 #include "../xrRender/dxRenderDeviceRender.h"
 
+xr_task_group textures_load_tasks;
+
 void fix_texture_name(LPSTR fn)
 {
 	LPSTR _ext = strext(fn);
@@ -29,11 +31,10 @@ CTexture::CTexture()
 	desc_cache = nullptr;
 	seqMSPF = 0;
 	flags.MemoryUsage = 0;
-	flags.bLoaded = false;
-	flags.bLoading = false;
 	flags.bUser = false;
 	flags.seqCycles = false;
-	flags.bLoadedAsStaging = false;
+	m_load_state.store(0, std::memory_order_relaxed);
+	m_loaded_as_staging.store(false, std::memory_order_relaxed);
 	m_material = 1.0f;
 	m_is_hot = false;
 	m_is_glowing = false;
@@ -126,23 +127,54 @@ void CTexture::Preload()
 	}
 }
 
+bool CTexture::QueueAsyncLoad()
+{
+	if (IsLoaded())
+		return false;
+
+	if (!TryClaimLoad())
+		return false;
+
+	ref_texture self(this);
+	textures_load_tasks.run([self]()
+	{
+		PROF_THREAD("X-Ray Texture Load");
+		self->LoadClaimed();
+	});
+	return true;
+}
+
 void CTexture::Load()
 {
-	if (flags.bLoaded)
+	if (IsLoaded())
 		return;
 
-	flags.bLoaded = true;
+	if (!TryClaimLoad())
+	{
+		WaitForLoad();
+		return;
+	}
+
+	LoadClaimed();
+}
+
+void CTexture::LoadClaimed()
+{
 	flags.bUser = false;
 	desc_cache = nullptr;
 
 	if (!cName.size())
+	{
+		m_load_state.store(2, std::memory_order_release);
 		return;
+	}
 
 	if (cName[0] == '$')
 	{
 		// User-managed render target ($user$...)
 		flags.bUser = true;
 		bind = fastdelegate::MakeDelegate(this, &CTexture::apply_normal);
+		m_load_state.store(2, std::memory_order_release);
 		return;
 	}
 
@@ -168,6 +200,7 @@ void CTexture::Load()
 	}
 
 	bind = fastdelegate::MakeDelegate(this, &CTexture::apply_normal);
+	m_load_state.store(2, std::memory_order_release);
 }
 
 void CTexture::PostLoad()
@@ -177,9 +210,10 @@ void CTexture::PostLoad()
 
 void CTexture::Unload()
 {
+	WaitForLoad();
 	CTextureStreamerDX12::Instance().UnregisterTexture(this);
-	flags.bLoaded = false;
-	flags.bLoading = false;
+	m_load_state.store(0, std::memory_order_release);
+	m_loaded_as_staging.store(false, std::memory_order_release);
 	_RELEASE(m_pSRView);
 	_RELEASE(pSurface);
 	for (auto* s : seqDATA) _RELEASE(s);
@@ -230,7 +264,7 @@ void CTexture::Apply(u32 dwStage)
 
 void __stdcall CTexture::apply_load(u32 dwStage)
 {
-	if (!flags.bLoaded)
+	if (!IsLoaded())
 		Load();
 	else
 		PostLoad();

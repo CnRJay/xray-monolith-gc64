@@ -1748,9 +1748,8 @@ void CRenderTarget::post_commit(ref_rt& dest_rt)
 {
 	if (m_post_display_res && rt_scene_aa)
 	{
-		SRVSManager.UnbindPSResource(rt_scene_aa->pTexture->get_SRView());
-		SRVSManager.UnbindPSResource(dest_rt->pTexture->get_SRView());
-		SRVSManager.Apply();
+		RCache.unbind_texture(rt_scene_aa->pTexture._get());
+		RCache.unbind_texture(dest_rt->pTexture._get());
 		svp_copy_begin(SVP_CP_TAIL, rt_copy_bytes(rt_scene_aa));
 		HW.pContext->CopyResource(rt_scene_aa->pSurface, dest_rt->pSurface);
 		svp_copy_end(SVP_CP_TAIL);
@@ -1759,15 +1758,16 @@ void CRenderTarget::post_commit(ref_rt& dest_rt)
 
 	if (!ps_r4_post_pingpong)
 	{
+		RCache.unbind_texture(rt_Generic_0->pTexture._get());
+		RCache.unbind_texture(dest_rt->pTexture._get());
 		svp_copy_begin(SVP_CP_TAIL, rt_copy_bytes(rt_Generic_0));
-		HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), dest_rt->pTexture->surface_get());
+		HW.pContext->CopyResource(rt_Generic_0->pSurface, dest_rt->pSurface);
 		svp_copy_end(SVP_CP_TAIL);
 		return;
 	}
 
-	SRVSManager.UnbindPSResource(rt_Generic_0->pTexture->get_SRView());
-	SRVSManager.UnbindPSResource(dest_rt->pTexture->get_SRView());
-	SRVSManager.Apply();
+	RCache.unbind_texture(rt_Generic_0->pTexture._get());
+	RCache.unbind_texture(dest_rt->pTexture._get());
 
 	std::swap(rt_Generic_0, dest_rt);
 

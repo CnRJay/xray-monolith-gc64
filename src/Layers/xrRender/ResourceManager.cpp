@@ -401,13 +401,19 @@ void CResourceManager::DeferredUpload()
 			textures.push_back(pair.second);
 	}
 
+	extern xr_task_group textures_load_tasks;
+
 	static DWORD this_thread_id = 0;
 	this_thread_id = GetCurrentThreadId();
 	xr_parallel_foreach(textures.begin(), textures.end(), [](CTexture* texture)
 	{
 		if (this_thread_id != GetCurrentThreadId()) { PROF_THREAD("X-Ray PPL Thread") }
-		texture->Load();
+		if (texture && !texture->IsLoaded() && texture->TryClaimLoad())
+			texture->LoadClaimed();
 	});
+
+	// Drain any async loads already in flight on textures_load_tasks so level load finishes cleanly.
+	textures_load_tasks.wait();
 
 	Msg("texture loading time: %d", timer.GetElapsed_ms());
 }
@@ -416,6 +422,9 @@ void CResourceManager::DeferredUnload()
 {
 	if (!RDEVICE.b_is_Ready)
 		return;
+
+	extern xr_task_group textures_load_tasks;
+	textures_load_tasks.wait();
 
 	xr_vector<CTexture*> textures;
 	{
@@ -435,6 +444,10 @@ void CResourceManager::UnloadAllTexturesOnLevelUnload()
 {
 	if (!RDEVICE.b_is_Ready)
 		return;
+
+	// Ensure no background texture load tasks hold raw CTexture* pointers before unloading
+	extern xr_task_group textures_load_tasks;
+	textures_load_tasks.wait();
 
     xrCriticalSectionGuard guard(creationGuard);
 
@@ -618,7 +631,7 @@ void CResourceManager::EvictStalledTextures() {
 #endif // DEBUG
       continue;
     }
-    if (!tex->flags.bLoaded) {
+    if (!tex->IsLoaded()) {
 #ifdef DEBUG
       skip_unloaded++;
 #endif // DEBUG

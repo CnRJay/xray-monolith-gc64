@@ -55,30 +55,59 @@ IRender_Sector* CRender::detectLastSector(const Fvector& P)
 	static auto detectSector = [](const Fvector& P, Fvector& dir) -> IRender_Sector*
 		{
 			sectors_detect_xrc.ray_options(CDB::OPT_ONLYNEAREST);
-			// Portals model
+
+			auto sectorContainsPoint = [](CSector* S, const Fvector& pt, float slack) -> bool
+			{
+				if (!S || S == RImplementation.pOutdoorSector)
+					return true;
+				FHierrarhyVisual* pV = (FHierrarhyVisual*)S->root();
+				if (!pV)
+					return true;
+				Fbox b = pV->vis.box;
+				b.grow(slack);
+				return !!b.contains(pt);
+			};
+
+			// Query portals and static geometry, preferring whichever hit is closer so standing
+			// outside on a roof above an underground cellar/bunker never punches through the roof
+			// into a subterranean portal and traps the camera inside the interior sector.
+			CSector* portalSector = nullptr;
+			float portalRange = 1000.f;
 			if (RImplementation.rmPortals)
 			{
-				sectors_detect_xrc.ray_query(RImplementation.rmPortals, P, dir, 1000.f);
-				if (sectors_detect_xrc.r_count()) {
+				sectors_detect_xrc.ray_query(RImplementation.rmPortals, P, dir, portalRange);
+				if (sectors_detect_xrc.r_count())
+				{
 					CDB::RESULT* RP = sectors_detect_xrc.r_begin();
 					CDB::TRI* pTri = RImplementation.rmPortals->get_tris() + RP->id;
 					CPortal* pPortal = (CPortal*)RImplementation.Portals[pTri->dummy];
 					CSector* S = pPortal->getSectorFacing(P);
-					FHierrarhyVisual* pV = (FHierrarhyVisual*)S->root();
-					if (pV)
+					if (S && sectorContainsPoint(S, P, 0.05f))
 					{
-						if (pV->vis.box.contains(P))
-							return S;
+						portalSector = S;
+						portalRange = RP->range;
 					}
 				}
 			}
 
-			// Geometry model
-			sectors_detect_xrc.ray_query(g_pGameLevel->ObjectSpace.GetStaticModel(), P, dir, 1000.f);
-			if (sectors_detect_xrc.r_count()) {
+			CSector* geomSector = nullptr;
+			float geomRange = portalRange;
+			sectors_detect_xrc.ray_query(g_pGameLevel->ObjectSpace.GetStaticModel(), P, dir, geomRange);
+			if (sectors_detect_xrc.r_count())
+			{
 				CDB::RESULT* RP = sectors_detect_xrc.r_begin();
-				return RImplementation.getSector(RP->sector);
+				CSector* S = (CSector*)RImplementation.getSector(RP->sector);
+				if (S && sectorContainsPoint(S, P, 0.25f))
+				{
+					geomSector = S;
+					geomRange = RP->range;
+				}
 			}
+
+			if (portalSector && (!geomSector || portalRange <= geomRange + EPS))
+				return portalSector;
+			if (geomSector)
+				return geomSector;
 
 			return nullptr;
 		};
@@ -93,6 +122,8 @@ IRender_Sector* CRender::detectLastSector(const Fvector& P)
 		dir.set(0, 1, 0);
 		S = detectSector(P, dir);
 	}
+	if (nullptr == S)
+		S = pOutdoorSector;
 	return S;
 
 }

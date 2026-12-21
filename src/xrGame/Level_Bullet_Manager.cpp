@@ -252,6 +252,32 @@ void CBulletManager::Clear()
 	m_Events.clear();
 }
 
+namespace
+{
+	// Cache axr_main.callback_has_listeners("bullet_on_*") per callback slot every 60 frames (~1 s)
+	// so large firefights do not cross the C++->Lua boundary per active bullet per frame.
+	bool CachedHasBulletListeners(int slot, const char* cb_name)
+	{
+		struct SSlot { u32 last_frame = 0; bool has = false; bool valid = false; };
+		static SSlot s_slots[4];
+		static xrCriticalSection s_lock;
+		const u32 cur_frame = Device.dwFrame;
+		xrCriticalSectionGuard g(&s_lock);
+		SSlot& st = s_slots[slot];
+		if (!st.valid || cur_frame < st.last_frame || (cur_frame - st.last_frame) >= 60u)
+		{
+			::luabind::functor<bool> has_listeners;
+			if (!ai().script_engine().functor("axr_main.callback_has_listeners", has_listeners))
+				st.has = true;
+			else
+				st.has = has_listeners(cb_name);
+			st.last_frame = cur_frame;
+			st.valid = true;
+		}
+		return st.has;
+	}
+}
+
 void CBulletManager::AddBullet(const Fvector& position,
                                const Fvector& direction,
                                float starting_speed,
@@ -279,15 +305,8 @@ void CBulletManager::AddBullet(const Fvector& position,
 	bullet.flags.aim_bullet = AimBullet;
 
 	// demonized - bullet on init callback
-	auto has_bullet_listeners = [](const char* cb_name) -> bool
-	{
-		::luabind::functor<bool> has_listeners;
-		if (!ai().script_engine().functor("axr_main.callback_has_listeners", has_listeners))
-			return true;
-		return has_listeners(cb_name);
-	};
 	::luabind::functor<void> funct;
-	if (has_bullet_listeners("bullet_on_init") && ai().script_engine().functor("_G.CBulletOnInit", funct)) {
+	if (CachedHasBulletListeners(0, "bullet_on_init") && ai().script_engine().functor("_G.CBulletOnInit", funct)) {
 		::luabind::object table = ::luabind::newtable(ai().script_engine().lua());
 		populateBulletTable(
 			table,
@@ -967,11 +986,9 @@ static bool try_update_bullet(SBullet& bullet, Fvector const& gravity, float con
 	bullet.dir = Fvector(new_velocity).normalize_safe();
 	bullet.life_time = time;
 
-	// demonized: bullet on update callback (skip Lua table allocation when no mod listens)
-	::luabind::functor<bool> has_listeners;
-	const bool should_dispatch = !ai().script_engine().functor("axr_main.callback_has_listeners", has_listeners) || has_listeners("bullet_on_update");
+	// demonized: bullet on update callback (skip Lua boundary when no mod listens)
 	::luabind::functor<void> funct;
-	if (should_dispatch && ai().script_engine().functor("_G.CBulletOnUpdate", funct)) {
+	if (CachedHasBulletListeners(1, "bullet_on_update") && ai().script_engine().functor("_G.CBulletOnUpdate", funct)) {
 		::luabind::object table = ::luabind::newtable(ai().script_engine().lua());
 		populateBulletTable(
 			table,
@@ -1264,10 +1281,8 @@ void CBulletManager::CommitEvents() // @ the start of frame
 				// demonized: bullet on impact callback
 				{
 					xrCriticalSectionGuard guard(&m_Lock);
-					::luabind::functor<bool> has_listeners;
-					const bool should_dispatch = !ai().script_engine().functor("axr_main.callback_has_listeners", has_listeners) || has_listeners("bullet_on_impact");
 					::luabind::functor<void> funct;
-					if (should_dispatch && ai().script_engine().functor("_G.CBulletOnImpact", funct)) {
+					if (CachedHasBulletListeners(2, "bullet_on_impact") && ai().script_engine().functor("_G.CBulletOnImpact", funct)) {
 						::luabind::object table = ::luabind::newtable(ai().script_engine().lua());
 						populateBulletTable(
 							table,
@@ -1297,10 +1312,8 @@ void CBulletManager::CommitEvents() // @ the start of frame
 			{
 				// demonized: bullet on remove callback
 				xrCriticalSectionGuard guard(&m_Lock);
-				::luabind::functor<bool> has_listeners;
-				const bool should_dispatch = !ai().script_engine().functor("axr_main.callback_has_listeners", has_listeners) || has_listeners("bullet_on_remove");
 				::luabind::functor<void> funct;
-				if (should_dispatch && ai().script_engine().functor("_G.CBulletOnRemove", funct)) {
+				if (CachedHasBulletListeners(3, "bullet_on_remove") && ai().script_engine().functor("_G.CBulletOnRemove", funct)) {
 					::luabind::object table = ::luabind::newtable(ai().script_engine().lua());
 					populateBulletTable(
 						table,

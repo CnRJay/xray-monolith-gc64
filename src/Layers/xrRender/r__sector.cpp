@@ -142,7 +142,7 @@ void CSector::traverse(CFrustum &&F, CDSGraphManager& DM)
 	// If the map reallocates, SNODE becomes invalid, but the Index stays correct.
 	u32 snode_idx = DM.m_sector_frustums.get_index(SNODE);
 
-	Fvector& cam_pos = Device.vCameraPosition_saved;
+	const Fvector& cam_pos = DM.i_vBase;
 	float test_sphere_r = VIEWPORT_NEAR + EPS_L;
 	// Search visible portals and go through them
 	for (CPortal* PORTAL : m_portals)

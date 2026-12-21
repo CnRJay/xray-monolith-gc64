@@ -84,9 +84,8 @@ bool CRenderTarget::svp_nvg_pass()
 #if defined(USE_DX12)
 		copy_rt(rt_scene_aa, destination);
 #else
-		SRVSManager.UnbindPSResource(rt_scene_aa->pTexture->get_SRView());
-		SRVSManager.UnbindPSResource(destination->pTexture->get_SRView());
-		SRVSManager.Apply();
+		RCache.unbind_texture(rt_scene_aa->pTexture._get());
+		RCache.unbind_texture(destination->pTexture._get());
 		HW.pContext->CopyResource(rt_scene_aa->pSurface, destination->pSurface);
 #endif
 	}

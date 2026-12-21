@@ -303,9 +303,11 @@ public:
 			VERIFY(!"Invalid texture stage");
 		}
 #endif
-		while (T&&!T->flags.bLoaded)
+		if (T && !T->IsLoaded())
 		{
-			SwitchToThread();
+			// Never spin forever on an unloaded texture with no queued load task
+			T->QueueAsyncLoad();
+			T->WaitForLoad();
 		}
 		return T;
 	}

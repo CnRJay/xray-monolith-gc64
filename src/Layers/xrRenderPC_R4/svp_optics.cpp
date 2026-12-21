@@ -1920,12 +1920,20 @@ void CRenderTarget::phase_3DSSReticle()
 
 	RImplementation.render_Reticle();
 
+	// Unbind RTV1 (rt_Position) and clear stencil=254 left by SSS24 models_scope_reticle*.s
+	RCache.set_Stencil(FALSE);
+	RCache.set_CullMode(CULL_CCW);
+	RCache.set_ColorWriteEnable();
+	u_setrt(RImplementation.Target->rt_Generic_0, nullptr, nullptr, HW.pBaseZB);
+
 	// Restore SSS24 texture aliases immediately after legacy 3DSS reticle rendering.
 	ref_rt& finalSrc = RImplementation.o.dx10_msaa ? rt_Generic : rt_Color;
 	if (finalSrc && finalSrc->pTexture)
 		RCache.override_Texture(s_rtNameSceneFinal, finalSrc->pTexture);
 	if (rt_Position && rt_Position->pTexture)
 		RCache.override_Texture(s_rtNameUpscaledPos, rt_Position->pTexture);
+	if (rt_Heat && rt_Heat->pTexture)
+		RCache.override_Texture(s_rtNameUpscaledHeat, rt_Heat->pTexture);
 
 	// pip transparent HUD housings (3DSS Shader Switcher) and pre-TAA reflexes draw here for fallback optics
 	// (1x sights / non-magnified optics under true_pip); both maps are empty when true_pip is off.

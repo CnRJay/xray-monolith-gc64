@@ -94,9 +94,10 @@ float4 main(PSIn i) : SV_Target0
     // combine_1's hmodel() already provides full outdoor sky-dome hemisphere ambient, so do NOT add extra
     // skyFill here. Keep World GI strongest indoors, under overhangs, and around campfires/doorways while
     // attenuating gently on open high-hemi outdoor terrain and foliage so shadows stay deep and grounded.
-    float outdoorDamp = lerp(1.0f, 0.42f, smoothstep(0.32f, 0.78f, hemi));
+    float outdoorDamp = lerp(1.0f, 0.24f, smoothstep(0.25f, 0.72f, hemi));
     float floraDamp = isFoliage ? 0.35f : 1.0f;
-    float3 albedoLin = pow(saturate(albedoSrgb), 2.2f);
+    float3 albedoRaw = pow(saturate(albedoSrgb), 2.2f);
+    float3 albedoLin = albedoRaw / (1.0f + albedoRaw * 0.65f);
 
     float3 outGi = worldIrradiance * (vParams.x * 0.85f * outdoorDamp * floraDamp) * albedoLin * creviceWeight;
     if (any(isnan(outGi)) || any(isinf(outGi)))

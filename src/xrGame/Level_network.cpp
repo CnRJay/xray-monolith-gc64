@@ -125,6 +125,10 @@ void CLevel::net_Stop()
 {
 	Msg("- Disconnect");
 
+	// Reset weather pause state (e.g. if user exited Debug Weather Editor without clicking Resume)
+	if (g_pGamePersistent)
+		g_pGamePersistent->Environment().m_paused = false;
+
 	if (CurrentGameUI())
 	{
 		CurrentGameUI()->HideShownDialogs();
@@ -600,6 +604,19 @@ void CLevel::ClearAllObjects()
 #endif
 	};
 	ProcessGameEvents();
+
+#ifdef SPAWN_ANTIFREEZE
+	{
+		xrSRWLockGuard g(prefetch_lock);
+		if (spawn_events) spawn_events->queue.clear();
+		if (spawn_events_owned) spawn_events_owned->queue.clear();
+		if (spawn_events_data) spawn_events_data->clear();
+		if (prefetch_events) prefetch_events->clear();
+	}
+	m_pending_root_spawns.clear();
+	m_pending_owned_spawns.clear();
+	m_pending_spawn_alife.clear();
+#endif
 };
 
 void CLevel::OnInvalidHost()

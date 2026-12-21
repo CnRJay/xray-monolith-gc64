@@ -423,8 +423,13 @@ ShaderElement* CBlender_Compile::_lua_Compile(LPCSTR namesp, LPCSTR name)
 	element(ac, t_0, t_1, t_d);
 
 	// Preserve True PIP / 3DSS reflex reticle & transparent housing / canted cutout flags
-	if (E.flags.iScopeLense == 0 && namesp && strstr(namesp, "models_reflex_reticle") == namesp)
-		E.flags.iScopeLense = 10;
+	if (namesp && strstr(namesp, "models_reflex_reticle") == namesp)
+	{
+		if (E.flags.iScopeLense == 0)
+			E.flags.iScopeLense = 10;
+		else if (E.flags.iScopeLense == 3)
+			E.flags.iScopeLense = 12;
+	}
 	if (E.flags.iScopeLense == 3 && namesp
 		&& (strstr(namesp, "models_transparent_hud") == namesp || strstr(namesp, "models_dummy_cutout") == namesp))
 		E.flags.iScopeLense = 11;

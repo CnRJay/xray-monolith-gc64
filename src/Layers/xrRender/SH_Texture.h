@@ -2,6 +2,8 @@
 #define SH_TEXTURE_H
 #pragma once
 
+#include <atomic>
+#include <mutex>
 #include "../../xrCore/xr_resource.h"
 
 class ENGINE_API CAviPlayerCustom;
@@ -74,8 +76,17 @@ public:
 	void								SwapStreamedSurface(ID3DBaseTexture* newSurf, ID3D11ShaderResourceView* newSrv, u32 newMemBytes);
 #endif
 
+	// Lock-free atomic texture load state (0 = Unloaded, 1 = Queued/Loading, 2 = Loaded).
+	// Eliminates non-atomic bitfield data races on flags.bLoaded / flags.bLoading / flags.bLoadedAsStaging.
+	IC bool								IsLoaded() const { return m_load_state.load(std::memory_order_acquire) == 2; }
+	IC bool								IsLoading() const { return m_load_state.load(std::memory_order_acquire) == 1; }
+	IC void								WaitForLoad() const { while (m_load_state.load(std::memory_order_acquire) == 1) { SwitchToThread(); } }
+	IC bool								TryClaimLoad() { u8 expected = 0; return m_load_state.compare_exchange_strong(expected, 1, std::memory_order_acq_rel, std::memory_order_acquire); }
+	bool								QueueAsyncLoad();
+	void								LoadClaimed();
+
 private:
-	IC void wait_for_loading() const { while (flags.bLoading){SwitchToThread();} }
+	IC void wait_for_loading() const { WaitForLoad(); }
 	IC BOOL desc_valid() { wait_for_loading(); return pSurface==desc_cache; }
 	IC void desc_enshure() { wait_for_loading(); if (!desc_valid()) desc_update(); }
 	void desc_update();
@@ -87,6 +98,9 @@ private:
 
 	//	Class data
 public: //	Public class members (must be encapsulated furthur)
+	std::atomic<u8>						m_load_state{ 0 };
+	std::atomic<bool>					m_loaded_as_staging{ false };
+	std::mutex							m_staging_mutex;
 	struct
 	{
 		u32 bLoaded : 1;

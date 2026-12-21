@@ -480,6 +480,9 @@ void CRender::level_Unload()
 	if (!b_loaded) return;
 
 	Device.FlushRenderThread();
+
+	extern xr_task_group textures_load_tasks;
+	textures_load_tasks.wait();
 	GMBase.clear();
 	GMRainWet.clear();
 	extern void ClearStaticShadowCache();

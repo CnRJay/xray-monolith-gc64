@@ -268,7 +268,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 			}
 			return;
 		}
-		if (sh->flags.iScopeLense == 10)
+		if (sh->flags.iScopeLense == 10 || sh->flags.iScopeLense == 12)
 		{
 			for (const auto& n : RGraph.mapReflexHUDSorted)
 				if (n.pVisual == pVisual && n.pMatrix == xform)
@@ -304,6 +304,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 		}
 		case 3:
 		case 11:
+		case 12:
 			RGraph.mapScopeHUDSorted.emplace_back(distSQ, SSA, val_pObject, pVisual, xform, sh,
 				i_mask[CDSGraphManager::fl_hud], val_hud_role);
 			return;

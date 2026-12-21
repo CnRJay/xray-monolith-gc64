@@ -77,6 +77,7 @@ public:
 #endif
 
 	float virtual_size;
+	float m_spatial_range = 0.f;	// last range written to SpatialComponent->spatial.sphere.R
 
 #if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4) || (RENDER==R_R5)
 	float			falloff;			// precalc to make light equal to zero at light range
@@ -215,7 +216,7 @@ public:
 #endif	//	(RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
 
 public:
-	virtual void set_type(LT type) { flags.type = type; }
+	virtual void set_type(LT type) { flags.type = type; m_spatial_range = 0.f; }
 	virtual LT get_type() { return (LT)flags.type; }
 	virtual void set_active(bool b);
 	virtual bool get_active() { return flags.bActive; }

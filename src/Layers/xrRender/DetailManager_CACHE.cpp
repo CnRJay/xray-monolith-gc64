@@ -111,7 +111,7 @@ void CDetailManager::cache_Update(int v_x, int v_z, Fvector& view, int limit)
 	// cache ring, recenter directly in O(N) instead of shifting one column/row at a time hundreds of times.
 	const int shift_dx = v_x - cache_cx;
 	const int shift_dz = v_z - cache_cz;
-	if (abs(shift_dx) >= int(dm_cache_line) || abs(shift_dz) >= int(dm_cache_line))
+	if (abs(shift_dx) + abs(shift_dz) >= int(dm_cache_line) / 2)
 	{
 		cache_cx = v_x;
 		cache_cz = v_z;
