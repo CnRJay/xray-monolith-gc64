@@ -98,6 +98,11 @@ local _full = filter_false(page {
 		def = 1.0,
 		step = 0.05,
 	}),
+	get_item_if_exists(track {
+		id = "r4_native_contact_shadows_strength",
+		def = 1.0,
+		step = 0.05,
+	}),
 
 	line {},
 
