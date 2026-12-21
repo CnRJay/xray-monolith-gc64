@@ -271,7 +271,7 @@ jobs:
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "prerelease=false" >> "$GITHUB_OUTPUT"
-          echo "title=X-Ray Monolith: Next Gen ${TAG}" >> "$GITHUB_OUTPUT"
+          echo "title=NextRay Engine ${TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Extract Changelog Notes
         shell: python

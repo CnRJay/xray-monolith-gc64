@@ -174,7 +174,7 @@ If you are installing or updating **Screen Space Shaders 24** or **Atmospherics 
 
 ## Console Settings
 
-Everything works out of the box with recommended defaults. Most graphics and upscaling options can be adjusted directly in-game under **`Options -> Modded EXEs -> Visual`** (**Next-Gen Graphics** and **Upscaling & Latency**), or live in the console (`~`) / `user.ltx`:
+Everything works out of the box with recommended defaults. Most graphics and upscaling options can be adjusted directly in-game under **`Options -> Modded EXEs -> Visual`** (**Advanced Graphics** and **Upscaling & Anti-Aliasing**), or live in the console (`~`) / `user.ltx`:
 
 | Command | Range | Default | What It Controls |
 | :--- | :---: | :---: | :--- |
@@ -305,5 +305,5 @@ Contents of this repository are licensed under a custom GSC Game World proprieta
 
 <div align="center">
   <br />
-  <a href="#x-ray-monolith-next-gen">Back to top</a>
+  <a href="#nextray-engine">Back to top</a>
 </div>

@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to **X-Ray Monolith (DX11 MT + True PIP + LuaJIT 2.1 GC64)** are documented in this file.
+All notable changes to **NextRay Engine** (multithreaded DX11 + True PIP + LuaJIT 2.1 GC64 for S.T.A.L.K.E.R. Anomaly 1.5.3) are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 

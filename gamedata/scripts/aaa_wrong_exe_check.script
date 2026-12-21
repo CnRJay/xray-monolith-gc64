@@ -1,4 +1,4 @@
--- Detects when xray-monolith-gc64 gamedata/ is installed but the player launched
+-- Detects when NextRay Engine gamedata/ is installed but the player launched
 -- the wrong executable (e.g. AnomalyDX11AVX.exe, demonized Modded Exes, or vanilla Anomaly).
 --
 -- Two detection stages:
@@ -37,7 +37,7 @@ local function get_cvar_string(name)
 	return nil
 end
 
--- Both cvars exist on xray-monolith-gc64 (DX11 and DX12) and never on vanilla or demonized EXEs.
+-- Both cvars exist on NextRay Engine (DX11 and DX12) and never on vanilla or demonized EXEs.
 function is_gc64_exe()
 	return (get_cvar_string("engine_cfg_ver") ~= nil)
 		and (get_cvar_string("r4_native_graphics") ~= nil)
@@ -103,8 +103,8 @@ local function log_wrong_exe_banner()
 	local build_label, renderer_label, exe_path = detect_running_exe_info()
 	pcall(function()
 		printf("================================================================================")
-		printf("! [WRONG EXECUTABLE DETECTED] xray-monolith-gc64 gamedata is installed,")
-		printf("! but you are NOT running the xray-monolith-gc64 executable!")
+		printf("! [WRONG EXECUTABLE DETECTED] NextRay Engine gamedata is installed,")
+		printf("! but you are NOT running the NextRay Engine executable!")
 		if exe_path then
 			printf("! Running EXE : %s", exe_path)
 		end
@@ -132,14 +132,14 @@ local function show_native_win32_error_and_exit()
 	local build_label, renderer_label, exe_path = detect_running_exe_info()
 	local exe_line = exe_path and ("Running EXE:\n" .. exe_path .. "\n\n") or ""
 	local msg = "WRONG ANOMALY EXECUTABLE DETECTED!\n\n"
-		.. "You installed xray-monolith-gc64 gamedata, but launched the wrong .exe.\n\n"
+		.. "You installed NextRay Engine gamedata, but launched the wrong .exe.\n\n"
 		.. exe_line
 		.. "Detected: " .. build_label .. " (" .. renderer_label .. ")\n\n"
 		.. "How to fix:\n"
 		.. "1. In Mod Organizer 2, switch the launch dropdown from\n"
 		.. "   \"Anomaly (DX11-AVX)\" to \"Anomaly (DX11)\" (or \"Anomaly (DX12)\").\n"
 		.. "2. Make sure you copied BOTH bin/ and gamedata/ from the\n"
-		.. "   xray-monolith-gc64 release zip into your Anomaly root folder\n"
+		.. "   NextRay Engine release zip into your Anomaly root folder\n"
 		.. "   and overwrote AnomalyDX11.exe.\n\n"
 		.. "Click OK to close the game."
 
@@ -164,7 +164,7 @@ local function show_native_win32_error_and_exit()
 
 		-- MB_OK (0x0) | MB_ICONERROR (0x10) | MB_SYSTEMMODAL (0x1000)
 		-- | MB_SETFOREGROUND (0x10000) | MB_TOPMOST (0x40000) = 0x00051010
-		user32.MessageBoxA(nil, msg, "Wrong Anomaly Executable Detected!", 0x00051010)
+		user32.MessageBoxA(nil, msg, "NextRay Engine - Wrong Executable Detected!", 0x00051010)
 		kernel32.ExitProcess(0)
 	end)
 	return ok
@@ -174,7 +174,7 @@ local function build_popup_text()
 	local build_label, renderer_label, exe_path = detect_running_exe_info()
 	local exe_line = exe_path and ("Running: " .. exe_path .. "\n") or ""
 	return "%c[255,255,90,90]WRONG EXECUTABLE DETECTED!%c[default]\n"
-		.. "You installed xray-monolith-gc64 gamedata, but launched\n"
+		.. "You installed NextRay Engine gamedata, but launched\n"
 		.. "the wrong .exe (" .. build_label .. " / " .. renderer_label .. ").\n"
 		.. exe_line .. "\n"
 		.. "In Mod Organizer 2, switch the launch dropdown from\n"
@@ -224,7 +224,7 @@ local function on_actor_first_update()
 		if news_manager and news_manager.send_tip and db and db.actor then
 			news_manager.send_tip(
 				db.actor,
-				"WRONG EXE DETECTED! Switch MO2 from Anomaly (DX11-AVX) to Anomaly (DX11) and copy bin/ from the xray-monolith-gc64 zip.",
+				"WRONG EXE DETECTED! Switch MO2 from Anomaly (DX11-AVX) to Anomaly (DX11) and copy bin/ from the NextRay Engine zip.",
 				1,
 				"default",
 				15000
