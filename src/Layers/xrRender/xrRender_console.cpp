@@ -330,6 +330,7 @@ float ps_r4_full_detail_distance_scale = 0.5f; // r4-only
 int ps_r4_cbuffer_skip_unchanged = 1;
 int ps_r4_post_pingpong = 1;
 int ps_r4_sun_cascade_cache = 1;
+int ps_r4_sun_cascade_debug = 0;
 int ps_r__mt_details = 1;
 int ps_r4_parallel_cull = 1;
 int ps_r4_volumetric_froxels = 1;
@@ -1782,6 +1783,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_cbuffer_skip_unchanged", &ps_r4_cbuffer_skip_unchanged, 0, 1);
 	CMD4(CCC_Integer, "r4_post_pingpong", &ps_r4_post_pingpong, 0, 1);
 	CMD4(CCC_Integer, "r4_sun_cascade_cache", &ps_r4_sun_cascade_cache, 0, 8);
+	CMD4(CCC_Integer, "r4_sun_cascade_debug", &ps_r4_sun_cascade_debug, 0, 1);
 	CMD4(CCC_Integer, "r__mt_details", &ps_r__mt_details, 0, 1);
 	CMD4(CCC_Integer, "r4_parallel_cull", &ps_r4_parallel_cull, 0, 1);
 	CMD4(CCC_Integer, "r4_volumetric_froxels", &ps_r4_volumetric_froxels, 0, 1);

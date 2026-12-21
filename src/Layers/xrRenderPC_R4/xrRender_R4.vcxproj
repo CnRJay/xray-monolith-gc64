@@ -494,6 +494,7 @@
     <ClInclude Include="..\xrRender\PSLibrary.h" />
     <ClInclude Include="..\xrRender\QueryHelper.h" />
     <ClInclude Include="..\xrRender\R_sun_support.h" />
+    <ClInclude Include="..\xrRender\sun_caster_watch.h" />
     <ClInclude Include="..\xrRender\ResourceManager.h" />
     <ClInclude Include="..\xrRender\R_Backend.h" />
     <ClInclude Include="..\xrRender\R_Backend_hemi.h" />
