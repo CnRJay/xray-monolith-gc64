@@ -502,6 +502,7 @@ void CRender::level_Unload()
 	CMeshletManager::Instance().UnloadLevel();
 	for (sun::cascade& cascade : m_sun_cascades)
 		cascade.GMCascade.clear();
+	m_cascade1_cache.valid = false;
 	m_cascade2_cache.valid = false;
 
 	u32 I;

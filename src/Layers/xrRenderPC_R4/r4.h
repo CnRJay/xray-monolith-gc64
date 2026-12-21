@@ -202,8 +202,14 @@ public:
 		u32 last_frame = 0;
 		Fmatrix xform = Fidentity;
 		Fvector cam_pos = { 0, 0, 0 };
+		Fvector cam_dir = { 0, 0, 1 };
 		Fvector sun_dir = { 0, 0, 0 };
-	} m_cascade2_cache;
+		u64 caster_sig = 0;
+		bool casters_still = false;
+	} m_cascade1_cache, m_cascade2_cache;
+	CascadeCache* sun_cascade_cache(u32 cascade_ind);
+	const ref_rt& sun_cascade_smap(u32 cascade_ind);
+	void note_sun_casters(u32 cascade_ind);
 
 	CFrustum rainwet_cull_frustum;
 	Fvector3 rainwet_cull_COP;

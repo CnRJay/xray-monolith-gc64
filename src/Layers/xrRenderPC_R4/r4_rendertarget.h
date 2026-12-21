@@ -208,6 +208,7 @@ public:
 	ID3D11Buffer* smap_cache_copy_cb = nullptr;
 	ID3D11DepthStencilState* smap_cache_clear_depth = nullptr;
 	ID3D11RasterizerState* smap_cache_clear_raster = nullptr;
+	ref_rt rt_smap_depth_mid; // cached middle sun cascade shadowmap
 	ref_rt rt_smap_depth_far; // cached far sun cascade shadowmap
 	ref_rt rt_smap_depth_minmax; //	is used for min/max sm
 	//	TODO: DX10: CHeck if we need old-style SMAP
