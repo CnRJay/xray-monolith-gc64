@@ -56,7 +56,7 @@ public:
 		const xrDX12::NativePass::SSrvBind& gtaoSrv,
 		u32 width, u32 height);
 
-	bool HasGIThisFrame() const { return m_builtThisFrame && m_ready && m_giHalfTex.IsValid(); }
+	bool HasGIThisFrame() const { return m_builtThisFrame && m_ready && m_giHalfTex[m_giCur].IsValid(); }
 	bool HasClipmapValid() const { return m_ready && m_clipValid && m_radTex[0][m_radCur[0]].IsValid() && m_radTex[1][m_radCur[1]].IsValid(); }
 
 	xrDX12::NativePass::SSrvBind GetClipmapRadSrv(u32 cascade)
@@ -85,6 +85,8 @@ private:
 		Fvector4 vSkyColor;
 		Fvector4 vParams;
 		Fvector4 vCascadeSel;
+		Fmatrix  mPrevViewProj;
+		Fvector4 vTemporal;
 	};
 
 	bool EnsureResources();
@@ -99,6 +101,10 @@ private:
 
 	u32 m_width = 0, m_height = 0, m_halfW = 0, m_halfH = 0;
 	u32 m_frameCounter = 0;
+	u32 m_giCur = 0;
+	bool m_giHistoryValid = false;
+	float m_clip1Dt = 0.0f; // time since cascade 1 was last updated
+	Fmatrix m_prevViewProj = Fidentity;
 	u32 m_radCur[2] = { 0, 0 };
 	u32 m_normCur[2] = { 0, 0 };
 
@@ -116,5 +122,6 @@ private:
 
 	xrDX12::CDx12NativeTexture3D m_radTex[2][2];
 	xrDX12::CDx12NativeTexture3D m_normTex[2][2];
-	xrDX12::CDx12NativeTexture2D m_giHalfTex;
+	// Double-buffered so each frame can accumulate onto the last
+	xrDX12::CDx12NativeTexture2D m_giHalfTex[2];
 };

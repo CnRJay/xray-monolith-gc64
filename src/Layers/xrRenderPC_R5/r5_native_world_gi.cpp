@@ -13,11 +13,14 @@ void CNativeWorldGI::ResetHistory()
 	m_clipValid = false;
 	m_builtThisFrame = false;
 	m_forceClearNext = true;
+	m_giHistoryValid = false;
 }
 
 void CNativeWorldGI::DestroySizeResources()
 {
-	m_giHalfTex.Destroy();
+	m_giHalfTex[0].Destroy();
+	m_giHalfTex[1].Destroy();
+	m_giHistoryValid = false;
 	m_width = m_height = m_halfW = m_halfH = 0;
 }
 
@@ -85,12 +88,16 @@ bool CNativeWorldGI::EnsureSizeResources(u32 width, u32 height)
 		return false;
 	const u32 halfW = std::max(width / 2u, 1u);
 	const u32 halfH = std::max(height / 2u, 1u);
-	if (m_width == width && m_height == height && m_giHalfTex.IsValid())
+	if (m_width == width && m_height == height && m_giHalfTex[1].IsValid())
 		return true;
 
 	DestroySizeResources();
-	if (!m_giHalfTex.Create("r5_wgi_half", halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true))
+	if (!m_giHalfTex[0].Create("r5_wgi_half0", halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) ||
+		!m_giHalfTex[1].Create("r5_wgi_half1", halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true))
+	{
+		DestroySizeResources();
 		return false;
+	}
 
 	m_width = width;
 	m_height = height;
@@ -132,15 +139,27 @@ void CNativeWorldGI::Dispatch(
 		};
 	};
 
+	// Cascade 1 covers mid-distance bounce and changes slowly, so it updates every other frame.
+	// Skipped frames keep the origin its contents were built with.
+	const bool updateClip1 = m_forceClearNext || (m_frameCounter & 1u) == 0u;
+
 	const Fvector curOrigin[2] = {
 		snapOrigin(vc.vCameraPos, CLIP0_VOX_XZ, CLIP0_VOX_Y),
-		snapOrigin(vc.vCameraPos, CLIP1_VOX_XZ, CLIP1_VOX_Y)
+		updateClip1 ? snapOrigin(vc.vCameraPos, CLIP1_VOX_XZ, CLIP1_VOX_Y) : m_prevOrigin[1]
 	};
 	if (m_forceClearNext)
 	{
 		m_prevOrigin[0] = curOrigin[0];
 		m_prevOrigin[1] = curOrigin[1];
+		m_giHistoryValid = false;
 	}
+
+	// Fade by elapsed time, not per frame, so light memory lasts the same at any frame rate
+	const float frameDt = clampr(vc.fDeltaTime, 0.0f, 0.1f);
+	m_clip1Dt = _min(m_clip1Dt + frameDt, 0.2f);
+	const float clipDt[2] = { frameDt, m_clip1Dt };
+	constexpr float RADIANCE_FADE_SEC = 0.8f;
+	constexpr float OCCUPANCY_FADE_SEC = 3.0f;
 
 	SWgiCB cb{};
 	cb.mView = vc.mView;
@@ -160,7 +179,9 @@ void CNativeWorldGI::Dispatch(
 		clampr(ps_r4_native_world_gi_intensity, 0.0f, 3.0f),
 		float(m_frameCounter & 15u),
 		float(dynLightsSrv.srv.IsValid() ? std::min(dynLightCount, 48u) : 0u),
-		0.0f);
+		updateClip1 ? 1.0f : 0.0f);
+	cb.mPrevViewProj = m_prevViewProj;
+	cb.vTemporal.set(m_giHistoryValid ? 0.90f : 0.0f, m_giHistoryValid ? float(m_frameCounter & 63u) : 0.0f, 0.0f, 0.0f);
 
 	using namespace xrDX12::NativePass;
 	const u32 volGX = GRID_XZ / 4u;
@@ -171,9 +192,17 @@ void CNativeWorldGI::Dispatch(
 	u32 decayedRad[2]{}, decayedNorm[2]{};
 	for (u32 c = 0; c < 2; ++c)
 	{
+		if (c == 1u && !updateClip1)
+		{
+			decayedRad[c] = m_radCur[c];
+			decayedNorm[c] = m_normCur[c];
+			continue;
+		}
+
 		const u32 prevR = m_radCur[c], nextR = 1u - prevR;
 		const u32 prevN = m_normCur[c], nextN = 1u - prevN;
-		cb.vCascadeSel.set(float(c), m_forceClearNext ? 1.0f : 0.0f, 0.72f, (c == 0u) ? 0.945f : 0.955f);
+		cb.vCascadeSel.set(float(c), m_forceClearNext ? 1.0f : 0.0f,
+			expf(-clipDt[c] / OCCUPANCY_FADE_SEC), expf(-clipDt[c] / RADIANCE_FADE_SEC));
 		const auto cbSlice = UploadCB(&cb, sizeof(cb));
 
 		const SSrvBind srvs[3] = {
@@ -209,7 +238,7 @@ void CNativeWorldGI::Dispatch(
 	}
 
 	// Pass 2: Anisotropic Wall-Leak-Free 3D Multi-Bounce Radiance Propagation
-	for (u32 c = 0; c < 2; ++c)
+	for (u32 c = 0; c < (updateClip1 ? 2u : 1u); ++c)
 	{
 		const u32 srcR = decayedRad[c], dstR = 1u - srcR;
 		cb.vCascadeSel.set(float(c), 0.0f, (c == 0u) ? 0.74f : 0.70f, 0.95f);
@@ -223,19 +252,28 @@ void CNativeWorldGI::Dispatch(
 		m_radCur[c] = dstR;
 	}
 
-	// Pass 3: Half-Res 5-Cone World-Space Diffuse GI Raymarch (skipped when DXR Hybrid RTGI owns gather)
+	// Pass 3: Half-Res World-Space Diffuse GI Cone Raymarch + Temporal Accumulation (skipped when DXR Hybrid RTGI owns gather)
 	if (!skipGather)
 	{
+		const u32 giPrev = m_giCur;
+		const u32 giNext = 1u - giPrev;
 		const auto cbSlice = UploadCB(&cb, sizeof(cb));
-		const SSrvBind srvs[5] = {
+		const SSrvBind srvs[6] = {
 			SSrvBind::FromRT(posRt), SSrvBind::FromRT(mvRt),
 			SSrvBind::FromTex3D(m_radTex[0][m_radCur[0]]),
 			SSrvBind::FromTex3D(m_radTex[1][m_radCur[1]]),
-			SSrvBind::FromTex3D(stbnTex)
+			SSrvBind::FromTex3D(stbnTex),
+			SSrvBind::FromTex2D(m_giHalfTex[giPrev])
 		};
-		const SUavBind uavs[1] = { SUavBind::FromTex2D(m_giHalfTex) };
+		const SUavBind uavs[1] = { SUavBind::FromTex2D(m_giHalfTex[giNext]) };
 		const xrDX12::SDescriptorIndex smp[1] = { SmpLinearWrap() };
-		DispatchCS(m_csGather.get(), cbSlice, {}, srvs, 5, uavs, 1, smp, 1, (m_halfW + 7u) / 8u, (m_halfH + 7u) / 8u, 1u);
+		DispatchCS(m_csGather.get(), cbSlice, {}, srvs, 6, uavs, 1, smp, 1, (m_halfW + 7u) / 8u, (m_halfH + 7u) / 8u, 1u);
+		m_giCur = giNext;
+		m_giHistoryValid = true;
+	}
+	else
+	{
+		m_giHistoryValid = false;
 	}
 
 	m_lastCb = cb;
@@ -246,6 +284,9 @@ void CNativeWorldGI::Dispatch(
 
 	m_prevOrigin[0] = curOrigin[0];
 	m_prevOrigin[1] = curOrigin[1];
+	if (updateClip1)
+		m_clip1Dt = 0.0f;
+	m_prevViewProj = vc.mViewProj;
 	m_forceClearNext = false;
 	m_clipValid = true;
 	m_builtThisFrame = !skipGather;
@@ -259,9 +300,9 @@ void CNativeWorldGI::ApplyToAccumulator(
 	const xrDX12::NativePass::SSrvBind& gtaoSrv,
 	u32 width, u32 height)
 {
-	if (!m_builtThisFrame || !m_giHalfTex.IsValid())
+	if (!m_builtThisFrame || !m_giHalfTex[m_giCur].IsValid())
 		return;
-	ApplyExternalGIToAccumulator(accumRt, xrDX12::NativePass::SSrvBind::FromTex2D(m_giHalfTex),
+	ApplyExternalGIToAccumulator(accumRt, xrDX12::NativePass::SSrvBind::FromTex2D(m_giHalfTex[m_giCur]),
 		posRt, colorRt, gtaoSrv, width, height);
 }
 
