@@ -476,6 +476,7 @@ void CRender::ExtractFrame()
 	PROF_EVENT("CRender::ExtractFrame", PROF_CAT(Visibility));
 
 	EnsureMainRenderScale();
+	CDxrManagerDX12::Instance().EnsureLevelAS(); // r5_dxr can be switched on mid-level
 
 	m_rt_extracted = false;
 	m_rt_skip_scene = false;

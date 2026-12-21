@@ -767,6 +767,27 @@ void CDxrManagerDX12::ReleaseGuideResources()
 	m_guideH = 0;
 }
 
+void CDxrManagerDX12::SetLevelGeometry(SDxrLevelGeometry&& geometry)
+{
+	m_pendingGeometry = std::move(geometry);
+}
+
+void CDxrManagerDX12::EnsureLevelAS()
+{
+	if (!ps_r4_native_graphics || !ps_r5_dxr || m_asReady || m_pendingGeometry.opaqueVerts.empty())
+		return;
+
+	// Taken out first: the build unloads the old level, which also drops pending geometry
+	const SDxrLevelGeometry g = std::move(m_pendingGeometry);
+	m_pendingGeometry = {};
+	BuildStaticLevelAS(
+		g.opaqueVerts.data(), u32(g.opaqueVerts.size()),
+		g.opaqueIndices.data(), u32(g.opaqueIndices.size()),
+		g.foliageVerts.empty() ? nullptr : g.foliageVerts.data(), u32(g.foliageVerts.size()),
+		g.foliageIndices.empty() ? nullptr : g.foliageIndices.data(), u32(g.foliageIndices.size()),
+		g.materials);
+}
+
 bool CDxrManagerDX12::BuildStaticLevelAS(
 	const SDxrVertexGPU* opaqueVerts, u32 opaqueVertCount,
 	const u32* opaqueIndices, u32 opaqueIdxCount,
@@ -2124,6 +2145,7 @@ void CDxrManagerDX12::UnloadLevel()
 	m_sharcAccumBuf.Destroy();
 	m_sharcResolvedBuf.Destroy();
 	m_materialsCpu.clear();
+	m_pendingGeometry = {};
 
 	m_asReady = false;
 	m_sharcReady = false;

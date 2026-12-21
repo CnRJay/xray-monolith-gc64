@@ -955,12 +955,15 @@ void CMeshletManagerDX12::BuildFromVisuals(
 
 	if (!dxrOpaqueVerts.empty() && !dxrOpaqueIndices.empty())
 	{
-		CDxrManagerDX12::Instance().BuildStaticLevelAS(
-			dxrOpaqueVerts.data(), u32(dxrOpaqueVerts.size()),
-			dxrOpaqueIndices.data(), u32(dxrOpaqueIndices.size()),
-			dxrFoliageVerts.empty() ? nullptr : dxrFoliageVerts.data(), u32(dxrFoliageVerts.size()),
-			dxrFoliageIndices.empty() ? nullptr : dxrFoliageIndices.data(), u32(dxrFoliageIndices.size()),
-			dxrMaterials);
+		// With ray tracing off this stays in system memory, so it costs no video memory until it is used
+		CDxrManagerDX12::SDxrLevelGeometry geometry;
+		geometry.opaqueVerts = std::move(dxrOpaqueVerts);
+		geometry.opaqueIndices = std::move(dxrOpaqueIndices);
+		geometry.foliageVerts = std::move(dxrFoliageVerts);
+		geometry.foliageIndices = std::move(dxrFoliageIndices);
+		geometry.materials = std::move(dxrMaterials);
+		CDxrManagerDX12::Instance().SetLevelGeometry(std::move(geometry));
+		CDxrManagerDX12::Instance().EnsureLevelAS();
 	}
 
 	m_meshletCount = u32(allMeshlets.size());

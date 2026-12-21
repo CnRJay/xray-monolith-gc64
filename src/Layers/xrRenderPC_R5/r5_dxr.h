@@ -93,6 +93,20 @@ public:
 		const u32* foliageIndices, u32 foliageIdxCount,
 		const std::vector<SDxrMaterialInit>& materials);
 
+	// Level geometry waiting in system memory until ray tracing is first switched on
+	struct SDxrLevelGeometry
+	{
+		std::vector<SDxrVertexGPU>    opaqueVerts;
+		std::vector<u32>              opaqueIndices;
+		std::vector<SDxrVertexGPU>    foliageVerts;
+		std::vector<u32>              foliageIndices;
+		std::vector<SDxrMaterialInit> materials;
+	};
+	void SetLevelGeometry(SDxrLevelGeometry&& geometry);
+
+	// Builds the acceleration structures if r5_dxr is on and they are missing. Main thread, between frames.
+	void EnsureLevelAS();
+
 	void UnloadLevel();
 	void Destroy();
 
@@ -368,6 +382,7 @@ private:
 	xrDX12::CDx12NativeBuffer     m_sharcAccumBuf;
 	xrDX12::CDx12NativeBuffer     m_sharcResolvedBuf;
 	std::vector<SDxrMaterialInit> m_materialsCpu;
+	SDxrLevelGeometry             m_pendingGeometry;
 
 	// SM 6.6 DXIL Inline RayQuery compute shaders & PSOs
 	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csShadows;
