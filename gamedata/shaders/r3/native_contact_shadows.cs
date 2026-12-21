@@ -18,27 +18,31 @@ RWTexture2D<float> g_ContactOut : register(u0);
 void main(uint3 id : SV_DispatchThreadID)
 {
     uint2 dims = uint2(vScreenParams.xy);
-    if (any(id.xy >= dims))
+
+    // Checkerboard mode dispatches half as many columns and spreads them over alternating pixels.
+    // The pattern never moves, so thin geometry cannot strobe. The denoiser fills in the rest.
+    uint2 pix = (vMisc.z > 0.5f) ? uint2(id.x * 2u + (id.y & 1u), id.y) : id.xy;
+    if (any(pix >= dims))
         return;
 
     if (vSunDirView.w < 0.5f)
     {
-        g_ContactOut[id.xy] = 1.0f;
+        g_ContactOut[pix] = 1.0f;
         return;
     }
 
 #ifdef USE_MSAA
-    float4 gpos = g_Position.Load(int2(id.xy), 0);
-    float hudMask = g_MotionVectors.Load(int2(id.xy), 0).b;
+    float4 gpos = g_Position.Load(int2(pix), 0);
+    float hudMask = g_MotionVectors.Load(int2(pix), 0).b;
 #else
-    float4 gpos = g_Position.Load(int3(id.xy, 0));
-    float hudMask = g_MotionVectors.Load(int3(id.xy, 0)).b;
+    float4 gpos = g_Position.Load(int3(pix, 0));
+    float hudMask = g_MotionVectors.Load(int3(pix, 0)).b;
 #endif
 
     float viewZ = gpos.z;
     if (viewZ <= 0.001f || viewZ > 180.0f || isnan(viewZ) || isinf(viewZ))
     {
-        g_ContactOut[id.xy] = 1.0f;
+        g_ContactOut[pix] = 1.0f;
         return;
     }
 
@@ -46,7 +50,7 @@ void main(uint3 id : SV_DispatchThreadID)
     float mtl = UnpackGBufMtl(gpos.w);
     bool isFlora = !isHud && (IsFloraMtl(mtl) || IsAtmosFloraTag(hudMask));
 
-    float2 uv = (float2(id.xy) + 0.5f) * vScreenParams.zw;
+    float2 uv = (float2(pix) + 0.5f) * vScreenParams.zw;
     float3 viewPos = ReconstructViewPos(uv, viewZ);
 
     float3 viewN = UnpackGBufNormal(gpos.xy);
@@ -61,7 +65,7 @@ void main(uint3 id : SV_DispatchThreadID)
         float distSq = dot(deltaL, deltaL);
         if (distSq < 0.04f || distSq > 676.0f) // < 20cm or > 26m
         {
-            g_ContactOut[id.xy] = 1.0f;
+            g_ContactOut[pix] = 1.0f;
             return;
         }
         maxDynDist = sqrt(distSq);
@@ -77,7 +81,7 @@ void main(uint3 id : SV_DispatchThreadID)
     float nDotL = dot(viewN, toSun);
     if (!isFlora && nDotL <= 0.01f)
     {
-        g_ContactOut[id.xy] = 1.0f;
+        g_ContactOut[pix] = 1.0f;
         return;
     }
 
@@ -115,7 +119,7 @@ void main(uint3 id : SV_DispatchThreadID)
     float invSteps = 1.0f / float(numSteps);
 
     // Deterministic spatial STBN (frame 0) avoids binary hit/miss strobing on 1-2 px thin geometry
-    float4 noise = SampleSTBN(g_STBN, id.xy, 0u);
+    float4 noise = SampleSTBN(g_STBN, pix, 0u);
     float jitter = noise.z;
 
     float baseThickness = isHud ? 0.028f : (isFlora ? (0.032f + viewZ * 0.012f) : (vContactParams.z + viewZ * 0.020f));
@@ -196,5 +200,5 @@ void main(uint3 id : SV_DispatchThreadID)
     float grazingFade = isFlora ? 0.52f : smoothstep(0.01f, 0.14f, nDotL);
     float distFade = isHud ? 1.0f : (1.0f - smoothstep(130.0f, 180.0f, viewZ));
     float shadow = 1.0f - saturate(occlusion * vMisc.w * grazingFade * distFade);
-    g_ContactOut[id.xy] = shadow;
+    g_ContactOut[pix] = shadow;
 }
