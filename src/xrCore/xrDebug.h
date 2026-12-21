@@ -91,6 +91,7 @@ IC std::string __cdecl make_string(LPCSTR format, ...)
 extern XRCORE_API xrDebug Debug;
 
 XRCORE_API void LogStackTrace(LPCSTR header);
+XRCORE_API void LogAllThreadsStackTrace(LPCSTR header, DWORD primaryThreadId = 0);
 
 #include "xrDebug_macros.h"
 

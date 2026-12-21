@@ -83,6 +83,9 @@ namespace crash_saving
 
 // demonized: print stack trace
 #include <Windows.h>
+#include <tlhelp32.h>
+#include <dbghelp.h>
+#include <vector>
 #include "mezz_stringbuffer.h"
 #include "../3rd party/stackwalker/include/StackWalker.h"
 class xr_StackWalker : public StackWalker {
@@ -162,6 +165,249 @@ void LogStackTrace(LPCSTR header = nullptr, bool printStack = false, const CONTE
         auto s = xr_StackWalker();
         s.ShowCallstack(GetCurrentThread(), pContext);
     }
+}
+
+#if defined(_M_AMD64)
+static u32 CaptureThreadFramesSafe(HANDLE hThread, DWORD64* outFrames, u32 maxFrames)
+{
+    if (!hThread || !outFrames || maxFrames == 0)
+        return 0;
+
+    if (SuspendThread(hThread) == static_cast<DWORD>(-1))
+        return 0;
+
+    u32 count = 0;
+    CONTEXT ctx{};
+    ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+    if (GetThreadContext(hThread, &ctx))
+    {
+        __try
+        {
+            for (u32 f = 0; f < maxFrames && ctx.Rip != 0; ++f)
+            {
+                outFrames[count++] = ctx.Rip;
+                DWORD64 imageBase = 0;
+                PRUNTIME_FUNCTION rf = RtlLookupFunctionEntry(ctx.Rip, &imageBase, nullptr);
+                if (rf)
+                {
+                    PVOID handlerData = nullptr;
+                    DWORD64 establisherFrame = 0;
+                    RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, ctx.Rip, rf, &ctx, &handlerData, &establisherFrame, nullptr);
+                }
+                else
+                {
+                    if (ctx.Rsp == 0 || (ctx.Rsp & 7) != 0)
+                        break;
+                    ctx.Rip = *reinterpret_cast<DWORD64*>(ctx.Rsp);
+                    ctx.Rsp += 8;
+                }
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            // Stop unwinding cleanly if a stack page is unreadable.
+        }
+    }
+
+    ResumeThread(hThread);
+    return count;
+}
+#endif
+
+XRCORE_API void LogAllThreadsStackTrace(LPCSTR header, DWORD primaryThreadId)
+{
+    if (!shared_str_initialized)
+        return;
+
+#if defined(_M_AMD64)
+    constexpr u32 kMaxFrames = 24;
+    struct SThreadSnap
+    {
+        DWORD tid = 0;
+        u32 frameCount = 0;
+        DWORD64 frames[kMaxFrames]{};
+        char name[96]{};
+    };
+
+    using GetThreadDescriptionFn = HRESULT(WINAPI*)(HANDLE, PWSTR*);
+    static auto pGetThreadDescription = reinterpret_cast<GetThreadDescriptionFn>(
+        GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetThreadDescription"));
+
+    const DWORD myPid = GetCurrentProcessId();
+    const DWORD myTid = GetCurrentThreadId();
+
+    HANDLE hSnap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (hSnap == INVALID_HANDLE_VALUE)
+        return;
+
+    std::vector<SThreadSnap> snaps;
+    snaps.reserve(96);
+
+    THREADENTRY32 te{};
+    te.dwSize = sizeof(te);
+    if (Thread32First(hSnap, &te))
+    {
+        do
+        {
+            if (te.dwSize >= FIELD_OFFSET(THREADENTRY32, th32OwnerProcessID) + sizeof(te.th32OwnerProcessID) &&
+                te.th32OwnerProcessID == myPid &&
+                te.th32ThreadID != myTid)
+            {
+                HANDLE hThread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_LIMITED_INFORMATION, FALSE, te.th32ThreadID);
+                if (!hThread)
+                    continue;
+
+                SThreadSnap snap{};
+                snap.tid = te.th32ThreadID;
+                if (pGetThreadDescription)
+                {
+                    PWSTR wdesc = nullptr;
+                    if (SUCCEEDED(pGetThreadDescription(hThread, &wdesc)) && wdesc)
+                    {
+                        if (wdesc[0])
+                            WideCharToMultiByte(CP_UTF8, 0, wdesc, -1, snap.name, sizeof(snap.name) - 1, nullptr, nullptr);
+                        LocalFree(wdesc);
+                    }
+                }
+                snap.frameCount = CaptureThreadFramesSafe(hThread, snap.frames, kMaxFrames);
+                CloseHandle(hThread);
+
+                if (snap.frameCount > 0)
+                    snaps.push_back(snap);
+            }
+            te.dwSize = sizeof(te);
+        } while (Thread32Next(hSnap, &te));
+    }
+    CloseHandle(hSnap);
+
+    // Resolve symbols AFTER all threads have been resumed so DbgHelp/logger locks can never deadlock.
+    using SymSetOptionsFn = DWORD(WINAPI*)(DWORD);
+    using SymInitializeFn = BOOL(WINAPI*)(HANDLE, PCSTR, BOOL);
+    using SymFromAddrFn = BOOL(WINAPI*)(HANDLE, DWORD64, PDWORD64, PSYMBOL_INFO);
+    using SymGetLineFromAddr64Fn = BOOL(WINAPI*)(HANDLE, DWORD64, PDWORD, PIMAGEHLP_LINE64);
+
+    static HMODULE hDbgHelp = LoadLibraryA("dbghelp.dll");
+    static auto pSymSetOptions = hDbgHelp ? reinterpret_cast<SymSetOptionsFn>(GetProcAddress(hDbgHelp, "SymSetOptions")) : nullptr;
+    static auto pSymInitialize = hDbgHelp ? reinterpret_cast<SymInitializeFn>(GetProcAddress(hDbgHelp, "SymInitialize")) : nullptr;
+    static auto pSymFromAddr = hDbgHelp ? reinterpret_cast<SymFromAddrFn>(GetProcAddress(hDbgHelp, "SymFromAddr")) : nullptr;
+    static auto pSymGetLineFromAddr64 = hDbgHelp ? reinterpret_cast<SymGetLineFromAddr64Fn>(GetProcAddress(hDbgHelp, "SymGetLineFromAddr64")) : nullptr;
+
+    static bool s_symInited = false;
+    const HANDLE hProc = GetCurrentProcess();
+    if (!s_symInited && pSymInitialize)
+    {
+        if (pSymSetOptions)
+            pSymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
+        char exeDir[MAX_PATH]{};
+        if (GetModuleFileNameA(nullptr, exeDir, MAX_PATH))
+        {
+            if (char* slash = strrchr(exeDir, '\\'))
+                *slash = 0;
+        }
+        pSymInitialize(hProc, exeDir[0] ? exeDir : nullptr, TRUE);
+        s_symInited = true;
+    }
+
+    const HMODULE hMainMod = GetModuleHandleA(nullptr);
+
+    Msg("=================================================================");
+    Msg("! %s", header ? header : "FREEZE DETECTED - ALL-THREAD STACK DUMP");
+    Msg("=================================================================");
+
+    u32 dumpedCount = 0;
+    u32 skippedCount = 0;
+
+    // Sort primary thread to the top for immediate readability.
+    for (size_t i = 1; i < snaps.size(); ++i)
+    {
+        if (primaryThreadId != 0 && snaps[i].tid == primaryThreadId)
+        {
+            std::swap(snaps[0], snaps[i]);
+            break;
+        }
+    }
+
+    for (const SThreadSnap& snap : snaps)
+    {
+        const bool isPrimary = (primaryThreadId != 0 && snap.tid == primaryThreadId);
+        bool touchesEngine = isPrimary || (snap.name[0] != 0);
+        if (!touchesEngine && hMainMod)
+        {
+            for (u32 f = 0; f < snap.frameCount; ++f)
+            {
+                HMODULE hMod = nullptr;
+                if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                    reinterpret_cast<LPCSTR>(snap.frames[f]), &hMod) && hMod == hMainMod)
+                {
+                    touchesEngine = true;
+                    break;
+                }
+            }
+        }
+
+        if (!touchesEngine)
+        {
+            ++skippedCount;
+            continue;
+        }
+
+        ++dumpedCount;
+        Msg("[Thread 0x%04X]%s%s%s%s (%u frames)",
+            snap.tid,
+            isPrimary ? " [MAIN]" : "",
+            snap.name[0] ? " \"" : "",
+            snap.name[0] ? snap.name : "",
+            snap.name[0] ? "\"" : "",
+            snap.frameCount);
+
+        alignas(SYMBOL_INFO) char symBuf[sizeof(SYMBOL_INFO) + 256]{};
+        auto* sym = reinterpret_cast<PSYMBOL_INFO>(symBuf);
+        sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+        sym->MaxNameLen = 255;
+
+        for (u32 f = 0; f < snap.frameCount; ++f)
+        {
+            const DWORD64 addr = snap.frames[f];
+            char modName[MAX_PATH] = "<unknown>";
+            DWORD64 rva = 0;
+            HMODULE hMod = nullptr;
+            if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                reinterpret_cast<LPCSTR>(addr), &hMod) && hMod)
+            {
+                char fullPath[MAX_PATH]{};
+                if (GetModuleFileNameA(hMod, fullPath, sizeof(fullPath)))
+                {
+                    const char* slash = strrchr(fullPath, '\\');
+                    xr_strcpy(modName, slash ? (slash + 1) : fullPath);
+                }
+                rva = addr - reinterpret_cast<DWORD64>(hMod);
+            }
+
+            DWORD64 disp = 0;
+            bool hasSym = (pSymFromAddr && pSymFromAddr(hProc, addr, &disp, sym));
+            IMAGEHLP_LINE64 lineInfo{};
+            lineInfo.SizeOfStruct = sizeof(lineInfo);
+            DWORD lineDisp = 0;
+            bool hasLine = (hasSym && pSymGetLineFromAddr64 && pSymGetLineFromAddr64(hProc, addr, &lineDisp, &lineInfo) && lineInfo.FileName);
+
+            if (hasSym && hasLine)
+                Msg("  #%02u 0x%016llX %s+0x%llX %s+0x%llX [%s:%u]", f, addr, modName, rva, sym->Name, disp, lineInfo.FileName, lineInfo.LineNumber);
+            else if (hasSym)
+                Msg("  #%02u 0x%016llX %s+0x%llX %s+0x%llX", f, addr, modName, rva, sym->Name, disp);
+            else
+                Msg("  #%02u 0x%016llX %s+0x%llX", f, addr, modName, rva);
+        }
+    }
+
+    Msg("=================================================================");
+    Msg("! [FREEZE DUMP] Dumped %u active engine thread(s), skipped %u idle OS/driver thread(s).", dumpedCount, skippedCount);
+    Msg("=================================================================");
+    xrLogger::FlushLog();
+#else
+    if (header)
+        Msg("! %s", header);
+    xrLogger::FlushLog();
+#endif
 }
 
 void xrDebug::gather_info(const char* expression, const char* description, const char* argument0, const char* argument1,
