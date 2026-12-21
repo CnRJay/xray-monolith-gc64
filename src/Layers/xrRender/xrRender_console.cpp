@@ -2185,12 +2185,43 @@ void xrRender_initconsole()
 		{
 		public:
 			CCC_NativePreset(LPCSTR N, int* V) : CCC_Integer(N, V, 0, 3) {}
+
+			// The preset the current settings add up to, 0 (Custom) when they match none
+			static int Current()
+			{
+				if (!ps_r4_native_graphics || !ps_r4_native_bloom || !ps_r4_native_rain || !ps_r4_native_exposure
+					|| !ps_r4_native_shadow_stab || !ps_r4_volumetric_froxels || !ps_r4_native_gtao
+					|| !ps_r4_native_contact_shadows || !ps_r4_native_ssr || !ps_r4_clustered_lights || !ps_r4_native_wind)
+					return 0;
+				const int q = ps_r4_native_gtao_quality;
+				if (ps_r4_native_contact_shadows_quality != q || ps_r4_native_ssr_quality != q || ps_r4_volumetric_quality != q)
+					return 0;
+				if ((ps_r4_native_world_gi != 0) != (q > 0))
+					return 0;
+				return q + 1;
+			}
+
+			virtual void Status(TStatus& S) override
+			{
+				*value = Current();
+				CCC_Integer::Status(S);
+			}
+
+			virtual void fill_tips(vecTips& tips, u32 mode) override
+			{
+				*value = Current();
+				CCC_Integer::fill_tips(tips, mode);
+			}
+
 			virtual void Execute(LPCSTR args) override
 			{
 				CCC_Integer::Execute(args);
 				const int p = *value;
 				if (p == 0)
+				{
+					*value = Current();
 					return;
+				}
 
 				ps_r4_native_graphics = 1;
 				ps_r4_native_taa = 1;
@@ -2236,8 +2267,8 @@ void xrRender_initconsole()
 					ps_r4_native_wind = 1;
 					Msg("* [NATIVE_GFX] Applied preset: Ultra");
 				}
-				// Reset to Custom after applying one-shot preset so individual tweaks persist across restarts.
-				*value = 0;
+				// Only the settings themselves are saved, so individual tweaks persist across restarts.
+				*value = Current();
 			}
 			virtual void Save(IWriter*) override {}
 		};

@@ -24,7 +24,7 @@ local _full = filter_false(page {
 	-- Quick Setup & Quality Preset (Upscaling, DLSS, FSR & Reflex live under Visual -> Upscaling & Latency)
 	list {
 		id = "r4_native_preset",
-		def = "0",
+		def = "2",
 		content = {
 			{ "0", "native_preset_custom" },
 			{ "1", "native_preset_performance" },
