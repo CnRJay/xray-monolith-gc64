@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [1.0.6] - 2026-12-20
+
+**Fixes**
+- Fixed an immediate crash on maps with SSS 24 water waves introduced in v1.0.5
+
+---
+
 ## [1.0.5] - 2026-12-20
 
 **Fixes**
