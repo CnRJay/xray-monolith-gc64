@@ -1033,8 +1033,12 @@ void CRenderTarget::phase_combine()
 			const bool hdr10_bloom = (RImplementation.o.dx11_hdr10 && ps_r4_hdr10_bloom_on);
 			if (!nvg_or_hv && !hdr10_bloom && !_menu_pp)
 			{
+				// The compute pass reads single-sampled inputs, so MSAA falls back to scene highlights only
+				const bool bloom_inputs = !RImplementation.o.dx10_msaa;
 				m_native_gfx->DispatchAndExportBloom(
 					rt_Generic_0->pTexture->get_SRView(),
+					(bloom_inputs && rt_ssfx_bloom_emissive) ? rt_ssfx_bloom_emissive->pTexture->get_SRView() : nullptr,
+					(bloom_inputs && rt_ssfx_motion_vectors) ? rt_ssfx_motion_vectors->pTexture->get_SRView() : nullptr,
 					rt_Generic_0->pRT,
 					Device.m_rt_view.dwWidth,
 					Device.m_rt_view.dwHeight,

@@ -1812,7 +1812,8 @@ void CNativeGraphics::DispatchAndApplyTAA(ID3D11ShaderResourceView* sceneSrv, ID
 	m_taaHistoryValid = true;
 }
 
-void CNativeGraphics::DispatchAndExportBloom(ID3D11ShaderResourceView* sceneSrv, ID3D11RenderTargetView* bloomDstRtv,
+void CNativeGraphics::DispatchAndExportBloom(ID3D11ShaderResourceView* sceneSrv, ID3D11ShaderResourceView* emissiveSrv,
+	ID3D11ShaderResourceView* motionVecSrv, ID3D11RenderTargetView* bloomDstRtv,
 	u32 dstWidth, u32 dstHeight, bool isSVP)
 {
 	if (!ps_r4_native_graphics || !ps_r4_native_bloom || !m_hizBuiltThisFrame ||
@@ -1824,14 +1825,18 @@ void CNativeGraphics::DispatchAndExportBloom(ID3D11ShaderResourceView* sceneSrv,
 	const auto& RE = Device.m_rt_env;
 	float envThreshold = 1.05f;
 	float envExposure = 1.0f;
+	float skyScale = 1.0f;
 	if (ps_ssfx_bloom_use_presets && RE.valid)
 	{
-		envThreshold = clampr(RE.bloom_threshold * 0.28f, 0.55f, 2.2f);
+		// Weather configs give the threshold on a 1..10 log scale. Map it to linear scene brightness
+		// (3.5 = middle grey, 10 = tonemapper white) to match the recovered highlights in the shader.
+		envThreshold = 0.18f * powf(2.0f, (clampr(RE.bloom_threshold, 1.0f, 10.0f) - 3.5f) * (6.064f / 6.5f));
+		skyScale = clampr(RE.bloom_sky_intensity / 0.6f, 0.0f, 4.0f);
 		envExposure = clampr(RE.bloom_exposure * 0.35f, 0.35f, 2.2f);
 	}
 
-	const float threshold = clampr(ps_r4_native_bloom_threshold * (ps_ssfx_bloom_use_presets ? (envThreshold / 1.05f) : 1.0f), 0.25f, 3.5f);
-	const float softKnee = threshold * 0.45f;
+	const float threshold = clampr(ps_r4_native_bloom_threshold * (ps_ssfx_bloom_use_presets ? (envThreshold / 1.05f) : 1.0f), 0.45f, 6.0f);
+	const float softKnee = threshold * 0.5f;
 	const float intensity = clampr(ps_r4_native_bloom_intensity * envExposure * (isSVP ? 0.70f : 1.0f), 0.0f, 3.5f);
 	const float filterRadius = clampr(ps_ssfx_bloom_2.x > 0.1f ? (ps_ssfx_bloom_2.x * 0.42f) : 1.15f, 0.75f, 1.65f);
 
@@ -1851,15 +1856,22 @@ void CNativeGraphics::DispatchAndExportBloom(ID3D11ShaderResourceView* sceneSrv,
 		const u32 dstH = m_bloomH[m];
 
 		m_cbData.vMisc.z = (m == 0) ? 1.0f : 0.0f;
+		m_cbData.vMisc.w = skyScale;
 		m_cbData.vBloomParams.set(threshold, softKnee, intensity, filterRadius);
 		m_cbData.vBloomPass.set(float(srcW), float(srcH), float(dstW), float(dstH));
 		UploadFrameCB();
 
-		ID3D11ShaderResourceView* src = (m == 0) ? sceneSrv : m_bloomDownSrv[m - 1];
+		ID3D11ShaderResourceView* srcs[4] = { (m == 0) ? sceneSrv : m_bloomDownSrv[m - 1] };
+		if (m == 0)
+		{
+			srcs[1] = emissiveSrv;
+			srcs[2] = m_hizSrv;
+			srcs[3] = motionVecSrv;
+		}
 		HW.pContext->CSSetShader(m_csBloomDown, nullptr, 0);
 		HW.pContext->CSSetSamplers(0, 1, &m_smpLinearClamp);
 		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
-		HW.pContext->CSSetShaderResources(0, 1, &src);
+		HW.pContext->CSSetShaderResources(0, 4, srcs);
 		HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_bloomDownUav[m], nullptr);
 		HW.pContext->Dispatch((dstW + 7u) / 8u, (dstH + 7u) / 8u, 1u);
 		UnbindComputeSlots();

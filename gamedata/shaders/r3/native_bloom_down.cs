@@ -1,6 +1,10 @@
 #include "native_common.hlsli"
 
 Texture2D<float4> g_BloomSrc : register(t0);
+// Mip 0 only. Unbound slots read as zero, which leaves the scene highlights untouched.
+Texture2D<float4> g_Emissive : register(t1); // self-lit surfaces
+Texture2D<float2> g_HiZ      : register(t2); // sky and HUD hold HIZ_SKY_DEPTH
+Texture2D<float4> g_MotionVectors : register(t3); // b = HUD tag
 SamplerState g_SmpLinear     : register(s0);
 
 RWTexture2D<float4> g_BloomDst : register(u0);
@@ -10,6 +14,19 @@ float3 SanitizeTap(float3 c)
     // max(NaN, 0) -> 0 per DXBC/IEEE maxNum, then min clamps +Inf cleanly even without /Gis
     c = max(c, 0.0f);
     return min(c, 12.0f);
+}
+
+// The scene is already tonemapped and clipped to display range, so white caps at 1.0 and a plain
+// threshold never sees a highlight. Undo the shoulder to recover how far above white it was.
+float3 ExpandHighlights(float3 c)
+{
+    c = saturate(max(c, 0.0f));
+    float3 lin = (c <= 0.04045f) ? (c / 12.92f) : pow((c + 0.055f) / 1.055f, 2.4f);
+    float q = max(lin.r, max(lin.g, lin.b));
+    if (q <= 0.8f)
+        return lin;
+    float p = min(0.04f / max(1.0f - q, 1e-4f) + 0.6f, 12.0f);
+    return lin * (p / q);
 }
 
 float KarisWeight(float3 c)
@@ -64,6 +81,24 @@ void main(uint3 id : SV_DispatchThreadID)
         float thr = vBloomParams.x;
         float knee = vBloomParams.y;
 
+        a = ExpandHighlights(a); b = ExpandHighlights(b); c = ExpandHighlights(c);
+        d = ExpandHighlights(d); e = ExpandHighlights(e);
+        f = ExpandHighlights(f); g = ExpandHighlights(g); h = ExpandHighlights(h);
+        i = ExpandHighlights(i); j = ExpandHighlights(j);
+        k = ExpandHighlights(k); l = ExpandHighlights(l); m = ExpandHighlights(m);
+
+        // Lamps, screens and anomalies glow even when they are dimmer than the threshold
+        uint2 srcPix = min(uint2(uv * vBloomPass.xy), uint2(vBloomPass.xy) - 1u);
+        bool isHud = IsAtmosHudTag(g_MotionVectors.Load(int3(srcPix, 0)).b);
+        bool isSky = !isHud && g_HiZ.Load(int3(srcPix, 0)).x >= HIZ_SKY_DEPTH * 0.99f;
+
+        float4 em = g_Emissive.SampleLevel(g_SmpLinear, uv + float2(-1.0f, -1.0f) * invSrc, 0.0f)
+                  + g_Emissive.SampleLevel(g_SmpLinear, uv + float2( 1.0f, -1.0f) * invSrc, 0.0f)
+                  + g_Emissive.SampleLevel(g_SmpLinear, uv + float2(-1.0f,  1.0f) * invSrc, 0.0f)
+                  + g_Emissive.SampleLevel(g_SmpLinear, uv + float2( 1.0f,  1.0f) * invSrc, 0.0f);
+        float emWeight = saturate((max(em.r, max(em.g, em.b)) + em.a) * 0.25f) * (isHud ? 0.01f : 1.0f);
+        float3 emissive = min((d + e + i + j) * (0.25f * 3.0f * emWeight), 12.0f);
+
         a = SoftThreshold(a, thr, knee); b = SoftThreshold(b, thr, knee); c = SoftThreshold(c, thr, knee);
         d = SoftThreshold(d, thr, knee); e = SoftThreshold(e, thr, knee);
         f = SoftThreshold(f, thr, knee); g = SoftThreshold(g, thr, knee); h = SoftThreshold(h, thr, knee);
@@ -83,6 +118,7 @@ void main(uint3 id : SV_DispatchThreadID)
         float w4 = KarisWeight(g4) * 0.125f;
 
         outColor = (g0 * w0 + g1 * w1 + g2 * w2 + g3 * w3 + g4 * w4) / max(w0 + w1 + w2 + w3 + w4, 1e-4f);
+        outColor = max(outColor * (isSky ? vMisc.w : 1.0f), emissive);
     }
     else
     {
