@@ -1542,6 +1542,7 @@ void CApplication::OnEvent(EVENT E, u64 P1, u64 P2)
 {
 	if (E == eQuit)
 	{
+		Device.FlushRenderThread();
 		g_SASH.EndBenchmark();
 
 		PostQuitMessage(0);
@@ -1555,6 +1556,7 @@ void CApplication::OnEvent(EVENT E, u64 P1, u64 P2)
 	else if (E == eStart)
 	{
 		PROF_EVENT("CApplication::OnEvent: eStart", PROF_CAT(Scene));
+		Device.FlushRenderThread();
 		LPSTR op_server = LPSTR(P1);
 		LPSTR op_client = LPSTR(P2);
 		Level_Current = u32(-1);
@@ -1595,6 +1597,7 @@ void CApplication::OnEvent(EVENT E, u64 P1, u64 P2)
 	}
 	else if (E == eDisconnect)
 	{
+		Device.FlushRenderThread();
 		ls_header[0] = '\0';
 		ls_tip_number[0] = '\0';
 		ls_tip[0] = '\0';
@@ -1623,6 +1626,7 @@ void CApplication::OnEvent(EVENT E, u64 P1, u64 P2)
 	}
 	else if (E == eStartMPDemo)
 	{
+		Device.FlushRenderThread();
 		LPSTR demo_file = LPSTR(P1);
 
 		R_ASSERT(0 == g_pGameLevel);
@@ -1657,6 +1661,7 @@ extern ENGINE_API BOOL g_bootComplete = FALSE;
 
 void CApplication::LoadBegin()
 {
+	Device.FlushRenderThread();
 	ll_dwReference++;
 	if (1 == ll_dwReference)
 	{
