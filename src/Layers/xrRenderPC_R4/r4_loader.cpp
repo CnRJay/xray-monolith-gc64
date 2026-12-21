@@ -483,7 +483,7 @@ void CRender::level_Unload()
 	// level HOM/Details/Sectors/Visuals/Models/Textures.
 	Device.FlushRenderThread();
 
-	extern xr_task_group textures_load_tasks;
+	extern xr_dedicated_task_group textures_load_tasks;
 	textures_load_tasks.wait();
 
 	GMBase.clear();

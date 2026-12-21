@@ -14,6 +14,8 @@
 void CResourceManager::OnDeviceDestroy(BOOL)
 {
 	if (RDEVICE.b_is_Ready) return;
+	extern xr_dedicated_task_group textures_load_tasks;
+	textures_load_tasks.shutdown();
 #if defined(USE_DX11)
 	CTextureStreamer::Instance().DrainAndShutdown();
 	CGpuGrassCuller::Instance().Destroy();

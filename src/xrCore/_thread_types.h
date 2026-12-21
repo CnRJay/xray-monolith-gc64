@@ -14,10 +14,15 @@
 #pragma pop_macro("min")
 
 #include <atomic>
+#include <condition_variable>
+#include <deque>
 #include <functional>
 #include <algorithm>
 #include <iterator>
+#include <mutex>
+#include <thread>
 #include <type_traits>
+#include <vector>
 
 // Atomic types
 using xr_atomic_u32 = std::atomic_uint32_t;
@@ -73,6 +78,123 @@ public:
 	tbb::task_group_status wait() { return m_group.wait(); }
 	void cancel() { m_group.cancel(); }
 	bool is_canceling() { return m_group.is_canceling(); }
+};
+
+// Dedicated background worker pool isolated from Intel TBB's shared compute pool.
+// Prevents thread-pool starvation deadlocks when Main/Render threads wait on async I/O tasks
+// (e.g. CTexture::WaitForLoad) while all TBB compute workers are blocked on engine locks
+// (such as CResourceManager::creationGuard during parallel particle/bone updates).
+class xr_dedicated_task_group
+{
+	std::mutex m_mutex;
+	std::condition_variable m_cv_work;
+	std::condition_variable m_cv_done;
+	std::deque<std::function<void()>> m_queue;
+	std::vector<std::thread> m_workers;
+	std::atomic<size_t> m_in_flight{ 0 };
+	bool m_stop{ false };
+	size_t m_num_threads{ 4 };
+
+	void ensure_started_locked()
+	{
+		if (!m_workers.empty())
+			return;
+		m_stop = false;
+		m_workers.reserve(m_num_threads);
+		for (size_t i = 0; i < m_num_threads; ++i)
+		{
+			m_workers.emplace_back([this]()
+			{
+				for (;;)
+				{
+					std::function<void()> task;
+					{
+						std::unique_lock<std::mutex> lock(m_mutex);
+						m_cv_work.wait(lock, [this]()
+						{
+							return m_stop || !m_queue.empty();
+						});
+						if (m_stop && m_queue.empty())
+							return;
+						task = std::move(m_queue.front());
+						m_queue.pop_front();
+					}
+					if (task)
+					{
+#ifdef XR_PROFILER_WORKERS
+						::xrProfiler::RegisterWorker();
+#endif
+						task();
+					}
+					if (m_in_flight.fetch_sub(1, std::memory_order_acq_rel) == 1)
+					{
+						std::lock_guard<std::mutex> lock(m_mutex);
+						m_cv_done.notify_all();
+					}
+				}
+			});
+		}
+	}
+
+public:
+	explicit xr_dedicated_task_group(size_t num_threads = 4)
+		: m_num_threads(num_threads > 0 ? num_threads : 1) {}
+	xr_dedicated_task_group(const xr_dedicated_task_group&) = delete;
+	xr_dedicated_task_group& operator=(const xr_dedicated_task_group&) = delete;
+	~xr_dedicated_task_group() noexcept
+	{
+		try
+		{
+			shutdown();
+		}
+		catch (...)
+		{
+		}
+	}
+
+	template <typename Function>
+	void run(Function&& Func)
+	{
+		{
+			std::lock_guard<std::mutex> lock(m_mutex);
+			ensure_started_locked();
+			m_in_flight.fetch_add(1, std::memory_order_acq_rel);
+			m_queue.emplace_back(std::forward<Function>(Func));
+		}
+		m_cv_work.notify_one();
+	}
+
+	void wait()
+	{
+		if (m_in_flight.load(std::memory_order_acquire) == 0)
+			return;
+		std::unique_lock<std::mutex> lock(m_mutex);
+		m_cv_done.wait(lock, [this]()
+		{
+			return m_in_flight.load(std::memory_order_acquire) == 0;
+		});
+	}
+
+	void shutdown()
+	{
+		wait();
+		std::vector<std::thread> to_join;
+		{
+			std::lock_guard<std::mutex> lock(m_mutex);
+			if (m_workers.empty())
+				return;
+			m_stop = true;
+			to_join.swap(m_workers);
+		}
+		m_cv_work.notify_all();
+		for (auto& t : to_join)
+		{
+			if (t.joinable())
+				t.join();
+		}
+		std::lock_guard<std::mutex> lock(m_mutex);
+		m_stop = false;
+	}
 };
 
 template <typename T, typename U>

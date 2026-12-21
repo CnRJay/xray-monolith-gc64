@@ -22,7 +22,7 @@ struct bus_texture_slot
 	ID3DBaseTexture* applied;
 };
 
-extern xr_task_group textures_load_tasks;
+extern xr_dedicated_task_group textures_load_tasks;
 
 static xr_vector<bus_texture_slot> bus_texture_slots;
 static u32 bus_texture_serial = 0;

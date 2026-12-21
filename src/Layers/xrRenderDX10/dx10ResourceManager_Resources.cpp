@@ -717,7 +717,7 @@ void CResourceManager::DeleteGeom(const SGeometry* Geom)
 }
 
 //--------------------------------------------------------------------------------------------------------------
-xr_task_group textures_load_tasks;
+xr_dedicated_task_group textures_load_tasks;
 CTexture* CResourceManager::_CreateTexture(LPCSTR _Name)
 {
 	PROF_EVENT("_CreateTexture", PROF_CAT(Streaming));
@@ -738,10 +738,25 @@ CTexture* CResourceManager::_CreateTexture(LPCSTR _Name)
 		CTexture* T = xr_new<CTexture>();
 		T->dwFlags |= xr_resource_flagged::RF_REGISTERED;
 		m_textures.insert(mk_pair(T->set_name(Name), T));
-		T->Preload();
-		if (Device.b_is_Ready)
+		// Virtual $null / $user$ textures (render targets, ShaderBus aliases, sky/cmap views) have no disk I/O.
+		// Initialize them inline so CRT::create() -> surface_set() never waits on a background worker while
+		// holding creationGuard.
+		const bool is_user = (0 != strstr(Name, "$user$"));
+		if (is_user || 0 == stricmp(Name, "$null"))
 		{
-			T->QueueAsyncLoad();
+			T->flags.bUser = is_user;
+			T->flags.bLoading = false;
+			T->flags.bLoaded = true;
+			T->m_load_state.store(2, std::memory_order_release);
+			T->PostLoad();
+		}
+		else
+		{
+			T->Preload();
+			if (Device.b_is_Ready)
+			{
+				T->QueueAsyncLoad();
+			}
 		}
 		return T;
 	}
