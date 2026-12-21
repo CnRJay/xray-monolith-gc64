@@ -401,7 +401,7 @@ void CResourceManager::DeferredUpload()
 			textures.push_back(pair.second);
 	}
 
-	extern xr_task_group textures_load_tasks;
+	extern xr_dedicated_task_group textures_load_tasks;
 
 	static DWORD this_thread_id = 0;
 	this_thread_id = GetCurrentThreadId();
@@ -423,7 +423,7 @@ void CResourceManager::DeferredUnload()
 	if (!RDEVICE.b_is_Ready)
 		return;
 
-	extern xr_task_group textures_load_tasks;
+	extern xr_dedicated_task_group textures_load_tasks;
 	textures_load_tasks.wait();
 
 	xr_vector<CTexture*> textures;
@@ -446,7 +446,7 @@ void CResourceManager::UnloadAllTexturesOnLevelUnload()
 		return;
 
 	// Ensure no background texture load tasks hold raw CTexture* pointers before unloading
-	extern xr_task_group textures_load_tasks;
+	extern xr_dedicated_task_group textures_load_tasks;
 	textures_load_tasks.wait();
 
     xrCriticalSectionGuard guard(creationGuard);
