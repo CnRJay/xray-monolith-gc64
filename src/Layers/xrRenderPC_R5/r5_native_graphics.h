@@ -124,7 +124,8 @@ public:
 	xrDX12::CDx12NativeTexture2D* GetExposureTex() { return m_exposureOutTex.IsValid() ? &m_exposureOutTex : nullptr; }
 
 	// Tier 4: Native Compute 6-Mip Karis Dual-Kawase Bloom composited additively onto scene
-	void DispatchAndExportBloom(xrDX12::CDx12RenderTarget* sceneRt, u32 dstWidth, u32 dstHeight, bool isSVP);
+	void DispatchAndExportBloom(xrDX12::CDx12RenderTarget* sceneRt, xrDX12::CDx12RenderTarget* emissiveRt,
+		xrDX12::CDx12RenderTarget* mvRt, u32 dstWidth, u32 dstHeight, bool isSVP);
 
 	// Tier 5: 256-Bin Log-Luminance Histogram Auto-Exposure
 	bool DispatchAndExportHistogramExposure(xrDX12::CDx12RenderTarget* bloomLumRt,

@@ -1263,7 +1263,8 @@ void CNativeGraphics::DispatchAndApplyTAA(CDx12RenderTarget* sceneRt, CDx12Rende
 	m_taaHistoryValid = true;
 }
 
-void CNativeGraphics::DispatchAndExportBloom(CDx12RenderTarget* sceneRt, u32 dstWidth, u32 dstHeight, bool isSVP)
+void CNativeGraphics::DispatchAndExportBloom(CDx12RenderTarget* sceneRt, CDx12RenderTarget* emissiveRt,
+	CDx12RenderTarget* mvRt, u32 dstWidth, u32 dstHeight, bool isSVP)
 {
 	if (!ps_r4_native_graphics || !ps_r4_native_bloom || !m_hizBuiltThisFrame ||
 		!sceneRt || !m_shared || !m_shared->csBloomDown || !m_shared->csBloomUp || !m_shared->psBloomExport)
@@ -1272,14 +1273,18 @@ void CNativeGraphics::DispatchAndExportBloom(CDx12RenderTarget* sceneRt, u32 dst
 	const auto& RE = Device.m_rt_env;
 	float envThreshold = 1.05f;
 	float envExposure = 1.0f;
+	float skyScale = 1.0f;
 	if (ps_ssfx_bloom_use_presets && RE.valid)
 	{
-		envThreshold = clampr(RE.bloom_threshold * 0.28f, 0.55f, 2.2f);
+		// Weather configs give the threshold on a 1..10 log scale. Map it to linear scene brightness
+		// (3.5 = middle grey, 10 = tonemapper white) to match the recovered highlights in the shader.
+		envThreshold = 0.18f * powf(2.0f, (clampr(RE.bloom_threshold, 1.0f, 10.0f) - 3.5f) * (6.064f / 6.5f));
+		skyScale = clampr(RE.bloom_sky_intensity / 0.6f, 0.0f, 4.0f);
 		envExposure = clampr(RE.bloom_exposure * 0.35f, 0.35f, 2.2f);
 	}
 
-	const float threshold = clampr(ps_r4_native_bloom_threshold * (ps_ssfx_bloom_use_presets ? (envThreshold / 1.05f) : 1.0f), 0.25f, 3.5f);
-	const float softKnee = threshold * 0.45f;
+	const float threshold = clampr(ps_r4_native_bloom_threshold * (ps_ssfx_bloom_use_presets ? (envThreshold / 1.05f) : 1.0f), 0.45f, 6.0f);
+	const float softKnee = threshold * 0.5f;
 	const float intensity = clampr(ps_r4_native_bloom_intensity * envExposure * (isSVP ? 0.70f : 1.0f), 0.0f, 3.5f);
 	const float filterRadius = clampr(ps_ssfx_bloom_2.x > 0.1f ? (ps_ssfx_bloom_2.x * 0.42f) : 1.15f, 0.75f, 1.65f);
 
@@ -1305,12 +1310,21 @@ void CNativeGraphics::DispatchAndExportBloom(CDx12RenderTarget* sceneRt, u32 dst
 		const u32 dstH = m_bloomH[m];
 
 		m_cbData.vMisc.z = (m == 0) ? 1.0f : 0.0f;
+		m_cbData.vMisc.w = skyScale;
 		m_cbData.vBloomParams.set(threshold, softKnee, intensity, filterRadius);
 		m_cbData.vBloomPass.set(float(srcW), float(srcH), float(dstW), float(dstH));
 
-		SSrvBind srvs[1] = { (m == 0) ? SSrvBind::FromRT(sceneRt) : SSrvBind::FromTex2D(m_bloomDownTex[m - 1]) };
+		SSrvBind srvs[4] = { (m == 0) ? SSrvBind::FromRT(sceneRt) : SSrvBind::FromTex2D(m_bloomDownTex[m - 1]) };
+		if (m == 0)
+		{
+			if (emissiveRt)
+				srvs[1] = SSrvBind::FromRT(emissiveRt);
+			srvs[2] = SSrvBind::FromTex2D(m_hizTex);
+			if (mvRt)
+				srvs[3] = SSrvBind::FromRT(mvRt);
+		}
 		SUavBind uavs[1] = { SUavBind::FromTex2D(m_bloomDownTex[m]) };
-		DispatchCS(m_shared->csBloomDown.get(), UploadFrameCB(), {}, srvs, 1, uavs, 1, smps, 1,
+		DispatchCS(m_shared->csBloomDown.get(), UploadFrameCB(), {}, srvs, 4, uavs, 1, smps, 1,
 			(dstW + 7u) / 8u, (dstH + 7u) / 8u, 1u);
 	}
 

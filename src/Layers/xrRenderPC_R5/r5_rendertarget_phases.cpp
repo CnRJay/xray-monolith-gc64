@@ -2080,7 +2080,7 @@ void CRenderTarget::phase_combine()
 		if (rt_ssfx_bloom1)
 			clear_rt_neutral(rt_ssfx_bloom1, 0.0f, 0.0f, 0.0f, 0.0f);
 		if (!svp_pass || ps_r__svp_bloom)
-			m_native_gfx->DispatchAndExportBloom(gen0Rt, Width, Height, svp_pass);
+			m_native_gfx->DispatchAndExportBloom(gen0Rt, rtPtr(rt_ssfx_bloom_emissive), mvRt, Width, Height, svp_pass);
 	}
 	else if (RImplementation.o.ssfx_bloom && s_ssfx_bloom)
 	{

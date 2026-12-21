@@ -947,7 +947,16 @@ void CRender::RenderSubmit()
 	RCache.set_Stencil(TRUE, D3DCMP_ALWAYS, 0x01, 0xff, 0xff, D3DSTENCILOP_KEEP, D3DSTENCILOP_REPLACE, D3DSTENCILOP_KEEP);
 	RCache.set_CullMode(CULL_CCW);
 	RCache.set_ColorWriteEnable();
-	GMBase.r_dsgraph_render_emissive(true);
+	const bool bloomEmissive = TargetMain->rt_ssfx_bloom_emissive &&
+		(o.ssfx_bloom || (ps_r4_native_graphics && ps_r4_native_bloom));
+	GMBase.r_dsgraph_render_emissive(!bloomEmissive);
+	if (bloomEmissive)
+	{
+		// Draw it again on its own so bloom can make lamps and signs glow (matches R4)
+		TargetMain->clear_rt_neutral(TargetMain->rt_ssfx_bloom_emissive, 0.0f, 0.0f, 0.0f, 0.0f);
+		TargetMain->u_setrt(TargetMain->rt_ssfx_bloom_emissive, nullptr, nullptr, TargetMain->baseZB);
+		GMBase.r_dsgraph_render_emissive(true, ps_r__ssfx_bloom_hud != 0);
+	}
 	svp_stats::section_end(svp_stats::SEC_MAIN_EMISSIVE);
 	dxDev.WriteGpuTimestamp(TS_SunEnd);
 
