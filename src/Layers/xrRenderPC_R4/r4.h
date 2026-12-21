@@ -206,6 +206,7 @@ public:
 		Fvector sun_dir = { 0, 0, 0 };
 		u64 caster_sig = 0;
 		bool casters_still = false;
+		bool reused = false; // kept as is this frame
 	} m_cascade1_cache, m_cascade2_cache;
 	CascadeCache* sun_cascade_cache(u32 cascade_ind);
 	const ref_rt& sun_cascade_smap(u32 cascade_ind);
