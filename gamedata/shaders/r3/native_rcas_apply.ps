@@ -41,7 +41,9 @@ float4 main(PSIn i) : SV_Target
     g_MotionVectors.GetDimensions(mvW, mvH, mvS);
     if (mvW > 0 && mvH > 0)
     {
-        int2 mvP = clamp(int2(mvUv * float2(mvW, mvH)), int2(0, 0), int2(mvW, mvH) - 1);
+        int2 mvP = (vTaaParams.x <= 1.5f && int(mvW) == dstDims.x && int(mvH) == dstDims.y)
+            ? p
+            : clamp(int2(mvUv * float2(mvW, mvH)), int2(0, 0), int2(mvW, mvH) - 1);
         skipMask = g_MotionVectors.Load(mvP, 0).w;
     }
 #else
@@ -49,7 +51,9 @@ float4 main(PSIn i) : SV_Target
     g_MotionVectors.GetDimensions(mvW, mvH);
     if (mvW > 0 && mvH > 0)
     {
-        int2 mvP = clamp(int2(mvUv * float2(mvW, mvH)), int2(0, 0), int2(mvW, mvH) - 1);
+        int2 mvP = (vTaaParams.x <= 1.5f && int(mvW) == dstDims.x && int(mvH) == dstDims.y)
+            ? p
+            : clamp(int2(mvUv * float2(mvW, mvH)), int2(0, 0), int2(mvW, mvH) - 1);
         skipMask = g_MotionVectors.Load(int3(mvP, 0)).w;
     }
 #endif
@@ -81,7 +85,7 @@ float4 main(PSIn i) : SV_Target
     float fL = Luma(f);
     float hL = Luma(h);
 
-    // Standard AMD RCAS noise damping (-0.5 preserves fine surface texture detail while suppressing 1px grain)
+    // Standard AMD RCAS noise damping (-0.5 preserves fine foliage/texture detail while suppressing 1px grain)
     float nz = 0.25f * (bL + dL + fL + hL) - eL;
     float maxL = max(max(bL, dL), max(eL, max(fL, hL)));
     float minL = min(min(bL, dL), min(eL, min(fL, hL)));
@@ -89,20 +93,20 @@ float4 main(PSIn i) : SV_Target
     nz = saturate(abs(nz) / max(contrast, 1e-4f));
     nz = -0.50f * nz + 1.0f;
 
-    // Taper sharpening on harsh high-contrast silhouettes (fences, wires, roof trusses against sky)
-    // so edges stay smoothly anti-aliased while low/mid-contrast surface textures (concrete, brick, rust) stay crisp.
-    float edgeDamp = 1.0f - 0.65f * smoothstep(0.18f, 0.55f, contrast);
+    // Gentle taper ONLY on extreme high-contrast silhouettes (dark structures against bright sky)
+    // so mid-contrast details (poppies, foliage, fences, brick) keep full crisp RCAS sharpening.
+    float edgeDamp = 1.0f - 0.30f * smoothstep(0.45f, 0.85f, contrast);
 
     float3 mn4 = min(min(b, d), min(f, h));
     float3 mx4 = max(max(b, d), max(f, h));
 
-    // Proper AMD FidelityFX RCAS per-channel anti-ringing lobe clamp (includes center pixel e)
+    // AMD FidelityFX RCAS per-channel anti-ringing lobe clamp (includes center pixel e)
     float3 hitMin = min(mn4, e) / max(4.0f * mx4, 1e-4f);
     float3 hitMax = (1.0f - max(mx4, e)) / min(4.0f * mn4 - 4.0f, -1e-4f);
     float3 lobeRGB = max(-hitMin, hitMax);
-    float lobe = max(-0.1875f, min(max(lobeRGB.r, max(lobeRGB.g, lobeRGB.b)), 0.0f));
+    float lobe = max(-0.22f, min(max(lobeRGB.r, max(lobeRGB.g, lobeRGB.b)), 0.0f));
 
-    // Scale lobe by user sharpness, noise damping, and high-contrast edge taper
+    // Scale lobe by user sharpness, noise damping, and gentle extreme-contrast guard
     float w = lobe * sharpness * nz * edgeDamp;
     float3 sharpened = (w * (b + d + f + h) + e) / max(4.0f * w + 1.0f, 1e-4f);
 

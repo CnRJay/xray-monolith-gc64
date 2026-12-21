@@ -1310,12 +1310,12 @@ static class ssfx_jitter : public R_constant_setup
 			if (engineTemporalActive)
 			{
 				float jx = 0.0f, jy = 0.0f;
-				GetUpscalerHalton16Px(f, jx, jy);
-				// Native 100% TAA uses a tighter 0.75x sub-pixel Halton span to preserve distant surface
-				// texture sharpness while DLSS/FSR keep full [-0.5, +0.5] px span required by their SDKs.
-				const float jitterScale = (ps_r4_upscaler == 1) ? 0.75f : 1.0f;
-				jx *= jitterScale;
-				jy *= jitterScale;
+				// Native 100% TAA uses a tight 4-phase RGSS sub-pixel jitter (4-frame lock-in,
+				// razor-sharp textures & diagonal wires) while DLSS/FSR keep full 16-phase Halton.
+				if (ps_r4_upscaler == 1)
+					GetNativeTaaJitterPx(f, jx, jy);
+				else
+					GetUpscalerHalton16Px(f, jx, jy);
 				// DirectX / Streamline / FSR projection jitter convention:
 				// O.hpos.xy += ssfx_jitter.xy * O.hpos.w  ==>  pixel_jittered = pixel_unjittered + (+jx, -jy)
 				// Matches gbuffer_stage.h (pos2d -= ssfx_jitter.xy * (screen_res.x, -screen_res.y) * 0.5)
