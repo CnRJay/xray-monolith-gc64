@@ -471,6 +471,7 @@ void CRender::level_Unload()
 		TargetMain->s_ssfx_terrain.destroy();
 	for (sun::cascade& cascade : m_sun_cascades)
 		cascade.GMCascade.clear();
+	m_cascade1_cache.valid = false;
 	m_cascade2_cache.valid = false;
 	smap_cache_invalidate();
 

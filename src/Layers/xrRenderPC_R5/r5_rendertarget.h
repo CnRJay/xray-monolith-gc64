@@ -148,6 +148,7 @@ public:
 	// Shadow Maps
 	ref_rt rt_smap_surf;
 	ref_rt rt_smap_depth;
+	ref_rt rt_smap_depth_mid;
 	ref_rt rt_smap_depth_far;
 	ref_rt rt_smap_cache; // persistent 2x1 static light shadow depth cache page (main target only)
 	ref_rt rt_smap_depth_minmax;

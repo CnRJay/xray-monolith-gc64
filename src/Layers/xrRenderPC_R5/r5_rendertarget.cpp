@@ -116,6 +116,7 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 		const u32 dispW = DisplayWidth > 0 ? DisplayWidth : dwWidth;
 		const u32 dispH = DisplayHeight > 0 ? DisplayHeight : dwHeight;
 		rt_smap_depth.create(r2_RT_smap_depth, smapSize, smapSize, D3DFMT_D24S8);
+		rt_smap_depth_mid.create("$user$smap_depth_mid", smapSize, smapSize, D3DFMT_D24S8);
 		rt_smap_depth_far.create("$user$smap_depth_far", smapSize, smapSize, D3DFMT_D24S8);
 		if (smapSize <= 4096)
 			rt_smap_cache.create("$user$smap_cache", smapSize * 2, smapSize, D3DFMT_D24S8);
@@ -1001,6 +1002,8 @@ void CRenderTarget::ensure_neutral_rts_cleared()
 	// Initialize shadow depth + stencil planes so DX12 NOT_ZEROED heaps are always valid
 	if (rt_smap_depth && rt_smap_depth->pZRT)
 		clear_dsv(rt_smap_depth->pZRT, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0);
+	if (rt_smap_depth_mid && rt_smap_depth_mid->pZRT)
+		clear_dsv(rt_smap_depth_mid->pZRT, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0);
 	if (rt_smap_depth_far && rt_smap_depth_far->pZRT)
 		clear_dsv(rt_smap_depth_far->pZRT, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0);
 	if (rt_smap_cache && rt_smap_cache->pZRT)
