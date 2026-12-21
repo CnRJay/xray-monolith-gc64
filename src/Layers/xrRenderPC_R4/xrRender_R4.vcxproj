@@ -819,6 +819,7 @@
     <ClCompile Include="r2_test_hw.cpp" />
     <ClCompile Include="r4.cpp" />
     <ClCompile Include="svp_target.cpp" />
+    <ClCompile Include="scope_opening.cpp" />
     <ClCompile Include="svp_optics.cpp" />
     <ClCompile Include="svp_nearblur.cpp" />
     <ClCompile Include="svp_nvg.cpp" />

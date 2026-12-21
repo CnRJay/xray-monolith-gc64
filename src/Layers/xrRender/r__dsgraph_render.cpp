@@ -875,7 +875,7 @@ void CDSGraphManager::r_dsgraph_render_hud(bool _clear)
 		RCache.set_RT(NULL, 0);
 		RCache.set_RT(NULL, 1);
 		RCache.set_RT(NULL, 2);
-		RCache.set_RT(RImplementation.o.dx10_msaa ? NULL : RImplementation.Target->rt_ssfx_temp->pRT, 3);
+		RCache.set_RT(RImplementation.Target->scope_opening_begin(), 3);
 
 		initializer.SetHudMode();
 		if (mask) r_dsgraph_render_hud_mask(RGraph.mapScopeHUD, _clear);
@@ -1075,7 +1075,15 @@ void CDSGraphManager::r_dsgraph_render_emissive(bool clear, bool renderHUD)
 			RGraph.mapHUDSorted.Emissive.clear();
 		return;
 	}
-	
+
+#if RENDER == R_R4
+	// with PIP off the lens hides the weapon behind it, keep its glowing sights hidden there too
+	const bool close_opening = RImplementation.Target->scope_opening_ready()
+		&& (!RGraph.mapHUDSorted.Emissive.empty() || (renderHUD && !RGraph.mapHUDSorted.Sorted.empty()));
+	if (close_opening)
+		RImplementation.Target->scope_opening_depth(false);
+#endif
+
 	const bool objective_hud = svp_objective_hud_window();
 	const bool frozen_hud = svp_exact_hud_pose_window();
 	CHudInitializer initializer(!objective_hud);
@@ -1097,6 +1105,10 @@ void CDSGraphManager::r_dsgraph_render_emissive(bool clear, bool renderHUD)
 	s_svp_objective_hud_bucket = nullptr;
 
 	RImplementation.rmNormal();
+#if RENDER == R_R4
+	if (close_opening)
+		RImplementation.Target->scope_opening_depth(true);
+#endif
 #endif
 }
 

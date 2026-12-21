@@ -216,6 +216,7 @@ public:
 
 	// Screen Space Shaders Stuff
 	ref_rt rt_tempzb;
+	ref_rt rt_scope_opening; // 3DSS lens opening mask, main target with PIP off
 	ref_rt rt_ssfx;
 	ref_rt rt_ssfx_temp;
 	ref_rt rt_ssfx_temp2;
@@ -285,6 +286,8 @@ public:
 
 	ref_shader s_ssfx_water;
 	ref_shader s_ssfx_water_blur;
+	ref_shader s_scope_opening_depth;
+	u32 m_scope_opening_frame = u32(-1);
 	ref_shader s_ssfx_water_ssr;
 	ref_shader s_ssfx_ao;
 	ref_shader s_ssfx_special_pos;
@@ -604,6 +607,9 @@ public:
 	void smap_cache_triangle(ID3D11DepthStencilView* dsv, ID3D11PixelShader* ps_new,
 		ID3D11ShaderResourceView* srv_new, ID3D11DepthStencilState* depth_state = nullptr);
 	void phase_smap_spot_tsh(light* L);
+	ID3DRenderTargetView* scope_opening_begin();
+	bool scope_opening_ready() const;
+	void scope_opening_depth(bool restore);
 	void phase_accumulator();
 	void phase_vol_accumulator();
 	void shadow_direct(light* L, u32 dls_phase);
