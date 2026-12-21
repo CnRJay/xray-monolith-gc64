@@ -27,6 +27,7 @@
 #include "InventoryBox.h"
 #include "player_hud.h"
 #include "../xrEngine/xr_input.h"
+#include "../xrEngine/svp_gameplay_cvars.h"
 #include "flare.h"
 #include "CustomDetector.h"
 #include "clsid_game.h"
@@ -470,13 +471,17 @@ void CActor::IR_OnMouseMove(int dx, int dy)
 	// pip when the SVP is active the main view stays wide, so first-eye sensitivity must track the SVP
 	// zoom fov instead of C->f_fov, off (no SVP) keeps the stock C->f_fov so mouse feel is unchanged
 	float ratio = C->f_fov / g_fov;
+	float aim_fov = C->f_fov;
 	if (cam_active == eacFirstEye && Device.true_pip_on && Device.m_SecondViewport.IsSVPActive())
 	{
 		// the curve exponent shapes the zoom response, 1 rides the svp fov, 0 goes flat,
 		// the multiplier trims the whole scoped feel
 		extern float g_svp_sens, g_svp_sens_curve;
-		ratio = powf(currentFOV(true) / g_fov, g_svp_sens_curve) * g_svp_sens;
+		aim_fov = currentFOV(true);
+		ratio = powf(aim_fov / g_fov, g_svp_sens_curve) * g_svp_sens;
 	}
+	if (IsZoomAimingMode() && aim_fov > EPS)
+		ratio *= zoom_sens_multiplier(g_fov / aim_fov);
     float scale = ratio * (psMouseSens * sens_multiple) * psMouseSensScale / 50.f / LookFactor;
 	if (dx)
 	{
