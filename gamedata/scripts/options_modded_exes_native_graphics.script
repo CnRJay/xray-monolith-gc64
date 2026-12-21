@@ -42,6 +42,7 @@ local _full = filter_false(page {
 	line {},
 
 	-- Exposure, Shadow Stabilization, Clustered Lights & Bloom
+	{ id = "title_lighting", type = "title", text = "ui_mm_native_graphics_header_lighting", align = "l", clr = { 255, 220, 200, 150 } },
 	get_item_if_exists(list_bool { id = "r4_native_exposure", def = "1" }),
 	get_item_if_exists(list_bool { id = "r4_native_shadow_stab", def = "1" }),
 	get_item_if_exists(list_bool { id = "r4_clustered_lights", def = "1" }),
@@ -60,6 +61,7 @@ local _full = filter_false(page {
 	line {},
 
 	-- Ambient Occlusion, Contact Shadows & Global Illumination
+	{ id = "title_ao", type = "title", text = "ui_mm_native_graphics_header_ao", align = "l", clr = { 255, 220, 200, 150 } },
 	get_item_if_exists(list_bool { id = "r4_native_gtao", def = "1" }),
 	get_item_if_exists(list {
 		id = "r4_native_gtao_quality",
@@ -83,7 +85,13 @@ local _full = filter_false(page {
 
 	line {},
 
+	{ id = "title_contact", type = "title", text = "ui_mm_native_graphics_header_contact", align = "l", clr = { 255, 220, 200, 150 } },
 	get_item_if_exists(list_bool { id = "r4_native_contact_shadows", def = "1" }),
+	get_item_if_exists(track {
+		id = "r4_native_contact_shadows_strength",
+		def = 1.0,
+		step = 0.05,
+	}),
 	get_item_if_exists(list {
 		id = "r4_native_contact_shadows_quality",
 		def = "1",
@@ -98,14 +106,10 @@ local _full = filter_false(page {
 		def = 1.0,
 		step = 0.05,
 	}),
-	get_item_if_exists(track {
-		id = "r4_native_contact_shadows_strength",
-		def = 1.0,
-		step = 0.05,
-	}),
 
 	line {},
 
+	{ id = "title_gi", type = "title", text = "ui_mm_native_graphics_header_gi", align = "l", clr = { 255, 220, 200, 150 } },
 	get_item_if_exists(list_bool { id = "r4_native_world_gi", def = "1" }),
 	get_item_if_exists(track {
 		id = "r4_native_world_gi_intensity",
@@ -116,6 +120,7 @@ local _full = filter_false(page {
 	line {},
 
 	-- 3D Froxel Volumetrics
+	{ id = "title_fog", type = "title", text = "ui_mm_native_graphics_header_fog", align = "l", clr = { 255, 220, 200, 150 } },
 	get_item_if_exists(list_bool { id = "r4_volumetric_froxels", def = "1" }),
 	get_item_if_exists(list {
 		id = "r4_volumetric_quality",
@@ -160,6 +165,7 @@ local _full = filter_false(page {
 	line {},
 
 	-- Reflections, Volumetric Storm Rain & GPU Wind-Field
+	{ id = "title_ssr", type = "title", text = "ui_mm_native_graphics_header_ssr", align = "l", clr = { 255, 220, 200, 150 } },
 	get_item_if_exists(list_bool { id = "r4_native_ssr", def = "1" }),
 	get_item_if_exists(list {
 		id = "r4_native_ssr_quality",
@@ -188,6 +194,7 @@ local _full = filter_false(page {
 
 	line {},
 
+	{ id = "title_weather", type = "title", text = "ui_mm_native_graphics_header_weather", align = "l", clr = { 255, 220, 200, 150 } },
 	get_item_if_exists(list_bool { id = "r4_native_rain", def = "1" }),
 	get_item_if_exists(track {
 		id = "r4_native_rain_intensity",
