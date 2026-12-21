@@ -120,8 +120,7 @@ bool CRenderTarget::svp_nearblur_pass()
 
 			auto unbindPsSrvs = [&]()
 			{
-				RCache.set_Element(nullptr);
-				RCache.set_Textures(nullptr);
+				RCache.InvalidatePSResources(4);
 #if defined(USE_DX11)
 				SRVSManager.SetPSResource(0, nullptr);
 				SRVSManager.SetPSResource(1, nullptr);
@@ -152,10 +151,17 @@ bool CRenderTarget::svp_nearblur_pass()
 			const u32 tileH = rt_svp_nb_tile0->dwHeight;
 			const float rTiles = _min(ceilf(maxR / 16.f) + 1.f, float(_max(tileW, tileH)));
 
+			auto bindElemAndTextures = [](ref_selement& E)
+			{
+				RCache.set_Element(E);
+				if (E && !E->passes.empty() && E->passes[0] && E->passes[0]->T)
+					RCache.set_Textures(E->passes[0]->T);
+			};
+
 			// Pass 1A: 4x4 block max CoC (Width x Height -> q4W x q4H)
 			unbindPsSrvs();
 			u_setrt(q4W, q4H, rt_svp_nb_q4->pRT, nullptr, nullptr, nullptr);
-			RCache.set_Element(s_svp_nearblur_tile->E[1]);
+			bindElemAndTextures(s_svp_nearblur_tile->E[1]);
 			RCache.set_c("svp_nearblur_params", focus, k, maxR, md);
 			RCache.set_c("svp_nb_tile_params", w, h, rTiles, 0.f);
 			drawFsTri(float(q4W), float(q4H));
@@ -164,7 +170,7 @@ bool CRenderTarget::svp_nearblur_pass()
 			unbindPsSrvs();
 			bindTileSrc(rt_svp_nb_q4);
 			u_setrt(tileW, tileH, rt_svp_nb_tile0->pRT, nullptr, nullptr, nullptr);
-			RCache.set_Element(s_svp_nearblur_tile->E[1]);
+			bindElemAndTextures(s_svp_nearblur_tile->E[1]);
 			RCache.set_c("svp_nearblur_params", focus, k, maxR, md);
 			RCache.set_c("svp_nb_tile_params", float(q4W), float(q4H), rTiles, 1.f);
 			drawFsTri(float(tileW), float(tileH));
@@ -173,7 +179,7 @@ bool CRenderTarget::svp_nearblur_pass()
 			unbindPsSrvs();
 			bindTileSrc(rt_svp_nb_tile0);
 			u_setrt(tileW, tileH, rt_svp_nb_tile1->pRT, nullptr, nullptr, nullptr);
-			RCache.set_Element(s_svp_nearblur_tile->E[1]);
+			bindElemAndTextures(s_svp_nearblur_tile->E[1]);
 			RCache.set_c("svp_nearblur_params", focus, k, maxR, md);
 			RCache.set_c("svp_nb_tile_params", float(tileW), float(tileH), rTiles, 2.f);
 			drawFsTri(float(tileW), float(tileH));
@@ -182,7 +188,7 @@ bool CRenderTarget::svp_nearblur_pass()
 			unbindPsSrvs();
 			bindTileSrc(rt_svp_nb_tile1);
 			u_setrt(tileW, tileH, rt_svp_nb_tile0->pRT, nullptr, nullptr, nullptr);
-			RCache.set_Element(s_svp_nearblur_tile->E[1]);
+			bindElemAndTextures(s_svp_nearblur_tile->E[1]);
 			RCache.set_c("svp_nearblur_params", focus, k, maxR, md);
 			RCache.set_c("svp_nb_tile_params", float(tileW), float(tileH), rTiles, 3.f);
 			drawFsTri(float(tileW), float(tileH));
@@ -191,7 +197,7 @@ bool CRenderTarget::svp_nearblur_pass()
 			unbindPsSrvs();
 			bindTileSrc(rt_svp_nb_tile0);
 			u_setrt(Width, Height, rt_secondVP->pRT, nullptr, nullptr, nullptr);
-			RCache.set_Element(s_svp_nearblur->E[1]);
+			bindElemAndTextures(s_svp_nearblur->E[1]);
 			// set_c is stateful, screen_res must be the SVP dims for the SV_Position uv
 			RCache.set_c("screen_res", w, h, 1.f / w, 1.f / h);
 			RCache.set_c("svp_nearblur_params", focus, k, maxR, md);
