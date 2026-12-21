@@ -18,6 +18,7 @@
 #include "../xrRender/light_db.h"
 #include "../xrRender/LightTrack.h"
 #include "../xrRender/r_sun_cascades.h"
+#include "../xrRender/sun_caster_watch.h"
 
 #include "../../xrEngine/irenderable.h"
 #include "../../xrEngine/fmesh.h"
@@ -204,13 +205,13 @@ public:
 		Fvector cam_pos = { 0, 0, 0 };
 		Fvector cam_dir = { 0, 0, 1 };
 		Fvector sun_dir = { 0, 0, 0 };
-		u64 caster_sig = 0;
 		bool casters_still = false;
 		bool reused = false; // kept as is this frame
 	} m_cascade1_cache, m_cascade2_cache;
 	CascadeCache* sun_cascade_cache(u32 cascade_ind);
 	const ref_rt& sun_cascade_smap(u32 cascade_ind);
 	void note_sun_casters(u32 cascade_ind);
+	sun_caster_watch m_sun_casters;
 
 	CFrustum rainwet_cull_frustum;
 	Fvector3 rainwet_cull_COP;

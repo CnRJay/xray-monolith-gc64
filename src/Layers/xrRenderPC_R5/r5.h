@@ -16,6 +16,7 @@
 #include "../xrRender/LightTrack.h"
 #include "../xrRender/r_sun_cascades.h"
 #include "../xrRender/FBasicVisual.h"
+#include "../xrRender/sun_caster_watch.h"
 #include "../xrRenderPC_R4/smap_allocator.h"
 #include "r5_rendertarget.h"
 
@@ -193,13 +194,13 @@ public:
 		Fvector cam_pos{ 0, 0, 0 };
 		Fvector cam_dir{ 0, 0, 1 };
 		Fvector sun_dir{ 0, 0, 0 };
-		u64 caster_sig = 0;
 		bool casters_still = false;
 		bool reused = false; // kept as is this frame
 	} m_cascade1_cache, m_cascade2_cache;
 	CascadeCache* sun_cascade_cache(u32 cascade_ind);
 	ref_rt& sun_cascade_smap(u32 cascade_ind);
 	void note_sun_casters(u32 cascade_ind);
+	sun_caster_watch m_sun_casters;
 
 	// Per-cascade light-NDC Z bounds [zNear, zFar] for tight receiver cuboid accumulation
 	Fvector2 m_sun_cascade_zrecv[3] = { { 0.0f, 1.0f }, { 0.0f, 1.0f }, { 0.0f, 1.0f } };

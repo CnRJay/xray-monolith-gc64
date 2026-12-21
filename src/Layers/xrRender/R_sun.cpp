@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "../../xrEngine/igame_persistent.h"
 #include "../../xrEngine/irenderable.h"
+#include "../../xrEngine/xr_object.h"
 #include "FBasicVisual.h"
 
 #include "R_sun_support.h"
@@ -114,31 +115,19 @@ const ref_rt& CRender::sun_cascade_smap(u32 cascade_ind)
 	return (cascade_ind == m_sun_cascades.size() - 1) ? TargetMain->rt_smap_depth_far : TargetMain->rt_smap_depth_mid;
 }
 
-// Reusing the middle cascade under a moving character makes it flicker with its own stale shadow,
-// so record whether any caster in it moved. Casters close to the camera are lit by the near cascade.
+shared_str sun_caster_watch::name_of(CObject* object)
+{
+	return object ? object->cName() : shared_str("unnamed object");
+}
+
 void CRender::note_sun_casters(u32 cascade_ind)
 {
 	if (cascade_ind != 1 || !sun_cascade_cache(cascade_ind))
 		return;
 
-	const float nearDist = m_sun_cascades[0].size * 0.4f;
-	u64 sig = 14695981039346656037ull;
-	for (const ISpatialShared& spatial : m_sun_cascades[cascade_ind].GMCascade.lstRenderables)
-	{
-		if (!spatial || spatial->spatial.sphere.P.distance_to_sqr(Device.vCameraPosition) < nearDist * nearDist)
-			continue;
-		IRenderable* renderable = spatial->dcast_Renderable();
-		if (!renderable)
-			continue;
-		sig = (sig ^ u64(size_t(renderable))) * 1099511628211ull;
-		u32 words[16];
-		static_assert(sizeof(words) == sizeof(Fmatrix), "unexpected matrix size");
-		CopyMemory(words, &renderable->renderable.xform, sizeof(words));
-		for (u32 w : words)
-			sig = (sig ^ w) * 1099511628211ull;
-	}
-	m_cascade1_cache.casters_still = (sig == m_cascade1_cache.caster_sig);
-	m_cascade1_cache.caster_sig = sig;
+	const sun::cascade& cascade = m_sun_cascades[cascade_ind];
+	m_cascade1_cache.casters_still = m_sun_casters.update(cascade.GMCascade.lstRenderables, ViewBase,
+		m_sun_cascades[0].size * 0.4f, cascade.size, float(o.smapsize));
 }
 
 void CRender::extract_sun_cascades()
@@ -396,7 +385,11 @@ bool CRender::prepare_sun_cascade(u32 cascade_ind)
 		const float camMoveSq = Device.vCameraPosition.distance_to_sqr(cache->cam_pos);
 		const float dirDot = Device.vCameraDirection.dotproduct(cache->cam_dir);
 		const float sunDot = fuckingsun->direction.dotproduct(cache->sun_dir);
-		if (age < maxAge && camMoveSq < maxMoveSq && dirDot >= minDirDot && sunDot > 0.99999f)
+		const bool viewStill = camMoveSq < maxMoveSq && dirDot >= minDirDot && sunDot > 0.99999f;
+		const bool reuse = age < maxAge && viewStill;
+		if (!isFarCascade)
+			m_sun_casters.report(reuse, cache->casters_still, viewStill);
+		if (reuse)
 		{
 			cache->reused = true;
 			cascade.xform = cache->xform;
