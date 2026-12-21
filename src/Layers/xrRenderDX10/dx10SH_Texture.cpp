@@ -266,16 +266,21 @@ void CTexture::apply_load(u32 dwStage)
 
 void CTexture::ProcessStaging()
 {
-	std::lock_guard<std::mutex> lock(m_staging_mutex);
-	if (!m_loaded_as_staging.load(std::memory_order_acquire) || !pSurface)
+	if (!m_loaded_as_staging.load(std::memory_order_acquire))
 		return;
 
 #if defined(USE_DX11)
 	// ProcessStaging() calls HW.pContext->CopyResource() on the non-thread-safe D3D11
-	// immediate context. Drain the decoupled Render Thread if called off the Render Thread.
+	// immediate context. Drain the decoupled Render Thread BEFORE acquiring m_staging_mutex;
+	// locking first would AB-BA deadlock if the Render Thread enters ProcessStaging() on this
+	// same texture during RenderSubmit().
 	if (!CRenderThread::IsOnRenderThread() && Device.IsDecoupledRenderBusy())
 		Device.FlushRenderThread();
 #endif
+
+	std::lock_guard<std::mutex> lock(m_staging_mutex);
+	if (!m_loaded_as_staging.load(std::memory_order_acquire) || !pSurface)
+		return;
 
 	ID3DBaseTexture* pTargetSurface = 0;
 
