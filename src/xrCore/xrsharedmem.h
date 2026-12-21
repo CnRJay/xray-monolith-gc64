@@ -131,8 +131,8 @@ public:
 
 	void create(u32 dwCRC, u32 dwLength, T* ptr)
 	{
+		// dock() returns with dwReference already incremented under container cs.
 		smem_value* v = g_pSharedMemoryContainer->dock(dwCRC, dwLength * sizeof(T), ptr);
-		if (0 != v) v->dwReference.fetch_add(1, std::memory_order_relaxed);
 		_dec();
 		p_ = v;
 	}

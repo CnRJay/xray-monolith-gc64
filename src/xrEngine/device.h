@@ -258,7 +258,7 @@ public:
 	xr_delegate<void()> ParticleWorkerCallback;
 	xr_delegate<void()> ModelDefferClear;
 
-	bool isRendering;
+	std::atomic<bool> isRendering{ false };
 
 	// CPU stamps of one frame for the perf hub, written only while frame_record_on
 	// Each field has one writer, and the hub reads them after the join

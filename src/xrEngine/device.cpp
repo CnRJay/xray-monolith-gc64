@@ -812,7 +812,6 @@ void CRenderDevice::on_idle()
 
 		// Sync barrier: join Frame N-1 Render Thread and Frame N secondary game tasks.
 		FlushRenderThread();
-		Device.isRendering = false;
 
 		if (record)
 			frame_record.join[0] = CPU::QPC();
@@ -826,6 +825,7 @@ void CRenderDevice::on_idle()
 			secondary_tasks.wait();
 			if (timed) svp_stats_join_ms = join_timer.GetElapsed_ms_f();
 		}
+		Device.isRendering = false;
 		if (record)
 		{
 			frame_record.join[1] = CPU::QPC();
@@ -1172,15 +1172,15 @@ void CRenderDevice::on_idle()
 	STOP_PROFILE;
 
     // TODO: Try to move this upper
+	Device.isRendering = true;
+	Device.LuaGCDone = false;
+	Device.LuaGCCount = 0;
+
     secondary_tasks.run(&XRay::Engine::PreRenderPostTransformsThread);
 	if (mt_calc_bones)
 		secondary_tasks.run(&XRay::Engine::CalculateBonesThread);
 	else
 		XRay::Engine::CalculateBonesThread();
-
-	Device.isRendering = true;
-	Device.LuaGCDone = false;
-	Device.LuaGCCount = 0;
 
 	secondary_tasks.run(&XRay::Engine::GameThread);
 
@@ -1210,8 +1210,6 @@ void CRenderDevice::on_idle()
 	Statistic->RenderTOTAL_Real.FrameEnd();
 	Statistic->RenderTOTAL.accum = Statistic->RenderTOTAL_Real.accum;
 #endif 
-	Device.isRendering = false;
-
 	if (record)
 		frame_record.join[0] = CPU::QPC();
 	{
@@ -1224,6 +1222,9 @@ void CRenderDevice::on_idle()
 		secondary_tasks.wait();
 		if (timed) svp_stats_join_ms = join_timer.GetElapsed_ms_f();
 	}
+	Device.isRendering = false;
+	if (Device.ModelDefferClear)
+		Device.ModelDefferClear();
 	if (record)
 	{
 		frame_record.join[1] = CPU::QPC();
