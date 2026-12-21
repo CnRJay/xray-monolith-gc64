@@ -9,11 +9,11 @@
 <br />
 
 <p>
-  <a href="https://github.com/CnRJay/xray-monolith-gc64/releases/latest">
-    <img src="https://img.shields.io/github/v/release/CnRJay/xray-monolith-gc64?include_prereleases&style=for-the-badge&logo=github&color=2ea043&label=Latest%20Release" alt="Latest Release" />
+  <a href="https://github.com/CnRJay/NextRay-Engine/releases/latest">
+    <img src="https://img.shields.io/github/v/release/CnRJay/NextRay-Engine?include_prereleases&style=for-the-badge&logo=github&color=2ea043&label=Latest%20Release" alt="Latest Release" />
   </a>
-  <a href="https://github.com/CnRJay/xray-monolith-gc64/releases">
-    <img src="https://img.shields.io/github/downloads/CnRJay/xray-monolith-gc64/total?style=for-the-badge&color=0969da&label=Downloads" alt="Downloads" />
+  <a href="https://github.com/CnRJay/NextRay-Engine/releases">
+    <img src="https://img.shields.io/github/downloads/CnRJay/NextRay-Engine/total?style=for-the-badge&color=0969da&label=Downloads" alt="Downloads" />
   </a>
   <img src="https://img.shields.io/badge/DirectX%2011-x64-0078D4?style=for-the-badge" alt="DirectX 11 x64" />
   <img src="https://img.shields.io/badge/LuaJIT%202.1-GC64-4B32C3?style=for-the-badge" alt="LuaJIT 2.1 GC64" />
@@ -23,7 +23,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/CnRJay/xray-monolith-gc64/releases/latest"><b>Download</b></a>
+  <a href="https://github.com/CnRJay/NextRay-Engine/releases/latest"><b>Download</b></a>
   &nbsp;&nbsp;|&nbsp;&nbsp;
   <a href="#highlights"><b>Features</b></a>
   &nbsp;&nbsp;|&nbsp;&nbsp;
@@ -153,7 +153,7 @@ Higher FPS, smoother combat, faster loading, 64-bit script memory, 3D volumetric
 1. **Back up** your existing `bin/` and `gamedata/` folders in your Anomaly root directory (optional, in case you want to roll back or required if you manually install loose mods into `ANOMALY/gamedata/` without MO2).
 2. **Delete your existing `ANOMALY/gamedata/` folder** (MO2 / G.A.M.M.A. users):
    - *All MO2 / G.A.M.M.A. mods live in `GAMMA/mods/`, not in `ANOMALY/gamedata/`. Deleting `ANOMALY/gamedata/` before extracting prevents leftover scripts or shaders from older engine builds or earlier betas (like removed scope/shader files) from causing conflicts.*
-3. **Download** the release `.zip` from the [Releases page](https://github.com/CnRJay/xray-monolith-gc64/releases):
+3. **Download** the release `.zip` from the [Releases page](https://github.com/CnRJay/NextRay-Engine/releases):
    - **`STALKER-Anomaly-DX11_<tag>.zip`** (Recommended): Standard release build with profiling turned off for best FPS (includes NVIDIA Streamline / DLSS 4.5 and AMD FSR 3.1.2 support).
    - **`STALKER-Anomaly-ProfiledDX11_<tag>.zip`** (Optional): Includes Optick CPU/GPU profiling (`prof_capture`) for benchmarking and bug reports.
 4. **Extract** `bin/` and `gamedata/` directly into your **Anomaly root folder** (e.g. `C:\Games\ANOMALY\`), overwriting files in `bin/` when prompted.
