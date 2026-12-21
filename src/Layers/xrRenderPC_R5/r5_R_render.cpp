@@ -1706,6 +1706,14 @@ void CRender::render_forward()
 	// Priority-1 alpha/particles (campfire flames, smoke, glass) + strict-sorted + Rain + HUD
 	// (Water is rendered just before forward pass inside phase_combine via Native PBR Water or fallback;
 	//  3DSS / True PIP scopes & reflex sights are composited in phase_3DSSReticle inside phase_combine)
+	const bool svpFwdCull = (Target == TargetSVP && ps_r__svp_cull != 0);
+	if (svpFwdCull)
+	{
+		const auto& svp_mat = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.matrices[1] : Device.matrices[1];
+		Fmatrix svp_full;
+		svp_full.mul(svp_mat.mProject, svp_mat.mView);
+		CDSGraphManager::svp_cull_begin(svp_full, true);
+	}
 	GMBase.r_dsgraph_render_static(1, fwd_clear);
 	const bool busFwd = (Target == TargetMain) && GMBase.bus_mask_runs();
 	if (busFwd)
@@ -1713,6 +1721,8 @@ void CRender::render_forward()
 	GMBase.r_dsgraph_render_dynamic(1, fwd_clear);
 	GMBase.fade_render(fwd_clear);
 	GMBase.r_dsgraph_render_sorted(false);
+	if (svpFwdCull)
+		CDSGraphManager::svp_cull_end();
 	if (busFwd)
 		GMBase.r_dsgraph_render_bus_forward();
 
