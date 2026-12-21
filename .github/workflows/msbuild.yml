@@ -6,17 +6,19 @@ run-name: >-
 on:
   push:
     branches:
+      - "main"
       - "all-in-one-vs2022-wpo"
       - "feat/**"
     tags:
       - "v*"
   pull_request:
     branches:
+      - "main"
       - "all-in-one-vs2022-wpo"
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Optional version tag to publish as a GitHub Release (e.g. v0.3.0). Leave empty for a CI build only."
+        description: "Optional version tag to publish as a GitHub Release (e.g. v1.0.7). Leave empty for a CI build only."
         required: false
         default: ""
         type: string
@@ -37,20 +39,80 @@ jobs:
     runs-on: windows-2025-vs2026
 
     steps:
-      - name: Configure Pagefile
-        uses: al-cheb/configure-pagefile-action@v1.3
-        with:
-          minimum-size: 8GB
-          maximum-size: 8GB
-          disk-root: "C:"
-
       - name: Checkout repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
+          submodules: recursive
+          fetch-depth: 0
 
-      - name: Init submodules
-        uses: snickerbockers/submodules-init@v4
+      - name: Cache MSBuild intermediates & libs (DX11)
+        uses: actions/cache@v6
+        with:
+          path: |
+            _build/intermediate/DX11
+            _build/_game/bin_dbg/x64/Release/*.lib
+            _build/_game/bin_dbg/x64/Release/*.pdb
+            _build/lib/ReleaseR4
+          key: msbuild-dx11-v1-${{ hashFiles('src/Common.props', 'src/**/*.vcxproj') }}-${{ github.sha }}
+          restore-keys: |
+            msbuild-dx11-v1-${{ hashFiles('src/Common.props', 'src/**/*.vcxproj') }}-
+
+      - name: Sync source mtimes for incremental MSBuild
+        shell: python
+        run: |
+          import os, pathlib, shutil, subprocess, time
+
+          int_dir = pathlib.Path("_build/intermediate/DX11")
+          sha_file = int_dir / ".cached_sha"
+          cached_sha = sha_file.read_text().strip() if sha_file.exists() else ""
+
+          valid_cache = False
+          if cached_sha:
+              rc = subprocess.run(["git", "cat-file", "-e", f"{cached_sha}^{{commit}}"]).returncode
+              valid_cache = (rc == 0)
+
+          if not valid_cache:
+              if int_dir.exists():
+                  shutil.rmtree(int_dir, ignore_errors=True)
+              print("No matching incremental cache; running clean DX11 build.")
+          else:
+              # Set all tracked source files older than cached objects, then touch only files changed since cached_sha.
+              now = time.time()
+              oldest_obj = now
+              for p in int_dir.rglob("*.obj"):
+                  try:
+                      mt = p.stat().st_mtime
+                      if mt < oldest_obj:
+                          oldest_obj = mt
+                  except OSError:
+                      pass
+              base_mtime = min(oldest_obj, now) - 120.0
+
+              tracked = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0")
+              for raw in tracked:
+                  if not raw:
+                      continue
+                  fp = raw.decode("utf-8", errors="ignore")
+                  if os.path.isfile(fp):
+                      try:
+                          os.utime(fp, (base_mtime, base_mtime))
+                      except OSError:
+                          pass
+
+              changed = subprocess.check_output(["git", "diff", "--name-only", "-z", cached_sha, "HEAD"]).split(b"\0")
+              touched = 0
+              for raw in changed:
+                  if not raw:
+                      continue
+                  fp = raw.decode("utf-8", errors="ignore")
+                  if os.path.isfile(fp):
+                      try:
+                          os.utime(fp, (now, now))
+                          touched += 1
+                      except OSError:
+                          pass
+              print(f"Incremental build from cached SHA {cached_sha[:9]}: touched {touched} changed file(s).")
 
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v3
@@ -62,27 +124,36 @@ jobs:
         working-directory: ${{ env.GITHUB_WORKSPACE }}
         run: msbuild ${{ env.SOLUTION_FILE_PATH }} /p:Configuration=DX11 /p:Platform=x64 /m /nologo /v:minimal
 
+      - name: Record cached commit SHA
+        shell: python
+        run: |
+          import pathlib, subprocess
+          sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          p = pathlib.Path("_build/intermediate/DX11/.cached_sha")
+          p.parent.mkdir(parents=True, exist_ok=True)
+          p.write_text(sha)
+
       - name: Upload DX11 Executable
-        uses: actions/upload-artifact@v4.6.0
+        uses: actions/upload-artifact@v7
         with:
           name: DX11_exe
           path: ./_build/_game/bin_dbg/*.exe
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
 
       - name: Zip DX11 PDB
         run: |
           Push-Location "./_build/_game/bin_dbg"
-          Compress-Archive -DestinationPath "STALKER-Anomaly-DX11_pdb.zip" -Path "./*.pdb"
+          7z a -tzip -mx=5 "STALKER-Anomaly-DX11_pdb.zip" "*.pdb"
           Pop-Location
 
       - name: Upload DX11 PDB
-        uses: actions/upload-artifact@v4.6.0
+        uses: actions/upload-artifact@v7
         with:
           name: DX11_pdb
           path: ./_build/_game/bin_dbg/*.zip
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
 
   build_profiled_dx11:
     if: >-
@@ -92,20 +163,79 @@ jobs:
     runs-on: windows-2025-vs2026
 
     steps:
-      - name: Configure Pagefile
-        uses: al-cheb/configure-pagefile-action@v1.3
-        with:
-          minimum-size: 8GB
-          maximum-size: 8GB
-          disk-root: "C:"
-
       - name: Checkout repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
+          submodules: recursive
+          fetch-depth: 0
 
-      - name: Init submodules
-        uses: snickerbockers/submodules-init@v4
+      - name: Cache MSBuild intermediates & libs (ProfiledDX11)
+        uses: actions/cache@v6
+        with:
+          path: |
+            _build/intermediate/ProfiledDX11
+            _build/_game/bin_dbg/x64/Release/*.lib
+            _build/_game/bin_dbg/x64/Release/*.pdb
+            _build/lib/ProfiledDX11
+          key: msbuild-profileddx11-v1-${{ hashFiles('src/Common.props', 'src/**/*.vcxproj') }}-${{ github.sha }}
+          restore-keys: |
+            msbuild-profileddx11-v1-${{ hashFiles('src/Common.props', 'src/**/*.vcxproj') }}-
+
+      - name: Sync source mtimes for incremental MSBuild
+        shell: python
+        run: |
+          import os, pathlib, shutil, subprocess, time
+
+          int_dir = pathlib.Path("_build/intermediate/ProfiledDX11")
+          sha_file = int_dir / ".cached_sha"
+          cached_sha = sha_file.read_text().strip() if sha_file.exists() else ""
+
+          valid_cache = False
+          if cached_sha:
+              rc = subprocess.run(["git", "cat-file", "-e", f"{cached_sha}^{{commit}}"]).returncode
+              valid_cache = (rc == 0)
+
+          if not valid_cache:
+              if int_dir.exists():
+                  shutil.rmtree(int_dir, ignore_errors=True)
+              print("No matching incremental cache; running clean ProfiledDX11 build.")
+          else:
+              now = time.time()
+              oldest_obj = now
+              for p in int_dir.rglob("*.obj"):
+                  try:
+                      mt = p.stat().st_mtime
+                      if mt < oldest_obj:
+                          oldest_obj = mt
+                  except OSError:
+                      pass
+              base_mtime = min(oldest_obj, now) - 120.0
+
+              tracked = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0")
+              for raw in tracked:
+                  if not raw:
+                      continue
+                  fp = raw.decode("utf-8", errors="ignore")
+                  if os.path.isfile(fp):
+                      try:
+                          os.utime(fp, (base_mtime, base_mtime))
+                      except OSError:
+                          pass
+
+              changed = subprocess.check_output(["git", "diff", "--name-only", "-z", cached_sha, "HEAD"]).split(b"\0")
+              touched = 0
+              for raw in changed:
+                  if not raw:
+                      continue
+                  fp = raw.decode("utf-8", errors="ignore")
+                  if os.path.isfile(fp):
+                      try:
+                          os.utime(fp, (now, now))
+                          touched += 1
+                      except OSError:
+                          pass
+              print(f"Incremental build from cached SHA {cached_sha[:9]}: touched {touched} changed file(s).")
 
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v3
@@ -117,27 +247,36 @@ jobs:
         working-directory: ${{ env.GITHUB_WORKSPACE }}
         run: msbuild ${{ env.SOLUTION_FILE_PATH }} /p:Configuration=ProfiledDX11 /p:Platform=x64 /m /nologo /v:minimal
 
+      - name: Record cached commit SHA
+        shell: python
+        run: |
+          import pathlib, subprocess
+          sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          p = pathlib.Path("_build/intermediate/ProfiledDX11/.cached_sha")
+          p.parent.mkdir(parents=True, exist_ok=True)
+          p.write_text(sha)
+
       - name: Upload ProfiledDX11 Executable
-        uses: actions/upload-artifact@v4.6.0
+        uses: actions/upload-artifact@v7
         with:
           name: ProfiledDX11_exe
           path: ./_build/_game/bin_dbg/*.exe
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
 
       - name: Zip ProfiledDX11 PDB
         run: |
           Push-Location "./_build/_game/bin_dbg"
-          Compress-Archive -DestinationPath "STALKER-Anomaly-ProfiledDX11_pdb.zip" -Path "./*.pdb"
+          7z a -tzip -mx=5 "STALKER-Anomaly-ProfiledDX11_pdb.zip" "*.pdb"
           Pop-Location
 
       - name: Upload ProfiledDX11 PDB
-        uses: actions/upload-artifact@v4.6.0
+        uses: actions/upload-artifact@v7
         with:
           name: ProfiledDX11_pdb
           path: ./_build/_game/bin_dbg/*.zip
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
 
   release:
     if: >-
@@ -148,11 +287,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      actions: write
 
     steps:
       - name: Checkout repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Resolve Release Tag
         id: ver
@@ -163,7 +301,6 @@ jobs:
             TAG="${GITHUB_REF#refs/tags/}"
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "prerelease=false" >> "$GITHUB_OUTPUT"
           echo "title=NextRay Engine ${TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Extract Changelog Notes
@@ -177,7 +314,6 @@ jobs:
           if changelog.exists():
               lines = changelog.read_text(encoding="utf-8").splitlines()
               tag = __import__("os").environ["RELEASE_TAG"].lstrip("v")
-              # Prefer matching version header (e.g. ## [0.3.0]), fall back to first ## section
               def extract(target_prefix=None):
                   capture = False
                   out = []
@@ -203,7 +339,7 @@ jobs:
           Path("release_notes.md").write_text((notes + quick_install) if notes else quick_install.lstrip(), encoding="utf-8")
 
       - name: Download artifacts
-        uses: actions/download-artifact@v4.1.8
+        uses: actions/download-artifact@v8
 
       - name: Fetch NVIDIA Streamline 2.14.16 & DLSS 310.9.16 Runtime DLLs
         run: |
@@ -251,20 +387,25 @@ jobs:
           cd ..
 
       - name: Publish Release
-        uses: softprops/action-gh-release@v2.3.2
-        with:
-          files: |
-            STALKER-Anomaly-DX11_*.zip
-            STALKER-Anomaly-ProfiledDX11_*.zip
-            pdb/*.zip
-          tag_name: "${{ steps.ver.outputs.tag }}"
-          name: "${{ steps.ver.outputs.title }}"
-          prerelease: ${{ steps.ver.outputs.prerelease == 'true' }}
-          body_path: release_notes.md
-          generate_release_notes: true
-          token: "${{ secrets.GITHUB_TOKEN }}"
-
-      - name: Remove build artifacts
-        uses: c-hive/gha-remove-artifacts@v1.2.0
-        with:
-          age: "1 second"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.ver.outputs.tag }}
+          RELEASE_TITLE: ${{ steps.ver.outputs.title }}
+        run: |
+          set -euo pipefail
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release edit "${RELEASE_TAG}" --title "${RELEASE_TITLE}" --notes-file release_notes.md --prerelease=false
+            gh release upload "${RELEASE_TAG}" \
+              STALKER-Anomaly-DX11_*.zip \
+              STALKER-Anomaly-ProfiledDX11_*.zip \
+              pdb/*.zip \
+              --clobber
+          else
+            gh release create "${RELEASE_TAG}" \
+              STALKER-Anomaly-DX11_*.zip \
+              STALKER-Anomaly-ProfiledDX11_*.zip \
+              pdb/*.zip \
+              --title "${RELEASE_TITLE}" \
+              --notes-file release_notes.md \
+              --generate-notes
+          fi
