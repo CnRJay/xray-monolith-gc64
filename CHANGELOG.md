@@ -18,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed rain drops landing on the scope lens while you are indoors
 - Fixed the gun disappearing from True PIP scopes when a laser is mounted on the top rail
 - Fixed glowing iron sights showing through the scope with True PIP off
+- Fixed the Quality Preset in Advanced Graphics always jumping back to Custom after you pick one
 - Fixed patches of ground staying dry with hard straight edges in the rain
 - Fixed saves taking minutes to load on big mod lists
 - Fixed a false freeze report in the log every time the game starts
