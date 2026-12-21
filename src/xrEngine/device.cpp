@@ -407,25 +407,52 @@ namespace
 }
 
 CTimer FreezeTimer;
+static std::atomic<DWORD> g_primaryThreadId{ 0 };
 void mt_FreezeThread(void *ptr) {
 	float freezetime = 0.f;
+	float dumpTimeMs = 0.f;
 	float repeatcheck = 500.f;
+	bool dumpedThisFreeze = false;
 
 	while (true)
 	{
 		PROF_EVENT(PROF_CAT(Debug));
 
-		if (g_loading_events.size())
+		const bool isLoading = !g_loading_events.empty();
+		if (isLoading)
+		{
 			freezetime = 25000.0f;
+			dumpTimeMs = 45000.0f;
+		}
 		else
+		{
 			freezetime = 5000.0f;
+			dumpTimeMs = 15000.0f;
+		}
 
 		repeatcheck = 500.f;
 
 		START_PROFILE("Check timer", PROF_CAT(Debug));
-		if (FreezeTimer.GetElapsed_sec()*1000.f > freezetime)
+		const float elapsedMs = FreezeTimer.GetElapsed_sec() * 1000.f;
+		if (elapsedMs < 2000.f)
 		{
-			xrLogger::FlushLog();
+			dumpedThisFreeze = false;
+		}
+		else if (elapsedMs > freezetime)
+		{
+			if (!dumpedThisFreeze && elapsedMs > dumpTimeMs && !IsDebuggerPresent())
+			{
+				dumpedThisFreeze = true;
+				string256 hdr;
+				xr_sprintf(hdr, sizeof(hdr),
+					"FREEZE DETECTED (%.1fs without frame, %s) - dumping active thread call stacks",
+					elapsedMs * 0.001f, isLoading ? "loading" : "gameplay");
+				LogAllThreadsStackTrace(hdr, g_primaryThreadId.load(std::memory_order_relaxed));
+			}
+			else
+			{
+				xrLogger::FlushLog();
+			}
 			repeatcheck = 5000.f;
 		}
 		STOP_PROFILE;
@@ -1339,6 +1366,7 @@ void CRenderDevice::Run()
 	g_bLoaded = FALSE;
 	Log("Starting engine...");
 	thread_name("X-RAY Primary thread");
+	g_primaryThreadId.store(GetCurrentThreadId(), std::memory_order_relaxed);
 	// Startup timers and calculate timer delta
 	dwTimeGlobal = 0;
 	Timer_MM_Delta = 0;
