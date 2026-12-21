@@ -41,6 +41,9 @@ extern "C" void XR_EARLY_INIT();
 
 //---------------------------------------------------------------------
 #define XRAY_MONOLITH_VERSION "X-Ray Monolith v1.5.3"
+#ifndef NEXTRAY_ENGINE_VERSION
+#define NEXTRAY_ENGINE_VERSION "v1.0.7"
+#endif
 ENGINE_API CInifile* pGameIni = NULL;
 BOOL g_bIntroFinished = FALSE;
 extern void Intro(void* fn);
@@ -1213,6 +1216,31 @@ int APIENTRY WinMain_impl(HINSTANCE hInstance,
 
 	compute_build_id();
 	Core._initialize("xray", NULL, TRUE, fsgame[0] ? fsgame : NULL);
+	{
+		LPCSTR buildRenderer =
+#if defined(STATIC_RENDERER_R5)
+			"DX12"
+#elif defined(STATIC_RENDERER_R4)
+			"DX11"
+#elif defined(STATIC_RENDERER_R3)
+			"DX10"
+#elif defined(STATIC_RENDERER_R2)
+			"DX9"
+#elif defined(STATIC_RENDERER_R1)
+			"DX8"
+#else
+			"Multi-Renderer"
+#endif
+		;
+		LPCSTR buildProfile =
+#if defined(XRCORE_PROFILER)
+			", Profiled"
+#else
+			""
+#endif
+		;
+		Msg("NextRay Engine %s (%s%s, built %s %s)", NEXTRAY_ENGINE_VERSION, buildRenderer, buildProfile, __DATE__, __TIME__);
+	}
 	renderdoc_initialize();
 
 	InitSettings();
