@@ -106,6 +106,11 @@ bool CRenderTarget::svp_nearblur_pass()
 
 			auto drawFsTri = [](float tw, float th)
 			{
+#if defined(USE_DX12)
+				// the vertex shader maps full scope pixels, u_setrt shrank the viewport to the small target
+				CRenderTarget* T = RImplementation.Target;
+				T->set_viewport_size(HW.pContext, float(T->Width), float(T->Height));
+#endif
 				u32 Offset = 0;
 				const float d_Z = EPS_S, d_W = 1.f;
 				const u32 C = color_rgba(255, 255, 255, 255);
