@@ -1102,7 +1102,7 @@ void CDxrManagerDX12::UpdateDynamicTLAS(const std::vector<SDxrDynamicInstance>& 
 		std::memset(&d, 0, sizeof(d));
 		CopyFmatrixToDxrTransform(di.xform, d.Transform);
 		d.InstanceID = instCount;
-		d.InstanceMask = 0xFFu;
+		d.InstanceMask = 0xFEu; // Rough stand-in shapes, hidden from reflections (mask 0x01)
 		// Faces point inwards so the object inside does not shadow itself (the capsule is already built that way)
 		d.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE |
 			(di.proxyType == 0u ? D3D12_RAYTRACING_INSTANCE_FLAG_NONE : D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_FRONT_COUNTERCLOCKWISE);

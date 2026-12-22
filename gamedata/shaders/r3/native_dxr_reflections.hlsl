@@ -251,7 +251,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     }
 
     uint frameMod64 = uint(vSsrExtra.z);
-    float4 noise = stbnTex.Load(int4(id.x & 31u, id.y & 31u, (isHud || isPuddle) ? 0 : (frameMod64 & 63u), 0));
+    float4 noise = stbnTex.Load(int4(id.x & 31u, id.y & 31u, isHud ? 0 : (frameMod64 & 63u), 0));
     float3 reflDir;
     if (isHud || isPuddle)
     {
@@ -407,7 +407,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         if (g_scene.vSceneFlags.z != 0u)
         {
             RayQuery<RAY_FLAG_NONE> q;
-            q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFFu, ray);
+            q.TraceRayInline(tlas, RAY_FLAG_NONE, 0x01u, ray);
             while (q.Proceed())
             {
                 if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
@@ -432,7 +432,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         else
         {
             RayQuery<RAY_FLAG_CULL_NON_OPAQUE> q;
-            q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFFu, ray);
+            q.TraceRayInline(tlas, RAY_FLAG_NONE, 0x01u, ray);
             q.Proceed();
             if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
             {
@@ -581,11 +581,12 @@ void CSResolve(uint3 id : SV_DispatchThreadID)
     float3 centerN = DxrUnpackViewNormal(gpos.xy, isStereo);
     float3 sumRgb = cRaw.rgb * 4.0f;
     float sumW = 4.0f;
-    float3 minRgb = cRaw.rgb;
-    float3 maxRgb = cRaw.rgb;
+    float4 minC = float4(cRaw.rgb, weight);
+    float4 maxC = minC;
 
-    // Mirror puddles (roughness < 0.05) and DLSS-RR keep razor-sharp 1-tap crispness; rougher surfaces blur proportionally
-    int radius = (dlssRR || roughness < 0.06f) ? 0 : ((roughness > 0.25f) ? 2 : 1);
+    // Mirror puddles stay sharp and only average over time, rougher surfaces also blur. DLSS-RR does its own filtering
+    const bool mirror = roughness < 0.06f;
+    int radius = dlssRR ? 0 : ((roughness > 0.25f) ? 2 : 1);
     if (radius > 0)
     {
         float invZTol = 1.0f / max(centerZ * 0.04f, 0.05f);
@@ -608,12 +609,15 @@ void CSResolve(uint3 id : SV_DispatchThreadID)
                 float wR = exp(-abs(sm.g - roughness) * 8.0f);
                 float w = wZ * wN * wR * ((dx == 0 || dy == 0) ? 2.0f : 1.0f);
                 float3 sr = rawTex.Load(int3(p, 0)).rgb;
-                sumRgb += sr * w;
-                sumW += w;
+                if (!mirror)
+                {
+                    sumRgb += sr * w;
+                    sumW += w;
+                }
                 if (w > 0.25f)
                 {
-                    minRgb = min(minRgb, sr);
-                    maxRgb = max(maxRgb, sr);
+                    minC = min(minC, float4(sr, sm.r));
+                    maxC = max(maxC, float4(sr, sm.r));
                 }
             }
         }
@@ -637,10 +641,11 @@ void CSResolve(uint3 id : SV_DispatchThreadID)
                 float4 hist = histTex.SampleLevel(smpLinear, prevUv, 0.0f);
                 if (hist.a > 0.005f)
                 {
-                    float3 pad = max(abs(maxRgb - minRgb) * 0.25f, float3(0.04f, 0.04f, 0.04f));
-                    float3 clampedHist = clamp(hist.rgb, max(minRgb - pad, 0.0f), maxRgb + pad);
-                    float effBlend = temporalW * lerp(0.55f, 1.0f, smoothstep(0.05f, 0.35f, roughness));
-                    resolved = lerp(resolved, clampedHist, effBlend);
+                    float4 pad = max((maxC - minC) * 0.25f, 0.04f);
+                    float4 clampedHist = clamp(hist, max(minC - pad, 0.0f), maxC + pad);
+                    float effBlend = temporalW * (mirror ? 1.0f : lerp(0.55f, 1.0f, smoothstep(0.05f, 0.35f, roughness)));
+                    resolved = lerp(resolved, clampedHist.rgb, effBlend);
+                    weight = lerp(weight, clampedHist.a, effBlend);
                 }
             }
         }
