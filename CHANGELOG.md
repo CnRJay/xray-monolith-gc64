@@ -23,6 +23,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed glowing iron sights showing through the scope with True PIP off
 - Fixed wet ground flashing white near the edges of the screen when you look around
 - Fixed the shadow of the PDA and detectors floating in front of your body shadow
+- Fixed a crash when a mutant could not find a path to its target
 - Fixed the Quality Preset in Advanced Graphics always jumping back to Custom after you pick one
 - Fixed patches of ground staying dry with hard straight edges in the rain
 - Fixed saves taking minutes to load on big mod lists
