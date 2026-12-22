@@ -182,11 +182,26 @@ CUIWindow::CUIWindow()
 #endif
 }
 
+static xrCriticalSection& message_links_cs()
+{
+	static xrCriticalSection cs;
+	return cs;
+}
+
 CUIWindow::~CUIWindow()
 {
 	VERIFY(!(GetParent()&&IsAutoDelete()));
 
 	erase_capture_subtree(this);
+
+	// scripts can point a control at a window that does not own it, so drop both links
+	SetMessageTarget(NULL);
+	{
+		xrCriticalSectionGuard guard(message_links_cs());
+		for (CUIWindow* source : m_message_sources)
+			source->m_pMessageTarget = NULL;
+		m_message_sources.clear();
+	}
 
 	//if (m_pHint)
 	//	xr_delete(m_pHint);
@@ -891,6 +906,19 @@ void CUIWindow::ResetAll()
 	{
 		(*it)->Reset();
 	}
+}
+
+void CUIWindow::SetMessageTarget(CUIWindow* pWindow)
+{
+	xrCriticalSectionGuard guard(message_links_cs());
+	if (m_pMessageTarget && m_pMessageTarget != this)
+	{
+		xr_vector<CUIWindow*>& sources = m_pMessageTarget->m_message_sources;
+		sources.erase(std::remove(sources.begin(), sources.end(), this), sources.end());
+	}
+	m_pMessageTarget = pWindow;
+	if (pWindow && pWindow != this)
+		pWindow->m_message_sources.push_back(this);
 }
 
 CUIWindow* CUIWindow::GetMessageTarget()
