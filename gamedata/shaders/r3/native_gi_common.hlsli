@@ -12,7 +12,6 @@ cbuffer NativeWorldGICB : register(b0)
     row_major float4x4 mProj;
 
     float4 vScreenParams;   // x = W, y = H, z = 1/W, w = 1/H
-    float4 vHalfParams;     // x = halfW, y = halfH, z = 1/halfW, w = 1/halfH
     float4 vProjParams;     // x = P00, y = P11, z = P20, w = P21
 
     // World-space integer-snapped clipmap centers + voxel sizes
@@ -26,11 +25,8 @@ cbuffer NativeWorldGICB : register(b0)
     float4 vSunDirWorld;    // xyz = dir TOWARD sun, w = sunActive (0/1)
     float4 vSunColor;       // rgb = linear sun radiance, w = rainDensity
     float4 vSkyColor;       // rgb = linear outdoor sky/hemi radiance, w = underground (0/1)
-    float4 vParams;         // x = intensity, y = frameIdx, z = numLights, w = inject into cascade 1 this frame (0/1)
+    float4 vParams;         // x = unused, y = frameIdx, z = numLights, w = inject into cascade 1 this frame (0/1)
     float4 vCascadeSel;     // x = activeCascade (0/1), y = forceClear (0/1), z = propagateBounce (decay pass: occupancy decay), w = decayRate
-
-    row_major float4x4 mPrevViewProj;
-    float4 vTemporal;       // x = history weight (0 = no history), y = noise slice, zw = unused
 };
 
 // Matches SNativeClusterLightGPU from CNativeLighting (view-space positions/dirs)
@@ -135,26 +131,6 @@ float3 WGI_TexelToWorld(uint3 texel, uint cascade)
     int3 offset = (int3(texel) - minCell) & mask;
     int3 worldCell = minCell + offset;
     return (float3(worldCell) + 0.5f) * vSize;
-}
-
-// Compute toroidal UVW for hardware 3D trilinear sampling (TextureAddress = WRAP!) + edge fade factor
-float WGI_WorldToWrapUVW(float3 worldPos, uint cascade, out float3 outUVW)
-{
-    float3 vSize = WGI_VoxelSize(cascade);
-    float3 origin = WGI_ClipOrigin(cascade);
-    float3 halfWorld = float3(float(WGI_GRID_XZ) * 0.5f, float(WGI_GRID_Y) * 0.5f, float(WGI_GRID_XZ) * 0.5f) * vSize;
-
-    float3 relNorm = abs(worldPos - origin) / halfWorld;
-    float maxRel = max(relNorm.x, max(relNorm.y, relNorm.z));
-    if (maxRel >= 0.97f)
-    {
-        outUVW = float3(0.0f, 0.0f, 0.0f);
-        return 0.0f;
-    }
-
-    float3 worldCoord = worldPos / (vSize * float3(float(WGI_GRID_XZ), float(WGI_GRID_Y), float(WGI_GRID_XZ)));
-    outUVW = frac(worldCoord);
-    return 1.0f - smoothstep(0.78f, 0.97f, maxRel);
 }
 
 #endif

@@ -549,7 +549,6 @@ private:
 public:
 	bool m_ssfx_sss_ext_valid = false;
 private:
-	bool m_ssfx_il_cleared = false;
 
 public:
 	CRenderTarget();

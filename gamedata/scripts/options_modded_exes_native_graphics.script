@@ -60,7 +60,7 @@ local _full = filter_false(page {
 
 	line {},
 
-	-- Ambient Occlusion, Contact Shadows & Global Illumination
+	-- Ambient Occlusion, Contact Shadows
 	{ id = "title_ao", type = "title", text = "ui_mm_native_graphics_header_ao", align = "l", clr = { 255, 220, 200, 150 } },
 	get_item_if_exists(list_bool { id = "r4_native_gtao", def = "1" }),
 	get_item_if_exists(list {
@@ -103,16 +103,6 @@ local _full = filter_false(page {
 	}),
 	get_item_if_exists(track {
 		id = "r4_native_contact_shadows_len",
-		def = 1.0,
-		step = 0.05,
-	}),
-
-	line {},
-
-	{ id = "title_gi", type = "title", text = "ui_mm_native_graphics_header_gi", align = "l", clr = { 255, 220, 200, 150 } },
-	get_item_if_exists(list_bool { id = "r4_native_world_gi", def = "1" }),
-	get_item_if_exists(track {
-		id = "r4_native_world_gi_intensity",
 		def = 1.0,
 		step = 0.05,
 	}),

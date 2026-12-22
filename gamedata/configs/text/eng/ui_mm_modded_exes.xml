@@ -1774,9 +1774,6 @@
 	<string id="ui_mm_native_graphics_header_contact">
 		<text>Contact Shadows</text>
 	</string>
-	<string id="ui_mm_native_graphics_header_gi">
-		<text>Global Illumination</text>
-	</string>
 	<string id="ui_mm_native_graphics_header_fog">
 		<text>Volumetric Fog</text>
 	</string>
@@ -1902,19 +1899,6 @@
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_contact_shadows_strength_desc">
 		<text>Controls how dark contact shadows appear on grass, props, terrain, and weapons.\nDefault: 1.0. (r4_native_contact_shadows_strength)</text>
-	</string>
-
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_world_gi">
-		<text>Global Illumination</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_world_gi_desc">
-		<text>Real-time 3D indirect bounce lighting that works even when light sources are off-screen, filling interiors with natural daylight and bouncing light from campfires and flashlights.\nPerformance impact: Medium. Default: On. (r4_native_world_gi)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_world_gi_intensity">
-		<text>Global Illumination Intensity</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_world_gi_intensity_desc">
-		<text>Controls the brightness of indirect bounce lighting.\nDefault: 1.0. (r4_native_world_gi_intensity)</text>
 	</string>
 
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_volumetric_froxels">
