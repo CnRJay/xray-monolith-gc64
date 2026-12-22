@@ -291,6 +291,11 @@ void CCustomDevice::OnAnimationEnd(u32 state)
 
 void CCustomDevice::UpdateXForm()
 {
+	// once per frame, so renderable_Render keeps the actor shadow offset
+	if (Device.dwFrame == dwXF_Frame)
+		return;
+	dwXF_Frame = Device.dwFrame;
+
 	CInventoryItem::UpdateXForm();
 }
 
