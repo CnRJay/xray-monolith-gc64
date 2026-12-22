@@ -12,10 +12,12 @@ static const float DXR_HIZ_SKY = 65000.0f;
 static const uint  DXR_SHARC_CAPACITY = 262144u;
 static const uint  DXR_SHARC_MASK     = 262143u;
 static const uint  DXR_INVALID_SRV    = 0xFFFFFFFFu;
+// InstanceID is the shape's first triangle in the shared index buffer, or this for stand-in shapes
+static const uint  DXR_PROXY_INSTANCE = 0xFFFFFFu;
 // Only faces turned towards the light cast shadows, same as the shadow maps
 static const uint  DXR_LIGHT_RAY_FLAGS = RAY_FLAG_CULL_FRONT_FACING_TRIANGLES;
 
-// 32-byte world-space DXR hit-surface vertex (matches CDxrManagerDX12::SDxrVertexGPU)
+// 32-byte DXR hit-surface vertex, in the space of its shape (matches CDxrManagerDX12::SDxrVertexGPU)
 struct DxrVertexGPU
 {
     float3 pos;
@@ -51,7 +53,7 @@ struct DxrSceneCBData
     float4 vWgiClip1Origin;   // xyz = origin, w = voxelXZ (2.0)
     float4 vWgiClip1Extra;    // x = voxelY (1.5), y = pad, z = pad, w = pad
 
-    uint4  vGeomIndices;      // x = vertsSrvIdx, y = indicesSrvIdx, z = matsSrvIdx, w = foliageIdxOffset
+    uint4  vGeomIndices;      // x = vertsSrvIdx, y = indicesSrvIdx, z = matsSrvIdx, w = pad
     uint4  vCacheIndices;     // x = sharcHashSrvIdx, y = sharcResolvedSrvIdx, z = worldLightsSrvIdx, w = worldLightCount
     uint4  vSceneFlags;       // x = hasHitSurface (0/1), y = hasSharc (0/1), z = enableAlphaTest (0/1), w = frameIndex
     float4 vCamPosPad;        // xyz = camera world pos, w = smpLinearWrapIdx (asfloat)
@@ -329,7 +331,7 @@ float4 DxrSharcQuery(float3 worldPos, float3 worldN, DxrSceneCBData scene)
 }
 
 // ============================================================================
-// Alpha-Tested Foliage Candidate Triangle Test (InstanceID == 1)
+// Alpha-Tested Foliage Candidate Triangle Test
 // ============================================================================
 bool DxrAlphaTestCandidate(
     uint instId,
@@ -341,14 +343,12 @@ bool DxrAlphaTestCandidate(
     if (scene.vSceneFlags.x == 0u || scene.vGeomIndices.x == DXR_INVALID_SRV ||
         scene.vGeomIndices.y == DXR_INVALID_SRV || scene.vGeomIndices.z == DXR_INVALID_SRV)
         return true;
-    if (instId != 1u)
-        return true;
 
     StructuredBuffer<DxrVertexGPU>   verts   = ResourceDescriptorHeap[scene.vGeomIndices.x];
     StructuredBuffer<uint>           indices = ResourceDescriptorHeap[scene.vGeomIndices.y];
     StructuredBuffer<DxrMaterialGPU> mats    = ResourceDescriptorHeap[scene.vGeomIndices.z];
 
-    uint baseIdx = scene.vGeomIndices.w + primIdx * 3u;
+    uint baseIdx = (instId + primIdx) * 3u;
     uint i0 = indices[baseIdx + 0u];
     uint i1 = indices[baseIdx + 1u];
     uint i2 = indices[baseIdx + 2u];
@@ -438,6 +438,7 @@ float3 DxrEvaluateHitSurface(
     uint instId,
     uint primIdx,
     float2 bary,
+    float3x3 worldToObj,
     float3 hitWorldPos,
     float3 rayDir,
     float hitT,
@@ -450,7 +451,7 @@ float3 DxrEvaluateHitSurface(
     float3 hitN = -rayDir;
     bool isFoliage = false;
 
-    if (scene.vSceneFlags.x != 0u && instId <= 1u &&
+    if (scene.vSceneFlags.x != 0u && instId != DXR_PROXY_INSTANCE &&
         scene.vGeomIndices.x != DXR_INVALID_SRV &&
         scene.vGeomIndices.y != DXR_INVALID_SRV &&
         scene.vGeomIndices.z != DXR_INVALID_SRV)
@@ -459,7 +460,7 @@ float3 DxrEvaluateHitSurface(
         StructuredBuffer<uint>           indices = ResourceDescriptorHeap[scene.vGeomIndices.y];
         StructuredBuffer<DxrMaterialGPU> mats    = ResourceDescriptorHeap[scene.vGeomIndices.z];
 
-        uint baseIdx = ((instId == 1u) ? scene.vGeomIndices.w : 0u) + primIdx * 3u;
+        uint baseIdx = (instId + primIdx) * 3u;
         uint i0 = indices[baseIdx + 0u];
         uint i1 = indices[baseIdx + 1u];
         uint i2 = indices[baseIdx + 2u];
@@ -473,7 +474,7 @@ float3 DxrEvaluateHitSurface(
         float3 n0 = DxrUnpackOctNormal(v0.packedNormal);
         float3 n1 = DxrUnpackOctNormal(v1.packedNormal);
         float3 n2 = DxrUnpackOctNormal(v2.packedNormal);
-        float3 interpN = n0 * w0 + n1 * bary.x + n2 * bary.y;
+        float3 interpN = mul(n0 * w0 + n1 * bary.x + n2 * bary.y, worldToObj);
         float nLenSq = dot(interpN, interpN);
         hitN = (nLenSq > 1e-5f) ? (interpN * rsqrt(nLenSq)) : float3(0.0f, 1.0f, 0.0f);
 
@@ -492,7 +493,7 @@ float3 DxrEvaluateHitSurface(
     }
     else
     {
-        // Dynamic prop or NPC capsule proxy (instId >= 2): warm neutral outdoor fabric/metal proxy
+        // Dynamic prop or NPC capsule proxy: warm neutral outdoor fabric/metal proxy
         hitN = normalize(float3(-rayDir.x, max(-rayDir.y, 0.35f), -rayDir.z));
         albedo = float3(0.24f, 0.23f, 0.21f);
     }

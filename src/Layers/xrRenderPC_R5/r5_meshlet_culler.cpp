@@ -12,6 +12,8 @@
 #include "../xrRenderDX12/dx12_backend.h"
 #include "../xrRenderDX12/dx12_pso_cache.h"
 #include "../xrRender/FVisual.h"
+#include "../xrRender/FTreeVisual.h"
+#include "../../xrEngine/fmesh.h"
 #include "../xrRender/xrRender_console.h"
 #include "../../xrCore/profiler.h"
 #include "../../3rd party/meshoptimizer/meshoptimizer.h"
@@ -19,8 +21,10 @@
 #include <tbb/parallel_for.h>
 #include <tbb/blocked_range.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <unordered_map>
 
 namespace
@@ -57,7 +61,7 @@ namespace
 		return false;
 	}
 
-	bool VisualIsAlphaTestedFoliage(const Fvisual* fv)
+	bool VisualIsAlphaTestedFoliage(const dxRender_Visual* fv)
 	{
 		if (!fv || !fv->shader)
 			return false;
@@ -76,7 +80,7 @@ namespace
 		return hasAref;
 	}
 
-	ref_texture ResolveVisualBaseTexture(const Fvisual* fv)
+	ref_texture ResolveVisualBaseTexture(const dxRender_Visual* fv)
 	{
 		if (!fv || !fv->shader)
 			return {};
@@ -116,7 +120,7 @@ namespace
 		return E && (E->flags.isLandscape || E->flags.bLandscape);
 	}
 
-	bool VisualMayBeTwoSided(const Fvisual* fv)
+	bool VisualMayBeTwoSided(const dxRender_Visual* fv)
 	{
 		if (!fv || !fv->shader)
 			return true;
@@ -129,7 +133,7 @@ namespace
 		return P->state->state->GetDesc().rasterizer.CullMode == D3D12_CULL_MODE_NONE;
 	}
 
-	bool VisualIsOpaqueSolidForHwShadow(const Fvisual* fv)
+	bool VisualIsOpaqueSolidForHwShadow(const dxRender_Visual* fv)
 	{
 		if (!fv || !fv->shader)
 			return false;
@@ -803,16 +807,17 @@ void CMeshletManagerDX12::BuildFromVisuals(
 		}
 	}
 
-	// Build DXR 1.1 static level BLAS + alpha-tested foliage BLAS + bindless hit-surface material tables
-	// (Captures ALL static MT_NORMAL & alpha-tested foliage visuals — including small < 256-tri architectural details!)
-	std::vector<CDxrManagerDX12::SDxrVertexGPU>    dxrOpaqueVerts;
-	std::vector<u32>                               dxrOpaqueIndices;
-	std::vector<CDxrManagerDX12::SDxrVertexGPU>    dxrFoliageVerts;
-	std::vector<u32>                               dxrFoliageIndices;
-	std::vector<CDxrManagerDX12::SDxrMaterialInit> dxrMaterials;
+	// Collect the level for ray tracing: all solid geometry as one shape, all alpha-tested geometry as another,
+	// and one shape per tree model that every copy of the tree shares
+	CDxrManagerDX12::SDxrLevelGeometry dxrGeometry;
+	auto& dxrMaterials = dxrGeometry.materials;
+	std::vector<u32> dxrSolidIndices, dxrAlphaIndices, dxrTreeIndices;
+	std::vector<CDxrManagerDX12::SDxrModel> dxrTreeModels;     // firstIndex counts from the first tree index
+	std::vector<CDxrManagerDX12::SDxrPlacement> dxrTrees;
 	if (xrDX12::CDx12Device::Instance().GetCaps().supportsRaytracing11)
 	{
 		std::unordered_map<const void*, u32> matLookup;
+		std::map<std::array<u32, 4>, u32> treeModels;
 		auto getOrAddMat = [&](const ref_texture& tex, u32 flags, float alphaRef) -> u32
 		{
 			const void* key = reinterpret_cast<const void*>(
@@ -833,15 +838,26 @@ void CMeshletManagerDX12::BuildFromVisuals(
 
 		for (dxRender_Visual* baseV : visuals)
 		{
-			// Only MT_NORMAL meshes are pre-baked in world space (MT_TREE_ST uses local-space FTreeVisual::xform!)
-			if (!baseV || baseV->Type != MT_NORMAL)
+			// MT_NORMAL is in world space, trees are in model space and placed with their own matrix
+			if (!baseV || (baseV->Type != MT_NORMAL && baseV->Type != MT_TREE_ST && baseV->Type != MT_TREE_PM))
 				continue;
-			const Fvisual* fv = static_cast<const Fvisual*>(baseV);
-			if (fv->iCount < 3u || (fv->iCount % 3u) != 0 || fv->vCount == 0)
+			const FTreeVisual* tree = baseV->Type != MT_NORMAL ? static_cast<const FTreeVisual*>(baseV) : nullptr;
+			const IRender_Mesh* fv = tree ? static_cast<const IRender_Mesh*>(tree) : static_cast<const Fvisual*>(baseV);
+			u32 iBase = fv->iBase, iCount = fv->iCount;
+			if (baseV->Type == MT_TREE_PM)
+			{
+				// The index range holds every detail level, the first one is the full model
+				const FSlideWindowItem* swi = static_cast<const FTreeVisual_PM*>(tree)->GetSWI();
+				if (!swi || swi->count == 0)
+					continue;
+				iBase += swi->sw[0].offset;
+				iCount = swi->sw[0].num_tris * 3u;
+			}
+			if (iCount < 3u || (iCount % 3u) != 0 || fv->vCount == 0)
 				continue;
 
-			const bool isAlphaFoliage = VisualIsAlphaTestedFoliage(fv);
-			const bool isOpaqueSolid = (!isAlphaFoliage && VisualIsOpaqueSolidForHwShadow(fv));
+			const bool isAlphaFoliage = VisualIsAlphaTestedFoliage(baseV);
+			const bool isOpaqueSolid = (!isAlphaFoliage && VisualIsOpaqueSolidForHwShadow(baseV));
 			if (!isOpaqueSolid && !isAlphaFoliage)
 				continue;
 
@@ -855,7 +871,7 @@ void CMeshletManagerDX12::BuildFromVisuals(
 				ibId >= m_capIndices.size() || m_capIndices[ibId].empty())
 				continue;
 			if (fv->vBase + fv->vCount > m_capPositions[vbId].size() ||
-				fv->iBase + fv->iCount > m_capIndices[ibId].size())
+				iBase + iCount > m_capIndices[ibId].size())
 				continue;
 
 			const auto& srcPos = m_capPositions[vbId];
@@ -863,22 +879,33 @@ void CMeshletManagerDX12::BuildFromVisuals(
 			const auto& srcIdx = m_capIndices[ibId];
 
 			u32 maxLocalV = 0;
-			for (u32 k = 0; k < fv->iCount; ++k)
-				if (srcIdx[fv->iBase + k] > maxLocalV) maxLocalV = srcIdx[fv->iBase + k];
+			for (u32 k = 0; k < iCount; ++k)
+				if (srcIdx[iBase + k] > maxLocalV) maxLocalV = srcIdx[iBase + k];
 			if (maxLocalV >= fv->vCount)
 				continue;
 
-			const ref_texture baseTex = ResolveVisualBaseTexture(fv);
-			const u32 matFlags = isAlphaFoliage ? (1u | 2u | 4u) : (VisualMayBeTwoSided(fv) ? 4u : 0u);
+			// Copies of a tree share its vertex and index range
+			if (tree)
+			{
+				const auto [it, isNew] = treeModels.try_emplace({ vbId, fv->vBase, ibId, iBase }, u32(dxrTreeModels.size()));
+				if (!isNew)
+				{
+					dxrTrees.push_back({ tree->GetXform(), it->second });
+					continue;
+				}
+			}
+
+			const ref_texture baseTex = ResolveVisualBaseTexture(baseV);
+			const u32 matFlags = isAlphaFoliage ? (1u | 2u | 4u) : (VisualMayBeTwoSided(baseV) ? 4u : 0u);
 			const u32 matId = getOrAddMat(baseTex, matFlags, isAlphaFoliage ? 0.42f : 0.0f);
 
 			// Compute smooth area-weighted vertex normals directly from world triangle positions
 			std::vector<Fvector> smoothN(fv->vCount, Fvector{ 0.f, 0.f, 0.f });
-			for (u32 k = 0; k < fv->iCount; k += 3u)
+			for (u32 k = 0; k < iCount; k += 3u)
 			{
-				const u32 i0 = srcIdx[fv->iBase + k + 0u];
-				const u32 i1 = srcIdx[fv->iBase + k + 1u];
-				const u32 i2 = srcIdx[fv->iBase + k + 2u];
+				const u32 i0 = srcIdx[iBase + k + 0u];
+				const u32 i1 = srcIdx[iBase + k + 1u];
+				const u32 i2 = srcIdx[iBase + k + 2u];
 				const Fvector& p0 = srcPos[fv->vBase + i0];
 				const Fvector& p1 = srcPos[fv->vBase + i1];
 				const Fvector& p2 = srcPos[fv->vBase + i2];
@@ -891,8 +918,14 @@ void CMeshletManagerDX12::BuildFromVisuals(
 				smoothN[i2].add(fn);
 			}
 
-			auto& dstVerts = isAlphaFoliage ? dxrFoliageVerts : dxrOpaqueVerts;
-			auto& dstIdx   = isAlphaFoliage ? dxrFoliageIndices : dxrOpaqueIndices;
+			auto& dstVerts = dxrGeometry.verts;
+			auto& dstIdx   = tree ? dxrTreeIndices : (isAlphaFoliage ? dxrAlphaIndices : dxrSolidIndices);
+			if (tree)
+			{
+				dxrTrees.push_back({ tree->GetXform(), u32(dxrTreeModels.size()) });
+				dxrTreeModels.push_back({ u32(dstIdx.size()), iCount, isOpaqueSolid });
+			}
+			const float uvScale = tree ? 1024.0f / float(FTreeVisual_quant) : 1.0f; // captured with the level's scale
 			const u32 vertBase = u32(dstVerts.size());
 			dstVerts.resize(vertBase + fv->vCount);
 			for (u32 v = 0; v < fv->vCount; ++v)
@@ -901,12 +934,12 @@ void CMeshletManagerDX12::BuildFromVisuals(
 				dv.pos = srcPos[fv->vBase + v];
 				dv.matId = matId;
 				dv.uv = !srcUv.empty() ? srcUv[fv->vBase + v] : Fvector2{ 0.f, 0.f };
+				dv.uv.mul(uvScale);
 				dv.packedNormal = CDxrManagerDX12::PackOctNormal(smoothN[v]);
 				dv.pad = 0u;
 			}
-			dstIdx.reserve(dstIdx.size() + fv->iCount);
-			for (u32 k = 0; k < fv->iCount; ++k)
-				dstIdx.push_back(vertBase + srcIdx[fv->iBase + k]);
+			for (u32 k = 0; k < iCount; ++k)
+				dstIdx.push_back(vertBase + srcIdx[iBase + k]);
 		}
 	}
 
@@ -953,16 +986,28 @@ void CMeshletManagerDX12::BuildFromVisuals(
 		}
 	}
 
-	if (!dxrOpaqueVerts.empty() && !dxrOpaqueIndices.empty())
+	if (!dxrSolidIndices.empty())
 	{
 		// With ray tracing off this stays in system memory, so it costs no video memory until it is used
-		CDxrManagerDX12::SDxrLevelGeometry geometry;
-		geometry.opaqueVerts = std::move(dxrOpaqueVerts);
-		geometry.opaqueIndices = std::move(dxrOpaqueIndices);
-		geometry.foliageVerts = std::move(dxrFoliageVerts);
-		geometry.foliageIndices = std::move(dxrFoliageIndices);
-		geometry.materials = std::move(dxrMaterials);
-		CDxrManagerDX12::Instance().SetLevelGeometry(std::move(geometry));
+		auto& g = dxrGeometry;
+		auto addLevelShape = [&](const std::vector<u32>& indices, bool opaque)
+		{
+			g.placements.push_back({ Fidentity, u32(g.models.size()) });
+			g.models.push_back({ u32(g.indices.size()), u32(indices.size()), opaque });
+			g.indices.insert(g.indices.end(), indices.begin(), indices.end());
+		};
+		addLevelShape(dxrSolidIndices, true);
+		if (!dxrAlphaIndices.empty())
+			addLevelShape(dxrAlphaIndices, false);
+
+		const u32 firstTreeModel = u32(g.models.size());
+		const u32 firstTreeIndex = u32(g.indices.size());
+		for (auto& model : dxrTreeModels)
+			g.models.push_back({ firstTreeIndex + model.firstIndex, model.indexCount, model.opaque });
+		for (auto& tree : dxrTrees)
+			g.placements.push_back({ tree.xform, firstTreeModel + tree.model });
+		g.indices.insert(g.indices.end(), dxrTreeIndices.begin(), dxrTreeIndices.end());
+		CDxrManagerDX12::Instance().SetLevelGeometry(std::move(dxrGeometry));
 		CDxrManagerDX12::Instance().EnsureLevelAS();
 	}
 

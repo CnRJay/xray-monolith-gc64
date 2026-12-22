@@ -134,6 +134,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         uint hitInst = 0u;
         uint hitPrim = 0u;
         float2 hitBary = float2(0.0f, 0.0f);
+        float3x3 hitWorldToObj = float3x3(1, 0, 0, 0, 1, 0, 0, 0, 1);
         float hitT = 0.0f;
 
         if (g_scene.vSceneFlags.z != 0u)
@@ -158,6 +159,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                 hitInst = q.CommittedInstanceID();
                 hitPrim = q.CommittedPrimitiveIndex();
                 hitBary = q.CommittedTriangleBarycentrics();
+                hitWorldToObj = (float3x3)q.CommittedWorldToObject3x4();
                 hitT = q.CommittedRayT();
             }
         }
@@ -213,7 +215,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             {
                 float3 hitN;
                 bounceRad = DxrEvaluateHitSurface(
-                    tlas, hitInst, hitPrim, hitBary, hitWorld, dir, hitT,
+                    tlas, hitInst, hitPrim, hitBary, hitWorldToObj, hitWorld, dir, hitT,
                     g_scene, smpLinearWrap, (quality >= 1u), hitN);
             }
 

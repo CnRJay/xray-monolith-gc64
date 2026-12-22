@@ -219,26 +219,30 @@ namespace
 		return true;
 	}
 
-	// Builds and compacts a triangle BLAS synchronously on Direct immediate commands
-	bool BuildCompactedTriangleBlas(
+	// Builds one BLAS per model synchronously and packs the compacted results into one buffer.
+	// Vertices start with a float3 position.
+	bool BuildCompactedBlases(
 		xrDX12::CDx12Device& dev,
-		const Fvector* positions, u32 posCount,
+		const void* verts, u32 vertStride, u32 vertCount,
 		const u32* indices, u32 idxCount,
-		bool opaque,
+		const std::vector<CDxrManagerDX12::SDxrModel>& models,
 		const wchar_t* debugName,
-		ComPtr<ID3D12Resource>& outBlas,
+		ComPtr<ID3D12Resource>& outRes,
+		std::vector<D3D12_GPU_VIRTUAL_ADDRESS>& outAddrs,
 		uint64_t& outBytes,
-		uint64_t* outRawBytes = nullptr)
+		uint64_t& outRawBytes)
 	{
 		ID3D12Device5* dev5 = dev.GetDevice5();
-		if (!dev5 || !positions || posCount == 0 || !indices || idxCount < 3u)
+		if (!dev5 || !verts || vertCount == 0 || !indices || idxCount < 3u || models.empty())
 			return false;
 
-		const uint64_t vbBytes = uint64_t(posCount) * sizeof(Fvector);
+		const uint64_t vbBytes = uint64_t(vertCount) * vertStride;
 		const uint64_t ibBytes = uint64_t(idxCount) * sizeof(u32);
+		const u32 count = u32(models.size());
+		const uint64_t sizesBytes = count * sizeof(uint64_t);
 
 		ComPtr<ID3D12Resource> vbUpload, ibUpload, vbGpu, ibGpu;
-		if (!CreateUploadBuffer(dev5, positions, vbBytes, vbUpload) ||
+		if (!CreateUploadBuffer(dev5, verts, vbBytes, vbUpload) ||
 			!CreateUploadBuffer(dev5, indices, ibBytes, ibUpload) ||
 			!CreateDefaultBuffer(dev5, vbBytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST, vbGpu, L"xrDX12_DXR_TmpVB") ||
 			!CreateDefaultBuffer(dev5, ibBytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST, ibGpu, L"xrDX12_DXR_TmpIB"))
@@ -246,46 +250,61 @@ namespace
 			return false;
 		}
 
-		D3D12_RAYTRACING_GEOMETRY_DESC geomDesc{};
-		geomDesc.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
-		geomDesc.Flags = opaque ? D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE : D3D12_RAYTRACING_GEOMETRY_FLAG_NONE;
-		geomDesc.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
-		geomDesc.Triangles.VertexCount = posCount;
-		geomDesc.Triangles.VertexBuffer.StartAddress = vbGpu->GetGPUVirtualAddress();
-		geomDesc.Triangles.VertexBuffer.StrideInBytes = sizeof(Fvector);
-		geomDesc.Triangles.IndexFormat = DXGI_FORMAT_R32_UINT;
-		geomDesc.Triangles.IndexCount = idxCount;
-		geomDesc.Triangles.IndexBuffer = ibGpu->GetGPUVirtualAddress();
+		auto align = [](uint64_t v)
+		{
+			return (v + D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT - 1ull) &
+				~(D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT - 1ull);
+		};
 
-		D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS blasInputs{};
-		blasInputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
-		blasInputs.Flags =
-			D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE |
-			D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_COMPACTION;
-		blasInputs.NumDescs = 1;
-		blasInputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
-		blasInputs.pGeometryDescs = &geomDesc;
+		std::vector<D3D12_RAYTRACING_GEOMETRY_DESC> geoms(count);
+		std::vector<D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC> builds(count);
+		uint64_t rawBytes = 0, scratchBytes = 0;
+		for (u32 i = 0; i < count; ++i)
+		{
+			auto& geom = geoms[i];
+			geom.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+			geom.Flags = models[i].opaque ? D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE : D3D12_RAYTRACING_GEOMETRY_FLAG_NONE;
+			geom.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
+			geom.Triangles.VertexCount = vertCount;
+			geom.Triangles.VertexBuffer.StartAddress = vbGpu->GetGPUVirtualAddress();
+			geom.Triangles.VertexBuffer.StrideInBytes = vertStride;
+			geom.Triangles.IndexFormat = DXGI_FORMAT_R32_UINT;
+			geom.Triangles.IndexCount = models[i].indexCount;
+			geom.Triangles.IndexBuffer = ibGpu->GetGPUVirtualAddress() + uint64_t(models[i].firstIndex) * sizeof(u32);
 
-		D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO blasInfo{};
-		dev5->GetRaytracingAccelerationStructurePrebuildInfo(&blasInputs, &blasInfo);
-		if (blasInfo.ResultDataMaxSizeInBytes == 0)
-			return false;
-		if (outRawBytes)
-			*outRawBytes = blasInfo.ResultDataMaxSizeInBytes;
+			auto& inputs = builds[i].Inputs;
+			inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+			inputs.Flags =
+				D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE |
+				D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_COMPACTION;
+			inputs.NumDescs = 1;
+			inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+			inputs.pGeometryDescs = &geom;
 
-		ComPtr<ID3D12Resource> rawBlasRes, blasScratch, postbuildInfoGpu, postbuildReadback;
-		if (!CreateDefaultBuffer(dev5, blasInfo.ResultDataMaxSizeInBytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-				D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, rawBlasRes, L"xrDX12_DXR_RawBLAS") ||
-			!CreateDefaultBuffer(dev5, blasInfo.ScratchDataSizeInBytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-				D3D12_RESOURCE_STATE_COMMON, blasScratch, L"xrDX12_DXR_BlasScratch") ||
-			!CreateDefaultBuffer(dev5, 256ull, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-				D3D12_RESOURCE_STATE_UNORDERED_ACCESS, postbuildInfoGpu, L"xrDX12_DXR_CompactionSize") ||
-			!CreateReadbackBuffer(dev5, 256ull, postbuildReadback))
+			D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info{};
+			dev5->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &info);
+			if (info.ResultDataMaxSizeInBytes == 0)
+				return false;
+			// Offsets for now, the buffer addresses are added below
+			builds[i].DestAccelerationStructureData = rawBytes;
+			builds[i].ScratchAccelerationStructureData = scratchBytes;
+			rawBytes += align(info.ResultDataMaxSizeInBytes);
+			scratchBytes += align(info.ScratchDataSizeInBytes);
+		}
+
+		ComPtr<ID3D12Resource> rawRes, scratch, sizesGpu, sizesReadback;
+		if (!CreateDefaultBuffer(dev5, rawBytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+				D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, rawRes, L"xrDX12_DXR_RawBLAS") ||
+			!CreateDefaultBuffer(dev5, scratchBytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+				D3D12_RESOURCE_STATE_COMMON, scratch, L"xrDX12_DXR_BlasScratch") ||
+			!CreateDefaultBuffer(dev5, sizesBytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+				D3D12_RESOURCE_STATE_UNORDERED_ACCESS, sizesGpu, L"xrDX12_DXR_CompactionSize") ||
+			!CreateReadbackBuffer(dev5, sizesBytes, sizesReadback))
 		{
 			return false;
 		}
 
-		// Step 1: Upload geometry, build raw BLAS, query compacted size
+		// Step 1: Upload geometry, build raw BLASes, query compacted sizes
 		{
 			ID3D12GraphicsCommandList* rawCmd = dev.BeginImmediateCommands(xrDX12::EQueueType::Direct);
 			if (!rawCmd)
@@ -306,77 +325,82 @@ namespace
 			copyBarriers[0].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
 			copyBarriers[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
 			copyBarriers[0].Transition.StateAfter = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-
-			copyBarriers[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+			copyBarriers[1] = copyBarriers[0];
 			copyBarriers[1].Transition.pResource = ibGpu.Get();
-			copyBarriers[1].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-			copyBarriers[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
-			copyBarriers[1].Transition.StateAfter = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 			rawCmd->ResourceBarrier(2, copyBarriers);
 
-			D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC blasBuild{};
-			blasBuild.DestAccelerationStructureData = rawBlasRes->GetGPUVirtualAddress();
-			blasBuild.Inputs = blasInputs;
-			blasBuild.ScratchAccelerationStructureData = blasScratch->GetGPUVirtualAddress();
+			for (u32 i = 0; i < count; ++i)
+			{
+				builds[i].DestAccelerationStructureData += rawRes->GetGPUVirtualAddress();
+				builds[i].ScratchAccelerationStructureData += scratch->GetGPUVirtualAddress();
 
-			D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC postDesc{};
-			postDesc.DestBuffer = postbuildInfoGpu->GetGPUVirtualAddress();
-			postDesc.InfoType = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE;
-			cmd4->BuildRaytracingAccelerationStructure(&blasBuild, 1, &postDesc);
+				D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC postDesc{};
+				postDesc.DestBuffer = sizesGpu->GetGPUVirtualAddress() + i * sizeof(uint64_t);
+				postDesc.InfoType = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE;
+				cmd4->BuildRaytracingAccelerationStructure(&builds[i], 1, &postDesc);
+			}
 
 			D3D12_RESOURCE_BARRIER postBarrier{};
 			postBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-			postBarrier.Transition.pResource = postbuildInfoGpu.Get();
+			postBarrier.Transition.pResource = sizesGpu.Get();
 			postBarrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
 			postBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 			postBarrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
 			rawCmd->ResourceBarrier(1, &postBarrier);
 
-			rawCmd->CopyBufferRegion(postbuildReadback.Get(), 0, postbuildInfoGpu.Get(), 0, sizeof(uint64_t));
+			rawCmd->CopyBufferRegion(sizesReadback.Get(), 0, sizesGpu.Get(), 0, sizesBytes);
 			dev.EndImmediateCommands(xrDX12::EQueueType::Direct, true);
 		}
 
-		uint64_t compactedBytes = 0;
+		std::vector<uint64_t> offsets(count);
+		uint64_t compactBytes = 0;
 		{
 			void* mapped = nullptr;
-			D3D12_RANGE rr{ 0, sizeof(uint64_t) };
-			if (SUCCEEDED(postbuildReadback->Map(0, &rr, &mapped)) && mapped)
+			D3D12_RANGE rr{ 0, SIZE_T(sizesBytes) };
+			if (FAILED(sizesReadback->Map(0, &rr, &mapped)) || !mapped)
+				return false;
+			for (u32 i = 0; i < count; ++i)
 			{
-				std::memcpy(&compactedBytes, mapped, sizeof(uint64_t));
-				D3D12_RANGE wr{ 0, 0 };
-				postbuildReadback->Unmap(0, &wr);
+				offsets[i] = compactBytes;
+				compactBytes += align(static_cast<const uint64_t*>(mapped)[i]);
 			}
+			D3D12_RANGE wr{ 0, 0 };
+			sizesReadback->Unmap(0, &wr);
 		}
+		if (compactBytes == 0)
+			return false;
 
-		if (compactedBytes > 0 && compactedBytes < blasInfo.ResultDataMaxSizeInBytes)
+		// Step 2: Copy into the final buffer
+		ComPtr<ID3D12Resource> compactRes;
+		if (!CreateDefaultBuffer(dev5, compactBytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+			D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, compactRes, debugName))
+			return false;
+
+		ID3D12GraphicsCommandList* rawCmd = dev.BeginImmediateCommands(xrDX12::EQueueType::Direct);
+		if (!rawCmd)
+			return false;
+		ComPtr<ID3D12GraphicsCommandList4> cmd4;
+		if (FAILED(rawCmd->QueryInterface(IID_PPV_ARGS(&cmd4))) || !cmd4)
 		{
-			ComPtr<ID3D12Resource> compactRes;
-			if (CreateDefaultBuffer(dev5, compactedBytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-				D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, compactRes, debugName))
-			{
-				ID3D12GraphicsCommandList* rawCmd = dev.BeginImmediateCommands(xrDX12::EQueueType::Direct);
-				ComPtr<ID3D12GraphicsCommandList4> cmd4;
-				if (rawCmd && SUCCEEDED(rawCmd->QueryInterface(IID_PPV_ARGS(&cmd4))) && cmd4)
-				{
-					cmd4->CopyRaytracingAccelerationStructure(
-						compactRes->GetGPUVirtualAddress(),
-						rawBlasRes->GetGPUVirtualAddress(),
-						D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT);
-
-					D3D12_RESOURCE_BARRIER compactUav{};
-					compactUav.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-					compactUav.UAV.pResource = compactRes.Get();
-					rawCmd->ResourceBarrier(1, &compactUav);
-				}
-				dev.EndImmediateCommands(xrDX12::EQueueType::Direct, true);
-				outBlas = std::move(compactRes);
-				outBytes = compactedBytes;
-				return true;
-			}
+			dev.EndImmediateCommands(xrDX12::EQueueType::Direct, true);
+			return false;
 		}
+		outAddrs.resize(count);
+		for (u32 i = 0; i < count; ++i)
+		{
+			outAddrs[i] = compactRes->GetGPUVirtualAddress() + offsets[i];
+			cmd4->CopyRaytracingAccelerationStructure(outAddrs[i], builds[i].DestAccelerationStructureData,
+				D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT);
+		}
+		D3D12_RESOURCE_BARRIER compactUav{};
+		compactUav.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+		compactUav.UAV.pResource = compactRes.Get();
+		rawCmd->ResourceBarrier(1, &compactUav);
+		dev.EndImmediateCommands(xrDX12::EQueueType::Direct, true);
 
-		outBlas = std::move(rawBlasRes);
-		outBytes = blasInfo.ResultDataMaxSizeInBytes;
+		outRes = std::move(compactRes);
+		outBytes = compactBytes;
+		outRawBytes = rawBytes;
 		return true;
 	}
 
@@ -545,8 +569,8 @@ bool CDxrManagerDX12::EnsureDynamicTlasResources()
 
 	D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS tlasInputs{};
 	tlasInputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
-	tlasInputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
-	tlasInputs.NumDescs = kMaxDynInstances;
+	tlasInputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+	tlasInputs.NumDescs = u32(m_fixedInsts.size()) + kMaxDynInstances;
 	tlasInputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
 
 	D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info{};
@@ -554,7 +578,7 @@ bool CDxrManagerDX12::EnsureDynamicTlasResources()
 	if (info.ResultDataMaxSizeInBytes == 0)
 		return false;
 
-	const uint64_t instBytes = uint64_t(kMaxDynInstances) * sizeof(D3D12_RAYTRACING_INSTANCE_DESC);
+	const uint64_t instBytes = uint64_t(tlasInputs.NumDescs) * sizeof(D3D12_RAYTRACING_INSTANCE_DESC);
 	for (u32 i = 0; i < xrDX12::kMaxFramesInFlight; ++i)
 	{
 		if (!CreateDefaultBuffer(dev5, info.ResultDataMaxSizeInBytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
@@ -565,6 +589,13 @@ bool CDxrManagerDX12::EnsureDynamicTlasResources()
 		{
 			return false;
 		}
+		// The level and its trees never move, so they are written once
+		void* mapped = nullptr;
+		if (FAILED(m_dynTlasInstBuf[i]->Map(0, nullptr, &mapped)) || !mapped)
+			return false;
+		std::memcpy(mapped, m_fixedInsts.data(), m_fixedInsts.size() * sizeof(D3D12_RAYTRACING_INSTANCE_DESC));
+		m_dynTlasInstBuf[i]->Unmap(0, nullptr);
+
 		m_dynTlasSrv[i] = dev.GetSrvUavHeap().Allocate();
 		if (!m_dynTlasSrv[i].IsValid())
 			return false;
@@ -586,6 +617,9 @@ bool CDxrManagerDX12::BuildProxyBlases()
 	auto& dev = xrDX12::CDx12Device::Instance();
 	if (!dev.IsCreated() || !dev.GetDevice5())
 		return false;
+
+	std::vector<D3D12_GPU_VIRTUAL_ADDRESS> addrs;
+	uint64_t bytes = 0, rawBytes = 0;
 
 	// 1. Unit capsule proxy BLAS (radius 0.5, height 1.0 centered at origin along Y) for NPCs/mutants
 	if (!m_capsuleBlasRes)
@@ -621,9 +655,8 @@ bool CDxrManagerDX12::BuildProxyBlases()
 				idx.push_back(b); idx.push_back(c); idx.push_back(d);
 			}
 		}
-		uint64_t bytes = 0;
-		BuildCompactedTriangleBlas(dev, verts.data(), u32(verts.size()), idx.data(), u32(idx.size()),
-			true, L"xrDX12_DXR_CapsuleProxyBLAS", m_capsuleBlasRes, bytes);
+		BuildCompactedBlases(dev, verts.data(), sizeof(Fvector), u32(verts.size()), idx.data(), u32(idx.size()),
+			{ { 0u, u32(idx.size()), true } }, L"xrDX12_DXR_CapsuleProxyBLAS", m_capsuleBlasRes, addrs, bytes, rawBytes);
 	}
 
 	// 2. Unit box proxy BLAS ([-0.5..+0.5]^3) for dynamic props/doors/vehicles
@@ -640,9 +673,8 @@ bool CDxrManagerDX12::BuildProxyBlases()
 			0,1,5, 0,5,4, 2,3,7, 2,7,6,
 			1,2,6, 1,6,5, 3,0,4, 3,4,7
 		};
-		uint64_t bytes = 0;
-		BuildCompactedTriangleBlas(dev, kBoxVerts, 8u, kBoxIdx, 36u,
-			true, L"xrDX12_DXR_BoxProxyBLAS", m_boxBlasRes, bytes);
+		BuildCompactedBlases(dev, kBoxVerts, sizeof(Fvector), 8u, kBoxIdx, 36u,
+			{ { 0u, 36u, true } }, L"xrDX12_DXR_BoxProxyBLAS", m_boxBlasRes, addrs, bytes, rawBytes);
 	}
 	return m_capsuleBlasRes != nullptr && m_boxBlasRes != nullptr;
 }
@@ -772,26 +804,16 @@ void CDxrManagerDX12::SetLevelGeometry(SDxrLevelGeometry&& geometry)
 
 void CDxrManagerDX12::EnsureLevelAS()
 {
-	if (!ps_r4_native_graphics || !ps_r5_dxr || m_asReady || m_pendingGeometry.opaqueVerts.empty())
+	if (!ps_r4_native_graphics || !ps_r5_dxr || m_asReady || m_pendingGeometry.models.empty())
 		return;
 
 	// Taken out first: the build unloads the old level, which also drops pending geometry
 	const SDxrLevelGeometry g = std::move(m_pendingGeometry);
 	m_pendingGeometry = {};
-	BuildStaticLevelAS(
-		g.opaqueVerts.data(), u32(g.opaqueVerts.size()),
-		g.opaqueIndices.data(), u32(g.opaqueIndices.size()),
-		g.foliageVerts.empty() ? nullptr : g.foliageVerts.data(), u32(g.foliageVerts.size()),
-		g.foliageIndices.empty() ? nullptr : g.foliageIndices.data(), u32(g.foliageIndices.size()),
-		g.materials);
+	BuildStaticLevelAS(g);
 }
 
-bool CDxrManagerDX12::BuildStaticLevelAS(
-	const SDxrVertexGPU* opaqueVerts, u32 opaqueVertCount,
-	const u32* opaqueIndices, u32 opaqueIdxCount,
-	const SDxrVertexGPU* foliageVerts, u32 foliageVertCount,
-	const u32* foliageIndices, u32 foliageIdxCount,
-	const std::vector<SDxrMaterialInit>& materials)
+bool CDxrManagerDX12::BuildStaticLevelAS(const SDxrLevelGeometry& g)
 {
 	UnloadLevel();
 
@@ -800,51 +822,42 @@ bool CDxrManagerDX12::BuildStaticLevelAS(
 	ID3D12Device5* dev5 = dev.GetDevice5();
 	if (!dev.IsCreated() || !caps.supportsRaytracing11 || !caps.supportsShaderModel66 || !dev5)
 		return false;
-	if (!opaqueVerts || opaqueVertCount == 0 || !opaqueIndices || opaqueIdxCount < 3u)
+	const u32 triCount = u32(g.indices.size() / 3u);
+	if (g.models.empty() || g.placements.empty() || triCount >= kProxyInstanceId)
 		return false;
 
 	CTimer timer;
 	timer.Start();
 
-	// 1. Build compacted static opaque BLAS
-	std::vector<Fvector> opaquePos(opaqueVertCount);
-	for (u32 i = 0; i < opaqueVertCount; ++i)
-		opaquePos[i] = opaqueVerts[i].pos;
-
-	ComPtr<ID3D12Resource> opaqueBlas;
-	uint64_t opaqueBlasBytes = 0, opaqueRawBytes = 0;
-	if (!BuildCompactedTriangleBlas(dev, opaquePos.data(), opaqueVertCount, opaqueIndices, opaqueIdxCount,
-		true, L"xrDX12_DXR_StaticOpaqueBLAS", opaqueBlas, opaqueBlasBytes, &opaqueRawBytes))
+	// 1. Build one compacted BLAS per model
+	ComPtr<ID3D12Resource> blasRes;
+	std::vector<D3D12_GPU_VIRTUAL_ADDRESS> blasAddrs;
+	uint64_t blasBytes = 0, blasRawBytes = 0;
+	if (!BuildCompactedBlases(dev, g.verts.data(), sizeof(SDxrVertexGPU), u32(g.verts.size()), g.indices.data(), u32(g.indices.size()),
+		g.models, L"xrDX12_DXR_LevelBLAS", blasRes, blasAddrs, blasBytes, blasRawBytes))
 	{
 		return false;
 	}
 
-	// 2. Build optional compacted alpha-tested foliage BLAS (non-opaque for RayQuery leaf cutouts)
-	ComPtr<ID3D12Resource> foliageBlas;
-	uint64_t foliageBlasBytes = 0;
-	const bool hasFoliage = (foliageVerts && foliageVertCount > 0 && foliageIndices && foliageIdxCount >= 3u);
-	if (hasFoliage)
+	// 2. Place the level and its trees
+	m_fixedInsts.resize(g.placements.size());
+	for (size_t i = 0; i < g.placements.size(); ++i)
 	{
-		std::vector<Fvector> folPos(foliageVertCount);
-		for (u32 i = 0; i < foliageVertCount; ++i)
-			folPos[i] = foliageVerts[i].pos;
-		BuildCompactedTriangleBlas(dev, folPos.data(), foliageVertCount, foliageIndices, foliageIdxCount,
-			false, L"xrDX12_DXR_StaticFoliageBLAS", foliageBlas, foliageBlasBytes);
+		const SDxrModel& model = g.models[g.placements[i].model];
+		D3D12_RAYTRACING_INSTANCE_DESC& d = m_fixedInsts[i];
+		CopyFmatrixToDxrTransform(g.placements[i].xform, d.Transform);
+		d.InstanceID = model.firstIndex / 3u;
+		d.InstanceMask = 0xFFu;
+		d.InstanceContributionToHitGroupIndex = 0u;
+		d.Flags = model.opaque ? D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE
+			: (D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE | D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE);
+		d.AccelerationStructure = blasAddrs[g.placements[i].model];
+		m_hasAlphaTest |= !model.opaque;
 	}
 
 	// 3. Build single-instance static opaque TLAS (zero-overhead default when r5_dxr_dynamic_tlas == 0)
-	D3D12_RAYTRACING_INSTANCE_DESC inst{};
-	inst.Transform[0][0] = 1.0f;
-	inst.Transform[1][1] = 1.0f;
-	inst.Transform[2][2] = 1.0f;
-	inst.InstanceID = 0;
-	inst.InstanceMask = 0xFFu;
-	inst.InstanceContributionToHitGroupIndex = 0;
-	inst.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE;
-	inst.AccelerationStructure = opaqueBlas->GetGPUVirtualAddress();
-
 	ComPtr<ID3D12Resource> instUpload;
-	if (!CreateUploadBuffer(dev5, &inst, sizeof(inst), instUpload))
+	if (!CreateUploadBuffer(dev5, &m_fixedInsts[0], sizeof(m_fixedInsts[0]), instUpload))
 		return false;
 
 	D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS tlasInputs{};
@@ -904,22 +917,7 @@ bool CDxrManagerDX12::BuildStaticLevelAS(
 	dev.GetSrvUavHeap().WriteSrv(dev.GetDevice(), srvSlot.index, nullptr, &srvDesc);
 
 	// 4. Upload unified bindless hit-surface vertex, index & material buffers
-	std::vector<SDxrVertexGPU> combinedVerts;
-	combinedVerts.reserve(opaqueVertCount + (foliageBlas ? foliageVertCount : 0u));
-	combinedVerts.insert(combinedVerts.end(), opaqueVerts, opaqueVerts + opaqueVertCount);
-	if (foliageBlas)
-		combinedVerts.insert(combinedVerts.end(), foliageVerts, foliageVerts + foliageVertCount);
-
-	std::vector<u32> combinedIndices;
-	combinedIndices.reserve(opaqueIdxCount + (foliageBlas ? foliageIdxCount : 0u));
-	combinedIndices.insert(combinedIndices.end(), opaqueIndices, opaqueIndices + opaqueIdxCount);
-	if (foliageBlas)
-	{
-		for (u32 i = 0; i < foliageIdxCount; ++i)
-			combinedIndices.push_back(opaqueVertCount + foliageIndices[i]);
-	}
-
-	m_materialsCpu = materials;
+	m_materialsCpu = g.materials;
 	if (m_materialsCpu.empty())
 		m_materialsCpu.push_back(SDxrMaterialInit{});
 
@@ -932,21 +930,19 @@ bool CDxrManagerDX12::BuildStaticLevelAS(
 		initMats[i].roughness = m_materialsCpu[i].roughness;
 	}
 
-	UploadStaticBufferImmediate(m_dxrVertsBuf, "DxrHitVerts", combinedVerts.data(), u32(combinedVerts.size()), sizeof(SDxrVertexGPU));
-	UploadStaticBufferImmediate(m_dxrIndicesBuf, "DxrHitIndices", combinedIndices.data(), u32(combinedIndices.size()), sizeof(u32));
+	UploadStaticBufferImmediate(m_dxrVertsBuf, "DxrHitVerts", g.verts.data(), u32(g.verts.size()), sizeof(SDxrVertexGPU));
+	UploadStaticBufferImmediate(m_dxrIndicesBuf, "DxrHitIndices", g.indices.data(), u32(g.indices.size()), sizeof(u32));
 	UploadStaticBufferImmediate(m_dxrMaterialsBuf, "DxrHitMaterials", initMats.data(), u32(initMats.size()), sizeof(SDxrMaterialGPU));
 
 	m_worldLightsBuf.CreateStructured("DxrWorldLights", kMaxWorldLights, sizeof(SDxrWorldLightGPU), false);
 	m_rtDynLightsBuf.CreateStructured("DxrRtDynLights", kMaxRtDynLights, sizeof(SDxrWorldLightGPU), false);
 
-	m_blasRes = std::move(opaqueBlas);
-	m_foliageBlasRes = std::move(foliageBlas);
+	m_blasRes = std::move(blasRes);
 	m_tlasRes = std::move(tlasRes);
 	m_tlasSrv = srvSlot;
 	m_activeTlasSrv = srvSlot;
-	m_foliageIdxOffset = opaqueIdxCount;
-	m_triCount = (opaqueIdxCount + (m_foliageBlasRes ? foliageIdxCount : 0u)) / 3u;
-	m_asTotalBytes = opaqueBlasBytes + foliageBlasBytes + tlasInfo.ResultDataMaxSizeInBytes;
+	m_triCount = triCount;
+	m_asTotalBytes = blasBytes + tlasInfo.ResultDataMaxSizeInBytes;
 	m_materialsDirty = true;
 	m_lastMatRefreshFrame = u32(-1);
 	m_lastMatSrvVer = 0;
@@ -956,10 +952,10 @@ bool CDxrManagerDX12::BuildStaticLevelAS(
 	// Compile DXR SM 6.6 shaders immediately so r5_dxr can be toggled live at any time
 	EnsureShaders();
 
-	Msg("* [DX12 DXR 1.1] Built COMPACTED static level BLAS+TLAS: %u tris (%u opaque + %u foliage), %u mats (%.1f MB -> %.1f MB AS) in %u ms (Shaders=%s).",
-		m_triCount, opaqueIdxCount / 3u, m_foliageBlasRes ? (foliageIdxCount / 3u) : 0u,
+	Msg("* [DX12 DXR 1.1] Built COMPACTED level: %u tris, %u shapes, %u placed, %u mats (%.1f MB -> %.1f MB AS) in %u ms (Shaders=%s).",
+		m_triCount, u32(g.models.size()), u32(m_fixedInsts.size()),
 		u32(m_materialsCpu.size()),
-		double(opaqueRawBytes) / (1024.0 * 1024.0),
+		double(blasRawBytes) / (1024.0 * 1024.0),
 		double(m_asTotalBytes) / (1024.0 * 1024.0),
 		timer.GetElapsed_ms(),
 		m_shadersReady ? "READY" : "UNAVAILABLE");
@@ -1058,40 +1054,15 @@ void CDxrManagerDX12::UpdateDynamicTLAS(const std::vector<SDxrDynamicInstance>& 
 	if (FAILED(instBuf->Map(0, nullptr, reinterpret_cast<void**>(&mapped))) || !mapped)
 		return;
 
-	u32 instCount = 0u;
+	// The level and its trees are already in the buffer
+	u32 instCount = u32(m_fixedInsts.size());
+	const u32 maxInstCount = instCount + kMaxDynInstances;
+	m_activeAlphaTest = m_hasAlphaTest;
 
-	// Instance 0: Static opaque world geometry
-	{
-		D3D12_RAYTRACING_INSTANCE_DESC& d = mapped[instCount++];
-		std::memset(&d, 0, sizeof(d));
-		d.Transform[0][0] = 1.0f;
-		d.Transform[1][1] = 1.0f;
-		d.Transform[2][2] = 1.0f;
-		d.InstanceID = 0u;
-		d.InstanceMask = 0xFFu;
-		d.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE;
-		d.AccelerationStructure = m_blasRes->GetGPUVirtualAddress();
-	}
-
-	// Instance 1: Static alpha-tested foliage (if level has cutout trees/bushes/fences)
-	if (m_foliageBlasRes && instCount < kMaxDynInstances)
-	{
-		D3D12_RAYTRACING_INSTANCE_DESC& d = mapped[instCount++];
-		std::memset(&d, 0, sizeof(d));
-		d.Transform[0][0] = 1.0f;
-		d.Transform[1][1] = 1.0f;
-		d.Transform[2][2] = 1.0f;
-		d.InstanceID = 1u;
-		d.InstanceMask = 0xFFu;
-		d.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE | D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE;
-		d.AccelerationStructure = m_foliageBlasRes->GetGPUVirtualAddress();
-		m_activeAlphaTest = true;
-	}
-
-	// Instances 2..N: Nearby dynamic NPC bone capsules & dynamic props/doors
+	// Nearby dynamic NPC bone capsules & dynamic props/doors
 	for (const auto& di : dynInstances)
 	{
-		if (instCount >= kMaxDynInstances)
+		if (instCount >= maxInstCount)
 			break;
 		ID3D12Resource* blas = (di.proxyType == 0u) ? m_capsuleBlasRes.Get() : m_boxBlasRes.Get();
 		if (!blas)
@@ -1099,7 +1070,7 @@ void CDxrManagerDX12::UpdateDynamicTLAS(const std::vector<SDxrDynamicInstance>& 
 		D3D12_RAYTRACING_INSTANCE_DESC& d = mapped[instCount];
 		std::memset(&d, 0, sizeof(d));
 		CopyFmatrixToDxrTransform(di.xform, d.Transform);
-		d.InstanceID = instCount;
+		d.InstanceID = kProxyInstanceId;
 		d.InstanceMask = 0xFEu; // Rough stand-in shapes, hidden from reflections (mask 0x01)
 		// Faces point inwards so the object inside does not shadow itself (the capsule is already built that way)
 		d.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE |
@@ -1112,7 +1083,7 @@ void CDxrManagerDX12::UpdateDynamicTLAS(const std::vector<SDxrDynamicInstance>& 
 
 	D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs{};
 	inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
-	inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
+	inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
 	inputs.NumDescs = instCount;
 	inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
 	inputs.InstanceDescs = instBuf->GetGPUVirtualAddress();
@@ -1171,7 +1142,6 @@ CDxrManagerDX12::SDxrSceneCB CDxrManagerDX12::BuildSceneCB(
 	sc.vGeomIndices[0] = hasHitSurf ? m_dxrVertsBuf.GetSrv().index : kInvalidSrv;
 	sc.vGeomIndices[1] = hasHitSurf ? m_dxrIndicesBuf.GetSrv().index : kInvalidSrv;
 	sc.vGeomIndices[2] = hasHitSurf ? m_dxrMaterialsBuf.GetSrv().index : kInvalidSrv;
-	sc.vGeomIndices[3] = m_foliageIdxOffset;
 
 	const bool hasSharc = m_sharcReady && m_sharcHashBuf.IsValid() && m_sharcResolvedBuf.IsValid();
 	sc.vCacheIndices[0] = hasSharc ? m_sharcHashBuf.GetSrv().index : kInvalidSrv;
@@ -2154,7 +2124,7 @@ void CDxrManagerDX12::UnloadLevel()
 
 	m_tlasRes.Reset();
 	m_blasRes.Reset();
-	m_foliageBlasRes.Reset();
+	m_fixedInsts.clear();
 	m_capsuleBlasRes.Reset();
 	m_boxBlasRes.Reset();
 
@@ -2172,13 +2142,13 @@ void CDxrManagerDX12::UnloadLevel()
 	m_asReady = false;
 	m_sharcReady = false;
 	m_sharcNeedsClear = true;
+	m_hasAlphaTest = false;
 	m_activeAlphaTest = false;
 	m_materialsDirty = true;
 	m_lastMatRefreshFrame = u32(-1);
 	m_lastMatSrvVer = 0;
 	m_prevCamPosValid = false;
 	m_worldLightCount = 0;
-	m_foliageIdxOffset = 0;
 	m_lastDynInstCount = 0;
 	ResetFrameFlags();
 	InvalidateHistory();

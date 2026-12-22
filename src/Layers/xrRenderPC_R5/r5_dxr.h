@@ -36,10 +36,12 @@ public:
 	static constexpr u32 kSharcCapacity    = 262144u;
 	static constexpr u32 kMaxWorldLights   = 64u;
 	static constexpr u32 kMaxRtDynLights   = 32u;
-	static constexpr u32 kMaxDynInstances  = 256u; // 0=static, 1=foliage, 2..255=NPCs/props
+	static constexpr u32 kMaxDynInstances  = 256u; // NPCs and props, on top of the level and its trees
+	// InstanceID is the shape's first triangle in the shared index buffer, or this for stand-in shapes (DXR_PROXY_INSTANCE in HLSL)
+	static constexpr u32 kProxyInstanceId  = 0xFFFFFFu;
 	static constexpr u32 kInvalidSrv       = 0xFFFFFFFFu;
 
-	// 32-byte world-space DXR hit-surface vertex (matches DxrVertexGPU in HLSL)
+	// 32-byte DXR hit-surface vertex, in the space of its shape (matches DxrVertexGPU in HLSL)
 	struct alignas(16) SDxrVertexGPU
 	{
 		Fvector  pos;
@@ -98,23 +100,33 @@ public:
 		TS_DxrCache       = 30, // light cache read by reflections and GI
 	};
 
-	// Builds compacted static opaque BLAS (+ optional alpha-tested foliage BLAS) and bindless hit-surface tables
-	bool BuildStaticLevelAS(
-		const SDxrVertexGPU* opaqueVerts, u32 opaqueVertCount,
-		const u32* opaqueIndices, u32 opaqueIdxCount,
-		const SDxrVertexGPU* foliageVerts, u32 foliageVertCount,
-		const u32* foliageIndices, u32 foliageIdxCount,
-		const std::vector<SDxrMaterialInit>& materials);
+	// A range of the shared index buffer that gets its own bottom level shape
+	struct SDxrModel
+	{
+		u32  firstIndex = 0;
+		u32  indexCount = 0;
+		bool opaque = true; // false = needs the alpha test
+	};
+
+	// A model placed in the level
+	struct SDxrPlacement
+	{
+		Fmatrix xform;
+		u32     model = 0;
+	};
 
 	// Level geometry waiting in system memory until ray tracing is first switched on
 	struct SDxrLevelGeometry
 	{
-		std::vector<SDxrVertexGPU>    opaqueVerts;
-		std::vector<u32>              opaqueIndices;
-		std::vector<SDxrVertexGPU>    foliageVerts;
-		std::vector<u32>              foliageIndices;
+		std::vector<SDxrVertexGPU>    verts;
+		std::vector<u32>              indices;
+		std::vector<SDxrModel>        models;     // 0 = solid level geometry
+		std::vector<SDxrPlacement>    placements; // 0 = solid level geometry
 		std::vector<SDxrMaterialInit> materials;
 	};
+
+	// Builds one compacted BLAS per model and the bindless hit-surface tables
+	bool BuildStaticLevelAS(const SDxrLevelGeometry& g);
 	void SetLevelGeometry(SDxrLevelGeometry&& geometry);
 
 	// Builds the acceleration structures if r5_dxr is on and they are missing. Main thread, between frames.
@@ -328,6 +340,7 @@ private:
 	bool m_sharcReady = false;
 	bool m_sharcNeedsClear = true;
 	bool m_dynTlasReady = false;
+	bool m_hasAlphaTest = false;
 	bool m_activeAlphaTest = false;
 	bool m_materialsDirty = true;
 
@@ -361,7 +374,6 @@ private:
 	u32      m_guideW = 0;
 	u32      m_guideH = 0;
 	u32      m_triCount = 0;
-	u32      m_foliageIdxOffset = 0;
 	u32      m_worldLightCount = 0;
 	u32      m_lastDynInstCount = 0;
 	uint64_t m_asTotalBytes = 0;
@@ -372,9 +384,9 @@ private:
 	u32      m_sharcDispatches = 0;
 	u32      m_dynLightDispatches = 0;
 
-	// Acceleration structures (static opaque + static foliage + dynamic proxy BLASes + static/triple-buffered dynamic TLAS)
+	// Acceleration structures (level + tree BLASes in one buffer, proxy BLASes, static/triple-buffered dynamic TLAS)
 	Microsoft::WRL::ComPtr<ID3D12Resource> m_blasRes;
-	Microsoft::WRL::ComPtr<ID3D12Resource> m_foliageBlasRes;
+	std::vector<D3D12_RAYTRACING_INSTANCE_DESC> m_fixedInsts; // level and trees, first in every dynamic TLAS
 	Microsoft::WRL::ComPtr<ID3D12Resource> m_capsuleBlasRes;
 	Microsoft::WRL::ComPtr<ID3D12Resource> m_boxBlasRes;
 	Microsoft::WRL::ComPtr<ID3D12Resource> m_tlasRes;

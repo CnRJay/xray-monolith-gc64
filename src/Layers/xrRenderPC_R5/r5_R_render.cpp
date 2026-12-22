@@ -161,7 +161,7 @@ namespace
 			const auto& q = dynPasses[0][iPass];
 			for (const auto& pkt : q)
 			{
-				if (s_frameDxrDynInsts.size() >= CDxrManagerDX12::kMaxDynInstances - 4u)
+				if (s_frameDxrDynInsts.size() >= CDxrManagerDX12::kMaxDynInstances)
 					return;
 				const auto& item = pkt.item;
 				if (!item.pVisual || !item.pMatrix || item.b_hud_mode)

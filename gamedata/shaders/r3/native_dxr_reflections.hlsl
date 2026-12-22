@@ -402,6 +402,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         uint hitInst = 0u;
         uint hitPrim = 0u;
         float2 hitBary = float2(0.0f, 0.0f);
+        float3x3 hitWorldToObj = float3x3(1, 0, 0, 0, 1, 0, 0, 0, 1);
         float rtDist = 0.0f;
 
         if (g_scene.vSceneFlags.z != 0u)
@@ -426,6 +427,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                 hitInst = q.CommittedInstanceID();
                 hitPrim = q.CommittedPrimitiveIndex();
                 hitBary = q.CommittedTriangleBarycentrics();
+                hitWorldToObj = (float3x3)q.CommittedWorldToObject3x4();
                 rtDist = q.CommittedRayT();
             }
         }
@@ -476,7 +478,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                 {
                     float3 hitN;
                     float3 linRad = DxrEvaluateHitSurface(
-                        tlas, hitInst, hitPrim, hitBary, hitWorldPos, worldRefl, rtDist,
+                        tlas, hitInst, hitPrim, hitBary, hitWorldToObj, hitWorldPos, worldRefl, rtDist,
                         g_scene, smpLinearWrap, (vSamplers.w >= 1u), hitN);
 
                     // Match live rt_Generic_0 exposure & tonemap space seamlessly
