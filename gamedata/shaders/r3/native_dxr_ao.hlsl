@@ -106,7 +106,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         float hitT;
         SamplerState smpLinearWrap = SamplerDescriptorHeap[asuint(g_scene.vCamPosPad.w)];
         bool occluded = DxrTraceShadowOccluded(
-            tlas, origin, dir, 0.02f, radius,
+            tlas, origin, dir, 0.02f, radius, RAY_FLAG_NONE,
             g_scene, smpLinearWrap, hitT);
 
         if (occluded)

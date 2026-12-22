@@ -250,7 +250,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             {
                 float hitT;
                 bool occluded = DxrTraceShadowOccluded(
-                    tlas, origin, rayVec / max(rayLen, 1e-4f), 0.03f, traceMax,
+                    tlas, origin, rayVec / max(rayLen, 1e-4f), 0.03f, traceMax, DXR_LIGHT_RAY_FLAGS,
                     g_scene, smpLinearWrap, hitT);
                 vis = occluded ? 0.0f : 1.0f;
             }

@@ -12,6 +12,8 @@ static const float DXR_HIZ_SKY = 65000.0f;
 static const uint  DXR_SHARC_CAPACITY = 262144u;
 static const uint  DXR_SHARC_MASK     = 262143u;
 static const uint  DXR_INVALID_SRV    = 0xFFFFFFFFu;
+// Only faces turned towards the light cast shadows, same as the shadow maps
+static const uint  DXR_LIGHT_RAY_FLAGS = RAY_FLAG_CULL_FRONT_FACING_TRIANGLES;
 
 // 32-byte world-space DXR hit-surface vertex (matches CDxrManagerDX12::SDxrVertexGPU)
 struct DxrVertexGPU
@@ -375,6 +377,7 @@ bool DxrTraceShadowOccluded(
     float3 dir,
     float tMin,
     float tMax,
+    uint rayFlags,
     DxrSceneCBData scene,
     SamplerState smpLinearWrap,
     out float outHitT)
@@ -388,7 +391,7 @@ bool DxrTraceShadowOccluded(
     if (scene.vSceneFlags.z != 0u)
     {
         RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-        q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFFu, ray);
+        q.TraceRayInline(tlas, rayFlags, 0xFFu, ray);
         while (q.Proceed())
         {
             if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
@@ -413,7 +416,7 @@ bool DxrTraceShadowOccluded(
     }
 
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_NON_OPAQUE> q;
-    q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFFu, ray);
+    q.TraceRayInline(tlas, rayFlags, 0xFFu, ray);
     q.Proceed();
     if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
     {
@@ -509,7 +512,7 @@ float3 DxrEvaluateHitSurface(
             {
                 float dummyT;
                 bool occluded = DxrTraceShadowOccluded(
-                    tlas, hitWorldPos + hitN * 0.08f, toSun, 0.04f, 140.0f,
+                    tlas, hitWorldPos + hitN * 0.08f, toSun, 0.04f, 140.0f, DXR_LIGHT_RAY_FLAGS,
                     scene, smpLinearWrap, dummyT);
                 sunVis = occluded ? 0.0f : 1.0f;
             }
