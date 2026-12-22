@@ -158,7 +158,7 @@ namespace
 				// Omit WS_VISIBLE here so SWP_SHOWWINDOW + ShowWindow(SW_SHOWNORMAL) transitions
 				// hidden -> visible and immediately registers the app button on the Windows taskbar.
 				SetWindowLongPtrA(hWnd, GWL_STYLE, WS_POPUP);
-				SetWindowPos(hWnd, HWND_TOP, monX, monY, monW, monH, SWP_SHOWWINDOW | SWP_NOCOPYBITS | SWP_FRAMECHANGED);
+				SetWindowPos(hWnd, HWND_NOTOPMOST, monX, monY, monW, monH, SWP_SHOWWINDOW | SWP_NOCOPYBITS | SWP_FRAMECHANGED);
 				ShowWindow(hWnd, SW_SHOWNORMAL);
 				SetForegroundWindow(hWnd);
 				UpdateWindow(hWnd);
