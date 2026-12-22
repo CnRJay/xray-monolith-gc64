@@ -118,6 +118,12 @@ bool CRenderTarget::svp_gun_hidden() const
 	return m_svp_gun_mode == SVP_GUN_HIDDEN && m_svp_gun_frame == Device.GetRenderFrame();
 }
 
+// sight dots draw on top of the finished image, so they go when the weapon turns see-through
+bool CRenderTarget::svp_gun_glow_hidden() const
+{
+	return svp_gun_hidden() || (svp_gun_blended() && m_svp_gun_opacity < 0.9f);
+}
+
 // restore false keeps the weapon out of the world half of the pixels, true gives them their depth back
 void CRenderTarget::svp_gun_pattern(bool restore)
 {
