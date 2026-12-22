@@ -77,6 +77,7 @@ void CNativeWorldGI::Dispatch(
 	u32 dynLightCount,
 	u32 width, u32 height)
 {
+	PIX_EVENT(NATIVE_WORLD_GI);
 	if (!ps_r4_native_graphics || vc.isSVP)
 		return;
 	if (!posRt || !colorRt || !accumRt || !mvRt)

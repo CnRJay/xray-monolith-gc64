@@ -800,10 +800,8 @@ void CRender::RenderSubmit()
 	light* sunLight = static_cast<light*>(Lights.sun_adapted._get());
 
 	auto& dxDev = xrDX12::CDx12Device::Instance();
-#if XRCORE_PROFILER == PROFILER_OPTICK
-	OPTICK_GPU_CONTEXT(dxDev.GetCommandList());
-	OPTICK_GPU_EVENT("DX12 RenderSubmit");
-#endif
+	PIX_CONTEXT(dxDev.GetCommandList());
+	PIX_EVENT(CRender_Render);
 	dxDev.WriteGpuTimestamp(TS_FrameBegin);
 	// Detect camera teleports / same-map fast travel BEFORE G-buffer Hi-Z culling and texture streaming:
 	// - >25m jump invalidates stale prev-frame Hi-Z (meshlets/grass), DXR, and DLSS/FSR/TAA history.
@@ -886,6 +884,7 @@ void CRender::RenderSubmit()
 
 	if (bSUN)
 	{
+		PIX_EVENT(DEFER_SUN);
 		svp_stats::note_sun();
 		svp_stats::section_begin(svp_stats::SEC_MAIN_LIGHTS);
 		render_sun_cascades();
@@ -942,24 +941,27 @@ void CRender::RenderSubmit()
 		TargetMain->SetActive(true);
 	}
 
-	TargetMain->phase_accumulator();
-	svp_stats::section_begin(svp_stats::SEC_MAIN_EMISSIVE);
-	RCache.set_xform_view(Device.m_rt_view.mView);
-	RCache.set_xform_project(Device.m_rt_view.mProject);
-	RCache.set_Stencil(TRUE, D3DCMP_ALWAYS, 0x01, 0xff, 0xff, D3DSTENCILOP_KEEP, D3DSTENCILOP_REPLACE, D3DSTENCILOP_KEEP);
-	RCache.set_CullMode(CULL_CCW);
-	RCache.set_ColorWriteEnable();
-	const bool bloomEmissive = TargetMain->rt_ssfx_bloom_emissive &&
-		(o.ssfx_bloom || (ps_r4_native_graphics && ps_r4_native_bloom));
-	GMBase.r_dsgraph_render_emissive(!bloomEmissive);
-	if (bloomEmissive)
 	{
-		// Draw it again on its own so bloom can make lamps and signs glow (matches R4)
-		TargetMain->clear_rt_neutral(TargetMain->rt_ssfx_bloom_emissive, 0.0f, 0.0f, 0.0f, 0.0f);
-		TargetMain->u_setrt(TargetMain->rt_ssfx_bloom_emissive, nullptr, nullptr, TargetMain->baseZB);
-		GMBase.r_dsgraph_render_emissive(true, ps_r__ssfx_bloom_hud != 0);
+		PIX_EVENT(DEFER_SELF_ILLUM);
+		TargetMain->phase_accumulator();
+		svp_stats::section_begin(svp_stats::SEC_MAIN_EMISSIVE);
+		RCache.set_xform_view(Device.m_rt_view.mView);
+		RCache.set_xform_project(Device.m_rt_view.mProject);
+		RCache.set_Stencil(TRUE, D3DCMP_ALWAYS, 0x01, 0xff, 0xff, D3DSTENCILOP_KEEP, D3DSTENCILOP_REPLACE, D3DSTENCILOP_KEEP);
+		RCache.set_CullMode(CULL_CCW);
+		RCache.set_ColorWriteEnable();
+		const bool bloomEmissive = TargetMain->rt_ssfx_bloom_emissive &&
+			(o.ssfx_bloom || (ps_r4_native_graphics && ps_r4_native_bloom));
+		GMBase.r_dsgraph_render_emissive(!bloomEmissive);
+		if (bloomEmissive)
+		{
+			// Draw it again on its own so bloom can make lamps and signs glow (matches R4)
+			TargetMain->clear_rt_neutral(TargetMain->rt_ssfx_bloom_emissive, 0.0f, 0.0f, 0.0f, 0.0f);
+			TargetMain->u_setrt(TargetMain->rt_ssfx_bloom_emissive, nullptr, nullptr, TargetMain->baseZB);
+			GMBase.r_dsgraph_render_emissive(true, ps_r__ssfx_bloom_hud != 0);
+		}
+		svp_stats::section_end(svp_stats::SEC_MAIN_EMISSIVE);
 	}
-	svp_stats::section_end(svp_stats::SEC_MAIN_EMISSIVE);
 	dxDev.WriteGpuTimestamp(TS_SunEnd);
 
 	// Capture frame light counts before render_lights clears the packages
@@ -974,9 +976,12 @@ void CRender::RenderSubmit()
 	s_frameClusterShadowed.clear();
 	s_frameDxrRtLights.clear();
 	svp_stats::section_begin(svp_stats::SEC_MAIN_LIGHTS);
-	render_lights(LP_normal);
-	render_lights(LP_pending);
-	DispatchNativeLightClusters_R5(s_frameClusterPts, s_frameClusterSpots, s_frameClusterShadowed);
+	{
+		PIX_EVENT(DEFER_LIGHT_PREEXTRACTED);
+		render_lights(LP_normal);
+		render_lights(LP_pending);
+		DispatchNativeLightClusters_R5(s_frameClusterPts, s_frameClusterSpots, s_frameClusterShadowed);
+	}
 
 	// Dispatch hardware Ray-Traced Dynamic Light soft shadows + SHARC world radiance cache update
 	if (ps_r4_native_graphics && ps_r5_dxr && TargetMain->m_native_gfx && TargetMain->m_native_gfx->HasHiZThisFrame() &&
@@ -1067,6 +1072,7 @@ void CRender::RenderSubmit()
 	{
 		TargetSVP->SetActive(true);
 		svp_stats::section_begin(svp_stats::SEC_SVP_COMBINE);
+		PIX_EVENT(COMBINE_SVP);
 		phase = PHASE_NORMAL;
 		TargetSVP->phase_combine();
 		TargetSVP->phase_svp_capture();
@@ -1282,22 +1288,41 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 	phase = PHASE_NORMAL;
 	Target->phase_scene_prepare();
 
-	// Part 0: Opaque static + dynamic level geometry (priority 0 only; priority 1 is forward alpha/particles!)
-	if (!svp_pass && ps_r4_meshlets && CMeshletManagerDX12::Instance().IsReady())
 	{
-		auto* ng = Target->m_native_gfx;
-		const bool hasPrevHiZ = (ng && ng->HasPrevHiZ() && ps_r4_meshlets_hiz != 0);
-		const auto prevHiZBind = hasPrevHiZ ? ng->GetHiZSrvBind() : xrDX12::NativePass::SSrvBind::Null();
-
-		// Tier 1: Hardware AS/MS Mesh Shader Depth Z-Prepass cuts G-Buffer pixel shader overdraw via Early-Z
-		if (ps_r5_mesh_shaders && ps_r5_mesh_zprepass && Target->baseZB)
+		PIX_EVENT(DEFER_PART0_SPLIT);
+		// Part 0: Opaque static + dynamic level geometry (priority 0 only; priority 1 is forward alpha/particles!)
+		if (!svp_pass && ps_r4_meshlets && CMeshletManagerDX12::Instance().IsReady())
 		{
-			CMeshletManagerDX12::Instance().DispatchGBufferZPrepassMeshShaders(
-				Target->baseZB,
-				Target->Width,
-				Target->Height,
+			auto* ng = Target->m_native_gfx;
+			const bool hasPrevHiZ = (ng && ng->HasPrevHiZ() && ps_r4_meshlets_hiz != 0);
+			const auto prevHiZBind = hasPrevHiZ ? ng->GetHiZSrvBind() : xrDX12::NativePass::SSrvBind::Null();
+
+			// Tier 1: Hardware AS/MS Mesh Shader Depth Z-Prepass cuts G-Buffer pixel shader overdraw via Early-Z
+			if (ps_r5_mesh_shaders && ps_r5_mesh_zprepass && Target->baseZB)
+			{
+				CMeshletManagerDX12::Instance().DispatchGBufferZPrepassMeshShaders(
+					Target->baseZB,
+					Target->Width,
+					Target->Height,
+					Device.m_rt_view.mFullTransform,
+					Device.m_rt_view.vCameraPosition,
+					prevHiZBind,
+					hasPrevHiZ ? ng->GetPrevView() : Fidentity,
+					hasPrevHiZ ? ng->GetPrevProj() : Fidentity,
+					hasPrevHiZ ? ng->GetPrevViewProj() : Fidentity,
+					hasPrevHiZ ? ng->GetWidth() : 0u,
+					hasPrevHiZ ? ng->GetHeight() : 0u,
+					hasPrevHiZ ? ng->GetHiZMipCount() : 0u,
+					hasPrevHiZ,
+					ps_r4_meshlets_cone != 0);
+			}
+
+			// Tier 2: CS Meshlet Cluster Culler + ExecuteIndirect for ModCompat G-Buffer pixel shaders
+			CMeshletManagerDX12::Instance().DispatchCull(
 				Device.m_rt_view.mFullTransform,
 				Device.m_rt_view.vCameraPosition,
+				false,
+				Fvector{ 0.f, -1.f, 0.f },
 				prevHiZBind,
 				hasPrevHiZ ? ng->GetPrevView() : Fidentity,
 				hasPrevHiZ ? ng->GetPrevProj() : Fidentity,
@@ -1308,39 +1333,24 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 				hasPrevHiZ,
 				ps_r4_meshlets_cone != 0);
 		}
-
-		// Tier 2: CS Meshlet Cluster Culler + ExecuteIndirect for ModCompat G-Buffer pixel shaders
-		CMeshletManagerDX12::Instance().DispatchCull(
-			Device.m_rt_view.mFullTransform,
-			Device.m_rt_view.vCameraPosition,
-			false,
-			Fvector{ 0.f, -1.f, 0.f },
-			prevHiZBind,
-			hasPrevHiZ ? ng->GetPrevView() : Fidentity,
-			hasPrevHiZ ? ng->GetPrevProj() : Fidentity,
-			hasPrevHiZ ? ng->GetPrevViewProj() : Fidentity,
-			hasPrevHiZ ? ng->GetWidth() : 0u,
-			hasPrevHiZ ? ng->GetHeight() : 0u,
-			hasPrevHiZ ? ng->GetHiZMipCount() : 0u,
-			hasPrevHiZ,
-			ps_r4_meshlets_cone != 0);
+		Target->phase_scene_begin();
+		GMBase.r_dsgraph_render_static(0, clearGraph);
+		CMeshletManagerDX12::Instance().EndCullPass();
+		const bool busMaskRuns = (Target == TargetMain) && GMBase.bus_mask_runs();
+		if (busMaskRuns)
+			GMBase.r_dsgraph_bus_keep_xforms();
+		if (!svp_pass && ps_r4_native_graphics && ps_r5_dxr && ps_r5_dxr_dynamic_tlas)
+			CollectDxrDynamicInstances_R5(GMBase.RGraph.mapDynamicPasses, Device.m_rt_view.vCameraPosition);
+		GMBase.r_dsgraph_render_dynamic(0, clearGraph && !busMaskRuns);
+		Target->disable_aniso();
 	}
-	Target->phase_scene_begin();
-	GMBase.r_dsgraph_render_static(0, clearGraph);
-	CMeshletManagerDX12::Instance().EndCullPass();
-	const bool busMaskRuns = (Target == TargetMain) && GMBase.bus_mask_runs();
-	if (busMaskRuns)
-		GMBase.r_dsgraph_bus_keep_xforms();
-	if (!svp_pass && ps_r4_native_graphics && ps_r5_dxr && ps_r5_dxr_dynamic_tlas)
-		CollectDxrDynamicInstances_R5(GMBase.RGraph.mapDynamicPasses, Device.m_rt_view.vCameraPosition);
-	GMBase.r_dsgraph_render_dynamic(0, clearGraph && !busMaskRuns);
-	Target->disable_aniso();
 
 	// Legacy 3DSS (r__svpscope 0) depth snapshot for scope Z-write restoration
 	if (scope_3D_fake_enabled && Target == TargetMain &&
 		!(Device.true_pip_on && Device.IsRenderSVPActive()) &&
 		Target->rt_tempzb && Target->rt_tempzb->pSurface && Target->rt_tempzb->pSurface->renderTarget)
 	{
+		PIX_EVENT(DEFER_SCOPE_ZB_COPY);
 		auto& dev = xrDX12::CDx12Device::Instance();
 		ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
 		ID3D12Resource* srcDepth = dev.GetMainDepthResource();
@@ -1365,6 +1375,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 	// Light visibility capture (main view only; run deferred GPU OCCQ after PART-0 depth fill)
 	if (Target == TargetMain)
 	{
+		PIX_EVENT(DEFER_TEST_LIGHT_VIS);
 		xrDX12::CDx12Device::Instance().WriteGpuTimestamp(TS_GBuf0End);
 		RCache.set_xform_view(Device.m_rt_view.mView);
 		RCache.set_xform_project(Device.m_rt_view.mProject);
@@ -1385,118 +1396,122 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		}
 	}
 
-	// Part 1: LODs + Grass + Pre-HUD SpecialPos Snapshot + HUD (player hands, weapons, backpack, optics)
-	Target->phase_scene_begin();
-	GMBase.r_dsgraph_render_lods(true, clearGraph);
-
-	if (Details && !(svp_pass && ps_r__svp_skip_grass))
-	{
-		extern bool g_svp_defer_detail_clear;
-		g_svp_defer_detail_clear = (!svp_pass && !clearGraph && !ps_r__svp_skip_grass);
-		if (svp_pass)
-			Details->hw_Run_Begin_Scope(svp_full);
-		Details->Render();
-		if (svp_pass)
-			Details->hw_Run_End();
-		g_svp_defer_detail_clear = false;
-	}
-
-	// SSS24: Snapshot world+grass depth/position (pre-HUD) into rt_Accumulator for phase_ssfx_special_pos()
 	const bool nativeGtaoHere = (ps_r4_native_graphics && ps_r4_native_gtao && Target->m_native_gfx);
 	const bool nativeContactHere = (ps_r4_native_graphics && ps_r4_native_contact_shadows && Target->m_native_gfx);
 	const bool need_ssfx_special_pos = (o.ssfx_special_pos && Target->s_ssfx_special_pos && Target->rt_ssfx_pos_special)
 		&& ((!nativeGtaoHere && o.ssfx_ao && ps_ssfx_ao.y > 0.0f)
 			|| (!nativeContactHere && o.ssfx_sss && (ps_ssfx_sss_quality.z > 0.0f || ps_ssfx_sss_quality.w > 0.0f)));
-	if (need_ssfx_special_pos && Target->rt_Position && Target->rt_Accumulator)
-		Target->copy_rt(Target->rt_Accumulator, Target->rt_Position);
 
-	if (Target == TargetMain)
 	{
-		if (!preExtracted)
+		PIX_EVENT(DEFER_PART1_SPLIT);
+		// Part 1: LODs + Grass + Pre-HUD SpecialPos Snapshot + HUD (player hands, weapons, backpack, optics)
+		Target->phase_scene_begin();
+		GMBase.r_dsgraph_render_lods(true, clearGraph);
+
+		if (Details && !(svp_pass && ps_r__svp_skip_grass))
 		{
-			GMBase.r_dsgraph_capture_hud();
-			if (Device.true_pip_on)
-				GMBase.svp_latch_hud_poses();
-			if (scope_svp_enabled || scope_debug >= 2)
-				svp_snapshot_hud_geom();
+			extern bool g_svp_defer_detail_clear;
+			g_svp_defer_detail_clear = (!svp_pass && !clearGraph && !ps_r__svp_skip_grass);
+			if (svp_pass)
+				Details->hw_Run_Begin_Scope(svp_full);
+			Details->Render();
+			if (svp_pass)
+				Details->hw_Run_End();
+			g_svp_defer_detail_clear = false;
 		}
 
-		extern bool g_svp_hud_frozen_pass;
-		extern bool g_svp_hud_history_write;
-		const bool frozen_was = g_svp_hud_frozen_pass;
-		const bool history_was = g_svp_hud_history_write;
-		const bool exact_pose = !clearGraph && scope_svp_enabled >= 2
-			&& ps_r__svp_weapon_continuity && Device.true_pip_on;
-		g_svp_hud_frozen_pass = exact_pose;
-		g_svp_hud_history_write = exact_pose;
-		GMBase.r_dsgraph_render_hud(clearGraph);
-		g_svp_hud_frozen_pass = frozen_was;
-		g_svp_hud_history_write = history_was;
+		// SSS24: Snapshot world+grass depth/position (pre-HUD) into rt_Accumulator for phase_ssfx_special_pos()
+		if (need_ssfx_special_pos && Target->rt_Position && Target->rt_Accumulator)
+			Target->copy_rt(Target->rt_Accumulator, Target->rt_Position);
 
-		if (!preExtracted && scope_svp_enabled && g_pGamePersistent &&
-			(g_pGamePersistent->m_pGShaderConstants->hud_params.y > 0.005f
-				|| (g_pGamePersistent->m_pGShaderConstants->hud_params.x > 0.05f
-					&& !GMBase.RGraph.mapScopeHUDSorted.empty())))
+		if (Target == TargetMain)
 		{
-			deriveScopeLens();
+			if (!preExtracted)
 			{
-				auto& vp = Device.m_SecondViewport;
-				if (vp.eyepiece.radius <= EPS && vp.dbg_eyepiece_r > EPS)
-				{
-					vp.eyepiece.radius = vp.dbg_eyepiece_r;
-					vp.objective.radius = vp.dbg_objective_r;
-				}
+				GMBase.r_dsgraph_capture_hud();
+				if (Device.true_pip_on)
+					GMBase.svp_latch_hud_poses();
+				if (scope_svp_enabled || scope_debug >= 2)
+					svp_snapshot_hud_geom();
 			}
-			if (Device.m_SecondViewport.eyepiece.radius > EPS && TargetSVP && svpCamera())
-				ResetSVPHistory();
-			Device.m_rt_view.matrices[1] = Device.matrices[1];
-			Device.m_rt_view.matrices_previous[1] = Device.matrices_previous[1];
-		}
 
-		{
-			extern int ps_r__3db_debug;
-			extern void ballistics_debug_overlay();
-			if (ps_r__3db_debug > 0 && scope_svp_enabled && g_pGamePersistent
-				&& g_pGamePersistent->m_pGShaderConstants->hud_params.x > 0.05f
-				&& !(Device.m_SecondViewport.eyepiece.radius > EPS && TargetSVP))
-				ballistics_debug_overlay();
-		}
-	}
-	else if (svp_pass)
-	{
-		auto& vp = Device.m_SecondViewport;
-		if (scope_svp_enabled >= 2 && vp.eyepiece.radius > EPS && vp.svp_front_use_m > EPS)
-		{
-			const auto& svp_mat = Device.m_rt_view.matrices[1];
-			RCache.set_xform_view(svp_mat.mView);
-			RCache.set_xform_project(svp_mat.mProjectHud);
-			Target->svp_gun_fade_begin();
-			rmNear();
 			extern bool g_svp_hud_frozen_pass;
 			extern bool g_svp_hud_history_write;
-			extern bool svp_objective_hud_current();
 			const bool frozen_was = g_svp_hud_frozen_pass;
 			const bool history_was = g_svp_hud_history_write;
-			const bool exact_pose = svp_objective_hud_current();
+			const bool exact_pose = !clearGraph && scope_svp_enabled >= 2
+				&& ps_r__svp_weapon_continuity && Device.true_pip_on;
 			g_svp_hud_frozen_pass = exact_pose;
 			g_svp_hud_history_write = exact_pose;
-			GMBase.r_dsgraph_render_hud_svp();
+			GMBase.r_dsgraph_render_hud(clearGraph);
 			g_svp_hud_frozen_pass = frozen_was;
 			g_svp_hud_history_write = history_was;
-			rmNormal();
-			Target->svp_gun_fade_end();
-			RCache.set_xform_project(svp_mat.mProject);
+
+			if (!preExtracted && scope_svp_enabled && g_pGamePersistent &&
+				(g_pGamePersistent->m_pGShaderConstants->hud_params.y > 0.005f
+					|| (g_pGamePersistent->m_pGShaderConstants->hud_params.x > 0.05f
+						&& !GMBase.RGraph.mapScopeHUDSorted.empty())))
+			{
+				deriveScopeLens();
+				{
+					auto& vp = Device.m_SecondViewport;
+					if (vp.eyepiece.radius <= EPS && vp.dbg_eyepiece_r > EPS)
+					{
+						vp.eyepiece.radius = vp.dbg_eyepiece_r;
+						vp.objective.radius = vp.dbg_objective_r;
+					}
+				}
+				if (Device.m_SecondViewport.eyepiece.radius > EPS && TargetSVP && svpCamera())
+					ResetSVPHistory();
+				Device.m_rt_view.matrices[1] = Device.matrices[1];
+				Device.m_rt_view.matrices_previous[1] = Device.matrices_previous[1];
+			}
+
+			{
+				extern int ps_r__3db_debug;
+				extern void ballistics_debug_overlay();
+				if (ps_r__3db_debug > 0 && scope_svp_enabled && g_pGamePersistent
+					&& g_pGamePersistent->m_pGShaderConstants->hud_params.x > 0.05f
+					&& !(Device.m_SecondViewport.eyepiece.radius > EPS && TargetSVP))
+					ballistics_debug_overlay();
+			}
 		}
-		else
+		else if (svp_pass)
 		{
-			GMBase.RGraph.mapHUD.clear();
+			auto& vp = Device.m_SecondViewport;
+			if (scope_svp_enabled >= 2 && vp.eyepiece.radius > EPS && vp.svp_front_use_m > EPS)
+			{
+				const auto& svp_mat = Device.m_rt_view.matrices[1];
+				RCache.set_xform_view(svp_mat.mView);
+				RCache.set_xform_project(svp_mat.mProjectHud);
+				Target->svp_gun_fade_begin();
+				rmNear();
+				extern bool g_svp_hud_frozen_pass;
+				extern bool g_svp_hud_history_write;
+				extern bool svp_objective_hud_current();
+				const bool frozen_was = g_svp_hud_frozen_pass;
+				const bool history_was = g_svp_hud_history_write;
+				const bool exact_pose = svp_objective_hud_current();
+				g_svp_hud_frozen_pass = exact_pose;
+				g_svp_hud_history_write = exact_pose;
+				GMBase.r_dsgraph_render_hud_svp();
+				g_svp_hud_frozen_pass = frozen_was;
+				g_svp_hud_history_write = history_was;
+				rmNormal();
+				Target->svp_gun_fade_end();
+				RCache.set_xform_project(svp_mat.mProject);
+			}
+			else
+			{
+				GMBase.RGraph.mapHUD.clear();
+			}
 		}
+
+		if (Target == TargetMain && GMBase.bus_mask_runs())
+			GMBase.r_dsgraph_render_bus_mask(clearGraph);
+
+		Target->phase_scene_end();
 	}
-
-	if (Target == TargetMain && GMBase.bus_mask_runs())
-		GMBase.r_dsgraph_render_bus_mask(clearGraph);
-
-	Target->phase_scene_end();
 
 	if (svp_cull)
 		CDSGraphManager::svp_cull_end();
@@ -1508,6 +1523,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 
 	if (Wallmarks)
 	{
+		PIX_EVENT(DEFER_WALLMARKS);
 		Target->phase_wallmarks();
 		Wallmarks->Render();
 	}
@@ -1527,6 +1543,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 	// Deferred dynamic wet surfaces (rain occlusion SMAP + normal/gloss patching)
 	if (ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF) && m_rt_rain)
 	{
+		PIX_EVENT(DEFER_RAIN);
 		if (Target == TargetMain)
 			shadowmap_rain_submit();
 		render_rain();
@@ -1593,6 +1610,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 
 			if (ID3D12GraphicsCommandList* asyncCmd = dxDev.BeginAsyncComputeFromDirect())
 			{
+				PIX_CONTEXT(asyncCmd, ::Optick::GPU_QUEUE_COMPUTE);
 				if (asyncWind)
 				{
 					Target->m_native_wind->Update(vc, false, asyncCmd);
@@ -1777,6 +1795,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 
 void CRender::render_forward()
 {
+	PIX_EVENT(Forward_rendering);
 	phase = PHASE_NORMAL;
 	RImplementation.o.distortion = RImplementation.o.distortion_enabled;
 	const bool fwd_clear = svp_clear_shared_list(true);
@@ -2253,6 +2272,7 @@ bool CRender::prepare_sun_cascade(u32 cascade_ind)
 
 void CRender::draw_sun_cascade_smap(u32 cascade_ind)
 {
+	PIX_EVENT(SE_SUN_SMAP);
 	if (cascade_ind < Lights.sun_cascades.size())
 		Lights.sun_adapted = Lights.sun_cascades[cascade_ind];
 	light* fuckingsun = static_cast<light*>(Lights.sun_adapted._get());
@@ -2732,6 +2752,7 @@ static bool LightHasDynamicOpaqueCastersR5(const light* L)
 
 void CRender::render_light_shadowmap_r5(light* L, bool decorative_light, bool wantGrassShadow, const Fvector& cam_pos, u32 cur_frame)
 {
+	PIX_EVENT(RENDER_SHADOWS);
 	const bool shadow_cache = ps_r4_static_shadow_cache && !decorative_light &&
 		TargetMain && TargetMain->rt_smap_cache._get() && TargetMain->rt_smap_cache->pZRT;
 
@@ -2909,6 +2930,7 @@ void CRender::render_lights(light_Package& LP)
 	// 1. Shadowed dynamic lights (multi-batch atlas: every visible shadowed light gets a real shadow map)
 	if (!LP.v_shadowed.empty() && TargetMain && TargetMain->rt_smap_depth)
 	{
+		PIX_EVENT(SHADOWED_LIGHTS);
 		const u32 cur_frame = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
 		const Fvector cam_pos = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.vCameraPosition : Device.vCameraPosition;
 
@@ -2969,6 +2991,7 @@ void CRender::render_lights(light_Package& LP)
 
 			if (!batchLights.empty())
 			{
+				PIX_EVENT(SPOT_LIGHTS_ACCUM_SH);
 				if (ps_r4_native_graphics && ps_r4_volumetric_froxels && TargetMain->m_froxels &&
 					TargetMain->rt_smap_depth->pSurface && TargetMain->rt_smap_depth->pSurface->renderTarget)
 				{
@@ -3006,6 +3029,7 @@ void CRender::render_lights(light_Package& LP)
 	{
 		if (!L || !L->vis.visible)
 			continue;
+		PIX_EVENT(POINT_LIGHTS_ACCUM_UNSH);
 		auto doLight = [&]() { Target->accum_point(L); };
 		TargetMain->SetActive();
 		doLight();
@@ -3019,6 +3043,7 @@ void CRender::render_lights(light_Package& LP)
 	{
 		if (!L || !L->vis.visible)
 			continue;
+		PIX_EVENT(SPOT_LIGHTS_ACCUM_UNSH);
 		auto doLight = [&]() { Target->accum_spot(L); };
 		TargetMain->SetActive();
 		doLight();

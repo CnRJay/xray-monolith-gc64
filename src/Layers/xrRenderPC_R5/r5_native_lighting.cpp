@@ -62,6 +62,7 @@ bool CNativeLighting::EnsureClusterResources()
 void CNativeLighting::BuildLightClusters(
 	const SR5ViewContext& vc, const SNativeClusterLightGPU* lights, u32 lightCount, u32 width, u32 height)
 {
+	PIX_EVENT(NATIVE_CLUSTER_LIGHT_CULL);
 	m_clustersBuiltThisFrame = false;
 	m_clusterLightCount = 0;
 
@@ -107,6 +108,7 @@ void CNativeLighting::ApplyForwardParticleLighting(
 	xrDX12::CDx12RenderTarget* postForwardRt,
 	u32 width, u32 height)
 {
+	PIX_EVENT(NATIVE_FORWARD_PARTICLE_LIGHTS);
 	if (!ps_r4_native_graphics || !ps_r4_clustered_lights || !m_clustersBuiltThisFrame || m_clusterLightCount == 0)
 		return;
 	if (!sceneRt || !posRt || !preForwardRt || !postForwardRt || !m_psForwardLights || !m_clusterLightsBuf.IsValid())

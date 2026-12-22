@@ -129,7 +129,7 @@ bool CGpuGrassCuller::Dispatch(
 	if (!EnsureShaders() || !EnsureBuffers(instanceCap, bucketCount))
 		return false;
 
-	PROF_EVENT("CGpuGrassCuller::Dispatch", PROF_CAT(Rendering));
+	PIX_EVENT(GRASS_CULL);
 
 	const uint32_t frameSlot = dev.GetFrameIndex();
 	if (!m_bucketMetaBuf.UploadData(cmd, frameSlot, buckets, uint64_t(bucketCount) * sizeof(SGrassBucketMetaGPU)))

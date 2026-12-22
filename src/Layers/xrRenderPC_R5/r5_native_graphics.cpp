@@ -617,6 +617,7 @@ SCbvSlice CNativeGraphics::UploadFrameCB() const
 
 void CNativeGraphics::StampHudMask(CDx12RenderTarget* mvRt, ID3DDepthStencilView* depthDsv, u32 width, u32 height)
 {
+	PIX_EVENT(NATIVE_HUD_MASK_STAMP);
 	if (!ps_r4_native_graphics || !mvRt || !depthDsv || width == 0 || height == 0)
 		return;
 	if (!EnsureShaders() || !m_shared || !m_shared->vsApply || !m_shared->psHudStamp)
@@ -671,6 +672,7 @@ void CNativeGraphics::StampHudMask(CDx12RenderTarget* mvRt, ID3DDepthStencilView
 
 void CNativeGraphics::BuildHiZPyramid(CDx12RenderTarget* posRt, CDx12RenderTarget* mvRt, u32 width, u32 height, bool isSVP)
 {
+	PIX_EVENT(NATIVE_HIZ_PYRAMID);
 	m_hizBuiltThisFrame = false;
 	m_gtaoBuiltThisFrame = false;
 	m_contactBuiltThisFrame = false;
@@ -807,6 +809,7 @@ void CNativeGraphics::ConsiderDynamicLightList(const xr_vector<light*>& list, fl
 void CNativeGraphics::DispatchContactShadows(CDx12RenderTarget* posRt, CDx12RenderTarget* mvRt,
 	bool sunEnabled, bool isSVP)
 {
+	PIX_EVENT(NATIVE_CONTACT_SHADOWS);
 	m_contactBuiltThisFrame = false;
 
 	if (!ps_r4_native_graphics || !ps_r4_native_contact_shadows || !m_hizBuiltThisFrame || !posRt)
@@ -914,6 +917,7 @@ void CNativeGraphics::PrepareAsyncGTAO(ID3D12GraphicsCommandList* directCmd)
 
 void CNativeGraphics::DispatchGTAO(CDx12RenderTarget* posRt, CDx12RenderTarget* mvRt, bool isSVP, ID3D12GraphicsCommandList* asyncCmd)
 {
+	PIX_EVENT(NATIVE_XEGTAO);
 	m_gtaoBuiltThisFrame = false;
 
 	if (!ps_r4_native_graphics || !ps_r4_native_gtao || !m_hizBuiltThisFrame || !posRt)
@@ -1011,6 +1015,7 @@ void CNativeGraphics::DrawFullscreenApply(CDx12RenderTarget* targetRt,
 
 void CNativeGraphics::ExportGTAO(CDx12RenderTarget* dstRt, u32 width, u32 height)
 {
+	PIX_EVENT(NATIVE_GTAO_EXPORT);
 	if (!m_gtaoBuiltThisFrame || !dstRt)
 		return;
 	DrawFullscreenApply(dstRt, SSrvBind::FromTex2D(m_gtaoResolvedTex[m_gtaoCurrentIdx]),
@@ -1036,6 +1041,7 @@ void CNativeGraphics::ApplyExternalAOStandalone(CDx12RenderTarget* sceneRt, cons
 void CNativeGraphics::ApplyGTAOStandalone(CDx12RenderTarget* sceneRt, CDx12RenderTarget* posRt,
 	CDx12RenderTarget* diffuseRt, CDx12RenderTarget* accumRt, u32 width, u32 height)
 {
+	PIX_EVENT(NATIVE_GTAO_APPLY);
 	if (!m_gtaoBuiltThisFrame || !sceneRt)
 		return;
 	DrawFullscreenApply(sceneRt, SSrvBind::FromTex2D(m_gtaoResolvedTex[m_gtaoCurrentIdx]),
@@ -1045,6 +1051,7 @@ void CNativeGraphics::ApplyGTAOStandalone(CDx12RenderTarget* sceneRt, CDx12Rende
 
 void CNativeGraphics::ExportContactShadows(CDx12RenderTarget* dstRt, u32 width, u32 height)
 {
+	PIX_EVENT(NATIVE_CONTACT_EXPORT);
 	if (!m_contactBuiltThisFrame || !dstRt)
 		return;
 	DrawFullscreenApply(dstRt, SSrvBind::FromTex2D(m_contactResolvedTex[m_contactCurrentIdx]),
@@ -1053,6 +1060,7 @@ void CNativeGraphics::ExportContactShadows(CDx12RenderTarget* dstRt, u32 width, 
 
 void CNativeGraphics::ApplyContactShadowsToAccumulator(CDx12RenderTarget* accumRt, u32 width, u32 height)
 {
+	PIX_EVENT(NATIVE_CONTACT_APPLY);
 	if (!m_contactBuiltThisFrame || !accumRt)
 		return;
 	DrawFullscreenApply(accumRt, SSrvBind::FromTex2D(m_contactResolvedTex[m_contactCurrentIdx]),
@@ -1075,6 +1083,7 @@ void CNativeGraphics::ApplyExternalContactShadowToAccumulator(CDx12RenderTarget*
 
 void CNativeGraphics::ApplyNightContactShadowsToScene(CDx12RenderTarget* sceneRt, CDx12RenderTarget* posRt, u32 width, u32 height)
 {
+	PIX_EVENT(NATIVE_NIGHT_CONTACT_APPLY);
 	if (!m_contactBuiltThisFrame || !sceneRt || !posRt)
 		return;
 	DrawFullscreenApply(sceneRt, SSrvBind::FromTex2D(m_contactResolvedTex[m_contactCurrentIdx]),
@@ -1084,6 +1093,7 @@ void CNativeGraphics::ApplyNightContactShadowsToScene(CDx12RenderTarget* sceneRt
 void CNativeGraphics::ApplyInteriorDarkness(CDx12RenderTarget* sceneRt, CDx12RenderTarget* posRt,
 	CDx12RenderTarget* accumRt, u32 width, u32 height)
 {
+	PIX_EVENT(NATIVE_INTERIOR_DARKNESS);
 	// Underground levels are already lit for darkness, night vision packs other data into the scene color
 	extern Fvector4 ps_dev_param_8;
 	if (!m_hizBuiltThisFrame || !sceneRt || !posRt || !accumRt ||
@@ -1114,6 +1124,7 @@ void CNativeGraphics::DispatchSSR(CDx12RenderTarget* posRt, CDx12RenderTarget* d
 	CDx12RenderTarget* tonemapRt, bool isSVP,
 	SCbvSlice wgiSpecCb, const SSrvBind& wgiClip0Bind, const SSrvBind& wgiClip1Bind)
 {
+	PIX_EVENT(NATIVE_GGX_SSR);
 	m_ssrBuiltThisFrame = false;
 
 	if (!ps_r4_native_graphics || !ps_r4_native_ssr || !m_hizBuiltThisFrame || !posRt || !diffuseRt || !sceneRt)
@@ -1233,6 +1244,7 @@ void CNativeGraphics::DispatchSSR(CDx12RenderTarget* posRt, CDx12RenderTarget* d
 
 void CNativeGraphics::ApplySSRToScene(CDx12RenderTarget* sceneRt, u32 width, u32 height)
 {
+	PIX_EVENT(NATIVE_SSR_APPLY);
 	if (!m_ssrBuiltThisFrame || !sceneRt)
 		return;
 	DrawFullscreenApply(sceneRt, SSrvBind::FromTex2D(m_ssrResolvedTex[m_ssrCurrentIdx]),
@@ -1250,6 +1262,7 @@ void CNativeGraphics::ApplyExternalSSRToScene(CDx12RenderTarget* sceneRt, const 
 void CNativeGraphics::DispatchAndApplyTAA(CDx12RenderTarget* sceneRt, CDx12RenderTarget* posRt,
 	CDx12RenderTarget* mvRt, u32 width, u32 height, bool isSVP, bool seedHistory)
 {
+	PIX_EVENT(NATIVE_TAA_RCAS);
 	if (!ps_r4_native_graphics || (!ps_r4_native_taa && ps_r4_upscaler < 2) || !m_hizBuiltThisFrame ||
 		!sceneRt || !posRt || !m_shared || !m_shared->csTaa || !m_shared->psRcasApply)
 		return;
@@ -1310,6 +1323,7 @@ void CNativeGraphics::DispatchAndApplyTAA(CDx12RenderTarget* sceneRt, CDx12Rende
 void CNativeGraphics::DispatchAndExportBloom(CDx12RenderTarget* sceneRt, CDx12RenderTarget* emissiveRt,
 	CDx12RenderTarget* mvRt, u32 dstWidth, u32 dstHeight, bool isSVP)
 {
+	PIX_EVENT(NATIVE_KARIS_BLOOM);
 	if (!ps_r4_native_graphics || !ps_r4_native_bloom || !m_hizBuiltThisFrame ||
 		!sceneRt || !m_shared || !m_shared->csBloomDown || !m_shared->csBloomUp || !m_shared->psBloomExport)
 		return;
@@ -1405,6 +1419,7 @@ bool CNativeGraphics::DispatchAndExportHistogramExposure(CDx12RenderTarget* bloo
 	CDx12RenderTarget* prevLumRt, CDx12RenderTarget* dstLumRt,
 	float middleGray, float lowLum, float adaptDt, float tonemapAmount)
 {
+	PIX_EVENT(NATIVE_HISTOGRAM_EXPOSURE);
 	if (!m_shared || !m_shared->csHistBuild || !m_shared->csHistAdapt || !m_shared->psExposureExport ||
 		!m_histBuf.IsValid() || !m_exposureOutTex.IsValid() ||
 		!bloomLumRt || !prevLumRt || !dstLumRt)
@@ -1446,6 +1461,7 @@ bool CNativeGraphics::PrepareUpscalerMotionVectors(CDx12RenderTarget* posRt, CDx
 	u32 renderW, u32 renderH,
 	CDx12NativeTexture2D** outMvTex, CDx12NativeTexture2D** outReactTex)
 {
+	PIX_EVENT(NATIVE_UPSCALER_MV_PREPARE);
 	if (outMvTex) *outMvTex = nullptr;
 	if (outReactTex) *outReactTex = nullptr;
 	if (!posRt || !posRt->IsValid() || renderW == 0 || renderH == 0)
@@ -1521,6 +1537,7 @@ void CNativeGraphics::ApplyUpscaledColorWithRCAS(const SSrvBind& srcBind, CDx12R
 	CDx12RenderTarget* dstRt, u32 displayW, u32 displayH, float sharpness,
 	CDx12RenderTarget* rawLensRt, float jitterU, float jitterV)
 {
+	PIX_EVENT(NATIVE_UPSCALER_RCAS_APPLY);
 	if (!srcBind.srv.IsValid() || !dstRt || displayW == 0 || displayH == 0)
 		return;
 	if (!EnsureShaders() || !m_shared || !m_shared->vsApply || !m_shared->psRcasApply)
@@ -1541,6 +1558,7 @@ void CNativeGraphics::ApplyUpscaledColorWithRCAS(const SSrvBind& srcBind, CDx12R
 void CNativeGraphics::UpscalePosAndHeat(CDx12RenderTarget* posRt, CDx12RenderTarget* heatRt,
 	CDx12RenderTarget* dstPosRt, CDx12RenderTarget* dstHeatRt, u32 displayW, u32 displayH)
 {
+	PIX_EVENT(NATIVE_POS_HEAT_UPSCALE);
 	if (!posRt || (!dstPosRt && !dstHeatRt) || displayW == 0 || displayH == 0)
 		return;
 	if (!EnsureShaders() || !m_shared || !m_shared->vsApply || !m_shared->psPosHeatUpscale)
@@ -1555,6 +1573,7 @@ void CNativeGraphics::UpscalePosAndHeat(CDx12RenderTarget* posRt, CDx12RenderTar
 
 void CNativeGraphics::CopyTextureToRtv(CDx12RenderTarget* dstRt, const SSrvBind& srcBind, u32 width, u32 height)
 {
+	PIX_EVENT(NATIVE_COPY_TEXTURE_TO_RTV);
 	if (!dstRt || !srcBind.srv.IsValid() || width == 0 || height == 0 || !EnsureShaders())
 		return;
 	DrawFullscreenApply(dstRt, srcBind, SSrvBind::Null(), SSrvBind::Null(), SSrvBind::Null(),
@@ -1563,6 +1582,7 @@ void CNativeGraphics::CopyTextureToRtv(CDx12RenderTarget* dstRt, const SSrvBind&
 
 void CNativeGraphics::CopyDepthToDsv(CDx12RenderTarget* srcDepthRt, ID3DDepthStencilView* dstDsv, u32 width, u32 height)
 {
+	PIX_EVENT(NATIVE_DEPTH_UPSCALE);
 	if (!srcDepthRt || !srcDepthRt->IsValid() || !dstDsv || width == 0 || height == 0)
 		return;
 	if (!EnsureShaders() || !m_shared || !m_shared->vsApply || !m_shared->psDepthUpscale)

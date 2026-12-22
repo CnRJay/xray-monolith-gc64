@@ -209,6 +209,7 @@ void CVolumetricFroxels::BeginFrame(const SR5ViewContext& vc, bool sunEnabled)
 void CVolumetricFroxels::EvaluateSunCascade(u32 cascadeIdx, xrDX12::CDx12RenderTarget* smapRt,
 	const Fmatrix& cascadeXform, float zMin, float zMax, float smapSize, float depthBias)
 {
+	PIX_EVENT(FROXEL_SUN_CASCADE);
 	if (!m_frameActive || !smapRt || m_cbData.vSunDir.w < 0.5f)
 		return;
 
@@ -236,6 +237,7 @@ void CVolumetricFroxels::EvaluateSunCascade(u32 cascadeIdx, xrDX12::CDx12RenderT
 
 void CVolumetricFroxels::AccumulateShadowedSpots(const xr_vector<light*>& spots, xrDX12::CDx12RenderTarget* atlasRt)
 {
+	PIX_EVENT(FROXEL_SPOT_SHADOW);
 	if (!m_frameActive || !atlasRt || spots.empty())
 		return;
 
@@ -375,6 +377,7 @@ void CVolumetricFroxels::CollectDynamicLights(const xr_vector<light*>& points, c
 void CVolumetricFroxels::DispatchVolumePasses(
 	const xrDX12::NativePass::SSrvBind& windFieldSrv, const Fvector4& windOriginParams, bool allowAsyncCompute)
 {
+	PIX_EVENT(FROXEL_VOLUMETRIC_SOLVE);
 	if (!m_frameActive)
 		return;
 
@@ -422,8 +425,11 @@ void CVolumetricFroxels::DispatchVolumePasses(
 		execCmd = dev.BeginAsyncComputeFromDirect();
 	}
 
+	PIX_CONTEXT(execCmd ? execCmd : directCmd, execCmd ? ::Optick::GPU_QUEUE_COMPUTE : ::Optick::GPU_QUEUE_GRAPHICS);
+
 	// Pass 1: Media injection
 	{
+		PIX_EVENT(FROXEL_INJECT);
 		const SSrvBind srvs[2] = { windFieldSrv, SSrvBind::FromBuffer(m_lightBuf) };
 		const SUavBind uavs[1] = { SUavBind::FromTex3D(m_mediaTex) };
 		DispatchCS(m_csInject.get(), cbSlice, {}, srvs, 2, uavs, 1, smp, 1, gx, gy, gz, execCmd);
@@ -431,6 +437,7 @@ void CVolumetricFroxels::DispatchVolumePasses(
 
 	// Pass 2: Unified volumetric lighting + temporal reprojection
 	{
+		PIX_EVENT(FROXEL_LIGHT);
 		const SSrvBind srvs[5] = {
 			SSrvBind::FromTex3D(m_mediaTex),
 			SSrvBind::FromTex3D(m_sunVisTex),
@@ -444,6 +451,7 @@ void CVolumetricFroxels::DispatchVolumePasses(
 
 	// Pass 3: Front-to-back transmittance integration
 	{
+		PIX_EVENT(FROXEL_INTEGRATE);
 		const SSrvBind srvs[1] = { SSrvBind::FromTex3D(m_lightTex[curIdx]) };
 		const SUavBind uavs[1] = { SUavBind::FromTex3D(m_integratedTex) };
 		DispatchCS(m_csIntegrate.get(), cbSlice, {}, srvs, 1, uavs, 1, nullptr, 0, gx, gy, 1u, execCmd);
@@ -484,6 +492,7 @@ void CVolumetricFroxels::ApplyToScene(
 	const Fvector* svpCamPos,
 	const Fvector* svpCamDir)
 {
+	PIX_EVENT(FROXEL_APPLY);
 	if (!m_volumeReadyThisFrame || !targetRt || !posRt || !tonemapRt || !m_vsApply || !m_psApply)
 		return;
 

@@ -200,7 +200,11 @@ void CNativeWindField::Update(const SR5ViewContext& vc, bool allowAsyncCompute, 
 	const auto cbSlice = xrDX12::NativePass::UploadCB(&cb, sizeof(cb));
 	const xrDX12::NativePass::SSrvBind srvs[1] = { xrDX12::NativePass::SSrvBind::FromTex2D(m_fieldTex[prevIdx]) };
 	const xrDX12::NativePass::SUavBind uavs[1] = { xrDX12::NativePass::SUavBind::FromTex2D(m_fieldTex[nextIdx]) };
-	xrDX12::NativePass::DispatchCS(m_csWind.get(), cbSlice, {}, srvs, 1, uavs, 1, nullptr, 0, FIELD_RES / 8, FIELD_RES / 8, 1, execCmd);
+	{
+		PIX_CONTEXT(execCmd ? execCmd : dev.GetCommandList(), execCmd ? ::Optick::GPU_QUEUE_COMPUTE : ::Optick::GPU_QUEUE_GRAPHICS);
+		PIX_EVENT(NATIVE_WIND_FIELD);
+		xrDX12::NativePass::DispatchCS(m_csWind.get(), cbSlice, {}, srvs, 1, uavs, 1, nullptr, 0, FIELD_RES / 8, FIELD_RES / 8, 1, execCmd);
+	}
 
 	if (openedAsync)
 	{

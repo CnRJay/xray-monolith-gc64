@@ -1066,7 +1066,7 @@ bool CMeshletManagerDX12::DispatchShadowMeshShaders(
 	if (!rs)
 		return false;
 
-	PROF_EVENT("CMeshletManagerDX12::DispatchShadowMeshShaders", PROF_CAT(Rendering));
+	PIX_EVENT(MESHLET_SHADOWS);
 
 	// Build/fetch cached depth-only AS+MS Mesh Shader PSO matching smapRt format
 	xrDX12::SPipelineStateDesc st = xrDX12::SPipelineStateDesc::Default();
@@ -1160,7 +1160,7 @@ bool CMeshletManagerDX12::DispatchGBufferZPrepassMeshShaders(
 	if (!rs)
 		return false;
 
-	PROF_EVENT("CMeshletManagerDX12::DispatchGBufferZPrepassMeshShaders", PROF_CAT(Rendering));
+	PIX_EVENT(MESHLET_ZPREPASS);
 
 	const DXGI_FORMAT dsvFormat = depthDsv->isSwapchainDepth
 		? dev.GetDepthFormat()
@@ -1292,7 +1292,7 @@ bool CMeshletManagerDX12::DispatchCull(
 	if (!dev.IsFrameActive())
 		return false;
 
-	PROF_EVENT("CMeshletManagerDX12::DispatchCull", PROF_CAT(Rendering));
+	PIX_EVENT(MESHLET_CULL);
 
 	constexpr u32 kGridStrideX = 1024u;
 	const u32 gridX = std::min(m_meshletCount, kGridStrideX);

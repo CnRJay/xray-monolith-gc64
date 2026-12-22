@@ -1593,6 +1593,8 @@ namespace xrDX12
 		if (m_pendingAsyncFence == 0 || !m_frameActive.load(std::memory_order_acquire) || !m_directCmdList)
 			return;
 
+		PIX_EVENT(ASYNC_COMPUTE_WAIT);
+
 		// Flush overlapped Direct batch #2 so it runs concurrently with AsyncCompute before Direct waits
 		FlushBarriers(m_directCmdList.Get());
 		HRESULT hr = m_directCmdList->Close();

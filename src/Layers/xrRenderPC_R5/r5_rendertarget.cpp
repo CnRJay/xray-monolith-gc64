@@ -852,6 +852,7 @@ void CRenderTarget::post_commit(ref_rt& dest_rt)
 
 void CRenderTarget::phase_pp()
 {
+	PIX_EVENT(phase_pp);
 	if (!s_postprocess)
 		return;
 
@@ -960,6 +961,7 @@ void CRenderTarget::clear_dsv(ID3DDepthStencilView* dsv, D3D12_CLEAR_FLAGS flags
 
 void CRenderTarget::copy_rt(const ref_rt& dst, const ref_rt& src)
 {
+	PIX_EVENT(copy_rt);
 	auto& dev = xrDX12::CDx12Device::Instance();
 	if (!dev.IsFrameActive() || !dst || !src || !dst->pSurface || !src->pSurface)
 		return;

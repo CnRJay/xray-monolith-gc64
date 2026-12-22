@@ -53,7 +53,24 @@
 
 #include "../../xrCore/profiler.h"
 
-#ifndef PIX_EVENT
+#if XRCORE_PROFILER == PROFILER_OPTICK
+#include <optional>
+// Names the command list the passes in this scope are recorded on, passes outside of one get no GPU time
+inline thread_local bool g_pix_context = false;
+struct SPixContext : ::Optick::GPUContextScope
+{
+	bool prev = std::exchange(g_pix_context, true);
+	using GPUContextScope::GPUContextScope;
+	~SPixContext() { g_pix_context = prev; }
+};
+#define PIX_CONTEXT(...) SPixContext pixContext(__VA_ARGS__)
+// Each scope is a CPU and a GPU profiler zone, named like the DX11 ones so captures compare
+#define PIX_EVENT(Name) PROF_EVENT(#Name, PROF_CAT(Rendering)); \
+	static const ::Optick::EventDescription* pixDesc##Name = ::Optick::EventDescription::Create(#Name, __FILE__, __LINE__); \
+	std::optional<::Optick::GPUEvent> pixEvent##Name; \
+	if (g_pix_context) pixEvent##Name.emplace(*pixDesc##Name)
+#else
+#define PIX_CONTEXT(...) ((void)0)
 #define PIX_EVENT(Name) ((void)0)
 #endif
 #ifndef PIX_EVENT_F

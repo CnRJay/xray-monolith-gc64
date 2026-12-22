@@ -315,6 +315,7 @@ void CRenderTarget::draw_occq_volume(light* L)
 // ----------------------------------------------------------------------------
 void CRenderTarget::phase_scene_prepare()
 {
+	PIX_EVENT(phase_scene_prepare);
 	ensure_neutral_rts_cleared();
 
 	u_setrt(Width, Height, rt_Position ? rt_Position->pRT : nullptr, nullptr, nullptr, baseZB);
@@ -378,6 +379,7 @@ void CRenderTarget::phase_scene_prepare()
 
 void CRenderTarget::phase_scene_begin()
 {
+	PIX_EVENT(phase_scene_begin);
 	u_setrt(rt_Position, rt_Color, rt_Heat, rt_ssfx_motion_vectors, baseZB);
 
 	// Stencil - write 0x01 at all rendered geometry pixels
@@ -658,6 +660,7 @@ void CRenderTarget::phase_vol_accumulator()
 // ----------------------------------------------------------------------------
 void CRenderTarget::accum_direct_cascade(u32 sub_phase, Fmatrix& xform, Fmatrix& xform_prev, float fBias)
 {
+	PIX_EVENT(SE_SUN_ACCUMULATE);
 	light* fuckingsun = static_cast<light*>(RImplementation.Lights.sun_adapted._get());
 	if (!fuckingsun || !s_accum_direct || !s_accum_mask)
 		return;
@@ -1180,6 +1183,7 @@ struct v_filter_r5
 
 void CRenderTarget::phase_bloom()
 {
+	PIX_EVENT(phase_bloom);
 	if (!s_bloom || !s_bloom->E[0] || !rt_Bloom_1 || !rt_Bloom_2)
 	{
 		clear_rt_neutral(rt_Bloom_1, 0.0f, 0.0f, 0.0f, 0.0f);
@@ -1279,6 +1283,7 @@ void CRenderTarget::phase_bloom()
 
 void CRenderTarget::phase_luminance()
 {
+	PIX_EVENT(phase_luminance);
 	// Native 256-Bin Compute Log-Luminance Histogram Auto-Exposure (center-weighted + outlier-trimmed)
 	if (ps_r4_native_graphics && ps_r4_native_exposure && m_native_gfx && m_native_gfx->HasHiZThisFrame() &&
 		rt_Bloom_1 && rt_Bloom_1->pSurface &&
@@ -1413,6 +1418,7 @@ void CRenderTarget::phase_luminance()
 
 void CRenderTarget::phase_combine()
 {
+	PIX_EVENT(phase_combine);
 	ensure_neutral_rts_cleared();
 
 	const bool _menu_pp = g_pGamePersistent ? g_pGamePersistent->OnRenderPPUI_query() : false;
@@ -1486,6 +1492,7 @@ void CRenderTarget::phase_combine()
 	bool ssfx_PrevPos_Required = false;
 	if (!_menu_pp && (Device.true_pip_on || !svp_pass))
 	{
+		PIX_EVENT(ambient_and_indirect);
 		clear_rt_neutral(rt_ssfx_temp, 0.0f, 0.0f, 0.0f, 1.0f);
 		clear_rt_neutral(rt_ssfx_temp2, 0.0f, 0.0f, 0.0f, 1.0f);
 
@@ -1596,6 +1603,7 @@ void CRenderTarget::phase_combine()
 	if (g_pGamePersistent)
 	{
 		extern Fvector4 ps_dev_param_8;
+		PIX_EVENT(render_sky);
 		const bool svp_nvg_sky = Device.true_pip_on && svp_pass && ps_dev_param_8.x >= 1.f &&
 			RImplementation.TargetMain && !isMain && RImplementation.TargetMain->rt_LUM_pool[0] &&
 			RImplementation.TargetMain->rt_LUM_pool[0]->pSurface && t_LUM_dest;
@@ -1615,6 +1623,7 @@ void CRenderTarget::phase_combine()
 
 	if (!_menu_pp && s_combine && s_combine->E[0] && g_pGamePersistent)
 	{
+		PIX_EVENT(combine_1);
 		CEnvDescriptorMixer& envdesc = *g_pGamePersistent->Environment().CurrentEnv;
 		const float minamb = 0.001f;
 		Fvector4 ambclr{
@@ -1721,7 +1730,10 @@ void CRenderTarget::phase_combine()
 
 	// Copy pre-SSR scene snapshot to rt_Generic_temp for SSR and water refraction (matches stock
 	// SSS24 pipeline so wet/puddle SSR on submerged terrain never bleeds through shallow water).
-	copy_rt(rt_Generic_temp, rt_Generic_0);
+	{
+		PIX_EVENT(copy_scene_opaque);
+		copy_rt(rt_Generic_temp, rt_Generic_0);
+	}
 	bool gen0_dirty = false;
 
 	// 2d. Stochastic Hi-Z GGX SSR + World-Space Local Specular IBL Fallback
@@ -1814,6 +1826,7 @@ void CRenderTarget::phase_combine()
 	// Note: rt_Generic_temp intentionally stays on the pre-SSR snapshot during water so
 	// ssfx_water refraction never picks up underwater terrain puddle SSR reflections.
 	{
+		PIX_EVENT(render_water);
 
 		RCache.set_Stencil(FALSE);
 		RCache.set_ColorWriteEnable();
@@ -1869,6 +1882,7 @@ void CRenderTarget::phase_combine()
 	// 2g. SSS Rain Refraction Buffer + Rain/Thunderbolts (before forward, matching R4)
 	if (!_menu_pp && g_pGamePersistent)
 	{
+		PIX_EVENT(render_rain);
 		if (RImplementation.o.ssfx_rain && s_ssfx_rain)
 			phase_ssfx_rain();
 		u_setrt(rt_Generic_0, nullptr, rt_ssfx_motion_vectors, baseZB);
@@ -1884,7 +1898,10 @@ void CRenderTarget::phase_combine()
 		m_native_lighting && m_native_lighting->HasClustersThisFrame() &&
 		posRt && genTmp && genRt && gen0Rt);
 	if (gen0_dirty || want_fwd_particle_lights)
+	{
+		PIX_EVENT(copy_scene_water);
 		copy_rt(rt_Generic_temp, rt_Generic_0);
+	}
 
 	if (isMain)
 		xrDX12::CDx12Device::Instance().WriteGpuTimestamp(5); // TS_Comb1End
@@ -1956,6 +1973,7 @@ void CRenderTarget::phase_combine()
 	}
 	if (bDistort && rt_Generic_1)
 	{
+		PIX_EVENT(render_distort_objects);
 		u_setrt(rt_Generic_1, nullptr, nullptr, baseZB);
 		clear_rt_neutral(rt_Generic_1, 127.0f / 255.0f, 127.0f / 255.0f, 0.0f, 127.0f / 255.0f);
 		RCache.set_CullMode(CULL_CCW);
@@ -2067,7 +2085,10 @@ void CRenderTarget::phase_combine()
 
 	const bool need_phase_blur = (run_legacy_dof || run_legacy_fog_scat || run_legacy_pp_bloom || nvg_or_hv || scope_needs_blur || atmos_needs_blur || ps_r2_mask_control.x > 0.0f);
 	if (need_phase_blur && s_blur && rt_blur_2 && rt_blur_4 && rt_blur_8)
+	{
+		PIX_EVENT(phase_blur);
 		phase_blur();
+	}
 
 	// 4b4. Native Compute 6-Mip Karis Dual-Kawase Bloom (additive onto rt_Generic_0) OR SSS Bloom OR legacy PP Bloom fallback
 	if (native_bloom_active && !_menu_pp && !nvg_or_hv)
@@ -2306,6 +2327,7 @@ void CRenderTarget::phase_combine()
 		&& !RImplementation.o.dx10_msaa && ps_r2_nightvision == 0 && ps_r2_heatvision == 0;
 	if (isMain && !svp_pass && (!RImplementation.GMBase.RGraph.mapHUDAfterUpscaling.empty() || post_upscale_reflex))
 	{
+		PIX_EVENT(HUD_AFTER_UPSCALING);
 		if (isScaledMain && rt_scene_aa)
 		{
 			if (!displayDepthCopied)
@@ -2388,6 +2410,7 @@ void CRenderTarget::phase_combine()
 	const u32 combine2Elem = (bDistort && s_combine && s_combine->E[4]) ? 4u : 2u;
 	if (s_combine && s_combine->E[combine2Elem])
 	{
+		PIX_EVENT(combine_2);
 		struct v_aa
 		{
 			Fvector4 p;
@@ -2625,6 +2648,7 @@ void CRenderTarget::phase_combine()
 
 void CRenderTarget::phase_smaa()
 {
+	PIX_EVENT(SMAA);
 	if (!isMain || !s_smaa || !rt_smaa_edgetex || !rt_smaa_blendtex || !rt_Generic_0 || !rt_Generic)
 		return;
 	if (!s_smaa->E[0] || !s_smaa->E[1] || !s_smaa->E[2])
@@ -2674,6 +2698,7 @@ void CRenderTarget::phase_smaa()
 
 void CRenderTarget::phase_combine_volumetric()
 {
+	PIX_EVENT(phase_combine_volumetric);
 	if (!s_combine_volumetric || !s_combine_volumetric->E[0])
 		return;
 	u32 Offset = 0;
@@ -2700,6 +2725,7 @@ void CRenderTarget::phase_rain()
 
 void CRenderTarget::phase_ssfx_rain()
 {
+	PIX_EVENT(PHASE_SSFX_RAIN);
 	if (!s_ssfx_rain || !s_ssfx_rain->E[0] || !rt_ssfx_rain)
 		return;
 	u32 Offset = 0;
@@ -2825,6 +2851,7 @@ void CRenderTarget::draw_rain(light& RainSetup)
 
 void CRenderTarget::phase_ssfx_ao()
 {
+	PIX_EVENT(phase_ssfx_ao);
 	if (!s_ssfx_ao || !s_ssfx_ao->E[0] || !s_ssfx_ao->E[1] || !s_ssfx_ao->E[2])
 		return;
 	u32 Offset = 0;
@@ -2881,6 +2908,7 @@ void CRenderTarget::phase_ssfx_ao()
 
 void CRenderTarget::phase_ssfx_il()
 {
+	PIX_EVENT(phase_ssfx_il);
 	if (!s_ssfx_ao || !s_ssfx_ao->E[3] || !s_ssfx_ao->E[4] || !s_ssfx_ao->E[5])
 		return;
 	u32 Offset = 0;
@@ -2935,6 +2963,7 @@ void CRenderTarget::phase_ssfx_il()
 
 void CRenderTarget::phase_ssfx_bloom()
 {
+	PIX_EVENT(phase_ssfx_bloom);
 	if (!s_ssfx_bloom || !s_ssfx_bloom_downsample || !s_ssfx_bloom_upsample || !rt_ssfx_bloom1)
 		return;
 	u32 Offset = 0;
@@ -3025,6 +3054,7 @@ void CRenderTarget::phase_ssfx_bloom()
 
 void CRenderTarget::phase_ssfx_taa()
 {
+	PIX_EVENT(phase_ssfx_taa);
 	const bool isSVPPass = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
 
 	// True PIP TAA hard-skip mask over the composited scope lens (Native TAA & legacy SSFX TAA only;
