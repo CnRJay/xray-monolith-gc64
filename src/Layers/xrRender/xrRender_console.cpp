@@ -363,8 +363,6 @@ int ps_r4_native_ssr_quality = 1;
 float ps_r4_native_ssr_intensity = 1.0f;
 float ps_r4_native_ssr_max_roughness = 0.72f;
 float ps_r4_puddle_level_scale = 1.2f;
-int ps_r4_native_rain = 1;
-float ps_r4_native_rain_intensity = 1.0f;
 int ps_r4_native_taa = 1;
 float ps_r4_native_rcas_sharpness = 0.45f;
 int ps_r4_native_bloom = 1;
@@ -1837,8 +1835,6 @@ void xrRender_initconsole()
 	CMD4(CCC_Float, "r4_native_ssr_intensity", &ps_r4_native_ssr_intensity, 0.0f, 2.0f);
 	CMD4(CCC_Float, "r4_native_ssr_max_roughness", &ps_r4_native_ssr_max_roughness, 0.1f, 0.95f);
 	CMD4(CCC_Float, "r4_puddle_level_scale", &ps_r4_puddle_level_scale, 0.0f, 4.0f);
-	CMD4(CCC_Integer, "r4_native_rain", &ps_r4_native_rain, 0, 1);
-	CMD4(CCC_Float, "r4_native_rain_intensity", &ps_r4_native_rain_intensity, 0.0f, 2.0f);
 	CMD4(CCC_Integer, "r4_native_taa", &ps_r4_native_taa, 0, 1);
 	CMD4(CCC_Float, "r4_native_rcas_sharpness", &ps_r4_native_rcas_sharpness, 0.0f, 1.0f);
 	CMD4(CCC_Integer, "r4_native_bloom", &ps_r4_native_bloom, 0, 1);
@@ -2191,7 +2187,7 @@ void xrRender_initconsole()
 			// The preset the current settings add up to, 0 (Custom) when they match none
 			static int Current()
 			{
-				if (!ps_r4_native_graphics || !ps_r4_native_bloom || !ps_r4_native_rain || !ps_r4_native_exposure
+				if (!ps_r4_native_graphics || !ps_r4_native_bloom || !ps_r4_native_exposure
 					|| !ps_r4_native_shadow_stab || !ps_r4_volumetric_froxels || !ps_r4_native_gtao
 					|| !ps_r4_native_contact_shadows || !ps_r4_native_ssr || !ps_r4_clustered_lights || !ps_r4_native_wind)
 					return 0;
@@ -2228,7 +2224,6 @@ void xrRender_initconsole()
 				ps_r4_native_graphics = 1;
 				ps_r4_native_taa = 1;
 				ps_r4_native_bloom = 1;
-				ps_r4_native_rain = 1;
 				ps_r4_native_exposure = 1;
 				ps_r4_native_shadow_stab = 1;
 				ps_r4_volumetric_froxels = 1;
