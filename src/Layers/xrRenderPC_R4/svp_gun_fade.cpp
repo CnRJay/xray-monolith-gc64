@@ -145,7 +145,10 @@ void CRenderTarget::svp_gun_split()
 	const float w = float(Width), h = float(Height);
 	float focus, k, maxR;
 	svp_near_coc(w, h, focus, k, maxR);
-	maxR = _max(maxR, 1.f);
+	// the blur grows with the fade setting, so a low setting keeps a sharp, nearly solid weapon
+	const float fade = ps_r__svp_hide_gun ? 1.f : clampr(ps_r__svp_gun_fade, 0.f, 1.f);
+	k *= fade;
+	maxR = _max(maxR * fade, 1.f);
 	extern Fvector4 ps_s3ds_param_3;
 	const int rtype = (int)ps_s3ds_param_3.y;
 	const bool round = Width == Height && rtype != 6 && rtype != 8;
