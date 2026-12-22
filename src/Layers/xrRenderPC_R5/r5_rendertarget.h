@@ -410,6 +410,7 @@ public:
 	void svp_gun_fade_end();
 	bool svp_gun_blended() const;
 	bool svp_gun_hidden() const;
+	bool svp_gun_glow_hidden() const;
 	void svp_gun_pattern(bool restore);
 	void svp_gun_split();
 	void svp_gun_composite();

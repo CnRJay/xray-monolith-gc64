@@ -184,6 +184,15 @@ static bool svp_gun_hidden_window()
 #endif
 }
 
+static bool svp_gun_glow_hidden_window()
+{
+#if RENDER == R_R4 || RENDER == R_R5
+	return svp_mode2_hud_window() && RImplementation.Target->svp_gun_glow_hidden();
+#else
+	return false;
+#endif
+}
+
 // weapon glow stays inside the weapon's half of the see-through scope pixels
 struct SSvpGunPatternPass
 {
@@ -1191,7 +1200,7 @@ void CDSGraphManager::r_dsgraph_render_sorted_hud()
 	// combine order, main clears last so hud-sorted overlays survive the scope pass
 	s_svp_objective_suppress_wpnfx = objective_hud;
 	s_svp_objective_hud_bucket = objective_hud ? "sorted" : nullptr;
-	s_svp_gun_lasers_only = svp_gun_hidden_window();
+	s_svp_gun_lasers_only = svp_gun_glow_hidden_window();
 	r_dsgraph_render_graph_sorted(RGraph.mapHUDSorted.Sorted, clear_hud);
 	s_svp_gun_lasers_only = false;
 	s_svp_objective_suppress_wpnfx = false;
