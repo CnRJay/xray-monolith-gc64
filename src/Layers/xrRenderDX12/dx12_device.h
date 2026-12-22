@@ -173,8 +173,9 @@ namespace xrDX12
 		void QueryVramPressure(uint64_t& outUsageBytes, uint64_t& outBudgetBytes) const;
 
 		// Zero-stall GPU pass timestamp profiler (3-frame ring readback)
-		static constexpr uint32_t kMaxGpuTimestamps = 32;
-		void WriteGpuTimestamp(uint32_t slot);
+		static constexpr uint32_t kMaxGpuTimestamps = 64;
+		// Safe from worker threads when they pass the direct queue command list they are recording
+		void WriteGpuTimestamp(uint32_t slot, ID3D12GraphicsCommandList* cmdList = nullptr);
 		bool GetLastGpuTimestampMs(uint32_t startSlot, uint32_t endSlot, double& outMs) const;
 		bool IsDebugLayerEnabled() const { return m_debugLayerEnabled; }
 
@@ -311,8 +312,8 @@ namespace xrDX12
 		Microsoft::WRL::ComPtr<ID3D12Resource>              m_tsReadback;
 		const uint64_t*                                     m_tsMapped = nullptr;
 		uint64_t                                            m_gpuTimestampFreq = 0;
-		uint32_t                                            m_frameTimestampWritten[kMaxFramesInFlight]{};
+		std::atomic<uint64_t>                               m_frameTimestampMask[kMaxFramesInFlight]{}; // one bit per slot written
 		uint64_t                                            m_lastCompletedTimestamps[kMaxGpuTimestamps]{};
-		uint32_t                                            m_lastCompletedTimestampCount = 0;
+		uint64_t                                            m_lastCompletedTimestampMask = 0;
 	};
 }

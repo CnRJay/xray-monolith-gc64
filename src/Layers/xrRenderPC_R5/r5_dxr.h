@@ -85,6 +85,19 @@ public:
 
 	static CDxrManagerDX12& Instance();
 
+	// GPU timer slots after the frame timers in r5_R_render.cpp. Each pass has three: start, traced, denoised
+	enum EDxrTimer : u32
+	{
+		TS_DxrScene       = 9,
+		TS_DxrSun         = 12,
+		TS_DxrLights      = 15,
+		TS_DxrLightsScope = 18,
+		TS_DxrRefl        = 21,
+		TS_DxrAo          = 24,
+		TS_DxrGi          = 27,
+		TS_DxrCache       = 30, // light cache read by reflections and GI
+	};
+
 	// Builds compacted static opaque BLAS (+ optional alpha-tested foliage BLAS) and bindless hit-surface tables
 	bool BuildStaticLevelAS(
 		const SDxrVertexGPU* opaqueVerts, u32 opaqueVertCount,

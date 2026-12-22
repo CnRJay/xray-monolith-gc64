@@ -749,9 +749,9 @@ namespace xrDX12
 		}
 		m_tsQueryHeap.Reset();
 		m_gpuTimestampFreq = 0;
-		m_lastCompletedTimestampCount = 0;
+		m_lastCompletedTimestampMask = 0;
 		for (uint32_t i = 0; i < kMaxFramesInFlight; ++i)
-			m_frameTimestampWritten[i] = 0;
+			m_frameTimestampMask[i] = 0;
 
 		for (uint32_t i = 0; i < kUploadBatchSlots; ++i)
 		{
@@ -968,13 +968,11 @@ namespace xrDX12
 		}
 
 		// Harvest GPU timestamps resolved by this now-completed frame slot (zero GPU stall)
-		if (m_tsMapped && m_frameTimestampWritten[m_frameIndex] > 0)
+		if (const uint64_t written = m_frameTimestampMask[m_frameIndex].exchange(0); m_tsMapped && written)
 		{
-			const uint32_t cnt = std::min(m_frameTimestampWritten[m_frameIndex], kMaxGpuTimestamps);
-			memcpy(m_lastCompletedTimestamps, m_tsMapped + size_t(m_frameIndex) * kMaxGpuTimestamps, cnt * sizeof(uint64_t));
-			m_lastCompletedTimestampCount = cnt;
+			memcpy(m_lastCompletedTimestamps, m_tsMapped + size_t(m_frameIndex) * kMaxGpuTimestamps, sizeof(m_lastCompletedTimestamps));
+			m_lastCompletedTimestampMask = written;
 		}
-		m_frameTimestampWritten[m_frameIndex] = 0;
 
 		++m_globalFrameNumber;
 
@@ -1075,13 +1073,18 @@ namespace xrDX12
 			SyncDirectAfterAsyncCompute();
 
 		// Resolve any GPU timestamps recorded this frame before closing the command list
-		if (m_tsQueryHeap && m_tsReadback && m_frameTimestampWritten[m_frameIndex] > 0)
+		// (only the slots written: resolving a query that was never written is not allowed)
+		if (m_tsQueryHeap && m_tsReadback)
 		{
-			const uint32_t cnt = std::min(m_frameTimestampWritten[m_frameIndex], kMaxGpuTimestamps);
-			const uint32_t startIdx = m_frameIndex * kMaxGpuTimestamps;
-			m_directCmdList->ResolveQueryData(
-				m_tsQueryHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP,
-				startIdx, cnt, m_tsReadback.Get(), uint64_t(startIdx) * sizeof(uint64_t));
+			const uint64_t written = m_frameTimestampMask[m_frameIndex];
+			for (uint32_t slot = 0; slot < kMaxGpuTimestamps; ++slot)
+			{
+				if (!(written & (1ull << slot)))
+					continue;
+				const uint32_t idx = m_frameIndex * kMaxGpuTimestamps + slot;
+				m_directCmdList->ResolveQueryData(m_tsQueryHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP,
+					idx, 1, m_tsReadback.Get(), uint64_t(idx) * sizeof(uint64_t));
+			}
 		}
 
 		// Transition current swapchain backbuffer RENDER_TARGET -> PRESENT and flush all queued barriers
@@ -1166,19 +1169,21 @@ namespace xrDX12
 			m_tsMapped = static_cast<const uint64_t*>(mapped);
 	}
 
-	void CDx12Device::WriteGpuTimestamp(uint32_t slot)
+	void CDx12Device::WriteGpuTimestamp(uint32_t slot, ID3D12GraphicsCommandList* cmdList)
 	{
-		if (!m_frameActive || !m_directCmdList || !m_tsQueryHeap || slot >= kMaxGpuTimestamps)
+		if (!cmdList)
+			cmdList = m_directCmdList.Get();
+		if (!m_frameActive || !cmdList || !m_tsQueryHeap || slot >= kMaxGpuTimestamps)
 			return;
-		m_directCmdList->EndQuery(m_tsQueryHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP,
+		cmdList->EndQuery(m_tsQueryHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP,
 			m_frameIndex * kMaxGpuTimestamps + slot);
-		if (slot + 1 > m_frameTimestampWritten[m_frameIndex])
-			m_frameTimestampWritten[m_frameIndex] = slot + 1;
+		m_frameTimestampMask[m_frameIndex].fetch_or(1ull << slot);
 	}
 
 	bool CDx12Device::GetLastGpuTimestampMs(uint32_t startSlot, uint32_t endSlot, double& outMs) const
 	{
-		if (m_gpuTimestampFreq == 0 || startSlot >= m_lastCompletedTimestampCount || endSlot >= m_lastCompletedTimestampCount)
+		if (m_gpuTimestampFreq == 0 || startSlot >= kMaxGpuTimestamps || endSlot >= kMaxGpuTimestamps ||
+			!((m_lastCompletedTimestampMask >> startSlot) & (m_lastCompletedTimestampMask >> endSlot) & 1ull))
 			return false;
 		const uint64_t t0 = m_lastCompletedTimestamps[startSlot];
 		const uint64_t t1 = m_lastCompletedTimestamps[endSlot];

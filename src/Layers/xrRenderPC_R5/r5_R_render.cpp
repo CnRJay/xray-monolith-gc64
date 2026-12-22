@@ -1012,6 +1012,7 @@ void CRender::RenderSubmit()
 				SR5ViewContext scopeView = vc;
 				scopeView.mInvView.invert(Device.m_rt_view.matrices[1].mView);
 				scopeView.mProj = Device.m_rt_view.matrices[1].mProject;
+				scopeView.isSVP = true;
 				shadowLights(TargetSVP, scopeView);
 			}
 		}
@@ -1141,6 +1142,7 @@ void CRender::RenderSubmit()
 	// Periodic zero-stall GPU pass timing summary (averaged over completed frames)
 	{
 		static double s_acc[9]{};
+		static double s_rt[8]{};
 		static u32 s_samples = 0;
 		static u32 s_frameCounter = 0;
 		double dTot = 0, dG0 = 0, dG1 = 0, dSun = 0, dDyn = 0, dC1 = 0, dFwd = 0, dBlm = 0, dC2 = 0;
@@ -1158,6 +1160,18 @@ void CRender::RenderSubmit()
 		{
 			s_acc[0] += dTot; s_acc[1] += dG0; s_acc[2] += dG1; s_acc[3] += dSun;
 			s_acc[4] += dDyn; s_acc[5] += dC1; s_acc[6] += dFwd; s_acc[7] += dBlm; s_acc[8] += dC2;
+			// A pass that did not run counts as zero
+			using DXR = CDxrManagerDX12;
+			auto dxrMs = [&](u32 from, u32 to) { double ms = 0; dxDev.GetLastGpuTimestampMs(from, to, ms); return ms; };
+			s_rt[0] += dxrMs(DXR::TS_DxrScene, DXR::TS_DxrScene + 1);
+			s_rt[1] += dxrMs(DXR::TS_DxrSun, DXR::TS_DxrSun + 1);
+			s_rt[2] += dxrMs(DXR::TS_DxrLights, DXR::TS_DxrLights + 1) + dxrMs(DXR::TS_DxrLightsScope, DXR::TS_DxrLightsScope + 1);
+			s_rt[3] += dxrMs(DXR::TS_DxrRefl, DXR::TS_DxrRefl + 1);
+			s_rt[4] += dxrMs(DXR::TS_DxrAo, DXR::TS_DxrAo + 1);
+			s_rt[5] += dxrMs(DXR::TS_DxrGi, DXR::TS_DxrGi + 1);
+			s_rt[6] += dxrMs(DXR::TS_DxrCache, DXR::TS_DxrCache + 1);
+			for (u32 t : { DXR::TS_DxrSun, DXR::TS_DxrLights, DXR::TS_DxrLightsScope, DXR::TS_DxrRefl, DXR::TS_DxrAo, DXR::TS_DxrGi })
+				s_rt[7] += dxrMs(t + 1, t + 2);
 			++s_samples;
 		}
 		if (ps_r__soak_log)
@@ -1221,7 +1235,7 @@ void CRender::RenderSubmit()
 			dxDev.QueryVramBudget(vramUsed, vramBudget);
 			xrDX12::CDx12Allocator::Instance().GetOwnUsage(liveBytes, heapBytes);
 			xrDX12::CDx12Allocator::Instance().GetFrameUploadUsage(dxDev.GetFrameIndex(), upBytes, upOverflow);
-			Msg("* [DX12 GPU] total=%.2fms | GBuf0=%.2f GBuf1=%.2f Sun=%.2f DynL=%.2f Comb1=%.2f Fwd=%.2f Bloom=%.2f Comb2=%.2f | draws=%u prims=%u lights=(p=%u,s=%u,sh=%u) vram=%llu/%lluMB (heaps=%llu live=%llu) up=%.1fMB(ov=%u)",
+			Msg("* [DX12 GPU] total=%.2fms | GBuf0=%.2f GBuf1=%.2f Sun=%.2f DynL=%.2f Comb1=%.2f Fwd=%.2f Bloom=%.2f Comb2=%.2f | draws=%u prims=%u lights=(p=%u,s=%u,sh=%u) vram=%llu/%lluMB (heaps=%llu live=%llu) up=%.1fMB(ov=%u) | RT scene=%.2f sun=%.2f lights=%.2f refl=%.2f ao=%.2f gi=%.2f cache=%.2f denoise=%.2f",
 				s_acc[0] * inv, s_acc[1] * inv, s_acc[2] * inv, s_acc[3] * inv, s_acc[4] * inv,
 				s_acc[5] * inv, s_acc[6] * inv, s_acc[7] * inv, s_acc[8] * inv,
 				be.GetFrameDrawCalls(), be.GetFramePrimitives(), dbgLP, dbgLS, dbgLSh,
@@ -1229,8 +1243,11 @@ void CRender::RenderSubmit()
 				static_cast<unsigned long long>(vramBudget >> 20),
 				static_cast<unsigned long long>(heapBytes >> 20),
 				static_cast<unsigned long long>(liveBytes >> 20),
-				double(upBytes) / (1024.0 * 1024.0), upOverflow);
+				double(upBytes) / (1024.0 * 1024.0), upOverflow,
+				s_rt[0] * inv, s_rt[1] * inv, s_rt[2] * inv, s_rt[3] * inv,
+				s_rt[4] * inv, s_rt[5] * inv, s_rt[6] * inv, s_rt[7] * inv);
 			for (double& v : s_acc) v = 0.0;
+			for (double& v : s_rt) v = 0.0;
 			s_samples = 0;
 		}
 	}

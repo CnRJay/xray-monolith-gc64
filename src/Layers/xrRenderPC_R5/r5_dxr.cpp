@@ -1121,12 +1121,14 @@ void CDxrManagerDX12::UpdateDynamicTLAS(const std::vector<SDxrDynamicInstance>& 
 	buildDesc.DestAccelerationStructureData = tlasRes->GetGPUVirtualAddress();
 	buildDesc.Inputs = inputs;
 	buildDesc.ScratchAccelerationStructureData = scratchRes->GetGPUVirtualAddress();
+	dev.WriteGpuTimestamp(TS_DxrScene);
 	cmd4->BuildRaytracingAccelerationStructure(&buildDesc, 0, nullptr);
 
 	D3D12_RESOURCE_BARRIER uavBarrier{};
 	uavBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
 	uavBarrier.UAV.pResource = tlasRes.Get();
 	rawCmd->ResourceBarrier(1, &uavBarrier);
+	dev.WriteGpuTimestamp(TS_DxrScene + 1);
 
 	m_activeTlasSrv = m_dynTlasSrv[slot];
 	m_lastDynInstCount = instCount;
@@ -1223,6 +1225,8 @@ bool CDxrManagerDX12::DispatchSharcUpdate(
 	PROF_EVENT("CDxrManagerDX12::DispatchSharcUpdate", PROF_CAT(Rendering));
 	CheckCameraCut(vc.vCameraPos);
 
+	dev.WriteGpuTimestamp(TS_DxrCache);
+
 	const u32 tileW = (width + 3u) / 4u;
 	const u32 tileH = (height + 3u) / 4u;
 
@@ -1312,6 +1316,7 @@ bool CDxrManagerDX12::DispatchSharcUpdate(
 	m_sharcHashBuf.TransitionTo(cmd, kSrvAll);
 	m_sharcResolvedBuf.TransitionTo(cmd, kSrvAll);
 	dev.FlushBarriers(cmd);
+	dev.WriteGpuTimestamp(TS_DxrCache + 1);
 
 	xrDX12::CDx12Backend::Instance().InvalidateBoundPipeline();
 	m_sharcUpdatedThisFrame = true;
@@ -1368,6 +1373,8 @@ bool CDxrManagerDX12::DispatchRayTracedDynamicLights(
 	stbnTex->TransitionTo(cmd, kSrvAll);
 	m_dynLightRawTex.TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 	dev.FlushBarriers(cmd);
+	const u32 timer = vc.isSVP ? TS_DxrLightsScope : TS_DxrLights;
+	dev.WriteGpuTimestamp(timer);
 
 	SDxrDynLightPassCB cb{};
 	cb.mInvView = vc.mInvView;
@@ -1417,6 +1424,7 @@ bool CDxrManagerDX12::DispatchRayTracedDynamicLights(
 	m_dynLightRawTex.TransitionTo(cmd, kSrvAll);
 	accumRt->TransitionTo(cmd, xrDX12::EResourceState::UnorderedAccess);
 	dev.FlushBarriers(cmd);
+	dev.WriteGpuTimestamp(timer + 1);
 
 	cmd->SetPipelineState(m_psoDynLightsDenoise);
 	cmd->SetComputeRoot32BitConstants(0, 16, rc, 0);
@@ -1426,6 +1434,7 @@ bool CDxrManagerDX12::DispatchRayTracedDynamicLights(
 
 	accumRt->TransitionTo(cmd, xrDX12::EResourceState::RenderTarget);
 	dev.FlushBarriers(cmd);
+	dev.WriteGpuTimestamp(timer + 2);
 
 	xrDX12::CDx12Backend::Instance().InvalidateBoundPipeline();
 	m_dynLightsBuiltThisFrame = true;
@@ -1478,6 +1487,7 @@ bool CDxrManagerDX12::DispatchRayTracedShadows(
 	m_shadowRawTex.TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 	m_shadowHistTex[prevIdx].TransitionTo(cmd, kSrvAll);
 	dev.FlushBarriers(cmd);
+	dev.WriteGpuTimestamp(TS_DxrSun, cmd);
 
 	SDxrShadowPassCB cb{};
 	cb.mInvView = vc.mInvView;
@@ -1529,6 +1539,7 @@ bool CDxrManagerDX12::DispatchRayTracedShadows(
 	m_shadowRawTex.TransitionTo(cmd, kSrvAll);
 	m_shadowHistTex[curIdx].TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 	dev.FlushBarriers(cmd);
+	dev.WriteGpuTimestamp(TS_DxrSun + 1, cmd);
 
 	rc[4] = m_shadowRawTex.GetSrv().index;
 	rc[5] = m_shadowHistTex[curIdx].GetMipUav(0).index;
@@ -1553,6 +1564,7 @@ bool CDxrManagerDX12::DispatchRayTracedShadows(
 
 	m_shadowOutTex.TransitionTo(cmd, kSrvAll);
 	dev.FlushBarriers(cmd);
+	dev.WriteGpuTimestamp(TS_DxrSun + 2, cmd);
 
 	if (!overrideCmdList)
 		xrDX12::CDx12Backend::Instance().InvalidateBoundPipeline();
@@ -1608,6 +1620,7 @@ bool CDxrManagerDX12::DispatchRayTracedAO(
 	m_aoRawTex.TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 	m_aoHistTex[prevIdx].TransitionTo(cmd, kSrvAll);
 	dev.FlushBarriers(cmd);
+	dev.WriteGpuTimestamp(TS_DxrAo, cmd);
 
 	const float aoRadius = clampr(ps_r4_native_gtao_radius * 2.2f, 0.8f, 5.0f);
 	const float aoInt = clampr(ps_r4_native_gtao_intensity * 0.95f, 0.0f, 2.5f);
@@ -1659,6 +1672,7 @@ bool CDxrManagerDX12::DispatchRayTracedAO(
 	m_aoRawTex.TransitionTo(cmd, kSrvAll);
 	m_aoHistTex[curIdx].TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 	dev.FlushBarriers(cmd);
+	dev.WriteGpuTimestamp(TS_DxrAo + 1, cmd);
 
 	rc[4] = m_aoRawTex.GetSrv().index;
 	rc[5] = m_aoHistTex[curIdx].GetMipUav(0).index;
@@ -1670,6 +1684,7 @@ bool CDxrManagerDX12::DispatchRayTracedAO(
 
 	m_aoHistTex[curIdx].TransitionTo(cmd, kSrvAll);
 	dev.FlushBarriers(cmd);
+	dev.WriteGpuTimestamp(TS_DxrAo + 2, cmd);
 
 	if (!overrideCmdList)
 		xrDX12::CDx12Backend::Instance().InvalidateBoundPipeline();
@@ -1825,6 +1840,7 @@ bool CDxrManagerDX12::DispatchRayTracedReflections(
 	m_reflHitDistTex.TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 	m_reflHistTex[prevIdx].TransitionTo(cmd, kSrvAll);
 	dev.FlushBarriers(cmd);
+	dev.WriteGpuTimestamp(TS_DxrRefl);
 
 	uint32_t rc[16]{};
 	rc[0]  = m_activeTlasSrv.index;
@@ -1861,6 +1877,7 @@ bool CDxrManagerDX12::DispatchRayTracedReflections(
 	m_reflHitDistTex.TransitionTo(cmd, kSrvAll);
 	m_reflHistTex[curIdx].TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 	dev.FlushBarriers(cmd);
+	dev.WriteGpuTimestamp(TS_DxrRefl + 1);
 
 	rc[12] = m_reflHistTex[curIdx].GetMipUav(0).index;
 	rc[13] = m_reflRawTex.GetSrv().index;
@@ -1875,6 +1892,7 @@ bool CDxrManagerDX12::DispatchRayTracedReflections(
 
 	m_reflHistTex[curIdx].TransitionTo(cmd, kSrvAll);
 	dev.FlushBarriers(cmd);
+	dev.WriteGpuTimestamp(TS_DxrRefl + 2);
 
 	xrDX12::CDx12Backend::Instance().InvalidateBoundPipeline();
 
@@ -1945,6 +1963,7 @@ bool CDxrManagerDX12::DispatchRayTracedGI(
 	m_giRawTex.TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 	m_giHistTex[prevIdx].TransitionTo(cmd, kSrvAll);
 	dev.FlushBarriers(cmd);
+	dev.WriteGpuTimestamp(TS_DxrGi);
 
 	SDxrGiPassCB cb{};
 	cb.mView = vc.mView;
@@ -2004,6 +2023,7 @@ bool CDxrManagerDX12::DispatchRayTracedGI(
 	m_giRawTex.TransitionTo(cmd, kSrvAll);
 	m_giHistTex[curIdx].TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 	dev.FlushBarriers(cmd);
+	dev.WriteGpuTimestamp(TS_DxrGi + 1);
 
 	rc[9]  = m_giRawTex.GetSrv().index;
 	rc[11] = m_giHistTex[curIdx].GetMipUav(0).index;
@@ -2015,6 +2035,7 @@ bool CDxrManagerDX12::DispatchRayTracedGI(
 
 	m_giHistTex[curIdx].TransitionTo(cmd, kSrvAll);
 	dev.FlushBarriers(cmd);
+	dev.WriteGpuTimestamp(TS_DxrGi + 2);
 
 	xrDX12::CDx12Backend::Instance().InvalidateBoundPipeline();
 
