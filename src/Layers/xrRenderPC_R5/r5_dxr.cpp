@@ -1956,7 +1956,7 @@ bool CDxrManagerDX12::DispatchRayTracedGI(
 	cb.vSunColor.set(vc.vSunColor.x, vc.vSunColor.y, vc.vSunColor.z, float(vc.frameIndex & 63u));
 	cb.vSkyColor.set(vc.vHemiColor.x, vc.vHemiColor.y, vc.vHemiColor.z, ps_ssfx_is_underground ? 1.0f : 0.0f);
 	static const float kMaxRayDist[3] = { 24.0f, 36.0f, 52.0f };
-	cb.vParams.set(clampr(ps_r4_native_world_gi_intensity, 0.0f, 3.0f), kMaxRayDist[quality], 110.0f, hasWgi ? 1.0f : 0.0f);
+	cb.vParams.set(0.0f, kMaxRayDist[quality], 110.0f, hasWgi ? 1.0f : 0.0f);
 
 	const SDxrSceneCB sceneCb = BuildSceneCB(vc, hasWgi ? wgiCb : nullptr);
 

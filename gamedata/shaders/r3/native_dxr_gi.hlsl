@@ -42,7 +42,7 @@ cbuffer DxrGiPassCB : register(b1)
     float4 vSunDirWorld;     // xyz = dir TOWARD sun, w = sunActive (0/1)
     float4 vSunColor;        // rgb = sun radiance, w = frameIndex
     float4 vSkyColor;        // rgb = sky radiance, w = isUnderground (0/1)
-    float4 vParams;          // x = intensity, y = maxRayDist, z = maxViewZ, w = hasClipmap (0/1)
+    float4 vParams;          // x = unused, y = maxRayDist, z = maxViewZ, w = hasClipmap (0/1)
 };
 
 cbuffer DxrGiWgiCB : register(b2)

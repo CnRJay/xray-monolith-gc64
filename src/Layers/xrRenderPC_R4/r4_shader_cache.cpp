@@ -1228,15 +1228,11 @@ void CDX11ShaderCache::PrewarmNativeShaders()
 		{ "native_light_cull.cs",              "cs_5_0", nullptr,          nullptr, kNativeFastFlags,   false },
 		{ "native_forward_lights.ps",          "ps_5_0", nullptr,          nullptr, kNativeFastFlags,   false },
 
-		// CNativeWorldGI (8)
+		// CNativeWorldGI (4)
 		{ "native_gi_decay.cs",                "cs_5_0", nullptr,          nullptr, kNativeFastFlags,   true  },
 		{ "native_gi_inject.cs",               "cs_5_0", nullptr,          nullptr, kNativeFastFlags,   true  },
 		{ "native_gi_inject.cs",               "cs_5_0", "MSAA_SAMPLES",   "1",     kNativeFastFlags,   true  },
 		{ "native_gi_propagate.cs",            "cs_5_0", nullptr,          nullptr, kNativeFastFlags,   true  },
-		{ "native_gi_gather.cs",               "cs_5_0", nullptr,          nullptr, kNativeFastFlags,   true  },
-		{ "native_gi_gather.cs",               "cs_5_0", "MSAA_SAMPLES",   "1",     kNativeFastFlags,   true  },
-		{ "native_gi_apply.ps",                "ps_5_0", nullptr,          nullptr, kNativeFastFlags,   true  },
-		{ "native_gi_apply.ps",                "ps_5_0", "MSAA_SAMPLES",   "1",     kNativeFastFlags,   true  },
 
 		// CNativeWindField (1)
 		{ "native_wind_field.cs",              "cs_5_0", nullptr,          nullptr, kNativeFastFlags,   false },

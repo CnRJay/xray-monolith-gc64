@@ -22,7 +22,7 @@ Texture3D<float4>   g_WorldGiClip1  : register(t10);
 cbuffer NativeWorldGISpecCB : register(b1)
 {
     float4 vWgiClip0Origin; // xyz = origin, w = voxelXZ (0.5)
-    float4 vWgiClip0Extra;  // x = voxelY (0.5), y = enabled (0/1), z = intensity, w = pad
+    float4 vWgiClip0Extra;  // x = voxelY (0.5), y = enabled (0/1), zw = pad
     float4 vWgiClip1Origin; // xyz = origin, w = voxelXZ (2.0)
     float4 vWgiClip1Extra;  // x = voxelY (1.5), y = pad, z = pad, w = pad
 };

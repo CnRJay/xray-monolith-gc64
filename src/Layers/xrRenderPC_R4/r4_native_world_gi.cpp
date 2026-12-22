@@ -34,38 +34,6 @@ namespace
 		SafeRelWgi(blob);
 		return cs;
 	}
-
-	ID3D11PixelShader* CompileWgiPS(LPCSTR relPath, bool msaa, bool stereoNormals, bool sqrtHemi)
-	{
-		D3D_SHADER_MACRO macros[4]{};
-		u32 mi = 0;
-		if (msaa)          macros[mi++] = { "MSAA_SAMPLES", "1" };
-		if (stereoNormals) macros[mi++] = { "GBUF_NORMAL_STEREOGRAPHIC", "1" };
-		if (sqrtHemi)      macros[mi++] = { "GBUF_HEMI_SQRT", "1" };
-		macros[mi] = { nullptr, nullptr };
-		ID3DBlob* blob = nullptr;
-		if (!CDX11ShaderCache::Instance().CompileOrLoadFromFile(
-			relPath, "main", "ps_5_0", mi > 0 ? macros : nullptr,
-			CDX11ShaderCache::kNativeFastFlags, &blob, "NativeWorldGI"))
-			return nullptr;
-		ID3D11PixelShader* ps = nullptr;
-		HW.pDevice->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &ps);
-		SafeRelWgi(blob);
-		return ps;
-	}
-
-	ID3D11VertexShader* CompileWgiVS(LPCSTR relPath)
-	{
-		ID3DBlob* blob = nullptr;
-		if (!CDX11ShaderCache::Instance().CompileOrLoadFromFile(
-			relPath, "main", "vs_5_0", nullptr,
-			CDX11ShaderCache::kNativeFastFlags, &blob, "NativeWorldGI"))
-			return nullptr;
-		ID3D11VertexShader* vs = nullptr;
-		HW.pDevice->CreateVertexShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &vs);
-		SafeRelWgi(blob);
-		return vs;
-	}
 }
 
 CNativeWorldGI::CNativeWorldGI()
@@ -80,30 +48,11 @@ CNativeWorldGI::~CNativeWorldGI()
 void CNativeWorldGI::ResetHistory()
 {
 	m_clipValid = false;
-	m_builtThisFrame = false;
 	m_forceClearNext = true;
-	m_giHistoryValid = false;
-}
-
-void CNativeWorldGI::DestroySizeResources()
-{
-	for (int i = 0; i < 2; ++i)
-	{
-		SafeRelWgi(m_giHalfUav[i]);
-		SafeRelWgi(m_giHalfSrv[i]);
-		SafeRelWgi(m_giHalfTex[i]);
-	}
-	m_giHistoryValid = false;
-	m_width = 0;
-	m_height = 0;
-	m_halfW = 0;
-	m_halfH = 0;
 }
 
 void CNativeWorldGI::Destroy()
 {
-	DestroySizeResources();
-
 	for (int c = 0; c < 2; ++c)
 	{
 		for (int p = 0; p < 2; ++p)
@@ -117,23 +66,15 @@ void CNativeWorldGI::Destroy()
 		}
 	}
 
-	SafeRelWgi(m_vsFullscreen);
 	SafeRelWgi(m_csDecay);
 	SafeRelWgi(m_csPropagate);
 	for (int i = 0; i < 2; ++i)
 	{
 		SafeRelWgi(m_csInject[i]);
-		SafeRelWgi(m_csGather[i]);
-		SafeRelWgi(m_psApply[i]);
 	}
 
 	SafeRelWgi(m_cb);
 	SafeRelWgi(m_specFallbackCb);
-	SafeRelWgi(m_smpLinearWrap);
-	SafeRelWgi(m_smpLinearClamp);
-	SafeRelWgi(m_blendAdd);
-	SafeRelWgi(m_rsNoCull);
-	SafeRelWgi(m_dsDisable);
 
 	m_attempted = false;
 	m_ready = false;
@@ -163,37 +104,6 @@ bool CNativeWorldGI::EnsureResources()
 	scbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
 	if (FAILED(HW.pDevice->CreateBuffer(&scbd, nullptr, &m_specFallbackCb)))
 		return false;
-
-	D3D11_SAMPLER_DESC sd = {};
-	sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-	sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
-	sd.MaxLOD = D3D11_FLOAT32_MAX;
-	HW.pDevice->CreateSamplerState(&sd, &m_smpLinearWrap);
-
-	sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-	HW.pDevice->CreateSamplerState(&sd, &m_smpLinearClamp);
-
-	D3D11_BLEND_DESC abd = {};
-	abd.RenderTarget[0].BlendEnable = TRUE;
-	abd.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
-	abd.RenderTarget[0].DestBlend = D3D11_BLEND_ONE;
-	abd.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
-	abd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
-	abd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
-	abd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
-	abd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
-	HW.pDevice->CreateBlendState(&abd, &m_blendAdd);
-
-	D3D11_RASTERIZER_DESC rsd = {};
-	rsd.FillMode = D3D11_FILL_SOLID;
-	rsd.CullMode = D3D11_CULL_NONE;
-	rsd.DepthClipEnable = FALSE;
-	HW.pDevice->CreateRasterizerState(&rsd, &m_rsNoCull);
-
-	D3D11_DEPTH_STENCIL_DESC dsd = {};
-	dsd.DepthEnable = FALSE;
-	dsd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
-	HW.pDevice->CreateDepthStencilState(&dsd, &m_dsDisable);
 
 	// Allocate 2 toroidal 3D radiance + normal clipmaps (64x32x64 FP16 each)
 	auto createVol3D = [](ID3D11Texture3D** tex, ID3D11ShaderResourceView** srv, ID3D11UnorderedAccessView** uav) -> bool
@@ -230,58 +140,15 @@ bool CNativeWorldGI::EnsureResources()
 	bool sqrtHemi = false;
 	CNativeGraphics::DetectGBufferEncoding(stereoNormals, sqrtHemi);
 
-	m_vsFullscreen = CompileWgiVS("r3\\native_apply.vs");
 	m_csDecay = CompileWgiCS("r3\\native_gi_decay.cs", false, stereoNormals, sqrtHemi);
 	m_csPropagate = CompileWgiCS("r3\\native_gi_propagate.cs", false, stereoNormals, sqrtHemi);
 	m_csInject[0] = CompileWgiCS("r3\\native_gi_inject.cs", false, stereoNormals, sqrtHemi);
 	m_csInject[1] = CompileWgiCS("r3\\native_gi_inject.cs", true, stereoNormals, sqrtHemi);
-	m_csGather[0] = CompileWgiCS("r3\\native_gi_gather.cs", false, stereoNormals, sqrtHemi);
-	m_csGather[1] = CompileWgiCS("r3\\native_gi_gather.cs", true, stereoNormals, sqrtHemi);
-	m_psApply[0] = CompileWgiPS("r3\\native_gi_apply.ps", false, stereoNormals, sqrtHemi);
-	m_psApply[1] = CompileWgiPS("r3\\native_gi_apply.ps", true, stereoNormals, sqrtHemi);
 
-	m_ready = (m_vsFullscreen && m_csDecay && m_csPropagate && m_csInject[0] && m_csGather[0] && m_psApply[0]);
+	m_ready = (m_csDecay && m_csPropagate && m_csInject[0]);
 	if (m_ready)
-		Msg("* [NativeWorldGI] 2-Cascade 64x32x64 World-Space Radiance Clipmap GI & Local Specular IBL initialized.");
+		Msg("* [NativeWorldGI] World light volume for reflections initialized.");
 	return m_ready;
-}
-
-bool CNativeWorldGI::EnsureSizeResources(u32 width, u32 height)
-{
-	if (width == 0 || height == 0 || !HW.pDevice)
-		return false;
-	const u32 halfW = std::max(width / 2u, 1u);
-	const u32 halfH = std::max(height / 2u, 1u);
-	if (m_width == width && m_height == height && m_halfW == halfW && m_halfH == halfH && m_giHalfTex[1])
-		return true;
-
-	DestroySizeResources();
-
-	D3D11_TEXTURE2D_DESC td = {};
-	td.Width = halfW;
-	td.Height = halfH;
-	td.MipLevels = 1;
-	td.ArraySize = 1;
-	td.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-	td.SampleDesc.Count = 1;
-	td.Usage = D3D11_USAGE_DEFAULT;
-	td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-	for (int i = 0; i < 2; ++i)
-	{
-		if (FAILED(HW.pDevice->CreateTexture2D(&td, nullptr, &m_giHalfTex[i])) ||
-			FAILED(HW.pDevice->CreateShaderResourceView(m_giHalfTex[i], nullptr, &m_giHalfSrv[i])) ||
-			FAILED(HW.pDevice->CreateUnorderedAccessView(m_giHalfTex[i], nullptr, &m_giHalfUav[i])))
-		{
-			DestroySizeResources();
-			return false;
-		}
-	}
-
-	m_width = width;
-	m_height = height;
-	m_halfW = halfW;
-	m_halfH = halfH;
-	return true;
 }
 
 void CNativeWorldGI::UpdateCB(const SWgiCB& cb)
@@ -300,19 +167,12 @@ void CNativeWorldGI::Dispatch(
 	ID3D11ShaderResourceView* colorSrv,
 	ID3D11ShaderResourceView* accumSrv,
 	ID3D11ShaderResourceView* mvSrv,
-	ID3D11ShaderResourceView* stbnSrv,
 	ID3D11ShaderResourceView* dynLightsSrv,
 	u32 dynLightCount,
 	u32 width, u32 height,
 	bool msaa)
 {
-	m_builtThisFrame = false;
-
-	if (!ps_r4_native_graphics || !ps_r4_native_world_gi || ps_r4_native_world_gi_intensity <= 0.001f)
-		return;
-	if (!posSrv || !colorSrv || !accumSrv || !mvSrv || !stbnSrv)
-		return;
-	if (!EnsureResources() || !EnsureSizeResources(width, height))
+	if (!posSrv || !colorSrv || !accumSrv || !mvSrv || !EnsureResources())
 		return;
 
 	const SRenderViewContext& vc = rg.GetViewContext();
@@ -344,7 +204,6 @@ void CNativeWorldGI::Dispatch(
 	{
 		m_prevOrigin[0] = curOrigin[0];
 		m_prevOrigin[1] = curOrigin[1];
-		m_giHistoryValid = false;
 	}
 
 	// Fade by elapsed time, not per frame, so light memory lasts the same at any frame rate
@@ -360,7 +219,6 @@ void CNativeWorldGI::Dispatch(
 	cb.mInvView = vc.mInvView;
 	cb.mProj = vc.mProj;
 	cb.vScreenParams.set(float(width), float(height), 1.0f / float(width), 1.0f / float(height));
-	cb.vHalfParams.set(float(m_halfW), float(m_halfH), 1.0f / float(m_halfW), 1.0f / float(m_halfH));
 	cb.vProjParams.set(vc.mProj._11, vc.mProj._22, vc.mProj._31, vc.mProj._32);
 	cb.vClip0Origin.set(curOrigin[0].x, curOrigin[0].y, curOrigin[0].z, CLIP0_VOX_XZ);
 	cb.vClip0Prev.set(m_prevOrigin[0].x, m_prevOrigin[0].y, m_prevOrigin[0].z, CLIP0_VOX_Y);
@@ -370,12 +228,10 @@ void CNativeWorldGI::Dispatch(
 	cb.vSunColor.set(vc.vSunColor.x, vc.vSunColor.y, vc.vSunColor.z, vc.fRainDensity);
 	cb.vSkyColor.set(vc.vHemiColor.x, vc.vHemiColor.y, vc.vHemiColor.z, ps_ssfx_is_underground ? 1.0f : 0.0f);
 	cb.vParams.set(
-		clampr(ps_r4_native_world_gi_intensity, 0.0f, 3.0f),
+		0.0f,
 		float(m_frameCounter & 15u),
 		float(dynLightsSrv ? std::min(dynLightCount, 48u) : 0u),
 		updateClip1 ? 1.0f : 0.0f);
-	cb.mPrevViewProj = m_prevViewProj;
-	cb.vTemporal.set(m_giHistoryValid ? 0.90f : 0.0f, m_giHistoryValid ? float(m_frameCounter & 63u) : 0.0f, 0.0f, 0.0f);
 
 	const u32 volGX = GRID_XZ / 4u;
 	const u32 volGY = GRID_Y / 4u;
@@ -488,40 +344,6 @@ void CNativeWorldGI::Dispatch(
 		m_radCur[c] = dstR;
 	}
 
-	// ------------------------------------------------------------------------
-	// Pass 3: Half-Res World-Space Diffuse GI Cone Raymarch + Temporal Accumulation
-	// ------------------------------------------------------------------------
-	ID3D11ComputeShader* csGather = m_csGather[msaa ? 1 : 0];
-	const u32 giPrev = m_giCur;
-	const u32 giNext = 1u - giPrev;
-	if (csGather)
-	{
-		rg.Pass("WorldGI_ConeGather")
-			.ReadSRV(posSrv)
-			.ReadSRV(mvSrv)
-			.ReadSRV(m_radSrv[0][m_radCur[0]])
-			.ReadSRV(m_radSrv[1][m_radCur[1]])
-			.ReadSRV(stbnSrv)
-			.ReadSRV(m_giHalfSrv[giPrev])
-			.WriteUAV(m_giHalfUav[giNext])
-			.Execute(HW.pContext, [&](ID3D11DeviceContext* ctx)
-			{
-				ID3D11ShaderResourceView* srvs[6] = {
-					posSrv, mvSrv,
-					m_radSrv[0][m_radCur[0]], m_radSrv[1][m_radCur[1]],
-					stbnSrv, m_giHalfSrv[giPrev]
-				};
-				ctx->CSSetShader(csGather, nullptr, 0);
-				ctx->CSSetConstantBuffers(0, 1, &m_cb);
-				ctx->CSSetShaderResources(0, 6, srvs);
-				ctx->CSSetSamplers(0, 1, &m_smpLinearWrap);
-				ctx->CSSetUnorderedAccessViews(0, 1, &m_giHalfUav[giNext], nullptr);
-				ctx->Dispatch((m_halfW + 7u) / 8u, (m_halfH + 7u) / 8u, 1u);
-			});
-		m_giCur = giNext;
-		m_giHistoryValid = true;
-	}
-
 	// Update tiny Local Specular IBL fallback CB for native_ssr_trace.cs
 	if (m_specFallbackCb)
 	{
@@ -530,7 +352,7 @@ void CNativeWorldGI::Dispatch(
 		{
 			SWgiSpecFallbackCB scb = {};
 			scb.vClip0Origin.set(curOrigin[0].x, curOrigin[0].y, curOrigin[0].z, CLIP0_VOX_XZ);
-			scb.vClip0Extra.set(CLIP0_VOX_Y, 1.0f, clampr(ps_r4_native_world_gi_intensity, 0.25f, 2.5f), 0.0f);
+			scb.vClip0Extra.set(CLIP0_VOX_Y, 1.0f, 0.0f, 0.0f);
 			scb.vClip1Origin.set(curOrigin[1].x, curOrigin[1].y, curOrigin[1].z, CLIP1_VOX_XZ);
 			scb.vClip1Extra.set(CLIP1_VOX_Y, 0.0f, 0.0f, 0.0f);
 			CopyMemory(smapped.pData, &scb, sizeof(scb));
@@ -542,63 +364,7 @@ void CNativeWorldGI::Dispatch(
 	m_prevOrigin[1] = curOrigin[1];
 	if (updateClip1)
 		m_clip1Dt = 0.0f;
-	m_prevViewProj = vc.mViewProj;
 	m_forceClearNext = false;
 	m_clipValid = true;
-	m_builtThisFrame = true;
 	++m_frameCounter;
-}
-
-void CNativeWorldGI::ApplyToAccumulator(
-	CRenderGraph& rg,
-	ID3D11RenderTargetView* accumRtv,
-	ID3D11ShaderResourceView* posSrv,
-	ID3D11ShaderResourceView* colorSrv,
-	ID3D11ShaderResourceView* gtaoSrv,
-	u32 width, u32 height,
-	bool msaa)
-{
-	if (!m_builtThisFrame || !accumRtv || !posSrv || !colorSrv || !gtaoSrv || !m_giHalfSrv[m_giCur])
-		return;
-	ID3D11PixelShader* ps = m_psApply[msaa ? 1 : 0];
-	if (!ps || !m_vsFullscreen)
-		return;
-
-	PIX_EVENT(NATIVE_WORLD_GI_APPLY);
-	rg.Pass("WorldGI_Apply")
-		.ReadSRV(m_giHalfSrv[m_giCur])
-		.ReadSRV(posSrv)
-		.ReadSRV(colorSrv)
-		.ReadSRV(gtaoSrv)
-		.WriteRTV(accumRtv)
-		.Execute(HW.pContext, [&](ID3D11DeviceContext* ctx)
-		{
-			SNativePassStateGuard guard(ctx, 4u, true);
-
-			D3D11_VIEWPORT vp = {};
-			vp.Width = float(width);
-			vp.Height = float(height);
-			vp.MaxDepth = 1.0f;
-
-			ctx->RSSetViewports(1, &vp);
-			ctx->RSSetState(m_rsNoCull);
-			ctx->OMSetDepthStencilState(m_dsDisable, 0);
-			const float bf[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-			ctx->OMSetBlendState(m_blendAdd, bf, 0xFFFFFFFF);
-			ctx->OMSetRenderTargets(1, &accumRtv, nullptr);
-
-			ctx->IASetInputLayout(nullptr);
-			ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-			ctx->VSSetShader(m_vsFullscreen, nullptr, 0);
-			ctx->GSSetShader(nullptr, nullptr, 0);
-			ctx->HSSetShader(nullptr, nullptr, 0);
-			ctx->DSSetShader(nullptr, nullptr, 0);
-			ctx->PSSetShader(ps, nullptr, 0);
-			ctx->PSSetConstantBuffers(0, 1, &m_cb);
-
-			ID3D11ShaderResourceView* srvs[4] = { m_giHalfSrv[m_giCur], posSrv, colorSrv, gtaoSrv };
-			ctx->PSSetShaderResources(0, 4, srvs);
-			ctx->PSSetSamplers(0, 1, &m_smpLinearClamp);
-			ctx->Draw(3, 0);
-		});
 }

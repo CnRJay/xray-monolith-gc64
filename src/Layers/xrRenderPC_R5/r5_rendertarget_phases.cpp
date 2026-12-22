@@ -1477,7 +1477,7 @@ void CRenderTarget::phase_combine()
 		CDxrManagerDX12::Instance().HasAoThisFrame() && hasHiZ && posRt != nullptr);
 	const bool use_native_gtao = (!use_dxr_ao && ps_r4_native_graphics && ps_r4_native_gtao && hasHiZ && posRt != nullptr);
 	bool native_gtao_consumed_in_combine1 = false;
-	// AO and the GI gather may still be running on the async queue
+	// AO may still be running on the async queue
 	if (auto& dev = xrDX12::CDx12Device::Instance(); dev.HasPendingAsyncCompute() && !dev.HasDirectWaitedFor(m_asyncAoGiFence))
 	{
 		dev.SyncDirectAfterAsyncCompute();
@@ -1534,69 +1534,48 @@ void CRenderTarget::phase_combine()
 			phase_ssfx_ao();
 		}
 
-		const bool native_world_gi_enabled = (ps_r4_native_graphics && ps_r4_native_world_gi &&
-			ps_r4_native_world_gi_intensity > 0.001f);
-		const bool use_native_world_gi = (!svp_pass && native_world_gi_enabled && m_native_world_gi && hasHiZ &&
-			posRt && colRt && accRt && m_native_gfx->GetSTBNTex());
-		const bool use_dxr_gi = (use_native_world_gi && ps_r5_dxr && ps_r5_dxr_gi &&
-			CDxrManagerDX12::Instance().IsReady() && m_native_gfx->GetHiZTex() != nullptr);
+		const auto aoForGi = use_dxr_ao
+			? CDxrManagerDX12::Instance().GetAoSrvBind()
+			: m_native_gfx->GetGtaoSrvBind();
+		const bool dxr_gi_enabled = (ps_r4_native_graphics && ps_r5_dxr && ps_r5_dxr_gi && CDxrManagerDX12::Instance().IsReady());
+		const bool use_dxr_gi = (!svp_pass && dxr_gi_enabled && m_native_world_gi && hasHiZ && posRt && colRt && accRt &&
+			m_native_gfx->GetSTBNTex() && m_native_gfx->GetHiZTex() && aoForGi.srv.IsValid());
 		const bool dlssRRActive = (ps_r4_upscaler == 2 && ps_r5_dlss_rr > 0 &&
 			CStreamlineManager::Instance().IsDlssRRSupported());
 
-		if (use_native_world_gi)
+		// World light volume: lets reflections and ray traced GI see light that is off screen
+		if (m_native_world_gi && !svp_pass && hasHiZ && (use_dxr_gi || (ps_r4_native_ssr && ps_r__ssfx_ssr_enable)))
 		{
-			if (rt_ssfx_il && !m_ssfx_il_cleared)
-			{
-				clear_rt_neutral(rt_ssfx_il, 0.0f, 0.0f, 0.0f, 0.0f);
-				m_ssfx_il_cleared = true;
-			}
-			const auto dynLightsSrv = (m_native_lighting && m_native_lighting->HasClustersThisFrame())
-				? m_native_lighting->GetClusterLightSrvBind()
-				: xrDX12::NativePass::SSrvBind::Null();
-			const u32 dynLightCount = (m_native_lighting && m_native_lighting->HasClustersThisFrame())
-				? m_native_lighting->GetClusterLightCount() : 0u;
-			// When DXR Hybrid Path-Traced GI is active, update the 3D Radiance Clipmap cache only (skip redundant 5-cone gather)
+			const bool hasLights = m_native_lighting && m_native_lighting->HasClustersThisFrame();
 			m_native_world_gi->Dispatch(
 				m_native_gfx->GetViewContext(),
 				posRt, colRt, accRt, mvRt,
-				*m_native_gfx->GetSTBNTex(),
-				dynLightsSrv, dynLightCount,
-				Width, Height, use_dxr_gi);
-			const auto aoForWgi = use_dxr_ao
-				? CDxrManagerDX12::Instance().GetAoSrvBind()
-				: m_native_gfx->GetGtaoSrvBind();
-			bool dxrGiApplied = false;
-			if (use_dxr_gi && aoForWgi.srv.IsValid())
-			{
-				const bool hasWgiCache = m_native_world_gi->HasClipmapValid();
-				if (CDxrManagerDX12::Instance().DispatchRayTracedGI(
-					m_native_gfx->GetHiZTex(), posRt, colRt, accRt, mvRt, m_native_gfx->GetSTBNTex(),
-					hasWgiCache ? &m_native_world_gi->GetSpecFallbackCB() : nullptr,
-					hasWgiCache ? m_native_world_gi->GetClipmapRadSrv(0) : xrDX12::NativePass::SSrvBind::Null(),
-					hasWgiCache ? m_native_world_gi->GetClipmapRadSrv(1) : xrDX12::NativePass::SSrvBind::Null(),
-					m_native_gfx->GetViewContext(),
-					m_native_gfx->GetPrevViewProj(),
-					m_native_gfx->HasPrevHiZ(),
-					dlssRRActive,
-					Width, Height))
-				{
-					m_native_world_gi->ApplyExternalGIToAccumulator(
-						accRt, CDxrManagerDX12::Instance().GetGiSrvBind(), posRt, colRt, aoForWgi, Width, Height);
-					dxrGiApplied = true;
-				}
-			}
-			if (!dxrGiApplied && m_native_world_gi->HasGIThisFrame() && aoForWgi.srv.IsValid())
-			{
-				m_native_world_gi->ApplyToAccumulator(
-					accRt, posRt, colRt, aoForWgi, Width, Height);
-			}
+				hasLights ? m_native_lighting->GetClusterLightSrvBind() : xrDX12::NativePass::SSrvBind::Null(),
+				hasLights ? m_native_lighting->GetClusterLightCount() : 0u,
+				Width, Height);
 		}
-		else if (svp_pass && native_world_gi_enabled)
+
+		if (use_dxr_gi || (svp_pass && dxr_gi_enabled))
 		{
 			if (rt_ssfx_il && !m_ssfx_il_cleared)
 			{
 				clear_rt_neutral(rt_ssfx_il, 0.0f, 0.0f, 0.0f, 0.0f);
 				m_ssfx_il_cleared = true;
+			}
+			const bool hasWgiCache = use_dxr_gi && m_native_world_gi->HasClipmapValid();
+			if (use_dxr_gi && CDxrManagerDX12::Instance().DispatchRayTracedGI(
+				m_native_gfx->GetHiZTex(), posRt, colRt, accRt, mvRt, m_native_gfx->GetSTBNTex(),
+				hasWgiCache ? &m_native_world_gi->GetSpecFallbackCB() : nullptr,
+				hasWgiCache ? m_native_world_gi->GetClipmapRadSrv(0) : xrDX12::NativePass::SSrvBind::Null(),
+				hasWgiCache ? m_native_world_gi->GetClipmapRadSrv(1) : xrDX12::NativePass::SSrvBind::Null(),
+				m_native_gfx->GetViewContext(),
+				m_native_gfx->GetPrevViewProj(),
+				m_native_gfx->HasPrevHiZ(),
+				dlssRRActive,
+				Width, Height))
+			{
+				m_native_world_gi->ApplyExternalGIToAccumulator(
+					accRt, CDxrManagerDX12::Instance().GetGiSrvBind(), posRt, colRt, aoForGi, Width, Height);
 			}
 		}
 		else if (RImplementation.o.ssfx_il && ps_ssfx_il.y > 0.0f && s_ssfx_ao)

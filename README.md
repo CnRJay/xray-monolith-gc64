@@ -89,7 +89,7 @@ Higher FPS, smoother combat, faster loading, 64-bit script memory, 3D volumetric
     </td>
     <td width="50%" valign="top">
       <h3>Upgraded Lighting &amp; Lower VRAM Use</h3>
-      Built-in bounce lighting, ambient occlusion, contact shadows, reflections, bloom, faster grass and world culling, texture streaming to save VRAM, an automatic shader cache, and a <b>1,048,575</b> item/object limit.
+      Built-in ambient occlusion, contact shadows, reflections, bloom, faster grass and world culling, texture streaming to save VRAM, an automatic shader cache, and a <b>1,048,575</b> item/object limit.
     </td>
   </tr>
   <tr>
