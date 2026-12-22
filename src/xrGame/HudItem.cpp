@@ -31,6 +31,7 @@ int g_nearwall_trace = NT_CAM;
 
 CHudItem::CHudItem()
 {
+	dwXF_Frame = u32(-1);
 	RenderHud(TRUE);
 	EnableHudInertion(TRUE);
 	AllowHudInertion(TRUE);
