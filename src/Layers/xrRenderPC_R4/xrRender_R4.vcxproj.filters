@@ -909,9 +909,6 @@
     <ClCompile Include="r4_loader.cpp">
       <Filter>Core</Filter>
     </ClCompile>
-    <ClCompile Include="r4_sky_shadows.cpp">
-      <Filter>Core</Filter>
-    </ClCompile>
     <ClCompile Include="r4_R_rain.cpp">
       <Filter>Core</Filter>
     </ClCompile>

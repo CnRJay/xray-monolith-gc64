@@ -224,8 +224,6 @@ CNativeGraphics::~CNativeGraphics()
 
 void CNativeGraphics::ReleaseSizeResources()
 {
-	_RELEASE(m_posCopySrv);
-	_RELEASE(m_posCopyTex);
 	for (u32 i = 0; i < MAX_HIZ_MIPS; ++i)
 	{
 		_RELEASE(m_hizMipUavs[i]);
@@ -313,12 +311,6 @@ void CNativeGraphics::Destroy()
 {
 	ReleaseSizeResources();
 
-	for (auto*& dsv : m_sky.dsv) _RELEASE(dsv);
-	_RELEASE(m_sky.srv);
-	_RELEASE(m_sky.tex);
-	_RELEASE(m_sky.cb);
-	m_sky = {};
-
 	_RELEASE(m_upscaleMvUav);
 	_RELEASE(m_upscaleMvSrv);
 	_RELEASE(m_upscaleMvTex);
@@ -383,7 +375,6 @@ void CNativeGraphics::Destroy()
 	_RELEASE(m_vsApply);
 	_RELEASE(m_psApply);
 	_RELEASE(m_psApplyMsaa);
-	_RELEASE(m_psSkyShadows);
 
 	_RELEASE(m_cbFrame);
 	_RELEASE(m_smpPointClamp);
@@ -394,7 +385,6 @@ void CNativeGraphics::Destroy()
 	_RELEASE(m_blendAddRgb);
 	_RELEASE(m_blendAlpha);
 	_RELEASE(m_blendWriteBlue);
-	_RELEASE(m_blendWriteAlpha);
 	_RELEASE(m_dsDisabled);
 	_RELEASE(m_dsDepthWriteAlways);
 	_RELEASE(m_dsHudStamp);
@@ -500,7 +490,6 @@ bool CNativeGraphics::ShareImmutableFrom(const CNativeGraphics* master)
 	addRefCopy(m_vsApply, master->m_vsApply);
 	addRefCopy(m_psApply, master->m_psApply);
 	addRefCopy(m_psApplyMsaa, master->m_psApplyMsaa);
-	addRefCopy(m_psSkyShadows, master->m_psSkyShadows);
 
 	addRefCopy(m_csSsrTrace, master->m_csSsrTrace);
 	addRefCopy(m_csSsrTraceMsaa, master->m_csSsrTraceMsaa);
@@ -536,7 +525,6 @@ bool CNativeGraphics::ShareImmutableFrom(const CNativeGraphics* master)
 	addRefCopy(m_blendAddRgb, master->m_blendAddRgb);
 	addRefCopy(m_blendAlpha, master->m_blendAlpha);
 	addRefCopy(m_blendWriteBlue, master->m_blendWriteBlue);
-	addRefCopy(m_blendWriteAlpha, master->m_blendWriteAlpha);
 	addRefCopy(m_dsDisabled, master->m_dsDisabled);
 	addRefCopy(m_dsDepthWriteAlways, master->m_dsDepthWriteAlways);
 	addRefCopy(m_dsHudStamp, master->m_dsHudStamp);
@@ -703,7 +691,6 @@ bool CNativeGraphics::EnsureShaders()
 	const D3D_SHADER_MACRO depthOnlyMacros[] = { { "DEPTH_ONLY", "1" }, { nullptr, nullptr } };
 	if (!loadPS("native_apply.ps", pBaseMacros, &m_psApply) ||
 		!loadPS("native_apply.ps", msaaMacros, &m_psApplyMsaa) ||
-		!loadPS("native_sky_shadows.ps", pBaseMacros, &m_psSkyShadows) ||
 		!loadPS("native_ssr_apply.ps", nullptr, &m_psSsrApply) ||
 		!loadPS("native_rcas_apply.ps", nullptr, &m_psRcasApply) ||
 		!loadPS("native_rcas_apply.ps", msaaOnlyMacros, &m_psRcasApplyMsaa) ||
@@ -817,8 +804,6 @@ bool CNativeGraphics::EnsureShaders()
 		bblue.RenderTarget[0].BlendEnable = FALSE;
 		bblue.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_BLUE;
 		HW.pDevice->CreateBlendState(&bblue, &m_blendWriteBlue);
-		bblue.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALPHA;
-		HW.pDevice->CreateBlendState(&bblue, &m_blendWriteAlpha);
 
 		D3D11_DEPTH_STENCIL_DESC dsd{};
 		dsd.DepthEnable = FALSE;
@@ -1448,14 +1433,10 @@ void CNativeGraphics::DrawFullscreenApply(ID3D11RenderTargetView* targetRtv, ID3
 		activeBlend = m_blendAddRgb;
 	else if (blendMode == 3)
 		activeBlend = m_blendAlpha;
-	else if (blendMode == 4)
-		activeBlend = m_blendWriteAlpha;
 
 	ID3D11PixelShader* activePs = (msaa ? m_psApplyMsaa : m_psApply);
 	if (mode == 5)
 		activePs = m_psSsrApply;
-	else if (mode == 8)
-		activePs = m_psSkyShadows;
 
 	const FLOAT zeroFactor[4] = { 0.f, 0.f, 0.f, 0.f };
 	HW.pContext->OMSetRenderTargets(1, &targetRtv, nullptr);
@@ -1552,59 +1533,6 @@ void CNativeGraphics::ApplyInteriorDarkness(ID3D11RenderTargetView* sceneRtv, ID
 	m_cbData.vSsrExtra.z = strength;
 	PIX_EVENT(NATIVE_INTERIOR_DARKNESS);
 	DrawFullscreenApply(sceneRtv, m_hizSrv, posSrv, nullptr, accumSrv, width, height, 7, 1, msaa);
-}
-
-bool CNativeGraphics::EnsureSkyMaps()
-{
-	if (m_sky.cb)
-		return true;
-
-	D3D11_TEXTURE2D_DESC td{};
-	td.Width = td.Height = SKY_MAP_RES;
-	td.MipLevels = 1;
-	td.ArraySize = SKY_MAPS;
-	td.Format = DXGI_FORMAT_R16_TYPELESS;
-	td.SampleDesc.Count = 1;
-	td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_DEPTH_STENCIL;
-	const CD3D11_SHADER_RESOURCE_VIEW_DESC sd(D3D11_SRV_DIMENSION_TEXTURE2DARRAY, DXGI_FORMAT_R16_UNORM, 0, 1, 0, SKY_MAPS);
-	if (!m_sky.tex && FAILED(HW.pDevice->CreateTexture2D(&td, nullptr, &m_sky.tex)))
-		return false;
-	if (!m_sky.srv && FAILED(HW.pDevice->CreateShaderResourceView(m_sky.tex, &sd, &m_sky.srv)))
-		return false;
-	for (u32 i = 0; i < SKY_MAPS; ++i)
-	{
-		const CD3D11_DEPTH_STENCIL_VIEW_DESC dd(D3D11_DSV_DIMENSION_TEXTURE2DARRAY, DXGI_FORMAT_D16_UNORM, 0, i, 1);
-		if (!m_sky.dsv[i] && FAILED(HW.pDevice->CreateDepthStencilView(m_sky.tex, &dd, &m_sky.dsv[i])))
-			return false;
-	}
-	const CD3D11_BUFFER_DESC bd(sizeof(m_sky.xform), D3D11_BIND_CONSTANT_BUFFER);
-	return SUCCEEDED(HW.pDevice->CreateBuffer(&bd, nullptr, &m_sky.cb));
-}
-
-void CNativeGraphics::ApplySkyShadows(const SSkyMaps& sky, ID3D11Texture2D* posTex, ID3D11RenderTargetView* posRtv,
-	ID3D11ShaderResourceView* motionVecSrv, u32 width, u32 height)
-{
-	if (!m_hizBuiltThisFrame || !sky.cb || !posTex || !posRtv || !motionVecSrv)
-		return;
-
-	if (!m_posCopySrv)
-	{
-		_RELEASE(m_posCopyTex);
-		D3D11_TEXTURE2D_DESC td;
-		posTex->GetDesc(&td);
-		td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-		td.MiscFlags = 0;
-		if (FAILED(HW.pDevice->CreateTexture2D(&td, nullptr, &m_posCopyTex)) ||
-			FAILED(HW.pDevice->CreateShaderResourceView(m_posCopyTex, nullptr, &m_posCopySrv)))
-			return;
-	}
-
-	PIX_EVENT(NATIVE_SKY_SHADOWS);
-	HW.pContext->CopyResource(m_posCopyTex, posTex);
-	HW.pContext->UpdateSubresource(sky.cb, 0, nullptr, sky.xform, 0, 0);
-	HW.pContext->PSSetConstantBuffers(1, 1, &sky.cb);
-	m_cbData.vSsrExtra.w = float(m_frameCounter & 63u);
-	DrawFullscreenApply(posRtv, sky.srv, m_posCopySrv, m_stbnSrv, motionVecSrv, width, height, 8, 4, false);
 }
 
 void CNativeGraphics::DispatchSSR(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* diffuseSrv,

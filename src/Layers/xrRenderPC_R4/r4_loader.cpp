@@ -488,7 +488,6 @@ void CRender::level_Unload()
 
 	GMBase.clear();
 	GMRainWet.clear();
-	GMSkyMap.clear();
 	extern void ClearStaticShadowCache();
 	ClearStaticShadowCache();
 	if (TargetMain && TargetMain->m_native_gfx)

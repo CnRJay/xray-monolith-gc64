@@ -2004,12 +2004,6 @@
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_interior_darkness_desc">
 		<text>Makes the inside of buildings darker without changing the outdoors. Sunlight through windows, lamps and flashlights stay bright. Has no effect in underground levels or through night vision.\nDefault: 0. (r4_native_interior_darkness)</text>
 	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_sky_shadows">
-		<text>Real-Time Sky Shadows</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_sky_shadows_desc">
-		<text>Buildings block light from the sky in real time, so rooms get darker away from windows and doorways. Has no effect in underground levels or with MSAA. Works best together with Interior Darkness.\nDefault: off. (r4_native_sky_shadows)</text>
-	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_exposure">
 		<text>Auto-Exposure (Eye Adaptation)</text>
 	</string>

@@ -368,7 +368,6 @@ int ps_r4_low_latency = 1;
 int ps_r4_native_preset = 0;
 int ps_r4_native_exposure = 1;
 float ps_r4_native_interior_darkness = 0.0f; // dims rooms that see little sky, 0 = off
-int ps_r4_native_sky_shadows = 0; // real-time sky visibility in place of the baked one
 int ps_r4_native_shadow_stab = 1;
 int ps_r__anim_lod = 1;
 float ps_r4_volumetric_multiscatter = 1.0f;
@@ -1819,7 +1818,6 @@ void xrRender_initconsole()
 	CMD4(CCC_Float, "r4_native_bloom_threshold", &ps_r4_native_bloom_threshold, 0.2f, 4.0f);
 	CMD4(CCC_Integer, "r4_native_exposure", &ps_r4_native_exposure, 0, 1);
 	CMD4(CCC_Float, "r4_native_interior_darkness", &ps_r4_native_interior_darkness, 0.0f, 1.0f);
-	CMD4(CCC_Integer, "r4_native_sky_shadows", &ps_r4_native_sky_shadows, 0, 1);
 	CMD4(CCC_Integer, "r4_native_shadow_stab", &ps_r4_native_shadow_stab, 0, 1);
 	CMD4(CCC_Integer, "r__anim_lod", &ps_r__anim_lod, 0, 1);
 	CMD4(CCC_Float, "r4_volumetric_multiscatter", &ps_r4_volumetric_multiscatter, 0.0f, 2.0f);
