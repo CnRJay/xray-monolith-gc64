@@ -653,7 +653,7 @@ bool CDxrManagerDX12::EnsureSizeResources(u32 width, u32 height)
 	if (width == 0 || height == 0)
 		return false;
 	if (m_width == width && m_height == height && m_shadowOutTex.IsValid() && m_aoHistTex[0].IsValid() &&
-		m_reflHistTex[0].IsValid() && m_giHistTex[0].IsValid() && m_dynLightRawTex.IsValid())
+		m_reflHistTex[0].IsValid() && m_giHistTex[0].IsValid())
 	{
 		return true;
 	}
@@ -677,8 +677,7 @@ bool CDxrManagerDX12::EnsureSizeResources(u32 width, u32 height)
 		!m_reflHistTex[1].Create("DxrReflHist1", width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) ||
 		!m_giRawTex.Create("DxrGiRaw", halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) ||
 		!m_giHistTex[0].Create("DxrGiHist0", halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) ||
-		!m_giHistTex[1].Create("DxrGiHist1", halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) ||
-		!m_dynLightRawTex.Create("DxrDynLightRaw", width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true))
+		!m_giHistTex[1].Create("DxrGiHist1", halfW, halfH, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true))
 	{
 		ReleaseSizeResources();
 		return false;
@@ -697,7 +696,6 @@ bool CDxrManagerDX12::EnsureSizeResources(u32 width, u32 height)
 		m_reflHistTex[1].ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
 		m_giHistTex[0].ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 1.0f);
 		m_giHistTex[1].ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 1.0f);
-		m_dynLightRawTex.ClearUavFloat(cmd, 0.0f, 0.0f, 0.0f, 0.0f);
 	}
 
 	m_width = width;
@@ -1323,7 +1321,7 @@ bool CDxrManagerDX12::DispatchSharcUpdate(
 
 bool CDxrManagerDX12::DispatchRayTracedDynamicLights(
 	xrDX12::CDx12RenderTarget* posRt,
-	xrDX12::CDx12RenderTarget* colRt,
+	xrDX12::CDx12RenderTarget* lightRt,
 	xrDX12::CDx12RenderTarget* mvRt,
 	xrDX12::CDx12RenderTarget* accumRt,
 	xrDX12::CDx12NativeTexture3D* stbnTex,
@@ -1335,17 +1333,20 @@ bool CDxrManagerDX12::DispatchRayTracedDynamicLights(
 	u32 height)
 {
 	m_dynLightsBuiltThisFrame = false;
-	if (!ps_r4_native_graphics || !ps_r5_dxr || !ps_r5_dxr_dyn_lights || vc.isSVP)
+	if (!ps_r4_native_graphics || !ps_r5_dxr || !ps_r5_dxr_dyn_lights)
 		return false;
 	if (!rtLights || rtLightCount == 0u)
 		return false;
-	if (!IsReady() || !m_rtDynLightsBuf.IsValid() || !posRt || !posRt->IsValid() || !colRt || !colRt->IsValid() ||
+	if (!IsReady() || !m_rtDynLightsBuf.IsValid() || !posRt || !posRt->IsValid() || !lightRt || !lightRt->IsValid() ||
 		!mvRt || !mvRt->IsValid() || !accumRt || !accumRt->IsValid() || !accumRt->GetUavIndex().IsValid() ||
 		!stbnTex || !stbnTex->IsValid())
 	{
 		return false;
 	}
-	if (!EnsureSizeResources(width, height))
+	// Main and scope views share this, so it only grows
+	if ((m_dynLightRawTex.GetWidth() < width || m_dynLightRawTex.GetHeight() < height) &&
+		!m_dynLightRawTex.Create("DxrDynLightRaw", std::max(width, m_dynLightRawTex.GetWidth()),
+			std::max(height, m_dynLightRawTex.GetHeight()), DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true))
 		return false;
 
 	auto& dev = xrDX12::CDx12Device::Instance();
@@ -1362,7 +1363,7 @@ bool CDxrManagerDX12::DispatchRayTracedDynamicLights(
 	m_rtDynLightsBuf.TransitionTo(cmd, kSrvAll);
 
 	posRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceAll);
-	colRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceAll);
+	lightRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceAll);
 	mvRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceAll);
 	stbnTex->TransitionTo(cmd, kSrvAll);
 	m_dynLightRawTex.TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -1379,17 +1380,15 @@ bool CDxrManagerDX12::DispatchRayTracedDynamicLights(
 
 	const u32 quality = static_cast<u32>(clampr(ps_r5_dxr_quality, 0, 2));
 	const bool isStereo = CDX11ShaderCache::Instance().IsGBufferStereographic();
-	const bool isHemiSq = CDX11ShaderCache::Instance().IsGBufferHemiSq();
 	const u32 flags =
 		(isStereo ? 1u : 0u) |
 		(dlssRRActive ? 2u : 0u) |
-		((quality & 3u) << 2u) |
-		((isStereo || isHemiSq) ? 16u : 0u);
+		((quality & 3u) << 2u);
 
 	uint32_t rc[16]{};
 	rc[0]  = m_activeTlasSrv.index;
 	rc[1]  = posRt->GetSrvIndex().index;
-	rc[2]  = colRt->GetSrvIndex().index;
+	rc[2]  = lightRt->GetSrvIndex().index;
 	rc[3]  = mvRt->GetSrvIndex().index;
 	rc[4]  = stbnTex->GetSrv().index;
 	rc[5]  = m_rtDynLightsBuf.GetSrv().index;

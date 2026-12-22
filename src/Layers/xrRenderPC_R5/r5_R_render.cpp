@@ -995,12 +995,25 @@ void CRender::RenderSubmit()
 		const bool dlssRRActive = (ps_r4_upscaler == 2 && ps_r5_dlss_rr > 0 &&
 			CStreamlineManager::Instance().IsDlssRRSupported());
 
-		if (!s_frameDxrRtLights.empty() && ps_r5_dxr_dyn_lights)
+		if (!s_frameDxrRtLights.empty())
 		{
-			CDxrManagerDX12::Instance().DispatchRayTracedDynamicLights(
-				posRt, colRt, mvRt, accRt, stbnTex,
-				s_frameDxrRtLights.data(), static_cast<u32>(s_frameDxrRtLights.size()),
-				vc, dlssRRActive, TargetMain->Width, TargetMain->Height);
+			auto shadowLights = [&](CRenderTarget* T, const SR5ViewContext& view)
+			{
+				CDxrManagerDX12::Instance().DispatchRayTracedDynamicLights(
+					T->rt_Position->pSurface->renderTarget, T->rt_Generic_2->pSurface->renderTarget,
+					T->rt_ssfx_motion_vectors->pSurface->renderTarget, T->rt_Accumulator->pSurface->renderTarget, stbnTex,
+					s_frameDxrRtLights.data(), static_cast<u32>(s_frameDxrRtLights.size()),
+					view, dlssRRActive, T->Width, T->Height);
+				T->clear_rt_neutral(T->rt_Generic_2, 0.0f, 0.0f, 0.0f, 0.0f);
+			};
+			shadowLights(TargetMain, vc);
+			if (Device.m_SecondViewport.dual_accum)
+			{
+				SR5ViewContext scopeView = vc;
+				scopeView.mInvView.invert(Device.m_rt_view.matrices[1].mView);
+				scopeView.mProj = Device.m_rt_view.matrices[1].mProject;
+				shadowLights(TargetSVP, scopeView);
+			}
 		}
 		if (ps_r5_dxr_reflections || ps_r5_dxr_gi)
 		{
@@ -2823,9 +2836,12 @@ void CRender::render_lights(light_Package& LP)
 		for (light* L : LP.v_shadowed) if (L && L->vis.visible) s_frameClusterShadowed.push_back(L);
 	}
 
-	// 0. Optional DXR 1.1 Ray-Traced Dynamic Light Soft Shadows (skips rasterized shadow maps for handled lights!)
+	// 0. Lights with ray traced shadows skip their shadow map. They are shaded into rt_Generic_2 below,
+	// then DispatchRayTracedDynamicLights shadows them and adds them to the accumulator
+	static xr_vector<light*> rtLights;
+	rtLights.clear();
 	if (!LP.v_shadowed.empty() && ps_r4_native_graphics && ps_r5_dxr && ps_r5_dxr_dyn_lights &&
-		!Device.m_SecondViewport.dual_accum && TargetMain && TargetMain->m_native_gfx &&
+		TargetMain && TargetMain->m_native_gfx &&
 		TargetMain->m_native_gfx->HasHiZThisFrame() && CDxrManagerDX12::Instance().IsReady())
 	{
 		static xr_vector<const void*> rtHandledParents;
@@ -2834,7 +2850,14 @@ void CRender::render_lights(light_Package& LP)
 		froxelRtPts.clear();
 		froxelRtSpots.clear();
 
-		LP.v_shadowed.erase(std::remove_if(LP.v_shadowed.begin(), LP.v_shadowed.end(),
+		if (s_frameDxrRtLights.empty())
+		{
+			TargetMain->clear_rt_neutral(TargetMain->rt_Generic_2, 0.0f, 0.0f, 0.0f, 0.0f);
+			if (Device.m_SecondViewport.dual_accum)
+				TargetSVP->clear_rt_neutral(TargetSVP->rt_Generic_2, 0.0f, 0.0f, 0.0f, 0.0f);
+		}
+
+		std::copy_if(LP.v_shadowed.begin(), LP.v_shadowed.end(), std::back_inserter(rtLights),
 			[](light* L) -> bool
 			{
 				if (!L || !L->vis.visible || L->flags.bHudMode || LightHasDecorObjectR5(L))
@@ -2860,7 +2883,7 @@ void CRender::render_lights(light_Package& LP)
 					return true;
 				}
 				return false;
-			}), LP.v_shadowed.end());
+			});
 
 		if (ps_r4_volumetric_froxels && TargetMain->m_froxels && (!froxelRtPts.empty() || !froxelRtSpots.empty()))
 			TargetMain->m_froxels->CollectDynamicLights(froxelRtPts, froxelRtSpots);
@@ -2872,10 +2895,11 @@ void CRender::render_lights(light_Package& LP)
 		const u32 cur_frame = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
 		const Fvector cam_pos = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.vCameraPosition : Device.vCameraPosition;
 
-		static xr_vector<light*> batchLights;
+		static xr_vector<light*> batchLights, batchRtLights;
 		while (!LP.v_shadowed.empty())
 		{
 			batchLights.clear();
+			batchRtLights.clear();
 			const u16 sid = LP.v_shadowed.back()->vis.smap_ID;
 
 			TargetMain->SetActive();
@@ -2889,6 +2913,11 @@ void CRender::render_lights(light_Package& LP)
 				LP.v_shadowed.pop_back();
 				if (!L || L->X.S.size == 0)
 					continue;
+				if (std::find(rtLights.begin(), rtLights.end(), L) != rtLights.end())
+				{
+					batchRtLights.push_back(L); // Its part of the cleared atlas stays empty, so it shades unshadowed
+					continue;
+				}
 
 				const bool hasCasters =
 					!L->GMLight.RGraph.mapStaticPasses[0][0].empty() ||
@@ -2937,6 +2966,19 @@ void CRender::render_lights(light_Package& LP)
 					if (Device.m_SecondViewport.dual_accum)
 						Device.m_SecondViewport.dual_accum(doLight);
 				}
+			}
+			for (light* L : batchRtLights)
+			{
+				auto doLight = [&]()
+				{
+					std::swap(Target->rt_Accumulator, Target->rt_Generic_2);
+					Target->accum_spot(L);
+					std::swap(Target->rt_Accumulator, Target->rt_Generic_2);
+				};
+				TargetMain->SetActive();
+				doLight();
+				if (Device.m_SecondViewport.dual_accum)
+					Device.m_SecondViewport.dual_accum(doLight);
 			}
 		}
 		LP.v_shadowed.clear();

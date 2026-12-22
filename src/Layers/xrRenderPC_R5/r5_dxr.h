@@ -140,9 +140,10 @@ public:
 		u32 height);
 
 	// Traces area-light soft RayQuery shadows for shadowed dynamic point/spot lights and adds into rt_Accumulator
+	// Adds lightRt (the unshadowed light) to accumRt with ray traced shadows on it
 	bool DispatchRayTracedDynamicLights(
 		xrDX12::CDx12RenderTarget* posRt,
-		xrDX12::CDx12RenderTarget* colRt,
+		xrDX12::CDx12RenderTarget* lightRt,
 		xrDX12::CDx12RenderTarget* mvRt,
 		xrDX12::CDx12RenderTarget* accumRt,
 		xrDX12::CDx12NativeTexture3D* stbnTex,
