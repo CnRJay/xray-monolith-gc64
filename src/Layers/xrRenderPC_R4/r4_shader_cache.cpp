@@ -1581,11 +1581,11 @@ void CDX11ShaderCache::PrewarmManifest(u64 settingsSig)
 void CDX11ShaderCache::CleanupLegacyCacheDir()
 {
 #if defined(USE_DX12)
-	// Clean up legacy loose per-shader fxbc_*.bin and native_*.bin files in shaders_cache_dx12 (preserving pso_lib_v5.bin)
+	// Clean up legacy loose per-shader fxbc_*.bin and native_*.bin files and the old PSO library in shaders_cache_dx12
 	string_path dx12Dir;
 	FS.update_path(dx12Dir, "$app_data_root$", "shaders_cache_dx12");
 	u32 removed = 0;
-	const char* patterns[2] = { "\\fxbc_*.bin", "\\native_*.bin" };
+	const char* patterns[] = { "\\fxbc_*.bin", "\\native_*.bin", "\\pso_lib_v5.bin" };
 	for (const char* pat : patterns)
 	{
 		std::string pattern = std::string(dx12Dir) + pat;

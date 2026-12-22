@@ -72,14 +72,15 @@ namespace dx10BufferUtils
 		return S_OK;
 	}
 
-	void ConvertVertexDeclaration(const xr_vector<D3DVERTEXELEMENT9>& declIn,
+	u64 ConvertVertexDeclaration(const xr_vector<D3DVERTEXELEMENT9>& declIn,
 	                              xr_vector<D3D_INPUT_ELEMENT_DESC>& declOut)
 	{
 		std::vector<D3D12_INPUT_ELEMENT_DESC> tmp;
 		uint32_t stride = 0;
-		xrDX12::ConvertVertexDeclaration(declIn.data(), tmp, stride);
+		const u64 hash = xrDX12::ConvertVertexDeclaration(declIn.data(), tmp, stride);
 		declOut.resize(tmp.size());
 		for (size_t i = 0; i < tmp.size(); ++i)
 			declOut[i] = tmp[i];
+		return hash;
 	}
 }

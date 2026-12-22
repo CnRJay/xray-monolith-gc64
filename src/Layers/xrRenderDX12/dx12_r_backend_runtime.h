@@ -532,11 +532,8 @@ IC void CBackend::ApplyVertexLayout()
 
 	const u32 count = decl->dx10_dcl_code.empty() ? 0u : static_cast<u32>(decl->dx10_dcl_code.size());
 	// Note: dx10_dcl_code in DX12 ConvertVertexDeclaration has NO sentinel element at the end
-	const uint64_t h = count > 0
-		? xrDX12::CDx12PsoCache::HashBytes(decl->dx10_dcl_code.data(), count * sizeof(D3D12_INPUT_ELEMENT_DESC))
-		: 0ull;
 	xrDX12::CDx12Backend::Instance().SetInputLayout(
-		count > 0 ? decl->dx10_dcl_code.data() : nullptr, count, h);
+		count > 0 ? decl->dx10_dcl_code.data() : nullptr, count, decl->layout_hash);
 
 	m_layout_decl = decl;
 	m_layout_sig = m_pInputSignature;
