@@ -27,11 +27,13 @@
 #include <wrl/client.h>
 #endif
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace xrDX12
@@ -113,6 +115,9 @@ namespace xrDX12
 		void Shutdown();
 		void SaveLibraryToDisk();
 
+		// Builds every pipeline seen in earlier sessions, in parallel. Call it behind the loading screen.
+		void Prewarm(const std::vector<std::vector<uint8_t>>& shaders);
+
 		ID3D12RootSignature* GetModCompatRootSig() const { return m_modCompatRootSig.Get(); }
 		ID3D12RootSignature* GetModCompatComputeRootSig() const { return m_modCompatComputeRootSig.Get(); }
 		ID3D12RootSignature* GetBindlessRootSig() const { return m_bindlessRootSig.Get(); }
@@ -144,7 +149,19 @@ namespace xrDX12
 			size_t operator()(const SMeshShaderPsoKey& k) const;
 		};
 
+		// All that is needed to build a ModCompat draw pipeline before its first draw (pointers are not saved)
+		struct SGraphicsRecipe
+		{
+			SGraphicsPsoKey                    key;
+			D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
+			D3D12_INPUT_ELEMENT_DESC           elems[16]{};
+			char                               semantics[16][16]{};
+		};
+
 		bool CreateRootSignatures(bool supportsSm66Bindless);
+		void RecordRecipe(const SGraphicsPsoKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc);
+		void LoadRecipes();
+		void SaveRecipes();
 
 		ID3D12Device*                                m_device = nullptr;
 		Microsoft::WRL::ComPtr<ID3D12RootSignature>  m_modCompatRootSig;
@@ -160,9 +177,14 @@ namespace xrDX12
 		std::unordered_map<SComputePsoKey, Microsoft::WRL::ComPtr<ID3D12PipelineState>, SComputeKeyHash>   m_computePsos;
 		std::unordered_map<SMeshShaderPsoKey, Microsoft::WRL::ComPtr<ID3D12PipelineState>, SMeshKeyHash>   m_meshPsos;
 
+		std::unordered_map<SGraphicsPsoKey, SGraphicsRecipe, SGraphicsKeyHash> m_graphicsRecipes;
+		std::unordered_set<uint64_t>                                           m_computeRecipes; // ModCompat shader hashes
+		bool     m_recipesDirty    = false;
+		uint32_t m_builtAtFirstUse = 0;
+
 		uint32_t m_graphicsPsoCount = 0;
 		uint32_t m_computePsoCount  = 0;
 		uint32_t m_meshPsoCount     = 0;
-		bool     m_libDirty         = false;
+		std::atomic<bool> m_libDirty{ false };
 	};
 }

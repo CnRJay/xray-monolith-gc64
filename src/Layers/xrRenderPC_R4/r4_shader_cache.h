@@ -76,6 +76,10 @@ public:
 	// matching `settingsSig`. Updates the loading screen live while compiling misses.
 	void PrewarmManifest(u64 settingsSig);
 
+#if defined(USE_DX12)
+	std::vector<std::vector<u8>> CopyBytecodes();
+#endif
+
 	bool IsInitialized() const { return m_initialized; }
 	bool IsGBufferStereographic() const { return m_gbufStereographic; }
 	bool IsGBufferHemiSq() const { return m_gbufHemiSq; }

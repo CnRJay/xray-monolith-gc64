@@ -317,6 +317,18 @@ void CRender::level_Load(IReader* fs)
 	// 1. Level Shaders (parallel TBB pre-warm of previously seen permutations first)
 	stageTimer.Start();
 	CDX11ShaderCache::Instance().PrewarmManifest(ComputeShaderSettingsSignature());
+	if (ps_r4_shader_cache && ps_r4_shader_prewarm && !r__shader_debug)
+	{
+		// Then the pipelines that use them, so they are not built at their first draw in game
+		string2048 header, tipNum, tip;
+		xr_strcpy(header, pApp->ls_header);
+		xr_strcpy(tipNum, pApp->ls_tip_number);
+		xr_strcpy(tip, pApp->ls_tip);
+		pApp->LoadTitleInt("Building pipelines...", "", tip);
+		pApp->LoadDraw();
+		xrDX12::CDx12PsoCache::Instance().Prewarm(CDX11ShaderCache::Instance().CopyBytecodes());
+		pApp->LoadTitleInt(header, tipNum, tip);
+	}
 	g_pGamePersistent->LoadTitle();
 	{
 		chunk = fs->open_chunk(fsL_SHADERS);

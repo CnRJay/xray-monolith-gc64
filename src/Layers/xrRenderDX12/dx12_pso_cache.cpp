@@ -4,7 +4,9 @@
 
 #include <d3dcompiler.h>
 #include <d3d12shader.h>
+#include <tbb/parallel_for.h>
 #include <array>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 
@@ -734,6 +736,7 @@ namespace xrDX12
 			if (!m_pipelineLib)
 				device1->CreatePipelineLibrary(nullptr, 0, IID_PPV_ARGS(&m_pipelineLib));
 		}
+		LoadRecipes();
 
 		Msg("* [DX12] PSO Cache initialized (UI + ModCompat + BindlessSM66=%d, PipelineLibrary=%d)",
 			m_bindlessRootSig ? 1 : 0, m_pipelineLib ? 1 : 0);
@@ -743,6 +746,7 @@ namespace xrDX12
 	void CDx12PsoCache::SaveLibraryToDisk()
 	{
 		std::lock_guard<std::mutex> lock(m_mutex);
+		SaveRecipes();
 		if (!m_pipelineLib || !m_libDirty || m_cachePath.empty())
 			return;
 
@@ -779,6 +783,8 @@ namespace xrDX12
 		m_graphicsPsos.clear();
 		m_computePsos.clear();
 		m_meshPsos.clear();
+		m_graphicsRecipes.clear();
+		m_computeRecipes.clear();
 		m_pipelineLib.Reset();
 		m_loadedLibBlob.clear();
 		m_uiRootSig.Reset();
@@ -792,15 +798,150 @@ namespace xrDX12
 		m_libDirty = false;
 	}
 
+	static constexpr uint32_t kRecipeVersion = 1; // bump when a PSO key is hashed differently
+
+	void CDx12PsoCache::LoadRecipes()
+	{
+		FILE* f = nullptr;
+		if (m_cachePath.empty() || fopen_s(&f, (m_cachePath + ".recipes").c_str(), "rb") != 0 || !f)
+			return;
+		uint32_t head[4]{}; // version, recipe size, graphics count, compute count
+		if (fread(head, sizeof(head), 1, f) == 1 && head[0] == kRecipeVersion && head[1] == sizeof(SGraphicsRecipe))
+		{
+			SGraphicsRecipe r;
+			for (uint32_t i = 0; i < head[2] && fread(&r, sizeof(r), 1, f) == 1; ++i)
+				m_graphicsRecipes.emplace(r.key, r);
+			uint64_t cs = 0;
+			for (uint32_t i = 0; i < head[3] && fread(&cs, sizeof(cs), 1, f) == 1; ++i)
+				m_computeRecipes.insert(cs);
+		}
+		fclose(f);
+	}
+
+	void CDx12PsoCache::SaveRecipes()
+	{
+		if (m_builtAtFirstUse)
+			Msg("* [DX12] Pipelines built at first use since the last save: %u", m_builtAtFirstUse);
+		m_builtAtFirstUse = 0;
+
+		if (!m_recipesDirty || m_cachePath.empty())
+			return;
+		CreateDirectoryA(m_cachePath.substr(0, m_cachePath.find_last_of("\\/")).c_str(), nullptr);
+		FILE* f = nullptr;
+		if (fopen_s(&f, (m_cachePath + ".recipes").c_str(), "wb") != 0 || !f)
+			return;
+		const uint32_t head[4] = { kRecipeVersion, sizeof(SGraphicsRecipe),
+			uint32_t(m_graphicsRecipes.size()), uint32_t(m_computeRecipes.size()) };
+		fwrite(head, sizeof(head), 1, f);
+		for (const auto& kv : m_graphicsRecipes)
+			fwrite(&kv.second, sizeof(kv.second), 1, f);
+		for (const uint64_t cs : m_computeRecipes)
+			fwrite(&cs, sizeof(cs), 1, f);
+		fclose(f);
+		m_recipesDirty = false;
+	}
+
+	void CDx12PsoCache::RecordRecipe(const SGraphicsPsoKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc)
+	{
+		if (desc.pRootSignature != m_modCompatRootSig.Get() || desc.InputLayout.NumElements > 16)
+			return;
+		const auto [it, isNew] = m_graphicsRecipes.try_emplace(key);
+		if (!isNew)
+			return;
+		SGraphicsRecipe& r = it->second;
+		r.key = key;
+		r.desc = desc;
+		r.desc.pRootSignature = nullptr;
+		r.desc.VS = r.desc.PS = r.desc.GS = r.desc.HS = r.desc.DS = {};
+		r.desc.InputLayout.pInputElementDescs = nullptr;
+		for (UINT i = 0; i < desc.InputLayout.NumElements; ++i)
+		{
+			r.elems[i] = desc.InputLayout.pInputElementDescs[i];
+			strncpy_s(r.semantics[i], r.elems[i].SemanticName, _TRUNCATE);
+			r.elems[i].SemanticName = nullptr;
+		}
+		m_recipesDirty = true;
+	}
+
+	void CDx12PsoCache::Prewarm(const std::vector<std::vector<uint8_t>>& shaders)
+	{
+		const auto t0 = std::chrono::steady_clock::now();
+		std::unordered_map<uint64_t, D3D12_SHADER_BYTECODE> byHash;
+		for (const auto& s : shaders)
+			byHash.emplace(HashBytes(s.data(), s.size()), D3D12_SHADER_BYTECODE{ s.data(), s.size() });
+
+		std::vector<SGraphicsRecipe> graphics;
+		std::vector<uint64_t> compute;
+		uint32_t builtBefore = 0;
+		{
+			std::lock_guard<std::mutex> lock(m_mutex);
+			builtBefore = m_builtAtFirstUse;
+			// Recipes of shaders that are gone (changed mods or settings) are dropped
+			for (auto it = m_graphicsRecipes.begin(); it != m_graphicsRecipes.end();)
+			{
+				const SGraphicsPsoKey& k = it->first;
+				bool known = true;
+				for (const uint64_t h : { k.vsHash, k.psHash, k.gsHash, k.hsHash, k.dsHash })
+					known = known && (h == 0 || byHash.count(h));
+				if (known && !m_graphicsPsos.count(k))
+					graphics.push_back(it->second);
+				if (known || m_graphicsPsos.count(k))
+					++it;
+				else
+				{
+					it = m_graphicsRecipes.erase(it);
+					m_recipesDirty = true;
+				}
+			}
+			for (const uint64_t cs : m_computeRecipes)
+				if (byHash.count(cs) && !m_computePsos.count({ cs, false }))
+					compute.push_back(cs);
+		}
+
+		tbb::parallel_for(size_t(0), graphics.size() + compute.size(), [&](size_t i)
+		{
+			if (i >= graphics.size())
+			{
+				const uint64_t cs = compute[i - graphics.size()];
+				D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
+				desc.pRootSignature = m_modCompatComputeRootSig.Get();
+				desc.CS = byHash.at(cs);
+				GetOrCreateComputePso({ cs, false }, desc);
+				return;
+			}
+			SGraphicsRecipe& r = graphics[i];
+			const auto code = [&](uint64_t h) { return h ? byHash.at(h) : D3D12_SHADER_BYTECODE{}; };
+			r.desc.pRootSignature = m_modCompatRootSig.Get();
+			r.desc.VS = code(r.key.vsHash);
+			r.desc.PS = code(r.key.psHash);
+			r.desc.GS = code(r.key.gsHash);
+			r.desc.HS = code(r.key.hsHash);
+			r.desc.DS = code(r.key.dsHash);
+			for (UINT e = 0; e < r.desc.InputLayout.NumElements; ++e)
+				r.elems[e].SemanticName = r.semantics[e];
+			r.desc.InputLayout.pInputElementDescs = r.desc.InputLayout.NumElements ? r.elems : nullptr;
+			GetOrCreateGraphicsPso(r.key, r.desc);
+		});
+
+		std::lock_guard<std::mutex> lock(m_mutex);
+		m_builtAtFirstUse = builtBefore;
+		Msg("* [DX12] Pipelines built behind the loading screen: %u draw, %u compute in %.0f ms",
+			uint32_t(graphics.size()), uint32_t(compute.size()),
+			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+	}
+
 	ID3D12PipelineState* CDx12PsoCache::GetOrCreateGraphicsPso(const SGraphicsPsoKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc)
 	{
 		if (!m_device || CDx12Device::Instance().IsDeviceRemoved())
 			return nullptr;
 
-		std::lock_guard<std::mutex> lock(m_mutex);
-		auto it = m_graphicsPsos.find(key);
-		if (it != m_graphicsPsos.end())
-			return it->second.Get();
+		{
+			std::lock_guard<std::mutex> lock(m_mutex);
+			auto it = m_graphicsPsos.find(key);
+			if (it != m_graphicsPsos.end())
+				return it->second.Get();
+		}
+		// Built without the lock, so Prewarm can build many at once
 
 		ComPtr<ID3D12PipelineState> pso;
 		wchar_t libName[64];
@@ -960,17 +1101,21 @@ namespace xrDX12
 					layoutStr.c_str());
 				// Cache nullptr so we don't re-attempt a failing PSO every draw (unless device was removed)
 				if (!devRemoved)
+				{
+					std::lock_guard<std::mutex> lock(m_mutex);
 					m_graphicsPsos.emplace(key, nullptr);
+				}
 				return nullptr;
 			}
 			if (m_pipelineLib && SUCCEEDED(m_pipelineLib->StorePipeline(libName, pso.Get())))
 				m_libDirty = true;
 		}
 
-		ID3D12PipelineState* raw = pso.Get();
-		m_graphicsPsos.emplace(key, std::move(pso));
+		std::lock_guard<std::mutex> lock(m_mutex);
+		RecordRecipe(key, desc);
+		++m_builtAtFirstUse;
 		++m_graphicsPsoCount;
-		return raw;
+		return m_graphicsPsos.emplace(key, std::move(pso)).first->second.Get();
 	}
 
 	ID3D12PipelineState* CDx12PsoCache::GetOrCreateComputePso(const SComputePsoKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC& desc)
@@ -978,10 +1123,12 @@ namespace xrDX12
 		if (!m_device || CDx12Device::Instance().IsDeviceRemoved())
 			return nullptr;
 
-		std::lock_guard<std::mutex> lock(m_mutex);
-		auto it = m_computePsos.find(key);
-		if (it != m_computePsos.end())
-			return it->second.Get();
+		{
+			std::lock_guard<std::mutex> lock(m_mutex);
+			auto it = m_computePsos.find(key);
+			if (it != m_computePsos.end())
+				return it->second.Get();
+		}
 
 		ComPtr<ID3D12PipelineState> pso;
 		wchar_t libName[64];
@@ -1004,10 +1151,12 @@ namespace xrDX12
 				m_libDirty = true;
 		}
 
-		ID3D12PipelineState* raw = pso.Get();
-		m_computePsos.emplace(key, std::move(pso));
+		std::lock_guard<std::mutex> lock(m_mutex);
+		if (!key.usesBindlessRootSig && m_computeRecipes.insert(key.csHash).second)
+			m_recipesDirty = true;
+		++m_builtAtFirstUse;
 		++m_computePsoCount;
-		return raw;
+		return m_computePsos.emplace(key, std::move(pso)).first->second.Get();
 	}
 
 	ID3D12PipelineState* CDx12PsoCache::GetOrCreateMeshShaderPso(const SMeshShaderPsoKey& key, const SMeshShaderPsoDesc& desc)

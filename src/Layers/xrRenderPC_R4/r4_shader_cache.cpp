@@ -1793,6 +1793,18 @@ void CDX11ShaderCache::LoadCacheFromDisk()
 		loaded, m_cacheFilePath, double(buf.size()) / (1024.0 * 1024.0));
 }
 
+#if defined(USE_DX12)
+std::vector<std::vector<u8>> CDX11ShaderCache::CopyBytecodes()
+{
+	std::shared_lock<std::shared_mutex> lock(m_cacheMutex);
+	std::vector<std::vector<u8>> out;
+	out.reserve(m_entries.size());
+	for (const auto& kv : m_entries)
+		out.push_back(kv.second.bytecode);
+	return out;
+}
+#endif
+
 void CDX11ShaderCache::PruneCacheLocked()
 {
 	// First drop entries untouched for more than kKeepRecentSessions runs
