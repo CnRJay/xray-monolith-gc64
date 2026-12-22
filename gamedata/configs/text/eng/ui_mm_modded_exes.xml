@@ -1997,7 +1997,7 @@
 		<text>Terrain Puddle Level Scale</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_puddle_level_scale_desc">
-		<text>Multiplies the SSS terrain puddle water level and saves to user.ltx so it never resets on map transitions. Raise above 1.0 for terrain texture packs with higher heightmaps (such as IXRTR or Misery), or lower below 1.0 for smaller puddles.\nDefault: 1.0. (r4_puddle_level_scale)</text>
+		<text>Multiplies the SSS terrain puddle water level and saves to user.ltx so it never resets on map transitions. Raise it for terrain texture packs with higher heightmaps (such as IXRTR or Misery), or lower it for smaller puddles.\nDefault: 1.2. (r4_puddle_level_scale)</text>
 	</string>
 
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rain">
