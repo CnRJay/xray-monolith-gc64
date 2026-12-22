@@ -1,20 +1,12 @@
 name: Build DX11 & DX12
 
-run-name: >-
-  ${{ github.event_name == 'pull_request' && format('Build DX11/DX12 PR #{0} ({1})', github.event.pull_request.number, github.head_ref) || format('Build DX11/DX12 ({0})', github.ref_name) }}
+run-name: ${{ format('Build DX11/DX12 ({0})', github.ref_name) }}
 
+# Builds only for a release: a version tag, or started by hand
 on:
   push:
-    branches:
-      - "main"
-      - "all-in-one-vs2022-wpo"
-      - "feat/**"
     tags:
       - "v*"
-  pull_request:
-    branches:
-      - "main"
-      - "all-in-one-vs2022-wpo"
   workflow_dispatch:
     inputs:
       release_tag:
