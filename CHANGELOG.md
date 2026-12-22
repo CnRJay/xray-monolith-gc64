@@ -33,6 +33,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed Native Bloom barely showing up in most weathers, so lamps, fires and the sun glow again
 - Fixed wide dark halos around thin things like grass, wires and fences with Native AO
 - Fixed sun shafts and light beams disappearing when Native Graphics is turned off
+- Fixed puddles barely forming in heavy rain
 - Removed Native Global Illumination, it cost FPS without a visible difference
 - Better performance with sun shadows and contact shadows
 

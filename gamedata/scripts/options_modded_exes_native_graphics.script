@@ -178,7 +178,7 @@ local _full = filter_false(page {
 	}),
 	get_item_if_exists(track {
 		id = "r4_puddle_level_scale",
-		def = 1.0,
+		def = 1.2,
 		step = 0.05,
 	}),
 

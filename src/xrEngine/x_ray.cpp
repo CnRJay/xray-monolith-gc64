@@ -331,7 +331,7 @@ void destroyEngine()
 }
 
 extern int psEngineCfgVer;
-static constexpr int CURRENT_ENGINE_CFG_VER = 14;
+static constexpr int CURRENT_ENGINE_CFG_VER = 15;
 
 static void migrateCvar(LPCSTR name, LPCSTR value)
 {
@@ -428,6 +428,16 @@ static void migrateUserConfig()
 		// v14: Scope image keeps the same brightness at every zoom (12 and 13 are used by the DX12 build).
 		migrateCvar("r__svp_twilight", "0");
 		psEngineCfgVer = 14;
+	}
+
+	if (psEngineCfgVer < 15)
+	{
+		// v15: Puddles barely showed at the old default of 1.0. Keep any other value the user picked.
+		float mn = 0.f, mx = 0.f;
+		if (Console->Commands.find("r4_puddle_level_scale") != Console->Commands.end() &&
+			fsimilar(Console->GetFloat("r4_puddle_level_scale", mn, mx), 1.0f))
+			migrateCvar("r4_puddle_level_scale", "1.2");
+		psEngineCfgVer = 15;
 	}
 
 	Msg("* [ConfigMigration] Migrated %s config v%d -> v%d", Console->ConfigFile, oldVer, psEngineCfgVer);
