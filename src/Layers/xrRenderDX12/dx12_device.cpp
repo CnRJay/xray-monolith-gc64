@@ -624,11 +624,9 @@ namespace xrDX12
 
 #if XRCORE_PROFILER == PROFILER_OPTICK
 		{
-			ID3D12CommandQueue* optickQueues[2] = {
-				m_queues[int(EQueueType::Direct)].queue.Get(),
-				m_queues[int(EQueueType::AsyncCompute)].queue.Get()
-			};
-			OPTICK_GPU_INIT_D3D12(m_device.Get(), optickQueues, 2);
+			// Optick takes a second queue for a second GPU and crashes. Async passes are timed through this one
+			ID3D12CommandQueue* optickQueue = m_queues[int(EQueueType::Direct)].queue.Get();
+			OPTICK_GPU_INIT_D3D12(m_device.Get(), &optickQueue, 1);
 		}
 #endif
 
