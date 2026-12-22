@@ -49,7 +49,7 @@ namespace
 		Fvector face_center;
 		float face_radius;
 		const bool has_volumetric =
-			(ps_r4_volumetric_froxels != 0) ||
+			(ps_r4_native_graphics && ps_r4_volumetric_froxels) ||
 			(RImplementation.o.advancedpp && ps_r2_ls_flags.is(R2FLAG_VOLUMETRIC_LIGHTS) &&
 				(L->flags.bVolumetric || ps_ssfx_volumetric.x > 0.f));
 		if (has_volumetric)
@@ -659,7 +659,7 @@ void CRender::render_lights(light_Package& LP)
 	{
 		Target->accum_spot(L);
 		render_indirect(L);
-		if (!ps_r4_volumetric_froxels && L->flags.bVolumetric && RImplementation.o.advancedpp && ps_r2_ls_flags.is(R2FLAG_VOLUMETRIC_LIGHTS))
+		if (!(ps_r4_native_graphics && ps_r4_volumetric_froxels) && L->flags.bVolumetric && RImplementation.o.advancedpp && ps_r2_ls_flags.is(R2FLAG_VOLUMETRIC_LIGHTS))
 		{
 			PIX_EVENT(ACCUM_VOLUMETRIC);
 			float w = float(Device.m_rt_view.dwWidth ? Device.m_rt_view.dwWidth : Device.dwWidth);
@@ -819,7 +819,7 @@ void CRender::render_lights(light_Package& LP)
 			if (!L_spot_s.empty())
 			{
 				renderedShadowed.insert(renderedShadowed.end(), L_spot_s.begin(), L_spot_s.end());
-				if (ps_r4_volumetric_froxels && TargetMain && TargetMain->m_froxels)
+				if (ps_r4_native_graphics && ps_r4_volumetric_froxels && TargetMain && TargetMain->m_froxels)
 					TargetMain->m_froxels->AccumulateShadowedSpots(L_spot_s, TargetMain->rt_smap_depth->pTexture->get_SRView());
 
 				PROF_EVENT("ACCUM_SPOT", PROF_CAT(Rendering));
@@ -838,7 +838,7 @@ void CRender::render_lights(light_Package& LP)
 		}
 	}
 
-	if (ps_r4_volumetric_froxels && TargetMain && TargetMain->m_froxels)
+	if (ps_r4_native_graphics && ps_r4_volumetric_froxels && TargetMain && TargetMain->m_froxels)
 		TargetMain->m_froxels->CollectDynamicLights(LP.v_point, LP.v_spot);
 	if (TargetMain && TargetMain->m_native_gfx)
 	{
@@ -1094,7 +1094,7 @@ void CRender::render_lights_submit(light_Package& LP)
 	{
 		Target->accum_spot(L);
 		render_indirect(L);
-		if (!ps_r4_volumetric_froxels && L->flags.bVolumetric && RImplementation.o.advancedpp && ps_r2_ls_flags.is(R2FLAG_VOLUMETRIC_LIGHTS))
+		if (!(ps_r4_native_graphics && ps_r4_volumetric_froxels) && L->flags.bVolumetric && RImplementation.o.advancedpp && ps_r2_ls_flags.is(R2FLAG_VOLUMETRIC_LIGHTS))
 		{
 			PIX_EVENT(ACCUM_VOLUMETRIC);
 			float w = float(RV.dwWidth);
@@ -1167,7 +1167,7 @@ void CRender::render_lights_submit(light_Package& LP)
 			if (!L_spot_s.empty())
 			{
 				renderedShadowedSubmit.insert(renderedShadowedSubmit.end(), L_spot_s.begin(), L_spot_s.end());
-				if (ps_r4_volumetric_froxels && TargetMain && TargetMain->m_froxels)
+				if (ps_r4_native_graphics && ps_r4_volumetric_froxels && TargetMain && TargetMain->m_froxels)
 					TargetMain->m_froxels->AccumulateShadowedSpots(L_spot_s, TargetMain->rt_smap_depth->pTexture->get_SRView());
 
 				PROF_EVENT("ACCUM_SPOT", PROF_CAT(Rendering));
@@ -1186,7 +1186,7 @@ void CRender::render_lights_submit(light_Package& LP)
 		}
 	}
 
-	if (ps_r4_volumetric_froxels && TargetMain && TargetMain->m_froxels)
+	if (ps_r4_native_graphics && ps_r4_volumetric_froxels && TargetMain && TargetMain->m_froxels)
 		TargetMain->m_froxels->CollectDynamicLights(LP.v_point, LP.v_spot);
 	if (TargetMain && TargetMain->m_native_gfx)
 	{
