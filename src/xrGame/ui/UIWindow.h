@@ -216,7 +216,7 @@ public:
 
 	//окошко, которому пересылаются сообщения,
 	//если NULL, то шлем на GetParent()
-	void SetMessageTarget(CUIWindow* pWindow) { m_pMessageTarget = pWindow; }
+	void SetMessageTarget(CUIWindow* pWindow);
 	CUIWindow* GetMessageTarget();
 
 	void SetKeyboardCapture(CUIWindow* pChildWindow, bool capture_status);
@@ -416,6 +416,8 @@ protected:
 
 	//кому шлем сообщения
 	CUIWindow* m_pMessageTarget;
+	// windows that send their messages here, unlinked when this one is destroyed
+	xr_vector<CUIWindow*> m_message_sources;
 
 	// Последняя позиция мышки
 	Fvector2 cursor_pos;
