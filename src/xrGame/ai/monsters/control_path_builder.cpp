@@ -313,8 +313,10 @@ u32 CControlPathBuilder::find_nearest_vertex(const u32& level_vertex_id, const F
 		)
 	);
 
-	VERIFY(!temp.empty());
-	VERIFY(temp.size() == 1);
+	// the search finds nothing when the target position is broken, so stay on the current vertex
+	if (temp.empty())
+		return level_vertex_id;
+
 	return (temp.front());
 }
 
