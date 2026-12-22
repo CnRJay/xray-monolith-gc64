@@ -1,0 +1,74 @@
+#include "native_common.hlsli"
+
+// Replaces the baked sky visibility in the G-buffer with one measured from depth maps drawn from the sky
+
+#define SKY_MAPS 32
+
+Texture2DArray<float> g_SkyMaps  : register(t0);
+Texture2D<float4>     g_Position : register(t1);
+Texture3D<float4>     g_Noise    : register(t2);
+Texture2D<float4>     g_Motion   : register(t3);
+SamplerState g_SmpLinear : register(s0);
+
+cbuffer SkyMapsCB : register(b1)
+{
+    row_major float4x4 mSkyMaps[SKY_MAPS];
+};
+
+struct PSIn
+{
+    float4 pos : SV_Position;
+    float2 uv  : TEXCOORD0;
+};
+
+float4 main(PSIn i) : SV_Target
+{
+    int3 pix = int3(i.pos.xy, 0);
+    float4 gpos = g_Position.Load(pix);
+
+    // The maps are 96m wide and lag the camera by up to 6m
+    float fade = 1.0f - smoothstep(28.0f, 42.0f, gpos.z);
+    if (gpos.z <= 0.001f || fade <= 0.0f || IsAtmosHudTag(g_Motion.Load(pix).b) || IsFloraMtl(UnpackGBufMtl(gpos.w)))
+        discard;
+
+    float3 N = normalize(mul(float4(UnpackGBufNormal(gpos.xy), 0.0f), mInvView).xyz);
+    // Lifted by more than one map texel (0.19m) so flat ground does not shadow itself under low sky
+    float3 P = mul(float4(ReconstructViewPos(i.uv, gpos.z), 1.0f), mInvView).xyz + N * 0.3f;
+    float3 T = normalize(cross(N, abs(N.y) < 0.9f ? float3(0, 1, 0) : float3(1, 0, 0)));
+    float3 B = cross(N, T);
+    float2 noise = SampleSTBN(g_Noise, uint2(pix.xy), uint(vSsrExtra.w)).xy;
+
+    float lit = 0.0f;
+    float total = 0.0f;
+    [loop]
+    for (uint m = 0; m < SKY_MAPS; ++m)
+    {
+        row_major float4x4 M = mSkyMaps[m];
+        float facing = -dot(N, normalize(float3(M._13, M._23, M._33)));
+        if (M._44 == 0.0f || facing <= 0.0f)
+            continue;
+
+        // Shift each sample along the surface so 32 hard shadows blend into a soft one
+        float2 rnd = frac(noise + m * float2(0.7549f, 0.5698f));
+        float2 disk = sqrt(rnd.x) * 0.35f * float2(cos(rnd.y * 6.2832f), sin(rnd.y * 6.2832f));
+        float3 c = mul(float4(P + T * disk.x + B * disk.y, 1.0f), M).xyz;
+        if (any(abs(c.xy) >= 1.0f))
+            continue;
+
+        float4 depth = g_SkyMaps.GatherRed(g_SmpLinear, float3(c.x * 0.5f + 0.5f, 0.5f - c.y * 0.5f, m));
+        lit += facing * dot(step(c.z - 0.0002f, depth), 0.25f);
+        total += facing;
+    }
+
+    // Same scale as the baked values: 0.8 on open ground, 0.52 on open walls, 0 facing down
+    float tilt = FastAcos(clamp(N.y, -1.0f, 1.0f)) / NATIVE_HALF_PI;
+    float open = 0.8f * (tilt <= 1.0f ? lerp(1.0f, 0.65f, tilt) : lerp(0.65f, 0.0f, tilt - 1.0f));
+
+    // Keeps the baked value where few maps reach, such as ceilings or right after loading
+    fade *= saturate(total / (SKY_MAPS * 0.2f));
+    float hemi = lerp(UnpackGBufHemi(gpos.w), open * lit / max(total, 1e-4f), fade);
+#ifdef GBUF_HEMI_SQRT
+    hemi = sqrt(hemi);
+#endif
+    return asfloat((asuint(gpos.w) & ~(255u << 13u)) | (uint(saturate(hemi) * 255.9f) << 13u));
+}

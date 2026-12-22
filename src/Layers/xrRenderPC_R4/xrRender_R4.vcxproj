@@ -913,6 +913,7 @@
     <ClCompile Include="r4_rendertarget_phase_ssao.cpp" />
     <ClCompile Include="r4_R_rain.cpp" />
     <ClCompile Include="r4_R_render.cpp" />
+    <ClCompile Include="r4_sky_shadows.cpp" />
     <ClCompile Include="R_Backend_LOD.cpp" />
     <ClCompile Include="..\xrRenderDX10\dx10EventWrapper.cpp" />
     <ClCompile Include="..\xrRenderDX10\dx10GpuTimeline.cpp" />

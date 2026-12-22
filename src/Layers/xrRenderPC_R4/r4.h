@@ -218,6 +218,10 @@ public:
 	Fmatrix rainwet_cull_xform;
 
 	CDSGraphManager GMRainWet = CDSGraphManager(u32(0), u32(STYPE_RENDERABLE), { true,false,false,false,true,false,false });
+	CDSGraphManager GMSkyMap = CDSGraphManager(u32(0), u32(STYPE_RENDERABLE), { true,false,false,false,true,false,false });
+	int m_sky_map = -1; // map picked this frame, -1 = none
+	Fmatrix m_sky_map_xform;
+	Fvector m_sky_map_center;
 	CDSGraphManager GMUI3D = CDSGraphManager(0, 0, { true,true,false,true,false,false,false });
 	virtual IDSGraphManager* GetUI3DGraph() override { return &GMUI3D; }
 
@@ -270,6 +274,8 @@ public:
 	void shadowmap_rain_submit();
 	void shadowmap_rain();
 	void render_rain();
+	void extract_sky_map();
+	void submit_sky_map();
 
 	void render_sun_cascade(u32 cascade_ind);
 	void init_cacades();

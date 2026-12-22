@@ -587,6 +587,7 @@ void CRender::ExtractFrame()
 	m_rt_rain = (ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF) && is_raining());
 	if (m_rt_rain)
 		extract_rain_smap();
+	extract_sky_map();
 
 	phase = PHASE_NORMAL;
 	m_rt_bSUN = bSUN;
@@ -1379,6 +1380,13 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		render_rain();
 	}
 
+	if (Target == TargetMain)
+	{
+		if (!preExtracted)
+			extract_sky_map();
+		submit_sky_map();
+	}
+
 	Target->phase_bus(ShaderBus::stage_gbuffer);
 
 	{
@@ -1424,6 +1432,10 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 			}
 			Target->m_native_gfx->BuildHiZPyramid(posSrv, mvSrv, Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
 				RImplementation.o.dx10_msaa != 0, svp_pass);
+
+			if (ps_r4_native_sky_shadows && !RImplementation.o.dx10_msaa && !ps_ssfx_is_underground)
+				Target->m_native_gfx->ApplySkyShadows(TargetMain->m_native_gfx->m_sky, Target->rt_Position->pSurface,
+					Target->rt_Position->pRT, mvSrv, Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight);
 
 			if (!svp_pass && Target->m_native_wind && Target->m_native_gfx->HasHiZThisFrame())
 				Target->m_native_wind->Update(Target->m_native_gfx->GetRenderGraph());

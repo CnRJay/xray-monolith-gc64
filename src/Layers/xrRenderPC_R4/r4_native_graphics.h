@@ -9,6 +9,20 @@ class CNativeGraphics
 public:
 	static constexpr u32 MAX_HIZ_MIPS = 12;
 	static constexpr u32 BLOOM_MIPS = 6;
+	static constexpr u32 SKY_MAPS = 32;
+	static constexpr u32 SKY_MAP_RES = 512;
+
+	// Depth maps drawn from the sky, owned by the main viewport. xform._44 is 0 until a map is drawn.
+	struct SSkyMaps
+	{
+		ID3D11Texture2D* tex = nullptr;
+		ID3D11ShaderResourceView* srv = nullptr;
+		ID3D11DepthStencilView* dsv[SKY_MAPS]{};
+		ID3D11Buffer* cb = nullptr;
+		Fmatrix xform[SKY_MAPS]{};
+		Fvector center[SKY_MAPS]{};
+		u32 last = 0;
+	} m_sky;
 
 	CNativeGraphics();
 	~CNativeGraphics();
@@ -21,6 +35,7 @@ public:
 		m_contactHistoryValid = false;
 		m_ssrHistoryValid = false;
 		m_taaHistoryValid = false;
+		ZeroMemory(m_sky.xform, sizeof(m_sky.xform));
 		if (cameraCut)
 			m_cameraCutThisFrame = true;
 	}
@@ -78,6 +93,11 @@ public:
 	// Dim surfaces that see little sky (multiplicative blend onto scene)
 	void ApplyInteriorDarkness(ID3D11RenderTargetView* sceneRtv, ID3D11ShaderResourceView* posSrv,
 		ID3D11ShaderResourceView* accumSrv, u32 width, u32 height, bool msaa);
+
+	// Swap the baked sky visibility in the G-buffer for the one seen by the sky depth maps
+	bool EnsureSkyMaps();
+	void ApplySkyShadows(const SSkyMaps& sky, ID3D11Texture2D* posTex, ID3D11RenderTargetView* posRtv,
+		ID3D11ShaderResourceView* motionVecSrv, u32 width, u32 height);
 
 	// Tier 2: Intel XeGTAO (Hi-Z horizon search + bilateral/temporal denoise)
 	void DispatchGTAO(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* motionVecSrv,
@@ -231,6 +251,7 @@ private:
 	ID3D11VertexShader* m_vsApply = nullptr;
 	ID3D11PixelShader* m_psApply = nullptr;
 	ID3D11PixelShader* m_psApplyMsaa = nullptr;
+	ID3D11PixelShader* m_psSkyShadows = nullptr;
 
 	ID3D11ComputeShader* m_csSsrTrace = nullptr;
 	ID3D11ComputeShader* m_csSsrTraceMsaa = nullptr;
@@ -267,6 +288,7 @@ private:
 	ID3D11BlendState* m_blendAddRgb = nullptr;
 	ID3D11BlendState* m_blendAlpha = nullptr;
 	ID3D11BlendState* m_blendWriteBlue = nullptr;
+	ID3D11BlendState* m_blendWriteAlpha = nullptr;
 	ID3D11DepthStencilState* m_dsDisabled = nullptr;
 	ID3D11DepthStencilState* m_dsDepthWriteAlways = nullptr;
 	ID3D11DepthStencilState* m_dsHudStamp = nullptr;
@@ -289,6 +311,10 @@ private:
 	ID3D11ShaderResourceView* m_hizSrv = nullptr;
 	ID3D11ShaderResourceView* m_hizMipSrvs[MAX_HIZ_MIPS]{};
 	ID3D11UnorderedAccessView* m_hizMipUavs[MAX_HIZ_MIPS]{};
+
+	// Copy of the G-buffer position target, read while its hemi is rewritten
+	ID3D11Texture2D* m_posCopyTex = nullptr;
+	ID3D11ShaderResourceView* m_posCopySrv = nullptr;
 
 	// Tier 2: XeGTAO buffers (raw R16_FLOAT visibility + double-buffered RGBA16F signed depth / visibility history)
 	ID3D11Texture2D* m_gtaoRawTex = nullptr;
