@@ -90,19 +90,6 @@ void dxRainRender::Render(CEffect_Rain& owner)
 		rain_max_particles = ps_ssfx_rain_drops_setup.x;
 		rain_radius = ps_ssfx_rain_drops_setup.y;
 	}
-	if (ps_r4_native_graphics && ps_r4_native_rain)
-	{
-		// Sharper, faster, denser physical 3D raindrop streaks rather than chunky legacy ribbons
-		const float rawRain = clampr(use_snap ? Device.m_rt_env.rain_density : g_pGamePersistent->Environment().CurrentEnv->rain_density, 0.f, 1.f);
-		const float rainInt = clampr(ps_r4_native_rain_intensity, 0.1f, 2.0f);
-		_drop_width = _min(_drop_width, 0.022f);
-		_drop_len = _max(_drop_len, 2.4f) * (1.0f + 0.55f * rawRain);
-		if (rawRain > 0.35f)
-		{
-			const float stormT = (rawRain - 0.35f) / 0.65f;
-			rain_max_particles = iFloor(float(rain_max_particles) * (1.0f + 0.85f * stormT * rainInt));
-		}
-	}
 #endif
 
 	u32 desired_items = iFloor(0.01f * (1.f + factor * r_rain_k) * float(rain_max_particles));
@@ -120,10 +107,6 @@ void dxRainRender::Render(CEffect_Rain& owner)
 
 	// visual
 	float factor_visual = factor / 2.f + .5f;
-#if defined(USE_DX11)
-	if (ps_r4_native_graphics && ps_r4_native_rain)
-		factor_visual = clampr(factor_visual * (0.45f + 0.55f * clampr(ps_r4_native_rain_intensity, 0.0f, 2.0f)), 0.05f, 1.0f);
-#endif
 	Fvector3 f_rain_color = use_snap ? Device.m_rt_env.rain_color : g_pGamePersistent->Environment().CurrentEnv->rain_color;
 	u32 u_rain_color = color_rgba_f(f_rain_color.x, f_rain_color.y, f_rain_color.z, factor_visual);
 

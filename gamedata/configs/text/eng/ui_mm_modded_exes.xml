@@ -1969,19 +1969,6 @@
 		<text>Multiplies the SSS terrain puddle water level and saves to user.ltx so it never resets on map transitions. Raise it for terrain texture packs with higher heightmaps (such as IXRTR or Misery), or lower it for smaller puddles.\nDefault: 1.2. (r4_puddle_level_scale)</text>
 	</string>
 
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rain">
-		<text>Volumetric Rain</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rain_desc">
-		<text>Enhances falling 3D raindrops during storms while staying occluded under roofs, bridges, and interiors.\nPerformance impact: Negligible. Default: On. (r4_native_rain)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rain_intensity">
-		<text>Rain Intensity</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rain_intensity_desc">
-		<text>Controls density and visibility of falling 3D raindrops during storms.\nDefault: 1.0. (r4_native_rain_intensity)</text>
-	</string>
-
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_interior_darkness">
 		<text>Interior Darkness</text>
 	</string>
