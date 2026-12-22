@@ -531,6 +531,14 @@ void CRenderTarget::phase_combine()
 
 	const bool svp_pass = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
 
+	// Before the snapshot below so reflections and water see the dimmed rooms too
+	if (ps_r4_native_graphics && ps_r4_native_interior_darkness > 0.0f && !_menu_pp && m_native_gfx && rt_Position && rt_Accumulator)
+	{
+		m_native_gfx->ApplyInteriorDarkness(RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT,
+			rt_Position->pTexture->get_SRView(), rt_Accumulator->pTexture->get_SRView(),
+			Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, RImplementation.o.dx10_msaa != 0);
+	}
+
 	// Apply Night/Underground Contact Shadows BEFORE snapshotting rt_Generic_temp so both SSR
 	// and water refractions see the exact shadowed scene without ever baking terrain SSR puddles
 	// back into rt_Generic_temp ($user$generic_temp / s_rimage).
@@ -954,11 +962,15 @@ void CRenderTarget::phase_combine()
 
 	// pip the SVP runs TAA before motion blur + the lens paint so it reprojects with the SVP's own
 	// motion vectors, the main view keeps its TAA at the end (below)
+	if (svp_pass)
+		svp_gun_split();
 	if ((native_taa_ready || legacy_taa_wanted) &&
 		Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp && !svp_dlss_skip_aa)
 	{
 		phase_ssfx_taa();
 	}
+	if (svp_pass)
+		svp_gun_composite();
 
 	// pip r__svp_skip_motionblur drops motion blur on the scope pass, magnified blur is an artifact
 	if (RImplementation.o.ssfx_motionblur && ps_ssfx_motionblur.y > 0 && !svp_dlss_skip_aa

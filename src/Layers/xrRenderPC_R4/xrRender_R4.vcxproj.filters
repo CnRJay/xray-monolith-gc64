@@ -891,6 +891,9 @@
     <ClCompile Include="svp_nearblur.cpp">
       <Filter>Core_Target</Filter>
     </ClCompile>
+    <ClCompile Include="svp_gun_fade.cpp">
+      <Filter>Core_Target</Filter>
+    </ClCompile>
     <ClCompile Include="svp_nvg.cpp">
       <Filter>Core_Target</Filter>
     </ClCompile>

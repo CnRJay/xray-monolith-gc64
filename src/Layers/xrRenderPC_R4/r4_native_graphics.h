@@ -75,6 +75,10 @@ public:
 	void ApplyNightContactShadowsToScene(ID3D11RenderTargetView* sceneRtv, ID3D11ShaderResourceView* posSrv,
 		u32 width, u32 height, bool msaa);
 
+	// Dim surfaces that see little sky (multiplicative blend onto scene)
+	void ApplyInteriorDarkness(ID3D11RenderTargetView* sceneRtv, ID3D11ShaderResourceView* posSrv,
+		ID3D11ShaderResourceView* accumSrv, u32 width, u32 height, bool msaa);
+
 	// Tier 2: Intel XeGTAO (Hi-Z horizon search + bilateral/temporal denoise)
 	void DispatchGTAO(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* motionVecSrv,
 		bool msaa, bool isSVP);
