@@ -897,6 +897,8 @@ namespace xrDX12
 			if (m_hs && m_hs->IsValid()) desc.HS = m_hs->GetBytecode();
 			if (m_ds && m_ds->IsValid()) desc.DS = m_ds->GetBytecode();
 			desc.BlendState = effState.blend;
+			if (!desc.BlendState.IndependentBlendEnable) // keep unused slots equal so the saved PSO always matches its key
+				std::fill_n(desc.BlendState.RenderTarget + 1, 7, desc.BlendState.RenderTarget[0]);
 			desc.SampleMask = UINT_MAX;
 			desc.RasterizerState = effState.rasterizer;
 			desc.DepthStencilState = effState.depthStencil;

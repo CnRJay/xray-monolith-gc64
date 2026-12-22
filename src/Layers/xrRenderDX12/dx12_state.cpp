@@ -56,9 +56,21 @@ namespace xrDX12
 
 	uint64_t SPipelineStateDesc::ComputeHash() const
 	{
-		uint64_t h1 = CDx12PsoCache::HashBytes(&rasterizer, sizeof(rasterizer));
-		uint64_t h2 = CDx12PsoCache::HashBytes(&depthStencil, sizeof(depthStencil));
-		uint64_t h3 = CDx12PsoCache::HashBytes(&blend, sizeof(blend));
+		// Runs on every material change, so it hashes 32-bit words, not bytes
+		auto hashWords = [](const void* data, size_t size)
+		{
+			const uint32_t* p = static_cast<const uint32_t*>(data);
+			uint64_t h = 14695981039346656037ull;
+			for (size_t i = 0; i < size / sizeof(uint32_t); ++i)
+				h = (h ^ p[i]) * 1099511628211ull;
+			return h;
+		};
+		// Without independent blend, D3D12 only reads render target 0
+		const size_t blendSize = offsetof(D3D12_BLEND_DESC, RenderTarget) +
+			(blend.IndependentBlendEnable ? 8 : 1) * sizeof(D3D12_RENDER_TARGET_BLEND_DESC);
+		uint64_t h1 = hashWords(&rasterizer, sizeof(rasterizer));
+		uint64_t h2 = hashWords(&depthStencil, sizeof(depthStencil));
+		uint64_t h3 = hashWords(&blend, blendSize);
 		return h1 ^ (h2 * 0x9E3779B97F4A7C15ull) ^ (h3 * 0xBF58476D1CE4E5B9ull);
 	}
 
