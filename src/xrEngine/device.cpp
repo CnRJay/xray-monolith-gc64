@@ -847,11 +847,20 @@ void CRenderDevice::on_idle()
 
 		vCameraPosition_bones = vCameraPosition;
 		mFullTransform_bones.mul(mProject, mView);
+		mFullTransform = mFullTransform_bones;
 
 		Device.isRendering = true;
 		Device.LuaGCDone = false;
 		Device.LuaGCCount = 0;
 
+		// Kick off CPU-only HOM software occlusion rasterization right after FrameMove() so it
+		// overlaps with GameThread + CalculateBonesThread (~1 ms) instead of stalling ExtractFrame().
+		// Render Thread (Frame N-1) reads only Device.m_rt_view and never queries HOM.
+		secondary_tasks.run([]()
+		{
+			if (::Render)
+				::Render->PreRenderHOM();
+		});
 		if (mt_calc_bones)
 			secondary_tasks.run(&XRay::Engine::CalculateBonesThread);
 		else
@@ -881,9 +890,9 @@ void CRenderDevice::on_idle()
 		if (psLua_ParallelGC_debug && psLua_ParallelGC && Device.LuaGCDebug)
 			Device.LuaGCDebug();
 
-		// Compute Frame N camera/HUD/wind matrices and kick off CPU-only HOM software occlusion
-		// rasterization BEFORE waiting for the Render Thread, shrinking the RT idle bubble.
-		// (m_pRender->SetCacheXform touches RCache and is deferred until after FlushRenderThread.)
+		// Compute Frame N camera/HUD/wind matrices BEFORE waiting for the Render Thread,
+		// shrinking the RT idle bubble (m_pRender->SetCacheXform touches RCache and is deferred
+		// until after FlushRenderThread).
 		START_PROFILE("Matrices", PROF_CAT(Camera));
 		mFullTransform.mul(mProject, mView);
 		mFullTransformHud.mul(mProjectHud, mView);
@@ -946,18 +955,11 @@ void CRenderDevice::on_idle()
 		mProject_saved = mProject;
 		STOP_PROFILE;
 
-		secondary_tasks.run([]()
-		{
-			if (::Render)
-				::Render->PreRenderHOM();
-		});
-
-		// Sync barrier: join Frame N-1 Render Thread (HOM rasterization runs concurrently in the background).
+		// Sync barrier: join Frame N-1 Render Thread.
 		FlushRenderThread();
 
 		if (m_rt_needs_reset.exchange(false, std::memory_order_acq_rel))
 		{
-			secondary_tasks.wait();
 			Reset();
 			return;
 		}
