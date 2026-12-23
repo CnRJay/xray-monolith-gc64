@@ -2139,12 +2139,12 @@ void xrRender_initconsole()
 		Console->AddCommand(xr_new<CCC_AliasTokenInt>("ssfx_reflex", &ps_r4_reflex, s_ssfx_reflex_tok, 0, 2));
 	}
 	{
-		// Very Low, Low, Medium, High, Ultra. options_modded_exes_native_graphics.script shows the same values.
+		// Off, Low, Medium, High, Ultra. options_modded_exes_native_graphics.script shows the same values.
 		struct SGraphicsTier { int* value; int tiers[5]; };
 		static const SGraphicsTier s_graphics_tiers[] = {
-			{ &ps_r4_native_graphics,                { 1, 1, 1, 1, 1 } },
-			{ &ps_r4_native_exposure,                { 1, 1, 1, 1, 1 } }, // costs the same as the vanilla one
-			{ &ps_r4_native_shadow_stab,             { 1, 1, 1, 1, 1 } }, // free
+			{ &ps_r4_native_graphics,                { 1, 1, 1, 1, 1 } }, // DLSS, FSR, TAA and Hi-Z culling need it even when every effect is off
+			{ &ps_r4_native_exposure,                { 0, 1, 1, 1, 1 } },
+			{ &ps_r4_native_shadow_stab,             { 0, 1, 1, 1, 1 } },
 			{ &ps_r4_clustered_lights,               { 0, 1, 1, 1, 1 } },
 			{ &ps_r4_native_bloom,                   { 0, 1, 1, 1, 1 } },
 			{ &ps_r4_native_wind,                    { 0, 1, 1, 1, 1 } },
@@ -2194,7 +2194,7 @@ void xrRender_initconsole()
 				CCC_Integer::Execute(args);
 				if (*value > 0)
 				{
-					static const LPCSTR names[] = { "Very Low", "Low", "Medium", "High", "Ultra" };
+					static const LPCSTR names[] = { "Off", "Low", "Medium", "High", "Ultra" };
 					for (const SGraphicsTier& s : s_graphics_tiers)
 						*s.value = s.tiers[*value - 1];
 					Msg("* [NATIVE_GFX] Applied preset: %s", names[*value - 1]);

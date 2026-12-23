@@ -15,11 +15,11 @@ end
 
 local PAGE_PATH = "modded_exes/visual/native_graphics"
 
--- Very Low, Low, Medium, High, Ultra. Same values as s_graphics_tiers in xrRender_console.cpp.
+-- Off, Low, Medium, High, Ultra. Same values as s_graphics_tiers in xrRender_console.cpp.
 local TIERS = {
 	r4_native_graphics                = { 1, 1, 1, 1, 1 },
-	r4_native_exposure                = { 1, 1, 1, 1, 1 },
-	r4_native_shadow_stab             = { 1, 1, 1, 1, 1 },
+	r4_native_exposure                = { 0, 1, 1, 1, 1 },
+	r4_native_shadow_stab             = { 0, 1, 1, 1, 1 },
 	r4_clustered_lights               = { 0, 1, 1, 1, 1 },
 	r4_native_bloom                   = { 0, 1, 1, 1, 1 },
 	r4_native_wind                    = { 0, 1, 1, 1, 1 },
@@ -113,7 +113,7 @@ local _full = filter_false(page {
 		precondition = { ensure_preset_hook },
 		content = {
 			{ "0", "native_preset_custom" },
-			{ "1", "native_preset_very_low" },
+			{ "1", "native_off" },
 			{ "2", "native_preset_low" },
 			{ "3", "native_preset_medium" },
 			{ "4", "native_preset_high" },

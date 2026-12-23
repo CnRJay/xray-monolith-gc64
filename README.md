@@ -136,7 +136,7 @@ Delete `bin` and `gamedata` from your Anomaly folder, then put your backups back
 
 The defaults are ready to play. To change things, go to **Options > Modded Exes > Visual**:
 
-- **Advanced Graphics** has the quality presets (Very Low, Low, Medium, High, Ultra) and a setting for each effect.
+- **Advanced Graphics** has the quality presets (Off, Low, Medium, High, Ultra) and a setting for each effect.
 - **Upscaling & Anti-Aliasing** is where you pick TAA, DLSS, or FSR.
 
 <details>
@@ -148,7 +148,7 @@ Open the console with `~`.
 | Command | Range | Default | What it does |
 | :--- | :---: | :---: | :--- |
 | `r4_native_graphics` | 0 to 1 | 1 | Built-in graphics effects |
-| `r4_native_preset` | 1 to 5 | 3 | Quality preset, from Very Low to Ultra |
+| `r4_native_preset` | 1 to 5 | 3 | Quality preset, 1 is Off and 5 is Ultra |
 | `r4_upscaler` | 0 to 3 | 1 | 0 off, 1 TAA, 2 DLSS, 3 FSR |
 | `r__mt_decouple` | 0 to 1 | 1 | Dedicated render thread |
 | `r4_low_latency` | 0 to 2 | 1 | Low latency mode |

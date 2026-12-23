@@ -1787,7 +1787,7 @@
 		<text>Quality Preset</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_preset_desc">
-		<text>Sets every effect on this page at once. Strength sliders, upscaling and anti-aliasing are not changed.\n \n- Very Low: All effects off. Your Screen Space Shaders, Atmospherics or vanilla settings are used instead.\n- Low: All effects on at their lowest quality.\n- Medium: Recommended mix of visuals and performance.\n- High: Sharper ambient occlusion and contact shadows.\n- Ultra: Everything at maximum for high-end GPUs.\nDefault: Medium. (r4_native_preset)</text>
+		<text>Sets every effect on this page at once. Strength sliders, upscaling and anti-aliasing are not changed.\n \n- Off: All effects off. Your Screen Space Shaders, Atmospherics or vanilla settings are used instead.\n- Low: All effects on at their lowest quality.\n- Medium: Recommended mix of visuals and performance.\n- High: Sharper ambient occlusion and contact shadows.\n- Ultra: Everything at maximum for high-end GPUs.\nDefault: Medium. (r4_native_preset)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_graphics">
 		<text>Advanced Graphics</text>
@@ -2095,9 +2095,6 @@
 	</string>
 	<string id="ui_mm_lst_native_preset_custom">
 		<text>Custom</text>
-	</string>
-	<string id="ui_mm_lst_native_preset_very_low">
-		<text>Very Low</text>
 	</string>
 	<string id="ui_mm_lst_native_preset_low">
 		<text>Low</text>
