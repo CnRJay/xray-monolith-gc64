@@ -485,6 +485,8 @@ HRESULT CRender::shader_compile(
 			true,
 			bytecode,
 			&pErrorBuf);
+		if (CDX11ShaderCache::Instance().IsCollecting())
+			return hrCache;
 		if (SUCCEEDED(hrCache) && !bytecode.empty())
 		{
 			_RELEASE(pErrorBuf);

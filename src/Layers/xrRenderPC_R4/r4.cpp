@@ -2149,6 +2149,8 @@ HRESULT CRender::shader_compile(
 			bytecode,
 			&pErrorBuf);
 
+		if (CDX11ShaderCache::Instance().IsCollecting())
+			return _result;
 		if (SUCCEEDED(_result) && !bytecode.empty())
 		{
 			_result = create_shader(pTarget, reinterpret_cast<DWORD*>(bytecode.data()), u32(bytecode.size()),

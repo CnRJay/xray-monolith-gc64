@@ -1,17 +1,27 @@
 #include "stdafx.h"
 #include "r4_shader_cache.h"
 #include "../xrRender/xrRender_console.h"
+#include "../xrRender/ResourceManager.h"
+#include "../xrRender/dxRenderDeviceRender.h"
 #include "../../xrEngine/x_ray.h"
+#include "../../xrEngine/IGame_Level.h"
+#include "../../xrEngine/fmesh.h"
 #if defined(USE_DX12)
 #include "../xrRenderDX12/dx12_device.h"
 #endif
 #include <tbb/parallel_for.h>
 #include <tbb/blocked_range.h>
+#include <tbb/task_arena.h>
 #include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <cstring>
+#include <fstream>
+#include <functional>
+#include <set>
 #include <thread>
+
+void fix_texture_name(LPSTR fn);
 
 namespace
 {
@@ -19,7 +29,7 @@ namespace
 	constexpr u32 kCacheVersion = 1u;
 	constexpr u32 kManifestMagic = 0x314D5358u;  // 'XSM1'
 	constexpr u32 kManifestVersion = 1u;
-	constexpr u32 kMaxManifestEntries = 4096u;
+	constexpr u32 kMaxManifestEntries = 16384u;
 	constexpr u32 kKeepRecentSessions = 4u;
 	constexpr size_t kMaxCacheBytes = 192ull * 1024ull * 1024ull;
 	constexpr size_t kPruneTargetBytes = 160ull * 1024ull * 1024ull;
@@ -391,6 +401,7 @@ void CDX11ShaderCache::OnDeviceReset()
 		std::lock_guard<std::mutex> lock(m_vfsMutex);
 		m_sourceCache.clear();
 	}
+	m_collected = false; // options may have changed the shader defines
 	DetectGBufferEncoding();
 	QueryGpuSignature(m_gpuVendorId, m_gpuDeviceId, m_gpuRevision, m_gpuDriverVer);
 	PrewarmNativeShaders();
@@ -915,43 +926,11 @@ void CDX11ShaderCache::RecordManifestEntry(
 	m_manifestDirty.store(true, std::memory_order_release);
 }
 
-// -----------------------------------------------------------------------------
-// CompileOrLoadFromSource (legacy X-Ray shaders via CRender::shader_compile)
-// -----------------------------------------------------------------------------
-HRESULT CDX11ShaderCache::CompileOrLoadFromSource(
-	LPCSTR shaderName,
-	const void* pSrcData,
-	UINT srcDataLen,
-	LPCSTR pFunctionName,
-	LPCSTR pTarget,
-	const D3D_SHADER_MACRO* pDefines,
-	DWORD compileFlags,
-	u64 settingsSig,
-	bool recordManifest,
-	std::vector<u8>& outBytecode,
-	ID3DBlob** ppErrorMsgs)
+// Compiles one legacy X-Ray shader, retrying with the options some mod shaders and old compilers need
+static HRESULT CompileLegacy(LPCSTR shaderName, const void* pSrcData, size_t srcDataLen, const D3D_SHADER_MACRO* pDefines,
+	ID3DInclude& includer, LPCSTR pFunctionName, LPCSTR pTarget, DWORD compileFlags, ID3DBlob** ppCode, ID3DBlob** ppErrorMsgs)
 {
-	if (!m_initialized)
-		Initialize();
-
-	std::vector<std::string> topIncludes;
-	ParseIncludesFromSource(static_cast<const char*>(pSrcData), srcDataLen, topIncludes);
-
-	const std::string rootDir = NormalizeRelPath(m_shaderPathPrefix);
-	const SKey key = ComputeShaderKey(pSrcData, srcDataLen, topIncludes, rootDir, pFunctionName, pTarget, pDefines, compileFlags);
-
-	if (ps_r4_shader_cache && LookupBytecode(key, outBytecode))
-	{
-		m_statsHits.fetch_add(1, std::memory_order_relaxed);
-		if (recordManifest)
-			RecordManifestEntry(shaderName, pSrcData, srcDataLen, pFunctionName, pTarget, pDefines, compileFlags, settingsSig);
-		return S_OK;
-	}
-
-	m_statsMisses.fetch_add(1, std::memory_order_relaxed);
-
-	CCachedShaderInclude includer(*this, rootDir);
-	ID3DBlob* pShaderBuf = nullptr;
+	ID3DBlob*& pShaderBuf = *ppCode;
 	HRESULT hr = D3DCompile(
 		pSrcData,
 		srcDataLen,
@@ -1034,6 +1013,57 @@ HRESULT CDX11ShaderCache::CompileOrLoadFromSource(
 		}
 	}
 #endif
+	return hr;
+}
+
+// -----------------------------------------------------------------------------
+// CompileOrLoadFromSource (legacy X-Ray shaders via CRender::shader_compile)
+// -----------------------------------------------------------------------------
+HRESULT CDX11ShaderCache::CompileOrLoadFromSource(
+	LPCSTR shaderName,
+	const void* pSrcData,
+	UINT srcDataLen,
+	LPCSTR pFunctionName,
+	LPCSTR pTarget,
+	const D3D_SHADER_MACRO* pDefines,
+	DWORD compileFlags,
+	u64 settingsSig,
+	bool recordManifest,
+	std::vector<u8>& outBytecode,
+	ID3DBlob** ppErrorMsgs)
+{
+	if (!m_initialized)
+		Initialize();
+
+	if (m_collecting)
+	{
+		RecordManifestEntry(shaderName, pSrcData, srcDataLen, pFunctionName, pTarget, pDefines, compileFlags, settingsSig);
+		return S_OK;
+	}
+
+	std::vector<std::string> topIncludes;
+	ParseIncludesFromSource(static_cast<const char*>(pSrcData), srcDataLen, topIncludes);
+
+	const std::string rootDir = NormalizeRelPath(m_shaderPathPrefix);
+	const SKey key = ComputeShaderKey(pSrcData, srcDataLen, topIncludes, rootDir, pFunctionName, pTarget, pDefines, compileFlags);
+
+	if (ps_r4_shader_cache && LookupBytecode(key, outBytecode))
+	{
+		m_statsHits.fetch_add(1, std::memory_order_relaxed);
+		if (recordManifest)
+			RecordManifestEntry(shaderName, pSrcData, srcDataLen, pFunctionName, pTarget, pDefines, compileFlags, settingsSig);
+		return S_OK;
+	}
+
+	m_statsMisses.fetch_add(1, std::memory_order_relaxed);
+	if (g_pGameLevel && g_pGameLevel->bReady && !Device.dwPrecacheFrame)
+		Msg("~ [ShaderCache] Compiled while playing: %s (%s)", shaderName, pTarget);
+
+	CCachedShaderInclude includer(*this, rootDir);
+	ID3DBlob* pShaderBuf = nullptr;
+	const HRESULT hr = CompileLegacy(shaderName, pSrcData, srcDataLen, pDefines, includer,
+		pFunctionName, pTarget, compileFlags, &pShaderBuf, ppErrorMsgs);
+
 	if (SUCCEEDED(hr) && pShaderBuf)
 	{
 		const u8* ptr = static_cast<const u8*>(pShaderBuf->GetBufferPointer());
@@ -1363,12 +1393,185 @@ void CDX11ShaderCache::PrewarmNativeShaders()
 // -----------------------------------------------------------------------------
 // Parallel TBB Pre-Warm: Legacy X-Ray Shader Manifest with Live Loading Screen
 // -----------------------------------------------------------------------------
+// Shader, texture and skinning type of every part of every model, "type|shader|textures". Reading them all takes
+// a while, so the list is kept on disk until the model files change.
+std::vector<std::string> CDX11ShaderCache::ScanModels()
+{
+	FS_FileSet files;
+	FS.file_list(files, "$game_meshes$", FS_ListFiles, "*.ogf");
+	SHashState hs;
+	for (const FS_File& f : files)
+	{
+		hs.UpdateStr(f.name.c_str());
+		hs.UpdateU64(u64(f.time_write));
+		hs.UpdateU32(u32(f.size));
+	}
+	const SKey hash = hs.Finalize();
+	string128 stamp;
+	xr_sprintf(stamp, "models 1 %016llx%016llx", hash.h1, hash.h2);
+
+	string_path listPath;
+	FS.update_path(listPath, "$app_data_root$", "shaders_cache\\model_shaders.txt");
+	std::vector<std::string> parts;
+	{
+		std::ifstream in(listPath);
+		std::string line;
+		if (std::getline(in, line) && line == stamp)
+		{
+			while (std::getline(in, line))
+				parts.push_back(line);
+			return parts;
+		}
+	}
+
+	if (!g_dedicated_server && pApp)
+	{
+		pApp->LoadTitleInt("Reading models...", "", pApp->ls_tip);
+		pApp->LoadDraw();
+	}
+
+	const std::vector<FS_File> list(files.begin(), files.end());
+	std::set<std::string> found;
+	std::mutex foundMutex;
+	const std::function<void(IReader&, std::vector<std::string>&)> readPart = [&](IReader& ogf, std::vector<std::string>& out)
+	{
+		if (ogf.find_chunk(OGF_TEXTURE))
+		{
+			string256 textures, shader;
+			ogf.r_stringZ(textures, sizeof(textures));
+			ogf.r_stringZ(shader, sizeof(shader));
+			const u32 type = ogf.find_chunk(OGF_VERTICES) >= 4 ? ogf.r_u32() : 0;
+			string1024 line;
+			xr_sprintf(line, "%u|%s|%s", type, shader, textures);
+			out.push_back(line);
+		}
+		if (IReader* children = ogf.open_chunk(OGF_CHILDREN))
+		{
+			for (int i = 0; IReader* child = children->open_chunk(i); ++i)
+			{
+				readPart(*child, out);
+				child->close();
+			}
+			children->close();
+		}
+	};
+	tbb::task_arena(8).execute([&] // more readers only fight over MO2's file hooks
+	{
+		tbb::parallel_for(size_t(0), list.size(), [&](size_t i)
+		{
+			IReader* ogf = FS.r_open("$game_meshes$", list[i].name.c_str());
+			if (!ogf)
+				return;
+			std::vector<std::string> out;
+			readPart(*ogf, out);
+			FS.r_close(ogf);
+			std::lock_guard<std::mutex> lock(foundMutex);
+			found.insert(out.begin(), out.end());
+		});
+	});
+
+	parts.assign(found.begin(), found.end());
+	EnsureParentDirs(listPath);
+	std::ofstream out(listPath, std::ios::trunc);
+	out << stamp << '\n';
+	for (const std::string& p : parts)
+		out << p << '\n';
+	return parts;
+}
+
+// Puts the shaders of every model in the manifest without compiling them, so the pre-warm that follows
+// builds them all at once and none is left to compile when a new weapon or character shows up in game.
+void CDX11ShaderCache::CollectModelShaders(u64 settingsSig)
+{
+	if (m_collected || g_dedicated_server)
+		return;
+	m_collected = true;
+
+	const auto t0 = std::chrono::steady_clock::now();
+	{
+		// Make room by dropping what other graphics settings used
+		std::lock_guard<std::mutex> lock(m_manifestMutex);
+		if (m_manifest.size() > kMaxManifestEntries / 2)
+		{
+			m_manifest.erase(std::remove_if(m_manifest.begin(), m_manifest.end(),
+				[&](const SManifestEntry& e) { return e.settingsSig != settingsSig; }), m_manifest.end());
+			m_manifestIds.clear();
+			for (const SManifestEntry& e : m_manifest)
+				m_manifestIds.insert(ComputeManifestEntryId(e));
+			m_manifestDirty.store(true, std::memory_order_release);
+		}
+	}
+
+	const std::vector<std::string> parts = ScanModels();
+	CResourceManager& res = *dxRenderDeviceRender::Instance().Resources;
+	const bool prevHud = ::Render->hud_loading;
+	const int prevSkinning = Engine.External.GetSkinningMode();
+	const size_t before = m_manifest.size();
+	std::unordered_set<std::string> seen;
+	std::vector<ref_shader> keep; // held to the end so each shader file is read once
+	m_collecting = true;
+	for (const std::string& part : parts)
+	{
+		const size_t p1 = part.find('|'), p2 = part.find('|', p1 + 1);
+		if (p2 == std::string::npos || p2 == p1 + 1 || p2 + 1 == part.size())
+			continue;
+		const u32 type = u32(strtoul(part.c_str(), nullptr, 10));
+		const std::string shader = part.substr(p1 + 1, p2 - p1 - 1), textures = part.substr(p2 + 1);
+
+		// Of the texture, only these properties pick the shader
+		string256 tex;
+		strncpy_s(tex, textures.substr(0, textures.find(',')).c_str(), _TRUNCATE);
+		fix_texture_name(tex);
+		const auto& descr = res.m_textures_description;
+		LPCSTR detail = nullptr;
+		R_constant_setup* scaler = nullptr;
+		BOOL diffuse = FALSE, bump = FALSE;
+		const BOOL hasDetail = descr.GetDetailTexture(tex, detail, scaler);
+		descr.GetTextureUsage(tex, diffuse, bump);
+
+		int modes[2] = { -1, -1 };
+		switch (type)
+		{
+		case 1: case OGF_VERTEXFORMAT_FVF_1L: modes[0] = 0; modes[1] = 1; break; // one bone, or one weight
+		case 2: case OGF_VERTEXFORMAT_FVF_2L: modes[0] = modes[1] = 2; break;
+		case 3: case OGF_VERTEXFORMAT_FVF_3L: modes[0] = modes[1] = 3; break;
+		case 4: case OGF_VERTEXFORMAT_FVF_4L: modes[0] = modes[1] = 4; break;
+		}
+		string512 kind;
+		xr_sprintf(kind, "%s|%d|%d%d%d%d%d%d|%d", shader.c_str(), modes[0],
+			descr.GetBumpName(tex).size() != 0, descr.UseSteepParallax(tex), hasDetail, diffuse, bump,
+			detail && descr.GetBumpName(detail).size() != 0, int(std::count(textures.begin(), textures.end(), ',')));
+		if (!seen.insert(kind).second)
+			continue;
+
+		for (int m = 0; m < (modes[0] == modes[1] ? 1 : 2); ++m)
+		{
+			Engine.External.SetSkinningMode(modes[m]);
+			for (const bool hud : { false, true })
+			{
+				::Render->hud_loading = hud;
+				keep.emplace_back();
+				keep.back().create(shader.c_str(), textures.c_str());
+			}
+		}
+	}
+	keep.clear();
+	m_collecting = false;
+	::Render->hud_loading = prevHud;
+	Engine.External.SetSkinningMode(prevSkinning);
+
+	Msg("* [ShaderCache] Models: %u parts, %u kinds, %u new shaders to build (%.0f ms)", u32(parts.size()), u32(seen.size()),
+		u32(m_manifest.size() - before),
+		std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+}
+
 void CDX11ShaderCache::PrewarmManifest(u64 settingsSig)
 {
 	if (!m_initialized || !ps_r4_shader_cache || !ps_r4_shader_prewarm || r__shader_debug)
 		return;
 
 	const auto t0 = std::chrono::steady_clock::now();
+	CollectModelShaders(settingsSig);
 
 	std::vector<SManifestEntry> matching;
 	{
@@ -1420,12 +1623,16 @@ void CDX11ShaderCache::PrewarmManifest(u64 settingsSig)
 			e.entryPoint.c_str(), e.target.c_str(), macros.data(), e.compileFlags);
 
 		{
-			std::shared_lock<std::shared_mutex> lock(m_cacheMutex);
-			if (m_entries.find(key) != m_entries.end())
+			std::unique_lock<std::shared_mutex> lock(m_cacheMutex);
+			const auto it = m_entries.find(key);
+			if (it != m_entries.end())
 			{
+				it->second.lastSession = m_sessionCounter; // still wanted, keep it when old entries are pruned
 				++alreadyCached;
 				continue;
 			}
+			if (m_failedKeys.count(key))
+				continue;
 		}
 
 		if (queuedKeys.insert(key).second)
@@ -1493,18 +1700,9 @@ void CDX11ShaderCache::PrewarmManifest(u64 settingsSig)
 					CCachedShaderInclude includer(*this, job.parentDir);
 					ID3DBlob* blob = nullptr;
 					ID3DBlob* err = nullptr;
-					HRESULT hr = D3DCompile(
-						job.file->bytes.data(),
-						job.file->dataSize,
-						"",
-						macros.data(),
-						&includer,
-						job.entry.entryPoint.c_str(),
-						job.entry.target.c_str(),
-						job.entry.compileFlags,
-						0,
-						&blob,
-						&err);
+					const HRESULT hr = CompileLegacy(job.entry.sourceRelPath.c_str(), job.file->bytes.data(), job.file->dataSize,
+						macros.data(), includer, job.entry.entryPoint.c_str(), job.entry.target.c_str(),
+						job.entry.compileFlags, &blob, &err);
 
 					if (SUCCEEDED(hr) && blob)
 					{
@@ -1514,6 +1712,8 @@ void CDX11ShaderCache::PrewarmManifest(u64 settingsSig)
 					else
 					{
 						compiledFail.fetch_add(1, std::memory_order_relaxed);
+						std::unique_lock<std::shared_mutex> lock(m_cacheMutex);
+						m_failedKeys.insert(job.key);
 					}
 					_RELEASE(blob);
 					_RELEASE(err);
