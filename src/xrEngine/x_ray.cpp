@@ -430,10 +430,7 @@ static void migrateUserConfig()
 
 	if (psEngineCfgVer < 13)
 	{
-		// v13: Default r5_dxr_dyn_lights OFF so campfires/lamps/flashlights keep exact rasterized
-		// skinned NPC/mutant/grass shadows and Enhanced Shaders / Atmospherics PBR shading (cached via
-		// r4_static_shadow_cache) while DXR handles sun shadows, reflections, and multi-bounce GI.
-		migrateCvar("r5_dxr_dyn_lights", "0");
+		// v13: Legacy DX12 migration slot.
 		psEngineCfgVer = 13;
 	}
 
@@ -466,8 +463,9 @@ static void migrateUserConfig()
 
 	if (psEngineCfgVer < 17)
 	{
-		// v17: Ensure users who migrated through DX11 v16 also receive DX12 defaults.
-		migrateCvar("r5_dxr_dyn_lights", "0");
+		// v17: Enable Phase 3 temporally stabilized dynamic light RT + dynamic TLAS defaults on DX12.
+		migrateCvar("r5_dxr_dyn_lights", "1");
+		migrateCvar("r5_dxr_dynamic_tlas", "1");
 		psEngineCfgVer = 17;
 	}
 
