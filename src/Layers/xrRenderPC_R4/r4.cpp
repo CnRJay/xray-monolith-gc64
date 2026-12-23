@@ -74,21 +74,26 @@ bool CRender::is_sun()
 
 float r_dtex_range = 50.f;
 //////////////////////////////////////////////////////////////////////////
-ShaderElement* CRender::rimp_select_sh_dynamic(dxRender_Visual* pVisual, float cdist_sq)
+ShaderElement* CRender::rimp_select_sh_dynamic(dxRender_Visual* pVisual, float cdist_sq, bool normalPhase)
 {
 	int id = SE_R2_SHADOW;
-	if (CRender::PHASE_NORMAL == RImplementation.phase)
+	if (normalPhase)
 	{
 		id = ((_sqrt(cdist_sq) - pVisual->vis.sphere.R) < r_dtex_range) ? SE_R2_NORMAL_HQ : SE_R2_NORMAL_LQ;
 	}
 	return pVisual->shader->E[id]._get();
 }
 
+ShaderElement* CRender::rimp_select_sh_dynamic(dxRender_Visual* pVisual, float cdist_sq)
+{
+	return rimp_select_sh_dynamic(pVisual, cdist_sq, CRender::PHASE_NORMAL == RImplementation.phase);
+}
+
 //////////////////////////////////////////////////////////////////////////
-ShaderElement* CRender::rimp_select_sh_static(dxRender_Visual* pVisual, float cdist_sq)
+ShaderElement* CRender::rimp_select_sh_static(dxRender_Visual* pVisual, float cdist_sq, bool normalPhase)
 {
 	int id = SE_R2_SHADOW;
-	if (CRender::PHASE_NORMAL == RImplementation.phase)
+	if (normalPhase)
 	{
 		if (pVisual->shader->E[0]->flags.isLandscape)
 		{
@@ -105,6 +110,11 @@ ShaderElement* CRender::rimp_select_sh_static(dxRender_Visual* pVisual, float cd
 		}
 	}
 	return pVisual->shader->E[id]._get();
+}
+
+ShaderElement* CRender::rimp_select_sh_static(dxRender_Visual* pVisual, float cdist_sq)
+{
+	return rimp_select_sh_static(pVisual, cdist_sq, CRender::PHASE_NORMAL == RImplementation.phase);
 }
 
 static class cl_parallax : public R_constant_setup

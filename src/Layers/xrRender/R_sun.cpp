@@ -130,9 +130,9 @@ void CRender::note_sun_casters(u32 cascade_ind)
 		m_sun_cascades[0].size * 0.4f, cascade.size, float(o.smapsize));
 }
 
-void CRender::extract_sun_cascades()
+void CRender::extract_sun_cascades_static()
 {
-	PROF_EVENT("Extract Sun Cascades", PROF_CAT(Visibility));
+	PROF_EVENT("Extract Sun Cascades (Static)", PROF_CAT(Visibility));
 
 	m_rt_sun_need_shafts = Target->need_to_render_sunshafts();
 	m_rt_sun_last_chain = m_sun_cascades.back().reset_chain;
@@ -154,7 +154,6 @@ void CRender::extract_sun_cascades()
 	if (!activeCascades.empty())
 	{
 		PROF_EVENT("Extract Cascades: Parallel Static Cull", PROF_CAT(Visibility));
-		phase = PHASE_SMAP;
 		if (ps_r4_parallel_cull && !PortalTraverseDbg_Enabled() && activeCascades.size() >= 2)
 		{
 			tbb::parallel_for(tbb::blocked_range<size_t>(0, activeCascades.size(), 1),
@@ -177,14 +176,27 @@ void CRender::extract_sun_cascades()
 				c.GMCascade.r_dsgraph_capture_static();
 			}
 		}
+	}
+}
 
-		// Capture dynamic shadow casters now while g_SpatialSpace and CObjects are quiescent.
-		for (u32 ci : activeCascades)
+void CRender::extract_sun_cascades_dynamic()
+{
+	PROF_EVENT("Extract Sun Cascades (Dynamic)", PROF_CAT(Visibility));
+	const u32 cascadeCount = (u32)m_sun_cascades.size();
+	for (u32 ci = 0; ci < cascadeCount; ++ci)
+	{
+		if (ci < m_rt_sun_needs_render.size() && m_rt_sun_needs_render[ci])
 		{
 			m_sun_cascades[ci].GMCascade.r_dsgraph_capture_dynamic();
 			note_sun_casters(ci);
 		}
 	}
+}
+
+void CRender::extract_sun_cascades()
+{
+	extract_sun_cascades_static();
+	extract_sun_cascades_dynamic();
 }
 
 void CRender::render_sun_cascades_submit()

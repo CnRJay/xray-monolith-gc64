@@ -264,7 +264,12 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 	}
 
 	// Select shader
+#if RENDER == R_R4
+	const bool isNormalPhase = i_mask[CDSGraphManager::fl_normal];
+	ShaderElement* sh = RImplementation.rimp_select_sh_dynamic(pVisual, distSQ, isNormalPhase);
+#else
 	ShaderElement* sh = RImplementation.rimp_select_sh_dynamic(pVisual, distSQ);
+#endif
 
 	if (0==sh)
 		return;
@@ -273,7 +278,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 		return;
 
 #if RENDER == R_R4
-	if (ps_r4_tex_stream && ps_r4_tex_stream_screen_size && i_phase == CRender::PHASE_NORMAL)
+	if (ps_r4_tex_stream && ps_r4_tex_stream_screen_size && isNormalPhase)
 	{
 		const bool close = i_mask[CDSGraphManager::fl_hud] || i_mask[CDSGraphManager::fl_cam] || get_HUD() || val_fCustomFOV != 0.f;
 		const u16 need = close ? u16(0xffff) : TextureNeed(pVisual, xform);
@@ -619,7 +624,12 @@ void CDSGraphManager::r_dsgraph_insert_static(dxRender_Visual *pVisual)
 		RGraph.mapStaticSorted.Distort.emplace_back(distSQ, SSA, nullptr, pVisual, &Fidentity, sh_d, false);
 
 	// Select shader
+#if RENDER == R_R4
+	const bool isNormalPhase = i_mask[CDSGraphManager::fl_normal];
+	ShaderElement* sh = RImplementation.rimp_select_sh_static(pVisual, distSQ, isNormalPhase);
+#else
 	ShaderElement* sh = RImplementation.rimp_select_sh_static(pVisual, distSQ);
+#endif
 
 	if (0 == sh)
 		return;
@@ -628,7 +638,7 @@ void CDSGraphManager::r_dsgraph_insert_static(dxRender_Visual *pVisual)
 		return;
 
 #if RENDER == R_R4
-	if (ps_r4_tex_stream && ps_r4_tex_stream_screen_size && i_phase == CRender::PHASE_NORMAL)
+	if (ps_r4_tex_stream && ps_r4_tex_stream_screen_size && isNormalPhase)
 	{
 		const u16 need = TextureNeed(pVisual, nullptr);
 		NoteTextureNeed(sh, need);

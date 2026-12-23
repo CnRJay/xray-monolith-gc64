@@ -281,6 +281,8 @@ public:
 	void render_sun_cascades();
 
 public:
+	ShaderElement* rimp_select_sh_static(dxRender_Visual* pVisual, float cdist_sq, bool normalPhase);
+	ShaderElement* rimp_select_sh_dynamic(dxRender_Visual* pVisual, float cdist_sq, bool normalPhase);
 	ShaderElement* rimp_select_sh_static(dxRender_Visual* pVisual, float cdist_sq);
 	ShaderElement* rimp_select_sh_dynamic(dxRender_Visual* pVisual, float cdist_sq);
 	D3DVERTEXELEMENT9* getVB_Format(int id, BOOL _alt = FALSE);
@@ -516,6 +518,8 @@ public:
 
 	void renderGBuffer(bool clearGraph, bool preExtracted = false);
 	void renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted = false);
+	void extract_sun_cascades_static();
+	void extract_sun_cascades_dynamic();
 	void extract_sun_cascades();
 	void render_sun_cascades_submit();
 	void extract_lights_for_rt();

@@ -427,10 +427,24 @@ void CRender::ExtractFrame()
 
 	ViewBase.CreateFromMatrix(Device.mFullTransform, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
 
-	// Overlap sun cascade traversal/extraction (uses separate GMCascade instances, no HOM dependency)
-	// with Secondary Task 1.1's HOM.MT_RENDER() rasterization to eliminate the Main Thread HOM lock stall.
-	if (bSUN)
-		extract_sun_cascades();
+	// Overlap sun cascade static extraction (GMCascade[0..2]) and rain shadowmap static extraction
+	// (GMRainWet) with HOM rasterization, main scene traverse/capture, HUD capture, and light capture.
+	// All three use independent CDSGraphManager instances and per-graph phase selection.
+	extern int ps_r4_parallel_cull;
+	m_rt_rain = (ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF) && is_raining());
+	const bool parallelShadowExtract = (ps_r4_parallel_cull != 0 && !PortalTraverseDbg_Enabled());
+	tbb::task_group shadow_extract_tasks;
+	if (parallelShadowExtract)
+	{
+		if (bSUN)
+			shadow_extract_tasks.run([this]() { extract_sun_cascades_static(); });
+		if (m_rt_rain)
+			shadow_extract_tasks.run([this]() { extract_rain_smap(); });
+	}
+	else if (bSUN)
+	{
+		extract_sun_cascades_static();
+	}
 
 	HOM.MT_RENDER();
 
@@ -578,16 +592,20 @@ void CRender::ExtractFrame()
 		svp_stats::note_main_lights(lp_total, lp_shadowed);
 	}
 
+	if (parallelShadowExtract)
+		shadow_extract_tasks.wait();
+	else if (m_rt_rain)
+		extract_rain_smap();
+
+	if (bSUN)
+		extract_sun_cascades_dynamic();
+
 	extract_lights_for_rt();
 
 	const u32 occq_snap_frame = Device.dwFrame;
 	for (light* L : m_rt_occq_lights)
 		if (L && L->rt_snap.frame != occq_snap_frame)
 			L->capture_rt_snapshot(occq_snap_frame);
-
-	m_rt_rain = (ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF) && is_raining());
-	if (m_rt_rain)
-		extract_rain_smap();
 
 	phase = PHASE_NORMAL;
 	m_rt_bSUN = bSUN;

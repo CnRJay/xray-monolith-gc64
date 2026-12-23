@@ -211,14 +211,12 @@ void CRender::extract_rain_smap()
 		FPU::m24r();
 	}
 
-	// Begin SMAP-render
-	phase = PHASE_SMAP;
+	// Begin SMAP-render (uses per-graph i_mask[fl_normal] == false, no global phase mutation)
 	GMRainWet.traverse(pOutdoorSector, rainwet_cull_frustum, rainwet_cull_COP, rainwet_cull_xform);
 	GMRainWet.r_dsgraph_capture_static();
 
 	// Finalize & Cleanup
 	RainLight.X.D.combine = rainwet_cull_xform;
-	phase = PHASE_NORMAL;
 }
 
 void CRender::shadowmap_rain_submit()
