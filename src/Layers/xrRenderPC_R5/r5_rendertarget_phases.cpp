@@ -1880,7 +1880,8 @@ void CRenderTarget::phase_combine()
 
 		if (!RImplementation.GMBase.RGraph.mapWater.empty())
 		{
-			u_setrt(rt_Generic_0, nullptr, nullptr, baseZB);
+			ref_rt waterMvRt = RImplementation.o.ssfx_motionvectors ? rt_ssfx_motion_vectors : ref_rt(nullptr);
+			u_setrt(rt_Generic_0, nullptr, waterMvRt, baseZB);
 			RCache.set_Stencil(FALSE);
 			RCache.set_ColorWriteEnable();
 			Device.m_SecondViewport.force_water_reflect = svp_pass && (ps_r__svp_skip_ssr == 0);
@@ -2045,9 +2046,15 @@ void CRenderTarget::phase_combine()
 	if (svp_pass)
 		svp_gun_composite();
 
-	// 4b1b. SSS Motion Blur (skipped on SVP when r__svp_skip_motionblur is set)
-	if (!_menu_pp && RImplementation.o.ssfx_motionblur && ps_ssfx_motionblur.y > 0.0f && s_ssfx_motion_blur &&
-		!svp_dlss_skip_aa && !(svp_pass && ps_r__svp_skip_motionblur))
+	const bool isScaledMain = (isMain && !svp_pass && IsScaled() && rt_scene_aa && rt_scene_final);
+
+	// 4b1b. SSS Motion Blur (skipped on SVP when r__svp_skip_motionblur is set).
+	// When a hardware temporal upscaler (DLSS/FSR) is active, never blur the low-res jittered frame
+	// BEFORE upscaling (it destroys sub-pixel edges and causes severe ghosting); defer it post-upscale
+	// at 100% native resolution instead.
+	const bool want_ssfx_mblur = (!_menu_pp && RImplementation.o.ssfx_motionblur && ps_ssfx_motionblur.y > 0.0f && s_ssfx_motion_blur &&
+		!svp_dlss_skip_aa && !(svp_pass && ps_r__svp_skip_motionblur));
+	if (want_ssfx_mblur && !hw_upscaler_ready)
 	{
 		phase_ssfx_motion_blur();
 	}
@@ -2055,7 +2062,6 @@ void CRenderTarget::phase_combine()
 	// 4b2. 3DSS / True PIP Scope Reticle & Lens Composite (Main viewport only)
 	// When True PIP is OFF and DLSS / FSR / Native TAA is active, defer legacy 3DSS until AFTER upscaling/TAA
 	// so the zoomed scope interior and reticle stay razor-sharp at full display resolution.
-	const bool isScaledMain = (isMain && !svp_pass && IsScaled() && rt_scene_aa && rt_scene_final);
 	const bool defer_legacy_3dss = (isMain && !Device.true_pip_on && scope_3D_fake_enabled &&
 		m_native_gfx && (isScaledMain || hw_upscaler_ready || native_taa_enabled));
 	// When True PIP is ON and DLSS / FSR is active, also defer lens/reticle compositing until AFTER
@@ -2155,6 +2161,11 @@ void CRenderTarget::phase_combine()
 		{
 			m_native_gfx->InvalidateHistory();
 		}
+	}
+
+	if (want_ssfx_mblur && hw_upscaler_ready && !isScaledMain)
+	{
+		phase_ssfx_motion_blur();
 	}
 
 	if (ssfx_PrevPos_Required && rt_ssfx_prevPos && rt_Position)
