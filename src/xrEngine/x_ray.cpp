@@ -42,7 +42,7 @@ extern "C" void XR_EARLY_INIT();
 //---------------------------------------------------------------------
 #define XRAY_MONOLITH_VERSION "X-Ray Monolith v1.5.3"
 #ifndef NEXTRAY_ENGINE_VERSION
-#define NEXTRAY_ENGINE_VERSION "v1.0.8-test14"
+#define NEXTRAY_ENGINE_VERSION "v1.0.8-test15"
 #endif
 ENGINE_API CInifile* pGameIni = NULL;
 BOOL g_bIntroFinished = FALSE;
