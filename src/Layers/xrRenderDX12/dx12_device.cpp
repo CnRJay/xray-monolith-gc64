@@ -610,8 +610,18 @@ namespace xrDX12
 			Msg("! [DX12] Failed to query IDXGISwapChain4");
 			return false;
 		}
+		sc1.Reset();
 
-		// Attach D3D12 device and upgrade command queue + swapchain for Streamline DLSS 4.5 / DLSS-FG / Reflex
+#if XRCORE_PROFILER == PROFILER_OPTICK
+		{
+			// Optick takes a second queue for a second GPU and crashes. Async passes are timed through this one.
+			// Initialize before Streamline wraps/attaches so DXGI adapter LUID lookup sees the raw D3D12 device.
+			ID3D12CommandQueue* optickQueue = m_queues[int(EQueueType::Direct)].queue.Get();
+			OPTICK_GPU_INIT_D3D12(m_device.Get(), &optickQueue, 1);
+		}
+#endif
+
+		// Attach D3D12 device and upgrade swapchain for Streamline DLSS 4.5 / DLSS-FG / Reflex
 		if (m_caps.vendorId == 0x10DEu)
 		{
 			CStreamlineManager::Instance().AttachDeviceAndSwapChain(
@@ -626,14 +636,6 @@ namespace xrDX12
 			CFsr3Manager::Instance().AttachSwapChain(
 				m_device.Get(), m_swapChain.GetAddressOf(), m_queues[int(EQueueType::Direct)].queue.Get());
 		}
-
-#if XRCORE_PROFILER == PROFILER_OPTICK
-		{
-			// Optick takes a second queue for a second GPU and crashes. Async passes are timed through this one
-			ID3D12CommandQueue* optickQueue = m_queues[int(EQueueType::Direct)].queue.Get();
-			OPTICK_GPU_INIT_D3D12(m_device.Get(), &optickQueue, 1);
-		}
-#endif
 
 		m_swapChain->SetMaximumFrameLatency(2);
 		m_frameLatencyWaitable = m_swapChain->GetFrameLatencyWaitableObject();

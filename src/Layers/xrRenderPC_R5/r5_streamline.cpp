@@ -235,11 +235,9 @@ bool CStreamlineManager::AttachDeviceAndSwapChain(ID3D12Device* device, const DX
 		return false;
 	}
 
-	if (commandQueuePtr && *commandQueuePtr)
-	{
-		if (UpgradeInterface(commandQueuePtr))
-			Msg("* [SL DX12] Upgraded D3D12 direct command queue for Streamline.");
-	}
+	// Note: under eUseManualHooking, Streamline upgrades IDXGISwapChain (below) and hooks via slSetD3DDevice;
+	// ID3D12CommandQueue is not an upgradeable interface in slUpgradeInterface.
+	(void)commandQueuePtr;
 
 	sl::AdapterInfo adapterInfo{};
 	LUID luid = adapterDesc.AdapterLuid;
@@ -291,10 +289,6 @@ bool CStreamlineManager::AttachDeviceAndSwapChain(ID3D12Device* device, const DX
 				if (UpgradeInterface(swapChainPtr))
 					Msg("* [SL DX12] Upgraded DXGI swapchain for Streamline presentCommon() & DLSS-G.");
 			}
-			sl::DLSSGState st{};
-			sl::ViewportHandle vp(0);
-			if (reinterpret_cast<PFun_slDLSSGGetState*>(m_fnDlssGGetState)(vp, st, nullptr) == sl::Result::eOk && st.numFramesToGenerateMax > 0)
-				m_dlssGMaxFrames = st.numFramesToGenerateMax;
 		}
 	}
 
@@ -955,6 +949,12 @@ void CStreamlineManager::UpdateFrameGeneration(ID3D12GraphicsCommandList* cmd, i
 	if (effectiveMode != m_dlssGAppliedMode || displayW != m_dlssGAppliedW || displayH != m_dlssGAppliedH)
 	{
 		sl::ViewportHandle vp(0);
+		if (m_fnDlssGGetState && m_dlssGAppliedMode == 0)
+		{
+			sl::DLSSGState st{};
+			if (reinterpret_cast<PFun_slDLSSGGetState*>(m_fnDlssGGetState)(vp, st, nullptr) == sl::Result::eOk && st.numFramesToGenerateMax > 0)
+				m_dlssGMaxFrames = st.numFramesToGenerateMax;
+		}
 		sl::DLSSGOptions opts{};
 		opts.mode = (effectiveMode == 2) ? sl::DLSSGMode::eAuto : sl::DLSSGMode::eOn;
 		const u32 reqGen = (effectiveMode >= 3) ? u32(effectiveMode - 1) : 1u;
