@@ -123,6 +123,7 @@
     <ClInclude Include="..\xrRenderDX12\dx12_constants_cache.h" />
     <ClInclude Include="..\xrRenderDX12\dx12_descriptors.h" />
     <ClInclude Include="..\xrRenderDX12\dx12_device.h" />
+    <ClInclude Include="..\xrRenderDX12\dx12_gpu_timeline.h" />
     <ClInclude Include="..\xrRenderDX12\dx12_pso_cache.h" />
     <ClInclude Include="..\xrRenderDX12\dx12_r_backend_runtime.h" />
     <ClInclude Include="..\xrRenderDX12\dx12_resource_base.h" />
@@ -181,6 +182,7 @@
     <ClCompile Include="..\xrRenderDX12\dx12_descriptors.cpp" />
     <ClCompile Include="..\xrRenderDX12\dx12_detail_manager_vs.cpp" />
     <ClCompile Include="..\xrRenderDX12\dx12_device.cpp" />
+    <ClCompile Include="..\xrRenderDX12\dx12_gpu_timeline.cpp" />
     <ClCompile Include="..\xrRenderDX12\dx12_directstorage.cpp" />
     <ClCompile Include="..\xrRenderDX12\dx12_hw_facade.cpp" />
     <ClCompile Include="..\xrRenderDX12\dx12_native_rhi.cpp" />

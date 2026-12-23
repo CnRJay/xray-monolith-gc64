@@ -270,7 +270,7 @@ void dx10State::InitSamplers(xr_vector<xrDX12::SDescriptorIndex>& outSamplers,
 			{
 				D3D_SAMPLER_DESC& sd = descArray[i];
 				if (sd.Filter == D3D12_FILTER_ANISOTROPIC || sd.Filter == D3D12_FILTER_COMPARISON_ANISOTROPIC)
-					sd.MaxAnisotropy = std::clamp<UINT>(static_cast<UINT>(ps_r__tf_Anisotropic), 1u, 16u);
+					sd.MaxAnisotropy = 16u; // Canonical key; CDx12SamplerCache applies runtime ps_r__tf_Anisotropic
 				else
 					sd.MaxAnisotropy = 1u;
 				if (sd.AddressU != D3D12_TEXTURE_ADDRESS_MODE_BORDER &&

@@ -14,6 +14,7 @@
 #include "../xrRenderPC_R4/svp_stats.h"
 #include "../xrRender/soak_logger.h"
 #include "../xrRenderDX12/dx12_device.h"
+#include "../xrRenderDX12/dx12_gpu_timeline.h"
 #include "../xrRenderDX12/dx12_allocator.h"
 #include "../xrRenderDX12/dx12_backend.h"
 #include "../xrRender/dxRenderDeviceRender.h"
@@ -408,12 +409,19 @@ void CRender::EnsureMainRenderScale()
 			targetBias = clampr(ps_r__tf_Mipbias - 0.5f, -3.0f, 0.0f);
 		}
 	}
-	if (_abs(targetBias - m_lastAppliedMipBias) > 1e-3f)
+	if (_abs(targetBias - xrDX12::CDx12SamplerCache::Instance().GetMipLODBias()) > 1e-3f)
 	{
 		if (Device.IsDecoupledRenderBusy())
 			Device.FlushRenderThread();
 		xrDX12::CDx12SamplerCache::Instance().SetMipLODBias(targetBias);
 		m_lastAppliedMipBias = targetBias;
+	}
+	const u32 targetAniso = static_cast<u32>(std::clamp(ps_r__tf_Anisotropic, 1, 16));
+	if (xrDX12::CDx12SamplerCache::Instance().GetMaxAnisotropy() != targetAniso)
+	{
+		if (Device.IsDecoupledRenderBusy())
+			Device.FlushRenderThread();
+		xrDX12::CDx12SamplerCache::Instance().SetMaxAnisotropy(targetAniso);
 	}
 
 	if (TargetMain->Width == renderW && TargetMain->Height == renderH &&
@@ -1161,16 +1169,61 @@ void CRender::RenderSubmit()
 			// A pass that did not run counts as zero
 			using DXR = CDxrManagerDX12;
 			auto dxrMs = [&](u32 from, u32 to) { double ms = 0; dxDev.GetLastGpuTimestampMs(from, to, ms); return ms; };
-			s_rt[0] += dxrMs(DXR::TS_DxrScene, DXR::TS_DxrScene + 1);
-			s_rt[1] += dxrMs(DXR::TS_DxrSun, DXR::TS_DxrSun + 1);
-			s_rt[2] += dxrMs(DXR::TS_DxrLights, DXR::TS_DxrLights + 1) + dxrMs(DXR::TS_DxrLightsScope, DXR::TS_DxrLightsScope + 1);
-			s_rt[3] += dxrMs(DXR::TS_DxrRefl, DXR::TS_DxrRefl + 1);
-			s_rt[4] += dxrMs(DXR::TS_DxrAo, DXR::TS_DxrAo + 1);
-			s_rt[5] += dxrMs(DXR::TS_DxrGi, DXR::TS_DxrGi + 1);
-			s_rt[6] += dxrMs(DXR::TS_DxrCache, DXR::TS_DxrCache + 1);
+			const double rt0 = dxrMs(DXR::TS_DxrScene, DXR::TS_DxrScene + 1);
+			const double rt1 = dxrMs(DXR::TS_DxrSun, DXR::TS_DxrSun + 1);
+			const double rt2 = dxrMs(DXR::TS_DxrLights, DXR::TS_DxrLights + 1) + dxrMs(DXR::TS_DxrLightsScope, DXR::TS_DxrLightsScope + 1);
+			const double rt3 = dxrMs(DXR::TS_DxrRefl, DXR::TS_DxrRefl + 1);
+			const double rt4 = dxrMs(DXR::TS_DxrAo, DXR::TS_DxrAo + 1);
+			const double rt5 = dxrMs(DXR::TS_DxrGi, DXR::TS_DxrGi + 1);
+			const double rt6 = dxrMs(DXR::TS_DxrCache, DXR::TS_DxrCache + 1);
+			double rt7 = 0.0;
 			for (u32 t : { DXR::TS_DxrSun, DXR::TS_DxrLights, DXR::TS_DxrLightsScope, DXR::TS_DxrRefl, DXR::TS_DxrAo, DXR::TS_DxrGi })
-				s_rt[7] += dxrMs(t + 1, t + 2);
+				rt7 += dxrMs(t + 1, t + 2);
+			s_rt[0] += rt0; s_rt[1] += rt1; s_rt[2] += rt2; s_rt[3] += rt3;
+			s_rt[4] += rt4; s_rt[5] += rt5; s_rt[6] += rt6; s_rt[7] += rt7;
 			++s_samples;
+
+			if (ps_r__gpu_timeline)
+			{
+				const auto& be = xrDX12::CDx12Backend::Instance();
+				uint64_t vramUsed = 0, vramBudget = 0, upBytes = 0;
+				uint32_t upOverflow = 0;
+				dxDev.QueryVramBudget(vramUsed, vramBudget);
+				xrDX12::CDx12Allocator::Instance().GetFrameUploadUsage(dxDev.GetFrameIndex(), upBytes, upOverflow);
+
+				gpu_timeline::SFrameTimingSample ts{};
+				ts.frame           = Device.m_rt_view.dwFrame;
+				ts.hasGpuTiming    = true;
+				ts.totalMs         = dTot;
+				ts.gbuf0Ms         = dG0;
+				ts.gbuf1Ms         = dG1;
+				ts.sunMs           = dSun;
+				ts.dynLMs          = dDyn;
+				ts.comb1Ms         = dC1;
+				ts.fwdMs           = dFwd;
+				ts.bloomMs         = dBlm;
+				ts.comb2Ms         = dC2;
+				ts.rtSceneMs       = rt0;
+				ts.rtSunMs         = rt1;
+				ts.rtLightsMs      = rt2;
+				ts.rtReflMs        = rt3;
+				ts.rtAoMs          = rt4;
+				ts.rtGiMs          = rt5;
+				ts.rtCacheMs       = rt6;
+				ts.rtDenoiseMs     = rt7;
+				ts.rtThreadMs      = Device.m_render_thread.GetLastRenderMs();
+				ts.rtWaitMs        = Device.m_render_thread.GetLastWaitMs();
+				ts.drawCalls       = be.GetFrameDrawCalls();
+				ts.primitives      = be.GetFramePrimitives();
+				ts.pointLights     = dbgLP;
+				ts.spotLights      = dbgLS;
+				ts.shadowLights    = dbgLSh;
+				ts.vramUsedBytes   = vramUsed;
+				ts.vramBudgetBytes = vramBudget;
+				ts.uploadMB        = double(upBytes) / (1024.0 * 1024.0);
+				ts.uploadOverflow  = upOverflow;
+				gpu_timeline::record_frame(ts);
+			}
 		}
 		if (ps_r__soak_log)
 		{

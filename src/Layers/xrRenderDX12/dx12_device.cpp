@@ -278,22 +278,27 @@ namespace xrDX12
 
 	void CDx12Device::PopulateDefaultSamplers()
 	{
+		extern int ps_r__tf_Anisotropic;
+		extern float ps_r__tf_Mipbias;
+		const UINT maxAniso = std::clamp<UINT>(static_cast<UINT>(ps_r__tf_Anisotropic), 1u, 16u);
+
 		struct SDefaultSamplerSpec
 		{
 			D3D12_FILTER               filter;
 			D3D12_TEXTURE_ADDRESS_MODE address;
 			UINT                       aniso;
 			D3D12_COMPARISON_FUNC      cmp;
+			float                      mipBias;
 		};
 
 		const SDefaultSamplerSpec specs[7] = {
-			{ D3D12_FILTER_MIN_MAG_MIP_LINEAR,                 D3D12_TEXTURE_ADDRESS_MODE_WRAP,  1,  D3D12_COMPARISON_FUNC_NEVER      }, // kSamplerLinearWrap (0)
-			{ D3D12_FILTER_MIN_MAG_MIP_LINEAR,                 D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 1,  D3D12_COMPARISON_FUNC_NEVER      }, // kSamplerLinearClamp (1)
-			{ D3D12_FILTER_MIN_MAG_MIP_POINT,                  D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 1,  D3D12_COMPARISON_FUNC_NEVER      }, // kSamplerPointClamp (2)
-			{ D3D12_FILTER_MIN_MAG_MIP_POINT,                  D3D12_TEXTURE_ADDRESS_MODE_WRAP,  1,  D3D12_COMPARISON_FUNC_NEVER      }, // kSamplerPointWrap (3)
-			{ D3D12_FILTER_ANISOTROPIC,                        D3D12_TEXTURE_ADDRESS_MODE_WRAP,  16, D3D12_COMPARISON_FUNC_NEVER      }, // kSamplerAnisoWrap (4)
-			{ D3D12_FILTER_ANISOTROPIC,                        D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 16, D3D12_COMPARISON_FUNC_NEVER      }, // kSamplerAnisoClamp (5)
-			{ D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 1,  D3D12_COMPARISON_FUNC_LESS_EQUAL }, // kSamplerShadowCmp (6)
+			{ D3D12_FILTER_MIN_MAG_MIP_LINEAR,                 D3D12_TEXTURE_ADDRESS_MODE_WRAP,  1,        D3D12_COMPARISON_FUNC_NEVER,      ps_r__tf_Mipbias }, // kSamplerLinearWrap (0)
+			{ D3D12_FILTER_MIN_MAG_MIP_LINEAR,                 D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 1,        D3D12_COMPARISON_FUNC_NEVER,      0.0f             }, // kSamplerLinearClamp (1)
+			{ D3D12_FILTER_MIN_MAG_MIP_POINT,                  D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 1,        D3D12_COMPARISON_FUNC_NEVER,      0.0f             }, // kSamplerPointClamp (2)
+			{ D3D12_FILTER_MIN_MAG_MIP_POINT,                  D3D12_TEXTURE_ADDRESS_MODE_WRAP,  1,        D3D12_COMPARISON_FUNC_NEVER,      0.0f             }, // kSamplerPointWrap (3)
+			{ D3D12_FILTER_ANISOTROPIC,                        D3D12_TEXTURE_ADDRESS_MODE_WRAP,  maxAniso, D3D12_COMPARISON_FUNC_NEVER,      ps_r__tf_Mipbias }, // kSamplerAnisoWrap (4)
+			{ D3D12_FILTER_ANISOTROPIC,                        D3D12_TEXTURE_ADDRESS_MODE_CLAMP, maxAniso, D3D12_COMPARISON_FUNC_NEVER,      0.0f             }, // kSamplerAnisoClamp (5)
+			{ D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 1,        D3D12_COMPARISON_FUNC_LESS_EQUAL, 0.0f             }, // kSamplerShadowCmp (6)
 		};
 
 		for (int i = 0; i < 7; ++i)
@@ -304,7 +309,7 @@ namespace xrDX12
 			sd.AddressU = specs[i].address;
 			sd.AddressV = specs[i].address;
 			sd.AddressW = specs[i].address;
-			sd.MipLODBias = 0.0f;
+			sd.MipLODBias = specs[i].mipBias;
 			sd.MaxAnisotropy = specs[i].aniso;
 			sd.ComparisonFunc = specs[i].cmp;
 			sd.MinLOD = 0.0f;

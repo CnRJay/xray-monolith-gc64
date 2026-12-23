@@ -768,13 +768,24 @@ public:
 	}
 };
 
+#if defined(USE_DX12)
+#include "../xrRenderDX12/dx12_state.h"
+#endif
+
 class CCC_tf_Aniso : public CCC_Integer
 {
 public:
 	void apply()
 	{
 #if defined(USE_DX12)
-		return;
+		int val = *value;
+		clamp(val, 1, 16);
+		if (xrDX12::CDx12SamplerCache::Instance().GetMaxAnisotropy() != static_cast<uint32_t>(val))
+		{
+			if (Device.IsDecoupledRenderBusy())
+				Device.FlushRenderThread();
+			xrDX12::CDx12SamplerCache::Instance().SetMaxAnisotropy(static_cast<uint32_t>(val));
+		}
 #else
 		if (0 == HW.pDevice) return;
 		int val = *value;
@@ -811,7 +822,12 @@ public:
 	void apply()
 	{
 #if defined(USE_DX12)
-		return;
+		if (fabsf(*value - xrDX12::CDx12SamplerCache::Instance().GetMipLODBias()) > 1e-4f)
+		{
+			if (Device.IsDecoupledRenderBusy())
+				Device.FlushRenderThread();
+			xrDX12::CDx12SamplerCache::Instance().SetMipLODBias(*value);
+		}
 #else
 		if (0 == HW.pDevice) return;
 
@@ -1489,8 +1505,12 @@ public:
 	virtual void Info(TInfo& I) { xr_strcpy(I, "lane id"); }
 };
 
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
+#if defined(USE_DX12)
+#include "../xrRenderDX12/dx12_gpu_timeline.h"
+#else
 #include "../xrRenderDX10/dx10GpuTimeline.h"
+#endif
 
 class CCC_GpuTimeline : public IConsole_Command
 {
@@ -1576,7 +1596,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Float,		"r__wallmark_shift_v",	&ps_r__WallmarkSHIFT_V,		0.0f,	1.f		);
 #endif // DEBUG
 	CMD1(CCC_ModelPoolStat,"stat_models"		);
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 	CMD2(CCC_GpuTimelineRecord, "r__gpu_timeline", &ps_r__gpu_timeline);
 	CMD1(CCC_GpuTimeline, "gpu_timeline");
 #endif

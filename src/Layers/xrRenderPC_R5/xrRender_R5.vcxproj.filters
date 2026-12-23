@@ -14,8 +14,8 @@
   <ItemGroup>
     <ClInclude Include="..\xrRenderDX12\dx12_allocator.h"><Filter>DX12 Core</Filter></ClInclude>
     <ClInclude Include="..\xrRenderDX12\dx12_descriptors.h"><Filter>DX12 Core</Filter></ClInclude>
-    <ClInclude Include="..\xrRenderDX12\dx12_device.h"><Filter>DX12 Core</Filter>
-    </ClInclude>
+    <ClInclude Include="..\xrRenderDX12\dx12_device.h"><Filter>DX12 Core</Filter></ClInclude>
+    <ClInclude Include="..\xrRenderDX12\dx12_gpu_timeline.h"><Filter>DX12 Core</Filter></ClInclude>
     <ClInclude Include="..\xrRenderDX12\dx12_directstorage.h"><Filter>DX12 Core</Filter></ClInclude>
     <ClInclude Include="..\xrRenderDX12\dx12_pso_cache.h"><Filter>DX12 Core</Filter></ClInclude>
     <ClInclude Include="..\xrRenderDX12\dx12_rhi_types.h"><Filter>DX12 Core</Filter></ClInclude>
@@ -34,6 +34,7 @@
     <ClCompile Include="..\xrRenderDX12\dx12_allocator.cpp"><Filter>DX12 Core</Filter></ClCompile>
     <ClCompile Include="..\xrRenderDX12\dx12_descriptors.cpp"><Filter>DX12 Core</Filter></ClCompile>
     <ClCompile Include="..\xrRenderDX12\dx12_device.cpp"><Filter>DX12 Core</Filter></ClCompile>
+    <ClCompile Include="..\xrRenderDX12\dx12_gpu_timeline.cpp"><Filter>DX12 Core</Filter></ClCompile>
     <ClCompile Include="..\xrRenderDX12\dx12_directstorage.cpp"><Filter>DX12 Core</Filter></ClCompile>
     <ClCompile Include="..\xrRenderDX12\dx12_pso_cache.cpp"><Filter>DX12 Core</Filter></ClCompile>
     <ClCompile Include="..\xrRenderDX12\dx12_texture.cpp"><Filter>DX12 Core</Filter></ClCompile>

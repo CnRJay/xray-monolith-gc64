@@ -3,7 +3,9 @@
 #include "dx12_backend.h"
 #include "dx12_device.h"
 #include "dx12_pso_cache.h"
+#include "../xrRender/xrRender_console.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace xrDX12
@@ -88,6 +90,13 @@ namespace xrDX12
 	{
 		Shutdown();
 
+		{
+			std::lock_guard<std::mutex> lock(m_mutex);
+			m_maxAnisotropy = std::clamp<uint32_t>(static_cast<uint32_t>(ps_r__tf_Anisotropic), 1u, 16u);
+			m_mipLodBias = ps_r__tf_Mipbias;
+			RewriteAllSamplersLocked(false);
+		}
+
 		// Pre-create hardware PCF shadow comparison sampler (smp_smap)
 		D3D12_SAMPLER_DESC pcf{};
 		pcf.Filter = D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
@@ -119,10 +128,16 @@ namespace xrDX12
 		m_smapPcfSampler = {};
 		m_smapPointSampler = {};
 		m_mipLodBias = 0.0f;
+		m_maxAnisotropy = 16;
 	}
 
 	namespace
 	{
+		static bool IsSamplerAnisotropic(const D3D12_SAMPLER_DESC& d)
+		{
+			return (d.Filter == D3D12_FILTER_ANISOTROPIC || d.Filter == D3D12_FILTER_COMPARISON_ANISOTROPIC);
+		}
+
 		static bool IsSamplerEligibleForMipBias(const D3D12_SAMPLER_DESC& d)
 		{
 			if (d.MaxLOD <= 0.0f)
@@ -150,42 +165,45 @@ namespace xrDX12
 		if (!idx.IsValid())
 			return {};
 
-		D3D12_SAMPLER_DESC biased = desc;
-		if (IsSamplerEligibleForMipBias(biased))
-			biased.MipLODBias += m_mipLodBias;
+		D3D12_SAMPLER_DESC effective = desc;
+		if (IsSamplerAnisotropic(effective))
+			effective.MaxAnisotropy = m_maxAnisotropy;
+		if (IsSamplerEligibleForMipBias(effective))
+			effective.MipLODBias += m_mipLodBias;
 
-		dev.GetSamplerHeap().WriteSampler(dev.GetDevice(), idx.index, &biased);
+		dev.GetSamplerHeap().WriteSampler(dev.GetDevice(), idx.index, &effective);
 		m_cache.emplace(hash, SCachedSampler{ idx, desc });
 		return idx;
 	}
 
-	void CDx12SamplerCache::SetMipLODBias(float bias)
+	void CDx12SamplerCache::RewriteAllSamplersLocked(bool flushQueues)
 	{
-		std::lock_guard<std::mutex> lock(m_mutex);
-		if (fabsf(bias - m_mipLodBias) < 1e-4f)
-			return;
-		m_mipLodBias = bias;
-
 		auto& dev = CDx12Device::Instance();
 		if (!dev.IsCreated() || !dev.GetDevice())
 			return;
 
-		// Only called on upscaler mode/resolution changes — flush queues before rewriting persistent sampler slots
-		dev.FlushAllQueues();
+		if (flushQueues)
+			dev.FlushAllQueues();
+
 		ID3D12Device* d3d = dev.GetDevice();
 		auto& heap = dev.GetSamplerHeap();
 
 		for (auto& kv : m_cache)
 		{
 			D3D12_SAMPLER_DESC d = kv.second.baseDesc;
-			if (IsSamplerEligibleForMipBias(d))
+			const bool aniso = IsSamplerAnisotropic(d);
+			const bool mipBias = IsSamplerEligibleForMipBias(d);
+			if (aniso || mipBias)
 			{
-				d.MipLODBias += m_mipLodBias;
+				if (aniso)
+					d.MaxAnisotropy = m_maxAnisotropy;
+				if (mipBias)
+					d.MipLODBias += m_mipLodBias;
 				heap.WriteSampler(d3d, kv.second.index.index, &d);
 			}
 		}
 
-		// Also update default persistent linear/aniso wrap samplers (kSamplerLinearWrap / kSamplerAnisoWrap)
+		// Update default persistent linear/aniso samplers (kSamplerLinearWrap / kSamplerAnisoWrap / kSamplerAnisoClamp)
 		D3D12_SAMPLER_DESC linWrap{};
 		linWrap.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
 		linWrap.AddressU = linWrap.AddressV = linWrap.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
@@ -197,11 +215,39 @@ namespace xrDX12
 
 		D3D12_SAMPLER_DESC anisoWrap = linWrap;
 		anisoWrap.Filter = D3D12_FILTER_ANISOTROPIC;
-		anisoWrap.MaxAnisotropy = 16;
+		anisoWrap.MaxAnisotropy = m_maxAnisotropy;
 		heap.WriteSampler(d3d, kSamplerAnisoWrap, &anisoWrap);
 
-		// Propagate updated mip LOD bias into all cached persistent 16-slot sampler tables
+		D3D12_SAMPLER_DESC anisoClamp{};
+		anisoClamp.Filter = D3D12_FILTER_ANISOTROPIC;
+		anisoClamp.AddressU = anisoClamp.AddressV = anisoClamp.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+		anisoClamp.MipLODBias = 0.0f;
+		anisoClamp.MaxAnisotropy = m_maxAnisotropy;
+		anisoClamp.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+		anisoClamp.MaxLOD = D3D12_FLOAT32_MAX;
+		heap.WriteSampler(d3d, kSamplerAnisoClamp, &anisoClamp);
+
+		// Propagate updated descriptors into all cached persistent 16-slot sampler tables
 		CDx12Backend::Instance().RefreshSamplerTables();
+	}
+
+	void CDx12SamplerCache::SetMipLODBias(float bias)
+	{
+		std::lock_guard<std::mutex> lock(m_mutex);
+		if (fabsf(bias - m_mipLodBias) < 1e-4f)
+			return;
+		m_mipLodBias = bias;
+		RewriteAllSamplersLocked(true);
+	}
+
+	void CDx12SamplerCache::SetMaxAnisotropy(uint32_t maxAniso)
+	{
+		const uint32_t clamped = std::clamp<uint32_t>(maxAniso, 1u, 16u);
+		std::lock_guard<std::mutex> lock(m_mutex);
+		if (clamped == m_maxAnisotropy)
+			return;
+		m_maxAnisotropy = clamped;
+		RewriteAllSamplersLocked(true);
 	}
 
 	SDescriptorIndex CDx12SamplerCache::GetNamedSampler(const char* name)

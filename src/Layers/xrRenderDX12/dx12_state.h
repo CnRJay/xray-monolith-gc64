@@ -41,8 +41,13 @@ namespace xrDX12
 		void SetMipLODBias(float bias);
 		float GetMipLODBias() const { return m_mipLodBias; }
 
+		// Dynamic anisotropic filtering level (r__tf_aniso 1..16; rewrites cached & default aniso samplers)
+		void SetMaxAnisotropy(uint32_t maxAniso);
+		uint32_t GetMaxAnisotropy() const { return m_maxAnisotropy; }
+
 	private:
 		CDx12SamplerCache() = default;
+		void RewriteAllSamplersLocked(bool flushQueues);
 
 		struct SCachedSampler
 		{
@@ -55,5 +60,6 @@ namespace xrDX12
 		SDescriptorIndex                              m_smapPcfSampler;
 		SDescriptorIndex                              m_smapPointSampler;
 		float                                         m_mipLodBias = 0.0f;
+		uint32_t                                      m_maxAnisotropy = 16;
 	};
 }

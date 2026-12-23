@@ -10,6 +10,7 @@
 #include "r5_fsr3.h"
 
 #include "../xrRenderDX12/dx12_device.h"
+#include "../xrRenderDX12/dx12_gpu_timeline.h"
 #include "../xrRenderDX12/dx12_allocator.h"
 #include "../xrRenderDX12/dx12_pso_cache.h"
 #include "../xrRenderDX12/dx12_texture.h"
@@ -267,6 +268,7 @@ void dxRenderDeviceRender::OnDeviceCreate(LPCSTR shName)
 void dxRenderDeviceRender::OnDeviceDestroy(BOOL bKeepTextures)
 {
 	xrDX12::CDx12Device::Instance().FlushAllQueues();
+	gpu_timeline::destroy();
 	m_WireShader.destroy();
 	m_SelectionShader.destroy();
 	UIRenderImplR5.DestroyUIGeom();
