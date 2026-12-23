@@ -2098,7 +2098,8 @@ void CRenderTarget::phase_combine()
 	}
 
 	// Before the snapshot below so reflections and water see the dimmed rooms too
-	if (ps_r4_native_graphics && ps_r4_native_interior_darkness > 0.0f && !_menu_pp && hasHiZ)
+	// (Skip when RTGI already replaced ambient — physical ray-traced darkness replaces artificial interior dimming!)
+	if (!dxr_gi_replaced_ambient && ps_r4_native_graphics && ps_r4_native_interior_darkness > 0.0f && !_menu_pp && hasHiZ)
 		m_native_gfx->ApplyInteriorDarkness(gen0Rt, posRt, accRt, Width, Height);
 
 	// 2c. Night / underground dominant dynamic-light contact shadow grounding (before pre-SSR snapshot)

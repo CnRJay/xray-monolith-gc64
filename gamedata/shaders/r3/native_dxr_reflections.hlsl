@@ -273,9 +273,9 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     float hemiVis = DxrUnpackHemi(gpos.w, isHemiSq);
     float3 worldRefl = normalize(mul(float4(reflDir, 0.0f), mInvView).xyz);
     float3 fallbackSky = SampleCalibratedSky(worldRefl, roughness, hemiVis, isPuddle);
-    float skyFallbackWeight = isPuddle
+    float skyFallbackWeight = (vSsrFog.w > 0.5f) ? 0.0f : (isPuddle
         ? (smoothstep(0.04f, 0.35f, hemiVis) * smoothstep(-0.06f, 0.16f, worldRefl.y))
-        : (smoothstep(0.06f, 0.50f, hemiVis) * smoothstep(-0.02f, 0.36f, worldRefl.y));
+        : (smoothstep(0.06f, 0.50f, hemiVis) * smoothstep(-0.02f, 0.36f, worldRefl.y)));
 
     if (isPuddle)
     {
@@ -499,14 +499,17 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                         g_scene.vWgiClip1Origin, g_scene.vWgiClip1Extra);
                     rtRad = clipRad.rgb * 0.72f;
                 }
-                // Grounded ambient silhouette floor so distant shadowed buildings reflect realistically (never black void!)
-                float3 ambFloor = (vSsrEnv.rgb * 0.16f + vFogColorWorld.rgb * 0.08f) * lerp(0.35f, 1.0f, hemiVis);
+                // Indoor surfaces reflect real dark rooms (driven by SHaRC + dynamic lights in DxrEvaluateHitSurface);
+                // only add a gentle ambient silhouette floor outdoors so distant shadowed exteriors never crush to pure black.
+                float outdoorVis = (vSsrFog.w > 0.5f) ? 0.0f : smoothstep(0.18f, 0.75f, hemiVis);
+                float3 ambFloor = max(float3(0.008f, 0.008f, 0.008f), (vSsrEnv.rgb * 0.08f + vFogColorWorld.rgb * 0.04f) * outdoorVis);
                 rtRad = max(rtRad, ambFloor);
                 hitViewZ = max(viewZ + rtDist * 0.5f, 0.5f);
             }
 
-            // Apply live weather distance fog along the reflected ray
-            float reflFog = saturate((rtDist - vSsrFog.x) * vSsrFog.y);
+            // Apply live weather distance fog along the reflected ray (suppressed indoors/underground so tunnels stay dark)
+            float fogVis = (vSsrFog.w > 0.5f) ? 0.0f : smoothstep(0.08f, 0.45f, hemiVis);
+            float reflFog = saturate((rtDist - vSsrFog.x) * vSsrFog.y) * fogVis;
             rtRad = lerp(rtRad, vFogColorWorld.rgb * 0.85f, reflFog * 0.75f);
 
             // Blend seamlessly if Hi-Z had a partial edge hit
@@ -627,7 +630,8 @@ void CSResolve(uint3 id : SV_DispatchThreadID)
 
     float3 resolved = sumRgb / max(sumW, 1e-4f);
 
-    float temporalW = vSsrConfig.z * (dlssRR ? 0.55f : 1.0f);
+    // DLSS Ray Reconstruction handles specular denoising directly using our clean 1-spp reflections + hit distance
+    float temporalW = dlssRR ? 0.0f : vSsrConfig.z;
     if (temporalW > 0.01f)
     {
         float4 mv = mvTex.Load(int3(id.xy, 0));
