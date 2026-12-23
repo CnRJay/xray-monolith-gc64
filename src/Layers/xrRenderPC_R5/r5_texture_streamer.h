@@ -18,6 +18,7 @@
 #include <vector>
 
 class CTexture;
+struct SDdsSource;
 
 // ============================================================================
 // Native DX12 Copy-Queue Asynchronous Texture Streamer (CTextureStreamerDX12)
@@ -90,7 +91,6 @@ private:
 		DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
 		u64         dataOffset = 0;
 		u64         fileSize = 0;
-		bool        isLooseFile = false;
 		SMipLayout  mips[16]{};
 	};
 
@@ -103,6 +103,7 @@ private:
 		SDdsInfo                              dds{};
 		u32                                   minAllowedMip = 0;
 		u32                                   tailMip = 0;
+		u32                                   floorMip = 0; // Lowest quality VRAM pressure may ask for (<= 512 px)
 		u32                                   currentMip = 0;
 		u32                                   tailBytes = 0;
 		u32                                   hiBytes = 0;
@@ -125,6 +126,7 @@ private:
 		std::string resolvedPath;
 		SDdsInfo    dds{};
 		u32         targetMip = 0;
+		u32         bytes = 0;
 	};
 
 	struct SDsFileMipReq
@@ -155,6 +157,7 @@ private:
 		u32                                  subMipCount = 0;
 		DXGI_FORMAT                          format = DXGI_FORMAT_UNKNOWN;
 		u32                                  bytes = 0;
+		u32                                  requestedBytes = 0; // Same as the request, also set when the load failed
 		bool                                 ok = false;
 		bool                                 useDirectStorage = false;
 		xrDX12::SGpuAllocation               dstAlloc;
@@ -187,9 +190,12 @@ private:
 
 	static bool IsStreamableName(LPCSTR lowerName, int& outPriorityBoost);
 	static bool ResolveDdsPath(LPCSTR rawName, string_path& outResolved);
-	static bool ParseDdsHeader(LPCSTR resolvedPath, SDdsInfo& outInfo);
-	static bool ReadAndStageMipSlice(LPCSTR resolvedPath, const SDdsInfo& info, u32 firstMip, SStagedPromotion& outStaged);
-	static bool PrepareDirectStorageMipSlice(LPCSTR resolvedPath, const SDdsInfo& info, u32 firstMip, SStagedPromotion& outStaged);
+	static u32 MipBytes(const SStreamEntry& e, u32 firstMip);
+	static u32 TargetMip(const SStreamEntry& e, u32 bias);
+	bool DropTopMips(SStreamEntry& e, u32 newMip);
+	static bool ParseDdsHeader(SDdsSource& src, SDdsInfo& outInfo);
+	static bool ReadAndStageMipSlice(SDdsSource& src, const SDdsInfo& info, u32 firstMip, SStagedPromotion& outStaged);
+	static bool PrepareDirectStorageMipSlice(LPCSTR resolvedPath, SDdsSource& src, const SDdsInfo& info, u32 firstMip, SStagedPromotion& outStaged);
 
 	std::mutex                              m_mutex;
 	std::unordered_map<CTexture*, SStreamEntry*> m_entries;
@@ -204,8 +210,9 @@ private:
 	std::vector<SInFlightCopyBatch>         m_inFlightCopies;
 	std::vector<SInFlightDsBatch>           m_inFlightDs;
 	u32                                     m_inFlightCount = 0;
+	u64                                     m_inFlightBytes = 0; // Asked for and not on screen yet
 
-	std::thread                             m_worker;
+	std::thread                             m_workers[2];
 	std::atomic<bool>                       m_workerStop{ false };
 	std::atomic<bool>                       m_workerRunning{ false };
 
@@ -222,6 +229,8 @@ private:
 	u32 m_totalDemotions = 0;
 	u32 m_totalCopyUploads = 0;
 	u32 m_totalDsUploads = 0;
+	u32 m_mipBias = 0; // Top mips every texture gives up so that all textures in view fit the budget
+	bool m_starved = false; // The last scan had a texture in view that did not fit
 	bool m_vramEmergency = false;
 	bool m_hasMorePromos = false;
 };

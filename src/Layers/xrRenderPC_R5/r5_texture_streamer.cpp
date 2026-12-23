@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <memory>
 
 void fix_texture_name(LPSTR fn);
 
@@ -171,6 +172,63 @@ namespace
 	}
 } // namespace
 
+// One open DDS file, loose (or MO2-virtualized) or packed in a .db archive.
+// A packed one is decompressed whole on open, so the header and the mips must share one source.
+struct SDdsSource
+{
+	HANDLE file = INVALID_HANDLE_VALUE;
+	IReader* packed = nullptr;
+	u64 size = 0;
+
+	explicit SDdsSource(LPCSTR path)
+	{
+		file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+		if (file != INVALID_HANDLE_VALUE)
+		{
+			LARGE_INTEGER sz{};
+			if (GetFileSizeEx(file, &sz))
+				size = u64(sz.QuadPart);
+		}
+		else if ((packed = FS.r_open(path)) != nullptr)
+			size = u64(packed->length());
+	}
+
+	~SDdsSource()
+	{
+		if (file != INVALID_HANDLE_VALUE)
+			CloseHandle(file);
+		if (packed)
+			FS.r_close(packed);
+	}
+
+	SDdsSource(const SDdsSource&) = delete;
+	SDdsSource& operator=(const SDdsSource&) = delete;
+
+	bool Read(u64 offset, u32 bytes, u8* dst)
+	{
+		if (offset + bytes > size)
+			return false;
+		if (packed)
+		{
+			std::memcpy(dst, static_cast<const u8*>(packed->pointer()) + offset, bytes);
+			return true;
+		}
+		LARGE_INTEGER pos{};
+		pos.QuadPart = LONGLONG(offset);
+		if (!SetFilePointerEx(file, pos, nullptr, FILE_BEGIN))
+			return false;
+		while (bytes > 0)
+		{
+			DWORD got = 0;
+			if (!ReadFile(file, dst, bytes, &got, nullptr) || got == 0)
+				return false;
+			dst += got;
+			bytes -= got;
+		}
+		return true;
+	}
+};
+
 CTextureStreamerDX12& CTextureStreamerDX12::Instance()
 {
 	static CTextureStreamerDX12 s_instance;
@@ -191,7 +249,8 @@ void CTextureStreamerDX12::EnsureWorkerStarted()
 		return;
 	m_workerStop.store(false, std::memory_order_release);
 	m_workerRunning.store(true, std::memory_order_release);
-	m_worker = std::thread([this]() { WorkerLoop(); });
+	for (std::thread& worker : m_workers)
+		worker = std::thread([this]() { WorkerLoop(); });
 }
 
 void CTextureStreamerDX12::DrainAndShutdown()
@@ -204,8 +263,9 @@ void CTextureStreamerDX12::DrainAndShutdown()
 			m_pendingJobs.clear();
 		}
 		m_queueCv.notify_all();
-		if (m_worker.joinable())
-			m_worker.join();
+		for (std::thread& worker : m_workers)
+			if (worker.joinable())
+				worker.join();
 		m_workerRunning.store(false, std::memory_order_release);
 	}
 
@@ -243,6 +303,7 @@ void CTextureStreamerDX12::DrainAndShutdown()
 		m_inFlightDs.clear();
 		m_pendingJobs.clear();
 		m_inFlightCount = 0;
+		m_inFlightBytes = 0;
 	}
 
 	{
@@ -291,10 +352,15 @@ bool CTextureStreamerDX12::IsStreamableName(LPCSTR lowerName, int& outPriorityBo
 		strstr(lowerName, "font") || strstr(lowerName, "crosshair") ||
 		strstr(lowerName, "reticle") || strstr(lowerName, "gasmask") ||
 		strstr(lowerName, "nvg") || strstr(lowerName, "pda") ||
-		strstr(lowerName, "lens") || strstr(lowerName, "noise") ||
-		strstr(lowerName, "rain") || strstr(lowerName, "sun") ||
+		strstr(lowerName, "lens") || strstr(lowerName, "noise"))
+		return false;
+
+	// Weather names, but not a "sunrise" suit, a holosun sight or a train
+	if (strncmp(lowerName, "act\\", 4) != 0 && strncmp(lowerName, "wpn\\", 4) != 0 &&
+		strncmp(lowerName, "item\\", 5) != 0 && strncmp(lowerName, "grnd\\", 5) != 0 &&
+		(strstr(lowerName, "rain") || strstr(lowerName, "sun") ||
 		strstr(lowerName, "moon") || strstr(lowerName, "flare") ||
-		strstr(lowerName, "cloud"))
+		strstr(lowerName, "cloud")))
 		return false;
 
 	if (strncmp(lowerName, "wpn\\", 4) == 0 || strncmp(lowerName, "wpn/", 4) == 0 ||
@@ -345,37 +411,13 @@ bool CTextureStreamerDX12::ResolveDdsPath(LPCSTR rawName, string_path& outResolv
 	return false;
 }
 
-bool CTextureStreamerDX12::ParseDdsHeader(LPCSTR resolvedPath, SDdsInfo& outInfo)
+bool CTextureStreamerDX12::ParseDdsHeader(SDdsSource& src, SDdsInfo& outInfo)
 {
 	u8 hdrBuf[4 + sizeof(DDS_HEADER_LOCAL) + sizeof(DDS_HEADER_DXT10_LOCAL)]{};
-	DWORD bytesRead = 0;
-	u64 fileSize = 0;
-	bool isLoose = false;
-
-	HANDLE hFile = CreateFileA(resolvedPath, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-	if (hFile != INVALID_HANDLE_VALUE)
-	{
-		LARGE_INTEGER sz{};
-		if (GetFileSizeEx(hFile, &sz) && sz.QuadPart >= (LONGLONG)(4 + sizeof(DDS_HEADER_LOCAL)))
-		{
-			fileSize = u64(sz.QuadPart);
-			const DWORD toRead = (DWORD)std::min<u64>(sizeof(hdrBuf), fileSize);
-			if (ReadFile(hFile, hdrBuf, toRead, &bytesRead, nullptr) && bytesRead >= (4 + sizeof(DDS_HEADER_LOCAL)))
-				isLoose = true;
-		}
-		CloseHandle(hFile);
-	}
-
-	if (!isLoose)
-	{
-		IReader* S = FS.r_open(resolvedPath);
-		if (!S) return false;
-		fileSize = u64(S->length());
-		if (fileSize < 4 + sizeof(DDS_HEADER_LOCAL)) { FS.r_close(S); return false; }
-		bytesRead = (DWORD)std::min<u64>(sizeof(hdrBuf), fileSize);
-		std::memcpy(hdrBuf, S->pointer(), bytesRead);
-		FS.r_close(S);
-	}
+	const u64 fileSize = src.size;
+	const u32 bytesRead = u32(std::min<u64>(sizeof(hdrBuf), fileSize));
+	if (bytesRead < 4 + sizeof(DDS_HEADER_LOCAL) || !src.Read(0, bytesRead, hdrBuf))
+		return false;
 
 	u32 magic = 0;
 	std::memcpy(&magic, hdrBuf, sizeof(u32));
@@ -425,7 +467,6 @@ bool CTextureStreamerDX12::ParseDdsHeader(LPCSTR resolvedPath, SDdsInfo& outInfo
 	info.format = fmt;
 	info.dataOffset = dataOffset;
 	info.fileSize = fileSize;
-	info.isLooseFile = isLoose;
 
 	u64 cursor = dataOffset;
 	for (u32 m = 0; m < info.mipCount; ++m)
@@ -456,7 +497,7 @@ bool CTextureStreamerDX12::ParseDdsHeader(LPCSTR resolvedPath, SDdsInfo& outInfo
 	return true;
 }
 
-bool CTextureStreamerDX12::ReadAndStageMipSlice(LPCSTR resolvedPath, const SDdsInfo& info, u32 firstMip, SStagedPromotion& outStaged)
+bool CTextureStreamerDX12::ReadAndStageMipSlice(SDdsSource& src, const SDdsInfo& info, u32 firstMip, SStagedPromotion& outStaged)
 {
 	auto& dev = xrDX12::CDx12Device::Instance();
 	ID3D12Device* d3d = dev.GetDevice();
@@ -473,45 +514,9 @@ bool CTextureStreamerDX12::ReadAndStageMipSlice(LPCSTR resolvedPath, const SDdsI
 		return false;
 
 	const u32 totalBytes = u32(totalBytes64);
-	std::vector<u8> rawData(totalBytes);
-
-	bool readOk = false;
-	if (info.isLooseFile)
-	{
-		HANDLE hFile = CreateFileA(resolvedPath, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-		if (hFile != INVALID_HANDLE_VALUE)
-		{
-			LARGE_INTEGER offset{};
-			offset.QuadPart = LONGLONG(sliceStart);
-			if (SetFilePointerEx(hFile, offset, nullptr, FILE_BEGIN))
-			{
-				u32 remaining = totalBytes;
-				u8* dst = rawData.data();
-				readOk = true;
-				while (remaining > 0)
-				{
-					DWORD chunkRead = 0;
-					if (!ReadFile(hFile, dst, remaining, &chunkRead, nullptr) || chunkRead == 0)
-					{
-						readOk = false;
-						break;
-					}
-					dst += chunkRead;
-					remaining -= chunkRead;
-				}
-			}
-			CloseHandle(hFile);
-		}
-	}
-
-	if (!readOk)
-	{
-		IReader* S = FS.r_open(resolvedPath);
-		if (!S) return false;
-		if (u64(S->length()) < sliceEnd) { FS.r_close(S); return false; }
-		std::memcpy(rawData.data(), static_cast<const u8*>(S->pointer()) + sliceStart, totalBytes);
-		FS.r_close(S);
-	}
+	const std::unique_ptr<u8[]> rawData(new u8[totalBytes]); // not zeroed, the read fills all of it
+	if (!src.Read(sliceStart, totalBytes, rawData.get()))
+		return false;
 
 	D3D12_RESOURCE_DESC texDesc{};
 	texDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
@@ -546,11 +551,11 @@ bool CTextureStreamerDX12::ReadAndStageMipSlice(LPCSTR resolvedPath, const SDdsI
 	for (u32 i = 0; i < subMipCount; ++i)
 	{
 		const SMipLayout& ml = info.mips[firstMip + i];
-		const uint8_t* src = rawData.data() + (ml.fileOffset - sliceStart);
+		const uint8_t* mipData = rawData.get() + (ml.fileOffset - sliceStart);
 		uint8_t* dst = dstBase + outStaged.footprints[i].Offset;
 		const size_t copyRow = static_cast<size_t>(std::min<UINT64>(ml.rowPitch, rowSizeBytes[i]));
 		for (UINT y = 0; y < numRows[i]; ++y)
-			memcpy(dst + size_t(y) * outStaged.footprints[i].Footprint.RowPitch, src + size_t(y) * ml.rowPitch, copyRow);
+			memcpy(dst + size_t(y) * outStaged.footprints[i].Footprint.RowPitch, mipData + size_t(y) * ml.rowPitch, copyRow);
 	}
 	outStaged.stagingAlloc.resource->Unmap(0, nullptr);
 
@@ -563,7 +568,7 @@ bool CTextureStreamerDX12::ReadAndStageMipSlice(LPCSTR resolvedPath, const SDdsI
 	return true;
 }
 
-bool CTextureStreamerDX12::PrepareDirectStorageMipSlice(LPCSTR resolvedPath, const SDdsInfo& info, u32 firstMip, SStagedPromotion& outStaged)
+bool CTextureStreamerDX12::PrepareDirectStorageMipSlice(LPCSTR resolvedPath, SDdsSource& src, const SDdsInfo& info, u32 firstMip, SStagedPromotion& outStaged)
 {
 	auto& ds = xrDX12::CDx12DirectStorage::Instance();
 	auto& dev = xrDX12::CDx12Device::Instance();
@@ -607,7 +612,7 @@ bool CTextureStreamerDX12::PrepareDirectStorageMipSlice(LPCSTR resolvedPath, con
 	GetFormatMetrics(info.format, isBC, bpb);
 
 	Microsoft::WRL::ComPtr<IDStorageFile> dsFile;
-	const bool canUseFileQueue = info.isLooseFile && ds.OpenFile(resolvedPath, dsFile);
+	const bool canUseFileQueue = !src.packed && ds.OpenFile(resolvedPath, dsFile);
 
 	outStaged.dsFileMips.clear();
 	outStaged.dsMemMips.clear();
@@ -648,43 +653,11 @@ bool CTextureStreamerDX12::PrepareDirectStorageMipSlice(LPCSTR resolvedPath, con
 		const u64 memSliceStart = info.mips[firstMip + firstMemMip].fileOffset;
 		const u64 memSliceEnd = sliceEnd;
 		const u32 rawMemBytes = u32(memSliceEnd - memSliceStart);
-		std::vector<u8> rawTail(rawMemBytes);
-
-		bool readOk = false;
-		if (info.isLooseFile)
+		const std::unique_ptr<u8[]> rawTail(new u8[rawMemBytes]);
+		if (!src.Read(memSliceStart, rawMemBytes, rawTail.get()))
 		{
-			HANDLE hFile = CreateFileA(resolvedPath, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-			if (hFile != INVALID_HANDLE_VALUE)
-			{
-				LARGE_INTEGER offset{};
-				offset.QuadPart = LONGLONG(memSliceStart);
-				if (SetFilePointerEx(hFile, offset, nullptr, FILE_BEGIN))
-				{
-					u32 remaining = rawMemBytes;
-					u8* dst = rawTail.data();
-					readOk = true;
-					while (remaining > 0)
-					{
-						DWORD chunkRead = 0;
-						if (!ReadFile(hFile, dst, remaining, &chunkRead, nullptr) || chunkRead == 0)
-						{
-							readOk = false;
-							break;
-						}
-						dst += chunkRead;
-						remaining -= chunkRead;
-					}
-				}
-				CloseHandle(hFile);
-			}
-		}
-		if (!readOk)
-		{
-			IReader* S = FS.r_open(resolvedPath);
-			if (!S) { outStaged.dstAlloc.Reset(); return false; }
-			if (u64(S->length()) < memSliceEnd) { FS.r_close(S); outStaged.dstAlloc.Reset(); return false; }
-			std::memcpy(rawTail.data(), static_cast<const u8*>(S->pointer()) + memSliceStart, rawMemBytes);
-			FS.r_close(S);
+			outStaged.dstAlloc.Reset();
+			return false;
 		}
 
 		// Compute total footprint-aligned memory buffer size for non-file mips
@@ -718,11 +691,11 @@ bool CTextureStreamerDX12::PrepareDirectStorageMipSlice(LPCSTR resolvedPath, con
 			if (cursor + mipBytes > outStaged.dsMemBuffer.size())
 				outStaged.dsMemBuffer.resize(cursor + mipBytes, 0u);
 
-			const u8* src = rawTail.data() + (ml.fileOffset - memSliceStart);
+			const u8* mipData = rawTail.get() + (ml.fileOffset - memSliceStart);
 			u8* dst = outStaged.dsMemBuffer.data() + cursor;
 			const size_t copyRow = static_cast<size_t>(std::min<UINT64>(ml.rowPitch, rowSizeBytes[i]));
 			for (UINT y = 0; y < numRows[i]; ++y)
-				std::memcpy(dst + size_t(y) * fpRowPitch, src + size_t(y) * ml.rowPitch, copyRow);
+				std::memcpy(dst + size_t(y) * fpRowPitch, mipData + size_t(y) * ml.rowPitch, copyRow);
 
 			const u32 regW = isBC ? std::max(4u, (ml.width + 3u) & ~3u) : ml.width;
 			const u32 regH = isBC ? std::max(4u, (ml.height + 3u) & ~3u) : ml.height;
@@ -746,6 +719,76 @@ bool CTextureStreamerDX12::PrepareDirectStorageMipSlice(LPCSTR resolvedPath, con
 	outStaged.format = info.format;
 	outStaged.bytes = u32(totalBytes64);
 	outStaged.ok = true;
+	return true;
+}
+
+// VRAM bytes of a texture that holds firstMip and everything below it
+u32 CTextureStreamerDX12::MipBytes(const SStreamEntry& e, u32 firstMip)
+{
+	const SMipLayout& last = e.dds.mips[e.dds.mipCount - 1];
+	return u32(last.fileOffset + last.slicePitch - e.dds.mips[firstMip].fileOffset);
+}
+
+// The mip this texture should be at when every texture gives up `bias` top mips
+u32 CTextureStreamerDX12::TargetMip(const SStreamEntry& e, u32 bias)
+{
+	if (e.pinned)
+		return e.minAllowedMip;
+	if (e.priorityBoost >= 4000 && bias > 0) // weapons, hands and actors stay one step sharper
+		--bias;
+	u32 mip = std::min(e.minAllowedMip + bias, std::max(e.floorMip, e.minAllowedMip));
+	// a block-compressed texture needs a 4-aligned top mip
+	while (mip > e.minAllowedMip && ((e.dds.mips[mip].width | e.dds.mips[mip].height) & 3u))
+		--mip;
+	return mip;
+}
+
+// Frees the top mips of a promoted texture by copying the rest on the GPU, no disk read
+bool CTextureStreamerDX12::DropTopMips(SStreamEntry& e, u32 newMip)
+{
+	auto& dev = xrDX12::CDx12Device::Instance();
+	const SMipLayout& top = e.dds.mips[newMip];
+	const u32 drop = newMip - e.currentMip;
+
+	D3D12_RESOURCE_DESC desc = e.hiTex->GetResource()->GetDesc();
+	desc.Width = top.width;
+	desc.Height = top.height;
+	desc.MipLevels = static_cast<UINT16>(desc.MipLevels - drop);
+
+	xrDX12::SGpuAllocation alloc;
+	auto tex = std::make_shared<xrDX12::CDx12Texture>();
+	if (!xrDX12::CDx12Allocator::Instance().CreateResource(
+			desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON, nullptr, alloc, L"xrDX12_StreamedTex") ||
+		!tex->InitFromUploadedResource(alloc, top.width, top.height, desc.MipLevels, desc.Format))
+		return false;
+
+	bool inlineOnFrame = false;
+	ID3D12GraphicsCommandList* cmd = dev.BeginUploadCommands(inlineOnFrame);
+	if (!cmd)
+		return false;
+	// Streamed textures rest in COMMON, so the source needs no barrier and the copy goes back to it
+	dev.QueueTransition(cmd, tex->GetResource(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+	dev.FlushBarriers(cmd);
+	for (u32 m = 0; m < desc.MipLevels; ++m)
+	{
+		D3D12_TEXTURE_COPY_LOCATION dst{ tex->GetResource(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX };
+		D3D12_TEXTURE_COPY_LOCATION src{ e.hiTex->GetResource(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX };
+		dst.SubresourceIndex = m;
+		src.SubresourceIndex = m + drop;
+		cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+	}
+	dev.QueueTransition(cmd, tex->GetResource(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
+	dev.FlushBarriers(cmd);
+	xrDX12::SGpuAllocation noStaging;
+	dev.EndUploadCommands(inlineOnFrame, noStaging, 0);
+
+	m_totalHiBytes -= std::min<u64>(m_totalHiBytes, e.hiBytes);
+	e.hiTex = std::move(tex); // the old one is released once the GPU is done with it
+	e.hiBytes = MipBytes(e, newMip);
+	e.currentMip = newMip;
+	m_totalHiBytes += e.hiBytes;
+	e.tailTex->SetStreamedOverride(e.hiTex);
+	e.tex->flags.MemoryUsage = static_cast<u32>(std::min<u64>(e.hiBytes, (1ull << 27) - 1ull));
 	return true;
 }
 
@@ -773,8 +816,9 @@ bool CTextureStreamerDX12::TryLoadTexture(CTexture* tex, LPCSTR rawName, std::sh
 	if (!ResolveDdsPath(rawName, resolvedPath))
 		return false;
 
+	SDdsSource src(resolvedPath);
 	SDdsInfo info{};
-	if (!ParseDdsHeader(resolvedPath, info))
+	if (!ParseDdsHeader(src, info))
 		return false;
 
 	const u32 minAllowedMip = u32(clampr(psTextureLOD, 0, int(info.mipCount) - 1));
@@ -791,7 +835,7 @@ bool CTextureStreamerDX12::TryLoadTexture(CTexture* tex, LPCSTR rawName, std::sh
 
 	// Upload tiny resident mip-tail synchronously on load (typically 8-24 KB -> instantaneous)
 	SStagedPromotion tailStaged{};
-	if (!ReadAndStageMipSlice(resolvedPath, info, tailMip, tailStaged))
+	if (!ReadAndStageMipSlice(src, info, tailMip, tailStaged))
 		return false;
 
 	bool inlineOnFrame = false;
@@ -838,6 +882,9 @@ bool CTextureStreamerDX12::TryLoadTexture(CTexture* tex, LPCSTR rawName, std::sh
 	entry->dds = info;
 	entry->minAllowedMip = minAllowedMip;
 	entry->tailMip = tailMip;
+	entry->floorMip = minAllowedMip;
+	while (entry->floorMip < tailMip && std::max(info.mips[entry->floorMip].width, info.mips[entry->floorMip].height) > 512u)
+		++entry->floorMip;
 	entry->currentMip = tailMip;
 	entry->tailBytes = tailStaged.bytes;
 	entry->hiBytes = 0;
@@ -942,6 +989,7 @@ void CTextureStreamerDX12::WorkerLoop()
 		staged.tex = req.tex;
 		staged.generation = req.generation;
 		staged.targetMip = req.targetMip;
+		staged.requestedBytes = req.bytes;
 
 		bool stillAlive = false;
 		{
@@ -952,9 +1000,10 @@ void CTextureStreamerDX12::WorkerLoop()
 
 		if (stillAlive)
 		{
+			SDdsSource src(req.resolvedPath.c_str());
 			const bool tryDS = (ps_r5_directstorage != 0) && xrDX12::CDx12DirectStorage::Instance().IsAvailable();
-			if (!tryDS || !PrepareDirectStorageMipSlice(req.resolvedPath.c_str(), req.dds, req.targetMip, staged))
-				ReadAndStageMipSlice(req.resolvedPath.c_str(), req.dds, req.targetMip, staged);
+			if (!tryDS || !PrepareDirectStorageMipSlice(req.resolvedPath.c_str(), src, req.dds, req.targetMip, staged))
+				ReadAndStageMipSlice(src, req.dds, req.targetMip, staged);
 		}
 
 		{
@@ -1034,6 +1083,7 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 			{
 				for (auto& item : batch.items)
 				{
+					m_inFlightBytes -= std::min<u64>(m_inFlightBytes, item.requestedBytes);
 					// Copy Queue DMA is finished — safe to free staging immediately
 					item.stagingAlloc.Reset();
 
@@ -1050,6 +1100,8 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 					if (!item.ok || !item.dstAlloc.IsValid())
 					{
 						item.dstAlloc.Reset();
+						// this mip cannot be loaded, do not ask for it again
+						e->minAllowedMip = std::min(item.targetMip + 1u, e->tailMip);
 						continue;
 					}
 
@@ -1102,6 +1154,7 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 			{
 				for (auto& item : batch.items)
 				{
+					m_inFlightBytes -= std::min<u64>(m_inFlightBytes, item.requestedBytes);
 					item.dsFile.Reset();
 					item.dsMemBuffer.clear();
 
@@ -1118,6 +1171,8 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 					if (!item.ok || !item.dstAlloc.IsValid())
 					{
 						item.dstAlloc.Reset();
+						// this mip cannot be loaded, do not ask for it again
+						e->minAllowedMip = std::min(item.targetMip + 1u, e->tailMip);
 						continue;
 					}
 
@@ -1154,11 +1209,13 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 		m_inFlightDs.resize(writeIdx);
 	}
 
+	// the loading screen still covers the precache frames, sharpen as much as possible there
+	const u64 uploadBudgetBytes = std::max<u64>(
+		u64(clampr(ps_r4_tex_stream_upload_mb, 1, 64)) * 1024ull * 1024ull,
+		32ull * 1024ull * 1024ull) * (Device.dwPrecacheFrame ? 8ull : 1ull);
+
 	// 2. Submit staged promotions onto DirectStorage or dedicated Copy Queue (EQueueType::Copy)
 	{
-		const u64 uploadBudgetBytes = std::max<u64>(
-			u64(clampr(ps_r4_tex_stream_upload_mb, 1, 64)) * 1024ull * 1024ull,
-			32ull * 1024ull * 1024ull);
 		std::vector<SStagedPromotion> toCopy;
 		std::vector<SStagedPromotion> toDs;
 		u64 batchBytes = 0;
@@ -1276,12 +1333,17 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 		struct SCandidate { SStreamEntry* entry; int score; u32 age; u32 targetMip; };
 		static std::vector<SCandidate> promoCandidates;
 		static std::vector<SCandidate> demoCandidates;
+		static std::vector<SCandidate> dropCandidates;
 		promoCandidates.clear();
 		demoCandidates.clear();
+		dropCandidates.clear();
+		constexpr u32 kMaxMipBias = 3;
+		u64 wantedBytes[kMaxMipBias + 1]{}; // VRAM the textures in recent use need at each bias
 
 		const bool teleportTrim = (m_teleportCleanupUntilFrame > 0 && curFrame <= m_teleportCleanupUntilFrame &&
 			m_dxgiBudgetBytes > 0 && m_dxgiUsageBytes > (m_dxgiBudgetBytes * 75ull) / 100ull);
-		const bool overBudget = (m_totalHiBytes + m_totalTailBytes) > m_effectivePoolBudgetBytes || m_vramEmergency;
+		const bool overBudget = (m_totalHiBytes + m_totalTailBytes) > m_effectivePoolBudgetBytes || m_vramEmergency || m_starved;
+		m_starved = false;
 		const bool softTrim = (m_totalHiBytes + m_totalTailBytes) > ((m_effectivePoolBudgetBytes * 85ull) / 100ull) || teleportTrim;
 		const bool checkDemo = overBudget || softTrim;
 		const u32 minStaleFrames = m_vramEmergency ? 45u : (teleportTrim ? 8u : (overBudget ? 120u : 1800u));
@@ -1289,7 +1351,7 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 
 		for (SStreamEntry* e : m_entryList)
 		{
-			if (!e || !e->alive || !e->tex)
+			if (!e || !e->alive || !e->tex || !e->tex->IsLoaded()) // a loader thread may still be filling the CTexture
 				continue;
 
 			const u32 usedFrame = e->tex->dwLastUsedFrame;
@@ -1298,11 +1360,12 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 
 			const u32 age = (curFrame >= e->lastUsedFrame) ? (curFrame - e->lastUsedFrame) : 0u;
 
-			// Over budget, textures in view still get a readable size: half for gear, characters and weapons, a quarter for the
-			// rest. Picked here so textures already at that size don't hold up the queue for the others.
-			const u32 targetMip = (overBudget && !e->pinned)
-				? std::min(e->minAllowedMip + (e->priorityBoost >= 4000 ? 1u : 2u), e->tailMip)
-				: e->minAllowedMip;
+			if (e->pinned || (e->lastUsedFrame > 0 && age <= 600u))
+			{
+				for (u32 b = 0; b <= kMaxMipBias; ++b)
+					wantedBytes[b] += MipBytes(*e, TargetMip(*e, b));
+			}
+			const u32 targetMip = TargetMip(*e, m_mipBias);
 			if (!e->inFlight && e->currentMip > targetMip && (e->pinned || (e->lastUsedFrame > 0 && age <= 24u)))
 			{
 				// Boost promotion score when hardware Sampler Feedback reports crisp mip demand
@@ -1312,7 +1375,7 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 					if (e->feedbackMinMip < e->currentMip)
 						fbBonus = int(e->currentMip - e->feedbackMinMip) * 256;
 				}
-				const int score = e->priorityBoost + fbBonus + (24 - int(std::min(age, 24u))) * 32 + int(e->currentMip - e->minAllowedMip) * 16;
+				const int score = e->priorityBoost + fbBonus + (24 - int(std::min(age, 24u))) * 32 + int(e->currentMip - targetMip) * 16;
 				promoCandidates.push_back({ e, score, age, targetMip });
 			}
 
@@ -1320,8 +1383,17 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 			{
 				if (age >= minStaleFrames && (curFrame >= e->lastPromotedFrame) && (curFrame - e->lastPromotedFrame) >= minPromoAge)
 					demoCandidates.push_back({ e, 0, age, e->tailMip });
+				// Still in use but sharper than what fits now
+				else if (e->currentMip < targetMip)
+					dropCandidates.push_back({ e, int(e->hiBytes >> 10), age, targetMip });
 			}
 		}
+
+		// Smallest bias that fits every texture in recent use, the gap between the limits stops it flipping back and forth
+		while (m_mipBias < kMaxMipBias && m_totalTailBytes + wantedBytes[m_mipBias] > (m_effectivePoolBudgetBytes * 95ull) / 100ull)
+			++m_mipBias;
+		while (m_mipBias > 0 && m_totalTailBytes + wantedBytes[m_mipBias - 1] < (m_effectivePoolBudgetBytes * 80ull) / 100ull)
+			--m_mipBias;
 
 		// Instant zero-IO LRU demotion back to resident mip tail
 		if (!demoCandidates.empty())
@@ -1353,50 +1425,68 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 				m_srvVersion.fetch_add(1, std::memory_order_release);
 		}
 
-		// Enqueue highest-priority promotions for background IO + DirectStorage / Copy Queue DMA
-		constexpr u32 kMaxInFlight = 24;
-		m_hasMorePromos = false;
-		if (!promoCandidates.empty() && !m_vramEmergency)
+		// Nothing stale left to free, take the top mips off the biggest textures in use
+		if (overBudget && demoCandidates.empty() && !dropCandidates.empty())
 		{
-			u32 slotsFree = 0;
+			constexpr size_t kMaxDropsPerFrame = 2;
+			const size_t drops = std::min(kMaxDropsPerFrame, dropCandidates.size());
+			std::partial_sort(dropCandidates.begin(), dropCandidates.begin() + drops, dropCandidates.end(),
+				[](const SCandidate& a, const SCandidate& b) { return a.score > b.score; });
+			for (size_t i = 0; i < drops; ++i)
+			{
+				if (DropTopMips(*dropCandidates[i].entry, dropCandidates[i].targetMip))
+					++m_totalDemotions;
+			}
+			m_srvVersion.fetch_add(1, std::memory_order_release);
+		}
+
+		// Enqueue highest-priority promotions for background IO + DirectStorage / Copy Queue DMA
+		constexpr u32 kMaxInFlight = 32;
+		const u64 maxInFlightBytes = std::max<u64>(uploadBudgetBytes * 4ull, 64ull * 1024ull * 1024ull);
+		m_hasMorePromos = false;
+		if (!promoCandidates.empty())
+		{
+			// a few more than fit, some can be skipped below
+			const size_t considered = std::min<size_t>(kMaxInFlight * 2, promoCandidates.size());
+			std::partial_sort(promoCandidates.begin(), promoCandidates.begin() + considered, promoCandidates.end(),
+				[](const SCandidate& a, const SCandidate& b) { return a.score > b.score; });
+
+			bool pushedAny = false;
 			{
 				std::lock_guard<std::mutex> qlock(m_queueMutex);
-				if (m_inFlightCount < kMaxInFlight)
-					slotsFree = kMaxInFlight - m_inFlightCount;
-			}
-			m_hasMorePromos = (promoCandidates.size() > slotsFree);
-
-			if (slotsFree > 0)
-			{
-				std::partial_sort(
-					promoCandidates.begin(),
-					promoCandidates.begin() + std::min<size_t>(slotsFree, promoCandidates.size()),
-					promoCandidates.end(),
-					[](const SCandidate& a, const SCandidate& b) { return a.score > b.score; });
-
-				bool pushedAny = false;
+				for (size_t i = 0; i < considered && m_inFlightCount < kMaxInFlight && m_inFlightBytes < maxInFlightBytes; ++i)
 				{
-					std::lock_guard<std::mutex> qlock(m_queueMutex);
-					for (size_t i = 0; i < promoCandidates.size() && i < slotsFree; ++i)
-					{
-						SStreamEntry* e = promoCandidates[i].entry;
+					SStreamEntry* e = promoCandidates[i].entry;
+					u32 targetMip = promoCandidates[i].targetMip;
 
-						SPromoteRequest req{};
-						req.tex = e->tex;
-						req.generation = e->generation;
-						req.resolvedPath = e->resolvedPath;
-						req.dds = e->dds;
-						req.targetMip = promoCandidates[i].targetMip;
+					// Does not fit: weapons, actors and pinned textures go ahead anyway, the rest get a
+					// small sharper version so that nothing in view is left at the tail
+					const bool fits = !m_vramEmergency &&
+						(m_totalHiBytes + m_totalTailBytes + m_inFlightBytes + MipBytes(*e, targetMip)) <= m_effectivePoolBudgetBytes + e->hiBytes;
+					m_starved |= !fits;
+					if (!fits && !e->pinned && e->priorityBoost < 4000)
+						targetMip = std::max(targetMip, TargetMip(*e, 16u));
+					if (targetMip >= e->currentMip)
+						continue;
 
-						e->inFlight = true;
-						m_pendingJobs.push_back(std::move(req));
-						++m_inFlightCount;
-						pushedAny = true;
-					}
+					SPromoteRequest req{};
+					req.tex = e->tex;
+					req.generation = e->generation;
+					req.resolvedPath = e->resolvedPath;
+					req.dds = e->dds;
+					req.targetMip = targetMip;
+					req.bytes = MipBytes(*e, targetMip);
+
+					e->inFlight = true;
+					++m_inFlightCount;
+					m_inFlightBytes += req.bytes;
+					m_pendingJobs.push_back(std::move(req));
+					pushedAny = true;
 				}
-				if (pushedAny)
-					m_queueCv.notify_one();
+				m_hasMorePromos = m_inFlightCount >= kMaxInFlight || m_inFlightBytes >= maxInFlightBytes;
 			}
+			if (pushedAny)
+				m_queueCv.notify_all();
 		}
 	}
 
@@ -1485,14 +1575,14 @@ void CTextureStreamerDX12::DumpStats()
 	const double dxgiUseMB = double(m_dxgiUsageBytes) / (1024.0 * 1024.0);
 	const double dxgiBudMB = double(m_dxgiBudgetBytes) / (1024.0 * 1024.0);
 
-	Msg("* [DX12 TexStream] tracked=%u (full=%u, tail=%u) | resident=%.1f MB (tail=%.1f + hi=%.1f) / budget=%.0f MB | saved=%.1f MB | DXGI=%.0f/%.0f MB | uploads=%u (DirectStorage=%s: %u file %.1fMB, %u mem %.1fMB) promos=%u demos=%u",
+	Msg("* [DX12 TexStream] tracked=%u (full=%u, tail=%u) | resident=%.1f MB (tail=%.1f + hi=%.1f) / budget=%.0f MB | saved=%.1f MB | DXGI=%.0f/%.0f MB | uploads=%u (DirectStorage=%s: %u file %.1fMB, %u mem %.1fMB) promos=%u demos=%u | mip bias=%u",
 		tracked, promoted, (tracked >= promoted) ? (tracked - promoted) : 0u,
 		resMB, tailMB, hiMB, budgetMB, savedMB,
 		dxgiUseMB, dxgiBudMB, copyUploads,
 		(dsAvail && ps_r5_directstorage) ? "ON" : "OFF",
 		dsFileReqs, double(dsFileBytes) / (1024.0 * 1024.0),
 		dsMemReqs, double(dsMemBytes) / (1024.0 * 1024.0),
-		m_totalPromotions, m_totalDemotions);
+		m_totalPromotions, m_totalDemotions, m_mipBias);
 }
 
 #endif // USE_DX12
