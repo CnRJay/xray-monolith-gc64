@@ -1,0 +1,55 @@
+--- Hardware Ray Tracing (DX12 DXR 1.1) options page (auto-hidden on DX11)
+
+options_builder.import_into(this)
+
+local function dxr_present()
+	local ok, b = pcall(function() return get_console():get_variable_bounds("r5_dxr") end)
+	return ok and b ~= nil and b.max ~= nil
+end
+
+local _full = filter_false(page {
+	{ id = "raytracing" },
+
+	get_item_if_exists(list_bool { id = "r5_dxr", def = "0" }),
+	get_item_if_exists(list {
+		id = "r5_dxr_quality",
+		def = "1",
+		content = {
+			{ "0", "native_q_low" },
+			{ "1", "native_q_med" },
+			{ "2", "native_q_high" },
+		},
+	}),
+	get_item_if_exists(list_bool { id = "r5_dxr_dynamic_tlas", def = "1" }),
+
+	line {},
+
+	{ id = "title_rt_gi", type = "title", text = "ui_mm_raytracing_header_gi", align = "l", clr = { 255, 220, 200, 150 } },
+	get_item_if_exists(list_bool { id = "r5_dxr_gi", def = "1" }),
+	get_item_if_exists(list_bool { id = "r5_dxr_gi_replace", def = "1" }),
+	get_item_if_exists(track {
+		id = "r5_dxr_gi_boost",
+		def = 1.0,
+		step = 0.05,
+	}),
+	get_item_if_exists(track {
+		id = "r5_dxr_gi_bounce",
+		def = 1.35,
+		step = 0.05,
+	}),
+
+	line {},
+
+	{ id = "title_rt_shadows", type = "title", text = "ui_mm_raytracing_header_shadows", align = "l", clr = { 255, 220, 200, 150 } },
+	get_item_if_exists(list_bool { id = "r5_dxr_shadows", def = "1" }),
+	get_item_if_exists(list_bool { id = "r5_dxr_sun_replace", def = "1" }),
+	get_item_if_exists(list_bool { id = "r5_dxr_dyn_lights", def = "1" }),
+
+	line {},
+
+	{ id = "title_rt_refl", type = "title", text = "ui_mm_raytracing_header_refl", align = "l", clr = { 255, 220, 200, 150 } },
+	get_item_if_exists(list_bool { id = "r5_dxr_reflections", def = "1" }),
+	get_item_if_exists(list_bool { id = "r5_dxr_ao", def = "0" }),
+})
+
+PAGE = dxr_present() and _full or false

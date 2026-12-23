@@ -2288,55 +2288,97 @@
 	<string id="ui_mm_lst_native_dlss_rr_on">
 		<text>Always On</text>
 	</string>
-	<string id="ui_mm_native_graphics_header_dxr">
-		<text>Hardware Ray Tracing (DX12)</text>
+	<!-- DX12 Renderer Name -->
+	<string id="ui_mm_lst_renderer_r5">
+		<text>DirectX 12 (R5)</text>
 	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr">
+
+	<!-- Hardware Ray Tracing Page (DX12) -->
+	<string id="ui_mm_menu_raytracing">
+		<text>Ray Tracing (DX12)</text>
+	</string>
+	<string id="ui_mm_raytracing_modded_exes">
+		<text>RAY TRACING (DX12)</text>
+	</string>
+	<string id="ui_mm_raytracing_header_gi">
+		<text>Global Illumination</text>
+	</string>
+	<string id="ui_mm_raytracing_header_shadows">
+		<text>Sun and Dynamic Light Shadows</text>
+	</string>
+	<string id="ui_mm_raytracing_header_refl">
+		<text>Reflections and Ambient Occlusion</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr">
 		<text>Hardware Ray Tracing (DXR)</text>
 	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_desc">
-		<text>Master toggle for DX12 hardware ray tracing (DXR 1.1). Automatically disabled on GPUs without hardware ray tracing.\nDefault: Off. (r5_dxr)</text>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_desc">
+		<text>Master toggle for DX12 hardware ray tracing. Automatically disabled on GPUs without hardware ray tracing.\nDefault: Off. (r5_dxr)</text>
 	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_quality">
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_quality">
 		<text>Ray Tracing Quality</text>
 	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_quality_desc">
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_quality_desc">
 		<text>Controls ray counts, trace distance, and filter quality across all DX12 ray-traced effects.\nDefault: Medium. (r5_dxr_quality)</text>
 	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_shadows">
-		<text>Ray-Traced Sun Shadows</text>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_dynamic_tlas">
+		<text>Dynamic Objects and Foliage</text>
 	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_shadows_desc">
-		<text>Traces hardware ray-traced soft contact-hardening sun shadows across world geometry with zero shadow map acne. Requires Hardware Ray Tracing (DXR) enabled.\nDefault: On when DXR is enabled. (r5_dxr_shadows)</text>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_dynamic_tlas_desc">
+		<text>Includes nearby stalkers, mutants, dynamic props, and alpha-tested trees in the ray tracing scene so moving characters and leaves cast real ray-traced shadows and bounce light.\nDefault: On. (r5_dxr_dynamic_tlas)</text>
 	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_dyn_lights">
-		<text>Ray-Traced Dynamic Light Shadows</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_dyn_lights_desc">
-		<text>Experimental: replaces rasterized shadow maps for nearby campfires, lamps, and flashlights with area-light ray-traced soft shadows. Only traces static world geometry (or rough proxies if Dynamic Objects RT is enabled), so leave Off to preserve exact skinned NPC/mutant/grass shadows and mod PBR light shaders.\nDefault: Off. (r5_dxr_dyn_lights)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_reflections">
-		<text>Ray-Traced Reflections</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_reflections_desc">
-		<text>Combines screen-space reflections with hardware ray tracing, real hit-surface textures, and a world radiance cache for accurate off-screen reflections on puddles, wet asphalt, and metal surfaces. Requires Hardware Ray Tracing (DXR) enabled.\nDefault: On when DXR is enabled. (r5_dxr_reflections)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_gi">
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_gi">
 		<text>Ray-Traced Global Illumination</text>
 	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_gi_desc">
-		<text>Uses hardware ray tracing with textured off-screen hit shading and a multi-bounce world radiance cache for realistic indirect lighting and color bleed with zero wall leaks. Requires Hardware Ray Tracing (DXR) enabled.\nDefault: On when DXR is enabled. (r5_dxr_gi)</text>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_gi_desc">
+		<text>Computes real multi-bounce indirect lighting and sky light through windows, doorways, and canopies.\nDefault: On when DXR is enabled. (r5_dxr_gi)</text>
 	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_ao">
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_gi_replace">
+		<text>Replace Baked Ambient Lighting</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_gi_replace_desc">
+		<text>Replaces the engine's baked ambient lighting with ray-traced sky and multi-bounce light so interiors darken naturally away from openings. Turn off to blend ray-traced bounce on top of classic ambient.\nDefault: On. (r5_dxr_gi_replace)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_gi_boost">
+		<text>GI Brightness Scale</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_gi_boost_desc">
+		<text>Adjusts overall brightness of ray-traced sky and indirect bounce lighting.\nDefault: 1.0. (r5_dxr_gi_boost)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_gi_bounce">
+		<text>GI Multi-Bounce Strength</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_gi_bounce_desc">
+		<text>Controls how strongly light bounces off walls and floors into shadowed rooms and corners.\nDefault: 1.35. (r5_dxr_gi_bounce)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_shadows">
+		<text>Ray-Traced Sun Shadows</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_shadows_desc">
+		<text>Traces hardware ray-traced soft contact-hardening sun shadows across world geometry and foliage.\nDefault: On when DXR is enabled. (r5_dxr_shadows)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_sun_replace">
+		<text>Replace Near/Mid Sun Shadow Maps</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_sun_replace_desc">
+		<text>Uses ray-traced sun shadows as the sole near and mid-range sun shadow source, skipping redundant shadow map cascades and avoiding double-darkening.\nDefault: On. (r5_dxr_sun_replace)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_dyn_lights">
+		<text>Ray-Traced Dynamic Light Shadows</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_dyn_lights_desc">
+		<text>Traces temporally stabilized soft area-light shadows for nearby campfires, lamps, and flashlights.\nDefault: On when DXR is enabled. (r5_dxr_dyn_lights)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_reflections">
+		<text>Ray-Traced Reflections</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_reflections_desc">
+		<text>Combines screen-space reflections with hardware ray tracing for accurate off-screen reflections on puddles, wet roads, glass, and metal.\nDefault: On when DXR is enabled. (r5_dxr_reflections)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_ao">
 		<text>Ray-Traced Ambient Occlusion</text>
 	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_ao_desc">
-		<text>Replaces screen-space GTAO with hardware ray-traced hemisphere ambient occlusion and bent normals.\nDefault: Off. (r5_dxr_ao)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_dynamic_tlas">
-		<text>Dynamic Objects &amp; Foliage Ray Tracing</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r5_dxr_dynamic_tlas_desc">
-		<text>Adds nearby stalkers, mutants, dynamic props, and alpha-tested trees/bushes into the ray tracing scene for moving shadows and leaf cutout shadows.\nDefault: Off. (r5_dxr_dynamic_tlas)</text>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_ao_desc">
+		<text>Replaces screen-space GTAO with hardware ray-traced ambient occlusion when RTGI ambient replacement is off.\nDefault: Off. (r5_dxr_ao)</text>
 	</string>
 </string_table>
