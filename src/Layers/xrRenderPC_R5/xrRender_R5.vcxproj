@@ -134,6 +134,7 @@
     <ClInclude Include="..\xrRenderDX12\dx12_state_compat.h" />
     <ClInclude Include="..\xrRenderDX12\dx12_texture.h" />
     <ClInclude Include="..\xrRenderPC_R4\r4_dxc_compiler.h" />
+    <ClInclude Include="..\xrRenderPC_R4\r4_texture_compressor.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="stdafx.cpp">
@@ -160,6 +161,7 @@
     <ClCompile Include="r5_native_wind.cpp" />
     <ClCompile Include="r5_gpu_grass_cull.cpp" />
     <ClCompile Include="r5_texture_streamer.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\r4_texture_compressor.cpp" />
     <ClCompile Include="r5_meshlet_culler.cpp" />
     <ClCompile Include="r5_dxr.cpp" />
     <ClCompile Include="r5_shaders.cpp" />

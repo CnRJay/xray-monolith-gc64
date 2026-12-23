@@ -58,6 +58,9 @@ public:
 	// on the exact same frame before any demoted SRV/VRAM allocation can be reclaimed.
 	u64 GetSrvVersion() const { return m_srvVersion.load(std::memory_order_acquire); }
 
+	// Shared streamable-name classification (also used by CTextureCompressor)
+	static bool IsStreamableName(LPCSTR lowerName, int& outPriorityBoost);
+
 private:
 	CTextureStreamerDX12() = default;
 	~CTextureStreamerDX12();
@@ -178,7 +181,6 @@ private:
 	void WorkerLoop();
 	void PollDxgiVramBudget(u32 curFrame);
 
-	static bool IsStreamableName(LPCSTR lowerName, int& outPriorityBoost);
 	static bool ResolveDdsPath(LPCSTR rawName, string_path& outResolved);
 	static u32 MipBytes(const SStreamEntry& e, u32 firstMip);
 	static void UpdateNeed(SStreamEntry& e, u32 curFrame);

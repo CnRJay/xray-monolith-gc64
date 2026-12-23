@@ -4,6 +4,7 @@
 
 #include "r5_texture_streamer.h"
 #include "r5_console.h"
+#include "../xrRenderPC_R4/r4_texture_compressor.h"
 #include "../xrRenderDX12/dx12_device.h"
 #include "../xrRenderDX12/dx12_directstorage.h"
 #include "../xrRender/SH_Texture.h"
@@ -255,6 +256,7 @@ void CTextureStreamerDX12::EnsureWorkerStarted()
 
 void CTextureStreamerDX12::DrainAndShutdown()
 {
+	CTextureCompressor::Instance().Shutdown();
 	if (m_workerRunning.load(std::memory_order_acquire))
 	{
 		{
@@ -848,10 +850,17 @@ bool CTextureStreamerDX12::TryLoadTexture(CTexture* tex, LPCSTR rawName, std::sh
 	if (!ResolveDdsPath(rawName, resolvedPath))
 		return false;
 
+	const bool compressed = CTextureCompressor::Instance().Redirect(resolvedPath);
 	SDdsSource src(resolvedPath);
 	SDdsInfo info{};
 	if (!ParseDdsHeader(src, info))
 		return false;
+	if (!compressed && info.mips[0].rowPitch == info.width * 4)
+	{
+		u8 header[148];
+		if (src.Read(0, sizeof(header), header))
+			CTextureCompressor::Instance().Consider(resolvedPath, lowerName, header, sizeof(header));
+	}
 
 	const u32 minAllowedMip = u32(clampr(psTextureLOD, 0, int(info.mipCount) - 1));
 	const u32 targetTailRes = u32(clampr(ps_r4_tex_stream_tail_res, 64, 256));

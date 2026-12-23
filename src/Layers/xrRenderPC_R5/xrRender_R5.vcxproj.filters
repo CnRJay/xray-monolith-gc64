@@ -21,6 +21,7 @@
     <ClInclude Include="..\xrRenderDX12\dx12_rhi_types.h"><Filter>DX12 Core</Filter></ClInclude>
     <ClInclude Include="..\xrRenderDX12\dx12_texture.h"><Filter>DX12 Core</Filter></ClInclude>
     <ClInclude Include="..\xrRenderPC_R4\r4_dxc_compiler.h"><Filter>DX12 Core</Filter></ClInclude>
+    <ClInclude Include="..\xrRenderPC_R4\r4_texture_compressor.h"><Filter>R5 Renderer</Filter></ClInclude>
     <ClInclude Include="stdafx.h"><Filter>R5 Renderer</Filter></ClInclude>
     <ClInclude Include="r5_architecture.h"><Filter>R5 Renderer</Filter></ClInclude>
     <ClInclude Include="r5_console.h"><Filter>R5 Renderer</Filter></ClInclude>
@@ -39,6 +40,7 @@
     <ClCompile Include="..\xrRenderDX12\dx12_pso_cache.cpp"><Filter>DX12 Core</Filter></ClCompile>
     <ClCompile Include="..\xrRenderDX12\dx12_texture.cpp"><Filter>DX12 Core</Filter></ClCompile>
     <ClCompile Include="..\xrRenderPC_R4\r4_dxc_compiler.cpp"><Filter>DX12 Core</Filter></ClCompile>
+    <ClCompile Include="..\xrRenderPC_R4\r4_texture_compressor.cpp"><Filter>R5 Renderer</Filter></ClCompile>
     <ClCompile Include="stdafx.cpp"><Filter>R5 Renderer</Filter></ClCompile>
     <ClCompile Include="xrRender_R5.cpp"><Filter>R5 Renderer</Filter></ClCompile>
     <ClCompile Include="r5_console.cpp"><Filter>R5 Renderer</Filter></ClCompile>

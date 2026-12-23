@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "dx12_texture.h"
 #include "dx12_device.h"
+#include "../xrRenderPC_R4/r4_texture_compressor.h"
 
 #include "../../xrEngine/xrTheora_Surface.h"
 
@@ -1287,6 +1288,7 @@ namespace xrDX12
 
 	void CDx12TextureManager::Shutdown()
 	{
+		CTextureCompressor::Instance().Shutdown();
 		textures_load_tasks.wait();
 		std::lock_guard<std::mutex> lock(m_mutex);
 		for (auto& kv : m_cache)
@@ -1399,23 +1401,44 @@ namespace xrDX12
 
 			if (found)
 			{
-				IReader* ddsReader = FS.r_open(ddsFn);
-				if (ddsReader)
+				wchar_t wname[128]{};
+				MultiByteToWideChar(CP_UTF8, 0, ddsKey.c_str(), -1, wname, 128);
+
+				const bool isOnDemandSky = (canUseCache && ddsKey.compare(0, 4, "sky\\") == 0);
+				if (!outFromSaves && !isOnDemandSky)
 				{
-					auto t = std::make_shared<CDx12Texture>();
-					wchar_t wname[128]{};
-					MultiByteToWideChar(CP_UTF8, 0, ddsKey.c_str(), -1, wname, 128);
-					if (canUseCache && ddsKey.compare(0, 4, "sky\\") == 0 && t->InitOnDemand(ddsFn, ddsReader->pointer(), ddsReader->length()))
+					std::vector<u8> cachedDds;
+					if (CTextureCompressor::Instance().LoadBytes(ddsFn, cachedDds))
 					{
-						std::lock_guard<std::mutex> lock(m_mutex);
-						m_skies.push_back(t);
-						ddsTex = std::move(t);
+						auto t = std::make_shared<CDx12Texture>();
+						if (t->CreateFromDDSMemory(cachedDds.data(), cachedDds.size(), wname))
+							ddsTex = std::move(t);
 					}
-					else if (t->CreateFromDDSMemory(ddsReader->pointer(), ddsReader->length(), wname))
-						ddsTex = std::move(t);
-					else
-						Msg("! [DX12] Failed to decode DDS '%s' (bytes=%u) — falling back to neutral 1x1", ddsKey.c_str(), ddsReader->length());
-					FS.r_close(ddsReader);
+				}
+
+				if (!ddsTex)
+				{
+					IReader* ddsReader = FS.r_open(ddsFn);
+					if (ddsReader)
+					{
+						auto t = std::make_shared<CDx12Texture>();
+						if (isOnDemandSky && t->InitOnDemand(ddsFn, ddsReader->pointer(), ddsReader->length()))
+						{
+							std::lock_guard<std::mutex> lock(m_mutex);
+							m_skies.push_back(t);
+							ddsTex = std::move(t);
+						}
+						else
+						{
+							if (!outFromSaves)
+								CTextureCompressor::Instance().Consider(ddsFn, ddsKey.c_str(), ddsReader->pointer(), ddsReader->length());
+							if (t->CreateFromDDSMemory(ddsReader->pointer(), ddsReader->length(), wname))
+								ddsTex = std::move(t);
+							else
+								Msg("! [DX12] Failed to decode DDS '%s' (bytes=%u) — falling back to neutral 1x1", ddsKey.c_str(), ddsReader->length());
+						}
+						FS.r_close(ddsReader);
+					}
 				}
 			}
 
