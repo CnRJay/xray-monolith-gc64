@@ -2105,6 +2105,8 @@ void CRender::extract_sun_cascades_static()
 void CRender::extract_sun_cascades_dynamic()
 {
 	PROF_EVENT("Extract Sun Cascades (Dynamic)", PROF_CAT(Visibility));
+	const u32 saved_phase = phase;
+	phase = PHASE_SMAP;
 	const u32 cascadeCount = static_cast<u32>(m_sun_cascades.size());
 	for (u32 ci = 0; ci < cascadeCount; ++ci)
 	{
@@ -2114,6 +2116,7 @@ void CRender::extract_sun_cascades_dynamic()
 			note_sun_casters(ci);
 		}
 	}
+	phase = saved_phase;
 }
 
 void CRender::extract_sun_cascades()
