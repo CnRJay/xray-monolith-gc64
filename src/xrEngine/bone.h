@@ -599,6 +599,10 @@ IC void CBoneInstance::construct()
 	mTransform.identity();
 	mTransformHidden.identity();
 	mRenderTransform.identity();
+	mRenderTransform_prev[0].identity();
+	mRenderTransform_prev[1].identity();
+	mRenderTransform_temp[0].identity();
+	mRenderTransform_temp[1].identity();
 	Callback = nullptr;
 	Callback_Param = nullptr;
 	Callback_overwrite = false;

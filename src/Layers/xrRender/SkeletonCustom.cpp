@@ -99,6 +99,12 @@ CKinematics::CKinematics()
 	dbg_single_use_marker		= FALSE;
 #endif
 
+	CurrentFrame[0] = 0;
+	CurrentFrame[1] = 0;
+	Matrix_Prev[0].identity();
+	Matrix_Prev[1].identity();
+	Matrix_Temp[0].identity();
+	Matrix_Temp[1].identity();
 	m_is_original_lod = false;
 	UCalc_ThisFrame = false;
 }
@@ -441,6 +447,12 @@ void CKinematics::Copy(dxRender_Visual* P)
 		LL_GetChild(i)->SetParent(this);
 
 	CalculateBones_Invalidate();
+	CurrentFrame[0] = 0;
+	CurrentFrame[1] = 0;
+	Matrix_Prev[0].identity();
+	Matrix_Prev[1].identity();
+	Matrix_Temp[0].identity();
+	Matrix_Temp[1].identity();
 
 	m_lod = (pFrom->m_lod) ? (dxRender_Visual*)::Render->model_Duplicate(pFrom->m_lod) : 0;
 }
@@ -457,6 +469,12 @@ void CKinematics::Spawn()
 	// bones
 	for (u32 i = 0; i < bones->size(); i++)
 		bone_instances[i].construct();
+	CurrentFrame[0] = 0;
+	CurrentFrame[1] = 0;
+	Matrix_Prev[0].identity();
+	Matrix_Prev[1].identity();
+	Matrix_Temp[0].identity();
+	Matrix_Temp[1].identity();
 	Update_Callback = NULL;
 	CalculateBones_Invalidate();
 	// wallmarks

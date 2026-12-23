@@ -64,16 +64,13 @@ void main(uint3 tid : SV_DispatchThreadID)
     bool isTreeBranch = (rawMv.w < -0.5f); // SSS24 / Atmos deffer_tree_branch_aref_*.ps tags TAAMask = -1 (zero-wind MV + alpha cutout)
     bool isWater = (abs(rawMv.z + 0.2f) < 0.05f); // SSFX_MAT_WATER = -0.2
     bool isFlora = (!isHud) && (IsAtmosFloraTag(rawMv.z) || IsFloraMtl(UnpackGBufMtl(gpos.w)));
+    bool isWorldGeom = (!isHud) && (gpos.z > 0.01f && gpos.z < HIZ_SKY_DEPTH);
 
-    // Preserve per-object/HUD/water motion vectors when actually written.
-    // Never fall through to world-camera reprojection on HUD weapons/scopes (mProject_hud != mProject).
-    // For non-HUD skinned meshes whose shader did not emit velocity (0,0), DO fall back to camera reprojection
-    // so camera panning never freezes an NPC's velocity to zero and leaves trails behind them.
-    bool hasWrittenMv = ((abs(rawMv.x) + abs(rawMv.y)) > 1e-6f);
-    bool hasObjMv = hasWrittenMv || isHud;
-    float2 mv = rawMv.xy;
-
-    if (!hasObjMv)
+    // Exact camera-only static world reprojection motion vector.
+    // Used both as fallback when no per-object MV was written AND to measure true object-space
+    // screen motion (mv - camMv) for moving NPCs/stalkers independent of camera pan or shader tags.
+    float2 camMv = float2(0.0f, 0.0f);
+    if (!isHud)
     {
         float4 prevClip;
         if (gpos.z > 0.01f && gpos.z < HIZ_SKY_DEPTH)
@@ -95,16 +92,23 @@ void main(uint3 tid : SV_DispatchThreadID)
             float2 prevNdc = prevClip.xy / prevClip.w;
             float2 prevUv = float2(prevNdc.x * 0.5f + 0.5f, 0.5f - prevNdc.y * 0.5f);
             // Match ssfx_mv_calc convention: curUV - prevUV
-            mv = uv - prevUv;
-        }
-        else
-        {
-            mv = float2(0.0f, 0.0f);
+            camMv = uv - prevUv;
         }
     }
 
+    // Preserve per-object/HUD/water motion vectors when actually written and finite.
+    // Never fall through to world-camera reprojection on HUD weapons/scopes (mProject_hud != mProject).
+    // For non-HUD skinned meshes whose shader did not emit valid finite velocity, fall back to camera reprojection
+    // so camera panning never freezes an NPC's velocity to zero and leaves trails behind them.
+    bool finiteRawMv = all(isfinite(rawMv.xy));
+    bool hasWrittenMv = finiteRawMv && ((abs(rawMv.x) + abs(rawMv.y)) > 1e-6f);
+    bool hasObjMv = hasWrittenMv || (isHud && finiteRawMv);
+    float2 mv = hasObjMv ? rawMv.xy : (isHud ? float2(0.0f, 0.0f) : camMv);
+
     mv = clamp(mv, float2(-1.0f, -1.0f), float2(1.0f, 1.0f));
+    float2 camMvClamped = clamp(camMv, float2(-1.0f, -1.0f), float2(1.0f, 1.0f));
     float mvPx = length(mv * vScreenParams.xy);
+    float objDeltaPx = isWorldGeom ? length((mv - camMvClamped) * vScreenParams.xy) : 0.0f;
 
     // 1. Pre-LUT translucent / particle / fire / smoke / rain / water / SSR color delta
     float effectDelta = (vMisc.z > 0.5f) ? saturate(g_EffectDelta.Load(int3(pix, 0))) : 0.0f;
@@ -129,12 +133,18 @@ void main(uint3 tid : SV_DispatchThreadID)
         comp = max(comp, 0.20f);
     }
 
-    // 4. Skinned NPCs & mutants: velocity-scaled bias prevents limb ghosting against bright sky/foliage
-    if (isSkinned)
+    // 4. Moving dynamic world objects & skinned NPCs/mutants:
+    //    Use object-space motion (mv - camMv) so moving mid-range stalkers (~0.5-2.5 px/frame) break stale
+    //    background history under DLSS Transformer / FSR 3.1 even without Atmospherics' -0.7 skinned tag,
+    //    while static walls and stationary NPCs stay at 0. Flora/grass/trees are excluded above.
+    if (isWorldGeom && !isFlora && !isTreeBranch && !isWater)
     {
-        float skinR = saturate(mvPx * 0.045f) * 0.35f;
-        reactive = max(reactive, skinR);
-        comp = max(comp, skinR * 0.75f);
+        float objMotion = smoothstep(0.25f, 1.60f, objDeltaPx);
+        float dynR = (isSkinned ? 0.55f : 0.45f) * objMotion;
+        if (isSkinned)
+            dynR = max(dynR, saturate(mvPx * 0.045f) * 0.35f);
+        reactive = max(reactive, dynR);
+        comp = max(comp, dynR * 0.75f);
     }
 
     // 5. HUD weapons & 3D PDA:
