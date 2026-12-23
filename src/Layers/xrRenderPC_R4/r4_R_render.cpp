@@ -1227,8 +1227,8 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		const bool nativeGtaoHere = (ps_r4_native_graphics && ps_r4_native_gtao && Target->m_native_gfx);
 		const bool nativeContactHere = (ps_r4_native_graphics && ps_r4_native_contact_shadows && Target->m_native_gfx);
 		const bool need_ssfx_special_pos = (RImplementation.o.ssfx_special_pos && Target->s_ssfx_special_pos && Target->rt_ssfx_pos_special)
-			&& ((!nativeGtaoHere && ClassicEffects() && RImplementation.o.ssfx_ao && ps_ssfx_ao.y > 0.0f)
-				|| (!nativeContactHere && ClassicEffects() && RImplementation.o.ssfx_sss && (ps_ssfx_sss_quality.z > 0.0f || ps_ssfx_sss_quality.w > 0.0f)));
+			&& ((!nativeGtaoHere && RImplementation.o.ssfx_ao && ps_ssfx_ao.y > 0.0f)
+				|| (!nativeContactHere && RImplementation.o.ssfx_sss && (ps_ssfx_sss_quality.z > 0.0f || ps_ssfx_sss_quality.w > 0.0f)));
 		if (need_ssfx_special_pos && Target->rt_Position && Target->rt_Accumulator)
 			HW.pContext->CopyResource(Target->rt_Accumulator->pSurface, Target->rt_Position->pSurface);
 		if (Target == TargetMain) // pip weapon HUD only in the main view, not the scope image
@@ -1365,8 +1365,8 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		const bool nativeGtaoHere = (ps_r4_native_graphics && ps_r4_native_gtao && Target->m_native_gfx);
 		const bool nativeContactHere = (ps_r4_native_graphics && ps_r4_native_contact_shadows && Target->m_native_gfx);
 		const bool need_ssfx_special_pos = (RImplementation.o.ssfx_special_pos && Target->s_ssfx_special_pos && Target->rt_ssfx_pos_special)
-			&& ((!nativeGtaoHere && ClassicEffects() && RImplementation.o.ssfx_ao && ps_ssfx_ao.y > 0.0f)
-				|| (!nativeContactHere && ClassicEffects() && RImplementation.o.ssfx_sss && (ps_ssfx_sss_quality.z > 0.0f || ps_ssfx_sss_quality.w > 0.0f)));
+			&& ((!nativeGtaoHere && RImplementation.o.ssfx_ao && ps_ssfx_ao.y > 0.0f)
+				|| (!nativeContactHere && RImplementation.o.ssfx_sss && (ps_ssfx_sss_quality.z > 0.0f || ps_ssfx_sss_quality.w > 0.0f)));
 		if (need_ssfx_special_pos)
 			Target->phase_ssfx_special_pos();
 	}
@@ -1464,7 +1464,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 
 			if (!native_contact_handled)
 			{
-				if (ps_ssfx_sss_quality.z > 0 && ClassicEffects())
+				if (ps_ssfx_sss_quality.z > 0)
 					Target->phase_ssfx_sss();
 				else // every frame, or the last contact shadows stay frozen on screen
 				{
@@ -1473,7 +1473,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 				}
 			}
 
-			if (!native_contact_handled && ps_ssfx_sss_quality.w > 0 && ClassicEffects())
+			if (!native_contact_handled && ps_ssfx_sss_quality.w > 0)
 			{
 				// Extra lights (skipped when Native Hi-Z Contact Shadows + Shadowed Dynamic Lights PBR are active)
 				Target->phase_ssfx_sss_ext(RImplementation.LP_normal);
@@ -1665,7 +1665,7 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted)
 	{
 		svp_stats::section_begin(svp_stats::SEC_SVP_COMBINE);
 		TargetSVP->SetActive();
-		if (!use_froxels && ClassicEffects() && RImplementation.o.ssfx_volumetric)
+		if (!use_froxels && RImplementation.o.ssfx_volumetric)
 			Target->phase_ssfx_volumetric_blur();
 		phase = PHASE_NORMAL;
 		{
@@ -1697,7 +1697,7 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted)
 		svp_stats::section_end(svp_stats::SEC_SVP_COMBINE);
 	}
 
-	if (!use_froxels && ClassicEffects() && RImplementation.o.ssfx_volumetric)
+	if (!use_froxels && RImplementation.o.ssfx_volumetric)
 		Target->phase_ssfx_volumetric_blur();
 
 	phase = PHASE_NORMAL;

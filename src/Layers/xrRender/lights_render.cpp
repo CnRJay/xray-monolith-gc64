@@ -51,7 +51,7 @@ namespace
 		float face_radius;
 		const bool has_volumetric =
 			(ps_r4_native_graphics && ps_r4_volumetric_froxels) ||
-			(ClassicEffects() && RImplementation.o.advancedpp && ps_r2_ls_flags.is(R2FLAG_VOLUMETRIC_LIGHTS) &&
+			(RImplementation.o.advancedpp && ps_r2_ls_flags.is(R2FLAG_VOLUMETRIC_LIGHTS) &&
 				(L->flags.bVolumetric || ps_ssfx_volumetric.x > 0.f));
 		if (has_volumetric)
 		{
@@ -660,7 +660,7 @@ void CRender::render_lights(light_Package& LP)
 	{
 		Target->accum_spot(L);
 		render_indirect(L);
-		if (ClassicFog() && L->flags.bVolumetric && RImplementation.o.advancedpp && ps_r2_ls_flags.is(R2FLAG_VOLUMETRIC_LIGHTS))
+		if (!(ps_r4_native_graphics && ps_r4_volumetric_froxels) && L->flags.bVolumetric && RImplementation.o.advancedpp && ps_r2_ls_flags.is(R2FLAG_VOLUMETRIC_LIGHTS))
 		{
 			PIX_EVENT(ACCUM_VOLUMETRIC);
 			float w = float(Device.m_rt_view.dwWidth ? Device.m_rt_view.dwWidth : Device.dwWidth);
@@ -1095,7 +1095,7 @@ void CRender::render_lights_submit(light_Package& LP)
 	{
 		Target->accum_spot(L);
 		render_indirect(L);
-		if (ClassicFog() && L->flags.bVolumetric && RImplementation.o.advancedpp && ps_r2_ls_flags.is(R2FLAG_VOLUMETRIC_LIGHTS))
+		if (!(ps_r4_native_graphics && ps_r4_volumetric_froxels) && L->flags.bVolumetric && RImplementation.o.advancedpp && ps_r2_ls_flags.is(R2FLAG_VOLUMETRIC_LIGHTS))
 		{
 			PIX_EVENT(ACCUM_VOLUMETRIC);
 			float w = float(RV.dwWidth);

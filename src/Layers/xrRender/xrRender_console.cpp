@@ -362,7 +362,6 @@ float ps_r4_native_bloom_threshold = 1.05f;
 int ps_r4_reflex = 1;
 int ps_r4_low_latency = 1;
 int ps_r4_native_preset = 0;
-int ps_r4_classic_effects = 1;
 int ps_r4_native_exposure = 1;
 float ps_r4_native_interior_darkness = 0.0f; // dims rooms that see little sky, 0 = off
 int ps_r4_native_shadow_stab = 1;
@@ -2146,7 +2145,6 @@ void xrRender_initconsole()
 			{ &ps_r4_native_graphics,                { 1, 1, 1, 1, 1 } },
 			{ &ps_r4_native_exposure,                { 1, 1, 1, 1, 1 } }, // costs the same as the vanilla one
 			{ &ps_r4_native_shadow_stab,             { 1, 1, 1, 1, 1 } }, // free
-			{ &ps_r4_classic_effects,                { 0, 1, 1, 1, 1 } },
 			{ &ps_r4_clustered_lights,               { 0, 1, 1, 1, 1 } },
 			{ &ps_r4_native_bloom,                   { 0, 1, 1, 1, 1 } },
 			{ &ps_r4_native_wind,                    { 0, 1, 1, 1, 1 } },
@@ -2229,7 +2227,6 @@ void xrRender_initconsole()
 		};
 
 		CMD2(CCC_NativePreset, "r4_native_preset", &ps_r4_native_preset);
-		CMD4(CCC_Integer, "r4_classic_effects", &ps_r4_classic_effects, 0, 1);
 		CMD1(CCC_OptimizeLegacy, "r4_optimize_legacy");
 	}
 	CMD4(CCC_Integer, "r__gpu_markers", &r__gpu_markers, 0, 1);

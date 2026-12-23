@@ -1787,13 +1787,7 @@
 		<text>Quality Preset</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_preset_desc">
-		<text>Sets every effect on this page at once. Strength sliders, upscaling and anti-aliasing are not changed.\n \n- Very Low: All effects off for the highest FPS.\n- Low: All effects on at their lowest quality.\n- Medium: Recommended mix of visuals and performance.\n- High: Sharper ambient occlusion and contact shadows.\n- Ultra: Everything at maximum for high-end GPUs.\nDefault: Medium. (r4_native_preset)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_classic_effects">
-		<text>Classic Effects as Backup</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_classic_effects_desc">
-		<text>What happens when you turn an effect off on this page. On runs the older Screen Space Shaders or vanilla version of it instead, if you have one. Off runs nothing, which gives the most FPS.\nDefault: On. (r4_classic_effects)</text>
+		<text>Sets every effect on this page at once. Strength sliders, upscaling and anti-aliasing are not changed.\n \n- Very Low: All effects off. Your Screen Space Shaders, Atmospherics or vanilla settings are used instead.\n- Low: All effects on at their lowest quality.\n- Medium: Recommended mix of visuals and performance.\n- High: Sharper ambient occlusion and contact shadows.\n- Ultra: Everything at maximum for high-end GPUs.\nDefault: Medium. (r4_native_preset)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_graphics">
 		<text>Advanced Graphics</text>

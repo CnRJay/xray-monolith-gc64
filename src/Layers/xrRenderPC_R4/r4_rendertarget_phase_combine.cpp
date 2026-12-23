@@ -139,15 +139,10 @@ void CRenderTarget::phase_combine()
 	{
 		if (RImplementation.o.ssao_hdao && RImplementation.o.ssao_ultra)
 		{
-			if (ps_r_ssao > 0 && ClassicEffects())
+			if (ps_r_ssao > 0)
 			{
 				PROF_EVENT("PHASE_AMBIENT_OCCLUSION");
 				phase_hdao();
-			}
-			else if (rt_ssao_temp)
-			{
-				const FLOAT no_ao[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-				HW.pContext->ClearRenderTargetView(rt_ssao_temp->pRT, no_ao);
 			}
 		}
 		else
@@ -217,7 +212,7 @@ void CRenderTarget::phase_combine()
 				}
 				tm_end(svp_stats::SEC_C_AO);
 			}
-			else if (RImplementation.o.ssfx_ao && ps_ssfx_ao.y > 0 && ClassicEffects())
+			else if (RImplementation.o.ssfx_ao && ps_ssfx_ao.y > 0)
 			{
 				ssfx_PrevPos_Requiered = true;
 				tm_beg(svp_stats::SEC_C_AO);
@@ -571,7 +566,7 @@ void CRenderTarget::phase_combine()
 		native_ssr_pending = m_native_gfx->HasSsrThisFrame();
 		tm_end(svp_stats::SEC_C_SSR);
 	}
-	else if (RImplementation.o.ssfx_ssr && ssr_allowed && ClassicEffects())
+	else if (RImplementation.o.ssfx_ssr && ssr_allowed)
 	{
 		ssfx_PrevPos_Requiered = true;
 		tm_beg(svp_stats::SEC_C_SSR);
@@ -892,7 +887,7 @@ void CRenderTarget::phase_combine()
 	const bool native_bloom_active = (ps_r4_native_graphics && ps_r4_native_bloom && m_native_gfx &&
 		m_native_gfx->HasHiZThisFrame() && rt_Generic_0 != nullptr);
 
-	if (!_menu_pp && !native_froxels_active && ClassicEffects())
+	if (!_menu_pp && !native_froxels_active)
 	{
 		if (ps_sunshafts_mode == R2SS_SCREEN_SPACE || ps_sunshafts_mode == R2SS_COMBINE_SUNSHAFTS)
 		{
@@ -902,7 +897,7 @@ void CRenderTarget::phase_combine()
 		}
 	}
 
-	const bool run_legacy_fog_scat = (!native_froxels_active && ClassicEffects() && RImplementation.o.ssfx_fog && ps_ssfx_fog_scattering > 0);
+	const bool run_legacy_fog_scat = (!native_froxels_active && RImplementation.o.ssfx_fog && ps_ssfx_fog_scattering > 0);
 	if (run_legacy_fog_scat)
 	{
 		tm_beg(svp_stats::SEC_C_FOG);
@@ -1029,12 +1024,6 @@ void CRenderTarget::phase_combine()
 			}
 			tm_end(svp_stats::SEC_C_BLOOM);
 		}
-	}
-	else if (!ClassicEffects())
-	{
-		const ref_rt& bloom = RImplementation.o.ssfx_bloom ? rt_ssfx_bloom1 : rt_pp_bloom;
-		if (bloom)
-			HW.pContext->ClearRenderTargetView(bloom->pRT, ColorRGBA);
 	}
 	else if (RImplementation.o.ssfx_bloom)
 	{

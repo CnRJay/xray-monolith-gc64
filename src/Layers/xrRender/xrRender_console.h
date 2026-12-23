@@ -321,7 +321,6 @@ extern ECORE_API float ps_r4_native_bloom_threshold;
 extern ECORE_API int ps_r4_reflex;
 extern ECORE_API int ps_r4_low_latency; // 0 = Off, 1 = On (DXGI Waitable Swapchain, max latency 2), 2 = Ultra (max latency 1)
 extern ECORE_API int ps_r4_native_preset;
-extern ECORE_API int ps_r4_classic_effects; // 0 = an effect that is off in Advanced Graphics stays off, 1 = its SSS or vanilla version runs instead
 extern ECORE_API int ps_r4_native_exposure;
 extern ECORE_API float ps_r4_native_interior_darkness;
 extern ECORE_API int ps_r4_native_shadow_stab;
@@ -330,9 +329,6 @@ extern ECORE_API float ps_r4_volumetric_multiscatter;
 extern ECORE_API float ps_r4_volumetric_height_fog;
 extern ECORE_API int ps_r4_clustered_lights;
 extern ECORE_API int ps_r4_static_shadow_cache;
-// May the SSS and vanilla versions of the Advanced Graphics effects run
-inline bool ClassicEffects() { return !ps_r4_native_graphics || ps_r4_classic_effects; }
-inline bool ClassicFog() { return !ps_r4_native_graphics || (!ps_r4_volumetric_froxels && ps_r4_classic_effects); }
 extern ECORE_API int ps_r4_native_wind;
 extern ECORE_API float ps_r4_native_wind_strength;
 extern ECORE_API int ps_r__simd_avx2;

@@ -20,7 +20,6 @@ local TIERS = {
 	r4_native_graphics                = { 1, 1, 1, 1, 1 },
 	r4_native_exposure                = { 1, 1, 1, 1, 1 },
 	r4_native_shadow_stab             = { 1, 1, 1, 1, 1 },
-	r4_classic_effects                = { 0, 1, 1, 1, 1 },
 	r4_clustered_lights               = { 0, 1, 1, 1, 1 },
 	r4_native_bloom                   = { 0, 1, 1, 1, 1 },
 	r4_native_wind                    = { 0, 1, 1, 1, 1 },
@@ -122,7 +121,6 @@ local _full = filter_false(page {
 		},
 	},
 	list_bool { id = "r4_native_graphics", def = "1" },
-	get_item_if_exists(list_bool { id = "r4_classic_effects", def = "1" }),
 	button {
 		id = "r4_optimize_legacy_btn",
 		functor_ui = on_optimize_legacy,

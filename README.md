@@ -149,7 +149,6 @@ Open the console with `~`.
 | :--- | :---: | :---: | :--- |
 | `r4_native_graphics` | 0 to 1 | 1 | Built-in graphics effects |
 | `r4_native_preset` | 1 to 5 | 3 | Quality preset, from Very Low to Ultra |
-| `r4_classic_effects` | 0 to 1 | 1 | Runs the older SSS or vanilla version of effects you turn off |
 | `r4_upscaler` | 0 to 3 | 1 | 0 off, 1 TAA, 2 DLSS, 3 FSR |
 | `r__mt_decouple` | 0 to 1 | 1 | Dedicated render thread |
 | `r4_low_latency` | 0 to 2 | 1 | Low latency mode |
