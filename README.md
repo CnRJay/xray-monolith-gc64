@@ -292,6 +292,19 @@ Download the <code>ProfiledDX11</code> build, open the console (<code>~</code>),
 
 ---
 
+## Support the Project
+
+<div align="center">
+
+NextRay Engine is free, and every feature stays free for everyone.<br />
+If it made your time in the Zone smoother and you'd like to buy me a coffee, you can do that here.
+
+<a href="https://ko-fi.com/cnrjay"><img src="https://storage.ko-fi.com/cdn/kofi5.png?v=6" height="40" alt="Buy me a coffee on Ko-fi" /></a>
+
+</div>
+
+---
+
 ## Credits & License
 
 - **X-Ray Monolith**: [TheMrDemonized](https://github.com/themrdemonized/xray-monolith)
