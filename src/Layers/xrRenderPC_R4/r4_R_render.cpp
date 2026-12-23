@@ -527,7 +527,7 @@ void CRender::ExtractFrame()
 	if (scope_svp_enabled || scope_debug >= 2)
 		svp_snapshot_hud_geom();
 
-	if (scope_svp_enabled && g_pGamePersistent &&
+	if (scope_svp_enabled && !Device.m_SecondViewport.svp_alt_sight && g_pGamePersistent &&
 		(g_pGamePersistent->m_pGShaderConstants->hud_params.y > 0.005f
 			|| (g_pGamePersistent->m_pGShaderConstants->hud_params.x > 0.05f
 				&& !GMBase.RGraph.mapScopeHUDSorted.empty())))
@@ -1282,7 +1282,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 			if (!preExtracted)
 			{
 				svp_stats::cpu_begin(svp_stats::CPU_HUD);
-				if (scope_svp_enabled && g_pGamePersistent &&
+				if (scope_svp_enabled && !Device.m_SecondViewport.svp_alt_sight && g_pGamePersistent &&
 					(g_pGamePersistent->m_pGShaderConstants->hud_params.y > 0.005f
 						|| (g_pGamePersistent->m_pGShaderConstants->hud_params.x > 0.05f
 							&& !GMBase.RGraph.mapScopeHUDSorted.empty())))
@@ -1778,8 +1778,9 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted)
 				GMBase.r_dsgraph_render_cam_ui();
 		}
 
-		if (TargetMain->rt_Position && TargetMain->rt_Position->pTexture)
-			RCache.override_Texture(s_rtNamePosHudUi, TargetMain->rt_Position->pTexture);
+		// Keep $user$position bound to display-res rt_upscaled_pos through 2D UI so post-combine
+		// display-res shaders (e.g. 3DSS s3ds_scope_late) read stashed marks at display resolution;
+		// TargetMain->SetActive() restores $user$position to rt_Position at the start of the next frame.
 	}
 }
 namespace

@@ -1636,7 +1636,8 @@ void CRenderTarget::phase_3DSSReticle()
 	const auto& rt_eyepiece = on_rt ? Device.m_rt_view.svp_eyepiece : Device.m_SecondViewport.eyepiece;
 	const auto& rt_objective = on_rt ? Device.m_rt_view.svp_objective : Device.m_SecondViewport.objective;
 	const bool svp = Device.IsRenderSVPActive() && RImplementation.TargetSVP;
-	const bool has_lens = !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty() && rt_eyepiece.radius > EPS;
+	const bool alt_sight = on_rt ? Device.m_rt_view.svp_alt_sight : Device.m_SecondViewport.svp_alt_sight;
+	const bool has_lens = !alt_sight && !RImplementation.GMBase.RGraph.mapScopeHUDSorted.empty() && rt_eyepiece.radius > EPS;
 
 	// pip [SVP-RET] reticle pipeline diag, dumps the capture maps before the draws consume them
 	{
@@ -1998,6 +1999,7 @@ void CRenderTarget::phase_3DSSReticle()
 	static const shared_str s_rtNameSceneFinal(r2_RT_scene_final);
 	static const shared_str s_rtNameUpscaledPos(r2_RT_upscaled_pos);
 	static const shared_str s_rtNameUpscaledHeat(r2_RT_upscaled_heat);
+	static const shared_str s_rtNameHeat(r2_RT_heat);
 	static const shared_str s_rtNameGenericTemp("$user$generic_temp");
 	static const shared_str s_rtNameGeneric2(r2_RT_generic2);
 	if (colorCopyRt && colorCopyRt->pTexture)
@@ -2010,6 +2012,8 @@ void CRenderTarget::phase_3DSSReticle()
 	{
 		RCache.override_Texture(s_rtNameGenericTemp, colorCopyRt->pTexture);
 		RCache.override_Texture(s_rtNameGeneric2, posCopyRt->pTexture);
+		if (heatRt && heatRt->pTexture)
+			RCache.override_Texture(s_rtNameHeat, heatRt->pTexture);
 	}
 
 	u_setrt(outColorRt, outPosRt, 0, outZB);
@@ -2064,6 +2068,12 @@ void CRenderTarget::phase_3DSSReticle()
 			RCache.override_Texture(s_rtNameGenericTemp, rt_Generic_temp->pTexture);
 		if (rt_Generic_2 && rt_Generic_2->pTexture)
 			RCache.override_Texture(s_rtNameGeneric2, rt_Generic_2->pTexture);
+		const bool keepScaledHeat = (rt_upscaled_heat && rt_upscaled_heat->pTexture
+			&& (ps_r2_heatvision > 0 || ps_r2_nightvision > 0));
+		if (keepScaledHeat)
+			RCache.override_Texture(s_rtNameHeat, rt_upscaled_heat->pTexture);
+		else if (rt_Heat && rt_Heat->pTexture)
+			RCache.override_Texture(s_rtNameHeat, rt_Heat->pTexture);
 	}
 
 	// the capture maps clear at the main-pass combine tail now, past every consumer, the frame-start
