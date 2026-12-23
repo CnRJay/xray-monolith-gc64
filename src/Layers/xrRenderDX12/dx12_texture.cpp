@@ -363,6 +363,9 @@ namespace xrDX12
 			return;
 
 		std::lock_guard<std::mutex> lock(m_onDemandMutex);
+		if (!m_onDemandLoaded.load(std::memory_order_acquire) ||
+			s_onDemandTick.load(std::memory_order_relaxed) - m_onDemandLastUse.load(std::memory_order_relaxed) < kIdleFrames)
+			return;
 		m_onDemandLoaded.store(false, std::memory_order_release);
 		m_onDemandRequested.store(false, std::memory_order_relaxed);
 		const uint32_t w = m_width, h = m_height;
@@ -1269,9 +1272,17 @@ namespace xrDX12
 		CDx12Texture::AdvanceOnDemandTick();
 		std::lock_guard<std::mutex> lock(m_mutex);
 		const uint64_t retireFence = CDx12Device::Instance().GetCurrentFrameFenceTarget();
-		for (auto& w : m_skies)
-			if (auto t = w.lock())
-				t->ReleaseIfIdle(retireFence);
+		m_skies.erase(
+			std::remove_if(m_skies.begin(), m_skies.end(),
+				[retireFence](const std::weak_ptr<CDx12Texture>& w)
+				{
+					auto t = w.lock();
+					if (!t)
+						return true;
+					t->ReleaseIfIdle(retireFence);
+					return false;
+				}),
+			m_skies.end());
 	}
 
 	void CDx12TextureManager::Shutdown()
