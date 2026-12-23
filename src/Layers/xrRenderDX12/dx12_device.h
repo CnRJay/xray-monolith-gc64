@@ -65,6 +65,7 @@ namespace xrDX12
 		bool                       IsAsyncComputeAvailable() const;
 		ID3D12GraphicsCommandList* BeginAsyncComputeFromDirect();
 		uint64_t                   EndAsyncCompute();
+		void                       SyncDirectAfterAsyncFence(uint64_t targetFence);
 		void                       SyncDirectAfterAsyncCompute();
 		bool                       HasPendingAsyncCompute() const { return m_pendingAsyncFence != 0; }
 		uint64_t                   GetPendingAsyncFence() const { return m_pendingAsyncFence; }

@@ -1588,14 +1588,15 @@ namespace xrDX12
 		return asyncFence;
 	}
 
-	void CDx12Device::SyncDirectAfterAsyncCompute()
+	void CDx12Device::SyncDirectAfterAsyncFence(uint64_t targetFence)
 	{
-		if (m_pendingAsyncFence == 0 || !m_frameActive.load(std::memory_order_acquire) || !m_directCmdList)
+		if (targetFence == 0 || targetFence <= m_directWaitedAsyncFence ||
+			!m_frameActive.load(std::memory_order_acquire) || !m_directCmdList)
 			return;
 
 		PIX_EVENT(ASYNC_COMPUTE_WAIT);
 
-		// Flush overlapped Direct batch #2 so it runs concurrently with AsyncCompute before Direct waits
+		// Flush overlapped Direct batch so it runs concurrently with AsyncCompute before Direct waits
 		FlushBarriers(m_directCmdList.Get());
 		HRESULT hr = m_directCmdList->Close();
 		if (SUCCEEDED(hr))
@@ -1606,15 +1607,17 @@ namespace xrDX12
 		}
 		else
 		{
-			Msg("! [DX12-ASYNC] SyncDirectAfterAsyncCompute: m_directCmdList->Close() FAILED hr=0x%08X", hr);
+			Msg("! [DX12-ASYNC] SyncDirectAfterAsyncFence: m_directCmdList->Close() FAILED hr=0x%08X", hr);
 			if (m_debugLayerEnabled)
 				DrainDebugInfoQueue();
 		}
 
-		// Hardware GPU-side fence wait: Direct waits for AsyncCompute before reading Async outputs
-		WaitQueueOnFence(EQueueType::Direct, EQueueType::AsyncCompute, m_pendingAsyncFence);
-		m_directWaitedAsyncFence = m_pendingAsyncFence;
-		m_pendingAsyncFence = 0;
+		// Hardware GPU-side fence wait: Direct waits only for targetFence so later async passes (e.g. Froxels) stay overlapped
+		WaitQueueOnFence(EQueueType::Direct, EQueueType::AsyncCompute, targetFence);
+		if (targetFence > m_directWaitedAsyncFence)
+			m_directWaitedAsyncFence = targetFence;
+		if (m_pendingAsyncFence <= m_directWaitedAsyncFence)
+			m_pendingAsyncFence = 0;
 
 		// Reopen Direct cmdList on same per-frame allocator for consumer passes
 		hr = m_directCmdList->Reset(m_directAllocators[m_frameIndex].Get(), nullptr);
@@ -1625,11 +1628,17 @@ namespace xrDX12
 		}
 		else
 		{
-			Msg("! [DX12-ASYNC] SyncDirectAfterAsyncCompute: m_directCmdList->Reset() FAILED hr=0x%08X", hr);
+			Msg("! [DX12-ASYNC] SyncDirectAfterAsyncFence: m_directCmdList->Reset() FAILED hr=0x%08X", hr);
 			if (m_debugLayerEnabled)
 				DrainDebugInfoQueue();
 		}
 		CDx12Backend::Instance().InvalidateBoundPipeline();
+	}
+
+	void CDx12Device::SyncDirectAfterAsyncCompute()
+	{
+		if (m_pendingAsyncFence != 0)
+			SyncDirectAfterAsyncFence(m_pendingAsyncFence);
 	}
 
 	ID3D12GraphicsCommandList* CDx12Device::BeginAsyncCopyBatch(uint32_t& outSlot)

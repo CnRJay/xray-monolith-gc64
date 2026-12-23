@@ -1779,10 +1779,10 @@ void CRenderTarget::phase_combine()
 		CDxrManagerDX12::Instance().HasAoThisFrame() && hasHiZ && posRt != nullptr);
 	const bool use_native_gtao = (!use_dxr_ao && ps_r4_native_graphics && ps_r4_native_gtao && hasHiZ && posRt != nullptr);
 	bool native_gtao_consumed_in_combine1 = false;
-	// AO may still be running on the async queue
-	if (auto& dev = xrDX12::CDx12Device::Instance(); dev.HasPendingAsyncCompute() && !dev.HasDirectWaitedFor(m_asyncAoGiFence))
+	// AO may still be running on the async queue; wait only on m_asyncAoGiFence so Froxels stay overlapped with combine/SSR/water
+	if (auto& dev = xrDX12::CDx12Device::Instance(); m_asyncAoGiFence != 0 && !dev.HasDirectWaitedFor(m_asyncAoGiFence))
 	{
-		dev.SyncDirectAfterAsyncCompute();
+		dev.SyncDirectAfterAsyncFence(m_asyncAoGiFence);
 		RCache.MarkRTDirty();
 	}
 	bool ssfx_PrevPos_Required = false;
