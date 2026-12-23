@@ -80,7 +80,6 @@ public:
 	std::vector<std::vector<u8>> CopyBytecodes();
 #endif
 
-	bool IsCollecting() const { return m_collecting; }
 	bool IsInitialized() const { return m_initialized; }
 	bool IsGBufferStereographic() const { return m_gbufStereographic; }
 	bool IsGBufferHemiSq() const { return m_gbufHemiSq; }
@@ -196,8 +195,6 @@ private:
 		const D3D_SHADER_MACRO* pDefines,
 		DWORD compileFlags,
 		u64 settingsSig);
-	std::vector<std::string> ScanModels();
-	void CollectModelShaders(u64 settingsSig);
 	static u64 ComputeManifestEntryId(const SManifestEntry& e);
 
 	// Disk persistence & legacy cleanup
@@ -213,8 +210,6 @@ private:
 	static bool AtomicWriteFile(LPCSTR finalPath, const std::vector<u8>& bytes);
 
 	bool m_initialized = false;
-	bool m_collected = false;  // models already gone through for the current options
-	bool m_collecting = false; // shaders are only listed, not compiled
 	bool m_gbufStereographic = false;
 	bool m_gbufHemiSq = false;
 	u32 m_gpuVendorId = 0;
@@ -243,5 +238,4 @@ private:
 	std::mutex m_manifestMutex;
 	std::vector<SManifestEntry> m_manifest;
 	std::unordered_set<u64> m_manifestIds;
-	std::unordered_set<SKey, SKeyHash> m_failedKeys; // not worth retrying this session
 };
