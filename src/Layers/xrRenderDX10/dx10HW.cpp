@@ -780,6 +780,13 @@ void CHW::DestroyDevice()
 
     _SHOW_REF("refCount:SECRET_P_BASE_RT", SECRET_P_BASE_RT);
     _RELEASE(SECRET_P_BASE_RT);
+#if defined(USE_DX11)
+    if (pContext)
+    {
+        pContext->ClearState();
+        pContext->Flush();
+    }
+#endif
 	//#ifdef DEBUG
     //	_SHOW_REF				("refCount:dwDebugSB",dwDebugSB);
     //	_RELEASE				(dwDebugSB);
