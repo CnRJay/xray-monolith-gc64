@@ -76,28 +76,33 @@ namespace
 		}
 
 		const uint32_t rem = payloadLen & 63u;
-		uint8_t tail[64]{};
-		if (rem > 0)
-			memcpy(tail, payload + numFullBlocks * 64u, rem);
-		tail[rem] = 0x80u;
-
 		const uint32_t bitLen = payloadLen << 3;
+		const uint32_t w15 = (bitLen >> 2) | 1u;
 		if (rem >= 56u)
 		{
+			uint8_t tail[64]{};
+			memcpy(tail, payload + numFullBlocks * 64u, rem);
+			tail[rem] = 0x80u;
 			uint32_t block[16];
 			memcpy(block, tail, 64);
 			DxbcMd5Block(outHash, block);
 			uint32_t finalBlock[16]{};
 			finalBlock[0] = bitLen;
-			finalBlock[15] = (bitLen >> 2) | 1u;
+			finalBlock[15] = w15;
 			DxbcMd5Block(outHash, finalBlock);
 		}
 		else
 		{
+			// DXBC's modified MD5 places bitLen in word 0, shifts the remaining bytes to byte offset 4,
+			// appends 0x80 at (4 + rem), and stores ((payloadLen << 1) | 1) in word 15.
+			uint8_t tail[64]{};
+			memcpy(tail, &bitLen, 4);
+			if (rem > 0)
+				memcpy(tail + 4, payload + numFullBlocks * 64u, rem);
+			tail[4 + rem] = 0x80u;
 			uint32_t finalBlock[16];
 			memcpy(finalBlock, tail, 64);
-			finalBlock[14] = bitLen;
-			finalBlock[15] = (bitLen >> 2) | 1u;
+			finalBlock[15] = w15;
 			DxbcMd5Block(outHash, finalBlock);
 		}
 	}
