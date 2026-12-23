@@ -1310,10 +1310,16 @@ static class ssfx_jitter : public R_constant_setup
 			if (engineTemporalActive)
 			{
 				float jx = 0.0f, jy = 0.0f;
-				// Native 100% TAA uses a tight 4-phase RGSS sub-pixel jitter (4-frame lock-in,
-				// razor-sharp textures & diagonal wires) while DLSS/FSR keep full 16-phase Halton.
+				// Native 100% TAA uses a tight 4-phase RGSS sub-pixel jitter; FSR 3.1 uses exact
+				// ffxFsr3UpscalerGetJitterPhaseCount(renderW, displayW) Halton phases; DLSS uses 16-phase Halton.
 				if (ps_r4_upscaler == 1)
 					GetNativeTaaJitterPx(f, jx, jy);
+				else if (ps_r4_upscaler == 3)
+				{
+					const u32 dispW = (RImplementation.TargetMain && RImplementation.TargetMain->DisplayWidth > 0)
+						? RImplementation.TargetMain->DisplayWidth : w;
+					GetFsr3JitterPx(f, w, dispW, jx, jy);
+				}
 				else
 					GetUpscalerHalton16Px(f, jx, jy);
 				// DirectX / Streamline / FSR projection jitter convention:

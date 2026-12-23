@@ -375,6 +375,28 @@ inline void GetUpscalerHalton16Px(u32 frameIndex, float& outJx, float& outJy)
 	outJy = kJy[idx];
 }
 
+// Exact AMD FSR 3.1 Halton (2, 3) sub-pixel jitter sequence matching ffxFsr3UpscalerGetJitterPhaseCount
+// and ffxFsr3UpscalerGetJitterOffset so FSR's internal JitterSequenceLength() and lock lifetime match 1:1.
+inline void GetFsr3JitterPx(u32 frameIndex, u32 renderW, u32 displayW, float& outJx, float& outJy)
+{
+	const float ratio = (renderW > 0u && displayW > renderW) ? (float(displayW) / float(renderW)) : 1.0f;
+	const u32 phaseCount = _max(8u, u32(8.0f * ratio * ratio));
+	auto halton = [](u32 idx, u32 base) -> float
+	{
+		float f = 1.0f, r = 0.0f;
+		while (idx > 0u)
+		{
+			f /= float(base);
+			r += f * float(idx % base);
+			idx /= base;
+		}
+		return r;
+	};
+	const u32 seqIdx = (frameIndex % phaseCount) + 1u;
+	outJx = halton(seqIdx, 2u) - 0.5f;
+	outJy = halton(seqIdx, 3u) - 0.5f;
+}
+
 // Tight 4-phase Rotated Grid (RGSS) sub-pixel jitter in [-0.28125, +0.28125] px for Native TAA.
 // Converges in 4 frames with zero DC bias and 4 distinct X & Y sub-pixel coordinates for clean
 // diagonal power-line/wire AA while keeping a tight ~0.296 px radius so textures stay sharp.

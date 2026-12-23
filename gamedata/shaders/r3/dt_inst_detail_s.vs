@@ -32,6 +32,9 @@ v2p_flat main(dt_v_detail v, uint instance_id : SV_InstanceID)
 	float3 orig = mul((float3x3)m_WV, normalize(norm));
 
 #ifdef DT_HAS_SSS_MV
+	O.vel_curr = O.hpos;
+	O.vel_prev = mul(m_vp_prev, pos);
+
 	// TAA Jitter
 	O.hpos.xy = ssfx_taa_jitter(O.hpos);
 #endif

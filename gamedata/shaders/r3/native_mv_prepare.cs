@@ -111,18 +111,15 @@ void main(uint3 tid : SV_DispatchThreadID)
     float reactive = max(lensMask, effectDelta);
     float comp = max(lensMask, saturate(effectDelta * 0.90f));
 
-    // 2. Alpha-tested swaying tree branches & leaves (SSS/Atmos write TAAMask = -1 and omit wind delta in vel_prev)
+    // 2. Alpha-tested swaying tree branches & leaves (SSS/Atmos write TAAMask = -1 and omit wind delta in vel_prev):
+    //    Only apply gentle motion-gated reactivity when actually moving so stationary branches keep full FSR 3.1
+    //    thin-feature pixel locks without shimmering. Never put grass (isFlora) in reactive or comp masks:
+    //    grass writes real depth and per-vertex wind/bender motion vectors, and non-zero reactive/comp masks
+    //    destroy FSR 3.1's pixel lock and make sub-pixel grass blades dance across Halton jitter phases.
     if (isTreeBranch)
     {
-        reactive = max(reactive, 0.45f);
-        comp = max(comp, 0.32f);
-    }
-    else if (isFlora)
-    {
-        // Dithered wind-swaying grass/foliage: mild motion-scaled reactivity stops grass smearing during turns/breezes
-        float floraR = 0.16f + 0.24f * saturate(mvPx * 0.15f);
-        reactive = max(reactive, floraR);
-        comp = max(comp, floraR * 0.65f);
+        float branchR = 0.25f * smoothstep(0.35f, 2.5f, mvPx);
+        reactive = max(reactive, branchR);
     }
 
     // 3. Water surfaces (animated ripples/refraction/reflections)
