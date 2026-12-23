@@ -514,6 +514,7 @@ public:
 	void EndUI3DIconAtlas() override;
 	void FlushUI3DIconAtlas() override;
 	void ReplayUI3DDirect(u32 batch_idx) override;
+	void PreRenderHOM() override { HOM.MT_RENDER(); }
 	void EndDecoupledFrame() override;
 
 	void renderGBuffer(bool clearGraph, bool preExtracted = false);

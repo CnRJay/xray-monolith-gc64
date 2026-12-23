@@ -858,9 +858,7 @@ void CRenderDevice::on_idle()
 			XRay::Engine::CalculateBonesThread();
 		secondary_tasks.run(&XRay::Engine::GameThread);
 
-		// Sync barrier: join Frame N-1 Render Thread and Frame N secondary game tasks.
-		FlushRenderThread();
-
+		// Join Frame N secondary game/bone tasks while the Render Thread is still executing Frame N-1.
 		if (record)
 			frame_record.join[0] = CPU::QPC();
 		{
@@ -883,41 +881,15 @@ void CRenderDevice::on_idle()
 		if (psLua_ParallelGC_debug && psLua_ParallelGC && Device.LuaGCDebug)
 			Device.LuaGCDebug();
 
-		if (m_rt_needs_reset.exchange(false, std::memory_order_acq_rel))
-		{
-			Reset();
-			return;
-		}
-
-		// Safe sync window: both threads are quiescent. Drain deferred deletions from Frame N-1.
-		if (Device.ModelDefferClear)
-			Device.ModelDefferClear();
-		{
-			PROF_EVENT("seqParallelBeforRender", PROF_CAT(GameLogic));
-			xrCriticalSectionGuard guard(&Device.seqParallelBeforRenderCS);
-			for (size_t it = 0; it < Device.seqParallelBeforRender.size(); ++it)
-			{
-				auto Callback = Device.seqParallelBeforRender[it];
-				if (Callback)
-					Callback();
-			}
-			Device.seqParallelBeforRender.clear();
-		}
-
-		if (g_pGamePersistent != nullptr)
-		{
-			PROF_EVENT("Update Particles", PROF_CAT(VFX));
-			g_pGamePersistent->UpdateParticles();
-		}
-		secondary_tasks.run(&XRay::Engine::PreRenderThread);
-
+		// Compute Frame N camera/HUD/wind matrices and kick off CPU-only HOM software occlusion
+		// rasterization BEFORE waiting for the Render Thread, shrinking the RT idle bubble.
+		// (m_pRender->SetCacheXform touches RCache and is deferred until after FlushRenderThread.)
 		START_PROFILE("Matrices", PROF_CAT(Camera));
 		mFullTransform.mul(mProject, mView);
 		mFullTransformHud.mul(mProjectHud, mView);
 		mFullTransformCam.mul(mProjectCam, mView);
 		mFullTransformCamAttached.mul(mProjectCamAttached, mView);
 		mFullTransform3DIcons.mul(mProject3DIcons, mView);
-		m_pRender->SetCacheXform(mView, mProject);
 
 		Device.matrices_previous[0] = Device.matrices[0];
 		Device.matrices_previous[1] = Device.matrices[1];
@@ -974,6 +946,45 @@ void CRenderDevice::on_idle()
 		mProject_saved = mProject;
 		STOP_PROFILE;
 
+		secondary_tasks.run([]()
+		{
+			if (::Render)
+				::Render->PreRenderHOM();
+		});
+
+		// Sync barrier: join Frame N-1 Render Thread (HOM rasterization runs concurrently in the background).
+		FlushRenderThread();
+
+		if (m_rt_needs_reset.exchange(false, std::memory_order_acq_rel))
+		{
+			secondary_tasks.wait();
+			Reset();
+			return;
+		}
+
+		m_pRender->SetCacheXform(mView, mProject);
+
+		// Safe sync window: Render Thread is quiescent. Drain deferred deletions from Frame N-1.
+		if (Device.ModelDefferClear)
+			Device.ModelDefferClear();
+		{
+			PROF_EVENT("seqParallelBeforRender", PROF_CAT(GameLogic));
+			xrCriticalSectionGuard guard(&Device.seqParallelBeforRenderCS);
+			for (size_t it = 0; it < Device.seqParallelBeforRender.size(); ++it)
+			{
+				auto Callback = Device.seqParallelBeforRender[it];
+				if (Callback)
+					Callback();
+			}
+			Device.seqParallelBeforRender.clear();
+		}
+
+		if (g_pGamePersistent != nullptr)
+		{
+			PROF_EVENT("Update Particles", PROF_CAT(VFX));
+			g_pGamePersistent->UpdateParticles();
+		}
+		secondary_tasks.run(&XRay::Engine::PreRenderThread);
 		secondary_tasks.run(&XRay::Engine::PreRenderPostTransformsThread);
 
 		// Snapshot + Scene Extraction on Main Thread + TBB (while Rain/Particles/Details finish in parallel).
