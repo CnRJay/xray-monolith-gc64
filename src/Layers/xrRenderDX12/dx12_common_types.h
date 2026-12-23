@@ -113,6 +113,24 @@ typedef ID3DDeviceContext           ID3D11DeviceContext;
 #define D3D_USAGE_DYNAMIC                       2u
 #define D3D_USAGE_STAGING                       3u
 
+#define D3D10_BIND_SHADER_RESOURCE              0x8u
+#define D3D10_BIND_RENDER_TARGET                0x20u
+#define D3D_BIND_SHADER_RESOURCE                0x8u
+#define D3D_BIND_RENDER_TARGET                  0x20u
+
+struct D3D_TEXTURE3D_DESC
+{
+	UINT        Width;
+	UINT        Height;
+	UINT        Depth;
+	UINT        MipLevels;
+	DXGI_FORMAT Format;
+	UINT        Usage;
+	UINT        BindFlags;
+	UINT        CPUAccessFlags;
+	UINT        MiscFlags;
+};
+
 #define D3D_CULL_NONE                           D3D12_CULL_MODE_NONE
 #define D3D_CULL_FRONT                          D3D12_CULL_MODE_FRONT
 #define D3D_CULL_BACK                           D3D12_CULL_MODE_BACK
@@ -340,7 +358,56 @@ inline UINT D3DXGetFVFVertexSize(DWORD FVF)
 	return D3DXGetDeclVertexSize(decl, 0);
 }
 
-// Pure-C++ 4x4 matrix inverse (replaces legacy d3dx9 D3DXMatrixInverse with zero SDK dependency)
+// Pure-C++ 4x4 matrix & vector helpers (replaces legacy d3dx9 math with zero SDK dependency)
+struct D3DXVECTOR3
+{
+	float x, y, z;
+	D3DXVECTOR3() = default;
+	D3DXVECTOR3(float _x, float _y, float _z) : x(_x), y(_y), z(_z) {}
+};
+
+struct D3DXVECTOR4
+{
+	float x, y, z, w;
+	D3DXVECTOR4() = default;
+	D3DXVECTOR4(float _x, float _y, float _z, float _w) : x(_x), y(_y), z(_z), w(_w) {}
+};
+
+typedef uint16_t D3DXFLOAT16;
+
+inline D3DXFLOAT16* D3DXFloat32To16Array(D3DXFLOAT16* pOut, const float* pIn, UINT n)
+{
+	if (!pOut || !pIn)
+		return pOut;
+	for (UINT i = 0; i < n; ++i)
+	{
+		uint32_t f = 0;
+		std::memcpy(&f, &pIn[i], sizeof(uint32_t));
+		const uint32_t sign = (f >> 16) & 0x8000u;
+		const int32_t exp = int32_t((f >> 23) & 0xFFu) - 127 + 15;
+		uint32_t mant = f & 0x007FFFFFu;
+		if (exp <= 0)
+		{
+			if (exp < -10)
+				pOut[i] = static_cast<uint16_t>(sign);
+			else
+			{
+				mant = (mant | 0x00800000u) >> (14 - exp);
+				pOut[i] = static_cast<uint16_t>(sign | mant);
+			}
+		}
+		else if (exp >= 31)
+		{
+			pOut[i] = static_cast<uint16_t>(sign | 0x7C00u);
+		}
+		else
+		{
+			pOut[i] = static_cast<uint16_t>(sign | (uint32_t(exp) << 10) | (mant >> 13));
+		}
+	}
+	return pOut;
+}
+
 struct D3DXMATRIX
 {
 	union
@@ -355,7 +422,68 @@ struct D3DXMATRIX
 		float m[4][4];
 		float v[16];
 	};
+
+	D3DXMATRIX operator*(const D3DXMATRIX& rhs) const
+	{
+		D3DXMATRIX out{};
+		for (int r = 0; r < 4; ++r)
+		{
+			for (int c = 0; c < 4; ++c)
+			{
+				out.m[r][c] =
+					m[r][0] * rhs.m[0][c] +
+					m[r][1] * rhs.m[1][c] +
+					m[r][2] * rhs.m[2][c] +
+					m[r][3] * rhs.m[3][c];
+			}
+		}
+		return out;
+	}
 };
+
+inline D3DXMATRIX* D3DXMatrixIdentity(D3DXMATRIX* pOut)
+{
+	if (!pOut) return nullptr;
+	std::memset(pOut, 0, sizeof(D3DXMATRIX));
+	pOut->_11 = pOut->_22 = pOut->_33 = pOut->_44 = 1.0f;
+	return pOut;
+}
+
+inline D3DXMATRIX* D3DXMatrixScaling(D3DXMATRIX* pOut, float sx, float sy, float sz)
+{
+	if (!pOut) return nullptr;
+	D3DXMatrixIdentity(pOut);
+	pOut->_11 = sx;
+	pOut->_22 = sy;
+	pOut->_33 = sz;
+	return pOut;
+}
+
+inline D3DXMATRIX* D3DXMatrixTranslation(D3DXMATRIX* pOut, float x, float y, float z)
+{
+	if (!pOut) return nullptr;
+	D3DXMatrixIdentity(pOut);
+	pOut->_41 = x;
+	pOut->_42 = y;
+	pOut->_43 = z;
+	return pOut;
+}
+
+inline float D3DXVec3Length(const D3DXVECTOR3* pV)
+{
+	return pV ? sqrtf(pV->x * pV->x + pV->y * pV->y + pV->z * pV->z) : 0.0f;
+}
+
+inline D3DXVECTOR4* D3DXVec3Transform(D3DXVECTOR4* pOut, const D3DXVECTOR3* pV, const D3DXMATRIX* pM)
+{
+	if (!pOut || !pV || !pM) return nullptr;
+	const float x = pV->x, y = pV->y, z = pV->z;
+	pOut->x = x * pM->_11 + y * pM->_21 + z * pM->_31 + pM->_41;
+	pOut->y = x * pM->_12 + y * pM->_22 + z * pM->_32 + pM->_42;
+	pOut->z = x * pM->_13 + y * pM->_23 + z * pM->_33 + pM->_43;
+	pOut->w = x * pM->_14 + y * pM->_24 + z * pM->_34 + pM->_44;
+	return pOut;
+}
 
 inline D3DXMATRIX* D3DXMatrixInverse(D3DXMATRIX* pOut, float* pDeterminant, const D3DXMATRIX* pM)
 {

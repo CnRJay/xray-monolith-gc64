@@ -269,6 +269,7 @@ private:
 	void LoadPortals(IReader* fs);
 	void LoadSectors(IReader* fs);
 	void LoadSWIs(CStreamReader* fs);
+	void Load3DFluid();
 
 public:
 	IRender_Sector* rimp_detectSector(Fvector& P, Fvector& D);

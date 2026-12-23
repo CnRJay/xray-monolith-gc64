@@ -4,7 +4,9 @@
 #include "../xrRenderPC_R4/r4_shader_cache.h"
 #include "../xrRender/ResourceManager.h"
 #include "../xrRender/FBasicVisual.h"
+#include "../xrRender/FHierrarhyVisual.h"
 #include "../xrRender/dxRenderDeviceRender.h"
+#include "../xrRenderDX10/3DFluid/dx103DFluidVolume.h"
 #include "../xrRenderDX12/dx12_buffer_utils.h"
 #include "../xrRenderDX12/dx12_texture.h"
 #include "../xrRenderDX12/dx12_device.h"
@@ -448,6 +450,7 @@ void CRender::level_Load(IReader* fs)
 	stageTimer.Start();
 	g_pGamePersistent->LoadTitle();
 	LoadSectors(fs);
+	Load3DFluid();
 	msSectors = stageTimer.GetElapsed_ms();
 
 	// 7. HOM / Intel MOC Occlusion
@@ -799,4 +802,38 @@ void CRender::LoadSWIs(CStreamReader* base_fs)
 		fs->r(swi.sw, sizeof(FSlideWindow) * swi.count);
 	}
 	fs->close();
+}
+
+void CRender::Load3DFluid()
+{
+	if (!RImplementation.o.volumetricfog)
+		return;
+
+	string_path fn_game;
+	if (FS.exist(fn_game, "$level$", "level.fog_vol"))
+	{
+		IReader* F = FS.r_open(fn_game);
+		u16 version = F->r_u16();
+
+		if (version == 3)
+		{
+			u32 cnt = F->r_u32();
+			for (u32 i = 0; i < cnt; ++i)
+			{
+				dx103DFluidVolume* pVolume = xr_new<dx103DFluidVolume>();
+				pVolume->Load("", F, 0);
+
+				CSector* pSector = (CSector*)detectSector(pVolume->getVisData().sphere.P);
+				VERIFY(pSector);
+
+				dxRender_Visual* pRoot = pSector->root();
+				VERIFY(pRoot);
+				VERIFY(pRoot->getType() == MT_HIERRARHY);
+
+				((FHierrarhyVisual*)pRoot)->children.push_back(pVolume);
+			}
+		}
+
+		FS.r_close(F);
+	}
 }

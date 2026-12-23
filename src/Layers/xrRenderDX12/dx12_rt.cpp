@@ -222,6 +222,85 @@ namespace xrDX12
 		return true;
 	}
 
+	bool CDx12RenderTarget::CreateColor3D(const char* name, uint32_t width, uint32_t height, uint32_t depth,
+		DXGI_FORMAT format, const float clearColor[4])
+	{
+		if (width == 0 || height == 0 || depth == 0)
+			return false;
+
+		auto& dev = CDx12Device::Instance();
+		Destroy((m_alloc.IsValid() && dev.IsCreated() && dev.IsFrameActive()) ? dev.GetCurrentFrameFenceTarget() : 0);
+		m_name = name ? name : "RT_Color3D";
+
+		ID3D12Device* d3d = dev.GetDevice();
+		if (!d3d)
+			return false;
+
+		D3D12_RESOURCE_DESC desc{};
+		desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+		desc.Width = width;
+		desc.Height = height;
+		desc.DepthOrArraySize = static_cast<UINT16>(depth);
+		desc.MipLevels = 1;
+		desc.Format = format;
+		desc.SampleDesc.Count = 1;
+		desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+		desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+
+		D3D12_CLEAR_VALUE cv{};
+		cv.Format = format;
+		if (clearColor)
+		{
+			memcpy(cv.Color, clearColor, sizeof(cv.Color));
+		}
+		else
+		{
+			cv.Color[0] = 0.0f; cv.Color[1] = 0.0f; cv.Color[2] = 0.0f; cv.Color[3] = 0.0f;
+		}
+
+		wchar_t wname[128]{};
+		MultiByteToWideChar(CP_UTF8, 0, m_name.c_str(), -1, wname, 128);
+
+		if (!CDx12Allocator::Instance().CreateResource(
+			desc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON, &cv, m_alloc, wname))
+		{
+			return false;
+		}
+
+		m_rtvSlot = dev.GetRtvHeap().Allocate();
+		if (m_rtvSlot == kInvalidDescriptor)
+		{
+			Msg("! [DX12] CDx12RenderTarget::CreateColor3D('%s') failed: RTV heap exhausted!", m_name.c_str());
+			Destroy(0);
+			return false;
+		}
+		D3D12_RENDER_TARGET_VIEW_DESC rtvDesc{};
+		rtvDesc.Format = format;
+		rtvDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE3D;
+		rtvDesc.Texture3D.MipSlice = 0;
+		rtvDesc.Texture3D.FirstWSlice = 0;
+		rtvDesc.Texture3D.WSize = depth;
+		d3d->CreateRenderTargetView(m_alloc.resource, &rtvDesc, dev.GetRtvHeap().GetCpuHandle(m_rtvSlot));
+
+		m_srvIndex = dev.GetSrvUavHeap().Allocate();
+		D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+		srvDesc.Format = format;
+		srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
+		srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+		srvDesc.Texture3D.MipLevels = 1;
+		srvDesc.Texture3D.MostDetailedMip = 0;
+		dev.GetSrvUavHeap().WriteSrv(d3d, m_srvIndex.index, m_alloc.resource, &srvDesc);
+
+		m_width = width;
+		m_height = height;
+		m_mipLevels = 1;
+		m_format = format;
+		m_srvFormat = format;
+		m_isDepth = false;
+		m_state = EResourceState::Undefined;
+		return true;
+	}
+
 	bool CDx12RenderTarget::CreateDepthStencil(const char* name, uint32_t width, uint32_t height, DXGI_FORMAT dsvFormat,
 		float clearDepth, uint8_t clearStencil)
 	{

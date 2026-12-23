@@ -26,6 +26,9 @@ namespace xrDX12
 		bool CreateColor(const char* name, uint32_t width, uint32_t height, DXGI_FORMAT format,
 			bool allowUav = false, uint32_t mipLevels = 1, const float clearColor[4] = nullptr);
 
+		bool CreateColor3D(const char* name, uint32_t width, uint32_t height, uint32_t depth,
+			DXGI_FORMAT format, const float clearColor[4] = nullptr);
+
 		bool CreateDepthStencil(const char* name, uint32_t width, uint32_t height, DXGI_FORMAT dsvFormat,
 			float clearDepth = 1.0f, uint8_t clearStencil = 0);
 

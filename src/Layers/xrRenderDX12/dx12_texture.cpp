@@ -431,6 +431,98 @@ namespace xrDX12
 		return CreateFromRaw2D(width, height, DXGI_FORMAT_R8G8B8A8_UNORM, pixels, width * 4u, debugName);
 	}
 
+	bool CDx12Texture::CreateFromRaw1D(uint32_t width, DXGI_FORMAT fmt, const void* data, uint32_t dataSize, const wchar_t* debugName)
+	{
+		if (width == 0 || !data || dataSize == 0)
+			return false;
+
+		Destroy(0);
+
+		auto& dev = CDx12Device::Instance();
+		auto& alloc = CDx12Allocator::Instance();
+		ID3D12Device* d3d = dev.GetDevice();
+		if (!d3d)
+			return false;
+
+		D3D12_RESOURCE_DESC texDesc{};
+		texDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE1D;
+		texDesc.Width = width;
+		texDesc.Height = 1;
+		texDesc.DepthOrArraySize = 1;
+		texDesc.MipLevels = 1;
+		texDesc.Format = fmt;
+		texDesc.SampleDesc.Count = 1;
+		texDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+
+		if (!alloc.CreateResource(texDesc, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON, nullptr, m_gpuAlloc, debugName))
+			return false;
+
+		D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
+		UINT numRows = 0;
+		UINT64 rowSize = 0;
+		UINT64 totalBytes = 0;
+		d3d->GetCopyableFootprints(&texDesc, 0, 1, 0, &fp, &numRows, &rowSize, &totalBytes);
+
+		SGpuAllocation staging;
+		void* mapped = nullptr;
+		if (!alloc.CreateStagingBuffer(totalBytes, staging, &mapped))
+		{
+			m_gpuAlloc.Reset();
+			return false;
+		}
+
+		const size_t copyBytes = static_cast<size_t>(std::min<UINT64>(dataSize, rowSize));
+		memcpy(static_cast<uint8_t*>(mapped) + fp.Offset, data, copyBytes);
+		staging.resource->Unmap(0, nullptr);
+
+		bool inlineOnFrame = false;
+		ID3D12GraphicsCommandList* cmd = dev.BeginUploadCommands(inlineOnFrame);
+		if (!cmd)
+		{
+			staging.Reset();
+			m_gpuAlloc.Reset();
+			return false;
+		}
+		dev.QueueTransition(cmd, m_gpuAlloc.resource, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+		dev.FlushBarriers(cmd);
+
+		D3D12_TEXTURE_COPY_LOCATION dstLoc{};
+		dstLoc.pResource = m_gpuAlloc.resource;
+		dstLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+		dstLoc.SubresourceIndex = 0;
+
+		D3D12_TEXTURE_COPY_LOCATION srcLoc{};
+		srcLoc.pResource = staging.resource;
+		srcLoc.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+		srcLoc.PlacedFootprint = fp;
+
+		cmd->CopyTextureRegion(&dstLoc, 0, 0, 0, &srcLoc, nullptr);
+		dev.TransitionTexture(cmd, m_gpuAlloc.resource, EResourceState::CopyDst, EResourceState::ShaderResourceAll);
+		dev.FlushBarriers(cmd);
+		dev.EndUploadCommands(inlineOnFrame, staging, totalBytes);
+
+		m_srvIndex = dev.GetSrvUavHeap().Allocate();
+		if (!m_srvIndex.IsValid())
+		{
+			m_gpuAlloc.Reset();
+			return false;
+		}
+
+		D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+		srv.Format = fmt;
+		srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE1D;
+		srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+		srv.Texture1D.MipLevels = 1;
+		dev.GetSrvUavHeap().WriteSrv(d3d, m_srvIndex.index, m_gpuAlloc.resource, &srv);
+
+		m_width = width;
+		m_height = 1;
+		m_mipLevels = 1;
+		m_format = fmt;
+		m_state = EResourceState::ShaderResourceAll;
+		return true;
+	}
+
 	bool CDx12Texture::CreateFromRaw2D(uint32_t width, uint32_t height, DXGI_FORMAT fmt, const void* pixels, uint32_t rowPitch, const wchar_t* debugName)
 	{
 		if (width == 0 || height == 0 || !pixels || rowPitch == 0)

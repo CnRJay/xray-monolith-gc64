@@ -11,6 +11,7 @@
 #include "../xrRenderDX12/dx12_device.h"
 #include "../xrRenderDX12/dx12_rt.h"
 #include "../xrRenderDX12/dx12_backend.h"
+#include "../xrRenderDX10/3DFluid/dx103DFluidManager.h"
 #include "../xrRender/dxRenderDeviceRender.h"
 #include "../xrRender/dxEnvironmentRender.h"
 #include "../xrRender/dxWallMarkArray.h"
@@ -201,6 +202,7 @@ void CRender::create()
 	o.HW_smap_FETCH4 = 0;
 	o.HW_smap_FORMAT = D3DFMT_D24S8;
 	o.advancedpp = 1;
+	o.volumetricfog = ps_r2_ls_flags.test(R3FLAG_VOLUMETRIC_SMOKE) ? 1 : 0;
 	o.distortion = 1;
 	o.distortion_enabled = 1;
 	o.sjitter = Core.ParamsData.test(ECoreParams::sjitter);
@@ -302,6 +304,8 @@ void CRender::create()
 	GMBase.initialize();
 	GMBaseSVP.initialize();
 	GMRainWet.initialize();
+	FluidManager.Initialize(70, 70, 70);
+	FluidManager.SetScreenSize(Device.dwWidth, Device.dwHeight);
 	Device.ModelDefferClear = xr_make_delegate(this, &CRender::FlushDeferredDeletes);
 
 	CDX11ShaderCache::Instance().FlushIfDirty();
@@ -337,6 +341,7 @@ void CRender::destroy()
 	GMBase.destroy();
 	GMBaseSVP.destroy();
 	GMRainWet.destroy();
+	FluidManager.Destroy();
 	deleteTargets();
 	m_rain_smap_cache.valid = false;
 	CTextureStreamerDX12::Instance().DrainAndShutdown();
@@ -392,6 +397,7 @@ void CRender::reset_end()
 	RCache.Index.reset_end();
 	HWOCC.occq_create(occq_size);
 	initializeTargets();
+	FluidManager.SetScreenSize(Device.dwWidth, Device.dwHeight);
 	m_bFirstFrameAfterReset = true;
 }
 

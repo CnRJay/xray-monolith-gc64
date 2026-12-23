@@ -27,6 +27,7 @@ namespace xrDX12
 		~CDx12Texture();
 
 		bool CreateFromMemoryRGBA8(uint32_t width, uint32_t height, const void* pixels, const wchar_t* debugName = nullptr);
+		bool CreateFromRaw1D(uint32_t width, DXGI_FORMAT fmt, const void* data, uint32_t dataSize, const wchar_t* debugName = nullptr);
 		bool CreateFromRaw2D(uint32_t width, uint32_t height, DXGI_FORMAT fmt, const void* data, uint32_t rowPitch, const wchar_t* debugName = nullptr);
 		bool CreateFromRaw3D(uint32_t width, uint32_t height, uint32_t depth, DXGI_FORMAT fmt, const void* data, uint32_t rowPitch, uint32_t slicePitch, const wchar_t* debugName = nullptr);
 		bool CreateFromDDSMemory(const void* ddsBytes, size_t ddsSize, const wchar_t* debugName = nullptr);

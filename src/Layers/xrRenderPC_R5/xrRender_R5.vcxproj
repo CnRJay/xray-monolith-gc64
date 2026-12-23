@@ -138,6 +138,14 @@
     <ClInclude Include="..\xrRenderPC_R4\blender_hdr10_bloom.h" />
     <ClInclude Include="..\xrRenderPC_R4\blender_hdr10_lens_flare.h" />
     <ClInclude Include="..\xrRenderPC_R4\blender_ssao.h" />
+    <ClInclude Include="..\xrRenderDX10\3DFluid\dx103DFluidBlenders.h" />
+    <ClInclude Include="..\xrRenderDX10\3DFluid\dx103DFluidData.h" />
+    <ClInclude Include="..\xrRenderDX10\3DFluid\dx103DFluidEmitters.h" />
+    <ClInclude Include="..\xrRenderDX10\3DFluid\dx103DFluidGrid.h" />
+    <ClInclude Include="..\xrRenderDX10\3DFluid\dx103DFluidManager.h" />
+    <ClInclude Include="..\xrRenderDX10\3DFluid\dx103DFluidObstacles.h" />
+    <ClInclude Include="..\xrRenderDX10\3DFluid\dx103DFluidRenderer.h" />
+    <ClInclude Include="..\xrRenderDX10\3DFluid\dx103DFluidVolume.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="stdafx.cpp">
@@ -221,6 +229,14 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="..\xrRenderDX10\DX10 Rain\dx10RainBlender.cpp" />
+    <ClCompile Include="..\xrRenderDX10\3DFluid\dx103DFluidBlenders.cpp" />
+    <ClCompile Include="..\xrRenderDX10\3DFluid\dx103DFluidData.cpp" />
+    <ClCompile Include="..\xrRenderDX10\3DFluid\dx103DFluidEmitters.cpp" />
+    <ClCompile Include="..\xrRenderDX10\3DFluid\dx103DFluidGrid.cpp" />
+    <ClCompile Include="..\xrRenderDX10\3DFluid\dx103DFluidManager.cpp" />
+    <ClCompile Include="..\xrRenderDX10\3DFluid\dx103DFluidObstacles.cpp" />
+    <ClCompile Include="..\xrRenderDX10\3DFluid\dx103DFluidRenderer.cpp" />
+    <ClCompile Include="..\xrRenderDX10\3DFluid\dx103DFluidVolume.cpp" />
     <ClCompile Include="..\xrRender\dxRenderDeviceRender_bus.cpp" />
     <ClCompile Include="..\xrRender\rendertarget_phase_blur.cpp" />
     <ClCompile Include="..\xrRender\rendertarget_phase_bus.cpp" />

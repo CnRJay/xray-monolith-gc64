@@ -3,7 +3,14 @@
 
 #include "dx103DFluidBlenders.h"
 
+#if defined(USE_DX12)
+#include "../../xrRenderDX12/dx12_buffer_utils.h"
+#include "../../xrRenderDX12/dx12_device.h"
+#include "../../xrRenderDX12/dx12_texture.h"
+#include "../../xrRenderDX12/dx12_rt.h"
+#else
 #include "../dx10BufferUtils.h"
+#endif
 #include "../../xrRender/dxRenderDeviceRender.h"
 
 #include "dx103DFluidData.h"
@@ -231,6 +238,14 @@ void dx103DFluidRenderer::CreateJitterTexture()
 		data[i] = (unsigned char)(rand() / float(RAND_MAX) * 256);
 	}
 
+#if defined(USE_DX12)
+	auto tex = std::make_shared<xrDX12::CDx12Texture>();
+	R_ASSERT(tex->CreateFromRaw2D(256, 256, DXGI_FORMAT_R8_UNORM, data, 256, L"xrDX12_FluidJitter"));
+	ID3DTexture2D* NoiseTexture = xrDX12::SDx12ResourceHandle::FromTexture(tex);
+	m_JitterTexture = dxRenderDeviceRender::Instance().Resources->_CreateTexture("$user$NVjitterTex");
+	m_JitterTexture->surface_set(NoiseTexture);
+	_RELEASE(NoiseTexture);
+#else
 	D3D_TEXTURE2D_DESC desc;
 	desc.Width = 256;
 	desc.Height = 256;
@@ -262,6 +277,7 @@ void dx103DFluidRenderer::CreateJitterTexture()
 
 
 	_RELEASE(NoiseTexture);
+#endif
 }
 
 namespace
@@ -329,6 +345,14 @@ void dx103DFluidRenderer::CreateHHGGTexture()
 
 	D3DXFloat32To16Array(converted, data, 4 * iNumSamples);
 
+#if defined(USE_DX12)
+	auto tex = std::make_shared<xrDX12::CDx12Texture>();
+	R_ASSERT(tex->CreateFromRaw1D(iNumSamples, DXGI_FORMAT_R16G16B16A16_FLOAT, converted, sizeof(converted), L"xrDX12_FluidHHGG"));
+	ID3DTexture1D* HHGGTexture = xrDX12::SDx12ResourceHandle::FromTexture(tex);
+	m_HHGGTexture = dxRenderDeviceRender::Instance().Resources->_CreateTexture("$user$NVHHGGTex");
+	m_HHGGTexture->surface_set(HHGGTexture);
+	_RELEASE(HHGGTexture);
+#else
 	D3D_TEXTURE1D_DESC desc;
 	desc.Width = iNumSamples;
 	desc.MipLevels = 1;
@@ -357,6 +381,7 @@ void dx103DFluidRenderer::CreateHHGGTexture()
 	m_HHGGTexture->surface_set(HHGGTexture);
 
 	_RELEASE(HHGGTexture);
+#endif
 }
 
 void dx103DFluidRenderer::SetScreenSize(int width, int height)
@@ -445,7 +470,11 @@ void dx103DFluidRenderer::Draw(const dx103DFluidData& FluidData)
 	// Raycast into the temporary render target: 
 	//  raycasting is done at the smaller resolution, using a fullscreen quad
     FLOAT ColorRGBA[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+#if defined(USE_DX12)
+    pTarget->clear_rt_neutral(RT[RRT_RayCastTex], 0.0f, 0.0f, 0.0f, 0.0f);
+#else
     HW.pContext->ClearRenderTargetView(RT[RRT_RayCastTex]->pRT, ColorRGBA);
+#endif
 
     pTarget->u_setrt(RT[RRT_RayCastTex], nullptr, nullptr, nullptr); // LDR RT
 
@@ -468,10 +497,14 @@ void dx103DFluidRenderer::Draw(const dx103DFluidData& FluidData)
 	//  smoke aliasing artifacts at scene edges
 
 	//	Restore render state
+#if defined(USE_DX12)
+	pTarget->u_setrt(pTarget->rt_Generic_0, nullptr, nullptr, HW.pBaseZB); // LDR RT
+#else
 	if (!RImplementation.o.dx10_msaa)
        pTarget->u_setrt(pTarget->rt_Generic_0, nullptr, nullptr, HW.pBaseZB); // LDR RT
  	else
       pTarget->u_setrt(pTarget->rt_Generic_0_r, nullptr, nullptr, pTarget->rt_MSAADepth->pZRT); // LDR RT
+#endif
 
 	if (bRenderFire)
 		RCache.set_Element(m_RendererTechnique[RS_QuadRaycastCopyFire]);
@@ -494,10 +527,12 @@ void dx103DFluidRenderer::ComputeRayData(const dx103DFluidData &FluidData)
 {
 	// Clear the color buffer to 0
     FLOAT ColorRGBA[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-    HW.pContext->ClearRenderTargetView(RT[RRT_RayDataTex]->pRT, ColorRGBA);
-
-
 	CRenderTarget* pTarget = RImplementation.Target;
+#if defined(USE_DX12)
+    pTarget->clear_rt_neutral(RT[RRT_RayDataTex], 0.0f, 0.0f, 0.0f, 0.0f);
+#else
+    HW.pContext->ClearRenderTargetView(RT[RRT_RayDataTex]->pRT, ColorRGBA);
+#endif
 	pTarget->u_setrt(RT[RRT_RayDataTex], nullptr, nullptr, nullptr); // LDR RT
 	RCache.set_Element(m_RendererTechnique[RS_CompRayData_Back]);
 
