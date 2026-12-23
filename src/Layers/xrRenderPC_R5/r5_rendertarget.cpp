@@ -748,8 +748,24 @@ void CRenderTarget::increment_light_marker()
 void CRenderTarget::reset_light_marker(bool bResetStencil)
 {
 	dwLightMarkerID = 5;
-	if (bResetStencil)
-		u_stencil_optimize(SO_Light);
+	if (bResetStencil && s_occq && s_occq->E[2] && g_combine)
+	{
+		u32 Offset = 0;
+		const float _w = float(dwWidth ? dwWidth : Device.dwWidth);
+		const float _h = float(dwHeight ? dwHeight : Device.dwHeight);
+		const u32 C = color_rgba(255, 255, 255, 255);
+		const float _dw = 0.5f;
+		const float _dh = 0.5f;
+		FVF::TL* pv = static_cast<FVF::TL*>(RCache.Vertex.Lock(4, g_combine->vb_stride, Offset));
+		pv->set(-_dw, _h - _dh, 0.0f, 1.0f, C, 0.0f, 0.0f); ++pv;
+		pv->set(-_dw, -_dh,     0.0f, 1.0f, C, 0.0f, 0.0f); ++pv;
+		pv->set(_w - _dw, _h - _dh, 0.0f, 1.0f, C, 0.0f, 0.0f); ++pv;
+		pv->set(_w - _dw, -_dh,     0.0f, 1.0f, C, 0.0f, 0.0f); ++pv;
+		RCache.Vertex.Unlock(4, g_combine->vb_stride);
+		RCache.set_Element(s_occq->E[2]);
+		RCache.set_Geometry(g_combine);
+		RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+	}
 }
 
 void CRenderTarget::u_stencil_optimize(eStencilOptimizeMode /*eSOM*/) {}
