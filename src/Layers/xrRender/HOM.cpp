@@ -20,10 +20,13 @@ float psOSSR = .001f;
 
 void __stdcall CHOM::MT_RENDER()
 {
+	const u32 current_frame = Device.dwFrame;
+	if (MT_frame_rendered.load(std::memory_order_acquire) == current_frame)
+		return;
+
 	PROF_EVENT("Render HOM");
 
 	xrCriticalSectionGuard guard(m_mt_render_guard);
-	const u32 current_frame = Device.dwFrame;
 
 	bool b_main_menu_is_active = (g_pGamePersistent->m_pMainMenu && g_pGamePersistent->m_pMainMenu->IsActive());
 	if (b_main_menu_is_active)
