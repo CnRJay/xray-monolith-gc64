@@ -220,8 +220,21 @@ void CRenderTarget::phase_combine()
 				tm_end(svp_stats::SEC_C_AO);
 			}
 
-			if (RImplementation.o.ssfx_il && ps_ssfx_il.y > 0)
+			if (use_native_gtao)
 			{
+				// Native XeGTAO handles multi-bounce colored ambient occlusion; suppress SSS's
+				// heavy 32-sample screen-space IL pass (and its forced rt_ssfx_prevPos copy)
+				// unless the user disables Native Graphics / Native AO to fall back to SSS.
+				if (rt_ssfx_il && !m_ssfx_il_cleared)
+				{
+					FLOAT ZeroIL[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+					HW.pContext->ClearRenderTargetView(rt_ssfx_il->pRT, ZeroIL);
+					m_ssfx_il_cleared = true;
+				}
+			}
+			else if (RImplementation.o.ssfx_il && ps_ssfx_il.y > 0)
+			{
+				m_ssfx_il_cleared = false;
 				ssfx_PrevPos_Requiered = true;
 				tm_beg(svp_stats::SEC_C_IL);
 				phase_ssfx_il(); // [SSFX] - New IL Phase
@@ -549,15 +562,19 @@ void CRenderTarget::phase_combine()
 		ID3D11ShaderResourceView* tmSrv = rt_LUM_pool[0] ? rt_LUM_pool[0]->pTexture->get_SRView() : nullptr;
 		CNativeWorldGI* wgiSrc = (RImplementation.TargetMain && RImplementation.TargetMain->m_native_world_gi)
 			? RImplementation.TargetMain->m_native_world_gi : m_native_world_gi;
-		// World light volume: lets reflections see trees, buildings and light that are off screen
-		ID3D11ShaderResourceView* dynLightsSrv = (m_native_lighting && m_native_lighting->HasClustersThisFrame())
-			? m_native_lighting->GetClusterLightSrv() : nullptr;
-		if (!svp_pass && wgiSrc)
+		// World light volume for off-screen sky blocking & specular fallback: Ultra SSR only.
+		// Low/Medium/High skip the 3D clipmap dispatches and 10-step TraceSkyVisibility loop.
+		const bool use_ssr_world_vol = (!svp_pass && ps_r4_native_ssr_quality >= 2 && wgiSrc != nullptr);
+		if (use_ssr_world_vol)
+		{
+			ID3D11ShaderResourceView* dynLightsSrv = (m_native_lighting && m_native_lighting->HasClustersThisFrame())
+				? m_native_lighting->GetClusterLightSrv() : nullptr;
 			wgiSrc->Dispatch(m_native_gfx->GetRenderGraph(), posSrv, diffuseSrv,
 				rt_Accumulator ? rt_Accumulator->pTexture->get_SRView() : nullptr, mvSrv,
 				dynLightsSrv, dynLightsSrv ? m_native_lighting->GetClusterLightCount() : 0u,
 				Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, RImplementation.o.dx10_msaa != 0);
-		const bool hasWgiIbl = (!svp_pass && wgiSrc && wgiSrc->HasClipmapValid());
+		}
+		const bool hasWgiIbl = (use_ssr_world_vol && wgiSrc->HasClipmapValid());
 		m_native_gfx->DispatchSSR(posSrv, diffuseSrv, sceneSrv, mvSrv, env0Srv, env1Srv, tmSrv,
 			RImplementation.o.dx10_msaa != 0, svp_pass,
 			hasWgiIbl ? wgiSrc->GetSpecFallbackCB() : nullptr,

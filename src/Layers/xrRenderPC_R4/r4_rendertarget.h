@@ -505,6 +505,7 @@ public:
 	CNativeLighting* m_native_lighting = nullptr;
 	CNativeWindField* m_native_wind = nullptr;
 	CNativeWorldGI* m_native_world_gi = nullptr;
+	bool m_ssfx_il_cleared = false;
 
 	bool bDistort;
 	bool bCaptureScopeLens;
