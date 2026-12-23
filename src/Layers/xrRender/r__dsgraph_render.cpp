@@ -1246,10 +1246,6 @@ void CDSGraphManager::r_dsgraph_render_emissive(bool clear, bool renderHUD)
 	s_svp_objective_hud_bucket = nullptr;
 
 	RImplementation.rmNormal();
-#if RENDER == R_R4 || RENDER == R_R5
-	if (close_opening)
-		RImplementation.Target->scope_opening_depth(true);
-#endif
 #endif
 }
 

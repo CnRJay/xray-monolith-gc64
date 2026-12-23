@@ -123,7 +123,6 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 		// 3D PDA UI is copied directly from the swapchain backbuffer, so keep rt_ui_pda at native display resolution
 		rt_ui_pda.create(r2_RT_ui, dispW, dispH, D3DFMT_A8R8G8B8);
 		createMappedRT(rt_tempzb, "$user$temp_zb", dwWidth, dwHeight, D3DFMT_D24S8);
-		rt_scope_opening.create("$user$scope_opening", dwWidth, dwHeight, D3DFMT_L8);
 		createMappedRT(rt_secondVP, r2_RT_secondVP, dwWidth, dwHeight, ldrFmt);
 
 		// Display-resolution upscaler & 3DSS targets
@@ -333,8 +332,6 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 
 	// Core deferred shaders (compiled via FXC SM 5.0 DXBC + disk cached)
 	s_occq.create(b_occq, "r2\\occq");
-	if (rt_scope_opening)
-		s_scope_opening_depth.create("scope_opening_depth");
 	s_accum_mask.create(b_accum_mask, "r2\\accum_mask");
 	s_accum_direct.create(b_accum_direct, "r2\\accum_direct");
 	s_accum_point.create(b_accum_point, "r2\\accum_point");

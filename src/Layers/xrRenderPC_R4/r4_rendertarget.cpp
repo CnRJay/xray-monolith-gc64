@@ -754,8 +754,6 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 		}
 
 		rt_tempzb = createUnique("$user$temp_zb", w, h, D3DFMT_D24S8); // Redotix99: for 3D Shader Based Scopes
-		if (isMain && !RImplementation.o.dx10_msaa)
-			rt_scope_opening = createUnique("$user$scope_opening", w, h, D3DFMT_L8);
 
 		// select albedo & accum
 		if (RImplementation.o.mrtmixdepth)
@@ -1075,8 +1073,6 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 	if (RImplementation.o.ssfx_ice)
 		s_ssfx_ice.create("ssfx_ice"); // Ice
 	s_ssfx_water_blur.create(b_ssfx_water_blur, "ssfx_water_blur"); // Water
-	if (rt_scope_opening)
-		s_scope_opening_depth.create("scope_opening_depth");
 
 	s_ssfx_ao.create(b_ssfx_ao, "ssfx_ao"); // SSR
 
