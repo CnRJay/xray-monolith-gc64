@@ -1430,7 +1430,18 @@ std::vector<std::string> CDX11ShaderCache::ScanModels()
 		pApp->LoadDraw();
 	}
 
-	const std::vector<FS_File> list(files.begin(), files.end());
+	// The file system stops the game on a file it cannot open. Loose files with a name in another alphabet are listed
+	// as "????.ogf" and never open, so leave out what is not really there.
+	std::vector<FS_File> list;
+	list.reserve(files.size());
+	for (const FS_File& f : files)
+	{
+		string_path fn;
+		FS.update_path(fn, "$game_meshes$", f.name.c_str());
+		if (f.size > 0 && ((f.attrib & FS_File::flVFS) || GetFileAttributesA(fn) != INVALID_FILE_ATTRIBUTES))
+			list.push_back(f);
+	}
+	Msg("* [ShaderCache] Reading %u models, %u skipped", u32(list.size()), u32(files.size() - list.size()));
 	std::set<std::string> found;
 	std::mutex foundMutex;
 	const std::function<void(IReader&, std::vector<std::string>&)> readPart = [&](IReader& ogf, std::vector<std::string>& out)
