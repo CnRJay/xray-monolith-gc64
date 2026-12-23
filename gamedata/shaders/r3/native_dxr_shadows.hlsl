@@ -99,23 +99,11 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     float3 t, b;
     DxrBuildOrthonormalBasis(toSun, t, b);
 
-    float bias = 0.045f + 0.0022f * viewZ;
+    float nDotL = saturate(dot(worldN, toSun));
+    float bias = (0.045f + 0.0022f * viewZ) * (1.0f + (1.0f - nDotL) * 1.5f);
     float3 originBase = worldPos + worldN * bias;
 
-    // The second ray only helps soft shadow edges, so skip it where last frames were fully lit or fully shadowed
     uint spp = (g_quality >= 2u) ? 2u : 1u;
-    float2 prevUv;
-    float prevZ;
-    if (spp == 2u && (g_flags & 2u) != 0u && !DxrIsSkinnedTag(mv.b) &&
-        DxrComputePrevUV(uv, mv.xy, worldPos, mPrevViewProj, prevUv, prevZ))
-    {
-        Texture2D<float4> histTex = ResourceDescriptorHeap[g_histSrvIdx];
-        SamplerState smpLinear = SamplerDescriptorHeap[g_smpLinearIdx];
-        float4 hist = histTex.SampleLevel(smpLinear, prevUv, 0.0f);
-        bool settled = hist.r > 0.985f || hist.r < 1.0f - vParams.y + 0.015f;
-        if (settled && hist.a >= 6.0f && abs(hist.g - prevZ) < max(0.08f, prevZ * 0.045f))
-            spp = 1u;
-    }
 
     float visSum = 0.0f;
     float hitDistSum = 0.0f;

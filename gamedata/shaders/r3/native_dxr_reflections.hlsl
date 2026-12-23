@@ -388,16 +388,6 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     // ------------------------------------------------------------------------
     // Stage 2: Hardware DXR 1.1 Inline RayQuery (true off-screen & grazing reflections!)
     // ------------------------------------------------------------------------
-    // Rough surfaces blur the result anyway: trace every other pixel per frame, CSResolve fills the rest (alpha -1)
-    if (!hitFound && !isHud && !isPuddle && roughness > 0.2f && (flags & 4u) == 0u &&
-        ((id.x + id.y + frameMod64) & 1u) != 0u)
-    {
-        outRaw[id.xy] = float4(0.0f, 0.0f, 0.0f, -1.0f);
-        outMeta[id.xy] = float4(saturate(reflectWeight), roughness, 0.0f, 0.0f);
-        outHitDist[id.xy] = 0.0f;
-        return;
-    }
-
     if (!hitFound && !isHud)
     {
         RaytracingAccelerationStructure tlas = ResourceDescriptorHeap[g_tlasSrvIdx];
@@ -591,15 +581,14 @@ void CSResolve(uint3 id : SV_DispatchThreadID)
     }
 
     float3 centerN = DxrUnpackViewNormal(gpos.xy, isStereo);
-    const bool untraced = cRaw.a < 0.0f; // Filled from the traced pixels next to it
-    float4 sumC = untraced ? float4(0.0f, 0.0f, 0.0f, 0.0f) : float4(cRaw.rgb, weight) * 4.0f;
-    float sumW = untraced ? 0.0f : 4.0f;
-    float4 minC = untraced ? float4(1e4f, 1e4f, 1e4f, 1e4f) : float4(cRaw.rgb, weight);
-    float4 maxC = untraced ? float4(0.0f, 0.0f, 0.0f, 0.0f) : minC;
+    float3 sumRgb = cRaw.rgb * 4.0f;
+    float sumW = 4.0f;
+    float4 minC = float4(cRaw.rgb, weight);
+    float4 maxC = minC;
 
     // Mirror puddles stay sharp and only average over time, rougher surfaces also blur. DLSS-RR does its own filtering
     const bool mirror = roughness < 0.06f;
-    int radius = dlssRR ? 0 : ((roughness > 0.25f && !untraced) ? 2 : 1);
+    int radius = dlssRR ? 0 : ((roughness > 0.25f) ? 2 : 1);
     if (radius > 0)
     {
         float invZTol = 1.0f / max(centerZ * 0.04f, 0.05f);
@@ -613,7 +602,7 @@ void CSResolve(uint3 id : SV_DispatchThreadID)
                     continue;
                 int2 p = clamp(int2(id.xy) + int2(dx, dy) * radius, int2(0, 0), int2(dims) - 1);
                 float4 sm = metaTex.Load(int3(p, 0));
-                if (sm.r <= 0.002f && (!untraced || sm.a < 0.99f)) // Rays that missed (far distance) still count
+                if (sm.r <= 0.002f)
                     continue;
                 float4 sp = posTex.Load(int3(p, 0));
                 float wZ = exp(-abs(sp.z - centerZ) * invZTol);
@@ -621,33 +610,22 @@ void CSResolve(uint3 id : SV_DispatchThreadID)
                 float wN = pow(saturate(dot(centerN, sN)), 10.0f);
                 float wR = exp(-abs(sm.g - roughness) * 8.0f);
                 float w = wZ * wN * wR * ((dx == 0 || dy == 0) ? 2.0f : 1.0f);
-                float4 sr = rawTex.Load(int3(p, 0));
-                if (sr.a < 0.0f)
-                    continue;
-                sr.a = sm.r;
+                float3 sr = rawTex.Load(int3(p, 0)).rgb;
                 if (!mirror)
                 {
-                    sumC += sr * w;
+                    sumRgb += sr * w;
                     sumW += w;
                 }
                 if (w > 0.25f)
                 {
-                    minC = min(minC, sr);
-                    maxC = max(maxC, sr);
+                    minC = min(minC, float4(sr, sm.r));
+                    maxC = max(maxC, float4(sr, sm.r));
                 }
             }
         }
     }
 
-    float3 resolved = sumC.rgb / max(sumW, 1e-4f);
-    if (untraced)
-        weight = sumC.a / max(sumW, 1e-4f);
-    const bool keepHistory = any(minC > maxC); // No traced pixel close enough
-    if (keepHistory)
-    {
-        minC = float4(0.0f, 0.0f, 0.0f, 0.0f);
-        maxC = float4(12.0f, 12.0f, 12.0f, 1.0f);
-    }
+    float3 resolved = sumRgb / max(sumW, 1e-4f);
 
     float temporalW = vSsrConfig.z * (dlssRR ? 0.55f : 1.0f);
     if (temporalW > 0.01f)
@@ -668,8 +646,6 @@ void CSResolve(uint3 id : SV_DispatchThreadID)
                     float4 pad = max((maxC - minC) * 0.25f, 0.04f);
                     float4 clampedHist = clamp(hist, max(minC - pad, 0.0f), maxC + pad);
                     float effBlend = temporalW * (mirror ? 1.0f : lerp(0.55f, 1.0f, smoothstep(0.05f, 0.35f, roughness)));
-                    if (keepHistory)
-                        effBlend = 1.0f;
                     resolved = lerp(resolved, clampedHist.rgb, effBlend);
                     weight = lerp(weight, clampedHist.a, effBlend);
                 }

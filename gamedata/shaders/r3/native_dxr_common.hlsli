@@ -13,10 +13,8 @@ static const uint  DXR_SHARC_CAPACITY = 262144u;
 static const uint  DXR_SHARC_MASK     = 262143u;
 static const uint  DXR_INVALID_SRV    = 0xFFFFFFFFu;
 // InstanceID is the shape's first triangle in the shared index buffer
-// Only faces turned towards the light cast shadows, same as the shadow maps
-static const uint  DXR_LIGHT_RAY_FLAGS = RAY_FLAG_CULL_FRONT_FACING_TRIANGLES;
-// Soft bounce light skips leaves: testing them costs several ms and barely shows (matches r5_dxr.cpp)
-static const uint  DXR_MASK_NO_LEAVES = 0x02u;
+// Keep both triangle faces active for shadow rays so single-sided X-Ray walls, tin roofs, fences, and doors never leak light
+static const uint  DXR_LIGHT_RAY_FLAGS = RAY_FLAG_NONE;
 
 // 32-byte DXR hit-surface vertex, in the space of its shape (matches CDxrManagerDX12::SDxrVertexGPU)
 struct DxrVertexGPU

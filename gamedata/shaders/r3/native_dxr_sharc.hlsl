@@ -174,8 +174,10 @@ void CSUpdate(uint3 id : SV_DispatchThreadID)
     float3x3 hitWorldToObj = float3x3(1, 0, 0, 0, 1, 0, 0, 0, 1);
     float hitT = 0.0f;
 
-    RayQuery<RAY_FLAG_CULL_NON_OPAQUE> q;
-    q.TraceRayInline(tlas, RAY_FLAG_NONE, DXR_MASK_NO_LEAVES, ray);
+    // Treat foliage cards as opaque on secondary diffuse bounce rays: avoids any-hit alpha testing
+    // while preserving true canopy sky-blocking and green forest leaf bounce.
+    RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+    q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFFu, ray);
     q.Proceed();
     if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
     {
