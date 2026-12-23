@@ -195,6 +195,7 @@ Everything works out of the box with recommended defaults. Most graphics and ups
 | Command | Range | Default | What It Controls |
 | :--- | :---: | :---: | :--- |
 | `r4_tex_stream` | `0-1` | `1` | Texture streaming to save VRAM |
+| `r4_tex_stream_screen_size` | `0-1` | `1` | Load textures only as sharp as their size on screen needs |
 | `r4_gpu_grass_cull` | `0-1` | `1` | Faster GPU grass culling |
 | `r4_meshlets` | `0-1` | `1` | Faster world geometry culling |
 | `r4_low_latency` | `0-1` | `1` | Lower input lag frame pacing |

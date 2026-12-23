@@ -30,7 +30,8 @@ struct SDdsSource;
 //   5. Budget-capped render-thread commit swaps SRVs safely at frame start and ramps
 //      SetResourceMinLOD smoothly to eliminate harsh sharpness popping.
 //   6. Instant zero-IO LRU mip demotion back to the resident tail under VRAM pressure.
-//   7. When the textures in view do not fit the budget, all of them drop 1-3 top mips (m_mipBias)
+//   7. A texture is loaded only as sharp as its nearest mesh needs on screen (CTexture::NoteNeed).
+//   8. When the textures in view do not fit the budget, all of them drop 1-3 top mips (m_mipBias)
 //      instead of some staying sharp and the rest staying at the tail.
 
 class CTextureStreamer
@@ -117,6 +118,9 @@ private:
 		u32 lastUsedFrame = 0;
 		u32 lastPromotedFrame = 0;
 		int priorityBoost = 0;  // Higher for weapons, hands, actors
+		u16 need = 0xffff;      // Sharpness in use, see CTexture::NoteNeed
+		u16 needPeak = 0;       // Highest need below that since needFrame
+		u32 needFrame = 0;
 		u32 listIdx = u32(-1);  // Index in m_entryList for O(1) swap-and-pop removal
 		bool pinned = false;
 		bool inFlight = false;
@@ -153,6 +157,9 @@ private:
 	static bool IsStreamableName(LPCSTR lowerName, int& outPriorityBoost);
 	static bool ResolveDdsPath(LPCSTR rawName, string_path& outResolved);
 	static u32 MipBytes(const SStreamEntry& e, u32 firstMip);
+	static void UpdateNeed(SStreamEntry& e, u32 curFrame);
+	static u32 AlignedMip(const SStreamEntry& e, u32 mip);
+	static int NeedMip(const SStreamEntry& e);
 	static u32 TargetMip(const SStreamEntry& e, u32 bias);
 	bool DropTopMips(ID3D11DeviceContext* ctx, SStreamEntry& e, u32 newMip);
 	static bool ParseDdsHeader(SDdsSource& src, SDdsInfo& outInfo);

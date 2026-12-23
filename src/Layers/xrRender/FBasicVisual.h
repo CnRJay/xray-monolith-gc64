@@ -67,6 +67,7 @@ public:
 	vis_data vis; // visibility-data
 	ref_shader shader; // pipe state, shared
 	s32 skinning;
+	float uv_density = 0.f; // UV units per metre, 0 = unknown (textures stay at full size)
     bool hud;
 	bool hud_def; // hud state at load, restored when the instance returns to the pool
 

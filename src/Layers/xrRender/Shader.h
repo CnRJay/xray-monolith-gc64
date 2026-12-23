@@ -53,6 +53,37 @@ struct ECORE_API STextureList :
 	//STextureList& operator=(const STextureList& Other) = delete;
 
 	void _copy(const STextureList& Other);
+
+#if defined(USE_DX11)
+	// Sharpness the meshes drawn with this list need, see CTexture::NoteNeed.
+	// The main thread builds frame N+1 while the render thread draws N, so odd and even frames have their own slot.
+	IC void NoteNeed(u32 frame, u16 need)
+	{
+		volatile long& slot = m_need[frame & 1];
+		const u32 tag = frame << 16;
+		for (;;)
+		{
+			const long old = slot;
+			if ((u32(old) & 0xffff0000u) == tag && u16(old) >= need) return;
+			if (_InterlockedCompareExchange(&slot, long(tag | need), old) == old) return;
+		}
+	}
+
+	// Full size when nothing measured drew with this list lately (particles, wallmarks, post process)
+	IC u16 GetNeed(u32 frame) const
+	{
+		u16 need = 0;
+		for (const volatile long& slot : m_need)
+		{
+			const u32 v = u32(slot);
+			if (abs(int(s16(u16(frame) - u16(v >> 16)))) < 64) need = _max(need, u16(v));
+		}
+		return need ? need : u16(0xffff);
+	}
+
+private:
+	volatile long m_need[2]{};
+#endif
 };
 
 typedef	resptr_core<STextureList, resptr_base<STextureList>> ref_texture_list;

@@ -248,6 +248,7 @@ void dxRender_Visual::Copy(dxRender_Visual* pFrom)
 	PCOPY(dbg_texture);
 	PCOPY(dbg_texture_def);
 	PCOPY(skinning);
+	PCOPY(uv_density);
     PCOPY(hud);
 	PCOPY(hud_def);
 }

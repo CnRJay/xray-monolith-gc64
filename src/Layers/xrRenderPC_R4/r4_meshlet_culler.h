@@ -4,6 +4,7 @@
 
 #include <d3d11_4.h>
 #include <atomic>
+#include <unordered_map>
 #include <vector>
 
 class dxRender_Visual;
@@ -19,6 +20,8 @@ class dxRender_Visual;
 
 class CMeshletManager
 {
+	struct Ivector2_s16 { s16 x, y; };
+
 public:
 	static constexpr u32 MAX_TRIS_PER_MESHLET = 128u;
 	static constexpr u32 MIN_TRIS_FOR_MESHLETS = 256u;
@@ -106,11 +109,14 @@ private:
 
 	bool EnsureShaders();
 	void FreeCaptureData();
+	void MeasureVisuals(const xr_vector<dxRender_Visual*>& visuals, const std::unordered_map<ID3DVertexBuffer*, u32>& vbLookup,
+		const std::unordered_map<ID3DIndexBuffer*, u32>& ibLookup);
 	static void ExtractFrustumPlanes(const Fmatrix& vp, Fvector4 outPlanes[6]);
 
 	// Temporary load-time CPU copies of level.geom positions & indices
 	std::vector<std::vector<Fvector>> m_capPositions;
 	std::vector<std::vector<u16>> m_capIndices;
+	std::vector<std::vector<Ivector2_s16>> m_capUVs;
 
 	bool m_shadersAttempted = false;
 	bool m_shadersReady = false;

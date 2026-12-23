@@ -590,18 +590,46 @@ u32 CTextureStreamer::MipBytes(const SStreamEntry& e, u32 firstMip)
 	return u32(last.fileOffset + last.slicePitch - e.dds.mips[firstMip].fileOffset);
 }
 
+// Sharpens at once, blurs only when nothing needed the sharper mips for 10 s at 60 fps
+void CTextureStreamer::UpdateNeed(SStreamEntry& e, u32 curFrame)
+{
+	const u16 need = e.tex->TakeNeed();
+	e.needPeak = std::max(e.needPeak, need);
+	if (need >= e.need || (e.needPeak && curFrame - e.needFrame > 600u))
+	{
+		e.need = e.needPeak;
+		e.needPeak = 0;
+		e.needFrame = curFrame;
+	}
+}
+
+// A block-compressed texture needs a 4-aligned top mip
+u32 CTextureStreamer::AlignedMip(const SStreamEntry& e, u32 mip)
+{
+	while (mip > e.minAllowedMip && ((e.dds.mips[mip].width | e.dds.mips[mip].height) & 3u))
+		--mip;
+	return mip;
+}
+
+// The mip that is sharp enough for the size on screen, with one to spare. One above the top mip means
+// that there is nothing to spare, so the first step of m_mipBias never shows on a measured texture.
+int CTextureStreamer::NeedMip(const SStreamEntry& e)
+{
+	if (e.pinned || e.need == 0xffff)
+		return int(e.minAllowedMip);
+	const float mip = log2f(float(std::min(e.dds.width, e.dds.height))) - float(e.need) / 1024.f;
+	return clampr(int(floorf(mip)), int(e.minAllowedMip) - 1, int(e.tailMip));
+}
+
 // The mip this texture should be at when every texture gives up `bias` top mips
 u32 CTextureStreamer::TargetMip(const SStreamEntry& e, u32 bias)
 {
 	if (e.pinned)
 		return e.minAllowedMip;
+	const int needMip = NeedMip(e);
 	if (e.priorityBoost >= 4000 && bias > 0) // weapons, hands and actors stay one step sharper
 		--bias;
-	u32 mip = std::min(e.minAllowedMip + bias, std::max(e.floorMip, e.minAllowedMip));
-	// a block-compressed texture needs a 4-aligned top mip
-	while (mip > e.minAllowedMip && ((e.dds.mips[mip].width | e.dds.mips[mip].height) & 3u))
-		--mip;
-	return mip;
+	return AlignedMip(e, u32(clampr(needMip + int(bias), int(e.minAllowedMip), std::max(int(e.floorMip), needMip))));
 }
 
 // Frees the top mips of a promoted texture by copying the rest on the GPU, no disk read
@@ -665,14 +693,14 @@ bool CTextureStreamer::TryLoadTexture(
 	if (!ResolveDdsPath(rawName, resolvedPath))
 		return false;
 
+	string_path lodPath;
+	xr_strcpy(lodPath, resolvedPath);
+	xr_strlwr(lodPath);
+
 	SDdsSource src(resolvedPath);
 	SDdsInfo info{};
 	if (!ParseDdsHeader(src, info))
 		return false;
-
-	string_path lodPath;
-	xr_strcpy(lodPath, resolvedPath);
-	xr_strlwr(lodPath);
 	const u32 minAllowedMip = u32(clampr(get_texture_load_lod(lodPath), 0, int(info.mipCount) - 1));
 
 	const u32 targetTailRes = u32(clampr(ps_r4_tex_stream_tail_res, 64, 256));
@@ -1106,11 +1134,13 @@ void CTextureStreamer::Update(ID3D11DeviceContext* ctx, u32 curFrame)
 					e->lastUsedFrame = usedFrame;
 
 				const u32 age = (curFrame >= e->lastUsedFrame) ? (curFrame - e->lastUsedFrame) : 0u;
+				UpdateNeed(*e, curFrame);
 
 				if (e->pinned || (e->lastUsedFrame > 0 && age <= 600u))
 				{
 					for (u32 b = 0; b <= kMaxMipBias; ++b)
-						wantedBytes[b] += MipBytes(*e, TargetMip(*e, b));
+						if (const u32 mip = TargetMip(*e, b); mip < e->tailMip)
+							wantedBytes[b] += MipBytes(*e, mip);
 				}
 				const u32 targetMip = TargetMip(*e, m_mipBias);
 
@@ -1128,9 +1158,9 @@ void CTextureStreamer::Update(ID3D11DeviceContext* ctx, u32 curFrame)
 					{
 						demoCandidates.push_back({ e, 0, age, e->tailMip });
 					}
-					// Still in use but sharper than what fits now
-					else if (e->currentMip < targetMip && !e->ramping)
-						dropCandidates.push_back({ e, int(e->hiBytes >> 10), age, targetMip });
+					// Still in use but sharper than what it needs or what fits now
+					else if (const u32 dropMip = AlignedMip(*e, std::min(targetMip, e->tailMip - 1)); e->currentMip < dropMip && !e->ramping)
+						dropCandidates.push_back({ e, int((e->hiBytes - MipBytes(*e, dropMip)) >> 10), age, dropMip });
 				}
 			}
 
@@ -1180,8 +1210,8 @@ void CTextureStreamer::Update(ID3D11DeviceContext* ctx, u32 curFrame)
 				}
 			}
 
-			// 3b. Nothing stale left to free, take the top mips off the biggest textures in use
-			if (overBudget && demoCandidates.empty() && !dropCandidates.empty())
+			// 3b. Nothing stale left to free, take the top mips off the textures in use that free the most
+			if (demoCandidates.empty() && !dropCandidates.empty())
 			{
 				constexpr size_t kMaxDropsPerFrame = 2;
 				const size_t drops = std::min(kMaxDropsPerFrame, dropCandidates.size());
@@ -1262,6 +1292,7 @@ void CTextureStreamer::DumpStats()
 	std::lock_guard<std::mutex> lock(m_mutex);
 	u32 promotedCount = 0;
 	u32 tailOnlyCount = 0;
+	u32 fullNeedCount = 0;
 	u64 fullEquivalentBytes = 0;
 
 	for (const auto& kv : m_entries)
@@ -1273,6 +1304,8 @@ void CTextureStreamer::DumpStats()
 			++promotedCount;
 		else
 			++tailOnlyCount;
+		if (NeedMip(*e) <= int(e->minAllowedMip))
+			++fullNeedCount;
 
 		const u64 minStart = e->dds.mips[e->minAllowedMip].fileOffset;
 		const u64 end = e->dds.mips[e->dds.mipCount - 1].fileOffset + e->dds.mips[e->dds.mipCount - 1].slicePitch;
@@ -1288,8 +1321,8 @@ void CTextureStreamer::DumpStats()
 	const double dxgiUseMB = double(m_dxgiUsageBytes) / (1024.0 * 1024.0);
 	const double dxgiBudMB = double(m_dxgiBudgetBytes) / (1024.0 * 1024.0);
 
-	Msg("* [TexStream] tracked=%u (full=%u, tail=%u) | resident=%.1f MB (tail=%.1f + hi=%.1f) / budget=%.0f MB | saved=%.1f MB | DXGI=%.0f/%.0f MB | promos=%u demos=%u | mip bias=%u",
-		(u32)m_entries.size(), promotedCount, tailOnlyCount,
+	Msg("* [TexStream] tracked=%u (sharp=%u, tail=%u, need full size=%u) | resident=%.1f MB (tail=%.1f + hi=%.1f) / budget=%.0f MB | saved=%.1f MB | DXGI=%.0f/%.0f MB | promos=%u demos=%u | mip bias=%u",
+		(u32)m_entries.size(), promotedCount, tailOnlyCount, fullNeedCount,
 		tailMB + hiMB, tailMB, hiMB, budgetMB, savedMB,
 		dxgiUseMB, dxgiBudMB, m_totalPromotions, m_totalDemotions, m_mipBias);
 }

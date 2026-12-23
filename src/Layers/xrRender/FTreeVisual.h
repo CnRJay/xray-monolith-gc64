@@ -24,6 +24,7 @@ public:
 	virtual void Load(LPCSTR N, IReader* data, u32 dwFlags);
 	virtual void Copy(dxRender_Visual* pFrom);
 	virtual void Release();
+	float GetScale() const { return _max(xform.i.magnitude(), _max(xform.j.magnitude(), xform.k.magnitude())); }
 
 	FTreeVisual(void);
 	virtual ~FTreeVisual(void);

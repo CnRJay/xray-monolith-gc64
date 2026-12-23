@@ -5,6 +5,8 @@
 #include "r4_meshlet_culler.h"
 #include "r4_shader_cache.h"
 #include "../xrRender/FVisual.h"
+#include "../xrRender/FTreeVisual.h"
+#include "../xrRender/uv_density.h"
 #include "../xrRender/xrRender_console.h"
 #include "../../3rd party/meshoptimizer/meshoptimizer.h"
 #include <tbb/parallel_for.h>
@@ -81,6 +83,7 @@ void CMeshletManager::FreeCaptureData()
 {
 	std::vector<std::vector<Fvector>>().swap(m_capPositions);
 	std::vector<std::vector<u16>>().swap(m_capIndices);
+	std::vector<std::vector<Ivector2_s16>>().swap(m_capUVs);
 }
 
 void CMeshletManager::BeginLevelCapture()
@@ -94,7 +97,10 @@ void CMeshletManager::CaptureVB(u32 vbId, const D3DVERTEXELEMENT9* dcl, const BY
 	if (!data || vCount == 0 || vStride < sizeof(Fvector))
 		return;
 	if (vbId >= m_capPositions.size())
+	{
 		m_capPositions.resize(vbId + 1);
+		m_capUVs.resize(vbId + 1);
+	}
 	if (!DeclHasFloat3PositionAt0(dcl))
 		return;
 
@@ -102,6 +108,56 @@ void CMeshletManager::CaptureVB(u32 vbId, const D3DVERTEXELEMENT9* dcl, const BY
 	dst.resize(vCount);
 	for (u32 i = 0; i < vCount; ++i)
 		std::memcpy(&dst[i], data + size_t(i) * vStride, sizeof(Fvector));
+
+	// base texture UVs, packed as two shorts in every level format
+	for (const D3DVERTEXELEMENT9* e = dcl; e->Stream != 0xFF; ++e)
+	{
+		if (e->Usage != D3DDECLUSAGE_TEXCOORD || e->UsageIndex != 0 || (e->Type != D3DDECLTYPE_SHORT2 && e->Type != D3DDECLTYPE_SHORT4))
+			continue;
+		auto& uvs = m_capUVs[vbId];
+		uvs.resize(vCount);
+		for (u32 i = 0; i < vCount; ++i)
+			std::memcpy(&uvs[i], data + size_t(i) * vStride + e->Offset, sizeof(Ivector2_s16));
+		break;
+	}
+}
+
+// Fills dxRender_Visual::uv_density of the level's meshes and trees
+void CMeshletManager::MeasureVisuals(const xr_vector<dxRender_Visual*>& visuals,
+	const std::unordered_map<ID3DVertexBuffer*, u32>& vbLookup, const std::unordered_map<ID3DIndexBuffer*, u32>& ibLookup)
+{
+	tbb::parallel_for(size_t(0), size_t(visuals.size()), [&](size_t vi)
+	{
+		dxRender_Visual* v = visuals[vi];
+		const IRender_Mesh* mesh = nullptr;
+		float uvScale = 32.f / 32768.f, meshScale = 1.f; // unpack_tc_base
+		if (!v)
+			return;
+		if (v->Type == MT_NORMAL || v->Type == MT_PROGRESSIVE)
+			mesh = static_cast<Fvisual*>(v);
+		else if (v->Type == MT_TREE_ST || v->Type == MT_TREE_PM)
+		{
+			const FTreeVisual* tree = static_cast<FTreeVisual*>(v);
+			mesh = tree;
+			uvScale = 1.f / float(FTreeVisual_quant);
+			meshScale = tree->GetScale();
+		}
+		if (!mesh || !(meshScale > 0.f))
+			return;
+		const auto vb = vbLookup.find(mesh->p_rm_Vertices);
+		const auto ib = ibLookup.find(mesh->p_rm_Indices);
+		if (vb == vbLookup.end() || ib == ibLookup.end() || vb->second >= m_capUVs.size() || ib->second >= m_capIndices.size())
+			return;
+		const auto& uvs = m_capUVs[vb->second];
+		const auto& idx = m_capIndices[ib->second];
+		if (size_t(mesh->vBase) + mesh->vCount > uvs.size() || size_t(mesh->iBase) + mesh->iCount > idx.size())
+			return;
+		const Fvector* pos = m_capPositions[vb->second].data() + mesh->vBase;
+		const Ivector2_s16* uv = uvs.data() + mesh->vBase;
+		v->uv_density = MeasureUvDensity(idx.data() + mesh->iBase, mesh->iCount, mesh->vCount,
+			[&](u32 i) -> const Fvector& { return pos[i]; },
+			[&](u32 i) { return Fvector2().set(uv[i].x * uvScale, uv[i].y * uvScale); }) / meshScale;
+	});
 }
 
 void CMeshletManager::CaptureIB(u32 ibId, const u16* data, u32 iCount)
@@ -214,6 +270,8 @@ void CMeshletManager::BuildFromVisuals(
 	ibLookup.reserve(nIB.size());
 	for (u32 i = 0; i < nIB.size(); ++i)
 		if (nIB[i]) ibLookup[nIB[i]] = i;
+
+	MeasureVisuals(visuals, vbLookup, ibLookup);
 
 	struct SVisualJob
 	{
