@@ -1887,7 +1887,8 @@ namespace
 
 	bool CheckGrassShadowR5(light* L, const CFrustum& VB)
 	{
-		if (ps_ssfx_grass_shadows.x < 3 || !psDeviceFlags2.test(rsGrassShadow))
+		// r2_lights_details turns them on below the top quality too
+		if (ps_ssfx_grass_shadows.x < (ps_r2_ls_flags.test(R2FLAG_LIGHTS_DETAILS) ? 1 : 3) || !psDeviceFlags2.test(rsGrassShadow))
 			return false;
 		if (L->vis.distance > ps_ssfx_grass_shadows.z)
 			return false;
