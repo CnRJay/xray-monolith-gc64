@@ -331,7 +331,7 @@ void destroyEngine()
 }
 
 extern int psEngineCfgVer;
-static constexpr int CURRENT_ENGINE_CFG_VER = 15;
+static constexpr int CURRENT_ENGINE_CFG_VER = 16;
 
 static void migrateCvar(LPCSTR name, LPCSTR value)
 {
@@ -438,6 +438,16 @@ static void migrateUserConfig()
 			fsimilar(Console->GetFloat("r4_puddle_level_scale", mn, mx), 1.0f))
 			migrateCvar("r4_puddle_level_scale", "1.2");
 		psEngineCfgVer = 15;
+	}
+
+	if (psEngineCfgVer < 16)
+	{
+		// v16: Contact shadow length values > 1.5 (such as old 3.0) caused over-extended shadows and HUD artifacts.
+		float mn = 0.f, mx = 0.f;
+		if (Console->Commands.find("r4_native_contact_shadows_len") != Console->Commands.end() &&
+			Console->GetFloat("r4_native_contact_shadows_len", mn, mx) > 1.5f)
+			migrateCvar("r4_native_contact_shadows_len", "1.0");
+		psEngineCfgVer = 16;
 	}
 
 	Msg("* [ConfigMigration] Migrated %s config v%d -> v%d", Console->ConfigFile, oldVer, psEngineCfgVer);
