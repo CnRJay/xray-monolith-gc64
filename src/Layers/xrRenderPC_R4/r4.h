@@ -217,6 +217,15 @@ public:
 	CFrustum rainwet_cull_frustum;
 	Fvector3 rainwet_cull_COP;
 	Fmatrix rainwet_cull_xform;
+	struct RainSmapCache
+	{
+		bool valid = false;
+		Fvector pos = { 0, 0, 0 };
+		float rain_far = 0.f;
+		s32 limit = 0;
+		Fmatrix combine = Fidentity;
+	} m_rain_smap_cache;
+	bool m_rt_rain_needs_smap = false;
 
 	CDSGraphManager GMRainWet = CDSGraphManager(u32(0), u32(STYPE_RENDERABLE), { true,false,false,false,true,false,false });
 	CDSGraphManager GMUI3D = CDSGraphManager(0, 0, { true,true,false,true,false,false,false });

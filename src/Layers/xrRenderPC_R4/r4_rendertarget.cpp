@@ -1111,6 +1111,7 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 		{
 			rt_smap_depth_mid.create("$user$smap_depth_mid", size, size, depth_format);
 			rt_smap_depth_far.create("$user$smap_depth_far", size, size, depth_format);
+			rt_smap_rain.create("$user$smap_rain", size, size, depth_format);
 
 			// Persistent static light shadow cache page (2x1 atlas, main target only).
 			// Created together with the fullscreen-triangle depth clear/copy helper passes;
