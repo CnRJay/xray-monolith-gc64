@@ -521,6 +521,7 @@ public:
 	void addShaderOption(const char* name, const char* value);
 	void clearAllShaderOptions() { m_ShaderOptions.clear(); }
 	u64 ComputeShaderSettingsSignature() const;
+	float m_lastAppliedMipBias = 0.0f;
 
 protected:
 	virtual void ScreenshotImpl(ScreenshotMode mode, LPCSTR name, CMemoryWriter* memory_writer) override;
@@ -535,7 +536,6 @@ private:
 	bool m_bHudMode = false;
 	xr_vector<IRenderVisual*> m_deferredDeletes;
 	bool m_bLevelLoaded = false;
-	float m_lastAppliedMipBias = 0.0f;
 };
 
 extern CRender RImplementation;

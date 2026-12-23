@@ -1301,7 +1301,6 @@ void CDSGraphManager::r_dsgraph_render_water(bool clearGraph)
 			RCache.set_Shader(RImplementation.Target->s_ssfx_ice);
 		}
 		else if (RImplementation.o.ssfx_water && RImplementation.Target->s_ssfx_water)
-#endif
 		{
 			RCache.set_Shader(RImplementation.Target->s_ssfx_water);
 		}

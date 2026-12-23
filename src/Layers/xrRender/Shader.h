@@ -62,7 +62,7 @@ struct ECORE_API STextureList :
 
 	void _copy(const STextureList& Other);
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	// Sharpness the meshes drawn with this list need, see CTexture::NoteNeed.
 	// The main thread builds frame N+1 while the render thread draws N, so odd and even frames have their own slot.
 	IC void NoteNeed(u32 frame, u16 need)
