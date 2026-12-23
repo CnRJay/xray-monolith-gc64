@@ -15,6 +15,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Added a Hide Weapon in Scope option to the PIP menu if you never want to see your gun in the scope
 - Added an Interior Darkness slider to Advanced Graphics that makes the inside of buildings darker without touching the outdoors (off by default)
 - Added headings to the Advanced Graphics menu, so settings like Contact Shadows Strength are easier to find
+- Quality Preset in Advanced Graphics now has Very Low, Low, Medium, High and Ultra. Very Low turns every effect on the page off for the most FPS, and picking a preset shows what it changes before you apply it
+- Added Classic Effects as Backup to Advanced Graphics, which decides if the older Screen Space Shaders or vanilla version runs when you turn an effect off
 - Textures now load only as sharp as they look on your screen, so far away things use much less video memory with no visible difference
 - Uncompressed mod textures are now compressed in the background while you play and use about a quarter of the video memory from the next launch. Your mod files are not touched, and textures that would look worse are left alone. The copies are kept in appdata\textures_cache (up to 8 GB) and you can delete that folder at any time
 
@@ -44,6 +46,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Textures sharpen faster after loading a save, turning around or fast travelling
 - Fixed some textures staying blurry when video memory runs low, everything in view now gets a little softer instead
 - Fixed Sunrise suits, Holosun sights and some ground textures always taking full video memory
+- Fixed changes made right after picking a Quality Preset sometimes being lost
+- Fixed old contact shadows staying frozen on screen after turning Contact Shadows off
 - Fixed a close lamp missing its contact shadows when far lamps had taken all the slots
 - Fixed Local lighting for grass and details (r2_lights_details) doing nothing, it now lets lamps cast grass shadows when grass shadows are on
 - Fixed a small memory leak in binocular target markers
