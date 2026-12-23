@@ -238,23 +238,41 @@ void CSkeletonX::_Render(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount)
 #if defined(USE_DX11) || defined(USE_DX12)
 	if (RImplementation.o.ssfx_motionvectors)
 	{
-		const bool svp = Device.m_SecondViewport.IsSVPFrame(); // pip this viewport's prev-matrix slot
-		const u32 cur_vp = Device.m_rt_view.dwViewport;
-		if (!suppress_history && cur_vp > Parent->CurrentFrame)
+		const u32 svp = Device.m_SecondViewport.IsSVPFrame() ? 1u : 0u; // pip this viewport's prev-matrix slot
+		const u32 cur_frame = Device.GetRenderFrame();
+		if (RImplementation.phase == RImplementation.PHASE_NORMAL && !suppress_history && cur_frame != Parent->CurrentFrame[svp])
 		{
-			// Save current frame
-			Parent->CurrentFrame = cur_vp;
+			const bool consecutive = (Parent->CurrentFrame[svp] != 0u) && (cur_frame == Parent->CurrentFrame[svp] + 1u);
+			Parent->CurrentFrame[svp] = cur_frame;
 
-			// Save prev m_W and save current m_W for the next frame
-			Parent->Matrix_Prev[svp].set(Parent->Matrix_Temp[svp]);
-			Parent->Matrix_Temp[svp].set(RCache.xforms.m_w);
-
-			// Save bone matrix to use in the next frame
-			for (u16 b = 0; b < Parent->LL_BoneCount(); b++)
+			if (consecutive)
 			{
-				CBoneInstance& Bone = Parent->LL_GetBoneInstance(b);
-				Bone.mRenderTransform_prev[svp].set(Bone.mRenderTransform_temp[svp]);
-				Bone.mRenderTransform_temp[svp].set(get_bone_xform(b));
+				// Save prev m_W and save current m_W for the next frame
+				Parent->Matrix_Prev[svp].set(Parent->Matrix_Temp[svp]);
+				Parent->Matrix_Temp[svp].set(RCache.xforms.m_w);
+
+				// Save bone matrix to use in the next frame
+				for (u16 b = 0; b < Parent->LL_BoneCount(); b++)
+				{
+					CBoneInstance& Bone = Parent->LL_GetBoneInstance(b);
+					Bone.mRenderTransform_prev[svp].set(Bone.mRenderTransform_temp[svp]);
+					Bone.mRenderTransform_temp[svp].set(get_bone_xform(b));
+				}
+			}
+			else
+			{
+				// First visible frame or returning after culling/pooling: seed prev = curr
+				// so motion vectors never read uninitialized or stale multi-frame transforms.
+				Parent->Matrix_Prev[svp].set(RCache.xforms.m_w);
+				Parent->Matrix_Temp[svp].set(RCache.xforms.m_w);
+
+				for (u16 b = 0; b < Parent->LL_BoneCount(); b++)
+				{
+					CBoneInstance& Bone = Parent->LL_GetBoneInstance(b);
+					const Fmatrix& cur_bone = get_bone_xform(b);
+					Bone.mRenderTransform_prev[svp].set(cur_bone);
+					Bone.mRenderTransform_temp[svp].set(cur_bone);
+				}
 			}
 		}
 

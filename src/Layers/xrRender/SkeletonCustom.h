@@ -151,7 +151,7 @@ public:
 protected:
 	SkeletonWMVec wallmarks;
 	u32 wm_frame;
-	u32 CurrentFrame;
+	u32 CurrentFrame[2] = { 0, 0 }; // per-viewport last G-buffer frame (main, SVP)
 	Fmatrix	Matrix_Prev[2]; // per viewport (main, SVP)
 	Fmatrix Matrix_Temp[2];
 
