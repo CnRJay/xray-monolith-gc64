@@ -670,10 +670,11 @@ void CRenderTarget::phase_combine()
 				phase_ssfx_water_waves();
 		}
 
+		ref_rt waterMvRt = RImplementation.o.ssfx_motionvectors ? rt_ssfx_motion_vectors : ref_rt(nullptr);
 		if (!RImplementation.o.dx10_msaa)
-			u_setrt(rt_Generic_0, 0, 0, HW.pBaseZB);
+			u_setrt(rt_Generic_0, 0, waterMvRt, HW.pBaseZB);
 		else
-			u_setrt(rt_Generic_0_r, 0, 0, rt_MSAADepth->pZRT);
+			u_setrt(rt_Generic_0_r, 0, waterMvRt, rt_MSAADepth->pZRT);
 
 		RCache.set_Stencil(FALSE);
 		RCache.set_ColorWriteEnable();
@@ -943,9 +944,19 @@ void CRenderTarget::phase_combine()
 	if (svp_pass)
 		svp_gun_composite();
 
-	// pip r__svp_skip_motionblur drops motion blur on the scope pass, magnified blur is an artifact
-	if (RImplementation.o.ssfx_motionblur && ps_ssfx_motionblur.y > 0 && !svp_dlss_skip_aa
-		&& !(svp_pass && ps_r__svp_skip_motionblur))
+	const bool isMainTarget = (this == RImplementation.TargetMain);
+	const bool svp_pass_now = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
+	const bool hwUpscalerReady = (isMainTarget && !svp_pass_now && ps_r4_upscaler >= 2 &&
+		CNativeUpscalerManager::Instance().IsHardwareUpscalerActive(ps_r4_upscaler) && !RImplementation.o.dx10_msaa);
+	const bool isScaledMain = (isMainTarget && !svp_pass_now && IsScaled() && rt_scene_aa && rt_scene_final);
+
+	// pip r__svp_skip_motionblur drops motion blur on the scope pass, magnified blur is an artifact.
+	// When a hardware temporal upscaler (DLSS/FSR) is active, never blur the low-res jittered frame
+	// BEFORE upscaling (it destroys sub-pixel edges and causes severe ghosting); defer it post-upscale
+	// at 100% native resolution instead.
+	const bool want_ssfx_mblur = (RImplementation.o.ssfx_motionblur && ps_ssfx_motionblur.y > 0 && !svp_dlss_skip_aa
+		&& !(svp_pass && ps_r__svp_skip_motionblur));
+	if (want_ssfx_mblur && !hwUpscalerReady)
 	{
 		phase_ssfx_motion_blur();
 	}
@@ -955,11 +966,6 @@ void CRenderTarget::phase_combine()
 	// When true_pip is OFF and DLSS / FSR / Native TAA is active, defer legacy 3DSS reticle rendering until
 	// AFTER upscaling/TAA so the scope samples the crisp display-res reconstructed image instead of digitally
 	// stretching a low-res render target and letting TAA/DLSS smear the zoomed interior and reticle.
-	const bool isMainTarget = (this == RImplementation.TargetMain);
-	const bool svp_pass_now = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
-	const bool hwUpscalerReady = (isMainTarget && !svp_pass_now && ps_r4_upscaler >= 2 &&
-		CNativeUpscalerManager::Instance().IsHardwareUpscalerActive(ps_r4_upscaler) && !RImplementation.o.dx10_msaa);
-	const bool isScaledMain = (isMainTarget && !svp_pass_now && IsScaled() && rt_scene_aa && rt_scene_final);
 	const bool defer_legacy_3dss = (isMainTarget && !Device.true_pip_on && scope_3D_fake_enabled
 		&& m_native_gfx && (isScaledMain || native_taa_ready || hwUpscalerReady));
 	// When True PIP is ON and DLSS / FSR is active, also defer lens/reticle compositing until AFTER
@@ -1101,6 +1107,11 @@ void CRenderTarget::phase_combine()
 		tm_beg(svp_stats::SEC_C_TAA);
 		phase_ssfx_taa();
 		tm_end(svp_stats::SEC_C_TAA);
+	}
+
+	if (want_ssfx_mblur && hwUpscalerReady && !isScaledMain)
+	{
+		phase_ssfx_motion_blur();
 	}
 
 	if (ssfx_PrevPos_Requiered)
