@@ -87,10 +87,7 @@ void CObject::cNameVisual_set(shared_str N)
 	if (*N && *NameVisual)
 		if (N == NameVisual) return;
 
-	if (Device.IsDecoupledRenderBusy())
-		Device.FlushRenderThread();
-
-	// replace model
+	// replace model (old visual is deferred via Render->model_Delete when the Render Thread is busy)
 	if (*N && N[0])
 	{
 		IRenderVisual* old_v = renderable.visual;

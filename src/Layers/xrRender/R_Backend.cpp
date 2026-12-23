@@ -153,7 +153,13 @@ void R_bus_object::map(R_constant* C, ShaderBus::lane* l)
 
 void R_bus_object::write_object(IRenderable* O)
 {
-	const ShaderBus::object_values* block = O ? O->renderable.bus_values : nullptr;
+	drawn_values = O ? O->renderable.bus_values : nullptr;
+	if (count)
+		write_values(drawn_values);
+}
+
+void R_bus_object::write_values(const ShaderBus::object_values* block)
+{
 	for (u32 i = 0; i < count; ++i)
 	{
 		const Fvector4& v = ShaderBus::object_bound(lanes[i], block);

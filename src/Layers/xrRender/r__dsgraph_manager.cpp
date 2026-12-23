@@ -77,10 +77,52 @@ u32 CDSGraphManager::bus_layer_bits = 0;
 u32 CDSGraphManager::bus_hidden_bits = 0;
 u32 CDSGraphManager::bus_forward_bits = 0;
 
+SFrameObjectArena g_rt_object_arena;
+
+void SFrameObjectArena::capture(IRenderable* O)
+{
+	if (!O)
+		return;
+
+	xrCriticalSectionGuard guard(&lock);
+	if (!active)
+		return;
+	if (map.find(O) != map.end())
+		return;
+
+	const u32 idx = static_cast<u32>(snapshots.size());
+	snapshots.emplace_back();
+	SObjectRenderSnapshot& snap = snapshots.back();
+	snap.bus_obj_id = O->renderable_ObjectID();
+	if (O->renderable.bus_values && !O->renderable.bus_values->values.empty())
+	{
+		snap.bus_values.values = O->renderable.bus_values->values;
+		snap.has_bus_values = true;
+	}
+	if (IRender_ObjectSpecific* ros = O->renderable_ROS())
+	{
+		CROS_impl& LT = *static_cast<CROS_impl*>(ros);
+		LT.update_smooth(O);
+		snap.has_ros = true;
+		snap.hemi = 0.75f * LT.get_hemi();
+		snap.sun = 0.75f * LT.get_sun();
+		snap.hotness = O->GetHotness();
+		snap.hotness_own = ShaderBus::object_hotness(O->renderable.bus_values, snap.hotness);
+		snap.transparency = O->GetTransparency();
+		snap.glowing = O->GetGlowing();
+		CopyMemory(snap.hemi_cube, LT.get_hemi_cube(), CROS_impl::NUM_FACES * sizeof(float));
+	}
+	map.emplace(O, idx);
+}
+
 void CDSGraphManager::set_Object(IRenderable* O)
 {
 	val_pObject = O;		// nullptr is OK, trust me :)
 	val_busTag = O ? O->renderable.bus_mask & bus_live_bits : 0;
+#if RENDER == R_R4
+	if (O && g_rt_object_arena.active)
+		g_rt_object_arena.capture(O);
+#endif
 #if RENDER==R_R1
 	if (val_pObject)
 	{

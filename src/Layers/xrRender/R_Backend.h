@@ -62,15 +62,17 @@ class ECORE_API R_bus_object
 	u32 count;
 	bool object_applied;
 	IRenderable* drawn;
+	const ShaderBus::object_values* drawn_values;
 
 	void write_object(IRenderable* O);
+	void write_values(const ShaderBus::object_values* block);
 	void write_defaults();
 
 public:
 	// true while a mask target is bound, so a particle drawn into it keeps its smoothing as the colour draw left it
 	bool redraw;
 
-	R_bus_object() : drawn(nullptr), redraw(false) { unmap(); }
+	R_bus_object() : drawn(nullptr), drawn_values(nullptr), redraw(false) { unmap(); }
 	void unmap()
 	{
 		count = 0;
@@ -78,9 +80,11 @@ public:
 	}
 	// writes the lane's value and keeps the constant for the draws of this table
 	void map(R_constant* C, ShaderBus::lane* l);
-	ICF void apply(IRenderable* O) { drawn = O; if (count) write_object(O); }
+	ICF void apply(IRenderable* O) { drawn = O; write_object(O); }
+	ICF void apply_values(const ShaderBus::object_values* block) { drawn = nullptr; drawn_values = block; if (count) write_values(block); }
 	// the object of the draw in flight, for draws that read its values themselves
 	IRenderable* object() const { return drawn; }
+	const ShaderBus::object_values* values() const { return drawn_values; }
 	ICF void apply_static() { if (count) write_defaults(); }
 };
 

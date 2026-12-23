@@ -412,8 +412,9 @@ void CRender::ExtractFrame()
 	BOOL bSUN = ps_r2_ls_flags.test(R2FLAG_SUN) && (u_diffuse2s(sun_color.r, sun_color.g, sun_color.b) > EPS) && !Core.ParamsData.test(ECoreParams::r4_dev);
 	if (o.sunstatic) bSUN = FALSE;
 
-	// Freeze bone palettes, sky/env textures, postprocess state, and dynamic transforms for the upcoming Render Thread frame.
+	// Freeze bone palettes, object lighting/ShaderBus snapshots, sky/env textures, postprocess state, and dynamic transforms for the upcoming Render Thread frame.
 	g_rt_bone_arena.begin_frame(Device.dwFrame);
+	g_rt_object_arena.begin_frame();
 	if (TargetMain)
 		TargetMain->SnapshotPostprocess();
 	else if (Target)
@@ -1950,6 +1951,7 @@ void CRender::EndDecoupledFrame()
 	m_ui3d_atlas_deferred = false;
 	m_ui3d_atlas_batch.clear();
 	m_ui3d_direct_batches.clear();
+	g_rt_object_arena.end_frame();
 	g_rt_bone_arena.end_frame();
 }
 

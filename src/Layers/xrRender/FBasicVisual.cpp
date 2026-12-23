@@ -160,14 +160,6 @@ void dxRender_Visual::SetShaderTexture(LPCSTR s_shader, LPCSTR s_texture)
 		return;
 	}
 
-#ifndef _EDITOR
-	// Replacing an existing visual shader frees the old Shader/ShaderElement/SPass.
-	// Wait for the decoupled render thread to finish Frame N before freeing them so
-	// active RGraph draw entries cannot dereference destroyed passes (e.g. 3D PDA LED scripts).
-	if (shader._get() && Device.IsDecoupledRenderBusy())
-		Device.FlushRenderThread();
-#endif
-
 	flags.set(IRenderVisualFlags::eNoShadow, new_no_shadow ? TRUE : FALSE);
 	dbg_shader = new_shader;
 	dbg_texture = new_texture;
@@ -176,8 +168,12 @@ void dxRender_Visual::SetShaderTexture(LPCSTR s_shader, LPCSTR s_texture)
 	Engine.External.SetSkinningMode(skinning);
 	bool prev_hud = ::Render->hud_loading;
 	::Render->hud_loading = hud;
+	// Pin the previous shader (kept alive until level unload) and construct the replacement
+	// into a local ref_shader first so an in-flight Render Thread frame never sees a null/freed pass.
+	ref_shader new_sh;
+	new_sh.create(*dbg_shader, *dbg_texture);
 	if (shader) DEV->PinShader(shader);
-	shader.create(*dbg_shader, *dbg_texture);
+	shader = new_sh;
 	::Render->hud_loading = prev_hud;
 	Engine.External.SetSkinningMode(prev_skinning);
 }

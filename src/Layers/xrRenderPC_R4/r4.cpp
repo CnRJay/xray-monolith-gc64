@@ -585,7 +585,25 @@ void CRender::create()
 	//	FluidManager.Initialize( 100, 100, 100 );
 	FluidManager.SetScreenSize(Device.dwWidth, Device.dwHeight);
 
-	Device.ModelDefferClear = xr_make_delegate(Models, &CModelPool::DeleteQueuedDeffer);
+	Device.ModelDefferClear = xr_make_delegate(this, &CRender::FlushDeferredDeletes);
+}
+
+void CRender::FlushDeferredROS()
+{
+	xr_vector<IRender_ObjectSpecific*> pending;
+	{
+		xrCriticalSectionGuard guard(&m_deferred_ros_lock);
+		pending.swap(m_deferred_ros);
+	}
+	for (IRender_ObjectSpecific* ros : pending)
+		xr_delete(ros);
+}
+
+void CRender::FlushDeferredDeletes()
+{
+	if (Models)
+		Models->DeleteQueuedDeffer();
+	FlushDeferredROS();
 }
 
 void CRender::destroy()
@@ -598,6 +616,7 @@ void CRender::destroy()
 	HWOCC.occq_destroy();
 	svp_stats::release(); // pip drop the stats query pool + font with the device
 	xr_delete(Models);
+	FlushDeferredROS();
 	gpu_timeline::destroy();
 	xr_delete(Target);
 	TargetMain = nullptr;
@@ -703,8 +722,15 @@ void CRender::ImportParticles()
 IRender_ObjectSpecific* CRender::ros_create(IRenderable* parent) { return xr_new<CROS_impl>(); }
 void CRender::ros_destroy(IRender_ObjectSpecific* & p)
 {
-	if (p && Device.IsDecoupledRenderBusy())
-		Device.FlushRenderThread();
+	if (!p)
+		return;
+	if (Device.isRendering || Device.IsDecoupledRenderBusy())
+	{
+		xrCriticalSectionGuard guard(&m_deferred_ros_lock);
+		m_deferred_ros.push_back(p);
+		p = nullptr;
+		return;
+	}
 	xr_delete(p);
 }
 IRenderVisual* CRender::model_Create(LPCSTR name, IReader* data) { return Models->Create(name, data); }
