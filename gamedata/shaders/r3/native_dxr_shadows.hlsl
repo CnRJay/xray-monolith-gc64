@@ -66,10 +66,12 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         return;
     }
 
+    float4 mv = float4(0.0f, 0.0f, 0.0f, 0.0f);
     if (g_hasMv != 0u)
     {
         Texture2D<float4> mvTex = ResourceDescriptorHeap[g_mvSrvIdx];
-        if (DxrIsHudTag(mvTex.Load(int3(id.xy, 0)).b))
+        mv = mvTex.Load(int3(id.xy, 0));
+        if (DxrIsHudTag(mv.b))
         {
             outTex[id.xy] = float4(1.0f, -viewZ, 0.0f, 0.0f);
             return;
@@ -100,7 +102,21 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     float bias = 0.045f + 0.0022f * viewZ;
     float3 originBase = worldPos + worldN * bias;
 
+    // The second ray only helps soft shadow edges, so skip it where last frames were fully lit or fully shadowed
     uint spp = (g_quality >= 2u) ? 2u : 1u;
+    float2 prevUv;
+    float prevZ;
+    if (spp == 2u && (g_flags & 2u) != 0u && !DxrIsSkinnedTag(mv.b) &&
+        DxrComputePrevUV(uv, mv.xy, worldPos, mPrevViewProj, prevUv, prevZ))
+    {
+        Texture2D<float4> histTex = ResourceDescriptorHeap[g_histSrvIdx];
+        SamplerState smpLinear = SamplerDescriptorHeap[g_smpLinearIdx];
+        float4 hist = histTex.SampleLevel(smpLinear, prevUv, 0.0f);
+        bool settled = hist.r > 0.985f || hist.r < 1.0f - vParams.y + 0.015f;
+        if (settled && hist.a >= 6.0f && abs(hist.g - prevZ) < max(0.08f, prevZ * 0.045f))
+            spp = 1u;
+    }
+
     float visSum = 0.0f;
     float hitDistSum = 0.0f;
     float hitCount = 0.0f;
