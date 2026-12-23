@@ -59,13 +59,13 @@ struct ECORE_API STextureList :
 	// The main thread builds frame N+1 while the render thread draws N, so odd and even frames have their own slot.
 	IC void NoteNeed(u32 frame, u16 need)
 	{
-		volatile long& slot = m_need[frame & 1];
+		std::atomic<u32>& slot = m_need[frame & 1];
 		const u32 tag = frame << 16;
+		u32 old = slot.load(std::memory_order_relaxed);
 		for (;;)
 		{
-			const long old = slot;
-			if ((u32(old) & 0xffff0000u) == tag && u16(old) >= need) return;
-			if (_InterlockedCompareExchange(&slot, long(tag | need), old) == old) return;
+			if ((old & 0xffff0000u) == tag && u16(old) >= need) return;
+			if (slot.compare_exchange_weak(old, tag | need, std::memory_order_relaxed, std::memory_order_relaxed)) return;
 		}
 	}
 
@@ -73,16 +73,16 @@ struct ECORE_API STextureList :
 	IC u16 GetNeed(u32 frame) const
 	{
 		u16 need = 0;
-		for (const volatile long& slot : m_need)
+		for (const auto& slot : m_need)
 		{
-			const u32 v = u32(slot);
+			const u32 v = slot.load(std::memory_order_relaxed);
 			if (abs(int(s16(u16(frame) - u16(v >> 16)))) < 64) need = _max(need, u16(v));
 		}
 		return need ? need : u16(0xffff);
 	}
 
 private:
-	volatile long m_need[2]{};
+	std::atomic<u32> m_need[2]{};
 #endif
 };
 

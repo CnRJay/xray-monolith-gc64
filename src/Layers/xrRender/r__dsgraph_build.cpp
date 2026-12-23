@@ -33,10 +33,51 @@ ICF float CalcSSA(float& distSQ, Fvector& C, dxRender_Visual* V)
 }
 
 #if RENDER == R_R4
+// Fast IEEE-754 log2 approximation for positive floats (max error < 0.012 mips, zero libm call).
+ICF float FastLog2Pos(float x)
+{
+	u32 bits;
+	std::memcpy(&bits, &x, sizeof(bits));
+	const int exp = int(bits >> 23) - 127;
+	const float m = float(bits & 0x7fffffu) * (1.f / 8388608.f);
+	return float(exp) + m * (1.34f - 0.34f * m);
+}
+
+// Per-frame invariant scale factor: 0.5 * height * mProject._22 * exp2(-mipBias) * 2.0
+ICF float TextureNeedFrameScale()
+{
+	static thread_local u32 s_cachedFrame = u32(-1);
+	static thread_local float s_cachedMipBias = -999.f;
+	static thread_local float s_cachedScale = 0.f;
+
+	const u32 curFrame = Device.dwFrame;
+	const float mipBias = RImplementation.m_lastAppliedMipBias;
+	if (s_cachedFrame != curFrame || s_cachedMipBias != mipBias)
+	{
+		const CRenderTarget* target = RImplementation.TargetMain;
+		if (!target)
+			return 0.f;
+		float height = float(target->Height);
+		extern float g_pip_scope_ratio;
+		extern float g_pip_scope_magnification;
+		if (Device.true_pip_on && Device.m_SecondViewport.IsSVPActive())
+			height = _max(height, float(target->DisplayHeight) * g_pip_scope_ratio * g_pip_scope_magnification);
+		// Factor of 2 keeps one extra mip sharp ahead of approach/ADS.
+		s_cachedScale = height * Device.mProject._22 * exp2f(-mipBias);
+		s_cachedFrame = curFrame;
+		s_cachedMipBias = mipBias;
+	}
+	return s_cachedScale;
+}
+
 // Texture sharpness a mesh needs at its nearest point, in CTexture::NoteNeed units. World-space meshes pass no xform.
 ICF u16 TextureNeed(const dxRender_Visual* V, const Fmatrix* xform)
 {
-	if (!ps_r4_tex_stream_screen_size || V->uv_density <= 0.f)
+	if (V->uv_density <= 0.f)
+		return 0xffff;
+
+	const float frameScale = TextureNeedFrameScale();
+	if (frameScale <= 0.f)
 		return 0xffff;
 
 	const Fvector& eye = Device.vCameraPosition;
@@ -56,19 +97,10 @@ ICF u16 TextureNeed(const dxRender_Visual* V, const Fmatrix* xform)
 		dist = eye.distance_to(p);
 	}
 
-	const CRenderTarget* target = RImplementation.TargetMain;
-	if (!target)
-		return 0xffff;
-	float height = float(target->Height);
-	extern float g_pip_scope_ratio;
-	extern float g_pip_scope_magnification;
-	if (Device.true_pip_on && Device.m_SecondViewport.IsSVPActive())
-		height = _max(height, float(target->DisplayHeight) * g_pip_scope_ratio * g_pip_scope_magnification);
-	// the samplers' mip bias, which also makes up for the lower resolution under an upscaler
-	const float pixelsPerMetre = 0.5f * height * Device.mProject._22 * exp2f(-RImplementation.m_lastAppliedMipBias) / _max(dist, 0.25f);
-
-	// twice as sharp as needed, so the next mip is there before the player gets close or aims
-	const float need = log2f(2.f * pixelsPerMetre * scale / V->uv_density) * 1024.f;
+	const float texelsPerUv = frameScale * scale / (_max(dist, 0.25f) * V->uv_density);
+	if (texelsPerUv <= 1.f)
+		return 1u;
+	const float need = FastLog2Pos(texelsPerUv) * 1024.f;
 	return need < 65535.f ? u16(_max(need, 1.f)) : u16(0xffff);
 }
 
@@ -76,7 +108,7 @@ ICF void NoteTextureNeed(ShaderElement* sh, u16 need)
 {
 	if (!sh)
 		return;
-	const u32 frame = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame;
+	const u32 frame = Device.dwFrame;
 	for (auto& pass : sh->passes)
 		if (pass && pass->T)
 			pass->T->NoteNeed(frame, need);
@@ -241,6 +273,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 		return;
 
 #if RENDER == R_R4
+	if (ps_r4_tex_stream && ps_r4_tex_stream_screen_size && i_phase == CRender::PHASE_NORMAL)
 	{
 		const bool close = i_mask[CDSGraphManager::fl_hud] || i_mask[CDSGraphManager::fl_cam] || get_HUD() || val_fCustomFOV != 0.f;
 		const u16 need = close ? u16(0xffff) : TextureNeed(pVisual, xform);
@@ -595,6 +628,7 @@ void CDSGraphManager::r_dsgraph_insert_static(dxRender_Visual *pVisual)
 		return;
 
 #if RENDER == R_R4
+	if (ps_r4_tex_stream && ps_r4_tex_stream_screen_size && i_phase == CRender::PHASE_NORMAL)
 	{
 		const u16 need = TextureNeed(pVisual, nullptr);
 		NoteTextureNeed(sh, need);

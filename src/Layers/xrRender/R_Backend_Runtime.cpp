@@ -12,6 +12,7 @@
 #include "../xrRenderDX10/StateManager/dx10StateManager.h"
 #include "../xrRenderDX10/StateManager/dx10ShaderResourceStateCache.h"
 #endif	USE_DX10
+#include "xrRender_console.h"
 
 void CBackend::OnFrameEnd()
 {
@@ -379,7 +380,9 @@ void CBackend::set_Textures(STextureList* _T)
 	STextureList::iterator _it = _T->begin();
 	STextureList::iterator _end = _T->end();
 #if defined(USE_DX11)
-	const u16 need = _T->GetNeed(CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame);
+	const bool trackNeed = (ps_r4_tex_stream != 0 && ps_r4_tex_stream_screen_size != 0);
+	u16 need = 0;
+	bool needComputed = false;
 #endif
 
 	for (; _it != _end; _it++)
@@ -390,8 +393,15 @@ void CBackend::set_Textures(STextureList* _T)
 #if defined(USE_DX11) 
 		if (nullptr != load_surf && textureOverrides.count(load_surf->cName))
 			load_surf = textureOverrides[load_surf->cName]._get();
-		if (load_surf && load_surf->bStreamed)
+		if (trackNeed && load_surf && load_surf->bStreamed)
+		{
+			if (!needComputed)
+			{
+				need = _T->GetNeed(CRenderThread::IsOnRenderThread() ? Device.m_rt_view.dwFrame : Device.dwFrame);
+				needComputed = true;
+			}
 			load_surf->NoteNeed(need);
+		}
 #endif
 
 		//		if (load_id < 256)		{

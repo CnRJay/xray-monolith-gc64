@@ -619,19 +619,23 @@ int CTextureStreamer::NeedMip(const SStreamEntry& e)
 {
 	if (e.pinned || e.need == 0xffff)
 		return int(e.minAllowedMip);
-	const float mip = log2f(float(std::min(e.dds.width, e.dds.height))) - float(e.need) / 1024.f;
+	const float mip = e.log2MinDim - float(e.need) / 1024.f;
 	return clampr(int(floorf(mip)), int(e.minAllowedMip) - 1, int(e.tailMip));
+}
+
+u32 CTextureStreamer::TargetMipFromNeed(const SStreamEntry& e, int needMip, u32 bias)
+{
+	if (e.pinned)
+		return e.minAllowedMip;
+	if (e.priorityBoost >= 4000 && bias > 0) // weapons, hands and actors stay one step sharper
+		--bias;
+	return AlignedMip(e, u32(clampr(needMip + int(bias), int(e.minAllowedMip), std::max(int(e.floorMip), needMip))));
 }
 
 // The mip this texture should be at when every texture gives up `bias` top mips
 u32 CTextureStreamer::TargetMip(const SStreamEntry& e, u32 bias)
 {
-	if (e.pinned)
-		return e.minAllowedMip;
-	const int needMip = NeedMip(e);
-	if (e.priorityBoost >= 4000 && bias > 0) // weapons, hands and actors stay one step sharper
-		--bias;
-	return AlignedMip(e, u32(clampr(needMip + int(bias), int(e.minAllowedMip), std::max(int(e.floorMip), needMip))));
+	return TargetMipFromNeed(e, NeedMip(e), bias);
 }
 
 // Frees the top mips of a promoted texture by copying the rest on the GPU, no disk read
@@ -750,6 +754,7 @@ bool CTextureStreamer::TryLoadTexture(
 	entry->tailTex->AddRef();
 	entry->tailSrv->AddRef();
 	entry->priorityBoost = priorityBoost;
+	entry->log2MinDim = log2f(float(std::min(info.width, info.height)));
 	entry->lastUsedFrame = 0;
 	entry->alive = true;
 
@@ -1145,14 +1150,15 @@ void CTextureStreamer::Update(ID3D11DeviceContext* ctx, u32 curFrame)
 
 				const u32 age = (curFrame >= e->lastUsedFrame) ? (curFrame - e->lastUsedFrame) : 0u;
 				UpdateNeed(*e, curFrame);
+				const int needMip = NeedMip(*e);
 
 				if (e->pinned || (e->lastUsedFrame > 0 && age <= 600u))
 				{
 					for (u32 b = 0; b <= kMaxMipBias; ++b)
-						if (const u32 mip = TargetMip(*e, b); mip < e->tailMip)
+						if (const u32 mip = TargetMipFromNeed(*e, needMip, b); mip < e->tailMip)
 							wantedBytes[b] += MipBytes(*e, mip);
 				}
-				const u32 targetMip = TargetMip(*e, m_mipBias);
+				const u32 targetMip = TargetMipFromNeed(*e, needMip, m_mipBias);
 
 				// Promotion candidate: recently bound (or pinned) and currently below desired resolution
 				if (!e->inFlight && e->currentMip > targetMip && (e->pinned || (e->lastUsedFrame > 0 && age <= 24u)))
@@ -1220,8 +1226,8 @@ void CTextureStreamer::Update(ID3D11DeviceContext* ctx, u32 curFrame)
 				}
 			}
 
-			// 3b. Nothing stale left to free, take the top mips off the textures in use that free the most
-			if (demoCandidates.empty() && !dropCandidates.empty())
+			// 3b. Nothing stale left to free, take the top mips off the textures in use only when over budget
+			if (overBudget && demoCandidates.empty() && !dropCandidates.empty())
 			{
 				constexpr size_t kMaxDropsPerFrame = 2;
 				const size_t drops = std::min(kMaxDropsPerFrame, dropCandidates.size());

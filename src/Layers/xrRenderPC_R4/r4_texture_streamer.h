@@ -117,6 +117,7 @@ private:
 		ID3D11ShaderResourceView* hiSrv = nullptr;
 
 		float currentMinLod = 0.0f; // For smooth SetResourceMinLOD fade-in
+		float log2MinDim = 0.0f;    // Precomputed log2(min(width, height)) for NeedMip()
 		u32 lastUsedFrame = 0;
 		u32 lastPromotedFrame = 0;
 		int priorityBoost = 0;  // Higher for weapons, hands, actors
@@ -161,6 +162,7 @@ private:
 	static void UpdateNeed(SStreamEntry& e, u32 curFrame);
 	static u32 AlignedMip(const SStreamEntry& e, u32 mip);
 	static int NeedMip(const SStreamEntry& e);
+	static u32 TargetMipFromNeed(const SStreamEntry& e, int needMip, u32 bias);
 	static u32 TargetMip(const SStreamEntry& e, u32 bias);
 	bool DropTopMips(ID3D11DeviceContext* ctx, SStreamEntry& e, u32 newMip);
 	static bool ParseDdsHeader(SDdsSource& src, SDdsInfo& outInfo);
