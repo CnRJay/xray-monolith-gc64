@@ -12,21 +12,6 @@ const float tweak_rain_ortho_xform_initial_offs = 1000.f; //. ?
 Fvector3 wform(Fmatrix& m, Fvector3 const& v);
 
 //////////////////////////////////////////////////////////////////////////
-// tables to calculate view-frustum bounds in world space
-// note: D3D uses [0..1] range for Z
-static Fvector3 corners [8] = {
-	{-1, -1, 0}, {-1, -1, +1},
-	{-1, +1, +1}, {-1, +1, 0},
-	{+1, +1, +1}, {+1, +1, 0},
-	{+1, -1, +1}, {+1, -1, 0}
-};
-static int facetable[6][4] = {
-	{0, 3, 5, 7}, {1, 2, 3, 0},
-	{6, 7, 5, 4}, {4, 2, 1, 6},
-	{3, 2, 4, 5}, {1, 0, 7, 6},
-};
-
-//////////////////////////////////////////////////////////////////////////
 bool CRender::is_raining()
 {
 	float fRainFactor = 0;
@@ -42,93 +27,53 @@ bool CRender::is_raining()
 void CRender::extract_rain_smap()
 {
 	if (!is_raining() || !Lights.rain_light || !pOutdoorSector)
+	{
+		m_rt_rain_needs_smap = false;
 		return;
+	}
 
 	PIX_EVENT(EXTRACT_RAIN_SMAP);
-
-	D3DXMATRIX m_LightViewProj;
 
 	//	Use light as placeholder for rain data.
 	light& RainLight = *Lights.rain_light;
 
-	//static const float	source_offset		= 40.f;
-
 	static const float source_offset = 10000.f;
+	const float fRainFar = ps_r3_dyn_wet_surf_far;
+	const s32 limit = _min(o.smapsize, ps_r3_dyn_wet_surf_sm_res);
+
 	RainLight.direction.set(0.0f, -1.0f, 0.0f);
-	RainLight.position.set(Device.vCameraPosition.x, Device.vCameraPosition.y + source_offset,
-	                       Device.vCameraPosition.z);
+	RainLight.X.D.minX = 0;
+	RainLight.X.D.maxX = limit;
+	RainLight.X.D.minY = 0;
+	RainLight.X.D.maxY = limit;
 
-	float fBoundingSphereRadius = 0;
-
-	// calculate view-frustum bounds in world space
-	Fmatrix ex_project, ex_full, ex_full_inverse;
+	// Static roof wetness shadowmap is camera-centered 360 deg with a 4m margin, so turning
+	// the camera or moving < 3m horizontally reuses TargetMain->rt_smap_rain with zero CPU/GPU cost.
+	const bool hasDedicated = (TargetMain && TargetMain->rt_smap_rain);
+	if (hasDedicated && m_rain_smap_cache.valid)
 	{
-		//	
-		const float fRainFar = ps_r3_dyn_wet_surf_far;
-		ex_project.build_projection(deg2rad(Device.fFOV/* *Device.fASPECT*/), Device.fASPECT,VIEWPORT_NEAR, fRainFar);
-		ex_full.mul(ex_project, Device.mView);
-		D3DXMatrixInverse((D3DXMATRIX*)&ex_full_inverse, 0, (D3DXMATRIX*)&ex_full);
-
-		//	Calculate view frustum were we can see dynamic rain radius
+		const float dx = Device.vCameraPosition.x - m_rain_smap_cache.pos.x;
+		const float dz = Device.vCameraPosition.z - m_rain_smap_cache.pos.z;
+		const float dy = _abs(Device.vCameraPosition.y - m_rain_smap_cache.pos.y);
+		if ((dx * dx + dz * dz) < 9.0f && dy < 8.0f &&
+			_abs(m_rain_smap_cache.rain_far - fRainFar) < 0.01f &&
+			m_rain_smap_cache.limit == limit)
 		{
-			//	b^2 = 2RH, B - side enge of the pyramid, h = height
-			//	R = b^2/(2*H)
-			const float H = fRainFar;
-			const float a = tanf(deg2rad(Device.fFOV) / 2);
-			const float c = tanf(deg2rad(Device.fFOV * Device.fASPECT) / 2);
-			const float b_2 = H * H * (1.0f + a * a + c * c);
-			fBoundingSphereRadius = b_2 / (2.0f * H);
+			RainLight.position.set(m_rain_smap_cache.pos.x, m_rain_smap_cache.pos.y + source_offset,
+				m_rain_smap_cache.pos.z);
+			RainLight.X.D.combine = m_rain_smap_cache.combine;
+			m_rt_rain_needs_smap = false;
+			return;
 		}
 	}
 
-	//Device.vCameraDirection
+	RainLight.position.set(Device.vCameraPosition.x, Device.vCameraPosition.y + source_offset,
+	                       Device.vCameraPosition.z);
 
-	// Compute volume(s) - something like a frustum for infinite directional light
-	// Also compute virtual light position and sector it is inside
-	xr_vector<Fplane> cull_planes;
 	{
 		FPU::m64r();
-		// Lets begin from base frustum
-		Fmatrix fullxform_inv = ex_full_inverse;
-#ifdef	_DEBUG
-		typedef		DumbConvexVolume<true>	t_volume;
-#else
-		typedef DumbConvexVolume<false> t_volume;
-#endif
-		static t_volume hull;
-		hull.polys.clear();
-		hull.edges.clear();
-		hull.points.clear();
-		{
-			for(int p = 0; p < 8; p++)
-				hull.points.push_back(wform(fullxform_inv, corners[p]));
-			for(int plane = 0; plane < 6; plane++)
-			{
-				hull.polys.push_back(t_volume::_poly());
-				for (int pt = 0; pt < 4; pt++)
-					hull.polys.back().points.push_back(facetable[plane][pt]);
-			}
-		}
-		//hull.compute_caster_model	(cull_planes,fuckingsun->direction);
-		hull.compute_caster_model(cull_planes, RainLight.direction);
-#ifdef	_DEBUG
-		for (u32 it=0; it<cull_planes.size(); it++)
-			Target->dbg_addplane(cull_planes[it], 0xffffffff);
-#endif
 
-		// COP - 100 km away
-		rainwet_cull_COP.mad(Device.vCameraPosition, RainLight.direction, -tweak_rain_COP_initial_offs);
-		rainwet_cull_COP.x += fBoundingSphereRadius * Device.vCameraDirection.x;
-		rainwet_cull_COP.z += fBoundingSphereRadius * Device.vCameraDirection.z;
-
-		// Create frustum for query
-		rainwet_cull_frustum._clear();
-		for (u32 p = 0; p < cull_planes.size(); p++)
-			rainwet_cull_frustum._add(cull_planes[p]);
-
-
-		// Create approximate ortho-xform
-		// view: auto find 'up' and 'right' vectors
+		// Top-down ortho view centered on the camera
 		Fmatrix mdir_View, mdir_Project;
 		Fvector L_dir, L_up, L_right, L_pos;
 		L_pos.set(RainLight.position);
@@ -139,43 +84,14 @@ void CRender::extract_rain_smap()
 		L_right.crossproduct(L_up, L_dir).normalize();
 		mdir_View.build_camera_dir(L_pos, L_dir, L_up);
 
-		// projection: box
-		//	Simple
-		Fbox frustum_bb;
-		frustum_bb.invalidate();
-		for (int it = 0; it < 8; it++)
-		{
-			//for (int it=0; it<9; it++)	{
-			Fvector xf = wform(mdir_View, hull.points[it]);
-			frustum_bb.modify(xf);
-		}
-		Fbox& bb = frustum_bb;
-		bb.grow(EPS);
-
-		//	HACK
-		//	TODO: DX10: Calculate bounding sphere for view frustum
-		//	TODO: DX10: Reduce resolution.
-		//bb.min.x = -50;
-		//bb.max.x = 50;
-		//bb.min.y = -50;
-		//bb.max.y = 50;
-
-		//	Offset RainLight position to center rain shadowmap
-		Fvector3 vRectOffset;
-		vRectOffset.set(fBoundingSphereRadius * Device.vCameraDirection.x, 0,
-		                fBoundingSphereRadius * Device.vCameraDirection.z);
-		bb.min.x = -fBoundingSphereRadius + vRectOffset.x;
-		bb.max.x = fBoundingSphereRadius + vRectOffset.x;
-		bb.min.y = -fBoundingSphereRadius + vRectOffset.z;
-		bb.max.y = fBoundingSphereRadius + vRectOffset.z;
-
-		//D3DXMatrixOrthoOffCenterLH	((D3DXMATRIX*)&mdir_Project,bb.min.x,bb.max.x,  bb.min.y,bb.max.y,  bb.min.z-tweak_rain_ortho_xform_initial_offs,bb.max.z);
-		D3DXMatrixOrthoOffCenterLH((D3DXMATRIX*)&mdir_Project, bb.min.x, bb.max.x, bb.min.y, bb.max.y,
-		                           bb.min.z - tweak_rain_ortho_xform_initial_offs,
-		                           bb.min.z + 2 * tweak_rain_ortho_xform_initial_offs);
+		// 360-degree extent around camera + 4m cache margin so small moves stay fully inside the map
+		const float halfExtent = _max(1.0f, fRainFar) + 4.0f;
+		D3DXMatrixOrthoOffCenterLH((D3DXMATRIX*)&mdir_Project,
+			-halfExtent, +halfExtent,
+			-halfExtent, +halfExtent,
+			source_offset - tweak_rain_ortho_xform_initial_offs,
+			source_offset + tweak_rain_ortho_xform_initial_offs);
 		rainwet_cull_xform.mul(mdir_Project, mdir_View);
-
-		s32		limit = _min(o.smapsize, ps_r3_dyn_wet_surf_sm_res);
 
 		// build viewport xform
 		float view_dim = float(limit);
@@ -189,10 +105,9 @@ void CRender::extract_rain_smap()
 		Fmatrix m_viewport_inv;
 		D3DXMatrixInverse((D3DXMATRIX*)&m_viewport_inv, 0, (D3DXMATRIX*)&m_viewport);
 
-		// snap view-position to pixel
-		//	snap zero point to pixel
+		// snap zero point to pixel
 		Fvector cam_proj = wform(rainwet_cull_xform, Fvector().set(0, 0, 0));
-		Fvector	cam_pixel = wform(m_viewport, cam_proj);
+		Fvector cam_pixel = wform(m_viewport, cam_proj);
 		cam_pixel.x = floorf(cam_pixel.x);
 		cam_pixel.y = floorf(cam_pixel.y);
 		Fvector cam_snapped = wform(m_viewport_inv, cam_pixel);
@@ -202,14 +117,13 @@ void CRender::extract_rain_smap()
 		adjust.translate(diff);
 		rainwet_cull_xform.mulA_44(adjust);
 
-		RainLight.X.D.minX = 0;
-		RainLight.X.D.maxX = limit;
-		RainLight.X.D.minY = 0;
-		RainLight.X.D.maxY = limit;
-
 		// full-xform
 		FPU::m24r();
 	}
+
+	// COP above camera, frustum matches exact snapped ortho shadow volume
+	rainwet_cull_COP.mad(Device.vCameraPosition, RainLight.direction, -tweak_rain_COP_initial_offs);
+	rainwet_cull_frustum.CreateFromMatrix(rainwet_cull_xform, FRUSTUM_P_ALL);
 
 	// Begin SMAP-render (uses per-graph i_mask[fl_normal] == false, no global phase mutation)
 	GMRainWet.traverse(pOutdoorSector, rainwet_cull_frustum, rainwet_cull_COP, rainwet_cull_xform);
@@ -217,26 +131,40 @@ void CRender::extract_rain_smap()
 
 	// Finalize & Cleanup
 	RainLight.X.D.combine = rainwet_cull_xform;
+	m_rain_smap_cache.pos = Device.vCameraPosition;
+	m_rain_smap_cache.rain_far = fRainFar;
+	m_rain_smap_cache.limit = limit;
+	m_rain_smap_cache.combine = rainwet_cull_xform;
+	m_rain_smap_cache.valid = false;
+	m_rt_rain_needs_smap = true;
 }
 
 void CRender::shadowmap_rain_submit()
 {
-	if (!Lights.rain_light || !TargetMain || !TargetMain->rt_smap_depth)
+	if (!Lights.rain_light || !TargetMain)
+		return;
+
+	const bool useDedicated = (TargetMain->rt_smap_rain != nullptr);
+	ref_rt& smap = useDedicated ? TargetMain->rt_smap_rain : TargetMain->rt_smap_depth;
+	if (!smap)
+		return;
+
+	if (useDedicated && !m_rt_rain_needs_smap && m_rain_smap_cache.valid)
 		return;
 
 	PIX_EVENT(RENDER_RAIN_SMAP);
 	light& RainLight = *Lights.rain_light;
 
-	// The map still holds the last sun or lamp shadows here, leftovers would read as a roof and keep the ground dry
-	TargetMain->phase_smap_spot_clear(TargetMain->rt_smap_depth);
+	// Clear depth so leftovers never read as a roof and keep the ground dry
+	TargetMain->phase_smap_spot_clear(smap);
 
-	// Render shadow-map into TargetMain->rt_smap_depth
+	// Render shadow-map into dedicated rt_smap_rain (or shared rt_smap_depth fallback)
 	bool bDeffered_Shadows = GMRainWet.RGraph.mapStaticPasses[0][0].size() || GMRainWet.RGraph.mapDynamicPasses[0][0].size();
 	bool bForward_Shadows = GMRainWet.RGraph.mapStaticPasses[1][0].size() || GMRainWet.RGraph.mapDynamicPasses[1][0].size() || GMRainWet.RGraph.mapStaticSorted.Sorted.size() || GMRainWet.RGraph.mapDynamicSorted.Sorted.size();
 	if (bDeffered_Shadows || bForward_Shadows)
 	{
 		phase = PHASE_SMAP;
-		TargetMain->phase_smap_direct(&RainLight, TargetMain->rt_smap_depth, SE_SUN_RAIN_SMAP);
+		TargetMain->phase_smap_direct(&RainLight, smap, SE_SUN_RAIN_SMAP);
 		RCache.set_xform_world(Fidentity);
 		RCache.set_xform_view(Fidentity);
 		RCache.set_xform_project(RainLight.X.D.combine);
@@ -247,6 +175,10 @@ void CRender::shadowmap_rain_submit()
 	{
 		GMRainWet.clear();
 	}
+
+	if (useDedicated)
+		m_rain_smap_cache.valid = true;
+	m_rt_rain_needs_smap = false;
 }
 
 void CRender::shadowmap_rain()
@@ -276,7 +208,15 @@ void CRender::render_rain()
 	if (Target == TargetSVP)
 		share_main_smaps();
 
+	static const shared_str rtNameSmapDepth(r2_RT_smap_depth);
+	const bool useDedicated = (TargetMain && TargetMain->rt_smap_rain && TargetMain->rt_smap_depth);
+	if (useDedicated)
+		RCache.override_Texture(rtNameSmapDepth, TargetMain->rt_smap_rain->pTexture);
+
 	// Accumulate
 	Target->phase_rain();
 	Target->draw_rain(RainLight);
+
+	if (useDedicated)
+		RCache.override_Texture(rtNameSmapDepth, TargetMain->rt_smap_depth->pTexture);
 }

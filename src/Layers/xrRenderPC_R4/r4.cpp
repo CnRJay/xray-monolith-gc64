@@ -582,6 +582,7 @@ void CRender::create()
 	TargetSVP = nullptr;
 	m_cascade1_cache.valid = false;
 	m_cascade2_cache.valid = false;
+	m_rain_smap_cache.valid = false;
 
 	Models = xr_new<CModelPool>();
 	PSLibrary.OnCreate();
@@ -633,6 +634,7 @@ void CRender::destroy()
 	xr_delete(TargetSVP);
 	m_cascade1_cache.valid = false;
 	m_cascade2_cache.valid = false;
+	m_rain_smap_cache.valid = false;
 	PSLibrary.OnDestroy();
 	Device.seqFrame.Remove(this);
 	Device.ModelDefferClear = nullptr;
@@ -655,6 +657,7 @@ void CRender::reset_begin()
 	xr_delete(TargetSVP);
 	m_cascade1_cache.valid = false;
 	m_cascade2_cache.valid = false;
+	m_rain_smap_cache.valid = false;
 	HWOCC.occq_destroy();
 	svp_stats::release(); // pip release the stats queries before ResizeBuffers, re-lazy-alloc on next enabled frame
 }
@@ -686,6 +689,7 @@ void CRender::reset_end()
 	m_bFirstFrameAfterReset = true;
 	m_cascade1_cache.valid = false;
 	m_cascade2_cache.valid = false;
+	m_rain_smap_cache.valid = false;
 }
 
 void CRender::OnFrame()

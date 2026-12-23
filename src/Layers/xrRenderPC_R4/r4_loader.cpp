@@ -505,6 +505,7 @@ void CRender::level_Unload()
 		cascade.GMCascade.clear();
 	m_cascade1_cache.valid = false;
 	m_cascade2_cache.valid = false;
+	m_rain_smap_cache.valid = false;
 
 	u32 I;
 
