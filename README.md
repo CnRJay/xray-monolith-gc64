@@ -16,7 +16,6 @@
     <img src="https://img.shields.io/github/downloads/CnRJay/NextRay-Engine/total?style=for-the-badge&color=0969da&label=Downloads" alt="Downloads" />
   </a>
   <img src="https://img.shields.io/badge/DirectX%2011-x64-0078D4?style=for-the-badge" alt="DirectX 11 x64" />
-  <img src="https://img.shields.io/badge/LuaJIT%202.1-GC64-4B32C3?style=for-the-badge" alt="LuaJIT 2.1 GC64" />
   <a href="./License.txt">
     <img src="https://img.shields.io/badge/License-Non--Commercial-d73a49?style=for-the-badge" alt="License" />
   </a>
@@ -41,7 +40,7 @@
 <br />
 
 Built for heavily modded Anomaly setups like **G.A.M.M.A.**<br />
-Higher FPS, smoother combat, faster loading, 64-bit script memory, 3D volumetric fog, and True PIP scopes.
+Higher FPS, smoother combat, faster loading, DLSS and FSR, 3D volumetric fog, and True PIP scopes.
 
 <br />
 
