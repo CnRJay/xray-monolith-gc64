@@ -1,11 +1,12 @@
 // ============================================================================
-// Native DX12 DXR 1.1 Ray-Traced Dynamic Light Soft Shadows (SM 6.6 DXIL)
+// Native DX12 DXR 1.1 Temporally Stabilized Dynamic Light Soft Shadows (SM 6.6)
 // ============================================================================
-// Soft ray traced shadows for nearby point & spot lights (campfires, lamps, flashlights).
-// The lights themselves are shaded by the regular accum_* shaders, so they look
-// the same as with shadow maps under any shader mod.
-//  - CSMain:    Traces the strongest lights per pixel, outputs combined visibility
-//  - CSDenoise: Filters visibility and adds the shadowed lights to rt_Accumulator
+// Soft hardware ray-traced area shadows for nearby point & spot lights
+// (campfires, lamps, flashlights) with weighted reservoir fallback for crowded
+// scenes and motion-vector SVGF temporal stabilization (skipped under SVP).
+//  - CSMain:    Traces top overlapping lights (plus reservoir tail) -> raw vis
+//  - CSDenoise: Edge-stopping bilateral + temporal SVGF -> writes history &
+//               adds shadowed light contribution into rt_Accumulator UAV
 
 #include "native_dxr_common.hlsli"
 
@@ -17,23 +18,24 @@ cbuffer DxrDynLightRootIndices : register(b0)
     uint g_mvSrvIdx;
     uint g_stbnSrvIdx;
     uint g_rtLightsSrvIdx;   // StructuredBuffer<DxrWorldLightGPU> (RT-handled shadowed lights)
-    uint g_inRawSrvIdx;      // CSDenoise: raw visibility
-    uint g_outUavIdx;        // CSMain: raw visibility UAV
-    uint g_accumUavIdx;      // CSDenoise: rt_Accumulator (read-modify-write additive!)
+    uint g_inRawSrvIdx;      // CSDenoise: raw visibility SRV
+    uint g_outUavIdx;        // CSMain: raw vis UAV | CSDenoise: temporal history out UAV (or DXR_INVALID_SRV for SVP)
+    uint g_accumUavIdx;      // CSDenoise: rt_Accumulator UAV (read-modify-write additive)
     uint g_width;
     uint g_height;
     uint g_lightCount;
     uint g_frameIndex;
-    uint g_flags;            // bit0=stereoNormals, bit1=dlssRR, bits2..3=quality
+    uint g_flags;            // bit0=stereo, bit1=dlssRR, bits2..3=quality, bit4=histValid, bit5=isSVP
     uint g_smpLinearWrapIdx;
-    uint g_pad0;
+    uint g_histSrvIdx;       // CSDenoise: prev temporal history SRV (rgb=vis, a=viewZ)
 };
 
 cbuffer DxrDynLightPassCB : register(b1)
 {
     row_major float4x4 mInvView;
+    row_major float4x4 mPrevViewProj;
     float4 vProjParams;      // P00, P11, P20, P21
-    float4 vScreenInv;       // 1/W, 1/H, 0, 0
+    float4 vScreenInv;       // 1/W, 1/H, smpLinearClampIdx (asfloat), 0
 };
 
 cbuffer DxrDynLightSceneCB : register(b2)
@@ -48,8 +50,11 @@ void DxrSelectTopDynLights(
     float3 worldPos,
     float3 worldN,
     bool isFlora,
+    float randRes,
     out uint topIdx[6],
-    out float topScore[6])
+    out float topScore[6],
+    out uint resIdx,
+    out float resWeightSum)
 {
     [unroll]
     for (uint z = 0u; z < 6u; ++z)
@@ -57,6 +62,9 @@ void DxrSelectTopDynLights(
         topIdx[z] = 0u;
         topScore[z] = 0.0f;
     }
+    resIdx = 0u;
+    resWeightSum = 0.0f;
+    float resRng = randRes;
 
     uint count = min(lightCount, 32u);
     [loop]
@@ -108,10 +116,85 @@ void DxrSelectTopDynLights(
         }
         if (score > worstVal)
         {
+            // Evicted light (if valid) feeds into weighted reservoir tail so no crowded light is silently dropped!
+            if (worstVal > 0.0f)
+            {
+                resWeightSum += worstVal;
+                resRng = frac(resRng * 1.6180339f + 0.317f);
+                if (resRng * resWeightSum < worstVal)
+                    resIdx = topIdx[worstSlot];
+            }
             topScore[worstSlot] = score;
             topIdx[worstSlot] = li;
         }
+        else
+        {
+            resWeightSum += score;
+            resRng = frac(resRng * 1.6180339f + 0.317f);
+            if (resRng * resWeightSum < score)
+                resIdx = li;
+        }
     }
+}
+
+float3 EvalLightContribAndTrace(
+    DxrWorldLightGPU L,
+    uint raySeedOffset,
+    uint2 pix,
+    float viewZ,
+    float3 worldPos,
+    float3 worldN,
+    bool isHud,
+    bool isFlora,
+    RaytracingAccelerationStructure tlas,
+    Texture3D<float4> stbnTex,
+    SamplerState smpLinearWrap,
+    out float3 outUnshCol)
+{
+    float3 toL = L.posRange.xyz - worldPos;
+    float distSq = dot(toL, toL);
+    float dist = sqrt(max(distSq, 1e-6f));
+    float3 lDir = toL / dist;
+    float effRange = max(L.posRange.w * 0.95f, 0.1f);
+
+    float attLin = saturate(1.0f - distSq / (effRange * effRange));
+    float att = pow(attLin, 2.2f);
+    if (L.colorType.w > 0.5f)
+    {
+        float spotCos = dot(-lDir, L.dirCone.xyz);
+        float spotAtt = saturate((spotCos - L.dirCone.w) * L.extra.x);
+        att *= spotAtt * spotAtt;
+    }
+    float ndl = isFlora ? (saturate(dot(worldN, lDir)) * 0.75f + 0.25f) : saturate(dot(worldN, lDir));
+    outUnshCol = pow(max(L.colorType.rgb, 0.0f), 2.2f) * (att * ndl);
+
+    float vis = 1.0f;
+    const float endpointClear = 0.25f;
+    if (dist > endpointClear + 0.15f)
+    {
+        float3 lT, lB;
+        DxrBuildOrthonormalBasis(lDir, lT, lB);
+        float4 rnd = stbnTex.Load(int4((pix.x + raySeedOffset * 11u) & 31u, (pix.y + raySeedOffset * 17u) & 31u, (g_frameIndex + raySeedOffset * 23u) & 63u, 0));
+        float angle = rnd.x * 6.2831853f;
+        float rad = sqrt(rnd.y) * max(L.extra.y, 0.06f);
+        float3 targetPos = L.posRange.xyz + (lT * cos(angle) + lB * sin(angle)) * rad;
+
+        float grazing = 1.0f - saturate(dot(worldN, lDir));
+        float nBias = (0.070f + 0.0025f * viewZ) * (1.0f + grazing * 1.5f);
+        float3 origin = isHud ? mInvView[3].xyz : (worldPos + worldN * nBias + lDir * 0.05f);
+        float3 rayVec = targetPos - origin;
+        float rayLen = length(rayVec);
+        float traceMax = rayLen - endpointClear;
+        if (traceMax > 0.05f)
+        {
+            float hitT;
+            bool occluded = DxrTraceShadowOccluded(
+                tlas, origin, rayVec / max(rayLen, 1e-4f), 0.03f, traceMax, DXR_LIGHT_RAY_FLAGS,
+                g_scene, smpLinearWrap, hitT);
+            vis = occluded ? 0.0f : 1.0f;
+        }
+    }
+    return outUnshCol * vis;
 }
 
 // Pass 1: rgb = visibility, a = valid
@@ -155,11 +238,14 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     float3 worldN = normalize(mul(float4(viewN, 0.0f), mInvView).xyz);
 
     uint quality = (g_flags >> 2u) & 3u;
-    uint maxTraced = (quality >= 2u) ? 6u : ((quality == 1u) ? 4u : 3u);
+    uint maxTraced = (quality >= 2u) ? 5u : ((quality == 1u) ? 4u : 3u);
+    float randRes = stbnTex.Load(int4(id.x & 31u, id.y & 31u, g_frameIndex & 63u, 0)).w;
 
     uint  topIdx[6];
     float topScore[6];
-    DxrSelectTopDynLights(lights, g_lightCount, maxTraced, worldPos, worldN, isFlora, topIdx, topScore);
+    uint  resIdx = 0u;
+    float resWeightSum = 0.0f;
+    DxrSelectTopDynLights(lights, g_lightCount, maxTraced, worldPos, worldN, isFlora, randRes, topIdx, topScore, resIdx, resWeightSum);
 
     float3 unshSum = float3(0.0f, 0.0f, 0.0f);
     float3 shSum   = float3(0.0f, 0.0f, 0.0f);
@@ -169,55 +255,23 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     {
         if (topScore[k] <= 0.0f)
             continue;
+        float3 uCol;
+        float3 sCol = EvalLightContribAndTrace(
+            lights[topIdx[k]], k, id.xy, viewZ, worldPos, worldN, isHud, isFlora, tlas, stbnTex, smpLinearWrap, uCol);
+        unshSum += uCol;
+        shSum   += sCol;
+    }
 
-        DxrWorldLightGPU L = lights[topIdx[k]];
-        float3 toL = L.posRange.xyz - worldPos;
-        float distSq = dot(toL, toL);
-        float dist = sqrt(max(distSq, 1e-6f));
-        float3 lDir = toL / dist;
-        float effRange = max(L.posRange.w * 0.95f, 0.1f);
-
-        float attLin = saturate(1.0f - distSq / (effRange * effRange));
-        float att = pow(attLin, 2.2f);
-        if (L.colorType.w > 0.5f)
-        {
-            float spotCos = dot(-lDir, L.dirCone.xyz);
-            float spotAtt = saturate((spotCos - L.dirCone.w) * L.extra.x);
-            att *= spotAtt * spotAtt;
-        }
-        float ndl = isFlora ? (saturate(dot(worldN, lDir)) * 0.75f + 0.25f) : saturate(dot(worldN, lDir));
-        float3 wCol = pow(max(L.colorType.rgb, 0.0f), 2.2f) * (att * ndl);
-
-        float vis = 1.0f;
-        const float endpointClear = 0.25f; // Lets light out of its own flame or bulb mesh
-        if (dist > endpointClear + 0.15f)
-        {
-            float3 lT, lB;
-            DxrBuildOrthonormalBasis(lDir, lT, lB);
-            float4 rnd = stbnTex.Load(int4((id.x + k * 11u) & 31u, (id.y + k * 17u) & 31u, (g_frameIndex + k * 23u) & 63u, 0));
-            float angle = rnd.x * 6.2831853f;
-            float rad = sqrt(rnd.y) * max(L.extra.y, 0.06f);
-            float3 targetPos = L.posRange.xyz + (lT * cos(angle) + lB * sin(angle)) * rad;
-
-            float grazing = 1.0f - saturate(dot(worldN, lDir));
-            float nBias = (0.075f + 0.0028f * viewZ) * (1.0f + grazing * 1.5f);
-            // The weapon can poke through walls, so it is shadowed from the camera
-            float3 origin = isHud ? mInvView[3].xyz : (worldPos + worldN * nBias + lDir * 0.06f);
-            float3 rayVec = targetPos - origin;
-            float rayLen = length(rayVec);
-            float traceMax = rayLen - endpointClear;
-            if (traceMax > 0.05f)
-            {
-                float hitT;
-                bool occluded = DxrTraceShadowOccluded(
-                    tlas, origin, rayVec / max(rayLen, 1e-4f), 0.03f, traceMax, DXR_LIGHT_RAY_FLAGS,
-                    g_scene, smpLinearWrap, hitT);
-                vis = occluded ? 0.0f : 1.0f;
-            }
-        }
-
-        unshSum += wCol;
-        shSum   += wCol * vis;
+    // ReSTIR-style weighted reservoir tail: 1 extra visibility ray represents all remaining overlapping lights
+    if (resWeightSum > 0.001f)
+    {
+        float3 uCol;
+        float3 sCol = EvalLightContribAndTrace(
+            lights[resIdx], 6u, id.xy, viewZ, worldPos, worldN, isHud, isFlora, tlas, stbnTex, smpLinearWrap, uCol);
+        float uLum = max(dot(uCol, float3(0.2126f, 0.7152f, 0.0722f)), 1e-4f);
+        float wScale = clamp(resWeightSum / uLum, 1.0f, 6.0f);
+        unshSum += uCol * wScale;
+        shSum   += sCol * wScale;
     }
 
     float maxUnsh = max(unshSum.r, max(unshSum.g, unshSum.b));
@@ -231,61 +285,132 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     outRaw[id.xy] = float4(visRatio, 1.0f);
 }
 
-// Pass 2: Depth+normal aware filter on visibility only, so shading stays sharp
+// Pass 2: Edge-stopping bilateral + motion-vector temporal SVGF -> writes history & adds into rt_Accumulator
 [numthreads(8, 8, 1)]
 void CSDenoise(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= g_width || id.y >= g_height)
         return;
 
+    const bool writeHist = (g_outUavIdx != DXR_INVALID_SRV) && ((g_flags & 32u) == 0u);
     Texture2D<float4> rawTex = ResourceDescriptorHeap[g_inRawSrvIdx];
     float4 centerRaw = rawTex.Load(int3(id.xy, 0));
     if (centerRaw.a < 0.5f)
+    {
+        if (writeHist)
+        {
+            RWTexture2D<float4> histOut = ResourceDescriptorHeap[g_outUavIdx];
+            histOut[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        }
         return;
+    }
 
     Texture2D<float4> posTex = ResourceDescriptorHeap[g_posSrvIdx];
     float4 gpos = posTex.Load(int3(id.xy, 0));
     float centerZ = gpos.z;
     if (centerZ <= 0.005f || centerZ > 180.0f || isnan(centerZ) || isinf(centerZ))
+    {
+        if (writeHist)
+        {
+            RWTexture2D<float4> histOut = ResourceDescriptorHeap[g_outUavIdx];
+            histOut[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        }
         return;
+    }
 
-    const uint isStereo = g_flags & 1u;
-    const bool dlssRR   = ((g_flags & 2u) != 0u);
+    const uint isStereo   = g_flags & 1u;
+    const bool dlssRR     = ((g_flags & 2u) != 0u);
+    const bool histValid  = ((g_flags & 16u) != 0u) && ((g_flags & 32u) == 0u) && (g_histSrvIdx != DXR_INVALID_SRV);
     float3 centerN = DxrUnpackViewNormal(gpos.xy, isStereo);
 
     float3 visFiltered = centerRaw.rgb;
-    if (!dlssRR)
-    {
-        float zTol = max(0.05f, centerZ * 0.022f);
-        float invZTolSq = 1.0f / (zTol * zTol);
-        float3 sum = centerRaw.rgb * 4.0f;
-        float wSum = 4.0f;
+    float3 minVis = centerRaw.rgb;
+    float3 maxVis = centerRaw.rgb;
 
+    float zTol = max(0.05f, centerZ * 0.022f);
+    float invZTolSq = 1.0f / (zTol * zTol);
+    float3 sum = centerRaw.rgb * 4.0f;
+    float wSum = 4.0f;
+
+    [unroll]
+    for (int dy = -1; dy <= 1; ++dy)
+    {
         [unroll]
-        for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx)
         {
-            [unroll]
-            for (int dx = -1; dx <= 1; ++dx)
+            if (dx == 0 && dy == 0)
+                continue;
+            int2 p = clamp(int2(id.xy) + int2(dx, dy), int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
+            float4 sRaw = rawTex.Load(int3(p, 0));
+            if (sRaw.a < 0.5f)
+                continue;
+            float4 np = posTex.Load(int3(p, 0));
+            if (np.z <= 0.005f)
+                continue;
+            float dz = np.z - centerZ;
+            float wZ = exp(-(dz * dz) * invZTolSq);
+            float3 sN = DxrUnpackViewNormal(np.xy, isStereo);
+            float wN = pow(saturate(dot(centerN, sN)), 10.0f);
+            float w = wZ * wN * ((dx == 0 || dy == 0) ? 2.0f : 1.0f);
+            if (!dlssRR)
             {
-                if (dx == 0 && dy == 0)
-                    continue;
-                int2 p = clamp(int2(id.xy) + int2(dx, dy), int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
-                float4 sRaw = rawTex.Load(int3(p, 0));
-                if (sRaw.a < 0.5f)
-                    continue;
-                float4 np = posTex.Load(int3(p, 0));
-                if (np.z <= 0.005f)
-                    continue;
-                float dz = np.z - centerZ;
-                float wZ = exp(-(dz * dz) * invZTolSq);
-                float3 sN = DxrUnpackViewNormal(np.xy, isStereo);
-                float wN = pow(saturate(dot(centerN, sN)), 12.0f);
-                float w = wZ * wN * ((dx == 0 || dy == 0) ? 2.0f : 1.0f);
                 sum += sRaw.rgb * w;
                 wSum += w;
             }
+            if (wZ > 0.35f && wN > 0.35f)
+            {
+                minVis = min(minVis, sRaw.rgb);
+                maxVis = max(maxVis, sRaw.rgb);
+            }
         }
+    }
+
+    if (!dlssRR)
         visFiltered = saturate(sum / max(wSum, 1e-4f));
+
+    // Temporal SVGF reprojection with 2x2 depth disocclusion & neighborhood clamping (eliminates soft-shadow flicker!)
+    if (histValid)
+    {
+        Texture2D<float4> mvTex = ResourceDescriptorHeap[g_mvSrvIdx];
+        float4 mv = mvTex.Load(int3(id.xy, 0));
+        if (!DxrIsHudTag(mv.b) && !DxrIsSkinnedTag(mv.b))
+        {
+            float2 uv = (float2(id.xy) + 0.5f) * vScreenInv.xy;
+            float3 viewPos = DxrReconstructViewPos(uv, centerZ, vProjParams);
+            float3 worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
+            float2 prevUv;
+            float prevExpectedZ;
+            if (DxrComputePrevUV(uv, mv.xy, worldPos, mPrevViewProj, prevUv, prevExpectedZ))
+            {
+                Texture2D<float4> histTex = ResourceDescriptorHeap[g_histSrvIdx];
+                SamplerState smpLinear = SamplerDescriptorHeap[asuint(vScreenInv.z)];
+
+                float2 fPix = prevUv * float2(g_width, g_height) - 0.5f;
+                int2 p0 = clamp(int2(floor(fPix)), int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
+                int2 p1 = min(p0 + int2(1, 1), int2(int(g_width) - 1, int(g_height) - 1));
+                float d00 = histTex.Load(int3(p0.x, p0.y, 0)).a;
+                float d10 = histTex.Load(int3(p1.x, p0.y, 0)).a;
+                float d01 = histTex.Load(int3(p0.x, p1.y, 0)).a;
+                float d11 = histTex.Load(int3(p1.x, p1.y, 0)).a;
+                float minHZ = min(min(d00, d10), min(d01, d11));
+                float maxHZ = max(max(d00, d10), max(d01, d11));
+                float hTol = max(0.08f, prevExpectedZ * 0.045f);
+                if (minHZ > 0.005f && abs(minHZ - prevExpectedZ) <= hTol && abs(maxHZ - prevExpectedZ) <= hTol)
+                {
+                    float3 histRgb = histTex.SampleLevel(smpLinear, prevUv, 0.0f).rgb;
+                    float3 pad = max((maxVis - minVis) * 0.30f, float3(0.05f, 0.05f, 0.05f));
+                    float3 clampedHist = clamp(histRgb, saturate(minVis - pad), saturate(maxVis + pad));
+                    float blend = dlssRR ? 0.50f : 0.78f;
+                    visFiltered = saturate(lerp(visFiltered, clampedHist, blend));
+                }
+            }
+        }
+    }
+
+    if (writeHist)
+    {
+        RWTexture2D<float4> histOut = ResourceDescriptorHeap[g_outUavIdx];
+        histOut[id.xy] = float4(visFiltered, centerZ);
     }
 
     if (max(visFiltered.r, max(visFiltered.g, visFiltered.b)) <= 1e-4f)

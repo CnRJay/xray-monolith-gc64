@@ -88,6 +88,7 @@ namespace
 	struct alignas(16) SDxrDynLightPassCB
 	{
 		Fmatrix  mInvView;
+		Fmatrix  mPrevViewProj;
 		Fvector4 vProjParams;
 		Fvector4 vScreenInv;
 	};
@@ -1114,6 +1115,8 @@ void CDxrManagerDX12::ReleaseSizeResources()
 	m_giHistTex[0].Destroy();
 	m_giHistTex[1].Destroy();
 	m_dynLightRawTex.Destroy();
+	m_dynLightHistTex[0].Destroy();
+	m_dynLightHistTex[1].Destroy();
 	m_width = 0;
 	m_height = 0;
 	m_halfW = 0;
@@ -1663,6 +1666,8 @@ bool CDxrManagerDX12::DispatchRayTracedDynamicLights(
 	const SDxrWorldLightGPU* rtLights,
 	u32 rtLightCount,
 	const SR5ViewContext& vc,
+	const Fmatrix& prevViewProj,
+	bool prevValid,
 	bool dlssRRActive,
 	u32 width,
 	u32 height)
@@ -1678,11 +1683,31 @@ bool CDxrManagerDX12::DispatchRayTracedDynamicLights(
 	{
 		return false;
 	}
-	// Main and scope views share this, so it only grows
+	// Main and scope views share raw tex (grows as needed); temporal history is Main-view sized
 	if ((m_dynLightRawTex.GetWidth() < width || m_dynLightRawTex.GetHeight() < height) &&
 		!m_dynLightRawTex.Create("DxrDynLightRaw", std::max(width, m_dynLightRawTex.GetWidth()),
 			std::max(height, m_dynLightRawTex.GetHeight()), DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true))
 		return false;
+
+	bool hasTemporalHist = false;
+	if (!vc.isSVP)
+	{
+		if (m_dynLightHistTex[0].GetWidth() != width || m_dynLightHistTex[0].GetHeight() != height)
+		{
+			m_dynLightHistTex[0].Destroy();
+			m_dynLightHistTex[1].Destroy();
+			m_dynLightHistValid = false;
+			if (m_dynLightHistTex[0].Create("DxrDynLightHist0", width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true) &&
+				m_dynLightHistTex[1].Create("DxrDynLightHist1", width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, true))
+			{
+				hasTemporalHist = true;
+			}
+		}
+		else if (m_dynLightHistTex[0].IsValid() && m_dynLightHistTex[1].IsValid())
+		{
+			hasTemporalHist = true;
+		}
+	}
 
 	auto& dev = xrDX12::CDx12Device::Instance();
 	ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
@@ -1691,6 +1716,11 @@ bool CDxrManagerDX12::DispatchRayTracedDynamicLights(
 		return false;
 
 	PROF_EVENT("CDxrManagerDX12::DispatchRayTracedDynamicLights", PROF_CAT(Rendering));
+	if (!vc.isSVP)
+		CheckCameraCut(vc.vCameraPos);
+
+	const u32 prevIdx = m_dynLightCurIdx;
+	const u32 curIdx = 1u - prevIdx;
 
 	const u32 count = std::min(rtLightCount, kMaxRtDynLights);
 	if (!m_rtDynLightsBuf.UploadData(cmd, dev.GetFrameIndex(), rtLights, uint64_t(count) * sizeof(SDxrWorldLightGPU)))
@@ -1702,14 +1732,24 @@ bool CDxrManagerDX12::DispatchRayTracedDynamicLights(
 	mvRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceAll);
 	stbnTex->TransitionTo(cmd, kSrvAll);
 	m_dynLightRawTex.TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+	if (hasTemporalHist)
+	{
+		m_dynLightHistTex[prevIdx].TransitionTo(cmd, kSrvAll);
+		m_dynLightHistTex[curIdx].TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+	}
 	dev.FlushBarriers(cmd);
 	const u32 timer = vc.isSVP ? TS_DxrLightsScope : TS_DxrLights;
 	dev.WriteGpuTimestamp(timer);
 
+	const u32 smpLinClamp = xrDX12::NativePass::SmpLinearClamp().index;
+	float smpLinClampFloat = 0.0f;
+	std::memcpy(&smpLinClampFloat, &smpLinClamp, sizeof(u32));
+
 	SDxrDynLightPassCB cb{};
 	cb.mInvView = vc.mInvView;
+	cb.mPrevViewProj = prevViewProj;
 	cb.vProjParams.set(vc.mProj._11, vc.mProj._22, vc.mProj._31, vc.mProj._32);
-	cb.vScreenInv.set(1.0f / float(width), 1.0f / float(height), 0.0f, 0.0f);
+	cb.vScreenInv.set(1.0f / float(width), 1.0f / float(height), smpLinClampFloat, 0.0f);
 	const auto cbSlice = xrDX12::NativePass::UploadCB(&cb, sizeof(cb));
 
 	const SDxrSceneCB sceneCb = BuildSceneCB(vc, nullptr);
@@ -1720,7 +1760,9 @@ bool CDxrManagerDX12::DispatchRayTracedDynamicLights(
 	const u32 flags =
 		(isStereo ? 1u : 0u) |
 		(dlssRRActive ? 2u : 0u) |
-		((quality & 3u) << 2u);
+		((quality & 3u) << 2u) |
+		((hasTemporalHist && prevValid && m_dynLightHistValid) ? 16u : 0u) |
+		(vc.isSVP ? 32u : 0u);
 
 	uint32_t rc[16]{};
 	rc[0]  = m_activeTlasSrv.index;
@@ -1738,11 +1780,12 @@ bool CDxrManagerDX12::DispatchRayTracedDynamicLights(
 	rc[12] = vc.frameIndex;
 	rc[13] = flags;
 	rc[14] = xrDX12::NativePass::SmpLinearWrap().index;
+	rc[15] = hasTemporalHist ? m_dynLightHistTex[prevIdx].GetSrv().index : kInvalidSrv;
 
 	const u32 gx = (width + 7u) / 8u;
 	const u32 gy = (height + 7u) / 8u;
 
-	// Pass 1: Trace soft area-light RayQuery shadows for top contributing dynamic lights
+	// Pass 1: Trace soft area-light RayQuery shadows for top overlapping dynamic lights + reservoir tail
 	cmd->SetComputeRootSignature(bindlessRS);
 	cmd->SetPipelineState(m_psoDynLights);
 	cmd->SetComputeRoot32BitConstants(0, 16, rc, 0);
@@ -1750,18 +1793,25 @@ bool CDxrManagerDX12::DispatchRayTracedDynamicLights(
 	cmd->SetComputeRootConstantBufferView(2, sceneSlice.gpuAddr);
 	cmd->Dispatch(gx, gy, 1u);
 
-	// Pass 2: Bilateral edge-stopping denoise + additive blend into rt_Accumulator
+	// Pass 2: Edge-stopping bilateral + motion-vector temporal SVGF -> history + additive rt_Accumulator
 	m_dynLightRawTex.TransitionTo(cmd, kSrvAll);
 	accumRt->TransitionTo(cmd, xrDX12::EResourceState::UnorderedAccess);
 	dev.FlushBarriers(cmd);
 	dev.WriteGpuTimestamp(timer + 1);
 
+	rc[7] = hasTemporalHist ? m_dynLightHistTex[curIdx].GetMipUav(0).index : kInvalidSrv;
 	cmd->SetPipelineState(m_psoDynLightsDenoise);
 	cmd->SetComputeRoot32BitConstants(0, 16, rc, 0);
 	cmd->SetComputeRootConstantBufferView(1, cbSlice.gpuAddr);
 	cmd->SetComputeRootConstantBufferView(2, sceneSlice.gpuAddr);
 	cmd->Dispatch(gx, gy, 1u);
 
+	if (hasTemporalHist)
+	{
+		m_dynLightHistTex[curIdx].TransitionTo(cmd, kSrvAll);
+		m_dynLightCurIdx = curIdx;
+		m_dynLightHistValid = true;
+	}
 	accumRt->TransitionTo(cmd, xrDX12::EResourceState::RenderTarget);
 	dev.FlushBarriers(cmd);
 	dev.WriteGpuTimestamp(timer + 2);

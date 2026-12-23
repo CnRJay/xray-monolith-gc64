@@ -991,13 +991,15 @@ void CRender::RenderSubmit()
 
 		if (!s_frameDxrRtLights.empty())
 		{
+			const Fmatrix prevVP = TargetMain->m_native_gfx->GetPrevViewProj();
+			const bool prevValid = TargetMain->m_native_gfx->HasPrevHiZ();
 			auto shadowLights = [&](CRenderTarget* T, const SR5ViewContext& view)
 			{
 				CDxrManagerDX12::Instance().DispatchRayTracedDynamicLights(
 					T->rt_Position->pSurface->renderTarget, T->rt_Generic_2->pSurface->renderTarget,
 					T->rt_ssfx_motion_vectors->pSurface->renderTarget, T->rt_Accumulator->pSurface->renderTarget, stbnTex,
 					s_frameDxrRtLights.data(), static_cast<u32>(s_frameDxrRtLights.size()),
-					view, dlssRRActive, T->Width, T->Height);
+					view, prevVP, prevValid, dlssRRActive, T->Width, T->Height);
 				T->clear_rt_neutral(T->rt_Generic_2, 0.0f, 0.0f, 0.0f, 0.0f);
 			};
 			shadowLights(TargetMain, vc);

@@ -157,6 +157,7 @@ public:
 		m_aoHistValid = false;
 		m_reflHistValid = false;
 		m_giHistValid = false;
+		m_dynLightHistValid = false;
 		m_sharcNeedsClear = true;
 	}
 
@@ -200,6 +201,8 @@ public:
 		const SDxrWorldLightGPU* rtLights,
 		u32 rtLightCount,
 		const SR5ViewContext& vc,
+		const Fmatrix& prevViewProj,
+		bool prevValid,
 		bool dlssRRActive,
 		u32 width,
 		u32 height);
@@ -408,11 +411,13 @@ private:
 	bool m_aoHistValid = false;
 	bool m_reflHistValid = false;
 	bool m_giHistValid = false;
+	bool m_dynLightHistValid = false;
 
 	u32 m_shadowCurIdx = 0;
 	u32 m_aoCurIdx = 0;
 	u32 m_reflCurIdx = 0;
 	u32 m_giCurIdx = 0;
+	u32 m_dynLightCurIdx = 0;
 	u32 m_lastMatRefreshFrame = u32(-1);
 	u64 m_lastMatSrvVer = 0;
 
@@ -529,6 +534,7 @@ private:
 	xrDX12::CDx12NativeTexture2D m_giHistTex[2];
 
 	xrDX12::CDx12NativeTexture2D m_dynLightRawTex;
+	xrDX12::CDx12NativeTexture2D m_dynLightHistTex[2];
 
 	// DLSS Ray Reconstruction guide buffers (allocated on demand even without DXR BLAS!)
 	xrDX12::CDx12NativeTexture2D m_rrDiffAlbedoTex;
