@@ -16,6 +16,8 @@ static const uint  DXR_INVALID_SRV    = 0xFFFFFFFFu;
 static const uint  DXR_PROXY_INSTANCE = 0xFFFFFFu;
 // Only faces turned towards the light cast shadows, same as the shadow maps
 static const uint  DXR_LIGHT_RAY_FLAGS = RAY_FLAG_CULL_FRONT_FACING_TRIANGLES;
+// Soft bounce light skips leaves: testing them costs several ms and barely shows (matches r5_dxr.cpp)
+static const uint  DXR_MASK_NO_LEAVES = 0x02u;
 
 // 32-byte DXR hit-surface vertex, in the space of its shape (matches CDxrManagerDX12::SDxrVertexGPU)
 struct DxrVertexGPU

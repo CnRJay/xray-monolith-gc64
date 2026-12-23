@@ -174,45 +174,17 @@ void CSUpdate(uint3 id : SV_DispatchThreadID)
     float3x3 hitWorldToObj = float3x3(1, 0, 0, 0, 1, 0, 0, 0, 1);
     float hitT = 0.0f;
 
-    if (g_scene.vSceneFlags.z != 0u)
+    RayQuery<RAY_FLAG_CULL_NON_OPAQUE> q;
+    q.TraceRayInline(tlas, RAY_FLAG_NONE, DXR_MASK_NO_LEAVES, ray);
+    q.Proceed();
+    if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
     {
-        RayQuery<RAY_FLAG_NONE> q;
-        q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFFu, ray);
-        while (q.Proceed())
-        {
-            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
-            {
-                if (DxrAlphaTestCandidate(
-                    q.CandidateInstanceID(), q.CandidatePrimitiveIndex(),
-                    q.CandidateTriangleBarycentrics(), g_scene, smpLinearWrap))
-                {
-                    q.CommitNonOpaqueTriangleHit();
-                }
-            }
-        }
-        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
-        {
-            hit = true;
-            hitInst = q.CommittedInstanceID();
-            hitPrim = q.CommittedPrimitiveIndex();
-            hitBary = q.CommittedTriangleBarycentrics();
-            hitWorldToObj = (float3x3)q.CommittedWorldToObject3x4();
-            hitT = q.CommittedRayT();
-        }
-    }
-    else
-    {
-        RayQuery<RAY_FLAG_CULL_NON_OPAQUE> q;
-        q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFFu, ray);
-        q.Proceed();
-        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
-        {
-            hit = true;
-            hitInst = q.CommittedInstanceID();
-            hitPrim = q.CommittedPrimitiveIndex();
-            hitBary = q.CommittedTriangleBarycentrics();
-            hitT = q.CommittedRayT();
-        }
+        hit = true;
+        hitInst = q.CommittedInstanceID();
+        hitPrim = q.CommittedPrimitiveIndex();
+        hitBary = q.CommittedTriangleBarycentrics();
+        hitWorldToObj = (float3x3)q.CommittedWorldToObject3x4();
+        hitT = q.CommittedRayT();
     }
 
     if (hit)

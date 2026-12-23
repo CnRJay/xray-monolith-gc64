@@ -847,7 +847,7 @@ bool CDxrManagerDX12::BuildStaticLevelAS(const SDxrLevelGeometry& g)
 		D3D12_RAYTRACING_INSTANCE_DESC& d = m_fixedInsts[i];
 		CopyFmatrixToDxrTransform(g.placements[i].xform, d.Transform);
 		d.InstanceID = model.firstIndex / 3u;
-		d.InstanceMask = 0xFFu;
+		d.InstanceMask = model.opaque ? 0xFFu : 0xFDu; // Leaves are hidden from bounce light rays (mask 0x02)
 		d.InstanceContributionToHitGroupIndex = 0u;
 		d.Flags = model.opaque ? D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE
 			: (D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE | D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE);
