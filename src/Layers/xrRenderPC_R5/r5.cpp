@@ -212,8 +212,20 @@ void CRender::create()
 	o.dx10_msaa_alphatest = MSAA_ATEST_NONE;
 	o.dx10_sm4_1 = 1;
 	o.dx11_enable_tessellation = 0;
-	o.ssao_hdao = 0;
-	o.ssao_hbao = 0;
+	o.ssao_blur_on    = (ps_r2_ls_flags_ext.test(R2FLAGEXT_SSAO_BLUR) && (ps_r_ssao != 0)) ? 1 : 0;
+	o.ssao_opt_data   = (ps_r2_ls_flags_ext.test(R2FLAGEXT_SSAO_OPT_DATA) && (ps_r_ssao != 0)) ? 1 : 0;
+	o.ssao_half_data  = (ps_r2_ls_flags_ext.test(R2FLAGEXT_SSAO_HALF_DATA) && o.ssao_opt_data && (ps_r_ssao != 0)) ? 1 : 0;
+	o.ssao_hdao       = (ps_r2_ls_flags_ext.test(R2FLAGEXT_SSAO_HDAO) && (ps_r_ssao != 0)) ? 1 : 0;
+	o.ssao_hbao       = (!o.ssao_hdao && ps_r2_ls_flags_ext.test(R2FLAGEXT_SSAO_HBAO) && (ps_r_ssao != 0)) ? 1 : 0;
+	o.hbao_vectorized = 0;
+	if (o.ssao_hbao)
+	{
+		if (HW.Caps.id_vendor == 0x1002)
+			o.hbao_vectorized = 1;
+		o.ssao_opt_data = 1;
+	}
+	if (o.ssao_hdao)
+		o.ssao_opt_data = 0;
 	o.dx11_hdr10 = xrDX12::CDx12Device::Instance().IsHdr10Active() ? 1 : 0;
 
 	// Detect optional shader-pack feature files in $game_shaders$ (100% parity with R4)

@@ -333,6 +333,17 @@ HRESULT CRender::shader_compile(
 	if (o.sunstatic) pushDef("USE_R2_STATIC_SUN", "1");
 	if (o.forceskinw) pushDef("SKIN_COLOR", "1");
 	if (o.ssao_blur_on) pushDef("USE_SSAO_BLUR", "1");
+	if (o.ssao_hdao)
+	{
+		pushDef("HDAO", "1");
+	}
+	else if (o.ssao_hbao)
+	{
+		pushDef("SSAO_OPT_DATA", o.ssao_half_data ? "2" : "1");
+		if (o.hbao_vectorized)
+			pushDef("VECTORIZED_CODE", "1");
+		pushDef("USE_HBAO", "1");
+	}
 
 	if (skinning < 0)      pushDef("SKIN_NONE", "1");
 	else if (skinning == 0) pushDef("SKIN_0", "1");
@@ -565,7 +576,9 @@ u64 CRender::ComputeShaderSettingsSignature() const
 	h = mix(h, 0x44583132ull); // 'DX12'
 	h = mix(h, u64(ShaderBus::version()));
 	h = mix(h, u64(o.smapsize) | (u64(o.sunstatic) << 16) | (u64(o.forceskinw) << 17) |
-	           (u64(o.advancedpp) << 18) | (u64(o.volumetricfog) << 19) | (u64(o.HW_smap) << 23) | (u64(o.HW_smap_PCF) << 24));
+	           (u64(o.advancedpp) << 18) | (u64(o.volumetricfog) << 19) | (u64(o.HW_smap) << 23) | (u64(o.HW_smap_PCF) << 24) |
+	           (u64(o.ssao_blur_on) << 25) | (u64(o.ssao_opt_data) << 26) | (u64(o.ssao_half_data) << 27) |
+	           (u64(o.ssao_hbao) << 28) | (u64(o.ssao_hdao) << 29) | (u64(o.hbao_vectorized) << 30));
 	h = mix(h, u64(ps_r_sun_quality) | (u64(ps_r_ssao) << 8) | (u64(ps_r_sun_shafts) << 16) |
 	           (u64(ps_sunshafts_mode) << 24) | (u64(ps_smaa_quality) << 32));
 	h = mix(h, u64(ps_r2_ls_flags.get()));

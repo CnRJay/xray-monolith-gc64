@@ -137,6 +137,7 @@
     <ClInclude Include="..\xrRenderPC_R4\r4_texture_compressor.h" />
     <ClInclude Include="..\xrRenderPC_R4\blender_hdr10_bloom.h" />
     <ClInclude Include="..\xrRenderPC_R4\blender_hdr10_lens_flare.h" />
+    <ClInclude Include="..\xrRenderPC_R4\blender_ssao.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="stdafx.cpp">
@@ -285,6 +286,7 @@
     <ClCompile Include="..\xrRenderPC_R4\blender_nightvision.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\blender_pp_bloom.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\blender_ss_sunshafts.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\blender_ssao.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\blender_luminance.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\blender_combine.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\blender_smaa.cpp" />

@@ -25,6 +25,7 @@
 #include "../xrRenderPC_R4/blender_nightvision.h"
 #include "../xrRenderPC_R4/blender_pp_bloom.h"
 #include "../xrRenderPC_R4/blender_ss_sunshafts.h"
+#include "../xrRenderPC_R4/blender_ssao.h"
 #include "../xrRenderPC_R4/blender_luminance.h"
 #include "../xrRenderPC_R4/blender_combine.h"
 #include "../xrRenderPC_R4/blender_smaa.h"
@@ -228,8 +229,29 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 	if (isMain)
 	{
 		rt_fakescope.create(r2_RT_scopert, dwWidth, dwHeight, D3DFMT_A8R8G8B8);
-		rt_ssao_temp.create(r2_RT_ssao_temp, 4, 4, D3DFMT_R16F);
-		rt_half_depth.create(r2_RT_half_depth, 4, 4, D3DFMT_R32F);
+		const bool legacySsaoActive = (!RImplementation.o.ssfx_ao && ps_r_ssao > 0);
+		if (legacySsaoActive)
+		{
+			const D3DFORMAT ssaoFmt = RImplementation.o.ssao_blur_on ? D3DFMT_G16R16F : D3DFMT_R16F;
+			const bool ssaoUav = (RImplementation.o.ssao_hdao && RImplementation.o.ssao_ultra);
+			rt_ssao_temp.create(r2_RT_ssao_temp, dwWidth, dwHeight, ssaoFmt, 1, ssaoUav);
+		}
+		else
+		{
+			rt_ssao_temp.create(r2_RT_ssao_temp, 4, 4, D3DFMT_R16F);
+		}
+
+		if (legacySsaoActive && RImplementation.o.ssao_opt_data)
+		{
+			const u32 hdW = RImplementation.o.ssao_half_data ? std::max(dwWidth / 2u, 1u) : dwWidth;
+			const u32 hdH = RImplementation.o.ssao_half_data ? std::max(dwHeight / 2u, 1u) : dwHeight;
+			const D3DFORMAT hdFmt = (HW.Caps.id_vendor == 0x10DE) ? D3DFMT_R32F : D3DFMT_R16F;
+			rt_half_depth.create(r2_RT_half_depth, hdW, hdH, hdFmt);
+		}
+		else
+		{
+			rt_half_depth.create(r2_RT_half_depth, 4, 4, D3DFMT_R32F);
+		}
 
 		// Shared world-space animated/baked SSS24 textures (Main only; SVP samples same stock $user$ names)
 		const bool wavesBuild = (RImplementation.o.ssfx_water_waves_build != 0);
@@ -266,6 +288,7 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 	b_luminance       = xr_new<CBlender_luminance>();
 	b_combine         = xr_new<CBlender_combine>();
 	b_sunshafts       = xr_new<CBlender_sunshafts>();
+	b_ssao            = xr_new<CBlender_SSAO_noMSAA>();
 	b_blur            = xr_new<CBlender_blur>();
 	b_pp_bloom        = xr_new<CBlender_pp_bloom>();
 	b_dof             = xr_new<CBlender_dof>();
@@ -362,6 +385,11 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 	s_luminance.create(b_luminance, "r2\\luminance");
 	s_combine.create(b_combine, "r2\\combine");
 	s_sunshafts.create(b_sunshafts, "r2\\sunshafts");
+	if (isMain && !RImplementation.o.ssfx_ao && b_ssao &&
+		(RImplementation.o.ssao_opt_data || RImplementation.o.ssao_blur_on || ps_r_ssao > 0))
+	{
+		s_ssao.create(b_ssao, "r2\\ssao");
+	}
 	s_blur.create(b_blur, "r2\\blur");
 	s_pp_bloom.create(b_pp_bloom, "r2\\pp_bloom");
 	s_dof.create(b_dof, "r2\\dof");
@@ -518,6 +546,7 @@ CRenderTarget::~CRenderTarget()
 	xr_delete(b_dof);
 	xr_delete(b_pp_bloom);
 	xr_delete(b_blur);
+	xr_delete(b_ssao);
 	xr_delete(b_sunshafts);
 	xr_delete(b_combine);
 	xr_delete(b_luminance);

@@ -1895,6 +1895,13 @@ void CRenderTarget::phase_combine()
 			ssfx_PrevPos_Required = true;
 			phase_ssfx_ao();
 		}
+		else if (!RImplementation.o.ssfx_ao && !svp_pass && ps_r_ssao > 0 && s_ssao)
+		{
+			if (RImplementation.o.ssao_opt_data && rt_half_depth && s_ssao->E[1])
+				phase_downsamp();
+			if (RImplementation.o.ssao_blur_on && rt_ssao_temp && s_ssao->E[0])
+				phase_ssao();
+		}
 
 		const auto aoForGi = use_dxr_ao
 			? CDxrManagerDX12::Instance().GetAoSrvBind()
@@ -3391,6 +3398,88 @@ void CRenderTarget::phase_ssfx_il()
 		emitQuad();
 	}
 	set_viewport_size(HW.pContext, w, h);
+}
+
+void CRenderTarget::phase_downsamp()
+{
+	if (!s_ssao || !s_ssao->E[1] || !rt_half_depth)
+		return;
+
+	PIX_EVENT(phase_downsamp);
+	clear_rt_neutral(rt_half_depth, 0.0f, 0.0f, 0.0f, 0.0f);
+	u_setrt(rt_half_depth, nullptr, nullptr, nullptr);
+	RCache.set_CullMode(CULL_NONE);
+	RCache.set_Stencil(FALSE);
+
+	u32 w = Device.m_rt_view.dwWidth;
+	u32 h = Device.m_rt_view.dwHeight;
+	if (RImplementation.o.ssao_half_data)
+	{
+		w = std::max(w / 2u, 1u);
+		h = std::max(h / 2u, 1u);
+		set_viewport_size(HW.pContext, float(w), float(h));
+	}
+
+	const float scale_X = float(w) / float(TEX_jitter);
+	const float scale_Y = float(h) / float(TEX_jitter);
+	u32 Offset = 0;
+	FVF::TL* pv = static_cast<FVF::TL*>(RCache.Vertex.Lock(4, g_combine->vb_stride, Offset));
+	pv->set(-1,  1, 0, 1, 0, 0,       scale_Y); ++pv;
+	pv->set(-1, -1, 0, 0, 0, 0,       0);       ++pv;
+	pv->set( 1,  1, 1, 1, 0, scale_X, scale_Y); ++pv;
+	pv->set( 1, -1, 1, 0, 0, scale_X, 0);       ++pv;
+	RCache.Vertex.Unlock(4, g_combine->vb_stride);
+
+	RCache.set_Element(s_ssao->E[1]);
+	RCache.set_Geometry(g_combine);
+	RCache.set_c("m_v2w", Device.m_rt_view.mInvView);
+	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+
+	if (RImplementation.o.ssao_half_data)
+		set_viewport_size(HW.pContext, float(Device.m_rt_view.dwWidth), float(Device.m_rt_view.dwHeight));
+}
+
+void CRenderTarget::phase_ssao()
+{
+	if (!s_ssao || !s_ssao->E[0] || !rt_ssao_temp)
+		return;
+
+	PIX_EVENT(phase_ssao);
+	clear_rt_neutral(rt_ssao_temp, 0.0f, 0.0f, 0.0f, 0.0f);
+	u_setrt(rt_ssao_temp, nullptr, nullptr, nullptr);
+	RCache.set_CullMode(CULL_NONE);
+	RCache.set_Stencil(FALSE);
+
+	const float fovTan = tanf(deg2rad(std::max(Device.m_rt_view.fFOV, 1.0f)));
+	const float refTan = tanf(deg2rad(67.5f));
+	const float fSSAONoise = 2.0f * refTan / fovTan;
+	const float fSSAOKernelSize = 150.0f * refTan / fovTan;
+
+	const float _w = float(Device.m_rt_view.dwWidth) * 0.5f;
+	const float _h = float(Device.m_rt_view.dwHeight) * 0.5f;
+	const float scale_X = _w / float(TEX_jitter);
+	const float scale_Y = _h / float(TEX_jitter);
+
+	set_viewport_size(HW.pContext, _w, _h);
+
+	u32 Offset = 0;
+	FVF::TL* pv = static_cast<FVF::TL*>(RCache.Vertex.Lock(4, g_combine->vb_stride, Offset));
+	pv->set(-1,  1, 0, 1, 0, 0,       scale_Y); ++pv;
+	pv->set(-1, -1, 0, 0, 0, 0,       0);       ++pv;
+	pv->set( 1,  1, 1, 1, 0, scale_X, scale_Y); ++pv;
+	pv->set( 1, -1, 1, 0, 0, scale_X, 0);       ++pv;
+	RCache.Vertex.Unlock(4, g_combine->vb_stride);
+
+	RCache.set_Element(s_ssao->E[0]);
+	RCache.set_Geometry(g_combine);
+	RCache.set_c("m_v2w", Device.m_rt_view.mInvView);
+	RCache.set_c("ssao_noise_tile_factor", fSSAONoise);
+	RCache.set_c("ssao_kernel_size", fSSAOKernelSize);
+	RCache.set_c("resolution", _w, _h, 1.0f / std::max(_w, 1.0f), 1.0f / std::max(_h, 1.0f));
+	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+
+	set_viewport_size(HW.pContext, float(Device.m_rt_view.dwWidth), float(Device.m_rt_view.dwHeight));
+	RCache.set_Stencil(FALSE);
 }
 
 void CRenderTarget::phase_ssfx_bloom()

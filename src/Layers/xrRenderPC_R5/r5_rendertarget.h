@@ -250,6 +250,7 @@ public:
 	ref_shader s_combine;
 	ref_shader s_combine_volumetric;
 	ref_shader s_sunshafts;
+	ref_shader s_ssao;
 	ref_shader s_blur;
 	ref_shader s_dof;
 	ref_shader s_pp_bloom;
@@ -536,6 +537,8 @@ public:
 	void phase_ssfx_water_waves();
 	void phase_ssfx_ao();
 	void phase_ssfx_il();
+	void phase_ssao();
+	void phase_downsamp();
 	void phase_ssfx_special_pos();
 	bool phase_ssfx_build_terrain();
 	void phase_ssfx_rain_ripples();
