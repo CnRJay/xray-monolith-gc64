@@ -18,9 +18,7 @@ extern ENGINE_API xr_atomic_bool g_bRendering;
 
 IRenderable::~IRenderable()
 {
-	VERIFY(!g_bRendering);
-	if (Device.IsDecoupledRenderBusy())
-		Device.FlushRenderThread();
+	VERIFY(!g_bRendering || Device.IsDecoupledRenderActive());
 	Render->model_Delete(renderable.visual);
 	if (renderable.pROS) Render->ros_destroy(renderable.pROS);
 	renderable.visual = NULL;

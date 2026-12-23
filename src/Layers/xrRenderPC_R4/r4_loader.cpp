@@ -485,6 +485,7 @@ void CRender::level_Unload()
 
 	extern xr_dedicated_task_group textures_load_tasks;
 	textures_load_tasks.wait();
+
 	GMBase.clear();
 	GMRainWet.clear();
 	extern void ClearStaticShadowCache();

@@ -87,11 +87,10 @@ namespace
 
 	bool ShouldPreferFastCnn(const DXGI_ADAPTER_DESC& desc)
 	{
-		// Turing (RTX 20), Ampere (RTX 30), Laptop/Max-Q GPUs, and <= 8 GB VRAM cards suffer heavy
-		// fixed Tensor-core overhead under the DLSS 4 Transformer model (Preset K), which can make
-		// DLSS Performance / Ultra Performance slower than Native AA. Using CNN Preset E on upscaled
-		// modes keeps DLSS consistently faster than Native AA on these GPUs.
-		if (desc.DedicatedVideoMemory > 0 && desc.DedicatedVideoMemory <= (SIZE_T(8704) * 1024u * 1024u))
+		// Only fall back to legacy CNN Preset E in Auto mode on Turing (RTX 20) or <= 6 GB GPUs
+		// where the Transformer model's fixed Tensor-core overhead is disproportionately high.
+		// Ampere/Ada/Blackwell (RTX 30/40/50) GPUs get Transformer Preset K for dramatically less ghosting.
+		if (desc.DedicatedVideoMemory > 0 && desc.DedicatedVideoMemory <= (SIZE_T(6656) * 1024u * 1024u))
 			return true;
 
 		std::wstring name(desc.Description);
@@ -99,10 +98,8 @@ namespace
 			ch = towlower(ch);
 
 		static const wchar_t* const kFastCnnTokens[] = {
-			L"laptop", L"max-q", L"rtx 20", L"rtx 30", L"titan rtx", L"quadro rtx",
-			L"2050", L"2060", L"2070", L"2080",
-			L"3050", L"3060", L"3070", L"3080", L"3090",
-			L"4050", L"4060"
+			L"rtx 20", L"titan rtx", L"quadro rtx",
+			L"2050", L"2060", L"2070", L"2080"
 		};
 		for (const wchar_t* tok : kFastCnnTokens)
 		{
@@ -532,7 +529,8 @@ bool CStreamlineManager::EvaluateDLSS(ID3D11DeviceContext* ctx, const SStreamlin
 		opts.colorBuffersHDR = in.isHDR ? sl::Boolean::eTrue : sl::Boolean::eFalse;
 		opts.preExposure = 1.0f;
 		opts.exposureScale = 1.0f;
-		opts.useAutoExposure = (in.exposureTex == nullptr) ? sl::Boolean::eTrue : sl::Boolean::eFalse;
+		// AutoExposure is intended for linear HDR inputs; SDR R8G8B8A8_UNORM is already tonemapped & exposed.
+		opts.useAutoExposure = (in.isHDR && in.exposureTex == nullptr) ? sl::Boolean::eTrue : sl::Boolean::eFalse;
 		opts.alphaUpscalingEnabled = sl::Boolean::eFalse;
 
 		if (in.preset == 0)

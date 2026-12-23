@@ -18,18 +18,128 @@ local function on_optimize_legacy()
 	exec_console_cmd("cfg_save")
 end
 
+local PAGE_PATH = "modded_exes/visual/native_graphics"
+
+-- Off, Low, Medium, High, Ultra. Same values as s_graphics_tiers in xrRender_console.cpp.
+-- false means "leave unchanged / ignore when matching" (used by Off so quality choices aren't wiped).
+local TIERS = {
+	r4_native_graphics                = { 1, 1, 1, 1, 1 },
+	r4_native_exposure                = { 0, 1, 1, 1, 1 },
+	r4_native_shadow_stab             = { 0, 1, 1, 1, 1 },
+	r4_clustered_lights               = { 0, 1, 1, 1, 1 },
+	r4_native_bloom                   = { 0, 1, 1, 1, 1 },
+	r4_native_wind                    = { 0, 1, 1, 1, 1 },
+	r4_native_gtao                    = { 0, 1, 1, 1, 1 },
+	r4_native_gtao_quality            = { false, 0, 1, 2, 2 },
+	r4_native_contact_shadows         = { 0, 1, 1, 1, 1 },
+	r4_native_contact_shadows_quality = { false, 0, 1, 2, 2 },
+	r4_volumetric_froxels             = { 0, 1, 1, 1, 1 },
+	r4_volumetric_quality             = { false, 0, 1, 1, 2 },
+	r4_native_ssr                     = { 0, 1, 1, 1, 1 },
+	r4_native_ssr_quality             = { false, 0, 1, 1, 2 },
+}
+
+-- The preset that the values on the page add up to, applied or not. "0" (Custom) when they match none.
+local function shown_preset()
+	local master = ui_options.opt_temp[PAGE_PATH .. "/r4_native_graphics"] or get_console_cmd(0, "r4_native_graphics")
+	if tostring(master) == "0" then
+		return "1"
+	end
+	for tier = 1, 5 do
+		local match = true
+		for id, values in pairs(TIERS) do
+			local expected = values[tier]
+			if expected ~= false then
+				local v = ui_options.opt_temp[PAGE_PATH .. "/" .. id] or get_console_cmd(0, id)
+				match = match and tostring(v) == tostring(expected)
+			end
+		end
+		if match then
+			return tostring(tier)
+		end
+	end
+	return "0"
+end
+
+-- The preset row only fills in the other rows. Apply then sends those, so changes made after picking a preset are kept.
+local _hooked = false
+local function ensure_preset_hook()
+	if _hooked then
+		return true
+	end
+	_hooked = true
+	local UI = ui_options.UIOptions
+
+	local function clear_preset_row(ui)
+		local opt_v = ui:GetOption(PAGE_PATH .. "/r4_native_preset")
+		if opt_v then
+			ui:CacheValue(PAGE_PATH, "r4_native_preset", nil, opt_v)
+		end
+	end
+
+	local orig_cb_list = UI.Callback_List
+	UI.Callback_List = function(self, ctrl, path, opt, v)
+		if path == PAGE_PATH and opt == "r4_native_preset" then
+			local tier = tonumber(self:GetContent(path, opt, v)[ctrl:CurrentID()][1])
+			if tier and tier > 0 then
+				for id, values in pairs(TIERS) do
+					local target = values[tier]
+					if target ~= false then
+						local opt_v = self:GetOption(path .. "/" .. id)
+						if opt_v then
+							self:CacheValue(path, id, tostring(target), opt_v)
+						end
+					end
+				end
+			end
+			self._preset_refresh = true
+			return
+		end
+		orig_cb_list(self, ctrl, path, opt, v)
+		if path == PAGE_PATH and TIERS[opt] then
+			self._preset_refresh = true
+		end
+	end
+
+	-- Rebuilding the page inside its own callback would delete the control that is calling
+	local orig_update = UI.Update
+	UI.Update = function(self, ...)
+		if self._preset_refresh then
+			self._preset_refresh = nil
+			if self.last_curr_tree and self.last_path == PAGE_PATH then
+				clear_preset_row(self)
+				local pos = self.scroll_opt:GetCurrentScrollPos()
+				self:Reset_opt(self.last_curr_tree, self.last_path)
+				self.scroll_opt:SetScrollPos(pos)
+			end
+		end
+		return orig_update(self, ...)
+	end
+
+	local orig_accept = UI.On_Accept
+	UI.On_Accept = function(self, ...)
+		clear_preset_row(self) -- set by the Default button
+		return orig_accept(self, ...)
+	end
+	return true
+end
+
 local _full = filter_false(page {
 	{ id = "native_graphics" },
 
 	-- Quick Setup & Quality Preset (Upscaling, DLSS, FSR & Reflex live under Visual -> Upscaling & Latency)
 	list {
 		id = "r4_native_preset",
-		def = "2",
+		def = "3",
+		curr = shown_preset,
+		precondition = { ensure_preset_hook },
 		content = {
 			{ "0", "native_preset_custom" },
-			{ "1", "native_preset_performance" },
-			{ "2", "native_preset_balanced" },
-			{ "3", "native_preset_ultra" },
+			{ "1", "native_off" },
+			{ "2", "native_preset_low" },
+			{ "3", "native_preset_medium" },
+			{ "4", "native_preset_high" },
+			{ "5", "native_preset_ultra" },
 		},
 	},
 	list_bool { id = "r4_native_graphics", def = "1" },

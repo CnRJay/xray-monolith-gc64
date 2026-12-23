@@ -220,8 +220,21 @@ void CRenderTarget::phase_combine()
 				tm_end(svp_stats::SEC_C_AO);
 			}
 
-			if (RImplementation.o.ssfx_il && ps_ssfx_il.y > 0)
+			if (use_native_gtao)
 			{
+				// Native XeGTAO handles multi-bounce colored ambient occlusion; suppress SSS's
+				// heavy 32-sample screen-space IL pass (and its forced rt_ssfx_prevPos copy)
+				// unless the user disables Native Graphics / Native AO to fall back to SSS.
+				if (rt_ssfx_il && !m_ssfx_il_cleared)
+				{
+					FLOAT ZeroIL[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+					HW.pContext->ClearRenderTargetView(rt_ssfx_il->pRT, ZeroIL);
+					m_ssfx_il_cleared = true;
+				}
+			}
+			else if (RImplementation.o.ssfx_il && ps_ssfx_il.y > 0)
+			{
+				m_ssfx_il_cleared = false;
 				ssfx_PrevPos_Requiered = true;
 				tm_beg(svp_stats::SEC_C_IL);
 				phase_ssfx_il(); // [SSFX] - New IL Phase
@@ -549,15 +562,19 @@ void CRenderTarget::phase_combine()
 		ID3D11ShaderResourceView* tmSrv = rt_LUM_pool[0] ? rt_LUM_pool[0]->pTexture->get_SRView() : nullptr;
 		CNativeWorldGI* wgiSrc = (RImplementation.TargetMain && RImplementation.TargetMain->m_native_world_gi)
 			? RImplementation.TargetMain->m_native_world_gi : m_native_world_gi;
-		// World light volume: lets reflections see trees, buildings and light that are off screen
-		ID3D11ShaderResourceView* dynLightsSrv = (m_native_lighting && m_native_lighting->HasClustersThisFrame())
-			? m_native_lighting->GetClusterLightSrv() : nullptr;
-		if (!svp_pass && wgiSrc)
+		// World light volume for off-screen sky blocking & specular fallback: Ultra SSR only.
+		// Low/Medium/High skip the 3D clipmap dispatches and 10-step TraceSkyVisibility loop.
+		const bool use_ssr_world_vol = (!svp_pass && ps_r4_native_ssr_quality >= 2 && wgiSrc != nullptr);
+		if (use_ssr_world_vol)
+		{
+			ID3D11ShaderResourceView* dynLightsSrv = (m_native_lighting && m_native_lighting->HasClustersThisFrame())
+				? m_native_lighting->GetClusterLightSrv() : nullptr;
 			wgiSrc->Dispatch(m_native_gfx->GetRenderGraph(), posSrv, diffuseSrv,
 				rt_Accumulator ? rt_Accumulator->pTexture->get_SRView() : nullptr, mvSrv,
 				dynLightsSrv, dynLightsSrv ? m_native_lighting->GetClusterLightCount() : 0u,
 				Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight, RImplementation.o.dx10_msaa != 0);
-		const bool hasWgiIbl = (!svp_pass && wgiSrc && wgiSrc->HasClipmapValid());
+		}
+		const bool hasWgiIbl = (use_ssr_world_vol && wgiSrc->HasClipmapValid());
 		m_native_gfx->DispatchSSR(posSrv, diffuseSrv, sceneSrv, mvSrv, env0Srv, env1Srv, tmSrv,
 			RImplementation.o.dx10_msaa != 0, svp_pass,
 			hasWgiIbl ? wgiSrc->GetSpecFallbackCB() : nullptr,
@@ -598,7 +615,7 @@ void CRenderTarget::phase_combine()
 
 		// pip water SSR only at level 0 (the reflective water below needs it, the SSS shader discards it
 		// otherwise), always on the main
-		const bool water_chain = RImplementation.o.ssfx_water
+		const bool water_chain = RImplementation.o.ssfx_water && !RImplementation.o.ssfx_ice
 			&& ((svp_pass && ps_r__svp_skip_ssr == 0) || !Device.m_SecondViewport.IsSVPFrame());
 		// lean drops the whole chain with no water in the graph, one clear on the way in kills the stale reflection
 		const bool lean_water = (ps_r__pp_lean != 0) && RImplementation.GMBase.RGraph.mapWater.empty();
@@ -653,10 +670,11 @@ void CRenderTarget::phase_combine()
 				phase_ssfx_water_waves();
 		}
 
+		ref_rt waterMvRt = RImplementation.o.ssfx_motionvectors ? rt_ssfx_motion_vectors : ref_rt(nullptr);
 		if (!RImplementation.o.dx10_msaa)
-			u_setrt(rt_Generic_0, 0, 0, HW.pBaseZB);
+			u_setrt(rt_Generic_0, 0, waterMvRt, HW.pBaseZB);
 		else
-			u_setrt(rt_Generic_0_r, 0, 0, rt_MSAADepth->pZRT);
+			u_setrt(rt_Generic_0_r, 0, waterMvRt, rt_MSAADepth->pZRT);
 
 		RCache.set_Stencil(FALSE);
 		RCache.set_ColorWriteEnable();
@@ -667,7 +685,8 @@ void CRenderTarget::phase_combine()
 		Device.m_SecondViewport.force_water_reflect = svp_pass && (ps_r__svp_skip_ssr == 0);
 		RCache.set_xform_world(Fidentity);
 		const u32 water_calls0 = RCache.stat.calls;
-		RImplementation.GMBase.r_dsgraph_render_water(!svp_pass);
+		if (!RImplementation.o.ssfx_ice) // ice is already in the gbuffer
+			RImplementation.GMBase.r_dsgraph_render_water(!svp_pass);
 		if (RCache.stat.calls != water_calls0)
 			gen0_dirty = true;
 		Device.m_SecondViewport.force_water_reflect = false;
@@ -707,7 +726,21 @@ void CRenderTarget::phase_combine()
 	const bool lean_glass = (ps_r__pp_lean != 0) && !gen0_dirty;
 	if (RImplementation.o.ssfx_glass && lean_glass)
 		svp_stats_lean_flags |= svp_stats::LEAN_GLASS;
-	if ((RImplementation.o.ssfx_glass && !lean_glass) || want_fwd_particle_lights)
+	const bool need_upscaler_reactive_delta = (this == RImplementation.TargetMain && !svp_pass && !_menu_pp
+		&& !RImplementation.o.dx10_msaa && ps_r4_upscaler >= 2
+		&& CNativeUpscalerManager::Instance().IsHardwareUpscalerActive(ps_r4_upscaler)
+		&& m_native_gfx && rt_Generic_temp && rt_Generic_0);
+	const bool do_copy_scene_water = ((RImplementation.o.ssfx_glass && !lean_glass) || want_fwd_particle_lights);
+	if (need_upscaler_reactive_delta && do_copy_scene_water)
+	{
+		// Capture SSR reflections, water surface, and rain streak delta BEFORE rt_Generic_temp is refreshed
+		m_native_gfx->AccumulateUpscalerReactiveDelta(
+			rt_Generic_temp->pTexture->get_SRView(),
+			rt_Generic_0->pTexture->get_SRView(),
+			Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
+			0.045f, 0.90f, 0.72f, false);
+	}
+	if (do_copy_scene_water)
 	{
 		PIX_EVENT(copy_scene_water);
 		svp_copy_begin(SVP_CP_SCENE, rt_copy_bytes(rt_Generic_temp));
@@ -760,6 +793,17 @@ void CRenderTarget::phase_combine()
 		if (_menu_pp && g_pGamePersistent) g_pGamePersistent->OnRenderPPUI_main(); // PP-UI
 	}
 	tm_end(svp_stats::SEC_C_FWD);
+
+	// Capture forward-rendered particles (fire, smoke, gunsmoke, sparks, muzzle flashes, anomalies, glass)
+	// before volumetric fog and LUT grading so DLSS / FSR 3.1 reactive masks stay clean and ghost-free.
+	if (need_upscaler_reactive_delta)
+	{
+		m_native_gfx->AccumulateUpscalerReactiveDelta(
+			rt_Generic_temp->pTexture->get_SRView(),
+			rt_Generic_0->pTexture->get_SRView(),
+			Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
+			0.025f, 1.65f, 0.95f, do_copy_scene_water);
+	}
 
 	//	Igor: for volumetric lights
 	//	combine light volume here
@@ -925,9 +969,19 @@ void CRenderTarget::phase_combine()
 	if (svp_pass)
 		svp_gun_composite();
 
-	// pip r__svp_skip_motionblur drops motion blur on the scope pass, magnified blur is an artifact
-	if (RImplementation.o.ssfx_motionblur && ps_ssfx_motionblur.y > 0 && !svp_dlss_skip_aa
-		&& !(svp_pass && ps_r__svp_skip_motionblur))
+	const bool isMainTarget = (this == RImplementation.TargetMain);
+	const bool svp_pass_now = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
+	const bool hwUpscalerReady = (isMainTarget && !svp_pass_now && ps_r4_upscaler >= 2 &&
+		CNativeUpscalerManager::Instance().IsHardwareUpscalerActive(ps_r4_upscaler) && !RImplementation.o.dx10_msaa);
+	const bool isScaledMain = (isMainTarget && !svp_pass_now && IsScaled() && rt_scene_aa && rt_scene_final);
+
+	// pip r__svp_skip_motionblur drops motion blur on the scope pass, magnified blur is an artifact.
+	// When a hardware temporal upscaler (DLSS/FSR) is active, never blur the low-res jittered frame
+	// BEFORE upscaling (it destroys sub-pixel edges and causes severe ghosting); defer it post-upscale
+	// at 100% native resolution instead.
+	const bool want_ssfx_mblur = (RImplementation.o.ssfx_motionblur && ps_ssfx_motionblur.y > 0 && !svp_dlss_skip_aa
+		&& !(svp_pass && ps_r__svp_skip_motionblur));
+	if (want_ssfx_mblur && !hwUpscalerReady)
 	{
 		phase_ssfx_motion_blur();
 	}
@@ -937,11 +991,6 @@ void CRenderTarget::phase_combine()
 	// When true_pip is OFF and DLSS / FSR / Native TAA is active, defer legacy 3DSS reticle rendering until
 	// AFTER upscaling/TAA so the scope samples the crisp display-res reconstructed image instead of digitally
 	// stretching a low-res render target and letting TAA/DLSS smear the zoomed interior and reticle.
-	const bool isMainTarget = (this == RImplementation.TargetMain);
-	const bool svp_pass_now = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
-	const bool hwUpscalerReady = (isMainTarget && !svp_pass_now && ps_r4_upscaler >= 2 &&
-		CNativeUpscalerManager::Instance().IsHardwareUpscalerActive(ps_r4_upscaler) && !RImplementation.o.dx10_msaa);
-	const bool isScaledMain = (isMainTarget && !svp_pass_now && IsScaled() && rt_scene_aa && rt_scene_final);
 	const bool defer_legacy_3dss = (isMainTarget && !Device.true_pip_on && scope_3D_fake_enabled
 		&& m_native_gfx && (isScaledMain || native_taa_ready || hwUpscalerReady));
 	// When True PIP is ON and DLSS / FSR is active, also defer lens/reticle compositing until AFTER
@@ -1083,6 +1132,11 @@ void CRenderTarget::phase_combine()
 		tm_beg(svp_stats::SEC_C_TAA);
 		phase_ssfx_taa();
 		tm_end(svp_stats::SEC_C_TAA);
+	}
+
+	if (want_ssfx_mblur && hwUpscalerReady && !isScaledMain)
+	{
+		phase_ssfx_motion_blur();
 	}
 
 	if (ssfx_PrevPos_Requiered)

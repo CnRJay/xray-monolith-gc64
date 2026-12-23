@@ -74,21 +74,26 @@ bool CRender::is_sun()
 
 float r_dtex_range = 50.f;
 //////////////////////////////////////////////////////////////////////////
-ShaderElement* CRender::rimp_select_sh_dynamic(dxRender_Visual* pVisual, float cdist_sq)
+ShaderElement* CRender::rimp_select_sh_dynamic(dxRender_Visual* pVisual, float cdist_sq, bool normalPhase)
 {
 	int id = SE_R2_SHADOW;
-	if (CRender::PHASE_NORMAL == RImplementation.phase)
+	if (normalPhase)
 	{
 		id = ((_sqrt(cdist_sq) - pVisual->vis.sphere.R) < r_dtex_range) ? SE_R2_NORMAL_HQ : SE_R2_NORMAL_LQ;
 	}
 	return pVisual->shader->E[id]._get();
 }
 
+ShaderElement* CRender::rimp_select_sh_dynamic(dxRender_Visual* pVisual, float cdist_sq)
+{
+	return rimp_select_sh_dynamic(pVisual, cdist_sq, CRender::PHASE_NORMAL == RImplementation.phase);
+}
+
 //////////////////////////////////////////////////////////////////////////
-ShaderElement* CRender::rimp_select_sh_static(dxRender_Visual* pVisual, float cdist_sq)
+ShaderElement* CRender::rimp_select_sh_static(dxRender_Visual* pVisual, float cdist_sq, bool normalPhase)
 {
 	int id = SE_R2_SHADOW;
-	if (CRender::PHASE_NORMAL == RImplementation.phase)
+	if (normalPhase)
 	{
 		if (pVisual->shader->E[0]->flags.isLandscape)
 		{
@@ -105,6 +110,11 @@ ShaderElement* CRender::rimp_select_sh_static(dxRender_Visual* pVisual, float cd
 		}
 	}
 	return pVisual->shader->E[id]._get();
+}
+
+ShaderElement* CRender::rimp_select_sh_static(dxRender_Visual* pVisual, float cdist_sq)
+{
+	return rimp_select_sh_static(pVisual, cdist_sq, CRender::PHASE_NORMAL == RImplementation.phase);
 }
 
 static class cl_parallax : public R_constant_setup
@@ -511,6 +521,7 @@ void CRender::create()
 	o.ssfx_terrain = FS.exist(fn, "$game_shaders$", "r3\\deffer_terrain_high_flat_d", ".ps") ? 1 : 0;
 	o.ssfx_volumetric = FS.exist(fn, "$game_shaders$", "r3\\ssfx_volumetric_blur", ".ps") ? 1 : 0;
 	o.ssfx_water = FS.exist(fn, "$game_shaders$", "r3\\ssfx_water", ".ps") ? 1 : 0;
+	o.ssfx_ice = FS.exist(fn, "$game_shaders$", "r3\\ssfx_ice", ".ps") ? 1 : 0;
 	o.ssfx_ao = FS.exist(fn, "$game_shaders$", "r3\\ssfx_ao", ".ps") ? 1 : 0;
 	o.ssfx_il = FS.exist(fn, "$game_shaders$", "r3\\ssfx_il", ".ps") ? 1 : 0;
 	o.ssfx_sss = FS.exist(fn, "$game_shaders$", "r3\\ssfx_sss", ".ps") ? 1 : 0;
@@ -537,6 +548,7 @@ void CRender::create()
 	Msg("- SSS TERRAIN SHADER INSTALLED %i (HEIGHT BUILD %i)", o.ssfx_terrain, o.ssfx_terrain_build);
 	Msg("- SSS VOLUMETRIC SHADER INSTALLED %i", o.ssfx_volumetric);
 	Msg("- SSS WATER SHADER INSTALLED %i (WAVES BUILD %i)", o.ssfx_water, o.ssfx_water_waves_build);
+	Msg("- SSS ICE SHADER INSTALLED %i", o.ssfx_ice);
 	Msg("- SSS AO SHADER INSTALLED %i (SPECIAL POS %i)", o.ssfx_ao, o.ssfx_special_pos);
 	Msg("- SSS IL SHADER INSTALLED %i", o.ssfx_il);
 	Msg("- SSS SSS SHADER INSTALLED %i", o.ssfx_sss);
@@ -583,7 +595,25 @@ void CRender::create()
 	//	FluidManager.Initialize( 100, 100, 100 );
 	FluidManager.SetScreenSize(Device.dwWidth, Device.dwHeight);
 
-	Device.ModelDefferClear = xr_make_delegate(Models, &CModelPool::DeleteQueuedDeffer);
+	Device.ModelDefferClear = xr_make_delegate(this, &CRender::FlushDeferredDeletes);
+}
+
+void CRender::FlushDeferredROS()
+{
+	xr_vector<IRender_ObjectSpecific*> pending;
+	{
+		xrCriticalSectionGuard guard(&m_deferred_ros_lock);
+		pending.swap(m_deferred_ros);
+	}
+	for (IRender_ObjectSpecific* ros : pending)
+		xr_delete(ros);
+}
+
+void CRender::FlushDeferredDeletes()
+{
+	if (Models)
+		Models->DeleteQueuedDeffer();
+	FlushDeferredROS();
 }
 
 void CRender::destroy()
@@ -596,6 +626,7 @@ void CRender::destroy()
 	HWOCC.occq_destroy();
 	svp_stats::release(); // pip drop the stats query pool + font with the device
 	xr_delete(Models);
+	FlushDeferredROS();
 	gpu_timeline::destroy();
 	xr_delete(Target);
 	TargetMain = nullptr;
@@ -701,8 +732,15 @@ void CRender::ImportParticles()
 IRender_ObjectSpecific* CRender::ros_create(IRenderable* parent) { return xr_new<CROS_impl>(); }
 void CRender::ros_destroy(IRender_ObjectSpecific* & p)
 {
-	if (p && Device.IsDecoupledRenderBusy())
-		Device.FlushRenderThread();
+	if (!p)
+		return;
+	if (Device.isRendering || Device.IsDecoupledRenderBusy())
+	{
+		xrCriticalSectionGuard guard(&m_deferred_ros_lock);
+		m_deferred_ros.push_back(p);
+		p = nullptr;
+		return;
+	}
 	xr_delete(p);
 }
 IRenderVisual* CRender::model_Create(LPCSTR name, IReader* data) { return Models->Create(name, data); }
@@ -2363,7 +2401,8 @@ u64 CRender::ComputeShaderSettingsSignature() const
 	           (u64(o.ssfx_bloom) << 12) | (u64(o.ssfx_taa) << 13) | (u64(o.ssfx_fog) << 14) |
 	           (u64(o.ssfx_motionblur) << 15) | (u64(o.ssfx_motionvectors) << 16) | (u64(o.ssfx_glass) << 17) |
 	           (u64(o.ssfx_special_pos) << 18) | (u64(o.ssfx_terrain_build) << 19) |
-	           (u64(o.ssfx_rain_ripples) << 20) | (u64(o.ssfx_water_waves_build) << 21));
+	           (u64(o.ssfx_rain_ripples) << 20) | (u64(o.ssfx_water_waves_build) << 21) |
+	           (u64(o.ssfx_ice) << 22));
 	return h;
 }
 

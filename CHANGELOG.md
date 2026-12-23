@@ -6,6 +6,57 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [Unreleased]
+
+**New**
+- The profiling build is now ProfiledDX11.exe, so it no longer replaces your normal game exe
+- Added aim sensitivity sliders for 1x, 2x, 4x, 8x and 16x zoom in Control -> Mouse
+- Your gun and its attachments are now see-through in True PIP scopes and fade out as you zoom in, with a Weapon Fade in Scope slider if you want the solid gun back
+- Added a Hide Weapon in Scope option to the PIP menu if you never want to see your gun in the scope
+- Added an Interior Darkness slider to Advanced Graphics that makes the inside of buildings darker without touching the outdoors (off by default)
+- Added headings to the Advanced Graphics menu, so settings like Contact Shadows Strength are easier to find
+- Quality Preset in Advanced Graphics now has Off, Low, Medium, High and Ultra. Off turns every effect on the page off and uses your Screen Space Shaders and Atmospherics settings instead, and picking a preset shows what it changes before you apply it
+- Textures now load only as sharp as they look on your screen, so far away things use much less video memory with no visible difference
+- Uncompressed mod textures are now compressed in the background while you play and use about a quarter of the video memory from the next launch. Your mod files are not touched, and textures that would look worse are left alone. The copies are kept in appdata\textures_cache (up to 8 GB) and you can delete that folder at any time
+
+**Fixes**
+- Fixed the game shrinking into the corner of a white or black screen with DLSS or FSR while holding some scopes and sights
+- Fixed True PIP scopes getting darker the more you zoom in
+- Fixed rain drops landing on the scope lens while you are indoors
+- Fixed the gun disappearing from True PIP scopes when a laser is mounted on the top rail
+- Fixed wet ground flashing white near the edges of the screen when you look around
+- Fixed the shadow of the PDA and detectors floating in front of your body shadow
+- Fixed a crash when a mutant could not find a path to its target
+- Fixed a crash that could happen in menus after a window was closed
+- Fixed the Quality Preset in Advanced Graphics always jumping back to Custom after you pick one
+- Fixed patches of ground staying dry with hard straight edges in the rain
+- Fixed saves taking minutes to load on big mod lists
+- Fixed a false freeze report in the log every time the game starts
+- Fixed Native Bloom barely showing up in most weathers, so lamps, fires and the sun glow again
+- Fixed wide dark halos around thin things like grass, wires and fences with Native AO
+- Fixed sun shafts and light beams disappearing when Native Graphics is turned off
+- Fixed puddles barely forming in heavy rain
+- Fixed frozen water looking like smooth dark blue streaks with the SSS ice version, used with winter mods like Project INVERNO
+- Fixed a crash when an NPC takes over an enemy that is being removed
+- Fixed a crash that could happen after a script registers the same item twice
+- Fixed NPCs sometimes being drawn or hit with a half-updated pose
+- Fixed the player being listed as an online stalker for scripts
+- Textures sharpen faster after loading a save, turning around or fast travelling
+- Fixed some textures staying blurry when video memory runs low, everything in view now gets a little softer instead
+- Fixed Sunrise suits, Holosun sights and some ground textures always taking full video memory
+- Fixed changes made right after picking a Quality Preset sometimes being lost
+- Fixed old contact shadows staying frozen on screen after turning Contact Shadows off
+- Fixed a close lamp missing its contact shadows when far lamps had taken all the slots
+- Fixed Local lighting for grass and details (r2_lights_details) doing nothing, it now lets lamps cast grass shadows when grass shadows are on
+- Fixed a small memory leak in binocular target markers
+- The log now says when an object loses its scripts after a script crash
+- Added get_motion_length for modders
+- Removed Native Global Illumination, it cost FPS without a visible difference
+- Removed Volumetric Rain, it made rain harder to see and cost FPS in storms. Your SSS rain settings now control the rain
+- Better performance with sun shadows and contact shadows
+
+---
+
 ## [1.0.7] - 2026-12-21
 
 **New**

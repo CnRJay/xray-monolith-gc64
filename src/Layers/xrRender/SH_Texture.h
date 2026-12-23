@@ -119,6 +119,11 @@ public: //	Public class members (must be encapsulated furthur)
     bool bNoEvict = false;
     bool bStreamed = false; // Managed by CTextureStreamer (mip-level streaming)
 
+	// Texels per UV unit the draws since the last streamer scan need, as log2 * 1024. 0 = not drawn, 0xffff = full size
+	IC void NoteNeed(u16 need) { if (m_need.load(std::memory_order_relaxed) < need) m_need.store(need, std::memory_order_relaxed); }
+	IC u16 TakeNeed() { return m_need.exchange(0, std::memory_order_relaxed); }
+	std::atomic<u16> m_need{ 0 };
+
 	xr_delegate<void(u32)> bind;
 
 

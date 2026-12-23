@@ -109,9 +109,11 @@ public:
 		u32 width, u32 height, bool msaa, bool isSVP, bool seedHistory);
 
 	// Tier 4: Hardware Upscaler Helpers (DLSS 4.5 / FSR 3.1 DX11 — works even when r4_native_graphics == 0)
+	void AccumulateUpscalerReactiveDelta(ID3D11ShaderResourceView* preSrv, ID3D11ShaderResourceView* postSrv,
+		u32 renderW, u32 renderH, float threshold, float scale, float maxCap, bool accumulate);
 	bool PrepareUpscalerMotionVectors(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* rawMvSrv,
 		u32 renderW, u32 renderH, bool msaa,
-		ID3D11Texture2D** outMvTex, ID3D11Texture2D** outReactTex);
+		ID3D11Texture2D** outMvTex, ID3D11Texture2D** outReactTex, ID3D11Texture2D** outCompTex = nullptr);
 	bool EnsureUpscaleOutput(u32 displayW, u32 displayH, bool isHDR,
 		ID3D11Texture2D** outTex, ID3D11ShaderResourceView** outSrv);
 	void ApplyUpscaledColorWithRCAS(ID3D11ShaderResourceView* srcSrv, ID3D11ShaderResourceView* motionVecSrv,
@@ -243,6 +245,7 @@ private:
 	ID3D11ComputeShader* m_csTaaMsaa = nullptr;
 	ID3D11ComputeShader* m_csMvPrepare = nullptr;
 	ID3D11ComputeShader* m_csMvPrepareMsaa = nullptr;
+	ID3D11ComputeShader* m_csReactiveDelta = nullptr;
 	ID3D11PixelShader* m_psRcasApply = nullptr;
 	ID3D11PixelShader* m_psRcasApplyMsaa = nullptr;
 	ID3D11PixelShader* m_psPosHeatUpscale = nullptr;
@@ -348,6 +351,15 @@ private:
 	ID3D11Texture2D* m_upscaleReactTex = nullptr;
 	ID3D11ShaderResourceView* m_upscaleReactSrv = nullptr;
 	ID3D11UnorderedAccessView* m_upscaleReactUav = nullptr;
+
+	ID3D11Texture2D* m_upscaleCompTex = nullptr;
+	ID3D11ShaderResourceView* m_upscaleCompSrv = nullptr;
+	ID3D11UnorderedAccessView* m_upscaleCompUav = nullptr;
+
+	ID3D11Texture2D* m_upscaleDeltaTex = nullptr;
+	ID3D11ShaderResourceView* m_upscaleDeltaSrv = nullptr;
+	ID3D11UnorderedAccessView* m_upscaleDeltaUav = nullptr;
+	bool m_upscaleDeltaValidThisFrame = false;
 
 	ID3D11Texture2D* m_upscaleOutTex = nullptr;
 	ID3D11ShaderResourceView* m_upscaleOutSrv = nullptr;

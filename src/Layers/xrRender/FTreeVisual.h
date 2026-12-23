@@ -25,6 +25,7 @@ public:
 	virtual void Copy(dxRender_Visual* pFrom);
 	virtual void Release();
 	const Fmatrix& GetXform() const { return xform; }
+	float GetScale() const { return _max(xform.i.magnitude(), _max(xform.j.magnitude(), xform.k.magnitude())); }
 
 	FTreeVisual(void);
 	virtual ~FTreeVisual(void);

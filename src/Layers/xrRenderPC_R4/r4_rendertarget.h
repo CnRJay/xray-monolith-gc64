@@ -293,6 +293,7 @@ public:
 	void SwitchToDisplayResolution();
 
 	ref_shader s_ssfx_water;
+	ref_shader s_ssfx_ice;
 	ref_shader s_ssfx_water_blur;
 	ref_shader s_scope_opening_depth;
 	u32 m_scope_opening_frame = u32(-1);
@@ -505,6 +506,7 @@ public:
 	CNativeLighting* m_native_lighting = nullptr;
 	CNativeWindField* m_native_wind = nullptr;
 	CNativeWorldGI* m_native_world_gi = nullptr;
+	bool m_ssfx_il_cleared = false;
 
 	bool bDistort;
 	bool bCaptureScopeLens;

@@ -711,8 +711,7 @@ void CParticleEffect::Render(float)
 
 			// an effect with its own obj_tint value multiplies its vertex colours by it
 			Fvector4 tint;
-			IRenderable* O = ShaderBus::tint_lane ? RCache.bus_object.object() : nullptr;
-			if (O && ShaderBus::object_tint(O->renderable.bus_values, tint))
+			if (ShaderBus::tint_lane && ShaderBus::object_tint(RCache.bus_object.values(), tint))
 				for (u32 i = 0; i < p_cnt; ++i)
 				{
 					PAPI::Particle& m = particles[i];

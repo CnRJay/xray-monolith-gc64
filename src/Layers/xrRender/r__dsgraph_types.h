@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../xrCore/fixedmap.h"
+#include "../../xrEngine/shader_bus.h"
 
 //#ifndef USE_MEMORY_MONITOR
 //#	define USE_DOUG_LEA_ALLOCATOR_FOR_RENDER
@@ -426,3 +427,57 @@ namespace R_dsgraph
 		}
 	};
 };
+
+// Immutable per-frame snapshot of IRenderable lighting, heat/glow, and ShaderBus properties
+// captured during ExtractFrame() so the decoupled Render Thread never dereferences live
+// game objects (IRenderable* / CROS_impl*) and object destruction never stalls the RT.
+struct SObjectRenderSnapshot
+{
+	float hemi = 0.f;
+	float sun = 0.f;
+	float hemi_cube[6]{};
+	float hotness = 0.f;
+	float transparency = 0.f;
+	float glowing = 0.f;
+	u16 bus_obj_id = u16(-1);
+	bool has_ros = false;
+	bool hotness_own = false;
+	bool has_bus_values = false;
+	ShaderBus::object_values bus_values;
+};
+
+struct SFrameObjectArena
+{
+	xrCriticalSection lock;
+	xr_vector<SObjectRenderSnapshot> snapshots;
+	xr_unordered_flat_map<const IRenderable*, u32> map;
+	bool active = false;
+
+	void begin_frame()
+	{
+		xrCriticalSectionGuard guard(&lock);
+		snapshots.clear();
+		map.clear();
+		if (snapshots.capacity() < 256)
+			snapshots.reserve(256);
+		active = true;
+	}
+
+	void end_frame()
+	{
+		xrCriticalSectionGuard guard(&lock);
+		active = false;
+	}
+
+	void capture(IRenderable* O);
+
+	IC const SObjectRenderSnapshot* find(const IRenderable* O) const
+	{
+		if (!O)
+			return nullptr;
+		const auto it = map.find(O);
+		return (it != map.end() && it->second < snapshots.size()) ? &snapshots[it->second] : nullptr;
+	}
+};
+
+extern SFrameObjectArena g_rt_object_arena;

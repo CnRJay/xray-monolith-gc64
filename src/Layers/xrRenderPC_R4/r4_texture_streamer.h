@@ -13,6 +13,7 @@
 #include <vector>
 
 class CTexture;
+struct SDdsSource;
 
 // ============================================================================
 // Native DX11 Mip-Level Texture Streaming Pool (CTextureStreamer)
@@ -24,11 +25,14 @@ class CTexture;
 //   2. Instant resident mip-tail: every streamable 2D texture is immediately valid
 //      and bindable on frame 1 (zero render-thread spin-wait stalls or staging copies).
 //   3. Live DXGI 1.4 VRAM budgeting via IDXGIAdapter3::QueryVideoMemoryInfo.
-//   4. Dedicated background IO worker creates D3D11_USAGE_DEFAULT + RESOURCE_CLAMP
+//   4. Two background IO workers create D3D11_USAGE_DEFAULT + RESOURCE_CLAMP
 //      promoted textures off-thread (thread-safe on ID3D11Device).
 //   5. Budget-capped render-thread commit swaps SRVs safely at frame start and ramps
 //      SetResourceMinLOD smoothly to eliminate harsh sharpness popping.
 //   6. Instant zero-IO LRU mip demotion back to the resident tail under VRAM pressure.
+//   7. A texture is loaded only as sharp as its nearest mesh needs on screen (CTexture::NoteNeed).
+//   8. When the textures in view do not fit the budget, all of them drop 1-3 top mips (m_mipBias)
+//      instead of some staying sharp and the rest staying at the tail.
 
 class CTextureStreamer
 {
@@ -68,6 +72,8 @@ public:
 	void DumpStats();
 	void GetSoakTelemetry(u32& outTracked, u32& outPromoted, u64& outResidentBytes, u64& outDxgiUsed, u64& outDxgiBudget);
 
+	static bool IsStreamableName(LPCSTR lowerName, int& outPriorityBoost);
+
 private:
 	CTextureStreamer() = default;
 	~CTextureStreamer();
@@ -89,7 +95,6 @@ private:
 		DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
 		u64 dataOffset = 0;
 		u64 fileSize = 0;
-		bool isLooseFile = false;
 		SMipLayout mips[16]{};
 	};
 
@@ -102,6 +107,7 @@ private:
 
 		u32 minAllowedMip = 0;  // Respects user `texture_lod`
 		u32 tailMip = 0;        // Always-resident mip-tail index
+		u32 floorMip = 0;       // Lowest quality VRAM pressure may ask for (<= 512 px)
 		u32 currentMip = 0;     // Currently bound mip index on CTexture
 		u32 tailBytes = 0;      // VRAM bytes of tail texture
 		u32 hiBytes = 0;        // VRAM bytes of promoted texture (0 when at tail)
@@ -112,9 +118,13 @@ private:
 		ID3D11ShaderResourceView* hiSrv = nullptr;
 
 		float currentMinLod = 0.0f; // For smooth SetResourceMinLOD fade-in
+		float log2MinDim = 0.0f;    // Precomputed log2(min(width, height)) for NeedMip()
 		u32 lastUsedFrame = 0;
 		u32 lastPromotedFrame = 0;
 		int priorityBoost = 0;  // Higher for weapons, hands, actors
+		u16 need = 0xffff;      // Sharpness in use, see CTexture::NoteNeed
+		u16 needPeak = 0;       // Highest need below that since needFrame
+		u32 needFrame = 0;
 		u32 listIdx = u32(-1);  // Index in m_entryList for O(1) swap-and-pop removal
 		bool pinned = false;
 		bool inFlight = false;
@@ -129,6 +139,7 @@ private:
 		xr_string resolvedPath;
 		SDdsInfo dds{};
 		u32 targetMip = 0;
+		u32 bytes = 0;
 	};
 
 	struct SPromoteResult
@@ -137,6 +148,7 @@ private:
 		u64 generation = 0;
 		u32 targetMip = 0;
 		u32 bytes = 0;
+		u32 requestedBytes = 0; // Same as the request, also set when the load failed
 		ID3D11Texture2D* newTex = nullptr;
 		ID3D11ShaderResourceView* newSrv = nullptr;
 		bool ok = false;
@@ -146,11 +158,17 @@ private:
 	void WorkerLoop();
 	void PollDxgiVramBudget(u32 curFrame);
 
-	static bool IsStreamableName(LPCSTR lowerName, int& outPriorityBoost);
 	static bool ResolveDdsPath(LPCSTR rawName, string_path& outResolved);
-	static bool ParseDdsHeader(LPCSTR resolvedPath, SDdsInfo& outInfo);
+	static u32 MipBytes(const SStreamEntry& e, u32 firstMip);
+	static void UpdateNeed(SStreamEntry& e, u32 curFrame);
+	static u32 AlignedMip(const SStreamEntry& e, u32 mip);
+	static int NeedMip(const SStreamEntry& e);
+	static u32 TargetMipFromNeed(const SStreamEntry& e, int needMip, u32 bias);
+	static u32 TargetMip(const SStreamEntry& e, u32 bias);
+	bool DropTopMips(ID3D11DeviceContext* ctx, SStreamEntry& e, u32 newMip);
+	static bool ParseDdsHeader(SDdsSource& src, SDdsInfo& outInfo);
 	static bool ReadMipSliceAndCreate(
-		LPCSTR resolvedPath,
+		SDdsSource& src,
 		const SDdsInfo& info,
 		u32 firstMip,
 		bool allowResourceClamp,
@@ -165,15 +183,16 @@ private:
 	u64 m_nextGeneration = 1;
 	u32 m_lastScanFrame = 0;
 
-	// Background IO & D3D11 resource-creation worker
+	// Background IO & D3D11 resource-creation workers
 	std::mutex m_queueMutex;
 	std::condition_variable m_queueCv;
 	std::deque<SPromoteRequest> m_pendingJobs;
 	std::deque<SPromoteResult> m_completedJobs;
-	std::thread m_worker;
+	std::thread m_workers[2];
 	std::atomic<bool> m_workerRunning{ false };
 	std::atomic<bool> m_workerStop{ false };
 	u32 m_inFlightCount = 0;
+	u64 m_inFlightBytes = 0;
 
 	// Live accounting & DXGI 1.4 VRAM tracking
 	std::vector<IUnknown*> m_deferredRelease;
@@ -187,6 +206,8 @@ private:
 	u32 m_lastStatsLogFrame = 0;
 	u32 m_totalPromotions = 0;
 	u32 m_totalDemotions = 0;
+	u32 m_mipBias = 0; // Top mips every texture gives up so that all textures in view fit the budget
+	bool m_starved = false; // The last scan had a texture in view that did not fit
 	bool m_vramEmergency = false;
 };
 

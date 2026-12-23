@@ -29,6 +29,14 @@ struct ECORE_API STextureList :
 	public xr_vector<std::pair<u32,ref_texture> >	
 {
 	typedef xr_vector<std::pair<u32, ref_texture>> inherited_vec;
+	STextureList() = default;
+	STextureList(const STextureList& Other) : xr_resource_flagged(Other), inherited_vec(Other) {}
+	STextureList& operator=(const STextureList& Other)
+	{
+		xr_resource_flagged::operator=(Other);
+		inherited_vec::operator=(Other);
+		return *this;
+	}
 	~STextureList();
 
 	IC BOOL equal(const STextureList& base) const
@@ -53,6 +61,37 @@ struct ECORE_API STextureList :
 	//STextureList& operator=(const STextureList& Other) = delete;
 
 	void _copy(const STextureList& Other);
+
+#if defined(USE_DX11)
+	// Sharpness the meshes drawn with this list need, see CTexture::NoteNeed.
+	// The main thread builds frame N+1 while the render thread draws N, so odd and even frames have their own slot.
+	IC void NoteNeed(u32 frame, u16 need)
+	{
+		std::atomic<u32>& slot = m_need[frame & 1];
+		const u32 tag = frame << 16;
+		u32 old = slot.load(std::memory_order_relaxed);
+		for (;;)
+		{
+			if ((old & 0xffff0000u) == tag && u16(old) >= need) return;
+			if (slot.compare_exchange_weak(old, tag | need, std::memory_order_relaxed, std::memory_order_relaxed)) return;
+		}
+	}
+
+	// Full size when nothing measured drew with this list lately (particles, wallmarks, post process)
+	IC u16 GetNeed(u32 frame) const
+	{
+		u16 need = 0;
+		for (const auto& slot : m_need)
+		{
+			const u32 v = slot.load(std::memory_order_relaxed);
+			if (abs(int(s16(u16(frame) - u16(v >> 16)))) < 64) need = _max(need, u16(v));
+		}
+		return need ? need : u16(0xffff);
+	}
+
+private:
+	std::atomic<u32> m_need[2]{};
+#endif
 };
 
 typedef	resptr_core<STextureList, resptr_base<STextureList>> ref_texture_list;

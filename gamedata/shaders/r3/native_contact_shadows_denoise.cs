@@ -68,11 +68,13 @@ void main(uint3 id : SV_DispatchThreadID)
     bool centerTraced = IsTraced(int2(id.xy));
     float centerShadow = centerTraced ? g_ContactRaw.Load(int3(id.xy, 0)) : 1.0f;
 
-    float depthSigma = max(centerZ * (isFlora ? 0.045f : 0.025f), 0.015f);
+    float depthSigma = isHud ? 0.008f : max(centerZ * (isFlora ? 0.032f : 0.018f), 0.010f);
     float invDepthSigma = 1.0f / depthSigma;
 
-    float sum = centerTraced ? (centerShadow * 2.0f) : 0.0f;
-    float weightSum = centerTraced ? 2.0f : 0.0f;
+    // Higher center weight at full-res keeps crisp grass blades and Picatinny rail shadows sharp
+    float centerWeight = (vMisc.z > 0.5f) ? 2.0f : (isHud ? 4.5f : 3.5f);
+    float sum = centerTraced ? (centerShadow * centerWeight) : 0.0f;
+    float weightSum = centerTraced ? centerWeight : 0.0f;
     float minS = centerTraced ? centerShadow : 1.0f;
     float maxS = centerTraced ? centerShadow : 0.0f;
 

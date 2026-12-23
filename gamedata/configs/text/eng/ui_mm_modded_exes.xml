@@ -1796,19 +1796,19 @@
 		<text>Reflections and Puddles</text>
 	</string>
 	<string id="ui_mm_native_graphics_header_weather">
-		<text>Rain and Wind</text>
+		<text>Wind</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_preset">
 		<text>Quality Preset</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_preset_desc">
-		<text>Applies a preset across all Advanced Graphics settings.\n \n- Performance: High FPS for mid-range or older GPUs.\n- Balanced: Recommended mix of visuals and performance.\n- Ultra: Maximum visual quality for high-end GPUs.\n(r4_native_preset)</text>
+		<text>Sets every effect on this page at once. Strength sliders, upscaling and anti-aliasing are not changed.\n \n- Off: All effects off. Your Screen Space Shaders, Atmospherics or vanilla settings are used instead.\n- Low: All effects on at their lowest quality.\n- Medium: Recommended mix of visuals and performance.\n- High: Sharper ambient occlusion and contact shadows.\n- Ultra: Everything at maximum for high-end GPUs.\nDefault: Medium. (r4_native_preset)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_graphics">
 		<text>Advanced Graphics</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_graphics_desc">
-		<text>Master toggle for all DX11 graphics features below (GTAO, Contact Shadows, Global Illumination, Volumetric Fog, SSR, Bloom, Auto-Exposure, Rain, and Wind). Turn off to revert to classic Anomaly rendering.\nDefault: On. (r4_native_graphics)</text>
+		<text>Master toggle for the native DX11 graphics pipeline (GTAO, Contact Shadows, Volumetric Fog, SSR, Bloom, Auto-Exposure, Wind, plus DLSS, FSR, and TAA). Turn off to revert completely to classic rendering; use the Off preset above if you want classic effects while keeping DLSS, FSR, or TAA.\nDefault: On. (r4_native_graphics)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_reflex">
 		<text>NVIDIA Reflex Low Latency</text>
@@ -2111,11 +2111,14 @@
 	<string id="ui_mm_lst_native_preset_custom">
 		<text>Custom</text>
 	</string>
-	<string id="ui_mm_lst_native_preset_performance">
-		<text>Performance</text>
+	<string id="ui_mm_lst_native_preset_low">
+		<text>Low</text>
 	</string>
-	<string id="ui_mm_lst_native_preset_balanced">
-		<text>Balanced</text>
+	<string id="ui_mm_lst_native_preset_medium">
+		<text>Medium</text>
+	</string>
+	<string id="ui_mm_lst_native_preset_high">
+		<text>High</text>
 	</string>
 	<string id="ui_mm_lst_native_preset_ultra">
 		<text>Ultra</text>

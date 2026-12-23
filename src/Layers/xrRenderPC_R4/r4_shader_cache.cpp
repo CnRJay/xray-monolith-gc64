@@ -1212,8 +1212,8 @@ void CDX11ShaderCache::PrewarmNativeShaders()
 		{ "native_apply.vs",                   "vs_5_0", nullptr,          nullptr, kNativeStrictFlags, false },
 
 		// CNativeGraphics PS (10)
-		{ "native_apply.ps",                   "ps_5_0", nullptr,          nullptr, kNativeStrictFlags, false },
-		{ "native_apply.ps",                   "ps_5_0", "USE_MSAA",       "1",     kNativeStrictFlags, false },
+		{ "native_apply.ps",                   "ps_5_0", nullptr,          nullptr, kNativeStrictFlags, true  },
+		{ "native_apply.ps",                   "ps_5_0", "USE_MSAA",       "1",     kNativeStrictFlags, true  },
 		{ "native_ssr_apply.ps",               "ps_5_0", nullptr,          nullptr, kNativeStrictFlags, false },
 		{ "native_rcas_apply.ps",              "ps_5_0", nullptr,          nullptr, kNativeStrictFlags, false },
 		{ "native_rcas_apply.ps",              "ps_5_0", "USE_MSAA",       "1",     kNativeStrictFlags, false },

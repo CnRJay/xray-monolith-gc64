@@ -50,6 +50,7 @@ public:
 		u32 ssfx_terrain : 1;
 		u32 ssfx_volumetric : 1;
 		u32 ssfx_water : 1;
+		u32 ssfx_ice : 1;
 		u32 ssfx_ao : 1;
 		u32 ssfx_il : 1;
 		u32 ssfx_core : 1;
@@ -280,6 +281,8 @@ public:
 	void render_sun_cascades();
 
 public:
+	ShaderElement* rimp_select_sh_static(dxRender_Visual* pVisual, float cdist_sq, bool normalPhase);
+	ShaderElement* rimp_select_sh_dynamic(dxRender_Visual* pVisual, float cdist_sq, bool normalPhase);
 	ShaderElement* rimp_select_sh_static(dxRender_Visual* pVisual, float cdist_sq);
 	ShaderElement* rimp_select_sh_dynamic(dxRender_Visual* pVisual, float cdist_sq);
 	D3DVERTEXELEMENT9* getVB_Format(int id, BOOL _alt = FALSE);
@@ -303,6 +306,22 @@ public:
 
 	ICF void apply_object(IRenderable* O)
 	{
+		if (g_rt_object_arena.active && CRenderThread::IsOnRenderThread())
+		{
+			const SObjectRenderSnapshot* snap = O ? g_rt_object_arena.find(O) : nullptr;
+			RCache.bus_object.apply_values((snap && snap->has_bus_values) ? &snap->bus_values : nullptr);
+			if (!snap || !snap->has_ros) return;
+			o_hemi = snap->hemi;
+			o_sun = snap->sun;
+			o_hotness_own = snap->hotness_own;
+			RCache.hemi.set_hotness(snap->hotness, snap->transparency, 0.f, 0.f);
+			RCache.hemi.set_glowing(
+				sil_glow_color.x,
+				sil_glow_color.y,
+				sil_glow_color.z, snap->glowing);
+			CopyMemory(o_hemi_cube, snap->hemi_cube, CROS_impl::NUM_FACES * sizeof(float));
+			return;
+		}
 		RCache.bus_object.apply(O);
 		if (0 == O) return;
 		if (0 == O->renderable_ROS()) return;
@@ -495,10 +514,13 @@ public:
 	void EndUI3DIconAtlas() override;
 	void FlushUI3DIconAtlas() override;
 	void ReplayUI3DDirect(u32 batch_idx) override;
+	void PreRenderHOM() override { HOM.MT_RENDER(); }
 	void EndDecoupledFrame() override;
 
 	void renderGBuffer(bool clearGraph, bool preExtracted = false);
 	void renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted = false);
+	void extract_sun_cascades_static();
+	void extract_sun_cascades_dynamic();
 	void extract_sun_cascades();
 	void render_sun_cascades_submit();
 	void extract_lights_for_rt();
@@ -527,6 +549,10 @@ public:
 	bool m_ui3d_atlas_deferred = false;
 	CDSGraphManager::SUI3DIconBatch m_ui3d_atlas_batch;
 	xr_vector<CDSGraphManager::SUI3DIconBatch> m_ui3d_direct_batches;
+	xrCriticalSection m_deferred_ros_lock;
+	xr_vector<IRender_ObjectSpecific*> m_deferred_ros;
+	void FlushDeferredROS();
+	void FlushDeferredDeletes();
 	virtual void Screenshot(ScreenshotMode mode = SM_NORMAL, LPCSTR name = 0);
 	virtual void Screenshot(ScreenshotMode mode, CMemoryWriter& memory_writer);
 	virtual void ScreenshotAsyncBegin();

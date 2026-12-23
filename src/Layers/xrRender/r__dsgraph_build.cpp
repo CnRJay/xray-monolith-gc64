@@ -32,6 +32,89 @@ ICF float CalcSSA(float& distSQ, Fvector& C, dxRender_Visual* V)
     return CalcSSA(distSQ, C, V->vis.sphere.R);
 }
 
+#if RENDER == R_R4
+// Fast IEEE-754 log2 approximation for positive floats (max error < 0.012 mips, zero libm call).
+ICF float FastLog2Pos(float x)
+{
+	u32 bits;
+	std::memcpy(&bits, &x, sizeof(bits));
+	const int exp = int(bits >> 23) - 127;
+	const float m = float(bits & 0x7fffffu) * (1.f / 8388608.f);
+	return float(exp) + m * (1.34f - 0.34f * m);
+}
+
+// Per-frame invariant scale factor: 0.5 * height * mProject._22 * exp2(-mipBias) * 2.0
+ICF float TextureNeedFrameScale()
+{
+	static thread_local u32 s_cachedFrame = u32(-1);
+	static thread_local float s_cachedMipBias = -999.f;
+	static thread_local float s_cachedScale = 0.f;
+
+	const u32 curFrame = Device.dwFrame;
+	const float mipBias = RImplementation.m_lastAppliedMipBias;
+	if (s_cachedFrame != curFrame || s_cachedMipBias != mipBias)
+	{
+		const CRenderTarget* target = RImplementation.TargetMain;
+		if (!target)
+			return 0.f;
+		float height = float(target->Height);
+		extern float g_pip_scope_ratio;
+		extern float g_pip_scope_magnification;
+		if (Device.true_pip_on && Device.m_SecondViewport.IsSVPActive())
+			height = _max(height, float(target->DisplayHeight) * g_pip_scope_ratio * g_pip_scope_magnification);
+		// Factor of 2 keeps one extra mip sharp ahead of approach/ADS.
+		s_cachedScale = height * Device.mProject._22 * exp2f(-mipBias);
+		s_cachedFrame = curFrame;
+		s_cachedMipBias = mipBias;
+	}
+	return s_cachedScale;
+}
+
+// Texture sharpness a mesh needs at its nearest point, in CTexture::NoteNeed units. World-space meshes pass no xform.
+ICF u16 TextureNeed(const dxRender_Visual* V, const Fmatrix* xform)
+{
+	if (V->uv_density <= 0.f)
+		return 0xffff;
+
+	const float frameScale = TextureNeedFrameScale();
+	if (frameScale <= 0.f)
+		return 0xffff;
+
+	const Fvector& eye = Device.vCameraPosition;
+	float dist, scale = 1.f;
+	if (xform)
+	{
+		Fvector center;
+		xform->transform_tiny(center, V->vis.sphere.P);
+		scale = xform->i.magnitude();
+		dist = eye.distance_to(center) - V->vis.sphere.R * scale * 1.5f; // animation moves parts out of the bind pose
+	}
+	else
+	{
+		const Fbox& bb = V->vis.box;
+		Fvector p;
+		p.set(clampr(eye.x, bb.min.x, bb.max.x), clampr(eye.y, bb.min.y, bb.max.y), clampr(eye.z, bb.min.z, bb.max.z));
+		dist = eye.distance_to(p);
+	}
+
+	const float texelsPerUv = frameScale * scale / (_max(dist, 0.25f) * V->uv_density);
+	if (texelsPerUv <= 1.f)
+		return 1u;
+	const float need = FastLog2Pos(texelsPerUv) * 1024.f;
+	return need < 65535.f ? u16(_max(need, 1.f)) : u16(0xffff);
+}
+
+ICF void NoteTextureNeed(ShaderElement* sh, u16 need)
+{
+	if (!sh)
+		return;
+	const u32 frame = Device.dwFrame;
+	for (auto& pass : sh->passes)
+		if (pass && pass->T)
+			pass->T->NoteNeed(frame, need);
+}
+#endif
+
 ICF bool R4FullDetailRejectStatic(dxRender_Visual* pVisual, bool normalPhase)
 {
 #if RENDER == R_R4 || RENDER == R_R5
@@ -86,6 +169,10 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
         owned_transforms.push_back(*xform);
         Fmatrix* icon_transform = &owned_transforms.back();
 #if RENDER == R_R4 || RENDER == R_R5
+#if RENDER == R_R4
+        NoteTextureNeed(shader, 0xffff);
+        NoteTextureNeed(pVisual->shader->E[4]._get(), 0xffff);
+#endif
         if (shader->flags.bStrictB2F)
             RGraph.mapUI3DSorted.emplace_back(distance_squared + EPS, icon_ssa, nullptr, pVisual, icon_transform, shader, false);
         else
@@ -179,13 +266,29 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 	}
 
 	// Select shader
+#if RENDER == R_R4
+	const bool isNormalPhase = i_mask[CDSGraphManager::fl_normal];
+	ShaderElement* sh = RImplementation.rimp_select_sh_dynamic(pVisual, distSQ, isNormalPhase);
+#else
 	ShaderElement* sh = RImplementation.rimp_select_sh_dynamic(pVisual, distSQ);
+#endif
 
 	if (0==sh)
 		return;
 	u32 shader_priority = sh->flags.iPriority/2;
 	if (!i_mask[shader_priority])
 		return;
+
+#if RENDER == R_R4
+	if (ps_r4_tex_stream && ps_r4_tex_stream_screen_size && isNormalPhase)
+	{
+		const bool close = i_mask[CDSGraphManager::fl_hud] || i_mask[CDSGraphManager::fl_cam] || get_HUD() || val_fCustomFOV != 0.f;
+		const u16 need = close ? u16(0xffff) : TextureNeed(pVisual, xform);
+		NoteTextureNeed(sh, need);
+		if (sh_d && (sh_d->flags.bDistort || sh->flags.bEmissive))
+			NoteTextureNeed(sh_d, need);
+	}
+#endif
 
 	// Create common node
 	// NOTE: Invisible elements exist only in R1
@@ -523,7 +626,12 @@ void CDSGraphManager::r_dsgraph_insert_static(dxRender_Visual *pVisual)
 		RGraph.mapStaticSorted.Distort.emplace_back(distSQ, SSA, nullptr, pVisual, &Fidentity, sh_d, false);
 
 	// Select shader
+#if RENDER == R_R4
+	const bool isNormalPhase = i_mask[CDSGraphManager::fl_normal];
+	ShaderElement* sh = RImplementation.rimp_select_sh_static(pVisual, distSQ, isNormalPhase);
+#else
 	ShaderElement* sh = RImplementation.rimp_select_sh_static(pVisual, distSQ);
+#endif
 
 	if (0 == sh)
 		return;
@@ -531,9 +639,22 @@ void CDSGraphManager::r_dsgraph_insert_static(dxRender_Visual *pVisual)
 	if (!i_mask[shader_priority])
 		return;
 
+#if RENDER == R_R4
+	if (ps_r4_tex_stream && ps_r4_tex_stream_screen_size && isNormalPhase)
+	{
+		const u16 need = TextureNeed(pVisual, nullptr);
+		NoteTextureNeed(sh, need);
+		if (sh_d && (sh_d->flags.bDistort || sh->flags.bEmissive))
+			NoteTextureNeed(sh_d, need);
+	}
+#endif
+
 	// Water rendering
-#if (RENDER==R_R4) || (RENDER==R_R5)
+#if RENDER == R_R4
+	if (sh->flags.isWater && (RImplementation.o.ssfx_water || RImplementation.o.ssfx_ice))
+#elif RENDER == R_R5
 	if (sh->flags.isWater && RImplementation.o.ssfx_water)
+#endif
 	{
 		RGraph.mapWater.emplace_back(distSQ, SSA, nullptr, pVisual, &Fidentity, sh, false);
 		return;

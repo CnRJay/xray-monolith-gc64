@@ -391,6 +391,8 @@ int ps_r4_tex_stream_budget_mb = 0; // 0 = auto via DXGI 1.4 QueryVideoMemoryInf
 int ps_r4_tex_stream_upload_mb = 12;
 int ps_r4_tex_stream_tail_res = 128;
 int ps_r4_tex_stream_stats = 0;
+int ps_r4_tex_stream_screen_size = 1;
+int ps_r4_tex_compress = 1;
 int ps_r4_gpu_grass_cull = 1;
 int ps_r4_gpu_grass_hiz = 1;
 int ps_r4_dithered_lod = 1;
@@ -1824,7 +1826,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Float, "r4_native_gtao_intensity", &ps_r4_native_gtao_intensity, 0.0f, 3.0f);
 	CMD4(CCC_Integer, "r4_native_contact_shadows", &ps_r4_native_contact_shadows, 0, 1);
 	CMD4(CCC_Integer, "r4_native_contact_shadows_quality", &ps_r4_native_contact_shadows_quality, 0, 2);
-	CMD4(CCC_Float, "r4_native_contact_shadows_len", &ps_r4_native_contact_shadows_len, 0.2f, 3.0f);
+	CMD4(CCC_Float, "r4_native_contact_shadows_len", &ps_r4_native_contact_shadows_len, 0.2f, 2.0f);
 	CMD4(CCC_Float, "r4_native_contact_shadows_strength", &ps_r4_native_contact_shadows_strength, 0.1f, 1.5f);
 	CMD4(CCC_Integer, "r4_native_ssr", &ps_r4_native_ssr, 0, 1);
 	CMD4(CCC_Integer, "r4_native_ssr_quality", &ps_r4_native_ssr_quality, 0, 2);
@@ -1901,6 +1903,8 @@ void xrRender_initconsole()
 	CMD4(CCC_Integer, "r4_tex_stream_upload_mb", &ps_r4_tex_stream_upload_mb, 1, 64);
 	CMD4(CCC_Integer, "r4_tex_stream_tail_res", &ps_r4_tex_stream_tail_res, 64, 256);
 	CMD4(CCC_Integer, "r4_tex_stream_stats", &ps_r4_tex_stream_stats, 0, 1);
+	CMD4(CCC_Integer, "r4_tex_stream_screen_size", &ps_r4_tex_stream_screen_size, 0, 1);
+	CMD4(CCC_Integer, "r4_tex_compress", &ps_r4_tex_compress, 0, 1);
 #if (RENDER == R_R4) || (RENDER == R_R5)
 	{
 		class CCC_TexStreamDump : public IConsole_Command
@@ -2175,22 +2179,46 @@ void xrRender_initconsole()
 		Console->AddCommand(xr_new<CCC_AliasTokenInt>("ssfx_reflex", &ps_r4_reflex, s_ssfx_reflex_tok, 0, 2));
 	}
 	{
+		// Off, Low, Medium, High, Ultra. options_modded_exes_native_graphics.script shows the same values.
+		// -1 means "leave unchanged / ignore when matching" (used by Off so quality choices aren't wiped).
+		struct SGraphicsTier { int* value; int tiers[5]; };
+		static const SGraphicsTier s_graphics_tiers[] = {
+			{ &ps_r4_native_graphics,                { 1, 1, 1, 1, 1 } }, // DLSS, FSR, TAA and Hi-Z culling need it even when every effect is off
+			{ &ps_r4_native_exposure,                { 0, 1, 1, 1, 1 } },
+			{ &ps_r4_native_shadow_stab,             { 0, 1, 1, 1, 1 } },
+			{ &ps_r4_clustered_lights,               { 0, 1, 1, 1, 1 } },
+			{ &ps_r4_native_bloom,                   { 0, 1, 1, 1, 1 } },
+			{ &ps_r4_native_wind,                    { 0, 1, 1, 1, 1 } },
+			{ &ps_r4_native_gtao,                    { 0, 1, 1, 1, 1 } },
+			{ &ps_r4_native_gtao_quality,            { -1, 0, 1, 2, 2 } },
+			{ &ps_r4_native_contact_shadows,         { 0, 1, 1, 1, 1 } },
+			{ &ps_r4_native_contact_shadows_quality, { -1, 0, 1, 2, 2 } },
+			{ &ps_r4_volumetric_froxels,             { 0, 1, 1, 1, 1 } },
+			{ &ps_r4_volumetric_quality,             { -1, 0, 1, 1, 2 } },
+			{ &ps_r4_native_ssr,                     { 0, 1, 1, 1, 1 } },
+			{ &ps_r4_native_ssr_quality,             { -1, 0, 1, 1, 2 } },
+		};
+
 		class CCC_NativePreset : public CCC_Integer
 		{
 		public:
-			CCC_NativePreset(LPCSTR N, int* V) : CCC_Integer(N, V, 0, 3) {}
+			CCC_NativePreset(LPCSTR N, int* V) : CCC_Integer(N, V, 0, 5) {}
 
 			// The preset the current settings add up to, 0 (Custom) when they match none
 			static int Current()
 			{
-				if (!ps_r4_native_graphics || !ps_r4_native_bloom || !ps_r4_native_exposure
-					|| !ps_r4_native_shadow_stab || !ps_r4_volumetric_froxels || !ps_r4_native_gtao
-					|| !ps_r4_native_contact_shadows || !ps_r4_native_ssr || !ps_r4_clustered_lights || !ps_r4_native_wind)
-					return 0;
-				const int q = ps_r4_native_gtao_quality;
-				if (ps_r4_native_contact_shadows_quality != q || ps_r4_native_ssr_quality != q || ps_r4_volumetric_quality != q)
-					return 0;
-				return q + 1;
+				if (!ps_r4_native_graphics)
+					return 1; // Off
+				for (int t = 0; t < 5; ++t)
+				{
+					bool match = true;
+					for (const SGraphicsTier& s : s_graphics_tiers)
+						if (s.tiers[t] >= 0)
+							match &= (*s.value == s.tiers[t]);
+					if (match)
+						return t + 1;
+				}
+				return 0;
 			}
 
 			virtual void Status(TStatus& S) override
@@ -2208,52 +2236,13 @@ void xrRender_initconsole()
 			virtual void Execute(LPCSTR args) override
 			{
 				CCC_Integer::Execute(args);
-				const int p = *value;
-				if (p == 0)
+				if (*value > 0)
 				{
-					*value = Current();
-					return;
-				}
-
-				ps_r4_native_graphics = 1;
-				ps_r4_native_taa = 1;
-				ps_r4_native_bloom = 1;
-				ps_r4_native_exposure = 1;
-				ps_r4_native_shadow_stab = 1;
-				ps_r4_volumetric_froxels = 1;
-				ps_r4_native_gtao = 1;
-				ps_r4_native_contact_shadows = 1;
-				ps_r4_native_ssr = 1;
-
-				if (p == 1) // Performance
-				{
-					ps_r4_native_gtao_quality = 0;
-					ps_r4_native_contact_shadows_quality = 0;
-					ps_r4_native_ssr_quality = 0;
-					ps_r4_volumetric_quality = 0;
-					ps_r4_clustered_lights = 1;
-					ps_r4_native_wind = 1;
-					Msg("* [NATIVE_GFX] Applied preset: Performance");
-				}
-				else if (p == 2) // Balanced (Recommended)
-				{
-					ps_r4_native_gtao_quality = 1;
-					ps_r4_native_contact_shadows_quality = 1;
-					ps_r4_native_ssr_quality = 1;
-					ps_r4_volumetric_quality = 1;
-					ps_r4_clustered_lights = 1;
-					ps_r4_native_wind = 1;
-					Msg("* [NATIVE_GFX] Applied preset: Balanced (Recommended)");
-				}
-				else if (p == 3) // Ultra
-				{
-					ps_r4_native_gtao_quality = 2;
-					ps_r4_native_contact_shadows_quality = 2;
-					ps_r4_native_ssr_quality = 2;
-					ps_r4_volumetric_quality = 2;
-					ps_r4_clustered_lights = 1;
-					ps_r4_native_wind = 1;
-					Msg("* [NATIVE_GFX] Applied preset: Ultra");
+					static const LPCSTR names[] = { "Off", "Low", "Medium", "High", "Ultra" };
+					for (const SGraphicsTier& s : s_graphics_tiers)
+						if (s.tiers[*value - 1] >= 0)
+							*s.value = s.tiers[*value - 1];
+					Msg("* [NATIVE_GFX] Applied preset: %s", names[*value - 1]);
 				}
 				// Only the settings themselves are saved, so individual tweaks persist across restarts.
 				*value = Current();

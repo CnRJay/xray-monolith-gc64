@@ -127,9 +127,8 @@ bool CFsr3Manager::EnsureContext(u32 maxRenderW, u32 maxRenderH, u32 displayW, u
 	ZeroMemory(m_contextMem, sizeof(FfxFsr3UpscalerContext));
 
 	FfxFsr3UpscalerContextDescription desc{};
-	desc.flags = FFX_FSR3UPSCALER_ENABLE_AUTO_EXPOSURE;
-	if (isHDR)
-		desc.flags |= FFX_FSR3UPSCALER_ENABLE_HIGH_DYNAMIC_RANGE;
+	// Only enable auto-exposure for linear HDR buffers; SDR R8G8B8A8_UNORM is already tonemapped and exposed.
+	desc.flags = isHDR ? (FFX_FSR3UPSCALER_ENABLE_HIGH_DYNAMIC_RANGE | FFX_FSR3UPSCALER_ENABLE_AUTO_EXPOSURE) : 0u;
 
 	desc.maxRenderSize.width = maxRenderW;
 	desc.maxRenderSize.height = maxRenderH;
@@ -206,6 +205,7 @@ bool CFsr3Manager::EvaluateFSR3(ID3D11DeviceContext* ctx, const SFsr3DispatchInp
 	dd.depth = wrapTex(in.depthTex, L"FSR3_InputDepth", FFX_RESOURCE_STATE_COMPUTE_READ, DXGI_FORMAT_R24_UNORM_X8_TYPELESS);
 	dd.motionVectors = wrapTex(in.motionVecTex, L"FSR3_InputMotionVectors", FFX_RESOURCE_STATE_COMPUTE_READ);
 	dd.reactive = wrapTex(in.reactiveMaskTex, L"FSR3_InputReactiveMask", FFX_RESOURCE_STATE_COMPUTE_READ);
+	dd.transparencyAndComposition = wrapTex(in.transparencyAndCompositionTex, L"FSR3_InputTransparencyAndComposition", FFX_RESOURCE_STATE_COMPUTE_READ);
 	dd.dilatedDepth = wrapTex(m_dilatedDepthTex, L"FSR3_DilatedDepth", FFX_RESOURCE_STATE_UNORDERED_ACCESS);
 	dd.dilatedMotionVectors = wrapTex(m_dilatedMvTex, L"FSR3_DilatedMV", FFX_RESOURCE_STATE_UNORDERED_ACCESS);
 	dd.reconstructedPrevNearestDepth = wrapTex(m_reconstructedDepthTex, L"FSR3_ReconstructedDepth", FFX_RESOURCE_STATE_UNORDERED_ACCESS);

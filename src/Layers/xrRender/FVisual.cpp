@@ -14,7 +14,9 @@
 #endif
 
 #include "../../xrEngine/fmesh.h"
+#include "../../xrEngine/bone.h"
 #include "fvisual.h"
+#include "uv_density.h"
 
 #if defined(USE_DX12)
 #include "../xrRenderDX12/dx12_buffer_utils.h"
@@ -25,6 +27,45 @@
 #include "../xrRenderPC_R4/r4_meshlet_culler.h"
 #elif defined(USE_DX12)
 #include "../xrRenderPC_R5/r5_meshlet_culler.h"
+#endif
+
+#if defined(USE_DX11)
+// A model's own vertices, static or skinned. Level geometry is measured in CMeshletManager
+static float ModelUvDensity(IReader* data)
+{
+	if (!data->find_chunk(OGF_VERTICES))
+		return 0.f;
+	const u32 type = data->r_u32(), count = data->r_u32();
+	const u8* verts = static_cast<const u8*>(data->pointer());
+	u32 stride = 0, posOfs = 0, uvOfs = 0;
+	switch (type)
+	{
+#define BONED(T) stride = sizeof(T); posOfs = offsetof(T, P); uvOfs = offsetof(T, u); break;
+	case OGF_VERTEXFORMAT_FVF_1L: case 1: BONED(vertBoned1W)
+	case OGF_VERTEXFORMAT_FVF_2L: case 2: BONED(vertBoned2W)
+	case OGF_VERTEXFORMAT_FVF_3L: case 3: BONED(vertBoned3W)
+	case OGF_VERTEXFORMAT_FVF_4L: case 4: BONED(vertBoned4W)
+#undef BONED
+	default:
+		{
+			D3DVERTEXELEMENT9 dcl[MAX_FVF_DECL_SIZE];
+			if (FAILED(D3DXDeclaratorFromFVF(type, dcl)))
+				return 0.f;
+			for (const D3DVERTEXELEMENT9* e = dcl; e->Stream != 0xFF; ++e)
+				if (e->Usage == D3DDECLUSAGE_TEXCOORD && e->UsageIndex == 0 && e->Type == D3DDECLTYPE_FLOAT2)
+					uvOfs = e->Offset;
+			if (!uvOfs)
+				return 0.f;
+			stride = D3DXGetFVFVertexSize(type);
+		}
+	}
+	if (!data->find_chunk(OGF_INDICES))
+		return 0.f;
+	const u32 idxCount = data->r_u32();
+	return MeasureUvDensity(static_cast<const u16*>(data->pointer()), idxCount, count,
+		[&](u32 i) -> const Fvector& { return *reinterpret_cast<const Fvector*>(verts + size_t(i) * stride + posOfs); },
+		[&](u32 i) -> const Fvector2& { return *reinterpret_cast<const Fvector2*>(verts + size_t(i) * stride + uvOfs); });
+}
 #endif
 
 //////////////////////////////////////////////////////////////////////
@@ -215,6 +256,11 @@ void Fvisual::Load(const char* N, IReader* data, u32 dwFlags)
 #endif	//	USE_DX10
 		}
 	}
+
+#if defined(USE_DX11)
+	if (!loaded_v)
+		uv_density = ModelUvDensity(data);
+#endif
 
 	if (dwFlags & VLOAD_NOVERTICES)
 		return;

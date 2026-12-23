@@ -478,6 +478,7 @@ public:
 	virtual void EndUI3DIconAtlas() {}
 	virtual void FlushUI3DIconAtlas() {}
 	virtual void ReplayUI3DDirect(u32 /*batch_idx*/) {}
+	virtual void PreRenderHOM() {}
 	virtual void EndDecoupledFrame() {}
 
 	virtual void Screenshot(ScreenshotMode mode = SM_NORMAL, LPCSTR name = 0) = 0;

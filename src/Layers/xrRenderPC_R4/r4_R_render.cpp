@@ -14,7 +14,6 @@
 #include "../xrRender/SkeletonX.h"              // pip CSkeletonX for the skinned lens bone transform
 #include "svp_camera.h"                         // pip svpCamera + the hud geometry snapshot
 #include "svp_stats.h"                          // pip per-viewport render-stats overlay
-#include "../xrRender/soak_logger.h"
 #include "r4_volumetric_froxels.h"
 #include "r4_native_graphics.h"
 #include "r4_native_lighting.h"
@@ -413,8 +412,9 @@ void CRender::ExtractFrame()
 	BOOL bSUN = ps_r2_ls_flags.test(R2FLAG_SUN) && (u_diffuse2s(sun_color.r, sun_color.g, sun_color.b) > EPS) && !Core.ParamsData.test(ECoreParams::r4_dev);
 	if (o.sunstatic) bSUN = FALSE;
 
-	// Freeze bone palettes, sky/env textures, postprocess state, and dynamic transforms for the upcoming Render Thread frame.
+	// Freeze bone palettes, object lighting/ShaderBus snapshots, sky/env textures, postprocess state, and dynamic transforms for the upcoming Render Thread frame.
 	g_rt_bone_arena.begin_frame(Device.dwFrame);
+	g_rt_object_arena.begin_frame();
 	if (TargetMain)
 		TargetMain->SnapshotPostprocess();
 	else if (Target)
@@ -427,10 +427,24 @@ void CRender::ExtractFrame()
 
 	ViewBase.CreateFromMatrix(Device.mFullTransform, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
 
-	// Overlap sun cascade traversal/extraction (uses separate GMCascade instances, no HOM dependency)
-	// with Secondary Task 1.1's HOM.MT_RENDER() rasterization to eliminate the Main Thread HOM lock stall.
-	if (bSUN)
-		extract_sun_cascades();
+	// Overlap sun cascade static extraction (GMCascade[0..2]) and rain shadowmap static extraction
+	// (GMRainWet) with HOM rasterization, main scene traverse/capture, HUD capture, and light capture.
+	// All three use independent CDSGraphManager instances and per-graph phase selection.
+	extern int ps_r4_parallel_cull;
+	m_rt_rain = (ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF) && is_raining());
+	const bool parallelShadowExtract = (ps_r4_parallel_cull != 0 && !PortalTraverseDbg_Enabled());
+	tbb::task_group shadow_extract_tasks;
+	if (parallelShadowExtract)
+	{
+		if (bSUN)
+			shadow_extract_tasks.run([this]() { extract_sun_cascades_static(); });
+		if (m_rt_rain)
+			shadow_extract_tasks.run([this]() { extract_rain_smap(); });
+	}
+	else if (bSUN)
+	{
+		extract_sun_cascades_static();
+	}
 
 	HOM.MT_RENDER();
 
@@ -578,15 +592,20 @@ void CRender::ExtractFrame()
 		svp_stats::note_main_lights(lp_total, lp_shadowed);
 	}
 
+	if (parallelShadowExtract)
+		shadow_extract_tasks.wait();
+	else if (m_rt_rain)
+		extract_rain_smap();
+
+	if (bSUN)
+		extract_sun_cascades_dynamic();
+
 	extract_lights_for_rt();
 
 	const u32 occq_snap_frame = Device.dwFrame;
 	for (light* L : m_rt_occq_lights)
 		if (L && L->rt_snap.frame != occq_snap_frame)
 			L->capture_rt_snapshot(occq_snap_frame);
-	m_rt_rain = (ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF) && is_raining());
-	if (m_rt_rain)
-		extract_rain_smap();
 
 	phase = PHASE_NORMAL;
 	m_rt_bSUN = bSUN;
@@ -707,35 +726,6 @@ void CRender::RenderSubmit()
 	svp_stats::section_end(svp_stats::SEC_FRAME);
 	svp_stats::frame_end(svp);
 	svp_stats::draw_overlay();
-
-	if (ps_r__soak_log)
-	{
-		SSoakFrameSample ss{};
-		ss.apiTag       = "dx11";
-		ss.frame        = Device.m_rt_view.dwFrame;
-		ss.svpActive    = svp;
-		ss.camPos       = Device.m_rt_view.vCameraPosition;
-		ss.rtMs         = Device.m_render_thread.GetLastRenderMs();
-		ss.rtWaitMs     = Device.m_render_thread.GetLastWaitMs();
-		ss.draws        = RCache.stat.calls;
-		ss.prims        = RCache.stat.polys;
-		ss.lightsSh     = stats.ls_shadowed_rendered;
-		CSoakLogger::Instance().RecordFrame(ss, [](SSoakFrameSample& out)
-		{
-			u32 texTracked = 0, texPromoted = 0;
-			u64 texResBytes = 0, dxgiUsed = 0, dxgiBudget = 0;
-			CTextureStreamer::Instance().GetSoakTelemetry(texTracked, texPromoted, texResBytes, dxgiUsed, dxgiBudget);
-			out.vramUsedMB   = dxgiUsed >> 20;
-			out.vramBudgetMB = dxgiBudget >> 20;
-			out.texTracked   = texTracked;
-			out.texFull      = texPromoted;
-			out.texResMB     = double(texResBytes) / (1024.0 * 1024.0);
-		});
-	}
-	else
-	{
-		CSoakLogger::Instance().Stop();
-	}
 }
 
 void CRender::CaptureDebugRender()
@@ -1056,35 +1046,6 @@ void CRender::Render()
 	svp_stats::section_end(svp_stats::SEC_FRAME);
 	svp_stats::frame_end(svp);
 	svp_stats::draw_overlay();
-
-	if (ps_r__soak_log)
-	{
-		SSoakFrameSample ss{};
-		ss.apiTag       = "dx11";
-		ss.frame        = Device.dwFrame;
-		ss.svpActive    = svp;
-		ss.camPos       = Device.vCameraPosition;
-		ss.rtMs         = Device.m_render_thread.GetLastRenderMs();
-		ss.rtWaitMs     = Device.m_render_thread.GetLastWaitMs();
-		ss.draws        = RCache.stat.calls;
-		ss.prims        = RCache.stat.polys;
-		ss.lightsSh     = stats.ls_shadowed_rendered;
-		CSoakLogger::Instance().RecordFrame(ss, [](SSoakFrameSample& out)
-		{
-			u32 texTracked = 0, texPromoted = 0;
-			u64 texResBytes = 0, dxgiUsed = 0, dxgiBudget = 0;
-			CTextureStreamer::Instance().GetSoakTelemetry(texTracked, texPromoted, texResBytes, dxgiUsed, dxgiBudget);
-			out.vramUsedMB   = dxgiUsed >> 20;
-			out.vramBudgetMB = dxgiBudget >> 20;
-			out.texTracked   = texTracked;
-			out.texFull      = texPromoted;
-			out.texResMB     = double(texResBytes) / (1024.0 * 1024.0);
-		});
-	}
-	else
-	{
-		CSoakLogger::Instance().Stop();
-	}
 }
 
 void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
@@ -1196,6 +1157,19 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		if (busMaskRuns)
 			GMBase.r_dsgraph_bus_keep_xforms();
 		GMBase.r_dsgraph_render_dynamic(0, clearGraph && !busMaskRuns);
+		// SSS ice replaces the water and is opaque, it goes in the gbuffer and reads copies of the scene below it
+		if (o.ssfx_ice)
+		{
+			static const shared_str rtNameTemp(r2_RT_ssfx_temp);
+			// the copy needs the albedo format, which is fp16 with HDR10
+			ref_rt& sceneColor = o.dx11_hdr10 && Target->rt_Generic_2 ? Target->rt_Generic_2 : Target->rt_ssfx_temp;
+			HW.pContext->CopyResource(sceneColor->pSurface, Target->rt_Color->pSurface);
+			HW.pContext->CopyResource(Target->rt_ssfx_accum->pSurface, Target->rt_Position->pSurface);
+			RCache.override_Texture(rtNameTemp, sceneColor->pTexture);
+			RCache.set_xform_world_prev(Fidentity);
+			GMBase.r_dsgraph_render_water(clearGraph);
+			RCache.override_Texture(rtNameTemp, Target->rt_ssfx_temp->pTexture);
+		}
 		Target->disable_aniso();
 	}
 
@@ -1505,18 +1479,14 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		// Legacy screen-space shadows fallback (or extra dynamic light pass)
 		if (RImplementation.o.ssfx_sss && allow_contact_vp)
 		{
-			static bool sss_rendered, sss_extended_rendered;
+			static bool sss_extended_rendered;
 
 			if (!native_contact_handled)
 			{
 				if (ps_ssfx_sss_quality.z > 0)
-				{
 					Target->phase_ssfx_sss();
-					sss_rendered = true;
-				}
-				else if (sss_rendered)
+				else // every frame, or the last contact shadows stay frozen on screen
 				{
-					sss_rendered = false;
 					FLOAT ColorRGBA[4] = { 1,1,1,1 };
 					HW.pContext->ClearRenderTargetView(Target->rt_ssfx_sss->pRT, ColorRGBA);
 				}
@@ -1999,6 +1969,7 @@ void CRender::EndDecoupledFrame()
 	m_ui3d_atlas_deferred = false;
 	m_ui3d_atlas_batch.clear();
 	m_ui3d_direct_batches.clear();
+	g_rt_object_arena.end_frame();
 	g_rt_bone_arena.end_frame();
 }
 
