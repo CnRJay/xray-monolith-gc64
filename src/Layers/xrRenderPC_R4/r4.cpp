@@ -511,6 +511,7 @@ void CRender::create()
 	o.ssfx_terrain = FS.exist(fn, "$game_shaders$", "r3\\deffer_terrain_high_flat_d", ".ps") ? 1 : 0;
 	o.ssfx_volumetric = FS.exist(fn, "$game_shaders$", "r3\\ssfx_volumetric_blur", ".ps") ? 1 : 0;
 	o.ssfx_water = FS.exist(fn, "$game_shaders$", "r3\\ssfx_water", ".ps") ? 1 : 0;
+	o.ssfx_ice = FS.exist(fn, "$game_shaders$", "r3\\ssfx_ice", ".ps") ? 1 : 0;
 	o.ssfx_ao = FS.exist(fn, "$game_shaders$", "r3\\ssfx_ao", ".ps") ? 1 : 0;
 	o.ssfx_il = FS.exist(fn, "$game_shaders$", "r3\\ssfx_il", ".ps") ? 1 : 0;
 	o.ssfx_sss = FS.exist(fn, "$game_shaders$", "r3\\ssfx_sss", ".ps") ? 1 : 0;
@@ -537,6 +538,7 @@ void CRender::create()
 	Msg("- SSS TERRAIN SHADER INSTALLED %i (HEIGHT BUILD %i)", o.ssfx_terrain, o.ssfx_terrain_build);
 	Msg("- SSS VOLUMETRIC SHADER INSTALLED %i", o.ssfx_volumetric);
 	Msg("- SSS WATER SHADER INSTALLED %i (WAVES BUILD %i)", o.ssfx_water, o.ssfx_water_waves_build);
+	Msg("- SSS ICE SHADER INSTALLED %i", o.ssfx_ice);
 	Msg("- SSS AO SHADER INSTALLED %i (SPECIAL POS %i)", o.ssfx_ao, o.ssfx_special_pos);
 	Msg("- SSS IL SHADER INSTALLED %i", o.ssfx_il);
 	Msg("- SSS SSS SHADER INSTALLED %i", o.ssfx_sss);
@@ -2363,7 +2365,8 @@ u64 CRender::ComputeShaderSettingsSignature() const
 	           (u64(o.ssfx_bloom) << 12) | (u64(o.ssfx_taa) << 13) | (u64(o.ssfx_fog) << 14) |
 	           (u64(o.ssfx_motionblur) << 15) | (u64(o.ssfx_motionvectors) << 16) | (u64(o.ssfx_glass) << 17) |
 	           (u64(o.ssfx_special_pos) << 18) | (u64(o.ssfx_terrain_build) << 19) |
-	           (u64(o.ssfx_rain_ripples) << 20) | (u64(o.ssfx_water_waves_build) << 21));
+	           (u64(o.ssfx_rain_ripples) << 20) | (u64(o.ssfx_water_waves_build) << 21) |
+	           (u64(o.ssfx_ice) << 22));
 	return h;
 }
 

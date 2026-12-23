@@ -1072,6 +1072,8 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 	
 	s_ssfx_water_ssr.create("ssfx_water_ssr"); // Water SSR
 	s_ssfx_water.create("ssfx_water"); // Water
+	if (RImplementation.o.ssfx_ice)
+		s_ssfx_ice.create("ssfx_ice"); // Ice
 	s_ssfx_water_blur.create(b_ssfx_water_blur, "ssfx_water_blur"); // Water
 	if (rt_scope_opening)
 		s_scope_opening_depth.create("scope_opening_depth");

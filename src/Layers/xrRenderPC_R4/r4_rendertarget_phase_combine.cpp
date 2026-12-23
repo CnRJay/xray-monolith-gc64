@@ -598,7 +598,7 @@ void CRenderTarget::phase_combine()
 
 		// pip water SSR only at level 0 (the reflective water below needs it, the SSS shader discards it
 		// otherwise), always on the main
-		const bool water_chain = RImplementation.o.ssfx_water
+		const bool water_chain = RImplementation.o.ssfx_water && !RImplementation.o.ssfx_ice
 			&& ((svp_pass && ps_r__svp_skip_ssr == 0) || !Device.m_SecondViewport.IsSVPFrame());
 		// lean drops the whole chain with no water in the graph, one clear on the way in kills the stale reflection
 		const bool lean_water = (ps_r__pp_lean != 0) && RImplementation.GMBase.RGraph.mapWater.empty();
@@ -667,7 +667,8 @@ void CRenderTarget::phase_combine()
 		Device.m_SecondViewport.force_water_reflect = svp_pass && (ps_r__svp_skip_ssr == 0);
 		RCache.set_xform_world(Fidentity);
 		const u32 water_calls0 = RCache.stat.calls;
-		RImplementation.GMBase.r_dsgraph_render_water(!svp_pass);
+		if (!RImplementation.o.ssfx_ice) // ice is already in the gbuffer
+			RImplementation.GMBase.r_dsgraph_render_water(!svp_pass);
 		if (RCache.stat.calls != water_calls0)
 			gen0_dirty = true;
 		Device.m_SecondViewport.force_water_reflect = false;

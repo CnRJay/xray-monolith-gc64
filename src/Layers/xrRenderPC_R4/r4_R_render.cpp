@@ -1138,6 +1138,19 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		if (busMaskRuns)
 			GMBase.r_dsgraph_bus_keep_xforms();
 		GMBase.r_dsgraph_render_dynamic(0, clearGraph && !busMaskRuns);
+		// SSS ice replaces the water and is opaque, it goes in the gbuffer and reads copies of the scene below it
+		if (o.ssfx_ice)
+		{
+			static const shared_str rtNameTemp(r2_RT_ssfx_temp);
+			// the copy needs the albedo format, which is fp16 with HDR10
+			ref_rt& sceneColor = o.dx11_hdr10 && Target->rt_Generic_2 ? Target->rt_Generic_2 : Target->rt_ssfx_temp;
+			HW.pContext->CopyResource(sceneColor->pSurface, Target->rt_Color->pSurface);
+			HW.pContext->CopyResource(Target->rt_ssfx_accum->pSurface, Target->rt_Position->pSurface);
+			RCache.override_Texture(rtNameTemp, sceneColor->pTexture);
+			RCache.set_xform_world_prev(Fidentity);
+			GMBase.r_dsgraph_render_water(clearGraph);
+			RCache.override_Texture(rtNameTemp, Target->rt_ssfx_temp->pTexture);
+		}
 		Target->disable_aniso();
 	}
 

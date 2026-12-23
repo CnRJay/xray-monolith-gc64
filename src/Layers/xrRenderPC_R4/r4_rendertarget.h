@@ -293,6 +293,7 @@ public:
 	void SwitchToDisplayResolution();
 
 	ref_shader s_ssfx_water;
+	ref_shader s_ssfx_ice;
 	ref_shader s_ssfx_water_blur;
 	ref_shader s_scope_opening_depth;
 	u32 m_scope_opening_frame = u32(-1);

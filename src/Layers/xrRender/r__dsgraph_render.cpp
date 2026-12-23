@@ -1205,7 +1205,11 @@ void CDSGraphManager::r_dsgraph_render_water(bool clearGraph)
 		VERIFY(V);
 
 #ifdef USE_DX11
-		if (RImplementation.o.ssfx_water)
+		if (RImplementation.o.ssfx_ice)
+		{
+			RCache.set_Shader(RImplementation.Target->s_ssfx_ice);
+		}
+		else if (RImplementation.o.ssfx_water)
 		{
 			RCache.set_Shader(RImplementation.Target->s_ssfx_water);
 		}
