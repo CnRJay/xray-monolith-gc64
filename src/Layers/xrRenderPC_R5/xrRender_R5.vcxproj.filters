@@ -28,7 +28,6 @@
     <ClInclude Include="r5_imgui_render.h"><Filter>R5 Renderer</Filter></ClInclude>
     <ClInclude Include="r5_render.h"><Filter>R5 Renderer</Filter></ClInclude>
     <ClInclude Include="r5_ui_render.h"><Filter>R5 Renderer</Filter></ClInclude>
-    <ClInclude Include="r5_sampler_feedback.h"><Filter>R5 Renderer</Filter></ClInclude>
     <ClInclude Include="r5_dxr.h"><Filter>R5 Renderer</Filter></ClInclude>
   </ItemGroup>
   <ItemGroup>
@@ -48,7 +47,6 @@
     <ClCompile Include="r5_imgui_render.cpp"><Filter>R5 Renderer</Filter></ClCompile>
     <ClCompile Include="r5_render.cpp"><Filter>R5 Renderer</Filter></ClCompile>
     <ClCompile Include="r5_ui_render.cpp"><Filter>R5 Renderer</Filter></ClCompile>
-    <ClCompile Include="r5_sampler_feedback.cpp"><Filter>R5 Renderer</Filter></ClCompile>
     <ClCompile Include="r5_dxr.cpp"><Filter>R5 Renderer</Filter></ClCompile>
     <ClCompile Include="..\..\3rd party\D3D12MA\D3D12MemAlloc.cpp"><Filter>3rd Party</Filter></ClCompile>
     <ClCompile Include="..\..\3rd party\imgui\backends\imgui_impl_dx12.cpp"><Filter>3rd Party</Filter></ClCompile>

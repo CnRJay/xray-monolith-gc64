@@ -4,7 +4,6 @@
 #include "r5_streamline.h"
 #include "r5_texture_streamer.h"
 #include "r5_meshlet_culler.h"
-#include "r5_sampler_feedback.h"
 #include "r5_dxr.h"
 #include "../xrRenderDX12/dx12_device.h"
 #include "../xrRenderDX12/dx12_allocator.h"
@@ -29,7 +28,6 @@ int ps_r5_mesh_shaders = 1;
 int ps_r5_mesh_zprepass = 0;
 int ps_r5_enhanced_barriers = 1;
 int ps_r5_directstorage = 1;
-int ps_r5_sampler_feedback = 1;
 int ps_r5_mt_cmdlist = 1;
 int ps_r5_dxr = 0;
 int ps_r5_dxr_shadows = 1;
@@ -70,10 +68,6 @@ namespace
 			uint32_t dsFileReqs = 0, dsMemReqs = 0;
 			uint64_t dsFileBytes = 0, dsMemBytes = 0;
 			xrDX12::CDx12DirectStorage::Instance().GetTelemetry(dsAvail, dsFileReqs, dsMemReqs, dsFileBytes, dsMemBytes);
-
-			bool sfReady = false;
-			u32 sfPairs = 0, sfResolves = 0, sfUpdates = 0;
-			CSamplerFeedbackManagerDX12::Instance().GetTelemetry(sfReady, sfPairs, sfResolves, sfUpdates);
 
 			bool dxrReady = false;
 			u32 dxrTris = 0, dxrShDisp = 0, dxrAoDisp = 0, dxrReflDisp = 0, dxrGiDisp = 0;
@@ -117,8 +111,7 @@ namespace
 				(dsAvail && ps_r5_directstorage) ? "ACTIVE" : "OFF",
 				dsFileReqs, double(dsFileBytes) / (1024.0 * 1024.0),
 				dsMemReqs, double(dsMemBytes) / (1024.0 * 1024.0));
-			Msg("* [DX12 R5] SamplerFeedback: %s (%u pairs, %u resolves, %u mip updates) | DXR 1.1: %s (%u tris, %u mats, %.1f MB, sh=%u ao=%u refl=%u gi=%u sharc=%u dynL=%u dynInst=%u)",
-				(sfReady && ps_r5_sampler_feedback) ? "ACTIVE" : "OFF", sfPairs, sfResolves, sfUpdates,
+			Msg("* [DX12 R5] DXR 1.1: %s (%u tris, %u mats, %.1f MB, sh=%u ao=%u refl=%u gi=%u sharc=%u dynL=%u dynInst=%u)",
 				(dxrReady && ps_r5_dxr) ? "ACTIVE" : "OFF", dxrTris, dxrMatCount, double(dxrBytes) / (1024.0 * 1024.0),
 				dxrShDisp, dxrAoDisp, dxrReflDisp, dxrGiDisp, dxrSharcDisp, dxrDynLDisp, dxrDynInsts);
 			Msg("* [DX12 R5] Meshlets: %u CS / %u HW AS+MS (%u visuals, HW_MS=%s, shDisp=%u, zPreDisp=%u, GPU_MultiDraw=%s batches=%u merged=%u)",
@@ -180,7 +173,6 @@ void xrRenderR5_initconsole()
 	CMD4(CCC_Integer, "r5_mesh_zprepass", &ps_r5_mesh_zprepass, 0, 1);
 	CMD4(CCC_Integer, "r5_enhanced_barriers", &ps_r5_enhanced_barriers, 0, 1);
 	CMD4(CCC_Integer, "r5_directstorage", &ps_r5_directstorage, 0, 1);
-	CMD4(CCC_Integer, "r5_sampler_feedback", &ps_r5_sampler_feedback, 0, 1);
 	CMD4(CCC_Integer, "r5_mt_cmdlist", &ps_r5_mt_cmdlist, 0, 1);
 	CMD4(CCC_Integer, "r5_dxr", &ps_r5_dxr, 0, 1);
 	CMD4(CCC_Integer, "r5_dxr_shadows", &ps_r5_dxr_shadows, 0, 1);

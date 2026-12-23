@@ -32,7 +32,7 @@ ICF float CalcSSA(float& distSQ, Fvector& C, dxRender_Visual* V)
     return CalcSSA(distSQ, C, V->vis.sphere.R);
 }
 
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 // Fast IEEE-754 log2 approximation for positive floats (max error < 0.012 mips, zero libm call).
 ICF float FastLog2Pos(float x)
 {
@@ -169,10 +169,8 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
         owned_transforms.push_back(*xform);
         Fmatrix* icon_transform = &owned_transforms.back();
 #if RENDER == R_R4 || RENDER == R_R5
-#if RENDER == R_R4
         NoteTextureNeed(shader, 0xffff);
         NoteTextureNeed(pVisual->shader->E[4]._get(), 0xffff);
-#endif
         if (shader->flags.bStrictB2F)
             RGraph.mapUI3DSorted.emplace_back(distance_squared + EPS, icon_ssa, nullptr, pVisual, icon_transform, shader, false);
         else
@@ -266,7 +264,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 	}
 
 	// Select shader
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	const bool isNormalPhase = i_mask[CDSGraphManager::fl_normal];
 	ShaderElement* sh = RImplementation.rimp_select_sh_dynamic(pVisual, distSQ, isNormalPhase);
 #else
@@ -279,7 +277,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 	if (!i_mask[shader_priority])
 		return;
 
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	if (ps_r4_tex_stream && ps_r4_tex_stream_screen_size && isNormalPhase)
 	{
 		const bool close = i_mask[CDSGraphManager::fl_hud] || i_mask[CDSGraphManager::fl_cam] || get_HUD() || val_fCustomFOV != 0.f;
@@ -626,7 +624,7 @@ void CDSGraphManager::r_dsgraph_insert_static(dxRender_Visual *pVisual)
 		RGraph.mapStaticSorted.Distort.emplace_back(distSQ, SSA, nullptr, pVisual, &Fidentity, sh_d, false);
 
 	// Select shader
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	const bool isNormalPhase = i_mask[CDSGraphManager::fl_normal];
 	ShaderElement* sh = RImplementation.rimp_select_sh_static(pVisual, distSQ, isNormalPhase);
 #else
@@ -639,7 +637,7 @@ void CDSGraphManager::r_dsgraph_insert_static(dxRender_Visual *pVisual)
 	if (!i_mask[shader_priority])
 		return;
 
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	if (ps_r4_tex_stream && ps_r4_tex_stream_screen_size && isNormalPhase)
 	{
 		const u16 need = TextureNeed(pVisual, nullptr);
@@ -652,7 +650,6 @@ void CDSGraphManager::r_dsgraph_insert_static(dxRender_Visual *pVisual)
 	// Water rendering
 #if (RENDER == R_R4) || (RENDER == R_R5)
 	if (sh->flags.isWater && (RImplementation.o.ssfx_water || RImplementation.o.ssfx_ice))
-#endif
 	{
 		RGraph.mapWater.emplace_back(distSQ, SSA, nullptr, pVisual, &Fidentity, sh, false);
 		return;

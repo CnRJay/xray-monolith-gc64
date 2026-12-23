@@ -53,22 +53,10 @@ public:
 	void DumpStats();
 	void GetTelemetry(u32& outTracked, u32& outPromoted, u32& outCopyUploads, u64& outResidentBytes, u64& outSavedBytes);
 
-	// Called by CSamplerFeedbackManagerDX12 (Step 3) with GPU-measured min-mip demand
-	void UpdateSamplerFeedbackDemand(CTexture* tex, u32 desiredMinMip, u32 curFrame);
-
 	// Monotonic generation bumped whenever any streamed texture promotes, demotes, or unregisters.
 	// Consumers holding GPU-side bindless SRV tables (e.g. CDxrManagerDX12) check this to refresh
 	// on the exact same frame before any demoted SRV/VRAM allocation can be reclaimed.
 	u64 GetSrvVersion() const { return m_srvVersion.load(std::memory_order_acquire); }
-
-	// Snapshot active promoted textures for Sampler Feedback monitoring
-	struct SFeedbackCandidate
-	{
-		CTexture*                             tex = nullptr;
-		std::shared_ptr<xrDX12::CDx12Texture> gpuTex;
-		u32                                   baseMipCount = 1;
-	};
-	void CollectSamplerFeedbackCandidates(std::vector<SFeedbackCandidate>& outList, u32 maxCount);
 
 private:
 	CTextureStreamerDX12() = default;
@@ -111,9 +99,11 @@ private:
 		std::shared_ptr<xrDX12::CDx12Texture> hiTex;
 		u32                                   lastUsedFrame = 0;
 		u32                                   lastPromotedFrame = 0;
-		u32                                   feedbackMinMip = 0;
-		u32                                   feedbackLastFrame = 0;
 		int                                   priorityBoost = 0;
+		float                                 log2MinDim = 0.f; // Cached log2(min(width, height))
+		u16                                   need = 0xffff;    // Sharpness in use, see CTexture::NoteNeed
+		u16                                   needPeak = 0;     // Highest need below that since needFrame
+		u32                                   needFrame = 0;
 		bool                                  pinned = false;
 		bool                                  inFlight = false;
 		bool                                  alive = true;
@@ -191,6 +181,10 @@ private:
 	static bool IsStreamableName(LPCSTR lowerName, int& outPriorityBoost);
 	static bool ResolveDdsPath(LPCSTR rawName, string_path& outResolved);
 	static u32 MipBytes(const SStreamEntry& e, u32 firstMip);
+	static void UpdateNeed(SStreamEntry& e, u32 curFrame);
+	static u32 AlignedMip(const SStreamEntry& e, u32 mip);
+	static int NeedMip(const SStreamEntry& e);
+	static u32 TargetMipFromNeed(const SStreamEntry& e, int needMip, u32 bias);
 	static u32 TargetMip(const SStreamEntry& e, u32 bias);
 	bool DropTopMips(SStreamEntry& e, u32 newMip);
 	static bool ParseDdsHeader(SDdsSource& src, SDdsInfo& outInfo);

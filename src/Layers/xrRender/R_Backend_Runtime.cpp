@@ -399,7 +399,7 @@ void CBackend::set_Textures(STextureList* _T)
 #endif	//	USE_DX10
 	STextureList::iterator _it = _T->begin();
 	STextureList::iterator _end = _T->end();
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	const bool trackNeed = (ps_r4_tex_stream != 0 && ps_r4_tex_stream_screen_size != 0);
 	u16 need = 0;
 	bool needComputed = false;

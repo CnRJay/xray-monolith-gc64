@@ -111,7 +111,6 @@
     <ClInclude Include="r5_reflex.h" />
     <ClInclude Include="r5_fsr3.h" />
     <ClInclude Include="r5_upscaler.h" />
-    <ClInclude Include="r5_sampler_feedback.h" />
     <ClInclude Include="r5_dxr.h" />
     <ClInclude Include="..\xrRenderDX12\dx12_allocator.h" />
     <ClInclude Include="..\xrRenderDX12\dx12_directstorage.h" />
@@ -161,7 +160,6 @@
     <ClCompile Include="r5_gpu_grass_cull.cpp" />
     <ClCompile Include="r5_texture_streamer.cpp" />
     <ClCompile Include="r5_meshlet_culler.cpp" />
-    <ClCompile Include="r5_sampler_feedback.cpp" />
     <ClCompile Include="r5_dxr.cpp" />
     <ClCompile Include="r5_shaders.cpp" />
     <ClCompile Include="r5_ui_render.cpp" />

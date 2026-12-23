@@ -8,7 +8,6 @@
 #include "r5_upscaler.h"
 #include "r5_texture_streamer.h"
 #include "r5_meshlet_culler.h"
-#include "r5_sampler_feedback.h"
 #include "r5_dxr.h"
 #include "r5_console.h"
 #include "../xrRenderPC_R4/svp_camera.h"
@@ -1638,16 +1637,14 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		}
 		const bool wantDxrShadows = (anyDxrWanted && allow_contact_vp && sunActive && ps_r5_dxr_shadows);
 		const bool wantDxrAo = (anyDxrWanted && ps_r5_dxr_ao);
-		const bool wantSamplerFb = (!svp_pass && ps_r4_tex_stream && ps_r5_sampler_feedback &&
-			dxDev.GetCaps().supportsSamplerFeedback);
 		const Fmatrix prevVP = Target->m_native_gfx->GetPrevViewProj();
 		const bool prevValid = Target->m_native_gfx->HasPrevHiZ();
 		const bool dlssRRActive = (ps_r4_upscaler == 2 && ps_r5_dlss_rr > 0 &&
 			CStreamlineManager::Instance().IsDlssRRSupported());
 
-		// Multi-Threaded DX12 Command List Recording: record independent Sampler Feedback / DXR AO passes
-		// concurrently on TBB worker command lists while the main thread records DXR Sun Shadows / Contact Shadows!
-		const bool useMtWorkers = (!svp_pass && dxDev.IsMtCmdListAvailable() && (wantSamplerFb || wantDxrAo));
+		// Multi-Threaded DX12 Command List Recording: record independent DXR AO pass
+		// concurrently on a TBB worker command list while the main thread records DXR Sun Shadows / Contact Shadows!
+		const bool useMtWorkers = (!svp_pass && dxDev.IsMtCmdListAvailable() && wantDxrAo);
 		if (useMtWorkers)
 		{
 			// Pre-transition shared read-only inputs on Main thread so workers never mutate tracked state concurrently
@@ -1664,21 +1661,11 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 
 			uint32_t activeSlots[2]{};
 			uint32_t activeCount = 0;
-			ID3D12GraphicsCommandList* worker0 = wantSamplerFb ? dxDev.BeginWorkerCommandList(0) : nullptr;
+			ID3D12GraphicsCommandList* worker0 = nullptr;
 			ID3D12GraphicsCommandList* worker1 = wantDxrAo ? dxDev.BeginWorkerCommandList(1) : nullptr;
 
 			tbb::task_group mtCmdTasks;
-			if (worker0)
-			{
-				activeSlots[activeCount++] = 0;
-				const float fovRad = deg2rad(Device.m_rt_view.fFOV);
-				const u32 curFrame = Device.m_rt_view.dwFrame;
-				mtCmdTasks.run([posRt, w = Target->Width, h = Target->Height, fovRad, curFrame, worker0]()
-				{
-					CSamplerFeedbackManagerDX12::Instance().UpdateAndDispatch(posRt, w, h, fovRad, curFrame, worker0);
-					xrDX12::CDx12Device::Instance().EndWorkerCommandList(0);
-				});
-			}
+			(void)worker0;
 			if (worker1)
 			{
 				activeSlots[activeCount++] = 1;
@@ -1714,11 +1701,6 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		}
 		else
 		{
-			if (wantSamplerFb)
-			{
-				CSamplerFeedbackManagerDX12::Instance().UpdateAndDispatch(
-					posRt, Target->Width, Target->Height, deg2rad(Device.m_rt_view.fFOV), Device.m_rt_view.dwFrame);
-			}
 			if (wantDxrAo)
 			{
 				CDxrManagerDX12::Instance().DispatchRayTracedAO(

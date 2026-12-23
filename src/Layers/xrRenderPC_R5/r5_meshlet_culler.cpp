@@ -5,8 +5,8 @@
 #include "r5_meshlet_culler.h"
 #include "r5.h"
 #include "r5_dxr.h"
-#include "r5_sampler_feedback.h"
 #include "r5_console.h"
+#include "../xrRender/uv_density.h"
 #include "../xrRenderPC_R4/r4_dxc_compiler.h"
 #include "../xrRenderDX12/dx12_device.h"
 #include "../xrRenderDX12/dx12_backend.h"
@@ -312,7 +312,6 @@ void CMeshletManagerDX12::UnloadLevel()
 	m_hwVertIndicesBuf.Destroy();
 	m_hwPrimIndicesBuf.Destroy();
 	CDxrManagerDX12::Instance().UnloadLevel();
-	CSamplerFeedbackManagerDX12::Instance().OnLevelUnload();
 	FreeCaptureData();
 }
 
@@ -320,7 +319,6 @@ void CMeshletManagerDX12::Destroy()
 {
 	UnloadLevel();
 	CDxrManagerDX12::Instance().Destroy();
-	CSamplerFeedbackManagerDX12::Instance().Destroy();
 	m_csClearArgs.reset();
 	m_csCullMeshlets.reset();
 	m_asShadow.reset();
@@ -404,6 +402,48 @@ void CMeshletManagerDX12::BuildFromVisuals(
 	ibLookup.reserve(nIB.size());
 	for (u32 i = 0; i < nIB.size(); ++i)
 		if (nIB[i]) ibLookup[nIB[i]] = i;
+
+	// Fill dxRender_Visual::uv_density of level static meshes and trees for screen-size texture streaming
+	tbb::parallel_for(size_t(0), size_t(visuals.size()), [&](size_t vi)
+	{
+		dxRender_Visual* v = visuals[vi];
+		const IRender_Mesh* mesh = nullptr;
+		float uvAdjust = 1.f;
+		float meshScale = 1.f;
+		if (!v)
+			return;
+		if (v->Type == MT_NORMAL || v->Type == MT_PROGRESSIVE)
+		{
+			mesh = static_cast<Fvisual*>(v);
+		}
+		else if (v->Type == MT_TREE_ST || v->Type == MT_TREE_PM)
+		{
+			const FTreeVisual* tree = static_cast<FTreeVisual*>(v);
+			mesh = tree;
+			// CaptureVB decoded SHORT2 by 1/1024; rescale to FTreeVisual_quant
+			uvAdjust = 1024.f / float(FTreeVisual_quant);
+			meshScale = tree->GetScale();
+		}
+		if (!mesh || !(meshScale > 0.f))
+			return;
+		const auto vb = vbLookup.find(mesh->p_rm_Vertices);
+		const auto ib = ibLookup.find(mesh->p_rm_Indices);
+		if (vb == vbLookup.end() || ib == ibLookup.end() ||
+			vb->second >= m_capPositions.size() || vb->second >= m_capUVs.size() || ib->second >= m_capIndices.size())
+			return;
+		const auto& posVec = m_capPositions[vb->second];
+		const auto& uvVec = m_capUVs[vb->second];
+		const auto& idxVec = m_capIndices[ib->second];
+		if (size_t(mesh->vBase) + mesh->vCount > posVec.size() ||
+			size_t(mesh->vBase) + mesh->vCount > uvVec.size() ||
+			size_t(mesh->iBase) + mesh->iCount > idxVec.size())
+			return;
+		const Fvector* pos = posVec.data() + mesh->vBase;
+		const Fvector2* uv = uvVec.data() + mesh->vBase;
+		v->uv_density = MeasureUvDensity(idxVec.data() + mesh->iBase, mesh->iCount, mesh->vCount,
+			[&](u32 i) -> const Fvector& { return pos[i]; },
+			[&](u32 i) { return Fvector2().set(uv[i].x * uvAdjust, uv[i].y * uvAdjust); }) / meshScale;
+	});
 
 	struct SVisualJob
 	{
