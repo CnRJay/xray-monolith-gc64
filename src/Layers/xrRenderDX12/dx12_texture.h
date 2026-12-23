@@ -31,6 +31,7 @@ namespace xrDX12
 		bool CreateFromRaw3D(uint32_t width, uint32_t height, uint32_t depth, DXGI_FORMAT fmt, const void* data, uint32_t rowPitch, uint32_t slicePitch, const wchar_t* debugName = nullptr);
 		bool CreateFromDDSMemory(const void* ddsBytes, size_t ddsSize, const wchar_t* debugName = nullptr);
 		bool CreateFromTheora(const char* ogmFullPath);
+		bool CreateFromGif(const char* gifFullPath);
 		bool CreateFromSequence(const std::vector<std::shared_ptr<CDx12Texture>>& frames, uint32_t msPerFrame, bool cycled);
 
 		// Adopts an already-uploaded GPU texture (e.g. Copy Queue streamed mip chain) and creates its persistent SRV
@@ -98,10 +99,14 @@ namespace xrDX12
 		DXGI_FORMAT                             m_format = DXGI_FORMAT_UNKNOWN;
 		EResourceState                          m_state = EResourceState::ShaderResourceAll;
 
-		// Optional .seq animation frames
+		// Optional .seq / .gif animation frames
 		std::vector<std::shared_ptr<CDx12Texture>> m_seqFrames;
 		uint32_t                                   m_seqMsPerFrame = 0;
 		bool                                       m_seqCycled = true;
+		std::vector<uint32_t>                      m_gifDelaysMs;
+		mutable uint32_t                           m_gifCurrFrame = 0;
+		mutable uint32_t                           m_gifTimeAccum = 0;
+		mutable uint32_t                           m_gifLastTick = 0;
 
 		// Optional .ogm Theora video decoder
 		CTheoraSurface*                         m_theora = nullptr;

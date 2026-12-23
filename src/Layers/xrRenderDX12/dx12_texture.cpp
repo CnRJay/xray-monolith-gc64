@@ -4,6 +4,7 @@
 #include "../xrRenderPC_R4/r4_texture_compressor.h"
 
 #include "../../xrEngine/xrTheora_Surface.h"
+#include "../../xrEngine/GIFResource.h"
 
 #include <wincodec.h>
 #include <wrl/client.h>
@@ -249,6 +250,10 @@ namespace xrDX12
 		}
 		m_videoScratch.clear();
 		m_seqFrames.clear();
+		m_gifDelaysMs.clear();
+		m_gifCurrFrame = 0;
+		m_gifTimeAccum = 0;
+		m_gifLastTick = 0;
 
 		if (m_srvIndex.IsValid())
 		{
@@ -382,6 +387,34 @@ namespace xrDX12
 			return m_streamOverride->GetActiveSrvIndex();
 		if (!m_seqFrames.empty())
 		{
+			if (!m_gifDelaysMs.empty() && m_gifDelaysMs.size() == m_seqFrames.size())
+			{
+				const uint32_t tc = Device.dwTimeContinual;
+				if (m_gifLastTick == 0)
+					m_gifLastTick = tc;
+				m_gifTimeAccum += (tc - m_gifLastTick);
+				m_gifLastTick = tc;
+
+				uint32_t delay = std::max(m_gifDelaysMs[m_gifCurrFrame], 10u);
+				if (m_gifTimeAccum >= delay)
+				{
+					constexpr uint32_t kMaxSkip = 10;
+					uint32_t skipped = 0;
+					do
+					{
+						m_gifTimeAccum -= delay;
+						m_gifCurrFrame = (m_gifCurrFrame + 1u) % static_cast<uint32_t>(m_seqFrames.size());
+						delay = std::max(m_gifDelaysMs[m_gifCurrFrame], 10u);
+						if (++skipped >= kMaxSkip)
+						{
+							m_gifTimeAccum = 0;
+							break;
+						}
+					} while (m_gifTimeAccum >= delay);
+				}
+				return m_seqFrames[m_gifCurrFrame] ? m_seqFrames[m_gifCurrFrame]->GetActiveSrvIndex() : SDescriptorIndex{};
+			}
+
 			const uint32_t ms = (m_seqMsPerFrame > 0) ? m_seqMsPerFrame : 100;
 			uint32_t idx = Device.dwTimeContinual / ms;
 			if (m_seqCycled)
@@ -1158,6 +1191,59 @@ namespace xrDX12
 		m_videoLastUploadedFrame = Device.dwFrame;
 	}
 
+	bool CDx12Texture::CreateFromGif(const char* gifFullPath)
+	{
+		if (!gifFullPath || !gifFullPath[0])
+			return false;
+
+		Destroy(0);
+
+		CGIFResource res;
+		if (!res.Load(gifFullPath))
+			return false;
+
+		const xr_vector<CGIFResource::Image>& images = res.GetImages();
+		if (images.empty())
+			return false;
+
+		const uint32_t w = res.GetWidth();
+		const uint32_t h = res.GetHeight();
+		if (w == 0 || h == 0)
+			return false;
+
+		std::vector<std::shared_ptr<CDx12Texture>> frames;
+		std::vector<uint32_t> delays;
+		frames.reserve(images.size());
+		delays.reserve(images.size());
+
+		for (const CGIFResource::Image& img : images)
+		{
+			if (!img.data)
+				continue;
+			auto frameTex = std::make_shared<CDx12Texture>();
+			if (!frameTex->CreateFromMemoryRGBA8(w, h, img.data, L"xrDX12_GifFrame"))
+				continue;
+			frames.push_back(std::move(frameTex));
+			delays.push_back(std::max<uint32_t>(img.delay, 10u));
+		}
+
+		if (frames.empty())
+			return false;
+
+		m_seqFrames = std::move(frames);
+		m_gifDelaysMs = std::move(delays);
+		m_seqMsPerFrame = m_gifDelaysMs[0];
+		m_seqCycled = true;
+		m_gifCurrFrame = 0;
+		m_gifTimeAccum = 0;
+		m_gifLastTick = Device.dwTimeContinual;
+		m_width = w;
+		m_height = h;
+		m_mipLevels = 1;
+		m_format = DXGI_FORMAT_R8G8B8A8_UNORM;
+		return true;
+	}
+
 	bool CDx12Texture::VideoIsPlaying() const
 	{
 		return m_theora ? (m_theora->IsPlaying() != FALSE) : false;
@@ -1209,12 +1295,12 @@ namespace xrDX12
 		while (start < s.size() && std::isspace(static_cast<unsigned char>(s[start]))) ++start;
 		if (start > 0) s.erase(0, start);
 
-		// Strip .dds / .tga / .ogm / .seq extension if caller included one
+		// Strip .dds / .tga / .ogm / .seq / .gif extension if caller included one
 		const size_t dot = s.rfind('.');
 		if (dot != std::string::npos)
 		{
 			const std::string ext = s.substr(dot);
-			if (ext == ".dds" || ext == ".tga" || ext == ".ogm" || ext == ".seq")
+			if (ext == ".dds" || ext == ".tga" || ext == ".ogm" || ext == ".seq" || ext == ".gif")
 				s.resize(dot);
 		}
 		return s;
@@ -1512,6 +1598,14 @@ namespace xrDX12
 						tex = std::move(t);
 				}
 			}
+		}
+
+		// 2b. Check for animated .gif texture (decoded via giflib / CGIFResource)
+		if (!tex && FS.exist(fn, "$game_textures$", key.c_str(), ".gif"))
+		{
+			auto t = std::make_shared<CDx12Texture>();
+			if (t->CreateFromGif(fn))
+				tex = std::move(t);
 		}
 
 		// 3. Standard .dds texture in $game_textures$, $level$, or $game_saves$
