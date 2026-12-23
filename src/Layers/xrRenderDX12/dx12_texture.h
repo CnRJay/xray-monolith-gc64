@@ -7,6 +7,7 @@
 #include "dx12_rhi_types.h"
 #include "dx12_allocator.h"
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -41,6 +42,14 @@ namespace xrDX12
 
 		void Destroy(uint64_t retireFenceValue = 0);
 
+		// Sky textures: every weather's skies are registered at level load but only two or three are drawn at a time.
+		// They are read from disk on first use and dropped again once unused.
+		bool InitOnDemand(const char* fullPath, const void* ddsBytes, size_t ddsSize);
+		// Starts a background load. True once the texture can be drawn without a wait.
+		static bool RequestOnDemand(const std::shared_ptr<CDx12Texture>& tex);
+		void ReleaseIfIdle(uint64_t retireFenceValue);
+		static void AdvanceOnDemandTick() { s_onDemandTick.fetch_add(1, std::memory_order_relaxed); }
+
 		// Advances .seq or .ogm video frame (uploads new frame onto cmdList if needed)
 		void UpdateDynamic(ID3D12GraphicsCommandList* cmdList, uint32_t frameSlot);
 
@@ -58,11 +67,28 @@ namespace xrDX12
 		uint64_t         GetGpuAllocBytes() const { return m_streamOverride ? m_streamOverride->m_gpuAlloc.sizeBytes : m_gpuAlloc.sizeBytes; }
 		SDescriptorIndex GetActiveSrvIndex() const;
 		SDescriptorIndex GetBaseSrvIndex() const { return m_srvIndex; }
-		ID3D12Resource*  GetResource() const { return m_streamOverride ? m_streamOverride->m_gpuAlloc.resource : m_gpuAlloc.resource; }
+		ID3D12Resource*  GetResource() const { UseOnDemand(); return m_streamOverride ? m_streamOverride->m_gpuAlloc.resource : m_gpuAlloc.resource; }
 		ID3D12Resource*  GetBaseResource() const { return m_gpuAlloc.resource; }
 		bool             IsValid() const { return GetActiveSrvIndex().IsValid(); }
 
 	private:
+		void UseOnDemand() const
+		{
+			if (m_onDemandPath.empty())
+				return;
+			m_onDemandLastUse.store(s_onDemandTick.load(std::memory_order_relaxed), std::memory_order_relaxed);
+			if (!m_onDemandLoaded.load(std::memory_order_acquire))
+				const_cast<CDx12Texture*>(this)->LoadOnDemand();
+		}
+		void LoadOnDemand();
+
+		static std::atomic<uint32_t>            s_onDemandTick;
+		std::string                             m_onDemandPath;
+		std::mutex                              m_onDemandMutex;
+		std::atomic<bool>                       m_onDemandLoaded{ false };
+		std::atomic<bool>                       m_onDemandRequested{ false };
+		mutable std::atomic<uint32_t>           m_onDemandLastUse{ 0 };
+
 		std::shared_ptr<CDx12Texture>           m_streamOverride;
 		SGpuAllocation                          m_gpuAlloc;
 		SDescriptorIndex                        m_srvIndex;
@@ -100,6 +126,7 @@ namespace xrDX12
 		std::shared_ptr<CDx12Texture> GetWhiteTexture() const { return m_whiteTex; }
 		std::shared_ptr<CDx12Texture> GetGreyTexture() const { return m_greyTex; }
 		void UnloadLevelTextures();
+		void ReleaseIdleSkies(); // once per rendered frame
 
 		uint32_t GetLoadedCount() const;
 
@@ -111,6 +138,7 @@ namespace xrDX12
 		std::mutex                                                  m_mutex;
 		std::unordered_map<std::string, std::shared_ptr<CDx12Texture>> m_cache;
 		std::unordered_set<std::string>                             m_levelKeys;
+		std::vector<std::weak_ptr<CDx12Texture>>                    m_skies;
 		std::shared_ptr<CDx12Texture>                               m_whiteTex;
 		std::shared_ptr<CDx12Texture>                               m_greyTex;
 	};

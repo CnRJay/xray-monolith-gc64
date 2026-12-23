@@ -11,6 +11,8 @@
 #include <cctype>
 #include <cstring>
 
+extern xr_dedicated_task_group textures_load_tasks;
+
 namespace xrDX12
 {
 	namespace
@@ -304,8 +306,74 @@ namespace xrDX12
 		return true;
 	}
 
+	std::atomic<uint32_t> CDx12Texture::s_onDemandTick{ 0 };
+
+	bool CDx12Texture::InitOnDemand(const char* fullPath, const void* ddsBytes, size_t ddsSize)
+	{
+		uint32_t magic = 0;
+		DDS_HDR hdr{};
+		if (!ddsBytes || ddsSize < 4 + sizeof(DDS_HDR))
+			return false;
+		memcpy(&magic, ddsBytes, 4);
+		memcpy(&hdr, static_cast<const uint8_t*>(ddsBytes) + 4, sizeof(DDS_HDR));
+		if (magic != kDdsMagic || hdr.dwSize != sizeof(DDS_HDR))
+			return false;
+		m_width = hdr.dwWidth;
+		m_height = hdr.dwHeight;
+		m_onDemandPath = fullPath;
+		return true;
+	}
+
+	void CDx12Texture::LoadOnDemand()
+	{
+		std::lock_guard<std::mutex> lock(m_onDemandMutex);
+		if (m_onDemandLoaded.load(std::memory_order_relaxed))
+			return;
+
+		bool ok = false;
+		if (IReader* r = FS.r_open(m_onDemandPath.c_str()))
+		{
+			ok = CreateFromDDSMemory(r->pointer(), r->length(), L"xrDX12_Sky");
+			FS.r_close(r);
+		}
+		if (!ok)
+		{
+			Msg("! [DX12] Failed to load sky '%s'", m_onDemandPath.c_str());
+			const uint32_t white = 0xFFFFFFFFu;
+			CreateFromMemoryRGBA8(1, 1, &white, L"xrDX12_Sky");
+		}
+		m_onDemandLastUse.store(s_onDemandTick.load(std::memory_order_relaxed), std::memory_order_relaxed);
+		m_onDemandLoaded.store(true, std::memory_order_release);
+	}
+
+	bool CDx12Texture::RequestOnDemand(const std::shared_ptr<CDx12Texture>& tex)
+	{
+		if (tex->m_onDemandPath.empty() || tex->m_onDemandLoaded.load(std::memory_order_acquire))
+			return true;
+		if (!tex->m_onDemandRequested.exchange(true))
+			textures_load_tasks.run([tex]() { tex->LoadOnDemand(); });
+		return false;
+	}
+
+	void CDx12Texture::ReleaseIfIdle(uint64_t retireFenceValue)
+	{
+		constexpr uint32_t kIdleFrames = 600;
+		if (!m_onDemandLoaded.load(std::memory_order_acquire) ||
+			s_onDemandTick.load(std::memory_order_relaxed) - m_onDemandLastUse.load(std::memory_order_relaxed) < kIdleFrames)
+			return;
+
+		std::lock_guard<std::mutex> lock(m_onDemandMutex);
+		m_onDemandLoaded.store(false, std::memory_order_release);
+		m_onDemandRequested.store(false, std::memory_order_relaxed);
+		const uint32_t w = m_width, h = m_height;
+		Destroy(retireFenceValue);
+		m_width = w;
+		m_height = h;
+	}
+
 	SDescriptorIndex CDx12Texture::GetActiveSrvIndex() const
 	{
+		UseOnDemand();
 		if (m_streamOverride)
 			return m_streamOverride->GetActiveSrvIndex();
 		if (!m_seqFrames.empty())
@@ -1196,8 +1264,19 @@ namespace xrDX12
 		m_levelKeys.clear();
 	}
 
+	void CDx12TextureManager::ReleaseIdleSkies()
+	{
+		CDx12Texture::AdvanceOnDemandTick();
+		std::lock_guard<std::mutex> lock(m_mutex);
+		const uint64_t retireFence = CDx12Device::Instance().GetCurrentFrameFenceTarget();
+		for (auto& w : m_skies)
+			if (auto t = w.lock())
+				t->ReleaseIfIdle(retireFence);
+	}
+
 	void CDx12TextureManager::Shutdown()
 	{
+		textures_load_tasks.wait();
 		std::lock_guard<std::mutex> lock(m_mutex);
 		for (auto& kv : m_cache)
 		{
@@ -1206,6 +1285,7 @@ namespace xrDX12
 		}
 		m_cache.clear();
 		m_levelKeys.clear();
+		m_skies.clear();
 		if (m_whiteTex)
 		{
 			m_whiteTex->Destroy(0);
@@ -1314,7 +1394,13 @@ namespace xrDX12
 					auto t = std::make_shared<CDx12Texture>();
 					wchar_t wname[128]{};
 					MultiByteToWideChar(CP_UTF8, 0, ddsKey.c_str(), -1, wname, 128);
-					if (t->CreateFromDDSMemory(ddsReader->pointer(), ddsReader->length(), wname))
+					if (canUseCache && ddsKey.compare(0, 4, "sky\\") == 0 && t->InitOnDemand(ddsFn, ddsReader->pointer(), ddsReader->length()))
+					{
+						std::lock_guard<std::mutex> lock(m_mutex);
+						m_skies.push_back(t);
+						ddsTex = std::move(t);
+					}
+					else if (t->CreateFromDDSMemory(ddsReader->pointer(), ddsReader->length(), wname))
 						ddsTex = std::move(t);
 					else
 						Msg("! [DX12] Failed to decode DDS '%s' (bytes=%u) — falling back to neutral 1x1", ddsKey.c_str(), ddsReader->length());

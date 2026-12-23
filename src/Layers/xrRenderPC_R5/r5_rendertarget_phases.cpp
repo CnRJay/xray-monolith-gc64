@@ -1675,6 +1675,7 @@ void CRenderTarget::phase_combine()
 				env_textures[1].second->Load();
 			ID3DBaseTexture* e0 = (env_textures.size() >= 1 && env_textures[0].second) ? env_textures[0].second->surface_get() : nullptr;
 			ID3DBaseTexture* e1 = (env_textures.size() >= 2 && env_textures[1].second) ? env_textures[1].second->surface_get() : nullptr;
+			xrDX12::HoldSkyUntilLoaded(e0, e1);
 			if (t_envmap_0) t_envmap_0->surface_set(e0);
 			_RELEASE(e0);
 			if (t_envmap_1) t_envmap_1->surface_set(e1);

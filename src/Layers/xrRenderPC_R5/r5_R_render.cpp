@@ -795,6 +795,7 @@ void CRender::RenderSubmit()
 				CTextureStreamerDX12::Instance().NotifyCameraTeleport(Device.m_rt_view.dwFrame);
 		}
 	}
+	xrDX12::CDx12TextureManager::Instance().ReleaseIdleSkies();
 	CTextureStreamerDX12::Instance().Update(Device.m_rt_view.dwFrame);
 	svp_stats::frame_begin();
 	svp_stats::section_begin(svp_stats::SEC_FRAME);

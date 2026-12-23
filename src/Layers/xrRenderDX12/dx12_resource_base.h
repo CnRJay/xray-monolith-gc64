@@ -105,6 +105,16 @@ namespace xrDX12
 		}
 	};
 
+	// Keeps the current sky on screen while the next one loads in the background. The blend starts at zero, so it can't be seen.
+	inline void HoldSkyUntilLoaded(SDx12ResourceHandle* current, SDx12ResourceHandle*& next)
+	{
+		if (!current || !next || !next->texture || CDx12Texture::RequestOnDemand(next->texture))
+			return;
+		current->AddRef();
+		next->Release();
+		next = current;
+	}
+
 	struct SDx12SrvView
 	{
 		std::atomic<uint32_t>         refCount{ 1 };
@@ -117,7 +127,7 @@ namespace xrDX12
 		{
 			auto* v = new SDx12SrvView();
 			v->ownerTex = tex;
-			v->srvIndex = tex ? tex->GetActiveSrvIndex() : SDescriptorIndex{};
+			v->srvIndex = tex ? tex->GetBaseSrvIndex() : SDescriptorIndex{};
 			return v;
 		}
 
