@@ -29,6 +29,14 @@ struct ECORE_API STextureList :
 	public xr_vector<std::pair<u32,ref_texture> >	
 {
 	typedef xr_vector<std::pair<u32, ref_texture>> inherited_vec;
+	STextureList() = default;
+	STextureList(const STextureList& Other) : xr_resource_flagged(Other), inherited_vec(Other) {}
+	STextureList& operator=(const STextureList& Other)
+	{
+		xr_resource_flagged::operator=(Other);
+		inherited_vec::operator=(Other);
+		return *this;
+	}
 	~STextureList();
 
 	IC BOOL equal(const STextureList& base) const
