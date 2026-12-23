@@ -279,6 +279,8 @@ public:
 
 	void render_sun_cascade(u32 cascade_ind);
 	void init_cacades();
+	void extract_sun_cascades_static();
+	void extract_sun_cascades_dynamic();
 	void extract_sun_cascades();
 	bool prepare_sun_cascade(u32 cascade_ind);
 	void draw_sun_cascade_smap(u32 cascade_ind);
@@ -295,10 +297,13 @@ public:
 	bool    m_rt_rain = false;
 	bool    m_rt_defer_occq = false;
 	xr_vector<light*> m_rt_occq_lights;
+	xr_vector<u8> m_rt_sun_needs_render;
 	bool    m_rt_sun_cascade_reused[3]{};
 	Fmatrix m_rt_sun_light_view[3]{};
 	Fmatrix m_rt_sun_light_proj[3]{};
 
+	ShaderElement* rimp_select_sh_static(dxRender_Visual* pVisual, float cdist_sq, bool normalPhase);
+	ShaderElement* rimp_select_sh_dynamic(dxRender_Visual* pVisual, float cdist_sq, bool normalPhase);
 	ShaderElement* rimp_select_sh_static(dxRender_Visual* pVisual, float cdist_sq);
 	ShaderElement* rimp_select_sh_dynamic(dxRender_Visual* pVisual, float cdist_sq);
 	D3DVERTEXELEMENT9* getVB_Format(int id, BOOL _alt = FALSE);
@@ -327,6 +332,19 @@ public:
 
 	ICF void apply_object(IRenderable* O)
 	{
+		if (g_rt_object_arena.active && CRenderThread::IsOnRenderThread())
+		{
+			const SObjectRenderSnapshot* snap = O ? g_rt_object_arena.find(O) : nullptr;
+			RCache.bus_object.apply_values((snap && snap->has_bus_values) ? &snap->bus_values : nullptr);
+			if (!snap || !snap->has_ros) return;
+			o_hemi = snap->hemi;
+			o_sun = snap->sun;
+			o_hotness_own = snap->hotness_own;
+			RCache.hemi.set_hotness(snap->hotness, snap->transparency, 0.f, 0.f);
+			RCache.hemi.set_glowing(sil_glow_color.x, sil_glow_color.y, sil_glow_color.z, snap->glowing);
+			CopyMemory(o_hemi_cube, snap->hemi_cube, CROS_impl::NUM_FACES * sizeof(float));
+			return;
+		}
 		RCache.bus_object.apply(O);
 		if (nullptr == O) return;
 		if (nullptr == O->renderable_ROS()) return;
@@ -465,7 +483,12 @@ public:
 	virtual void EndUI3DIconAtlas() override;
 	virtual void FlushUI3DIconAtlas() override;
 	virtual void ReplayUI3DDirect(u32 batch_idx) override;
+	virtual void PreRenderHOM() override { HOM.MT_RENDER(); }
 	virtual void EndDecoupledFrame() override;
+	xrCriticalSection m_deferred_ros_lock;
+	xr_vector<IRender_ObjectSpecific*> m_deferred_ros;
+	void FlushDeferredROS();
+	void FlushDeferredDeletes();
 	virtual void OnFrame() override;
 
 	virtual void Screenshot(ScreenshotMode mode = SM_NORMAL, LPCSTR name = 0) override;

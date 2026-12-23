@@ -288,12 +288,30 @@ void CRender::create()
 	GMBase.initialize();
 	GMBaseSVP.initialize();
 	GMRainWet.initialize();
-	Device.ModelDefferClear = xr_make_delegate(Models, &CModelPool::DeleteQueuedDeffer);
+	Device.ModelDefferClear = xr_make_delegate(this, &CRender::FlushDeferredDeletes);
 
 	CDX11ShaderCache::Instance().FlushIfDirty();
 	xrDX12::CDx12Device::Instance().FlushUploadBatch(false);
 	Msg("* [DX12 R5] CRender::create complete in %u ms (targets=%u ms, smap=%u, ssfx_core=%d)",
 		createTimer.GetElapsed_ms(), targetMs, u32(o.smapsize), int(o.ssfx_core));
+}
+
+void CRender::FlushDeferredROS()
+{
+	xr_vector<IRender_ObjectSpecific*> pending;
+	{
+		xrCriticalSectionGuard guard(&m_deferred_ros_lock);
+		pending.swap(m_deferred_ros);
+	}
+	for (IRender_ObjectSpecific* ros : pending)
+		xr_delete(ros);
+}
+
+void CRender::FlushDeferredDeletes()
+{
+	if (Models)
+		Models->DeleteQueuedDeffer();
+	FlushDeferredROS();
 }
 
 void CRender::destroy()
@@ -312,6 +330,7 @@ void CRender::destroy()
 	xr_delete(Wallmarks);
 	xr_delete(Details);
 	xr_delete(Models);
+	FlushDeferredROS();
 	HWOCC.occq_destroy();
 	PSLibrary.OnDestroy();
 }
@@ -602,6 +621,7 @@ void CRender::EndDecoupledFrame()
 	m_ui3d_atlas_deferred = false;
 	m_ui3d_atlas_batch.clear();
 	m_ui3d_direct_batches.clear();
+	g_rt_object_arena.end_frame();
 	g_rt_bone_arena.end_frame();
 }
 
@@ -850,11 +870,11 @@ ID3DBaseTexture* CRender::texture_load(LPCSTR fname, u32& msize, bool /*bStaging
 void CRender::LoadPortals(IReader*) {}
 float r_dtex_range = 50.0f;
 
-ShaderElement* CRender::rimp_select_sh_static(dxRender_Visual* pVisual, float cdist_sq)
+ShaderElement* CRender::rimp_select_sh_static(dxRender_Visual* pVisual, float cdist_sq, bool normalPhase)
 {
 	if (!pVisual || !pVisual->shader) return nullptr;
 	int id = SE_R2_SHADOW;
-	if (CRender::PHASE_NORMAL == RImplementation.phase)
+	if (normalPhase)
 	{
 		if (pVisual->shader->E[0] && pVisual->shader->E[0]->flags.isLandscape)
 		{
@@ -870,15 +890,23 @@ ShaderElement* CRender::rimp_select_sh_static(dxRender_Visual* pVisual, float cd
 	}
 	return pVisual->shader->E[id]._get();
 }
-ShaderElement* CRender::rimp_select_sh_dynamic(dxRender_Visual* pVisual, float cdist_sq)
+ShaderElement* CRender::rimp_select_sh_static(dxRender_Visual* pVisual, float cdist_sq)
+{
+	return rimp_select_sh_static(pVisual, cdist_sq, CRender::PHASE_NORMAL == RImplementation.phase);
+}
+ShaderElement* CRender::rimp_select_sh_dynamic(dxRender_Visual* pVisual, float cdist_sq, bool normalPhase)
 {
 	if (!pVisual || !pVisual->shader) return nullptr;
 	int id = SE_R2_SHADOW;
-	if (CRender::PHASE_NORMAL == RImplementation.phase)
+	if (normalPhase)
 	{
 		id = ((_sqrt(cdist_sq) - pVisual->vis.sphere.R) < r_dtex_range) ? SE_R2_NORMAL_HQ : SE_R2_NORMAL_LQ;
 	}
 	return pVisual->shader->E[id]._get();
+}
+ShaderElement* CRender::rimp_select_sh_dynamic(dxRender_Visual* pVisual, float cdist_sq)
+{
+	return rimp_select_sh_dynamic(pVisual, cdist_sq, CRender::PHASE_NORMAL == RImplementation.phase);
 }
 
 IRenderVisual* CRender::model_CreatePE(LPCSTR name)
@@ -1021,7 +1049,19 @@ void CRender::remove_SkeletonWallmarksFromObject(IKinematics* obj)
 void CRender::update_Wallmarks() { if (Wallmarks) Wallmarks->UpdateWallmarks(); }
 
 IRender_ObjectSpecific* CRender::ros_create(IRenderable* /*parent*/) { return xr_new<CROS_impl>(); }
-void CRender::ros_destroy(IRender_ObjectSpecific*& ros) { xr_delete(ros); }
+void CRender::ros_destroy(IRender_ObjectSpecific*& ros)
+{
+	if (!ros)
+		return;
+	if (Device.isRendering || Device.IsDecoupledRenderBusy())
+	{
+		xrCriticalSectionGuard guard(&m_deferred_ros_lock);
+		m_deferred_ros.push_back(ros);
+		ros = nullptr;
+		return;
+	}
+	xr_delete(ros);
+}
 
 IRender_Light* CRender::light_create() { return Lights.Create(); }
 void CRender::light_destroy(IRender_Light* /*p_*/) {}

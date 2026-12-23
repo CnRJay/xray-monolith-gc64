@@ -513,22 +513,30 @@ void CRender::ExtractFrame()
 	const BOOL bSUN = sunLight && ps_r2_ls_flags.test(R2FLAG_SUN) &&
 		(u_diffuse2s(sunLight->color.r, sunLight->color.g, sunLight->color.b) > EPS) && !o.sunstatic;
 
-	// Freeze bone palettes and sync sky textures before Render Thread takes over
+	// Freeze bone palettes, object lighting/ShaderBus snapshots, and sync sky textures before Render Thread takes over
 	g_rt_bone_arena.begin_frame(Device.dwFrame);
+	g_rt_object_arena.begin_frame();
 	if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv && g_pGamePersistent->Environment().m_pRender)
 	{
 		dxEnvironmentRender& envRen = *static_cast<dxEnvironmentRender*>(&*g_pGamePersistent->Environment().m_pRender);
 		envRen.SyncSkyTextures(g_pGamePersistent->Environment());
 	}
 
-	// Frustum + Sun Cascades + Rain Wet-Surface SMAP + HOM / Intel MOC + Details
+	// Frustum + Overlap Sun Cascade static culling & Rain Wet-Surface static culling with HOM + Main Scene Extraction
 	ViewBase.CreateFromMatrix(Device.mFullTransform, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
-	if (bSUN)
-		extract_sun_cascades();
-	if (ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF) && is_raining())
+	m_rt_rain = (ps_r2_ls_flags.test(R3FLAG_DYN_WET_SURF) && is_raining());
+	const bool parallelShadowExtract = (ps_r4_parallel_cull != 0 && !PortalTraverseDbg_Enabled());
+	tbb::task_group shadow_extract_tasks;
+	if (parallelShadowExtract)
 	{
-		extract_rain_smap();
-		m_rt_rain = true;
+		if (bSUN)
+			shadow_extract_tasks.run([this]() { extract_sun_cascades_static(); });
+		if (m_rt_rain)
+			shadow_extract_tasks.run([this]() { extract_rain_smap(); });
+	}
+	else if (bSUN)
+	{
+		extract_sun_cascades_static();
 	}
 	HOM.MT_RENDER();
 
@@ -679,6 +687,14 @@ void CRender::ExtractFrame()
 	collectOccq(LP_normal.v_shadowed);
 	collectOccq(LP_normal.v_point);
 	collectOccq(LP_normal.v_spot);
+
+	if (parallelShadowExtract)
+		shadow_extract_tasks.wait();
+	else if (m_rt_rain)
+		extract_rain_smap();
+
+	if (bSUN)
+		extract_sun_cascades_dynamic();
 
 	extract_lights_shadowmaps(LP_normal);
 
@@ -1952,8 +1968,9 @@ void CRender::note_sun_casters(u32 cascade_ind)
 		m_sun_cascades[0].size * 0.4f, cascade.size, float(o.smapsize));
 }
 
-void CRender::extract_sun_cascades()
+void CRender::extract_sun_cascades_static()
 {
+	PROF_EVENT("Extract Sun Cascades (Static)", PROF_CAT(Visibility));
 	if (m_sun_cascades.empty())
 		init_cacades();
 
@@ -1975,10 +1992,11 @@ void CRender::extract_sun_cascades()
 	}
 
 	light* fuckingsun = static_cast<light*>(Lights.sun_adapted._get());
+	const u32 cascadeCount = static_cast<u32>(m_sun_cascades.size());
+	m_rt_sun_needs_render.assign(cascadeCount, 0);
 	if (!fuckingsun || !TargetMain || !TargetMain->rt_smap_depth)
 		return;
 
-	const u32 cascadeCount = static_cast<u32>(m_sun_cascades.size());
 	xr_vector<u32> activeCascades;
 	activeCascades.reserve(cascadeCount);
 
@@ -1986,14 +2004,15 @@ void CRender::extract_sun_cascades()
 	for (u32 i = 0; i < cascadeCount; ++i)
 	{
 		if (prepare_sun_cascade(i))
+		{
+			m_rt_sun_needs_render[i] = 1;
 			activeCascades.push_back(i);
+		}
 	}
 
-	// 2. Parallel TBB static shadow caster traversal + capture, followed by dynamic caster capture
+	// 2. Parallel TBB static shadow caster traversal + capture (uses per-graph i_mask[fl_normal] == false, no global phase mutation)
 	if (!activeCascades.empty())
 	{
-		const u32 savedPhase = phase;
-		phase = PHASE_SMAP;
 		CSector* rootSec = pOutdoorSector ? pOutdoorSector : pLastSector;
 
 		if (ps_r4_parallel_cull && !PortalTraverseDbg_Enabled() && activeCascades.size() >= 2)
@@ -2020,15 +2039,27 @@ void CRender::extract_sun_cascades()
 				c.GMCascade.r_dsgraph_capture_static();
 			}
 		}
+	}
+}
 
-		for (u32 ci : activeCascades)
+void CRender::extract_sun_cascades_dynamic()
+{
+	PROF_EVENT("Extract Sun Cascades (Dynamic)", PROF_CAT(Visibility));
+	const u32 cascadeCount = static_cast<u32>(m_sun_cascades.size());
+	for (u32 ci = 0; ci < cascadeCount; ++ci)
+	{
+		if (ci < m_rt_sun_needs_render.size() && m_rt_sun_needs_render[ci])
 		{
 			m_sun_cascades[ci].GMCascade.r_dsgraph_capture_dynamic();
 			note_sun_casters(ci);
 		}
-
-		phase = savedPhase;
 	}
+}
+
+void CRender::extract_sun_cascades()
+{
+	extract_sun_cascades_static();
+	extract_sun_cascades_dynamic();
 }
 
 bool CRender::prepare_sun_cascade(u32 cascade_ind)
@@ -3217,11 +3248,10 @@ void CRender::extract_rain_smap()
 		FPU::m24r();
 	}
 
-	phase = PHASE_SMAP;
+	// Begin SMAP-render (uses per-graph i_mask[fl_normal] == false, no global phase mutation)
 	GMRainWet.traverse(pOutdoorSector, rainwet_cull_frustum, rainwet_cull_COP, rainwet_cull_xform);
 	GMRainWet.r_dsgraph_capture_static();
 	RainLight.X.D.combine = rainwet_cull_xform;
-	phase = PHASE_NORMAL;
 }
 
 void CRender::shadowmap_rain_submit()
