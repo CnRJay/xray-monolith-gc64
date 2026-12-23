@@ -855,20 +855,29 @@ void CNativeGraphics::DispatchContactShadows(CDx12RenderTarget* posRt, CDx12Rend
 		}
 	}
 
-	static const float kStepsByQuality[3] = { 8.0f, 12.0f, 18.0f };
+	static const float kStepsByQuality[3] = { 10.0f, 12.0f, 18.0f };
 	const int q = clampr(ps_r4_native_contact_shadows_quality, 0, 2);
-	const float userLen = clampr(ps_r4_native_contact_shadows_len, 0.2f, 3.0f);
+	const float userLen = clampr(ps_r4_native_contact_shadows_len, 0.2f, 2.0f);
 	const float userStrength = clampr(ps_r4_native_contact_shadows_strength, 0.1f, 1.5f);
-	const float compatLen = (ps_ssfx_sss.x > 0.05f) ? clampr(ps_ssfx_sss.x, 0.35f, 2.5f) : 1.0f;
+	const float compatLen = (ps_ssfx_sss.x > 0.05f) ? clampr(ps_ssfx_sss.x, 0.35f, 2.0f) : 1.0f;
 
-	const float contactTemporal = (m_contactHistoryValid && !isSVP) ? 0.45f : 0.0f;
+	// Exact HUD-to-world horizontal view scale tan(hud_fov/2) / tan(world_fov/2) = mProject._11 / mProjectHud._11
+	// so HUD weapon contact shadows march in true HUD view space at any HUD FOV or ADS zoom.
+	const auto& RV = Device.m_rt_view;
+	const float worldProj11 = _abs(RV.mProject._11);
+	const float hudProj11 = _abs(RV.mProjectHud._11);
+	const float hudViewScale = (worldProj11 > 1e-4f && hudProj11 > 1e-4f)
+		? clampr(worldProj11 / hudProj11, 0.15f, 4.0f) : 1.0f;
+
+	const float contactTemporal = (m_contactHistoryValid && !isSVP) ? 0.35f : 0.0f;
 	m_cbData.vSunDirView.set(sunDirView.x, sunDirView.y, sunDirView.z, sunActive);
 	m_cbData.vGtaoExtra.z = contactTemporal;
 	m_cbData.vGtaoExtra.w = float(m_frameCounter & 63u);
-	m_cbData.vContactParams.set(userLen * compatLen, kStepsByQuality[q], 0.055f, 0.18f * userLen);
-	// Low and medium trace a fixed checkerboard and let the denoiser fill the gaps, high traces every pixel
-	const bool checkerboard = (q < 2);
-	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, checkerboard ? 1.0f : 0.0f, clampr(0.92f * userStrength, 0.05f, 1.0f));
+	m_cbData.vSsrExtra.w = hudViewScale;
+	m_cbData.vContactParams.set(userLen * compatLen, kStepsByQuality[q], 0.05f, 0.10f * clampr(userLen, 0.55f, 1.35f));
+	// Low uses a fixed checkerboard; Medium and High trace full resolution for crisp grass and HUD weapon details.
+	const bool checkerboard = (q == 0);
+	m_cbData.vMisc.set(float(m_hizMipCount), isSVP ? 1.0f : 0.0f, checkerboard ? 1.0f : 0.0f, clampr(userStrength, 0.1f, 1.5f));
 	const SCbvSlice cb = UploadFrameCB();
 
 	const u32 gx = (m_width + 7u) / 8u;
