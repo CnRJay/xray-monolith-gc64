@@ -25,13 +25,13 @@
 <p>
   <a href="https://github.com/CnRJay/NextRay-Engine/releases/latest"><b>Download</b></a>
   &nbsp;&nbsp;|&nbsp;&nbsp;
-  <a href="#highlights"><b>Features</b></a>
+  <a href="#features"><b>Features</b></a>
   &nbsp;&nbsp;|&nbsp;&nbsp;
-  <a href="#benchmarks-rough-reference"><b>Benchmarks</b></a>
+  <a href="#benchmarks"><b>Benchmarks</b></a>
   &nbsp;&nbsp;|&nbsp;&nbsp;
   <a href="#installation"><b>Install</b></a>
   &nbsp;&nbsp;|&nbsp;&nbsp;
-  <a href="#console-settings"><b>Settings</b></a>
+  <a href="#settings"><b>Settings</b></a>
   &nbsp;&nbsp;|&nbsp;&nbsp;
   <a href="#faq"><b>FAQ</b></a>
   &nbsp;&nbsp;|&nbsp;&nbsp;
@@ -49,214 +49,179 @@ Higher FPS, smoother combat, faster loading, 64-bit script memory, 3D volumetric
 
 ---
 
-## Highlights
+## Features
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>Dedicated Render Thread</h3>
-      Game logic and DirectX 11 rendering run on separate threads at the same time (<code>r__mt_decouple</code>). Your CPU prepares the next frame while the GPU draws the current one, raising average FPS and smoothing out frame-time drops.
-    </td>
-    <td width="50%" valign="top">
-      <h3>64-Bit LuaJIT &amp; Stutter Fixes</h3>
-      Upgraded to 64-bit LuaJIT 2.1 (<code>GC64</code>) built straight into <code>AnomalyDX11.exe</code>. Removes the old ~2 GB script memory crash limit in big modpacks and reworks background script cleanup to cut out periodic hitches.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>Much Faster Startup &amp; Loading</h3>
-      Scans mod files, archives, terrain, and models across multiple CPU cores. Cuts startup times significantly, especially when launching large modlists through Mod Organizer 2.
-    </td>
-    <td width="50%" valign="top">
-      <h3>Smoother Gunfights</h3>
-      Optimized sound occlusion and capped per-frame AI scheduler spikes so heavy firefights with multiple squads stay responsive instead of tanking your framerate.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>3D Volumetric Fog &amp; Lighting</h3>
-      Replaces the older volumetric pass with a GPU-accelerated 3D volumetric fog system (<code>r4_volumetric_froxels</code>) supporting sun god rays, shadowed spotlights, campfires, flashlights, and weather fog.
-    </td>
-    <td width="50%" valign="top">
-      <h3>True PIP Scopes</h3>
-      Includes physical objective-camera dual-render scopes (from <code>TheLostInPlace</code>) with proper eye relief, continuous barrel/handguard rendering, hybrid optics support, and an in-game optic workbench.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>NVIDIA DLSS 4.5, AMD FSR 3.1 &amp; Reflex</h3>
-      Built-in <b>NVIDIA DLSS 4.5 / DLAA</b>, <b>Reflex</b>, <b>AMD FSR 3.1.2</b>, and Native TAA with live resolution scaling. Menus, HUD, 3D PDAs, and PIP scopes stay sharp at full native resolution.
-    </td>
-    <td width="50%" valign="top">
-      <h3>Upgraded Lighting &amp; Lower VRAM Use</h3>
-      Built-in ambient occlusion, contact shadows, reflections, bloom, faster grass and world culling, texture streaming to save VRAM, an automatic shader cache, and a <b>1,048,575</b> item/object limit.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>Modern CPU Acceleration</h3>
-      Automatically detects and uses <b>AVX2</b> and <b>AVX-512</b> on supported CPUs for faster visibility culling and character animations, while still running cleanly on older 64-bit CPUs.
-    </td>
-    <td width="50%" valign="top">
-      <h3>Modpack Ready &amp; Auto-Configured</h3>
-      Full <b>DLTX</b>, <b>DXML</b>, <b>3DSS</b>, <b>SSS</b>, <b>Beef's NVG</b>, <b>Atmospherics</b>, and <b>MO2</b> compatibility. Automatically applies recommended engine defaults once on upgrade without overwriting your personal tweaks.
-    </td>
-  </tr>
-</table>
+### Performance
+- **Dedicated render thread.** The game prepares the next frame while the current one is being drawn, for higher FPS and fewer drops.
+- **Smoother firefights.** AI and sound work is spread out so big squad fights don't tank your framerate.
+- **Faster loading.** Mod files, configs, and models load across multiple CPU cores.
+- **Lower VRAM use.** Textures stream in as you need them.
+- **Uses your CPU properly.** AVX2 and AVX-512 are picked up automatically, and older 64-bit CPUs still work.
 
-<p align="right">
-  <sub>Want the full low-level breakdown? Read <a href="./CHANGELOG.md">CHANGELOG.md</a>.</sub>
-</p>
+### Graphics
+- **Upscaling and anti-aliasing.** NVIDIA DLSS 4.5 and DLAA, AMD FSR 3.1, or built-in TAA. Menus, HUD, and scopes stay at full resolution.
+- **3D volumetric fog.** Sunbeams, flashlights, campfires, and weather all light up the fog.
+- **Better lighting.** Ambient occlusion, contact shadows, reflections, bloom, and auto-exposure are built in.
+- **Lower input lag.** Includes NVIDIA Reflex and a low latency mode.
+
+### Scopes
+- **True PIP scopes.** Only the lens is zoomed, and the world around it stays normal. Based on the work of TheLostInPlace.
+- **Hybrid optics.** Supports magnifiers, canted sights, and thermal scopes, with an in-game optic editor.
+
+### Big modpacks
+- **64-bit Lua.** Removes the old 2 GB script memory limit that crashed large modpacks.
+- **Over 1 million object IDs.** Up from 65,535, so long playthroughs don't run out.
+- **Works with your mods.** G.A.M.M.A., MO2, DLTX, DXML, 3DSS, Screen Space Shaders 24, Atmospherics 2.69, and Beef's NVG.
 
 ---
 
-## Benchmarks (Rough Reference)
+## Benchmarks
 
-<div align="center">
+Measured in Cordon on a heavily modded G.A.M.M.A. install.
 
-| Average FPS | 1% Lows | Heavy Stutters (> 50 ms) | MO2 Startup Scan |
-| :---: | :---: | :---: | :---: |
-| **~+70-90%** | **~4.5-5.5x Higher** | **~28 -> 0** | **~3x Faster** |
-| `~97 -> ~163-187 FPS` | `~23 -> ~106-133 FPS` | `9,000-frame captures` | `~17.5 s -> ~5.2-6.3 s` |
+| | Before | NextRay Engine |
+| :--- | :---: | :---: |
+| **Average FPS** | 97 | **163 to 177** |
+| **1% low FPS** | 23 | **106 to 115** |
+| **Stutters over 50 ms** | 28 | **0** |
+| **Mod scan at startup** | 17.5 s | **5.2 to 6.3 s** |
 
-</div>
-
-> [!NOTE]
-> **Disclaimer:** These numbers are rough, non-exact reference figures from a single heavily modded **G.A.M.M.A.** + **Atmospherics 2.69** + **SSS 24** test install (Ryzen 9 9950X3D, 1440p DX11, native resolution with TAA, 3,000-frame Optick captures per scene on `ProfiledDX11`). Actual performance **will vary depending on your CPU, GPU, resolution, settings, and modlist**. The standard `DX11` release build (without profiling) has slightly lower CPU/GPU overhead than `ProfiledDX11`, and enabling DLSS or FSR increases GPU-bound FPS further.
-
-<details>
-<summary><b>View Detailed Reference Tables</b></summary>
-<br />
-
-#### In-Game Frame Pacing (v1.0.0 `ProfiledDX11`, 3,000 Frames Each)
-| Scene (1440p Native + TAA) | Average FPS | Median (p50) | 1% Lows (p99) | Spikes > 50 ms |
-| :--- | :---: | :---: | :---: | :---: |
-| **Earlier Baseline (Cordon)** | ~97 FPS (`~10.3 ms`) | ~105 FPS (`~9.5 ms`) | ~23 FPS (`~43 ms`) | ~28 |
-| **Cordon (Cloudy)** | **176.6 FPS** (`5.66 ms`) | **173.1 FPS** (`5.78 ms`) | **115.1 FPS** (`8.69 ms`) | **0** |
-| **Cordon (Heavy Storm)** | **162.7 FPS** (`6.14 ms`) | **159.5 FPS** (`6.27 ms`) | **105.8 FPS** (`9.45 ms`) | **0** |
-| **Rostok / 100 Rads Bar (Cloudy)** | **186.7 FPS** (`5.36 ms`) | **189.0 FPS** (`5.29 ms`) | **133.2 FPS** (`7.51 ms`) | **0** |
-
-#### Startup & Level Loading (G.A.M.M.A. via Mod Organizer 2, ~149k Files)
-| Load Stage | Before | After | Approximate Change |
-| :--- | :---: | :---: | :---: |
-| **Initial File/Mod Scan (`Init FileSystem`)** | ~17.5 s | **~5.2-6.3 s** | ~3x faster (~11-12 s saved) |
-| **Tree Geometry Prep (`TREE-IB`)** | ~73 ms | **~28-35 ms** | ~2.3x faster |
-| **Terrain Occlusion Build (`HOM`)** | ~119 ms | **~9 ms** | ~13x faster |
-| **Combat Audio Overhead** | ~3.6 ms (up to ~14.5 ms) | **~0.05 ms** | ~70x faster in gunfights |
-
-</details>
+<sub>Ryzen 9 9950X3D, 1440p native with TAA, Atmospherics 2.69 and SSS 24, 3,000 frames per scene on v1.0.0. This is one PC, so your results will depend on your hardware, settings, and modlist.</sub>
 
 ---
 
 ## Installation
 
-1. **Back up** your existing `bin/` and `gamedata/` folders in your Anomaly root directory (optional, in case you want to roll back or required if you manually install loose mods into `ANOMALY/gamedata/` without MO2).
-2. **Delete your existing `ANOMALY/gamedata/` folder** (MO2 / G.A.M.M.A. users):
-   - *All MO2 / G.A.M.M.A. mods live in `GAMMA/mods/`, not in `ANOMALY/gamedata/`. Deleting `ANOMALY/gamedata/` before extracting prevents leftover scripts or shaders from older engine builds or earlier betas (like removed scope/shader files) from causing conflicts.*
-3. **Download** the release `.zip` from the [Releases page](https://github.com/CnRJay/NextRay-Engine/releases):
-   - **`STALKER-Anomaly-DX11_<tag>.zip`** (Recommended): Standard release build with profiling turned off for best FPS (includes NVIDIA Streamline / DLSS 4.5 and AMD FSR 3.1.2 support).
-   - **`STALKER-Anomaly-ProfiledDX11_<tag>.zip`** (Optional): Includes Optick CPU/GPU profiling (`prof_capture`) for benchmarking and bug reports.
-4. **Extract** `bin/` and `gamedata/` directly into your **Anomaly root folder** (e.g. `C:\Games\ANOMALY\`), overwriting files in `bin/` when prompted.
-   - *Do **not** install this as an MO2 mod — `bin/` must go directly into your Anomaly root folder.*
-   - *One executable works on all 64-bit CPUs (AVX2 / AVX-512 are detected automatically at runtime), and LuaJIT 2.1 GC64 is built directly into `AnomalyDX11.exe`.*
-5. **Launch** **Anomaly (DX11)** (`bin/AnomalyDX11.exe`) through Mod Organizer 2 or directly.
-   - *You do **not** need to delete `appdata/shaders_cache` anymore — the unified DX11 shader cache cleans up old caches and rebuilds changed shaders automatically.*
-   - *Existing saves from standard Modded Exes load automatically, and recommended engine defaults apply once on first launch without wiping your personal settings.*
+> [!IMPORTANT]
+> Don't install this as an MO2 mod. The files go straight into your Anomaly folder.
 
-### Recommended FOMOD Settings (SSS 24 & Atmospherics 2.69)
+1. **Back up** the `bin` and `gamedata` folders in your Anomaly folder.
+2. **Delete** `ANOMALY/gamedata`. This clears out old engine files that can cause conflicts. G.A.M.M.A. and MO2 mods are safe because they live in `GAMMA/mods`. If you put mods in `ANOMALY/gamedata` by hand, you will need to add them back afterwards.
+3. **Download** `STALKER-Anomaly-DX11_<version>.zip` from the [latest release](https://github.com/CnRJay/NextRay-Engine/releases/latest).
+4. **Extract** `bin` and `gamedata` into your Anomaly folder and overwrite when asked.
+5. **Launch** Anomaly (DX11) like usual, through MO2 or directly.
 
-If you are installing or updating **Screen Space Shaders 24** or **Atmospherics 2.69** in MO2:
-- **Screen Space Shaders 24:** Install normally with your preferred visual modules (Terrain, Water, Puddles/Wetness, Rain, Flora, Shadows, etc.).
-- **Atmospherics 2.69:** Install with **SSS 24** support and your preferred weather/color preset. Leave **Experimental Grass Instancing** unchecked (the engine already includes built-in GPU grass instancing and shadows out of the box), and only check **Soundscape Overhaul Support** if you actually have Soundscape Overhaul installed.
-- **Avoid old overrides:** Disable outdated third-party shader patches built for older SSS versions (such as SSS 23.5 puddle/water overrides) so they don't overwrite SSS 24 / Atmospherics 2.69 shaders.
-
----
-
-## Console Settings
-
-Everything works out of the box with recommended defaults. Most graphics and upscaling options can be adjusted directly in-game under **`Options -> Modded EXEs -> Visual`** (**Advanced Graphics** and **Upscaling & Anti-Aliasing**), or live in the console (`~`) / `user.ltx`:
-
-| Command | Range | Default | What It Controls |
-| :--- | :---: | :---: | :--- |
-| `r4_native_graphics` | `0-1` | `1` | Master switch for built-in graphics effects (`0` = classic rendering) |
-| `r4_upscaler` | `0-3` | `1` | Anti-aliasing / upscaler (`0` = Off, `1` = Native TAA, `2` = DLSS, `3` = FSR 3.1) |
-| `r__mt_decouple` | `0-1` | `1` | Dedicated render thread (FPS and frame-pacing boost) |
-| `r4_volumetric_froxels` | `0-1` | `1` | 3D volumetric fog & lighting (`0` = fallback) |
-| `r4_volumetric_quality` | `0-2` | `1` | Volumetric fog quality (`0` = low, `1` = medium, `2` = high) |
-| `r4_volumetric_range` | `30-250` | `120.0` | Volumetric fog render distance in meters |
-| `r4_volumetric_density` | `0.0-4.0` | `1.0` | Overall fog and light-beam density |
-| `r4_volumetric_anisotropy` | `-0.5-0.92` | `0.65` | Strength of forward-scattering god rays and light shafts |
-| `r__svp_stats` | `0-2` | `0` | On-screen PIP scope & render performance stats overlay |
+Existing Modded Exes saves load normally, and you don't need to delete your shader cache.
 
 <details>
-<summary><b>Advanced Engine &amp; Tuning Commands</b></summary>
+<summary><b>Using Screen Space Shaders 24 or Atmospherics 2.69?</b></summary>
 <br />
 
-| Command | Range | Default | What It Controls |
-| :--- | :---: | :---: | :--- |
-| `r4_tex_stream` | `0-1` | `1` | Texture streaming to save VRAM |
-| `r4_tex_stream_screen_size` | `0-1` | `1` | Load textures only as sharp as their size on screen needs |
-| `r4_tex_compress` | `0-1` | `1` | Compress uncompressed mod textures in the background, used from the next launch |
-| `r4_gpu_grass_cull` | `0-1` | `1` | Faster GPU grass culling |
-| `r4_meshlets` | `0-1` | `1` | Faster world geometry culling |
-| `r4_low_latency` | `0-1` | `1` | Lower input lag frame pacing |
-| `r4_volumetric_temporal` | `0.0-0.96` | `0.90` | Temporal smoothing for volumetric fog (`0` = off) |
-| `r4_sun_cascade_cache` | `0-8` | `1` | Caches distant sun shadows across frames (`0` = off) |
-| `r4_parallel_cull` | `0-1` | `1` | Multithreaded shadow and scene culling |
-| `r__mt_details` | `0-1` | `1` | Multithreaded grass visibility |
-| `r4_post_pingpong` | `0-1` | `1` | Faster post-processing without extra texture copies |
-| `r4_cbuffer_skip_unchanged` | `0-1` | `1` | Skips redundant shader constant uploads |
-| `lua_parallel_gc_trigger_mb` | `8-512` | `96` | Script memory growth (MB) before a background cleanup cycle |
-| `lua_parallel_gc_budget_us` | `100-5000` | `1500` | Max time per frame (microseconds) spent on background script cleanup |
+- **Screen Space Shaders 24:** install it with whatever modules you like.
+- **Atmospherics 2.69:** turn on SSS 24 support and leave **Experimental Grass Instancing** off, since the engine already does this. Only tick Soundscape Overhaul support if you have that mod.
+- **Older shader patches:** disable anything made for SSS 23, such as puddle or water patches, so it doesn't overwrite the newer shaders.
+
+</details>
+
+<details>
+<summary><b>Which zip do I need?</b></summary>
+<br />
+
+- **DX11:** the normal version. Get this one.
+- **ProfiledDX11:** for performance reports. It runs a little slower.
+- **Files ending in `_pdb`:** debug files for developers.
+
+</details>
+
+<details>
+<summary><b>How do I uninstall it?</b></summary>
+<br />
+
+Delete `bin` and `gamedata` from your Anomaly folder, then put your backups back.
 
 </details>
 
 ---
 
-## System Requirements
+## Settings
 
-| Component | Minimum | Recommended |
+The defaults are ready to play. To change things, go to **Options > Modded Exes > Visual**:
+
+- **Advanced Graphics** has the quality presets (Performance, Balanced, Ultra) and a setting for each effect.
+- **Upscaling & Anti-Aliasing** is where you pick TAA, DLSS, or FSR.
+
+<details>
+<summary><b>Console commands</b></summary>
+<br />
+
+Open the console with `~`.
+
+| Command | Range | Default | What it does |
+| :--- | :---: | :---: | :--- |
+| `r4_native_graphics` | 0 to 1 | 1 | Built-in graphics effects |
+| `r4_upscaler` | 0 to 3 | 1 | 0 off, 1 TAA, 2 DLSS, 3 FSR |
+| `r__mt_decouple` | 0 to 1 | 1 | Dedicated render thread |
+| `r4_low_latency` | 0 to 2 | 1 | Low latency mode |
+| `r4_tex_stream` | 0 to 1 | 1 | Texture streaming |
+| `r4_gpu_grass_cull` | 0 to 1 | 1 | Skips drawing grass you can't see |
+| `r4_meshlets` | 0 to 1 | 1 | Skips drawing world geometry you can't see |
+| `r4_sun_cascade_cache` | 0 to 8 | 1 | Reuses distant sun shadows between frames |
+| `r4_volumetric_froxels` | 0 to 1 | 1 | 3D volumetric fog |
+| `r4_volumetric_quality` | 0 to 2 | 1 | Fog quality |
+| `r4_volumetric_range` | 30 to 250 | 120 | Fog distance in meters |
+| `r4_volumetric_density` | 0 to 4 | 1 | Fog thickness |
+| `r4_volumetric_anisotropy` | -0.5 to 0.92 | 0.65 | How strongly light beams glow toward the light |
+
+</details>
+
+---
+
+## Requirements
+
+| | Minimum | Recommended |
 | :--- | :--- | :--- |
-| **OS** | Windows 10 (1903+) 64-bit | Windows 10 / 11 64-bit |
-| **CPU** | 64-bit x86 (SSE2) | Multi-core CPU with **AVX2** or **AVX-512** |
-| **RAM** | 8 GB | 16-32 GB (recommended for G.A.M.M.A.) |
-| **GPU** | DirectX 11 (Shader Model 5.0) | DX11 GPU with 6 GB+ VRAM |
-| **Runtime** | [Visual C++ 2022 Redistributable (x64)](https://www.techpowerup.com/download/visual-c-redistributable-runtime-package-all-in-one/) | S.T.A.L.K.E.R. Anomaly 1.5.3 + **3DSS** (included in G.A.M.M.A.) |
+| **System** | Windows 10 (1903) 64-bit | Windows 10 or 11 64-bit |
+| **CPU** | Any 64-bit CPU | Multi-core with AVX2 |
+| **RAM** | 8 GB | 16 to 32 GB for G.A.M.M.A. |
+| **GPU** | DirectX 11 | 6 GB of VRAM or more |
+
+You also need Anomaly 1.5.3, 3DSS (included in G.A.M.M.A.), and the [Visual C++ Redistributable](https://www.techpowerup.com/download/visual-c-redistributable-runtime-package-all-in-one/).
 
 ---
 
 ## FAQ
 
 <details>
-<summary><b>My RAM usage is high (6-12 GB+). Is this a memory leak?</b></summary>
+<summary><b>The game uses a lot of RAM. Is it a memory leak?</b></summary>
 <br />
-<b>No.</b> This is normal. The TBB memory allocator keeps pooled memory ready to avoid stutters, and 64-bit LuaJIT lets large modpacks grow past the old 2 GB cap instead of crashing with Out-Of-Memory errors.
+
+Usually not. With a big modpack, 6 to 12 GB or more is normal. The engine keeps memory ready to avoid stutters, and scripts can now use more than 2 GB.
+
 </details>
 
 <details>
-<summary><b>My screen is black when loading a save, but the HUD is visible.</b></summary>
+<summary><b>My screen is black but I can see the HUD.</b></summary>
 <br />
-Check that both <code>bin/</code> and <code>gamedata/</code> from the release zip were extracted into your Anomaly root folder (not inside an MO2 mod), and make sure no outdated SSS 23.x shader overrides are active in MO2. If needed, you can still clear <code>appdata/shaders_cache</code> to force a fresh rebuild.
+
+Check that both `bin` and `gamedata` were extracted into your Anomaly folder, and turn off any SSS 23 shader patches in MO2. If it's still black, delete `appdata/shaders_cache` and launch again.
+
 </details>
 
 <details>
-<summary><b>How do I isolate a graphics or stability issue?</b></summary>
+<summary><b>Something looks wrong or crashes. How do I find the cause?</b></summary>
 <br />
-You can toggle major features off live in the console (<code>~</code>) without restarting:
-<ul>
-  <li><code>r4_native_graphics 0</code> - Turn off built-in graphics effects (back to classic DX11)</li>
-  <li><code>r4_upscaler 0</code> - Turn off TAA / DLSS / FSR</li>
-  <li><code>r__mt_decouple 0</code> - Turn off the decoupled render thread</li>
-  <li><code>r4_volumetric_froxels 0</code> - Turn off 3D volumetric fog</li>
-  <li><code>r4_tex_stream 0</code> - Turn off texture streaming</li>
-  <li><code>r4_meshlets 0</code> - Turn off world geometry culling</li>
-</ul>
+
+Open the console with `~` and turn these off one at a time:
+
+- `r4_native_graphics 0` for built-in graphics effects
+- `r4_upscaler 0` for TAA, DLSS, and FSR
+- `r4_volumetric_froxels 0` for volumetric fog
+- `r4_tex_stream 0` for texture streaming
+- `r4_meshlets 0` for world geometry culling
+- `r__mt_decouple 0` for the render thread
+
+If one of them fixes it, include that in your report.
+
 </details>
 
 <details>
-<summary><b>How do I record a performance profile for a bug report?</b></summary>
+<summary><b>How do I report a bug?</b></summary>
 <br />
-Download the <code>ProfiledDX11</code> build, open the console (<code>~</code>), and run <code>prof_capture 600</code> (or <code>prof_capture 600 mytag</code>). The trace saves to <code>appdata/logs/optick_&lt;level&gt;_&lt;weather&gt;_&lt;hour&gt;_&lt;timestamp&gt;.opt</code> and can be opened in Optick.
+
+[Open an issue](https://github.com/CnRJay/NextRay-Engine/issues) and say what happened and how to repeat it. Attach the newest `xray_*.log` from `appdata/logs`, plus the `.mdmp` file if there is one.
+
+For low FPS or stutters, use the **ProfiledDX11** zip, run `prof_capture 1000` in the console when it happens, and attach the `.opt` file from `appdata/logs`.
+
 </details>
 
 ---
@@ -264,31 +229,26 @@ Download the <code>ProfiledDX11</code> build, open the console (<code>~</code>),
 ## Building from Source
 
 <details>
-<summary><b>Visual Studio / MSBuild Instructions &amp; Contributing Guidelines</b></summary>
+<summary><b>Build steps and contributing</b></summary>
 <br />
 
-### Prerequisites
-- **Visual Studio 2026** (or VS 2022) with the **Desktop development with C++** workload
-- **Git**
+You need Git and Visual Studio 2026 with the **Desktop development with C++** workload.
 
-### Visual Studio IDE
-1. Open `src/engine-vs2026.sln` (or `src/engine.sln`).
-2. Set Platform to **`x64`**.
-3. Pick a Configuration:
-   - **`DX11`**: Standard release build with profiling disabled (`AnomalyDX11.exe`)
-   - **`ProfiledDX11`**: Release build with Optick CPU + DX11 GPU profiling (`AnomalyDX11.exe`)
-4. Build (`Ctrl+Shift+B`). Outputs go to `_build/_game/bin_dbg/`.
+1. Open `src/engine-vs2026.sln`.
+2. Set the platform to **x64** and the configuration to **DX11**, or **ProfiledDX11** for profiling.
+3. Build. The exe goes to `_build/_game/bin_dbg/`.
 
-### Command Line (MSBuild)
+Or from PowerShell:
+
 ```powershell
 & "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" `
   "src\engine-vs2026.sln" /p:Configuration=DX11 /p:Platform=x64 /m /nologo /v:minimal
 ```
 
-### Contributing Guidelines
-1. Fork and create a feature/fix branch (`git checkout -b feat/my-improvement`).
-2. Keep thread safety intact: never call Lua, `CResourceManager::_CreateShader`, or `CResourceManager::_CreateTexture` from the Render Thread or TBB worker loops, and guard DX11-only code in shared `src/Layers/xrRender/` files with `#if RENDER == R_R4` or `#if defined(USE_DX11)`.
-3. Verify `DX11|x64` builds cleanly and test in-game before opening a PR.
+**Pull requests**
+- Test in-game and make sure `DX11|x64` builds before opening one.
+- Never call Lua, `_CreateShader`, or `_CreateTexture` from the render thread or TBB workers.
+- Guard DX11-only code in `src/Layers/xrRender/` with `#if RENDER == R_R4` or `#if defined(USE_DX11)`.
 
 </details>
 
