@@ -155,7 +155,7 @@ void CRenderTarget::phase_bloom()
 
 	// When Native Karis Bloom is active on vanilla installs (no ssfx_bloom), clear rt_Bloom_1 after
 	// phase_luminance so legacy combine_2 doesn't double-add unblurred bloom, and skip legacy bloom blur passes.
-	if (ps_r4_native_graphics && ps_r4_native_bloom && m_native_gfx && m_native_gfx->HasHiZThisFrame())
+	if (!ClassicEffects() || (ps_r4_native_graphics && ps_r4_native_bloom && m_native_gfx && m_native_gfx->HasHiZThisFrame()))
 	{
 		const FLOAT zero4[4] = { 0.f, 0.f, 0.f, 0.f };
 		HW.pContext->ClearRenderTargetView(rt_Bloom_1->pRT, zero4);

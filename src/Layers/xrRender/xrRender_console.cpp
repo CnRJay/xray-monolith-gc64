@@ -362,6 +362,7 @@ float ps_r4_native_bloom_threshold = 1.05f;
 int ps_r4_reflex = 1;
 int ps_r4_low_latency = 1;
 int ps_r4_native_preset = 0;
+int ps_r4_classic_effects = 1;
 int ps_r4_native_exposure = 1;
 float ps_r4_native_interior_darkness = 0.0f; // dims rooms that see little sky, 0 = off
 int ps_r4_native_shadow_stab = 1;
@@ -2139,22 +2140,43 @@ void xrRender_initconsole()
 		Console->AddCommand(xr_new<CCC_AliasTokenInt>("ssfx_reflex", &ps_r4_reflex, s_ssfx_reflex_tok, 0, 2));
 	}
 	{
+		// Very Low, Low, Medium, High, Ultra. options_modded_exes_native_graphics.script shows the same values.
+		struct SGraphicsTier { int* value; int tiers[5]; };
+		static const SGraphicsTier s_graphics_tiers[] = {
+			{ &ps_r4_native_graphics,                { 1, 1, 1, 1, 1 } },
+			{ &ps_r4_native_exposure,                { 1, 1, 1, 1, 1 } }, // costs the same as the vanilla one
+			{ &ps_r4_native_shadow_stab,             { 1, 1, 1, 1, 1 } }, // free
+			{ &ps_r4_classic_effects,                { 0, 1, 1, 1, 1 } },
+			{ &ps_r4_clustered_lights,               { 0, 1, 1, 1, 1 } },
+			{ &ps_r4_native_bloom,                   { 0, 1, 1, 1, 1 } },
+			{ &ps_r4_native_wind,                    { 0, 1, 1, 1, 1 } },
+			{ &ps_r4_native_gtao,                    { 0, 1, 1, 1, 1 } },
+			{ &ps_r4_native_gtao_quality,            { 0, 0, 1, 2, 2 } },
+			{ &ps_r4_native_contact_shadows,         { 0, 1, 1, 1, 1 } },
+			{ &ps_r4_native_contact_shadows_quality, { 0, 0, 1, 2, 2 } },
+			{ &ps_r4_volumetric_froxels,             { 0, 1, 1, 1, 1 } },
+			{ &ps_r4_volumetric_quality,             { 0, 0, 1, 1, 2 } },
+			{ &ps_r4_native_ssr,                     { 0, 1, 1, 1, 1 } },
+			{ &ps_r4_native_ssr_quality,             { 0, 0, 1, 1, 2 } },
+		};
+
 		class CCC_NativePreset : public CCC_Integer
 		{
 		public:
-			CCC_NativePreset(LPCSTR N, int* V) : CCC_Integer(N, V, 0, 3) {}
+			CCC_NativePreset(LPCSTR N, int* V) : CCC_Integer(N, V, 0, 5) {}
 
 			// The preset the current settings add up to, 0 (Custom) when they match none
 			static int Current()
 			{
-				if (!ps_r4_native_graphics || !ps_r4_native_bloom || !ps_r4_native_exposure
-					|| !ps_r4_native_shadow_stab || !ps_r4_volumetric_froxels || !ps_r4_native_gtao
-					|| !ps_r4_native_contact_shadows || !ps_r4_native_ssr || !ps_r4_clustered_lights || !ps_r4_native_wind)
-					return 0;
-				const int q = ps_r4_native_gtao_quality;
-				if (ps_r4_native_contact_shadows_quality != q || ps_r4_native_ssr_quality != q || ps_r4_volumetric_quality != q)
-					return 0;
-				return q + 1;
+				for (int t = 0; t < 5; ++t)
+				{
+					bool match = true;
+					for (const SGraphicsTier& s : s_graphics_tiers)
+						match &= *s.value == s.tiers[t];
+					if (match)
+						return t + 1;
+				}
+				return 0;
 			}
 
 			virtual void Status(TStatus& S) override
@@ -2172,52 +2194,12 @@ void xrRender_initconsole()
 			virtual void Execute(LPCSTR args) override
 			{
 				CCC_Integer::Execute(args);
-				const int p = *value;
-				if (p == 0)
+				if (*value > 0)
 				{
-					*value = Current();
-					return;
-				}
-
-				ps_r4_native_graphics = 1;
-				ps_r4_native_taa = 1;
-				ps_r4_native_bloom = 1;
-				ps_r4_native_exposure = 1;
-				ps_r4_native_shadow_stab = 1;
-				ps_r4_volumetric_froxels = 1;
-				ps_r4_native_gtao = 1;
-				ps_r4_native_contact_shadows = 1;
-				ps_r4_native_ssr = 1;
-
-				if (p == 1) // Performance
-				{
-					ps_r4_native_gtao_quality = 0;
-					ps_r4_native_contact_shadows_quality = 0;
-					ps_r4_native_ssr_quality = 0;
-					ps_r4_volumetric_quality = 0;
-					ps_r4_clustered_lights = 1;
-					ps_r4_native_wind = 1;
-					Msg("* [NATIVE_GFX] Applied preset: Performance");
-				}
-				else if (p == 2) // Balanced (Recommended)
-				{
-					ps_r4_native_gtao_quality = 1;
-					ps_r4_native_contact_shadows_quality = 1;
-					ps_r4_native_ssr_quality = 1;
-					ps_r4_volumetric_quality = 1;
-					ps_r4_clustered_lights = 1;
-					ps_r4_native_wind = 1;
-					Msg("* [NATIVE_GFX] Applied preset: Balanced (Recommended)");
-				}
-				else if (p == 3) // Ultra
-				{
-					ps_r4_native_gtao_quality = 2;
-					ps_r4_native_contact_shadows_quality = 2;
-					ps_r4_native_ssr_quality = 2;
-					ps_r4_volumetric_quality = 2;
-					ps_r4_clustered_lights = 1;
-					ps_r4_native_wind = 1;
-					Msg("* [NATIVE_GFX] Applied preset: Ultra");
+					static const LPCSTR names[] = { "Very Low", "Low", "Medium", "High", "Ultra" };
+					for (const SGraphicsTier& s : s_graphics_tiers)
+						*s.value = s.tiers[*value - 1];
+					Msg("* [NATIVE_GFX] Applied preset: %s", names[*value - 1]);
 				}
 				// Only the settings themselves are saved, so individual tweaks persist across restarts.
 				*value = Current();
@@ -2247,6 +2229,7 @@ void xrRender_initconsole()
 		};
 
 		CMD2(CCC_NativePreset, "r4_native_preset", &ps_r4_native_preset);
+		CMD4(CCC_Integer, "r4_classic_effects", &ps_r4_classic_effects, 0, 1);
 		CMD1(CCC_OptimizeLegacy, "r4_optimize_legacy");
 	}
 	CMD4(CCC_Integer, "r__gpu_markers", &r__gpu_markers, 0, 1);
