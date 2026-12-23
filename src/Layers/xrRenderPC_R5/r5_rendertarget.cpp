@@ -118,6 +118,7 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 		rt_smap_depth.create(r2_RT_smap_depth, smapSize, smapSize, D3DFMT_D24S8);
 		rt_smap_depth_mid.create("$user$smap_depth_mid", smapSize, smapSize, D3DFMT_D24S8);
 		rt_smap_depth_far.create("$user$smap_depth_far", smapSize, smapSize, D3DFMT_D24S8);
+		rt_smap_rain.create("$user$smap_rain", smapSize, smapSize, D3DFMT_D24S8);
 		if (smapSize <= 4096)
 			rt_smap_cache.create("$user$smap_cache", smapSize * 2, smapSize, D3DFMT_D24S8);
 		// 3D PDA UI is copied directly from the swapchain backbuffer, so keep rt_ui_pda at native display resolution

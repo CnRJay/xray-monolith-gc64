@@ -324,6 +324,7 @@ void CRender::destroy()
 	GMBaseSVP.destroy();
 	GMRainWet.destroy();
 	deleteTargets();
+	m_rain_smap_cache.valid = false;
 	CTextureStreamerDX12::Instance().DrainAndShutdown();
 	CMeshletManagerDX12::Instance().Destroy();
 	CGpuGrassCuller::Instance().Destroy();
@@ -365,6 +366,7 @@ void CRender::reset_begin()
 	CDX11ShaderCache::Instance().OnDeviceReset();
 	CGpuGrassCuller::Instance().Destroy();
 	deleteTargets();
+	m_rain_smap_cache.valid = false;
 	HWOCC.occq_destroy();
 	RCache.Vertex.reset_begin();
 	RCache.Index.reset_begin();
