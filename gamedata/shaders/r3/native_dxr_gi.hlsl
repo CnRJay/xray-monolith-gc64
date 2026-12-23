@@ -126,23 +126,37 @@ void CSMain(uint3 id : SV_DispatchThreadID)
 
     float maxRayDist = vParams.y;
     float bounceScale = max(vParams.w, 0.1f);
-    // Low=1 spp, High=2 spp, Ultra=3 spp (HUD capped at 2 spp for low overhead)
-    const uint spp = isHud ? min(quality + 1u, 2u) : (quality + 1u);
+    // Low=1 spp, High=2 spp, Ultra=2 spp + wave-coherent adaptive 3rd ray on near/mid-field & high-variance tiles
+    const uint baseSpp = min(isHud ? min(quality + 1u, 2u) : (quality + 1u), 2u);
 
     float3 radSum = float3(0.0f, 0.0f, 0.0f);
     float skySum = 0.0f;
+    float lum0 = 0.0f;
+    float lum1 = 0.0f;
+    uint tracedSpp = 0u;
 
     [unroll]
     for (uint s = 0u; s < 3u; ++s)
     {
-        if (s >= spp)
+        if (s == 2u)
+        {
+            bool waveNeeds3 = (quality >= 2u) && WaveActiveAnyTrue(!isHud && (viewZ < 30.0f || abs(lum0 - lum1) > 0.12f));
+            if (isHud || !waveNeeds3)
+                break;
+        }
+        else if (s >= baseSpp)
+        {
             break;
+        }
+        ++tracedSpp;
 
         float4 rnd = stbnTex.Load(int4((id.x + s * 19u) & 31u, (id.y + s * 13u) & 31u, (frameIdx + s * 31u) & 63u, 0));
         float phi = rnd.x * 6.2831853f;
         float cosTheta = sqrt(1.0f - rnd.y);
         float sinTheta = sqrt(rnd.y);
-        float3 dir = normalize(T * (cos(phi) * sinTheta) + B * (sin(phi) * sinTheta) + worldN * cosTheta);
+        float sPhi, cPhi;
+        sincos(phi, sPhi, cPhi);
+        float3 dir = normalize(T * (cPhi * sinTheta) + B * (sPhi * sinTheta) + worldN * cosTheta);
 
         RayDesc ray;
         ray.Origin = origin;
@@ -171,6 +185,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             hitT = q.CommittedRayT();
         }
 
+        float3 sampleRad = float3(0.0f, 0.0f, 0.0f);
         if (hit)
         {
             float3 hitWorld = origin + dir * hitT;
@@ -200,17 +215,34 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                 }
             }
 
-            // 2. Off-screen DXR hit: real bindless textured albedo + shadowed Sun + shadowed lights + SHARC!
+            // 2. Off-screen DXR hit: SHaRC-first fast path for mid/far hits (>=2.5m) with confident cached radiance
+            //    (avoids redundant albedo texture fetch, 32-light loop, and secondary shadow rays!),
+            //    falling back to full bindless DxrEvaluateHitSurface on near-field (<2.5m) or cold cells.
             if (!gotScreen && g_scene.vSceneFlags.x != 0u)
             {
-                float3 hitN;
-                bounceRad = DxrEvaluateHitSurface(
-                    tlas, hitInst, hitPrim, hitBary, hitWorldToObj, hitWorld, dir, hitT,
-                    g_scene, smpLinearWrap, (quality >= 1u), hitN);
+                bool gotSharc = false;
+                if (hitT >= 2.5f && g_scene.vSceneFlags.y != 0u)
+                {
+                    float4 cached = DxrQueryHitSurfaceSharc(
+                        hitInst, hitPrim, hitBary, hitWorldToObj, hitWorld, dir, g_scene);
+                    if (cached.w >= 0.40f)
+                    {
+                        bounceRad = cached.rgb;
+                        gotSharc = true;
+                    }
+                }
+                if (!gotSharc)
+                {
+                    float3 hitN;
+                    bounceRad = DxrEvaluateHitSurface(
+                        tlas, hitInst, hitPrim, hitBary, hitWorldToObj, hitWorld, dir, hitT,
+                        g_scene, smpLinearWrap, (quality >= 1u), hitN);
+                }
             }
 
             float distFade = 1.0f - smoothstep(maxRayDist * 0.78f, maxRayDist, hitT);
-            radSum += bounceRad * (bounceScale * distFade);
+            sampleRad = bounceRad * (bounceScale * distFade);
+            radSum += sampleRad;
         }
         else
         {
@@ -218,13 +250,19 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             skySum += 1.0f;
             if (replaceMode)
             {
-                radSum += DxrSampleSkyDomeIrradiance(dir, g_scene);
+                sampleRad = DxrSampleSkyDomeIrradiance(dir, g_scene);
+                radSum += sampleRad;
             }
         }
+
+        float sLum = dot(sampleRad, float3(0.2126f, 0.7152f, 0.0722f));
+        if (s == 0u) lum0 = sLum;
+        else if (s == 1u) lum1 = sLum;
     }
 
-    float3 outRad = clamp(radSum / float(spp), 0.0f, 8.0f);
-    float outSky = saturate(skySum / float(spp));
+    float invSpp = 1.0f / float(max(tracedSpp, 1u));
+    float3 outRad = clamp(radSum * invSpp, 0.0f, 8.0f);
+    float outSky = saturate(skySum * invSpp);
     outTex[id.xy] = float4(outRad, outSky);
 }
 

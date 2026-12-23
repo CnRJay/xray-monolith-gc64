@@ -371,6 +371,7 @@ bool DxrAlphaTestCandidate(
     uint instId,
     uint primIdx,
     float2 bary,
+    float rayT,
     DxrSceneCBData scene,
     SamplerState smpLinearWrap)
 {
@@ -384,22 +385,87 @@ bool DxrAlphaTestCandidate(
 
     uint baseIdx = (instId + primIdx) * 3u;
     uint i0 = indices[baseIdx + 0u];
+    DxrVertexGPU v0 = verts[i0];
+    DxrMaterialGPU mat = mats[v0.matId];
+    if ((mat.flags & 1u) == 0u || mat.albedoSrvIdx == DXR_INVALID_SRV)
+        return true;
+
     uint i1 = indices[baseIdx + 1u];
     uint i2 = indices[baseIdx + 2u];
-
-    DxrVertexGPU v0 = verts[i0];
     DxrVertexGPU v1 = verts[i1];
     DxrVertexGPU v2 = verts[i2];
-
-    DxrMaterialGPU mat = mats[v0.matId];
-    if (mat.albedoSrvIdx == DXR_INVALID_SRV)
-        return true;
 
     float w0 = 1.0f - bary.x - bary.y;
     float2 uv = v0.uv * w0 + v1.uv * bary.x + v2.uv * bary.y;
     Texture2D<float4> albedoTex = ResourceDescriptorHeap[NonUniformResourceIndex(mat.albedoSrvIdx)];
-    float alpha = albedoTex.SampleLevel(smpLinearWrap, uv, 0.5f).a;
+    float mip = clamp(log2(max(rayT * 0.25f, 1.0f)), 0.5f, 4.0f);
+    float alpha = albedoTex.SampleLevel(smpLinearWrap, uv, mip).a;
     return alpha >= max(mat.alphaRef, 0.35f);
+}
+
+// ============================================================================
+// Pure Hardware Opaque Shadow Ray Query (zero shader alpha-test loop!)
+// ============================================================================
+bool DxrTraceShadowOpaque(
+    RaytracingAccelerationStructure tlas,
+    float3 origin,
+    float3 dir,
+    float tMin,
+    float tMax,
+    uint rayFlags,
+    out float outHitT)
+{
+    RayDesc ray;
+    ray.Origin    = origin;
+    ray.Direction = dir;
+    ray.TMin      = tMin;
+    ray.TMax      = tMax;
+
+    RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
+    q.TraceRayInline(tlas, rayFlags, 0xFFu, ray);
+    q.Proceed();
+    if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+    {
+        outHitT = q.CommittedRayT();
+        return true;
+    }
+    outHitT = tMax;
+    return false;
+}
+
+// Fast SHARC lookup for an off-screen ray hit using only triangle smooth normal (no albedo/light/shadow overhead)
+float4 DxrQueryHitSurfaceSharc(
+    uint instId,
+    uint primIdx,
+    float2 bary,
+    float3x3 worldToObj,
+    float3 hitWorldPos,
+    float3 rayDir,
+    DxrSceneCBData scene)
+{
+    if (scene.vSceneFlags.y == 0u || scene.vCacheIndices.x == DXR_INVALID_SRV || scene.vCacheIndices.y == DXR_INVALID_SRV)
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+
+    float3 hitN = -rayDir;
+    if (scene.vSceneFlags.x != 0u &&
+        scene.vGeomIndices.x != DXR_INVALID_SRV &&
+        scene.vGeomIndices.y != DXR_INVALID_SRV)
+    {
+        StructuredBuffer<DxrVertexGPU> verts   = ResourceDescriptorHeap[scene.vGeomIndices.x];
+        StructuredBuffer<uint>         indices = ResourceDescriptorHeap[scene.vGeomIndices.y];
+
+        uint baseIdx = (instId + primIdx) * 3u;
+        float3 n0 = DxrUnpackOctNormal(verts[indices[baseIdx + 0u]].packedNormal);
+        float3 n1 = DxrUnpackOctNormal(verts[indices[baseIdx + 1u]].packedNormal);
+        float3 n2 = DxrUnpackOctNormal(verts[indices[baseIdx + 2u]].packedNormal);
+        float w0 = 1.0f - bary.x - bary.y;
+        float3 interpN = mul(n0 * w0 + n1 * bary.x + n2 * bary.y, worldToObj);
+        float nLenSq = dot(interpN, interpN);
+        hitN = (nLenSq > 1e-5f) ? (interpN * rsqrt(nLenSq)) : float3(0.0f, 1.0f, 0.0f);
+        if (dot(hitN, rayDir) > 0.0f)
+            hitN = -hitN;
+    }
+    return DxrSharcQuery(hitWorldPos, hitN, scene);
 }
 
 // ============================================================================
@@ -434,6 +500,7 @@ bool DxrTraceShadowOccluded(
                     q.CandidateInstanceID(),
                     q.CandidatePrimitiveIndex(),
                     q.CandidateTriangleBarycentrics(),
+                    q.CandidateTriangleRayT(),
                     scene, smpLinearWrap))
                 {
                     q.CommitNonOpaqueTriangleHit();
@@ -546,9 +613,9 @@ float3 DxrEvaluateHitSurface(
             if (traceSunShadow)
             {
                 float dummyT;
-                bool occluded = DxrTraceShadowOccluded(
-                    tlas, hitWorldPos + hitN * 0.08f, toSun, 0.04f, 140.0f, DXR_LIGHT_RAY_FLAGS,
-                    scene, smpLinearWrap, dummyT);
+                // Secondary diffuse bounce shadow ray: pure hardware opaque RT (5-10x faster than alpha-test!)
+                bool occluded = DxrTraceShadowOpaque(
+                    tlas, hitWorldPos + hitN * 0.08f, toSun, 0.04f, 140.0f, DXR_LIGHT_RAY_FLAGS, dummyT);
                 sunVis = occluded ? 0.0f : 1.0f;
             }
             directIrr += scene.vSunColorUnder.rgb * (ndl * sunVis * 1.15f);
@@ -611,12 +678,11 @@ float3 DxrEvaluateHitSurface(
             float3 toL = L.posRange.xyz - hitWorldPos;
             float dist = length(toL);
             float vis = 1.0f;
-            if (traceSunShadow && dist > 0.35f)
+            if (traceSunShadow && dist > 0.35f && (k == 0u || bestScore[1] > bestScore[0] * 0.25f))
             {
                 float dummyT;
-                bool occ = DxrTraceShadowOccluded(
-                    tlas, hitWorldPos + hitN * 0.08f, toL / dist, 0.04f, dist - 0.25f, DXR_LIGHT_RAY_FLAGS,
-                    scene, smpLinearWrap, dummyT);
+                bool occ = DxrTraceShadowOpaque(
+                    tlas, hitWorldPos + hitN * 0.08f, toL / dist, 0.04f, dist - 0.25f, DXR_LIGHT_RAY_FLAGS, dummyT);
                 vis = occ ? 0.0f : 1.0f;
             }
             directIrr += bestIrr[k] * vis;

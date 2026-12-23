@@ -87,31 +87,38 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     float bias = 0.035f + 0.0018f * viewZ;
     float3 origin = worldPos + worldN * bias;
     float radius = vAoParams.x;
+    float invRadius = 1.0f / max(radius, 0.01f);
 
-    const uint spp = (g_quality >= 2u) ? 3u : 2u;
     float occSum = 0.0f;
     float3 bentWorld = worldN * 0.15f;
+    uint tracedSpp = 1u;
 
-    [unroll]
-    for (uint s = 0u; s < 3u; ++s)
+    // Pure hardware RT Core closest-hit traversal (culls thin non-opaque foliage cards so AO stays
+    // crisp without solid card-quad halos and skips expensive per-leaf alpha-test loops!)
+    // Ray 0 (always traced)
+    bool hit0 = false;
     {
-        if (s >= spp)
-            break;
-        float4 rnd = stbnTex.Load(int4((id.x + s * 17u) & 31u, (id.y + s * 11u) & 31u, (g_frameIndex + s * 29u) & 63u, 0));
+        float4 rnd = stbnTex.Load(int4(id.x & 31u, id.y & 31u, g_frameIndex & 63u, 0));
         float phi = rnd.x * 6.2831853f;
         float cosTheta = sqrt(1.0f - rnd.y);
         float sinTheta = sqrt(rnd.y);
-        float3 dir = normalize(t * (cos(phi) * sinTheta) + b * (sin(phi) * sinTheta) + worldN * cosTheta);
+        float sPhi, cPhi;
+        sincos(phi, sPhi, cPhi);
+        float3 dir = normalize(t * (cPhi * sinTheta) + b * (sPhi * sinTheta) + worldN * cosTheta);
 
-        float hitT;
-        SamplerState smpLinearWrap = SamplerDescriptorHeap[asuint(g_scene.vCamPosPad.w)];
-        bool occluded = DxrTraceShadowOccluded(
-            tlas, origin, dir, 0.02f, radius, RAY_FLAG_NONE,
-            g_scene, smpLinearWrap, hitT);
+        RayDesc ray;
+        ray.Origin    = origin;
+        ray.Direction = dir;
+        ray.TMin      = 0.02f;
+        ray.TMax      = radius;
 
-        if (occluded)
+        RayQuery<RAY_FLAG_CULL_NON_OPAQUE> q;
+        q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFFu, ray);
+        q.Proceed();
+        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
         {
-            float atten = 1.0f - saturate(hitT / max(radius, 0.01f));
+            hit0 = true;
+            float atten = 1.0f - saturate(q.CommittedRayT() * invRadius);
             occSum += atten * atten;
             bentWorld += dir * (1.0f - atten);
         }
@@ -121,7 +128,76 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         }
     }
 
-    float ao = saturate(1.0f - (occSum / float(spp)) * vAoParams.y);
+    // Wave-coherent adaptive Ray 1 (High/Ultra): open unoccluded waves skip Ray 1 with zero divergence!
+    bool hit1 = false;
+    bool waveHasOcc0 = (g_quality >= 1u) && WaveActiveAnyTrue(hit0);
+    if (waveHasOcc0)
+    {
+        tracedSpp = 2u;
+        float4 rnd = stbnTex.Load(int4((id.x + 17u) & 31u, (id.y + 11u) & 31u, (g_frameIndex + 29u) & 63u, 0));
+        float phi = rnd.x * 6.2831853f;
+        float cosTheta = sqrt(1.0f - rnd.y);
+        float sinTheta = sqrt(rnd.y);
+        float sPhi, cPhi;
+        sincos(phi, sPhi, cPhi);
+        float3 dir = normalize(t * (cPhi * sinTheta) + b * (sPhi * sinTheta) + worldN * cosTheta);
+
+        RayDesc ray;
+        ray.Origin    = origin;
+        ray.Direction = dir;
+        ray.TMin      = 0.02f;
+        ray.TMax      = radius;
+
+        RayQuery<RAY_FLAG_CULL_NON_OPAQUE> q;
+        q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFFu, ray);
+        q.Proceed();
+        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+        {
+            hit1 = true;
+            float atten = 1.0f - saturate(q.CommittedRayT() * invRadius);
+            occSum += atten * atten;
+            bentWorld += dir * (1.0f - atten);
+        }
+        else
+        {
+            bentWorld += dir;
+        }
+    }
+
+    // Wave-coherent adaptive Ray 2 (Ultra): full 3 SPP on near/mid-field occluded waves (<30m)
+    if (g_quality >= 2u && waveHasOcc0 && WaveActiveAnyTrue((hit0 || hit1) && viewZ < 30.0f))
+    {
+        tracedSpp = 3u;
+        float4 rnd = stbnTex.Load(int4((id.x + 34u) & 31u, (id.y + 22u) & 31u, (g_frameIndex + 58u) & 63u, 0));
+        float phi = rnd.x * 6.2831853f;
+        float cosTheta = sqrt(1.0f - rnd.y);
+        float sinTheta = sqrt(rnd.y);
+        float sPhi, cPhi;
+        sincos(phi, sPhi, cPhi);
+        float3 dir = normalize(t * (cPhi * sinTheta) + b * (sPhi * sinTheta) + worldN * cosTheta);
+
+        RayDesc ray;
+        ray.Origin    = origin;
+        ray.Direction = dir;
+        ray.TMin      = 0.02f;
+        ray.TMax      = radius;
+
+        RayQuery<RAY_FLAG_CULL_NON_OPAQUE> q;
+        q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFFu, ray);
+        q.Proceed();
+        if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+        {
+            float atten = 1.0f - saturate(q.CommittedRayT() * invRadius);
+            occSum += atten * atten;
+            bentWorld += dir * (1.0f - atten);
+        }
+        else
+        {
+            bentWorld += dir;
+        }
+    }
+
+    float ao = saturate(1.0f - (occSum / float(tracedSpp)) * vAoParams.y);
     ao = max(ao, vAoParams.w);
     float3 bentView = normalize(mul(float4(normalize(bentWorld), 0.0f), mView).xyz);
     // .r = linear viewZ (for temporal depth rejection), .gb = bent normal xy, .a = AO visibility
@@ -150,52 +226,59 @@ void CSDenoiseAO(uint3 id : SV_DispatchThreadID)
     const uint isStereo = g_flags & 1u;
     const bool histValid = ((g_flags & 2u) != 0u);
     const bool dlssRR = ((g_flags & 4u) != 0u);
-    float3 centerN = DxrUnpackViewNormal(gpos.xy, isStereo);
 
-    float zTol = max(0.05f, centerZ * 0.025f);
-    float invZTolSq = 1.0f / (zTol * zTol);
-    float sumAo = centerVal.a * 4.0f;
-    float2 sumBent = centerVal.gb * 4.0f;
-    float wSum = 4.0f;
+    float spatialAo = centerVal.a;
+    float2 spatialBent = centerVal.gb;
     float minAo = centerVal.a;
     float maxAo = centerVal.a;
 
-    int stride = dlssRR ? 1 : ((g_quality >= 1u) ? 2 : 1);
-    [unroll]
-    for (int dy = -1; dy <= 1; ++dy)
+    // Open unoccluded waves skip the 9-tap bilateral spatial filter with zero divergence
+    if (!WaveActiveAllTrue(centerVal.a >= 0.995f))
     {
+        float3 centerN = DxrUnpackViewNormal(gpos.xy, isStereo);
+        float zTol = max(0.05f, centerZ * 0.025f);
+        float invZTolSq = 1.0f / (zTol * zTol);
+        float sumAo = centerVal.a * 4.0f;
+        float2 sumBent = centerVal.gb * 4.0f;
+        float wSum = 4.0f;
+
+        int stride = dlssRR ? 1 : ((g_quality >= 1u) ? 2 : 1);
         [unroll]
-        for (int dx = -1; dx <= 1; ++dx)
+        for (int dy = -1; dy <= 1; ++dy)
         {
-            if (dx == 0 && dy == 0)
-                continue;
-            int2 p = clamp(int2(id.xy) + int2(dx, dy) * stride, int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
-            float4 np = posTex.Load(int3(p, 0));
-            if (np.z <= 0.005f)
-                continue;
-            float dz = np.z - centerZ;
-            float wZ = exp(-(dz * dz) * invZTolSq);
-            float3 sN = DxrUnpackViewNormal(np.xy, isStereo);
-            float wN = pow(saturate(dot(centerN, sN)), 6.0f);
-            float wK = (dx == 0 || dy == 0) ? 2.0f : 1.0f;
-            float w = wZ * wN * wK;
-            float4 sv = rawTex.Load(int3(p, 0));
-            if (sv.r > 0.005f)
+            [unroll]
+            for (int dx = -1; dx <= 1; ++dx)
             {
-                sumAo += sv.a * w;
-                sumBent += sv.gb * w;
-                wSum += w;
-                if (wZ > 0.4f)
+                if (dx == 0 && dy == 0)
+                    continue;
+                int2 p = clamp(int2(id.xy) + int2(dx, dy) * stride, int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
+                float4 np = posTex.Load(int3(p, 0));
+                if (np.z <= 0.005f)
+                    continue;
+                float dz = np.z - centerZ;
+                float wZ = exp(-(dz * dz) * invZTolSq);
+                float3 sN = DxrUnpackViewNormal(np.xy, isStereo);
+                float wN = pow(saturate(dot(centerN, sN)), 6.0f);
+                float wK = (dx == 0 || dy == 0) ? 2.0f : 1.0f;
+                float w = wZ * wN * wK;
+                float4 sv = rawTex.Load(int3(p, 0));
+                if (sv.r > 0.005f)
                 {
-                    minAo = min(minAo, sv.a);
-                    maxAo = max(maxAo, sv.a);
+                    sumAo += sv.a * w;
+                    sumBent += sv.gb * w;
+                    wSum += w;
+                    if (wZ > 0.4f)
+                    {
+                        minAo = min(minAo, sv.a);
+                        maxAo = max(maxAo, sv.a);
+                    }
                 }
             }
         }
-    }
 
-    float spatialAo = saturate(sumAo / max(wSum, 1e-4f));
-    float2 spatialBent = sumBent / max(wSum, 1e-4f);
+        spatialAo = saturate(sumAo / max(wSum, 1e-4f));
+        spatialBent = sumBent / max(wSum, 1e-4f);
+    }
 
     if (histValid)
     {
@@ -221,15 +304,9 @@ void CSDenoiseAO(uint3 id : SV_DispatchThreadID)
                 Texture2D<float4> histTex = ResourceDescriptorHeap[g_histSrvIdx];
                 SamplerState smpLinear = SamplerDescriptorHeap[g_smpLinearIdx];
 
-                float2 fPix = prevUv * float2(g_width, g_height) - 0.5f;
-                int2 p0 = clamp(int2(floor(fPix)), int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
-                int2 p1 = min(p0 + int2(1, 1), int2(int(g_width) - 1, int(g_height) - 1));
-                float d00 = histTex.Load(int3(p0.x, p0.y, 0)).r;
-                float d10 = histTex.Load(int3(p1.x, p0.y, 0)).r;
-                float d01 = histTex.Load(int3(p0.x, p1.y, 0)).r;
-                float d11 = histTex.Load(int3(p1.x, p1.y, 0)).r;
-                float minHZ = min(min(d00, d10), min(d01, d11));
-                float maxHZ = max(max(d00, d10), max(d01, d11));
+                float4 hd = histTex.GatherRed(smpLinear, prevUv);
+                float minHZ = min(min(hd.x, hd.y), min(hd.z, hd.w));
+                float maxHZ = max(max(hd.x, hd.y), max(hd.z, hd.w));
                 float hTol = max(0.08f, prevExpectedZ * 0.045f);
                 if (minHZ > 0.005f && abs(minHZ - prevExpectedZ) <= hTol && abs(maxHZ - prevExpectedZ) <= hTol)
                 {

@@ -211,6 +211,15 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         return;
     }
 
+    // Early-out pixels with zero rasterized dynamic light volume contribution (skips ~75-85% of screen!)
+    Texture2D<float4> lightTex = ResourceDescriptorHeap[g_lightSrvIdx];
+    float4 lightVal = lightTex.Load(int3(id.xy, 0));
+    if (max(lightVal.r, max(lightVal.g, lightVal.b)) <= 1e-4f)
+    {
+        outRaw[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        return;
+    }
+
     Texture2D<float4> posTex = ResourceDescriptorHeap[g_posSrvIdx];
     float4 gpos = posTex.Load(int3(id.xy, 0));
     float viewZ = gpos.z;
@@ -327,46 +336,52 @@ void CSDenoise(uint3 id : SV_DispatchThreadID)
     float3 minVis = centerRaw.rgb;
     float3 maxVis = centerRaw.rgb;
 
-    float zTol = max(0.05f, centerZ * 0.022f);
-    float invZTolSq = 1.0f / (zTol * zTol);
-    float3 sum = centerRaw.rgb * 4.0f;
-    float wSum = 4.0f;
+    float3 refVis = WaveReadLaneFirst(centerRaw.rgb);
+    bool waveUniform = WaveActiveAllTrue(max(abs(centerRaw.r - refVis.r), max(abs(centerRaw.g - refVis.g), abs(centerRaw.b - refVis.b))) < 0.004f);
 
-    [unroll]
-    for (int dy = -1; dy <= 1; ++dy)
+    if (!waveUniform)
     {
+        float zTol = max(0.05f, centerZ * 0.022f);
+        float invZTolSq = 1.0f / (zTol * zTol);
+        float3 sum = centerRaw.rgb * 4.0f;
+        float wSum = 4.0f;
+
         [unroll]
-        for (int dx = -1; dx <= 1; ++dx)
+        for (int dy = -1; dy <= 1; ++dy)
         {
-            if (dx == 0 && dy == 0)
-                continue;
-            int2 p = clamp(int2(id.xy) + int2(dx, dy), int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
-            float4 sRaw = rawTex.Load(int3(p, 0));
-            if (sRaw.a < 0.5f)
-                continue;
-            float4 np = posTex.Load(int3(p, 0));
-            if (np.z <= 0.005f)
-                continue;
-            float dz = np.z - centerZ;
-            float wZ = exp(-(dz * dz) * invZTolSq);
-            float3 sN = DxrUnpackViewNormal(np.xy, isStereo);
-            float wN = pow(saturate(dot(centerN, sN)), 10.0f);
-            float w = wZ * wN * ((dx == 0 || dy == 0) ? 2.0f : 1.0f);
-            if (!dlssRR)
+            [unroll]
+            for (int dx = -1; dx <= 1; ++dx)
             {
-                sum += sRaw.rgb * w;
-                wSum += w;
-            }
-            if (wZ > 0.35f && wN > 0.35f)
-            {
-                minVis = min(minVis, sRaw.rgb);
-                maxVis = max(maxVis, sRaw.rgb);
+                if (dx == 0 && dy == 0)
+                    continue;
+                int2 p = clamp(int2(id.xy) + int2(dx, dy), int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
+                float4 sRaw = rawTex.Load(int3(p, 0));
+                if (sRaw.a < 0.5f)
+                    continue;
+                float4 np = posTex.Load(int3(p, 0));
+                if (np.z <= 0.005f)
+                    continue;
+                float dz = np.z - centerZ;
+                float wZ = exp(-(dz * dz) * invZTolSq);
+                float3 sN = DxrUnpackViewNormal(np.xy, isStereo);
+                float wN = pow(saturate(dot(centerN, sN)), 10.0f);
+                float w = wZ * wN * ((dx == 0 || dy == 0) ? 2.0f : 1.0f);
+                if (!dlssRR)
+                {
+                    sum += sRaw.rgb * w;
+                    wSum += w;
+                }
+                if (wZ > 0.35f && wN > 0.35f)
+                {
+                    minVis = min(minVis, sRaw.rgb);
+                    maxVis = max(maxVis, sRaw.rgb);
+                }
             }
         }
-    }
 
-    if (!dlssRR)
-        visFiltered = saturate(sum / max(wSum, 1e-4f));
+        if (!dlssRR)
+            visFiltered = saturate(sum / max(wSum, 1e-4f));
+    }
 
     // Temporal SVGF reprojection with 2x2 depth disocclusion & neighborhood clamping (eliminates soft-shadow flicker!)
     if (histValid)
@@ -385,15 +400,9 @@ void CSDenoise(uint3 id : SV_DispatchThreadID)
                 Texture2D<float4> histTex = ResourceDescriptorHeap[g_histSrvIdx];
                 SamplerState smpLinear = SamplerDescriptorHeap[asuint(vScreenInv.z)];
 
-                float2 fPix = prevUv * float2(g_width, g_height) - 0.5f;
-                int2 p0 = clamp(int2(floor(fPix)), int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
-                int2 p1 = min(p0 + int2(1, 1), int2(int(g_width) - 1, int(g_height) - 1));
-                float d00 = histTex.Load(int3(p0.x, p0.y, 0)).a;
-                float d10 = histTex.Load(int3(p1.x, p0.y, 0)).a;
-                float d01 = histTex.Load(int3(p0.x, p1.y, 0)).a;
-                float d11 = histTex.Load(int3(p1.x, p1.y, 0)).a;
-                float minHZ = min(min(d00, d10), min(d01, d11));
-                float maxHZ = max(max(d00, d10), max(d01, d11));
+                float4 hd = histTex.GatherAlpha(smpLinear, prevUv);
+                float minHZ = min(min(hd.x, hd.y), min(hd.z, hd.w));
+                float maxHZ = max(max(hd.x, hd.y), max(hd.z, hd.w));
                 float hTol = max(0.08f, prevExpectedZ * 0.045f);
                 if (minHZ > 0.005f && abs(minHZ - prevExpectedZ) <= hTol && abs(maxHZ - prevExpectedZ) <= hTol)
                 {

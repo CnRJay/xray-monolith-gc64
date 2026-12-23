@@ -415,7 +415,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                 {
                     if (DxrAlphaTestCandidate(
                         q.CandidateInstanceID(), q.CandidatePrimitiveIndex(),
-                        q.CandidateTriangleBarycentrics(), g_scene, smpLinearWrap))
+                        q.CandidateTriangleBarycentrics(), q.CandidateTriangleRayT(), g_scene, smpLinearWrap))
                     {
                         q.CommitNonOpaqueTriangleHit();
                     }

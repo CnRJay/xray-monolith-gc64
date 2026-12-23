@@ -111,29 +111,30 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         originBase = worldPos + worldN * bias;
     }
 
-    uint spp = isHud ? 1u : ((g_quality >= 2u) ? 2u : 1u);
+    SamplerState smpLinearWrap = SamplerDescriptorHeap[asuint(g_scene.vCamPosPad.w)];
+    float maxTraceT = min(220.0f, vParams.x);
 
+    // Ray 0 (always traced)
     float visSum = 0.0f;
     float hitDistSum = 0.0f;
     float hitCount = 0.0f;
+    uint tracedSpp = 1u;
 
-    [unroll]
-    for (uint s = 0u; s < 2u; ++s)
+    bool occ0 = false;
     {
-        if (s >= spp)
-            break;
-        float2 xi = stbnTex.Load(int4((id.x + s * 13u) & 31u, (id.y + s * 23u) & 31u, (g_frameIndex + s * 17u) & 63u, 0)).xy;
+        float2 xi = stbnTex.Load(int4(id.x & 31u, id.y & 31u, g_frameIndex & 63u, 0)).xy;
         float angle = xi.x * 6.2831853f;
         float r = sqrt(xi.y) * vSunDirWorld.w;
-        float3 rayDir = normalize(toSun + (t * cos(angle) + b * sin(angle)) * r);
+        float sA, cA;
+        sincos(angle, sA, cA);
+        float3 rayDir = normalize(toSun + (t * cA + b * sA) * r);
 
         float hitT;
-        SamplerState smpLinearWrap = SamplerDescriptorHeap[asuint(g_scene.vCamPosPad.w)];
-        bool occluded = DxrTraceShadowOccluded(
-            tlas, originBase + rayDir * 0.02f, rayDir, 0.01f, min(220.0f, vParams.x), DXR_LIGHT_RAY_FLAGS,
+        occ0 = DxrTraceShadowOccluded(
+            tlas, originBase + rayDir * 0.02f, rayDir, 0.01f, maxTraceT, DXR_LIGHT_RAY_FLAGS,
             g_scene, smpLinearWrap, hitT);
 
-        if (occluded)
+        if (occ0)
         {
             visSum += (1.0f - vParams.y);
             hitDistSum += hitT;
@@ -145,7 +146,38 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         }
     }
 
-    float vis = visSum / float(spp);
+    // Wave-coherent penumbra-adaptive Ray 1 (Ultra):
+    // Full 2 SPP on every shadow boundary, foliage edge, and penumbra tile;
+    // uniformly sunlit or deep-umbra 8x4 waves skip Ray 1 with zero warp divergence!
+    bool waveHasEdge = (g_quality >= 2u) && WaveActiveAnyTrue(!isHud && occ0) && WaveActiveAnyTrue(!isHud && !occ0);
+    if (!isHud && waveHasEdge)
+    {
+        tracedSpp = 2u;
+        float2 xi = stbnTex.Load(int4((id.x + 13u) & 31u, (id.y + 23u) & 31u, (g_frameIndex + 17u) & 63u, 0)).xy;
+        float angle = xi.x * 6.2831853f;
+        float r = sqrt(xi.y) * vSunDirWorld.w;
+        float sA, cA;
+        sincos(angle, sA, cA);
+        float3 rayDir = normalize(toSun + (t * cA + b * sA) * r);
+
+        float hitT;
+        bool occ1 = DxrTraceShadowOccluded(
+            tlas, originBase + rayDir * 0.02f, rayDir, 0.01f, maxTraceT, DXR_LIGHT_RAY_FLAGS,
+            g_scene, smpLinearWrap, hitT);
+
+        if (occ1)
+        {
+            visSum += (1.0f - vParams.y);
+            hitDistSum += hitT;
+            hitCount += 1.0f;
+        }
+        else
+        {
+            visSum += 1.0f;
+        }
+    }
+
+    float vis = visSum / float(tracedSpp);
     float normHitDist = (hitCount > 0.0f) ? saturate((hitDistSum / hitCount) / 14.0f) : 0.35f;
     outTex[id.xy] = float4(vis, viewZ, normHitDist, 1.0f);
 }
@@ -159,7 +191,6 @@ void CSTemporal(uint3 id : SV_DispatchThreadID)
     if (id.x >= g_width || id.y >= g_height)
         return;
 
-    Texture2D<float4> posTex = ResourceDescriptorHeap[g_posSrvIdx];
     Texture2D<float4> rawTex = ResourceDescriptorHeap[g_inRawSrvIdx];
     RWTexture2D<float4> outTex = ResourceDescriptorHeap[g_outUavIdx];
 
@@ -212,16 +243,10 @@ void CSTemporal(uint3 id : SV_DispatchThreadID)
     Texture2D<float4> histTex = ResourceDescriptorHeap[g_histSrvIdx];
     SamplerState smpLinear = SamplerDescriptorHeap[g_smpLinearIdx];
 
-    // Check 2x2 depth consistency in history buffer to prevent trailing across disocclusions
-    float2 fPix = prevUv * float2(g_width, g_height) - 0.5f;
-    int2 p0 = clamp(int2(floor(fPix)), int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
-    int2 p1 = min(p0 + int2(1, 1), int2(int(g_width) - 1, int(g_height) - 1));
-    float d00 = histTex.Load(int3(p0.x, p0.y, 0)).g;
-    float d10 = histTex.Load(int3(p1.x, p0.y, 0)).g;
-    float d01 = histTex.Load(int3(p0.x, p1.y, 0)).g;
-    float d11 = histTex.Load(int3(p1.x, p1.y, 0)).g;
-    float minHZ = min(min(d00, d10), min(d01, d11));
-    float maxHZ = max(max(d00, d10), max(d01, d11));
+    // Check 2x2 depth consistency in history buffer with single GatherGreen op
+    float4 hd = histTex.GatherGreen(smpLinear, prevUv);
+    float minHZ = min(min(hd.x, hd.y), min(hd.z, hd.w));
+    float maxHZ = max(max(hd.x, hd.y), max(hd.z, hd.w));
     float zTol = max(0.08f, prevExpectedZ * 0.045f);
     if (minHZ <= 0.005f || abs(minHZ - prevExpectedZ) > zTol || abs(maxHZ - prevExpectedZ) > zTol)
     {
@@ -229,26 +254,31 @@ void CSTemporal(uint3 id : SV_DispatchThreadID)
         return;
     }
 
-    // Compute 3x3 local mean & variance for responsive clamping
-    float m1 = 0.0f, m2 = 0.0f, wN = 0.0f;
-    [unroll]
-    for (int dy = -1; dy <= 1; ++dy)
+    // Compute 3x3 local mean & variance (skip 9-tap loop on wave-uniform sunlit/umbra tiles)
+    float mean = cur.r;
+    float stdDev = 0.0f;
+    if (!WaveActiveAllTrue(abs(cur.r - WaveReadLaneFirst(cur.r)) < 0.004f))
     {
+        float m1 = 0.0f, m2 = 0.0f, wN = 0.0f;
         [unroll]
-        for (int dx = -1; dx <= 1; ++dx)
+        for (int dy = -1; dy <= 1; ++dy)
         {
-            int2 q = clamp(int2(id.xy) + int2(dx, dy), int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
-            float4 s = rawTex.Load(int3(q, 0));
-            if (s.g > 0.005f && abs(s.g - centerZ) < max(0.08f, centerZ * 0.035f))
+            [unroll]
+            for (int dx = -1; dx <= 1; ++dx)
             {
-                m1 += s.r;
-                m2 += s.r * s.r;
-                wN += 1.0f;
+                int2 q = clamp(int2(id.xy) + int2(dx, dy), int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
+                float4 s = rawTex.Load(int3(q, 0));
+                if (s.g > 0.005f && abs(s.g - centerZ) < max(0.08f, centerZ * 0.035f))
+                {
+                    m1 += s.r;
+                    m2 += s.r * s.r;
+                    wN += 1.0f;
+                }
             }
         }
+        mean = (wN > 0.5f) ? (m1 / wN) : cur.r;
+        stdDev = sqrt(max((wN > 0.5f ? (m2 / wN) : cur.r * cur.r) - mean * mean, 0.0f));
     }
-    float mean = (wN > 0.5f) ? (m1 / wN) : cur.r;
-    float stdDev = sqrt(max((wN > 0.5f ? (m2 / wN) : cur.r * cur.r) - mean * mean, 0.0f));
     float clampMin = saturate(mean - 1.35f * stdDev - 0.06f);
     float clampMax = saturate(mean + 1.35f * stdDev + 0.06f);
 
@@ -289,7 +319,7 @@ void CSDenoise(uint3 id : SV_DispatchThreadID)
     const bool dlssRR = ((g_flags & 4u) != 0u);
     float outVis = saturate(centerVal.r);
 
-    if (!dlssRR)
+    if (!dlssRR && !WaveActiveAllTrue(abs(centerVal.r - WaveReadLaneFirst(centerVal.r)) < 0.004f))
     {
         float3 centerN = DxrUnpackViewNormal(gpos.xy, isStereo);
         // Contact hardening: tight 1px stride near occluder, wider 2px stride for distant soft penumbra
