@@ -25,7 +25,6 @@ int ps_r5_debug_layer = 0;
 int ps_r5_async_compute = 1;
 int ps_r5_async_ao_gi = 1;
 int ps_r5_mesh_shaders = 1;
-int ps_r5_mesh_zprepass = 0;
 int ps_r5_enhanced_barriers = 1;
 int ps_r5_directstorage = 1;
 int ps_r5_mt_cmdlist = 1;
@@ -77,10 +76,10 @@ namespace
 				dxrReady, dxrTris, dxrBytes, dxrShDisp, dxrAoDisp, &dxrReflDisp, &dxrGiDisp,
 				&dxrSharcDisp, &dxrDynLDisp, &dxrDynInsts, &dxrMatCount);
 
-			u32 mCs = 0, mHw = 0, mVis = 0, mHwDisp = 0, mZPreDisp = 0;
+			u32 mCs = 0, mHw = 0, mVis = 0, mHwDisp = 0;
 			u32 mIndBatches = 0, mIndMerged = 0;
 			bool mHwReady = false;
-			CMeshletManagerDX12::Instance().GetTelemetry(mCs, mHw, mVis, mHwReady, mHwDisp, &mZPreDisp, &mIndBatches, &mIndMerged);
+			CMeshletManagerDX12::Instance().GetTelemetry(mCs, mHw, mVis, mHwReady, mHwDisp, &mIndBatches, &mIndMerged);
 
 			Msg("* [DX12 R5] GPU: %s", caps.adapterName);
 			Msg("* [DX12 R5] Resolution: %ux%u | BackBuffers: %u | Tearing: %d | HDR10: %s (Capable=%d)",
@@ -114,8 +113,8 @@ namespace
 			Msg("* [DX12 R5] DXR 1.1: %s (%u tris, %u mats, %.1f MB, sh=%u ao=%u refl=%u gi=%u sharc=%u dynL=%u dynInst=%u)",
 				(dxrReady && ps_r5_dxr) ? "ACTIVE" : "OFF", dxrTris, dxrMatCount, double(dxrBytes) / (1024.0 * 1024.0),
 				dxrShDisp, dxrAoDisp, dxrReflDisp, dxrGiDisp, dxrSharcDisp, dxrDynLDisp, dxrDynInsts);
-			Msg("* [DX12 R5] Meshlets: %u CS / %u HW AS+MS (%u visuals, HW_MS=%s, shDisp=%u, zPreDisp=%u, GPU_MultiDraw=%s batches=%u merged=%u)",
-				mCs, mHw, mVis, mHwReady ? "READY" : "CS_FALLBACK", mHwDisp, mZPreDisp,
+			Msg("* [DX12 R5] Meshlets: %u CS / %u HW AS+MS (%u visuals, HW_MS=%s, shDisp=%u, GPU_MultiDraw=%s batches=%u merged=%u)",
+				mCs, mHw, mVis, mHwReady ? "READY" : "CS_FALLBACK", mHwDisp,
 				ps_r5_gpu_driven_gbuf ? "ON" : "OFF", mIndBatches, mIndMerged);
 			Msg("* [DX12 R5] Upscalers: NVIDIA DLSS-RR=%s DLSS-G=%s | AMD FSR: %s (FG=%s) | DXC SM 6.6: %s (%s)",
 				CStreamlineManager::Instance().IsDlssRRActive() ? "ACTIVE" : (CStreamlineManager::Instance().IsDlssRRSupported() ? "READY" : "OFF"),
@@ -170,7 +169,6 @@ void xrRenderR5_initconsole()
 	CMD4(CCC_Integer, "r5_async_compute", &ps_r5_async_compute, 0, 1);
 	CMD4(CCC_Integer, "r5_async_ao_gi", &ps_r5_async_ao_gi, 0, 1);
 	CMD4(CCC_Integer, "r5_mesh_shaders", &ps_r5_mesh_shaders, 0, 1);
-	CMD4(CCC_Integer, "r5_mesh_zprepass", &ps_r5_mesh_zprepass, 0, 1);
 	CMD4(CCC_Integer, "r5_enhanced_barriers", &ps_r5_enhanced_barriers, 0, 1);
 	CMD4(CCC_Integer, "r5_directstorage", &ps_r5_directstorage, 0, 1);
 	CMD4(CCC_Integer, "r5_mt_cmdlist", &ps_r5_mt_cmdlist, 0, 1);

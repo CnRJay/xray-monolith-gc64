@@ -10,7 +10,6 @@ extern int ps_r5_debug_layer;
 extern int ps_r5_async_compute;
 extern int ps_r5_async_ao_gi;
 extern int ps_r5_mesh_shaders;
-extern int ps_r5_mesh_zprepass;
 extern int ps_r5_enhanced_barriers;
 extern int ps_r5_directstorage;
 extern int ps_r5_mt_cmdlist;

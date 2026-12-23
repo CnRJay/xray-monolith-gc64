@@ -62,23 +62,6 @@ public:
 		const Fvector& lightDir,
 		bool enableConeCull);
 
-	// Tier 1: Hardware AS/MS Mesh Shader Main G-Buffer depth Z-prepass (Early-Z overdraw rejection while keeping 100% mod PS compat)
-	bool DispatchGBufferZPrepassMeshShaders(
-		ID3DDepthStencilView* depthDsv,
-		u32 width,
-		u32 height,
-		const Fmatrix& viewProj,
-		const Fvector& camPos,
-		const xrDX12::NativePass::SSrvBind& prevHiZBind,
-		const Fmatrix& prevView,
-		const Fmatrix& prevProj,
-		const Fmatrix& prevViewProj,
-		u32 hizWidth,
-		u32 hizHeight,
-		u32 hizMipCount,
-		bool enableHiZ,
-		bool enableConeCull);
-
 	// Tier 2: Universal DX12 Compute Cluster Culler + ExecuteIndirect (G-Buffer & shadow fallback)
 	bool DispatchCull(
 		const Fmatrix& viewProj,
@@ -121,14 +104,13 @@ public:
 	void DumpStats();
 	void GetTelemetry(
 		u32& outMeshlets, u32& outHwMeshlets, u32& outVisuals, bool& outHwReady, u32& outHwDispatches,
-		u32* outZPrepassDispatches = nullptr, u32* outIndirectBatches = nullptr, u32* outIndirectMerged = nullptr) const
+		u32* outIndirectBatches = nullptr, u32* outIndirectMerged = nullptr) const
 	{
 		outMeshlets = m_meshletCount;
 		outHwMeshlets = m_hwMeshletCount;
 		outVisuals = m_visualCount;
 		outHwReady = IsHwMeshShadersReady();
 		outHwDispatches = m_hwMeshDispatchCount;
-		if (outZPrepassDispatches) *outZPrepassDispatches = m_hwZPrepassDispatchCount;
 		if (outIndirectBatches) *outIndirectBatches = m_indirectBatchesSubmitted;
 		if (outIndirectMerged) *outIndirectMerged = m_indirectDrawsMerged;
 	}
@@ -208,7 +190,6 @@ private:
 	u32 m_totalIndices = 0;
 	u32 m_buildTimeMs = 0;
 	u32 m_hwMeshDispatchCount = 0;
-	u32 m_hwZPrepassDispatchCount = 0;
 	u32 m_indirectBatchesSubmitted = 0;
 	u32 m_indirectDrawsMerged = 0;
 

@@ -1286,26 +1286,6 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 			const bool hasPrevHiZ = (ng && ng->HasPrevHiZ() && ps_r4_meshlets_hiz != 0);
 			const auto prevHiZBind = hasPrevHiZ ? ng->GetHiZSrvBind() : xrDX12::NativePass::SSrvBind::Null();
 
-			// Tier 1: Hardware AS/MS Mesh Shader Depth Z-Prepass cuts G-Buffer pixel shader overdraw via Early-Z
-			if (ps_r5_mesh_shaders && ps_r5_mesh_zprepass && Target->baseZB)
-			{
-				CMeshletManagerDX12::Instance().DispatchGBufferZPrepassMeshShaders(
-					Target->baseZB,
-					Target->Width,
-					Target->Height,
-					Device.m_rt_view.mFullTransform,
-					Device.m_rt_view.vCameraPosition,
-					prevHiZBind,
-					hasPrevHiZ ? ng->GetPrevView() : Fidentity,
-					hasPrevHiZ ? ng->GetPrevProj() : Fidentity,
-					hasPrevHiZ ? ng->GetPrevViewProj() : Fidentity,
-					hasPrevHiZ ? ng->GetWidth() : 0u,
-					hasPrevHiZ ? ng->GetHeight() : 0u,
-					hasPrevHiZ ? ng->GetHiZMipCount() : 0u,
-					hasPrevHiZ,
-					ps_r4_meshlets_cone != 0);
-			}
-
 			// Tier 2: CS Meshlet Cluster Culler + ExecuteIndirect for ModCompat G-Buffer pixel shaders
 			CMeshletManagerDX12::Instance().DispatchCull(
 				Device.m_rt_view.mFullTransform,
@@ -1659,22 +1639,18 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 				dxDev.FlushBarriers(mainCmd);
 			}
 
-			uint32_t activeSlots[2]{};
-			uint32_t activeCount = 0;
-			ID3D12GraphicsCommandList* worker0 = nullptr;
-			ID3D12GraphicsCommandList* worker1 = wantDxrAo ? dxDev.BeginWorkerCommandList(1) : nullptr;
+			const uint32_t workerSlot = 0;
+			ID3D12GraphicsCommandList* workerCmd = dxDev.BeginWorkerCommandList(workerSlot);
 
 			tbb::task_group mtCmdTasks;
-			(void)worker0;
-			if (worker1)
+			if (workerCmd)
 			{
-				activeSlots[activeCount++] = 1;
 				auto* stbn = Target->m_native_gfx->GetSTBNTex();
 				const SR5ViewContext vc = Target->m_native_gfx->GetViewContext();
-				mtCmdTasks.run([posRt, mvRt, stbn, vc, prevVP, prevValid, dlssRRActive, w = Target->Width, h = Target->Height, worker1]()
+				mtCmdTasks.run([posRt, mvRt, stbn, vc, prevVP, prevValid, dlssRRActive, w = Target->Width, h = Target->Height, workerCmd, workerSlot]()
 				{
-					CDxrManagerDX12::Instance().DispatchRayTracedAO(posRt, mvRt, stbn, vc, prevVP, prevValid, dlssRRActive, w, h, worker1);
-					xrDX12::CDx12Device::Instance().EndWorkerCommandList(1);
+					CDxrManagerDX12::Instance().DispatchRayTracedAO(posRt, mvRt, stbn, vc, prevVP, prevValid, dlssRRActive, w, h, workerCmd);
+					xrDX12::CDx12Device::Instance().EndWorkerCommandList(workerSlot);
 				});
 			}
 
@@ -1696,8 +1672,8 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 			}
 
 			mtCmdTasks.wait();
-			if (activeCount > 0)
-				dxDev.SubmitWorkerCommandLists(activeSlots, activeCount);
+			if (workerCmd)
+				dxDev.SubmitWorkerCommandLists(&workerSlot, 1);
 		}
 		else
 		{

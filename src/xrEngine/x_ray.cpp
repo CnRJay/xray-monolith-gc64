@@ -424,10 +424,7 @@ static void migrateUserConfig()
 	}
 	if (psEngineCfgVer < 12)
 	{
-		// Disable DX12 Mesh Shader G-Buffer Z-Prepass by default: DXIL ms_6_6 and FXC vs_5_0 are not
-		// strictly position-invariant across triangle silhouettes, causing 1px skybox pinholes on
-		// doorways/windows during camera motion. Hardware Mesh Shaders remain ON for sun shadow cascades.
-		migrateCvar("r5_mesh_zprepass", "0");
+		// v12: Legacy DX12 migration slot (r5_mesh_zprepass removed).
 		psEngineCfgVer = 12;
 	}
 
@@ -470,7 +467,6 @@ static void migrateUserConfig()
 	if (psEngineCfgVer < 17)
 	{
 		// v17: Ensure users who migrated through DX11 v16 also receive DX12 defaults.
-		migrateCvar("r5_mesh_zprepass", "0");
 		migrateCvar("r5_dxr_dyn_lights", "0");
 		psEngineCfgVer = 17;
 	}
