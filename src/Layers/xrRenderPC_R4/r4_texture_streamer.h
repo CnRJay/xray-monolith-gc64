@@ -71,6 +71,8 @@ public:
 	// Console command helper (`r4_tex_stream_dump`)
 	void DumpStats();
 
+	static bool IsStreamableName(LPCSTR lowerName, int& outPriorityBoost);
+
 private:
 	CTextureStreamer() = default;
 	~CTextureStreamer();
@@ -154,7 +156,6 @@ private:
 	void WorkerLoop();
 	void PollDxgiVramBudget(u32 curFrame);
 
-	static bool IsStreamableName(LPCSTR lowerName, int& outPriorityBoost);
 	static bool ResolveDdsPath(LPCSTR rawName, string_path& outResolved);
 	static u32 MipBytes(const SStreamEntry& e, u32 firstMip);
 	static void UpdateNeed(SStreamEntry& e, u32 curFrame);

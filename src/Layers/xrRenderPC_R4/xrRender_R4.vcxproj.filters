@@ -231,6 +231,12 @@
     <ClInclude Include="r4_texture_streamer.h">
       <Filter>Core</Filter>
     </ClInclude>
+    <ClInclude Include="r4_texture_compressor.h">
+      <Filter>Core</Filter>
+    </ClInclude>
+    <ClInclude Include="bc7_encoder.h">
+      <Filter>Core</Filter>
+    </ClInclude>
     <ClInclude Include="r4_gpu_grass_cull.h">
       <Filter>Core</Filter>
     </ClInclude>
@@ -1607,6 +1613,9 @@
       <Filter>Core</Filter>
     </ClCompile>
     <ClCompile Include="r4_texture_streamer.cpp">
+      <Filter>Core</Filter>
+    </ClCompile>
+    <ClCompile Include="r4_texture_compressor.cpp">
       <Filter>Core</Filter>
     </ClCompile>
     <ClCompile Include="r4_gpu_grass_cull.cpp">

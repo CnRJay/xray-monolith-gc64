@@ -14,6 +14,7 @@
 #include "../xrRender/dxRenderDeviceRender.h"
 #if defined(USE_DX11)
 #include "../xrRenderPC_R4/r4_image_io.h"
+#include "../xrRenderPC_R4/r4_texture_compressor.h"
 #endif
 
 // #include "std_classes.h"
@@ -430,6 +431,15 @@ ID3DBaseTexture* CRender::texture_load(LPCSTR fRName, u32& ret_msize, bool bStag
 _DDS:
 	{
 		// Load and get header
+#ifdef USE_DX11
+		{
+			string_path fnLower;
+			xr_strcpy(fnLower, fn);
+			strlwr(fnLower);
+			if (ID3D11Texture2D* cached = CTextureCompressor::Instance().Load(fn, get_texture_load_lod(fnLower), bStaging, ret_msize))
+				return cached;
+		}
+#endif
 
 		S = FS.r_open(fn);
 #ifdef DEBUG
@@ -439,6 +449,7 @@ _DDS:
 		R_ASSERT(S);
 #ifdef USE_DX11
 		{
+			CTextureCompressor::Instance().Consider(fn, fname, S->pointer(), S->length());
 			string_path fnLower;
 			xr_strcpy(fnLower, fn);
 			strlwr(fnLower);

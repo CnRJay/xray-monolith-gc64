@@ -3,6 +3,7 @@
 #if defined(USE_DX11)
 
 #include "r4_texture_streamer.h"
+#include "r4_texture_compressor.h"
 #include "../xrRender/SH_Texture.h"
 #include "../xrRender/xrRender_console.h"
 #include "../xrRenderDX10/StateManager/dx10ShaderResourceStateCache.h"
@@ -266,6 +267,7 @@ void CTextureStreamer::EnsureWorkerStarted()
 
 void CTextureStreamer::DrainAndShutdown()
 {
+	CTextureCompressor::Instance().Shutdown();
 	if (m_workerRunning.load(std::memory_order_acquire))
 	{
 		{
@@ -697,10 +699,18 @@ bool CTextureStreamer::TryLoadTexture(
 	xr_strcpy(lodPath, resolvedPath);
 	xr_strlwr(lodPath);
 
+	const bool compressed = CTextureCompressor::Instance().Redirect(resolvedPath);
 	SDdsSource src(resolvedPath);
 	SDdsInfo info{};
 	if (!ParseDdsHeader(src, info))
 		return false;
+	if (!compressed && info.mips[0].rowPitch == info.width * 4)
+	{
+		u8 header[148];
+		if (src.Read(0, sizeof(header), header))
+			CTextureCompressor::Instance().Consider(resolvedPath, lowerName, header, sizeof(header));
+	}
+
 	const u32 minAllowedMip = u32(clampr(get_texture_load_lod(lodPath), 0, int(info.mipCount) - 1));
 
 	const u32 targetTailRes = u32(clampr(ps_r4_tex_stream_tail_res, 64, 256));

@@ -582,6 +582,8 @@
     <ClInclude Include="r4_native_graphics.h" />
     <ClInclude Include="r4_shader_cache.h" />
     <ClInclude Include="r4_texture_streamer.h" />
+    <ClInclude Include="r4_texture_compressor.h" />
+    <ClInclude Include="bc7_encoder.h" />
     <ClInclude Include="r4_gpu_grass_cull.h" />
     <ClInclude Include="r4_meshlet_culler.h" />
     <ClInclude Include="r4_image_io.h" />
@@ -839,6 +841,7 @@
     <ClCompile Include="r4_native_graphics.cpp" />
     <ClCompile Include="r4_shader_cache.cpp" />
     <ClCompile Include="r4_texture_streamer.cpp" />
+    <ClCompile Include="r4_texture_compressor.cpp" />
     <ClCompile Include="r4_gpu_grass_cull.cpp" />
     <ClCompile Include="r4_meshlet_culler.cpp" />
     <ClCompile Include="r4_image_io.cpp" />
