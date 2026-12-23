@@ -30,6 +30,7 @@ int ps_r5_directstorage = 1;
 int ps_r5_mt_cmdlist = 1;
 int ps_r5_dxr = 0;
 int ps_r5_dxr_shadows = 1;
+int ps_r5_dxr_sun_replace = 1;
 int ps_r5_dxr_ao = 0;
 int ps_r5_dxr_reflections = 1;
 int ps_r5_dxr_gi = 1;
@@ -177,6 +178,7 @@ void xrRenderR5_initconsole()
 	CMD4(CCC_Integer, "r5_mt_cmdlist", &ps_r5_mt_cmdlist, 0, 1);
 	CMD4(CCC_Integer, "r5_dxr", &ps_r5_dxr, 0, 1);
 	CMD4(CCC_Integer, "r5_dxr_shadows", &ps_r5_dxr_shadows, 0, 1);
+	CMD4(CCC_Integer, "r5_dxr_sun_replace", &ps_r5_dxr_sun_replace, 0, 1);
 	CMD4(CCC_Integer, "r5_dxr_ao", &ps_r5_dxr_ao, 0, 1);
 	CMD4(CCC_Integer, "r5_dxr_reflections", &ps_r5_dxr_reflections, 0, 1);
 	CMD4(CCC_Integer, "r5_dxr_gi", &ps_r5_dxr_gi, 0, 1);

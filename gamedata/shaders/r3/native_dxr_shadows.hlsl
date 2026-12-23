@@ -26,7 +26,7 @@ cbuffer DxrRootIndices : register(b0)
     uint g_smpLinearIdx;    // Linear clamp sampler index
     uint g_flags;           // bit0=stereoNormals, bit1=historyValid, bit2=dlssRR, bit3=step2
     uint g_quality;         // 0=Perf, 1=High, 2=Ultra
-    uint g_pad0;
+    uint g_contactSrvIdx;   // Optional Hi-Z Contact Shadow SRV (DXR_INVALID_SRV if unused; grounds grass & HUD)
     uint g_pad1;
 };
 
@@ -67,15 +67,12 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     }
 
     float4 mv = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    bool isHud = false;
     if (g_hasMv != 0u)
     {
         Texture2D<float4> mvTex = ResourceDescriptorHeap[g_mvSrvIdx];
         mv = mvTex.Load(int3(id.xy, 0));
-        if (DxrIsHudTag(mv.b))
-        {
-            outTex[id.xy] = float4(1.0f, -viewZ, 0.0f, 0.0f);
-            return;
-        }
+        isHud = DxrIsHudTag(mv.b);
     }
 
     const uint isStereo = g_flags & 1u;
@@ -83,11 +80,10 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     float3 viewPos = DxrReconstructViewPos(uv, viewZ, vProjParams);
     float3 viewN = DxrUnpackViewNormal(gpos.xy, isStereo);
 
-    float3 worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
     float3 worldN = normalize(mul(float4(viewN, 0.0f), mInvView).xyz);
 
     float3 toSun = normalize(vSunDirWorld.xyz);
-    if (dot(worldN, toSun) <= 0.015f)
+    if (!isHud && dot(worldN, toSun) <= 0.015f)
     {
         outTex[id.xy] = float4(1.0f, viewZ, 0.0f, 0.0f);
         return;
@@ -99,11 +95,23 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     float3 t, b;
     DxrBuildOrthonormalBasis(toSun, t, b);
 
-    float nDotL = saturate(dot(worldN, toSun));
-    float bias = (0.045f + 0.0022f * viewZ) * (1.0f + (1.0f - nDotL) * 1.5f);
-    float3 originBase = worldPos + worldN * bias;
+    float3 originBase;
+    if (isHud)
+    {
+        // Trace HUD sun shadows from camera world position so weapons smoothly darken under roofs/trees
+        float3 camPos = mInvView[3].xyz;
+        float3 camFwd = normalize(mInvView[2].xyz);
+        originBase = camPos + camFwd * 0.16f + worldN * 0.08f;
+    }
+    else
+    {
+        float3 worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
+        float nDotL = saturate(dot(worldN, toSun));
+        float bias = (0.045f + 0.0022f * viewZ) * (1.0f + (1.0f - nDotL) * 1.5f);
+        originBase = worldPos + worldN * bias;
+    }
 
-    uint spp = (g_quality >= 2u) ? 2u : 1u;
+    uint spp = isHud ? 1u : ((g_quality >= 2u) ? 2u : 1u);
 
     float visSum = 0.0f;
     float hitDistSum = 0.0f;
@@ -173,15 +181,17 @@ void CSTemporal(uint3 id : SV_DispatchThreadID)
 
     float2 mvXY = float2(0.0f, 0.0f);
     bool isSkinned = false;
+    bool isHud = false;
     if (g_hasMv != 0u)
     {
         Texture2D<float4> mvTex = ResourceDescriptorHeap[g_mvSrvIdx];
         float4 mv = mvTex.Load(int3(id.xy, 0));
         mvXY = mv.xy;
         isSkinned = DxrIsSkinnedTag(mv.b);
+        isHud = DxrIsHudTag(mv.b);
     }
 
-    if (isSkinned)
+    if (isSkinned || isHud)
     {
         outTex[id.xy] = float4(cur.r, centerZ, cur.b, 1.0f);
         return;
@@ -277,44 +287,63 @@ void CSDenoise(uint3 id : SV_DispatchThreadID)
 
     const uint isStereo = g_flags & 1u;
     const bool dlssRR = ((g_flags & 4u) != 0u);
-    if (dlssRR)
+    float outVis = saturate(centerVal.r);
+
+    if (!dlssRR)
     {
-        // DLSS Ray Reconstruction denoises penumbras directly in Transformer space; minimal 1-tap passthrough!
-        outTex[id.xy] = saturate(centerVal.r);
-        return;
+        float3 centerN = DxrUnpackViewNormal(gpos.xy, isStereo);
+        // Contact hardening: tight 1px stride near occluder, wider 2px stride for distant soft penumbra
+        int stride = (centerVal.b > 0.32f && g_quality >= 1u) ? 2 : 1;
+        float zTol = max(0.05f, centerZ * 0.022f);
+        float invZTolSq = 1.0f / (zTol * zTol);
+
+        float sum = centerVal.r * 4.0f;
+        float wSum = 4.0f;
+
+        [unroll]
+        for (int dy = -1; dy <= 1; ++dy)
+        {
+            [unroll]
+            for (int dx = -1; dx <= 1; ++dx)
+            {
+                if (dx == 0 && dy == 0)
+                    continue;
+                int2 p = clamp(int2(id.xy) + int2(dx, dy) * stride, int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
+                float4 np = posTex.Load(int3(p, 0));
+                if (np.z <= 0.005f)
+                    continue;
+                float dz = np.z - centerZ;
+                float wZ = exp(-(dz * dz) * invZTolSq);
+                float3 sN = DxrUnpackViewNormal(np.xy, isStereo);
+                float wN = pow(saturate(dot(centerN, sN)), 8.0f);
+                float wK = (dx == 0 || dy == 0) ? 2.0f : 1.0f;
+                float w = wZ * wN * wK;
+                sum += rawTex.Load(int3(p, 0)).r * w;
+                wSum += w;
+            }
+        }
+        outVis = saturate(sum / max(wSum, 1e-4f));
     }
 
-    float3 centerN = DxrUnpackViewNormal(gpos.xy, isStereo);
-    // Contact hardening: tight 1px stride near occluder, wider 2px stride for distant soft penumbra
-    int stride = (centerVal.b > 0.32f && g_quality >= 1u) ? 2 : 1;
-    float zTol = max(0.05f, centerZ * 0.022f);
-    float invZTolSq = 1.0f / (zTol * zTol);
-
-    float sum = centerVal.r * 4.0f;
-    float wSum = 4.0f;
-
-    [unroll]
-    for (int dy = -1; dy <= 1; ++dy)
+    // Grass blades and HUD weapons stay out of the TLAS: merge Hi-Z contact shadows strictly on flora & HUD
+    // so world geometry stays 100% pure hardware RT while grass & guns keep razor-sharp micro-shadows!
+    if (g_contactSrvIdx != DXR_INVALID_SRV)
     {
-        [unroll]
-        for (int dx = -1; dx <= 1; ++dx)
+        float mvz = 0.0f;
+        if (g_hasMv != 0u)
         {
-            if (dx == 0 && dy == 0)
-                continue;
-            int2 p = clamp(int2(id.xy) + int2(dx, dy) * stride, int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
-            float4 np = posTex.Load(int3(p, 0));
-            if (np.z <= 0.005f)
-                continue;
-            float dz = np.z - centerZ;
-            float wZ = exp(-(dz * dz) * invZTolSq);
-            float3 sN = DxrUnpackViewNormal(np.xy, isStereo);
-            float wN = pow(saturate(dot(centerN, sN)), 8.0f);
-            float wK = (dx == 0 || dy == 0) ? 2.0f : 1.0f;
-            float w = wZ * wN * wK;
-            sum += rawTex.Load(int3(p, 0)).r * w;
-            wSum += w;
+            Texture2D<float4> mvTex = ResourceDescriptorHeap[g_mvSrvIdx];
+            mvz = mvTex.Load(int3(id.xy, 0)).b;
+        }
+        float mtl = DxrUnpackMtl(gpos.w);
+        bool isFloraOrHud = DxrIsHudTag(mvz) || DxrIsFloraMtl(mtl) || DxrIsFloraTag(mvz);
+        if (isFloraOrHud)
+        {
+            Texture2D<float4> contactTex = ResourceDescriptorHeap[g_contactSrvIdx];
+            float cVis = saturate(contactTex.Load(int3(id.xy, 0)).r);
+            outVis = min(outVis, cVis);
         }
     }
 
-    outTex[id.xy] = saturate(sum / max(wSum, 1e-4f));
+    outTex[id.xy] = outVis;
 }

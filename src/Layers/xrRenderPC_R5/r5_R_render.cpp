@@ -1658,9 +1658,17 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 			// Main thread concurrently records DXR RT Sun Shadows OR Hi-Z Contact Shadows on m_directCmdList
 			if (wantDxrShadows)
 			{
+				xrDX12::NativePass::SSrvBind contactBind = xrDX12::NativePass::SSrvBind::Null();
+				if (ps_r4_native_contact_shadows && Target->m_native_gfx->HasHiZThisFrame())
+				{
+					Target->m_native_gfx->DispatchContactShadows(posRt, mvRt, sunActive, svp_pass);
+					if (Target->m_native_gfx->HasContactShadowsThisFrame())
+						contactBind = Target->m_native_gfx->GetContactShadowSrvBind();
+				}
 				if (CDxrManagerDX12::Instance().DispatchRayTracedShadows(
 					posRt, mvRt, Target->m_native_gfx->GetSTBNTex(),
-					Target->m_native_gfx->GetViewContext(), prevVP, prevValid, dlssRRActive, Target->Width, Target->Height))
+					Target->m_native_gfx->GetViewContext(), prevVP, prevValid, dlssRRActive,
+					Target->Width, Target->Height, contactBind))
 				{
 					native_contact_handled = true;
 				}
@@ -1686,9 +1694,17 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 			}
 			if (wantDxrShadows)
 			{
+				xrDX12::NativePass::SSrvBind contactBind = xrDX12::NativePass::SSrvBind::Null();
+				if (ps_r4_native_contact_shadows && Target->m_native_gfx->HasHiZThisFrame())
+				{
+					Target->m_native_gfx->DispatchContactShadows(posRt, mvRt, sunActive, svp_pass);
+					if (Target->m_native_gfx->HasContactShadowsThisFrame())
+						contactBind = Target->m_native_gfx->GetContactShadowSrvBind();
+				}
 				if (CDxrManagerDX12::Instance().DispatchRayTracedShadows(
 					posRt, mvRt, Target->m_native_gfx->GetSTBNTex(),
-					Target->m_native_gfx->GetViewContext(), prevVP, prevValid, dlssRRActive, Target->Width, Target->Height))
+					Target->m_native_gfx->GetViewContext(), prevVP, prevValid, dlssRRActive,
+					Target->Width, Target->Height, contactBind))
 				{
 					native_contact_handled = true;
 				}
@@ -1959,11 +1975,22 @@ void CRender::extract_sun_cascades_static()
 	xr_vector<u32> activeCascades;
 	activeCascades.reserve(cascadeCount);
 
+	// Phase 2 Real-RT Sun: when hardware RT Sun replaces near/mid shadow cascades on Main View,
+	// skip CPU static+dynamic culling of cascades 0 & 1 and keep only the cached far cascade for Froxel shafts.
+	const bool rtSunOnlyFar = (ps_r4_native_graphics && ps_r5_dxr && ps_r5_dxr_shadows && ps_r5_dxr_sun_replace &&
+		o.ssfx_sss && CDxrManagerDX12::Instance().IsReady() && !Device.m_SecondViewport.IsSVPActive());
+	const bool needFarForFroxels = (ps_r4_native_graphics && ps_r4_volumetric_froxels && TargetMain->m_froxels != nullptr);
+
 	// 1. Sequential chained FixedConvexVolume cascade setup (cascade[i+1].rays depends on cascade[i])
 	for (u32 i = 0; i < cascadeCount; ++i)
 	{
 		if (prepare_sun_cascade(i))
 		{
+			if (rtSunOnlyFar && (i + 1u < cascadeCount || !needFarForFroxels))
+			{
+				m_sun_cascades[i].GMCascade.clear();
+				continue;
+			}
 			m_rt_sun_needs_render[i] = 1;
 			activeCascades.push_back(i);
 		}
@@ -2324,8 +2351,47 @@ void CRender::render_sun_cascades()
 	if (!fuckingsun || !TargetMain || !TargetMain->rt_smap_depth)
 		return;
 
-	for (u32 i = 0; i < m_sun_cascades.size(); ++i)
-		render_sun_cascade(i);
+	// Phase 2 Real-RT Sun: replace near/mid shadow maps completely with hardware RT Sun (rt_ssfx_sss)
+	// so there is ZERO double-darkening, ZERO cascade seams, and ZERO near/mid SMAP rasterization cost.
+	// Falls back cleanly when ADS'd through True PIP scope (where accum_sun_far ignores rt_ssfx_sss).
+	const bool rtSunReplacesCascades = (ps_r4_native_graphics && ps_r5_dxr && ps_r5_dxr_shadows && ps_r5_dxr_sun_replace &&
+		o.ssfx_sss && CDxrManagerDX12::Instance().HasShadowsThisFrame() && !Device.m_SecondViewport.dual_accum);
+
+	if (rtSunReplacesCascades)
+	{
+		const u32 farIdx = static_cast<u32>(m_sun_cascades.size()) - 1u;
+		sun::cascade& farCascade = m_sun_cascades[farIdx];
+
+		// Keep only the cached far cascade for Froxel volumetric sun shafts (never bound to accum_direct_cascade)
+		if (ps_r4_volumetric_froxels && TargetMain->m_froxels)
+		{
+			draw_sun_cascade_smap(farIdx);
+			ref_rt& farSmap = sun_cascade_smap(farIdx);
+			auto* smapRt = (farSmap && farSmap->pSurface) ? farSmap->pSurface->renderTarget : nullptr;
+			if (smapRt)
+			{
+				TargetMain->m_froxels->EvaluateSunCascade(
+					farIdx, smapRt, farCascade.xform, 0.0f, ps_r4_volumetric_range, float(o.smapsize), farCascade.bias);
+			}
+		}
+
+		// Clear rt_smap_depth to 1.0 (unoccluded) so accum_direct_cascade(SE_SUN_FAR) uses RT Sun (rt_ssfx_sss)
+		// as the 100% sole sun shadow source while preserving exact mod BRDF + live moving cloud shadows!
+		phase = PHASE_NORMAL;
+		RCache.set_xform_world(Fidentity);
+		RCache.set_xform_view(Device.m_rt_view.mView);
+		RCache.set_xform_project(Device.m_rt_view.mProject);
+		TargetMain->SetActive();
+		TargetMain->phase_smap_spot_clear(TargetMain->rt_smap_depth);
+		if (farIdx < Lights.sun_cascades.size())
+			Lights.sun_adapted = Lights.sun_cascades[farIdx];
+		TargetMain->accum_direct_cascade(SE_SUN_FAR, farCascade.xform, farCascade.xform, farCascade.bias);
+	}
+	else
+	{
+		for (u32 i = 0; i < m_sun_cascades.size(); ++i)
+			render_sun_cascade(i);
+	}
 
 	// Advance light stencil marker so dynamic lights don't collide with sun stencil mask
 	if (TargetMain)

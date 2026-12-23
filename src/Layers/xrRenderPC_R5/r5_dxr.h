@@ -214,6 +214,7 @@ public:
 		bool dlssRRActive,
 		u32 width,
 		u32 height,
+		const xrDX12::NativePass::SSrvBind& contactBind = xrDX12::NativePass::SSrvBind::Null(),
 		ID3D12GraphicsCommandList* overrideCmdList = nullptr);
 
 	bool DispatchRayTracedAO(

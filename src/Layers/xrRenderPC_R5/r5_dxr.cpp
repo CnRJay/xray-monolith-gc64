@@ -1782,6 +1782,7 @@ bool CDxrManagerDX12::DispatchRayTracedShadows(
 	bool dlssRRActive,
 	u32 width,
 	u32 height,
+	const xrDX12::NativePass::SSrvBind& contactBind,
 	ID3D12GraphicsCommandList* overrideCmdList)
 {
 	m_shadowsBuiltThisFrame = false;
@@ -1813,6 +1814,8 @@ bool CDxrManagerDX12::DispatchRayTracedShadows(
 		if (mvRt && mvRt->IsValid())
 			mvRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceAll);
 		stbnTex->TransitionTo(cmd, kSrvAll);
+		if (contactBind.srv.IsValid())
+			TransitionSrvBind(dev, cmd, contactBind);
 	}
 	m_shadowRawTex.TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 	m_shadowHistTex[prevIdx].TransitionTo(cmd, kSrvAll);
@@ -1827,7 +1830,8 @@ bool CDxrManagerDX12::DispatchRayTracedShadows(
 	toSun.set(-vc.vSunDir.x, -vc.vSunDir.y, -vc.vSunDir.z);
 	toSun.normalize_safe();
 	cb.vSunDirWorld.set(toSun.x, toSun.y, toSun.z, 0.012f);
-	cb.vParams.set(220.0f, 0.92f, 1.0f / float(width), 1.0f / float(height));
+	const float shadowStrength = ps_r5_dxr_sun_replace ? 1.0f : 0.92f;
+	cb.vParams.set(220.0f, shadowStrength, 1.0f / float(width), 1.0f / float(height));
 	const auto cbSlice = xrDX12::NativePass::UploadCB(&cb, sizeof(cb));
 
 	const SDxrSceneCB sceneCb = BuildSceneCB(vc, nullptr);
@@ -1853,6 +1857,7 @@ bool CDxrManagerDX12::DispatchRayTracedShadows(
 	rc[11] = xrDX12::NativePass::SmpLinearClamp().index;
 	rc[12] = isStereo | histValidFlag | rrFlag;
 	rc[13] = quality;
+	rc[14] = contactBind.srv.IsValid() ? contactBind.srv.index : kInvalidSrv;
 
 	const u32 gx = (width + 7u) / 8u;
 	const u32 gy = (height + 7u) / 8u;
@@ -1946,6 +1951,8 @@ bool CDxrManagerDX12::DispatchRayTracedAO(
 		if (mvRt && mvRt->IsValid())
 			mvRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceAll);
 		stbnTex->TransitionTo(cmd, kSrvAll);
+		if (contactBind.srv.IsValid())
+			TransitionSrvBind(dev, cmd, contactBind);
 	}
 	m_aoRawTex.TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 	m_aoHistTex[prevIdx].TransitionTo(cmd, kSrvAll);
@@ -1988,6 +1995,7 @@ bool CDxrManagerDX12::DispatchRayTracedAO(
 	rc[11] = xrDX12::NativePass::SmpLinearClamp().index;
 	rc[12] = isStereo | histValidFlag | rrFlag;
 	rc[13] = quality;
+	rc[14] = contactBind.srv.IsValid() ? contactBind.srv.index : kInvalidSrv;
 
 	const u32 gx = (width + 7u) / 8u;
 	const u32 gy = (height + 7u) / 8u;

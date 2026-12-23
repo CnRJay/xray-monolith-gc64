@@ -15,6 +15,7 @@ extern int ps_r5_directstorage;
 extern int ps_r5_mt_cmdlist;
 extern int ps_r5_dxr;
 extern int ps_r5_dxr_shadows;
+extern int ps_r5_dxr_sun_replace;
 extern int ps_r5_dxr_ao;
 extern int ps_r5_dxr_reflections;
 extern int ps_r5_dxr_gi;
