@@ -1550,8 +1550,10 @@ void CRenderTarget::phase_combine()
 		const bool dlssRRActive = (ps_r4_upscaler == 2 && ps_r5_dlss_rr > 0 &&
 			CStreamlineManager::Instance().IsDlssRRSupported());
 
-		// World light volume: lets reflections and ray traced GI see light that is off screen
-		if (m_native_world_gi && !svp_pass && hasHiZ && (use_dxr_gi || (ps_r4_native_ssr && ps_r__ssfx_ssr_enable)))
+		// World light volume: lets DXR GI and Ultra SSR see light that is off screen.
+		// Low/Medium/High SSR skip the 3D clipmap dispatches when DXR GI is not active.
+		const bool use_ssr_world_vol = (!svp_pass && ps_r4_native_ssr && ps_r__ssfx_ssr_enable && ps_r4_native_ssr_quality >= 2);
+		if (m_native_world_gi && !svp_pass && hasHiZ && (use_dxr_gi || use_ssr_world_vol))
 		{
 			const bool hasLights = m_native_lighting && m_native_lighting->HasClustersThisFrame();
 			m_native_world_gi->Dispatch(
@@ -1583,6 +1585,17 @@ void CRenderTarget::phase_combine()
 			{
 				m_native_world_gi->ApplyExternalGIToAccumulator(
 					accRt, CDxrManagerDX12::Instance().GetGiSrvBind(), posRt, colRt, aoForGi, Width, Height);
+			}
+		}
+		else if (use_dxr_ao || use_native_gtao)
+		{
+			// Native XeGTAO / DXR AO handles multi-bounce ambient occlusion; suppress SSS's heavy
+			// 32-sample screen-space IL pass (and its forced rt_ssfx_prevPos copy) unless the user
+			// disables Native Graphics / Native AO to fall back to SSS.
+			if (rt_ssfx_il && !m_ssfx_il_cleared)
+			{
+				clear_rt_neutral(rt_ssfx_il, 0.0f, 0.0f, 0.0f, 0.0f);
+				m_ssfx_il_cleared = true;
 			}
 		}
 		else if (RImplementation.o.ssfx_il && ps_ssfx_il.y > 0.0f && s_ssfx_ao)
@@ -1745,7 +1758,7 @@ void CRenderTarget::phase_combine()
 	{
 		CNativeWorldGI* wgiSrc = (RImplementation.TargetMain && RImplementation.TargetMain->m_native_world_gi)
 			? RImplementation.TargetMain->m_native_world_gi : m_native_world_gi;
-		const bool hasWgiIbl = (!svp_pass && wgiSrc && wgiSrc->HasClipmapValid());
+		const bool hasWgiIbl = (!svp_pass && ps_r4_native_ssr_quality >= 2 && wgiSrc && wgiSrc->HasClipmapValid());
 		xrDX12::NativePass::SCbvSlice wgiCb{};
 		if (hasWgiIbl)
 			wgiCb = xrDX12::NativePass::UploadCB(&wgiSrc->GetSpecFallbackCB(), sizeof(CNativeWorldGI::SWgiSpecFallbackCB));
