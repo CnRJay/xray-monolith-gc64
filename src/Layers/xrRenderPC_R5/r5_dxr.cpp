@@ -2001,8 +2001,6 @@ bool CDxrManagerDX12::DispatchRayTracedAO(
 		if (mvRt && mvRt->IsValid())
 			mvRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceAll);
 		stbnTex->TransitionTo(cmd, kSrvAll);
-		if (contactBind.srv.IsValid())
-			TransitionSrvBind(dev, cmd, contactBind);
 	}
 	m_aoRawTex.TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 	m_aoHistTex[prevIdx].TransitionTo(cmd, kSrvAll);
@@ -2045,7 +2043,6 @@ bool CDxrManagerDX12::DispatchRayTracedAO(
 	rc[11] = xrDX12::NativePass::SmpLinearClamp().index;
 	rc[12] = isStereo | histValidFlag | rrFlag;
 	rc[13] = quality;
-	rc[14] = contactBind.srv.IsValid() ? contactBind.srv.index : kInvalidSrv;
 
 	const u32 gx = (width + 7u) / 8u;
 	const u32 gy = (height + 7u) / 8u;
