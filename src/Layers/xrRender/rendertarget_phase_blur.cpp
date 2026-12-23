@@ -999,6 +999,7 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 
 				bool Add = true;
 				int FreeSlot = -1;
+				int FarSlot = -1; // furthest low priority light
 
 				for (int slot = 0; slot < 8; slot++)
 				{
@@ -1009,9 +1010,26 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 							Add = false;
 							break;
 						}
+						if (LightSlot[slot]->sss_priority > 0 && (FarSlot < 0 || LightSlot[slot]->distance_lpos > LightSlot[FarSlot]->distance_lpos))
+							FarSlot = slot;
 					}
 					else
 						FreeSlot = slot;
+				}
+
+				// All slots taken, a light that reaches the camera replaces the furthest one that does not
+				if (Add && FreeSlot < 0 && FarSlot > -1 && L->sss_priority == 0)
+				{
+					light* Far = LightSlot[FarSlot];
+					Far->sss_id = -1;
+					Far->sss_on_light_destroy.clear();
+					if (Far->m_parent)
+					{
+						for (light* Part : Far->m_parent->omnipart)
+							if (Part)
+								Part->sss_id = -1;
+					}
+					FreeSlot = FarSlot;
 				}
 
 				if (Add && FreeSlot > -1)
