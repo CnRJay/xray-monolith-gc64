@@ -7,6 +7,10 @@
 uniform float4 consts; // {1/quant,1/quant,diffusescale,ambient}
 uniform float4 wave;   // cx,cy,cz,tm
 uniform float4 dir2D;
+#ifdef DT_HAS_SSS_MV
+uniform float4 wave_prev;
+uniform float4 dir2D_prev;
+#endif
 
 v2p_flat main(dt_v_detail v, uint instance_id : SV_InstanceID)
 {
@@ -16,20 +20,20 @@ v2p_flat main(dt_v_detail v, uint instance_id : SV_InstanceID)
 	dt_decode_instance(instance_id, m0, m1, m2, c0, data);
 
 	// Transform pos to world coords
-	float4 pos;
-	pos.x = dot(m0, v.pos);
-	pos.y = dot(m1, v.pos);
-	pos.z = dot(m2, v.pos);
-	pos.w = 1.0f;
+	float4 P;
+	P.x = dot(m0, v.pos);
+	P.y = dot(m1, v.pos);
+	P.z = dot(m2, v.pos);
+	P.w = 1.0f;
 
 	// Wave effect
 	float base  = m1.w;
-	float dp    = calc_cyclic(dot(pos, wave));
-	float H     = pos.y - base;
+	float dp    = calc_cyclic(dot(P, wave));
+	float H     = P.y - base;
 	float frac  = v.misc.z * consts.x;
 	float inten = H * dp;
 	float2 res  = calc_xz_wave(dir2D.xz * inten, frac);
-	pos = float4(pos.x + res.x, pos.y, pos.z + res.y, 1.0f);
+	float4 pos  = float4(P.x + res.x, P.y, P.z + res.y, 1.0f);
 
 	// Normal in world coords
 	float3 norm;
@@ -43,6 +47,12 @@ v2p_flat main(dt_v_detail v, uint instance_id : SV_InstanceID)
 	float3 orig = mul((float3x3)m_WV, normalize(norm));
 
 #ifdef DT_HAS_SSS_MV
+	float dp_prev   = calc_cyclic(dot(P, wave_prev));
+	float2 res_prev = calc_xz_wave(dir2D_prev.xz * (H * dp_prev), frac);
+	float4 pos_prev = float4(P.x + res_prev.x, P.y, P.z + res_prev.y, 1.0f);
+	O.vel_curr      = O.hpos;
+	O.vel_prev      = mul(m_vp_prev, pos_prev);
+
 	// TAA Jitter
 	O.hpos.xy = ssfx_taa_jitter(O.hpos);
 #endif

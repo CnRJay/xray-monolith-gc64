@@ -384,7 +384,7 @@ public:
 
 				const auto& RV = Device.m_rt_view;
 				float jx = 0.0f, jy = 0.0f;
-				GetUpscalerHalton16Px(in.frameIndex, jx, jy);
+				GetFsr3JitterPx(in.frameIndex, in.renderWidth, in.displayWidth, jx, jy);
 
 				SFsr3DispatchInputs fsr{};
 				fsr.colorInputRes = in.colorInputRt->GetResource();

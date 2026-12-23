@@ -3003,6 +3003,8 @@ void CRenderTarget::phase_combine()
 					float jx = 0.0f, jy = 0.0f;
 					if (ps_r4_upscaler == 1)
 						GetNativeTaaJitterPx(RV.dwFrame, jx, jy);
+					else if (ps_r4_upscaler == 3)
+						GetFsr3JitterPx(RV.dwFrame, Width, DisplayWidth > 0 ? DisplayWidth : Width, jx, jy);
 					else
 						GetUpscalerHalton16Px(RV.dwFrame, jx, jy);
 
