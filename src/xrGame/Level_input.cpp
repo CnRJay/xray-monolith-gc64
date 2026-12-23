@@ -154,8 +154,31 @@ extern bool g_block_all_except_movement;
 #include "script_engine.h"
 #include "ai_space.h"
 #include "ui\UIActorMenu.h"
+#include "ui\UICustomEdit.h"
+#include "ui\UIDialogWnd.h"
 
 extern string_path g_last_saved_game;
+
+// True while the top UI dialog has keyboard capture routed to a visible, focused text input box
+// (e.g. F7 Item/Object Spawner search, script executer, stash rename, save input, MCM/PDA search).
+static bool IsUITextInputFocused()
+{
+	if (!CurrentGameUI())
+		return false;
+	CUIDialogWnd* tir = CurrentGameUI()->TopInputReceiver();
+	if (!tir || !tir->IsShown() || !tir->IsEnabled())
+		return false;
+	CUIWindow* w = tir->GetKeyboardCapturer();
+	while (w)
+	{
+		if (!w->IsShown() || !w->IsEnabled())
+			return false;
+		if (auto* edit = dynamic_cast<CUICustomEdit*>(w))
+			return edit->HasInputFocus();
+		w = w->GetKeyboardCapturer();
+	}
+	return false;
+}
 
 void CLevel::IR_OnKeyboardPress(int key)
 {
@@ -183,6 +206,12 @@ void CLevel::IR_OnKeyboardPress(int key)
         Device.imgui().Show(false);
         return;
     }
+
+	if (b_ui_exist && !g_bDisableAllInput && IsUITextInputFocused())
+	{
+		CurrentGameUI()->IR_UIOnKeyboardPress(key);
+		return;
+	}
 
     ::luabind::functor<bool> funct;
     if (ai().script_engine().functor("level_input.on_key_press", funct))
@@ -581,6 +610,12 @@ void CLevel::IR_OnKeyboardRelease(int key)
 {
 	if (!bReady) return;
 
+	if (!g_bDisableAllInput && IsUITextInputFocused())
+	{
+		CurrentGameUI()->IR_UIOnKeyboardRelease(key);
+		return;
+	}
+
     ::luabind::functor<bool> funct;
     if (ai().script_engine().functor("level_input.on_key_release", funct))
     {
@@ -614,6 +649,12 @@ void CLevel::IR_OnKeyboardRelease(int key)
 
 void CLevel::IR_OnKeyboardHold(int key)
 {
+	if (!g_bDisableAllInput && IsUITextInputFocused())
+	{
+		CurrentGameUI()->IR_UIOnKeyboardHold(key);
+		return;
+	}
+
     ::luabind::functor<bool> funct;
     if (ai().script_engine().functor("level_input.on_key_hold", funct))
     {
