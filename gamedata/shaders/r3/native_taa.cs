@@ -247,15 +247,18 @@ void main(uint3 id : SV_DispatchThreadID)
 
     // Clipping strategy:
     // - Sky-border edges (thin power cables, radio towers, fences, treetops against sky):
-    //   soft-clamp toward the rounded box when still so all 4 RGSS jitter samples reconstruct thin wires
-    //   smoothly without stair-stepping, tightening cleanly to full clamp on camera motion.
+    //   clip strictly inside the 3x3 neighborhood (min3..max3 when still, tightening toward minRound..maxRound
+    //   under motion). Never leave history unclamped, otherwise swaying tree canopies against bright sky
+    //   accumulate dark smeary trails whenever foliage wind displacement outruns pixel motion vectors.
     // - World, HUD & skinned geometry: variance-refined rounded box always containing curYcc,
     //   clipped along the ray toward curYcc (never pulling crisp petals/foliage toward the 3x3 mean).
     float3 clippedYcc;
     if (skyBorder)
     {
-        float skyClampMix = saturate(0.38f + velAcc * 1.65f);
-        clippedYcc = lerp(histYcc, clamp(histYcc, minRound, maxRound), skyClampMix);
+        float tighten = saturate(velAcc * 2.0f);
+        float3 sbMin = lerp(min3, minRound, tighten);
+        float3 sbMax = lerp(max3, maxRound, tighten);
+        clippedYcc = ClipTowardCurrent(sbMin, sbMax, yC, histYcc);
     }
     else
     {
@@ -268,8 +271,8 @@ void main(uint3 id : SV_DispatchThreadID)
     }
 
     // Smooth velocity-adaptive temporal blend:
-    // - Static sky-border thin geometry: ~94% history for silky continuous wires/towers
-    // - Static world surfaces/foliage:   ~90% history, decaying smoothly with camera speed
+    // - Static sky-border thin geometry: ~88% history (reconstructs thin wires without tree canopy smear)
+    // - Static world surfaces/foliage:   ~87% history, decaying smoothly with camera speed
     // - Pure open sky:                   ~50% cap to prevent bird/rain/smoke trails
     // - HUD weapons & skinned NPCs:      ~82% still, shedding briskly under motion
     float velDrop = min(velAcc * 0.60f, 0.60f);
@@ -278,8 +281,8 @@ void main(uint3 id : SV_DispatchThreadID)
         : (isPureSky
             ? (0.50f - min(velAcc * 0.35f, 0.30f))
             : (skyBorder
-                ? (0.94f - velDrop)
-                : (0.90f - velDrop)));
+                ? (0.88f - velDrop)
+                : (0.87f - velDrop)));
 
     float histWeight = saturate(baseWeight - saturate(mvCenter.w * 4.0f));
 
