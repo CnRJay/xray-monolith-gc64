@@ -39,6 +39,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed a crash that could happen after a script registers the same item twice
 - Fixed NPCs sometimes being drawn or hit with a half-updated pose
 - Fixed the player being listed as an online stalker for scripts
+- Textures sharpen faster after loading a save, turning around or fast travelling
+- Fixed some textures staying blurry when video memory runs low, everything in view now gets a little softer instead
+- Fixed Sunrise suits, Holosun sights and some ground textures always taking full video memory
+- Fixed a close lamp missing its contact shadows when far lamps had taken all the slots
+- Fixed Local lighting for grass and details (r2_lights_details) doing nothing, it now lets lamps cast grass shadows when grass shadows are on
 - Fixed a small memory leak in binocular target markers
 - The log now says when an object loses its scripts after a script crash
 - Added get_motion_length for modders
