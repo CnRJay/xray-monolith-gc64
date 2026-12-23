@@ -35,6 +35,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed sun shafts and light beams disappearing when Native Graphics is turned off
 - Fixed puddles barely forming in heavy rain
 - Fixed frozen water looking like smooth dark blue streaks with the SSS ice version, used with winter mods like Project INVERNO
+- Fixed a crash when an NPC takes over an enemy that is being removed
+- Fixed a crash that could happen after a script registers the same item twice
+- Fixed NPCs sometimes being drawn or hit with a half-updated pose
+- Fixed the player being listed as an online stalker for scripts
+- Fixed a small memory leak in binocular target markers
+- The log now says when an object loses its scripts after a script crash
+- Added get_motion_length for modders
 - Removed Native Global Illumination, it cost FPS without a visible difference
 - Removed Volumetric Rain, it made rain harder to see and cost FPS in storms. Your SSS rain settings now control the rain
 - Better performance with sun shadows and contact shadows
