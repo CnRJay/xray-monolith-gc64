@@ -62,6 +62,15 @@ public:
 	IBlender* b_lut = nullptr;
 	IBlender* b_smaa = nullptr;
 
+	// HDR10 blenders
+	IBlender* b_hdr10_bloom_downsample = nullptr;
+	IBlender* b_hdr10_bloom_blur = nullptr;
+	IBlender* b_hdr10_bloom_upsample = nullptr;
+	IBlender* b_hdr10_lens_flare_downsample = nullptr;
+	IBlender* b_hdr10_lens_flare_fgen = nullptr;
+	IBlender* b_hdr10_lens_flare_blur = nullptr;
+	IBlender* b_hdr10_lens_flare_upsample = nullptr;
+
 	// SSS 24 blenders
 	IBlender* b_ssfx_fog_scattering = nullptr;
 	IBlender* b_ssfx_motion_blur = nullptr;
@@ -145,6 +154,7 @@ public:
 	ref_rt rt_sunshafts_0, rt_sunshafts_1;
 	ref_rt rt_smaa_edgetex, rt_smaa_blendtex;
 	ref_rt rt_Bloom_1, rt_Bloom_2;
+	ref_rt rt_HDR10_HalfRes[2];
 	ref_rt rt_LUM_64, rt_LUM_8;
 	ref_rt rt_LUM_pool[2];
 	ref_texture t_LUM_src;
@@ -250,6 +260,13 @@ public:
 	ref_shader s_heatvision;
 	ref_shader s_lut;
 	ref_shader s_smaa;
+	ref_shader s_hdr10_bloom_downsample;
+	ref_shader s_hdr10_bloom_blur;
+	ref_shader s_hdr10_bloom_upsample;
+	ref_shader s_hdr10_lens_flare_downsample;
+	ref_shader s_hdr10_lens_flare_fgen;
+	ref_shader s_hdr10_lens_flare_blur;
+	ref_shader s_hdr10_lens_flare_upsample;
 	ref_shader s_rain;
 	ref_shader s_ssfx_fog_scattering;
 	ref_shader s_ssfx_motion_blur;
@@ -341,8 +358,8 @@ public:
 	float param_noise = 0.0f;
 	float param_noise_scale = 1.0f;
 	float param_noise_fps = 1.0f;
-	u32   param_color_base = 0;
-	u32   param_color_gray = 0;
+	u32   param_color_base = color_rgba(127, 127, 127, 0);
+	u32   param_color_gray = color_rgba(85, 85, 85, 0);
 	Fvector param_color_add{ 0, 0, 0 };
 	u32   param_color_map_influence_dummy = 0;
 	float param_color_map_influence = 0.0f;
@@ -493,6 +510,8 @@ public:
 	void phase_heatvision();
 	void phase_lut();
 	void phase_pp();
+	void phase_hdr10_bloom();
+	void phase_hdr10_lens_flare();
 	void phase_ui_3d_icons_postprocess();
 	void phase_bloom();
 	void phase_luminance();

@@ -424,7 +424,16 @@ void CRender::EnsureMainRenderScale()
 		xrDX12::CDx12SamplerCache::Instance().SetMaxAnisotropy(targetAniso);
 	}
 
-	if (TargetMain->Width == renderW && TargetMain->Height == renderH &&
+	const u32 activeHdr10 = xrDX12::CDx12Device::Instance().IsHdr10Active() ? 1u : 0u;
+	const bool hdr10Changed = (o.dx11_hdr10 != activeHdr10);
+	if (hdr10Changed)
+	{
+		o.dx11_hdr10 = activeHdr10;
+		Msg("* [HDR10 DX12] Output state changed -> %s; rebuilding render targets.",
+			activeHdr10 ? "HDR10 (FP16 -> R10G10B10A2 PQ)" : "SDR (RGBA8)");
+	}
+
+	if (!hdr10Changed && TargetMain->Width == renderW && TargetMain->Height == renderH &&
 		TargetMain->DisplayWidth == dispW && TargetMain->DisplayHeight == dispH)
 		return;
 
@@ -432,16 +441,26 @@ void CRender::EnsureMainRenderScale()
 		Device.FlushRenderThread();
 	xrDX12::CDx12Device::Instance().FlushAllQueues();
 
-	Msg("* [UPSCALER DX12] Rebuilding main render target for dynamic scale: %ux%u -> display %ux%u (mode=%d quality=%d)",
-		renderW, renderH, dispW, dispH, ps_r4_upscaler, ps_r4_upscaler_quality);
+	if (!hdr10Changed)
+	{
+		Msg("* [UPSCALER DX12] Rebuilding main render target for dynamic scale: %ux%u -> display %ux%u (mode=%d quality=%d)",
+			renderW, renderH, dispW, dispH, ps_r4_upscaler, ps_r4_upscaler_quality);
+	}
 
 	RCache.clear_TextureOverrides();
 	RCache.Invalidate();
 	CStreamlineManager::Instance().DisableFrameGeneration();
 	CStreamlineManager::Instance().FreeViewportResources(0);
+	CStreamlineManager::Instance().FreeViewportResources(1);
 	CFsr3Manager::Instance().ReleaseContext();
 	CDxrManagerDX12::Instance().InvalidateHistory();
 
+	if (hdr10Changed && TargetSVP)
+	{
+		if (Target == TargetSVP)
+			Target = nullptr;
+		xr_delete(TargetSVP);
+	}
 	if (Target == TargetMain)
 		Target = nullptr;
 	xr_delete(TargetMain);

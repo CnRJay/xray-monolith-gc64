@@ -2494,12 +2494,18 @@ void CRenderTarget::phase_combine()
 	}
 
 	// 4b4. Native Compute 6-Mip Karis Dual-Kawase Bloom (additive onto rt_Generic_0) OR SSS Bloom OR legacy PP Bloom fallback
-	if (native_bloom_active && !_menu_pp && !nvg_or_hv)
+	const bool hdr10_bloom_active = (isMain && !_menu_pp && RImplementation.o.dx11_hdr10 && !isScaledMain && ps_r4_hdr10_bloom_on != 0);
+	if (native_bloom_active && !_menu_pp && !nvg_or_hv && !hdr10_bloom_active)
 	{
 		if (rt_ssfx_bloom1)
 			clear_rt_neutral(rt_ssfx_bloom1, 0.0f, 0.0f, 0.0f, 0.0f);
 		if (!svp_pass || ps_r__svp_bloom)
 			m_native_gfx->DispatchAndExportBloom(gen0Rt, rtPtr(rt_ssfx_bloom_emissive), mvRt, Width, Height, svp_pass);
+	}
+	else if (hdr10_bloom_active)
+	{
+		if (rt_ssfx_bloom1)
+			clear_rt_neutral(rt_ssfx_bloom1, 0.0f, 0.0f, 0.0f, 0.0f);
 	}
 	else if (RImplementation.o.ssfx_bloom && s_ssfx_bloom)
 	{
@@ -2794,10 +2800,11 @@ void CRenderTarget::phase_combine()
 		RImplementation.GMBase.RGraph.mapTransparentHUDSorted.clear();
 	}
 
-	// 5. Final Combine 2 + Tonemapping (routes through rt_scene_final/rt_Color -> phase_pp when active)
-	const bool run_engine_pp = (isMain && !_menu_pp &&
-		s_postprocess && (isScaledMain ? rt_scene_final != nullptr : rt_Color != nullptr) &&
-		(u_need_PP() || RImplementation.m_bMakeAsyncSS));
+	// 5. Final Combine 2 + Tonemapping (routes through rt_scene_final/rt_Color -> phase_pp when active or in HDR10)
+	// In HDR10 mode, phase_pp() runs postprocess.ps which performs HDR10_ToDisplay_World (grading, tonemap, BT.2020, ST.2084 PQ).
+	const bool hdr10_output = (RImplementation.o.dx11_hdr10 != 0);
+	const bool run_engine_pp = (isMain && s_postprocess && (isScaledMain ? rt_scene_final != nullptr : rt_Color != nullptr) &&
+		(hdr10_output || (!_menu_pp && (u_need_PP() || RImplementation.m_bMakeAsyncSS))));
 	if (isScaledMain)
 	{
 		if (run_engine_pp)
@@ -2874,6 +2881,21 @@ void CRenderTarget::phase_combine()
 
 		RCache.set_Geometry(g_aa_AA);
 		RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
+	}
+
+	// HDR10 post-combine bloom and lens flare passes (sample rt_Generic_0, write rt_Color before HDR10_ToDisplay_World)
+	if (isMain && !_menu_pp && hdr10_output && !isScaledMain && rt_Color && rt_Generic_0 && rt_HDR10_HalfRes[0] && rt_HDR10_HalfRes[1])
+	{
+		if (ps_r4_hdr10_bloom_on && s_hdr10_bloom_downsample && s_hdr10_bloom_blur && s_hdr10_bloom_upsample)
+		{
+			copy_rt(rt_Generic_0, rt_Color);
+			phase_hdr10_bloom();
+		}
+		if (ps_r4_hdr10_flare_on && s_hdr10_lens_flare_downsample && s_hdr10_lens_flare_fgen && s_hdr10_lens_flare_blur && s_hdr10_lens_flare_upsample)
+		{
+			copy_rt(rt_Generic_0, rt_Color);
+			phase_hdr10_lens_flare();
+		}
 	}
 
 	// Lens flares over final tonemapped frame (both main and SVP, matching DX11)
@@ -3530,8 +3552,8 @@ void CRenderTarget::phase_ssfx_taa()
 		uin.dlssPreset = ps_r4_dlss_preset;
 		uin.sharpness = clampr(ps_r4_native_rcas_sharpness, 0.0f, 1.0f);
 		uin.isSVP = isSVPPass;
-		// rt_Generic_0 is post-tonemap SDR (R8G8B8A8_UNORM from combine_1.ps), NOT linear HDR.
-		uin.isHDR = false;
+		// Matches DX11 (rendertarget_phase_smaa.cpp): FP16 linear/HDR when HDR10 is active, SDR RGBA8 otherwise.
+		uin.isHDR = (RImplementation.o.dx11_hdr10 != 0);
 		uin.resetHistory = m_taa_seed_history;
 
 		const u32 vendorId = xrDX12::CDx12Device::Instance().GetCaps().vendorId;

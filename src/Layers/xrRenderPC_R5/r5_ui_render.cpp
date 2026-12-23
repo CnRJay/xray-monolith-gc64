@@ -1,7 +1,9 @@
 #include "stdafx.h"
 #include "r5_ui_render.h"
+#include "r5.h"
 
 #include "../xrRender/dxRenderDeviceRender.h"
+#include "../xrRender/xrRender_console.h"
 #include "../xrRenderDX12/dx12_device.h"
 #include "../xrRenderDX12/dx12_allocator.h"
 #include "../xrRenderDX12/dx12_pso_cache.h"
@@ -81,6 +83,12 @@ namespace
 
 extern ENGINE_API xr_atomic_bool g_bRendering;
 extern ENGINE_API Fvector2 g_current_font_scale;
+extern float ps_r4_hdr10_whitepoint_nits;
+extern float ps_r4_hdr10_ui_nits;
+extern float ps_r4_hdr10_pda_intensity;
+extern float ps_r4_hdr10_ui_saturation;
+extern int   ps_r4_hdr10_pda;
+extern int   ps_r4_hdr10_colorspace;
 
 dxUIRenderR5 UIRenderImplR5;
 
@@ -92,7 +100,30 @@ namespace
 		float screenInv[2]; // 1/width, 1/height
 		float alphaRef;     // 0..1 threshold
 		float invertAlpha;  // 1.0 for font2, 0.0 otherwise
+		float hdr10P1[4];   // x=whitepointNits, y=uiNitsScalar, z=hdr10Active, w=isPda
+		float hdr10P2[4];   // x=colorspace, y=pdaIntensity, z=uiSaturation, w=0
 	};
+
+	void FillUiHdr10Constants(SUiConstants& cb)
+	{
+		if (!RImplementation.o.dx11_hdr10)
+			return;
+		auto& be = xrDX12::CDx12Backend::Instance();
+		const DXGI_FORMAT boundFmt = (be.GetNumBoundRtvs() > 0) ? be.GetBoundRtvFormat(0) : xrDX12::CDx12Device::Instance().GetBackBufferFormat();
+		const bool isBackbufferHdr10 = (boundFmt == DXGI_FORMAT_R10G10B10A2_UNORM);
+		if (!isBackbufferHdr10 && !ps_r4_hdr10_pda)
+			return;
+
+		const float wp = std::max(ps_r4_hdr10_whitepoint_nits, 1.0f);
+		cb.hdr10P1[0] = wp;
+		cb.hdr10P1[1] = ps_r4_hdr10_ui_nits / wp;
+		cb.hdr10P1[2] = 1.0f;
+		cb.hdr10P1[3] = ps_r4_hdr10_pda ? 1.0f : 0.0f;
+		cb.hdr10P2[0] = float(ps_r4_hdr10_colorspace);
+		cb.hdr10P2[1] = ps_r4_hdr10_pda_intensity;
+		cb.hdr10P2[2] = ps_r4_hdr10_ui_saturation + 1.0f;
+		cb.hdr10P2[3] = 0.0f;
+	}
 
 	const char* kUiShaderSource = R"HLSL(
 cbuffer UiCB : register(b0)
@@ -101,6 +132,8 @@ cbuffer UiCB : register(b0)
 	float2   gScreenInv;
 	float    gAlphaRef;
 	float    gInvertAlpha;
+	float4   gHdr10P1; // x=whitepoint, y=uiScalar, z=hdr10On, w=isPda
+	float4   gHdr10P2; // x=colorspace, y=pdaIntensity, z=uiSaturation, w=0
 };
 
 Texture2D    gTex : register(t0);
@@ -147,6 +180,53 @@ PSIn VS_LIT(VSInLIT i)
 	return o;
 }
 
+float3 UiHdr10Convert(float3 col, float alpha)
+{
+	col = max(0.0f, col);
+	col = pow(col, 2.2f);
+	if (gHdr10P1.w > 0.5f)
+	{
+		col *= gHdr10P1.y * gHdr10P2.y;
+		return pow(col, 1.0f / 2.2f);
+	}
+
+	float sat = lerp(gHdr10P2.z, 1.0f, alpha);
+	float luma = dot(col, float3(0.2126390f, 0.7151687f, 0.0721923f));
+	col = lerp(luma.xxx, col, sat);
+
+	static const float3x3 kRec709ToP3 = {
+		{ 0.82246197f, 0.17753803f, 0.00000000f },
+		{ 0.03319420f, 0.96680580f, 0.00000000f },
+		{ 0.01708263f, 0.07239744f, 0.91051993f }
+	};
+	static const float3x3 kRec709To2020 = {
+		{ 0.62740390f, 0.32928304f, 0.04331307f },
+		{ 0.06909729f, 0.91954040f, 0.01136232f },
+		{ 0.01639144f, 0.08801331f, 0.89559525f }
+	};
+	static const float3x3 kP3To2020 = {
+		{ 0.75383303f, 0.19859737f, 0.04756960f },
+		{ 0.04574385f, 0.94177722f, 0.01247893f },
+		{ -0.00121034f, 0.01760172f, 0.98360862f }
+	};
+
+	if (gHdr10P2.x == 1.0f)
+		col = mul(kP3To2020, saturate(mul(kRec709ToP3, col)));
+	else if (gHdr10P2.x == 2.0f)
+		col = saturate(mul(kRec709To2020, col));
+	else
+		col = mul(kRec709To2020, saturate(col));
+
+	float3 norm = max(0.0f, gHdr10P1.x * gHdr10P1.y * col / 10000.0f);
+	static const float m1 = 2610.0f / 4096.0f / 4.0f;
+	static const float m2 = 2523.0f / 4096.0f * 128.0f;
+	static const float c1 = 3424.0f / 4096.0f;
+	static const float c2 = 2413.0f / 4096.0f * 32.0f;
+	static const float c3 = 2392.0f / 4096.0f * 32.0f;
+	float3 cp = pow(norm, m1);
+	return pow((c1 + c2 * cp) / (1.0f + c3 * cp), m2);
+}
+
 float4 PS_UI(PSIn i) : SV_TARGET
 {
 	float4 tex = gTex.Sample(gSmp, i.uv);
@@ -155,6 +235,8 @@ float4 PS_UI(PSIn i) : SV_TARGET
 	float4 outCol = tex * i.color;
 	if (gAlphaRef > 0.0f && outCol.a < gAlphaRef)
 		discard;
+	if (gHdr10P1.z > 0.5f)
+		outCol.rgb = UiHdr10Convert(outCol.rgb, outCol.a);
 	return outCol;
 }
 )HLSL";
@@ -825,6 +907,7 @@ void dxUIRenderR5::DrawPrimTL(const std::shared_ptr<xrDX12::CDx12Texture>& texIn
 	cb.screenInv[1] = 1.0f / float(std::max(dev.GetHeight(), 1u));
 	cb.alphaRef = float(m_alphaRef) / 255.0f;
 	cb.invertAlpha = invertAlpha ? 1.0f : 0.0f;
+	FillUiHdr10Constants(cb);
 	memcpy(cbSlice.cpuPtr, &cb, sizeof(cb));
 
 	cmd->SetPipelineState(pso);
@@ -922,6 +1005,7 @@ void dxUIRenderR5::DrawPrimLIT(const std::shared_ptr<xrDX12::CDx12Texture>& texI
 	cb.screenInv[1] = 1.0f / float(std::max(dev.GetHeight(), 1u));
 	cb.alphaRef = float(m_alphaRef) / 255.0f;
 	cb.invertAlpha = invertAlpha ? 1.0f : 0.0f;
+	FillUiHdr10Constants(cb);
 	memcpy(cbSlice.cpuPtr, &cb, sizeof(cb));
 
 	cmd->SetPipelineState(pso);

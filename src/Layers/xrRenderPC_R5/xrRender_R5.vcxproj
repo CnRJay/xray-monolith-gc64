@@ -135,6 +135,8 @@
     <ClInclude Include="..\xrRenderDX12\dx12_texture.h" />
     <ClInclude Include="..\xrRenderPC_R4\r4_dxc_compiler.h" />
     <ClInclude Include="..\xrRenderPC_R4\r4_texture_compressor.h" />
+    <ClInclude Include="..\xrRenderPC_R4\blender_hdr10_bloom.h" />
+    <ClInclude Include="..\xrRenderPC_R4\blender_hdr10_lens_flare.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="stdafx.cpp">
@@ -287,6 +289,10 @@
     <ClCompile Include="..\xrRenderPC_R4\blender_luminance.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\blender_combine.cpp" />
     <ClCompile Include="..\xrRenderPC_R4\blender_smaa.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\blender_hdr10_bloom.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\blender_hdr10_lens_flare.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\r4_rendertarget_phase_hdr10_bloom.cpp" />
+    <ClCompile Include="..\xrRenderPC_R4\r4_rendertarget_phase_hdr10_lens_flare.cpp" />
 
     <!-- Shared Scene / Visuals / Kinematics / Particles / Grass / HOM / Lights / DSGraph -->
     <ClCompile Include="..\xrRender\Animation.cpp" />

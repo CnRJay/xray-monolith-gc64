@@ -28,6 +28,8 @@
 #include "../xrRenderPC_R4/blender_luminance.h"
 #include "../xrRenderPC_R4/blender_combine.h"
 #include "../xrRenderPC_R4/blender_smaa.h"
+#include "../xrRenderPC_R4/blender_hdr10_bloom.h"
+#include "../xrRenderPC_R4/blender_hdr10_lens_flare.h"
 #include "../xrRenderDX10/DX10 Rain/dx10RainBlender.h"
 #include "../xrRenderDX12/dx12_shader.h"
 
@@ -59,7 +61,8 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 	}
 	else
 	{
-		rt_baseRT.create("$user$svp_baseRT", dwWidth, dwHeight, D3DFMT_A8R8G8B8);
+		const D3DFORMAT svpBaseFmt = RImplementation.o.dx11_hdr10 ? D3DFMT_A16B16G16R16F : D3DFMT_A8R8G8B8;
+		rt_baseRT.create("$user$svp_baseRT", dwWidth, dwHeight, svpBaseFmt);
 		rt_baseZB.create("$user$svp_depth", dwWidth, dwHeight, D3DFMT_D24S8);
 		baseRT = rt_baseRT ? rt_baseRT->pRT : nullptr;
 		baseZB = rt_baseZB ? rt_baseZB->pZRT : nullptr;
@@ -104,6 +107,13 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 	// Bloom & Luminance RTs (match R4 256x256 BLOOM_size so phase_bloom & phase_luminance downsamples align)
 	createMappedRT(rt_Bloom_1, r2_RT_bloom1, BLOOM_size_X, BLOOM_size_Y, D3DFMT_A8R8G8B8);
 	createMappedRT(rt_Bloom_2, r2_RT_bloom2, BLOOM_size_X, BLOOM_size_Y, D3DFMT_A8R8G8B8);
+	if (isMain && RImplementation.o.dx11_hdr10)
+	{
+		const u32 halfW = std::max(dwWidth / 2u, 1u);
+		const u32 halfH = std::max(dwHeight / 2u, 1u);
+		createMappedRT(rt_HDR10_HalfRes[0], r4_RT_HDR10_halfres0, halfW, halfH, D3DFMT_A16B16G16R16F);
+		createMappedRT(rt_HDR10_HalfRes[1], r4_RT_HDR10_halfres1, halfW, halfH, D3DFMT_A16B16G16R16F);
+	}
 	createMappedRT(rt_LUM_64,  r2_RT_luminance_t64, 64, 64, D3DFMT_A16B16G16R16F);
 	createMappedRT(rt_LUM_8,   r2_RT_luminance_t8,  8,  8,  D3DFMT_A16B16G16R16F);
 	createMappedRT(rt_LUM_pool[0], "$user$lum_pool_0", 1, 1, D3DFMT_R32F);
@@ -121,8 +131,8 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 		rt_smap_rain.create("$user$smap_rain", smapSize, smapSize, D3DFMT_D24S8);
 		if (smapSize <= 4096)
 			rt_smap_cache.create("$user$smap_cache", smapSize * 2, smapSize, D3DFMT_D24S8);
-		// 3D PDA UI is copied directly from the swapchain backbuffer, so keep rt_ui_pda at native display resolution
-		rt_ui_pda.create(r2_RT_ui, dispW, dispH, D3DFMT_A8R8G8B8);
+		// 3D PDA UI is copied directly from the swapchain backbuffer, so keep rt_ui_pda at native display resolution and format
+		rt_ui_pda.create(r2_RT_ui, dispW, dispH, RImplementation.o.dx11_hdr10 ? D3DFMT_A2R10G10B10 : D3DFMT_A8R8G8B8);
 		createMappedRT(rt_tempzb, "$user$temp_zb", dwWidth, dwHeight, D3DFMT_D24S8);
 		createMappedRT(rt_secondVP, r2_RT_secondVP, dwWidth, dwHeight, ldrFmt);
 
@@ -266,6 +276,16 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 	b_heatvision      = xr_new<CBlender_heatvision>();
 	b_lut             = xr_new<CBlender_lut>();
 	b_smaa            = xr_new<CBlender_smaa>();
+	if (isMain && RImplementation.o.dx11_hdr10)
+	{
+		b_hdr10_bloom_downsample      = xr_new<CBlender_hdr10_bloom_downsample>();
+		b_hdr10_bloom_blur            = xr_new<CBlender_hdr10_bloom_blur>();
+		b_hdr10_bloom_upsample        = xr_new<CBlender_hdr10_bloom_upsample>();
+		b_hdr10_lens_flare_downsample = xr_new<CBlender_hdr10_lens_flare_downsample>();
+		b_hdr10_lens_flare_fgen       = xr_new<CBlender_hdr10_lens_flare_fgen>();
+		b_hdr10_lens_flare_blur       = xr_new<CBlender_hdr10_lens_flare_blur>();
+		b_hdr10_lens_flare_upsample   = xr_new<CBlender_hdr10_lens_flare_upsample>();
+	}
 
 	// SSS 24 blenders
 	b_ssfx_fog_scattering   = xr_new<CBlender_ssfx_fog_scattering>();
@@ -353,6 +373,16 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 	s_lut.create(b_lut, "r2\\lut");
 	if (isMain && b_smaa)
 		s_smaa.create(b_smaa, "r3\\smaa");
+	if (isMain && RImplementation.o.dx11_hdr10 && b_hdr10_bloom_downsample)
+	{
+		s_hdr10_bloom_downsample.create(b_hdr10_bloom_downsample, "hdr10_bloom_downsample");
+		s_hdr10_bloom_blur.create(b_hdr10_bloom_blur, "hdr10_bloom_blur");
+		s_hdr10_bloom_upsample.create(b_hdr10_bloom_upsample, "hdr10_bloom_upsample");
+		s_hdr10_lens_flare_downsample.create(b_hdr10_lens_flare_downsample, "hdr10_lens_flare_downsample");
+		s_hdr10_lens_flare_fgen.create(b_hdr10_lens_flare_fgen, "hdr10_lens_flare_fgen");
+		s_hdr10_lens_flare_blur.create(b_hdr10_lens_flare_blur, "hdr10_lens_flare_blur");
+		s_hdr10_lens_flare_upsample.create(b_hdr10_lens_flare_upsample, "hdr10_lens_flare_upsample");
+	}
 	s_menu.create("distort");
 	s_postprocess.create("postprocess");
 
@@ -471,6 +501,13 @@ CRenderTarget::~CRenderTarget()
 	xr_delete(b_ssfx_taa);
 	xr_delete(b_ssfx_motion_blur);
 	xr_delete(b_ssfx_fog_scattering);
+	xr_delete(b_hdr10_lens_flare_upsample);
+	xr_delete(b_hdr10_lens_flare_blur);
+	xr_delete(b_hdr10_lens_flare_fgen);
+	xr_delete(b_hdr10_lens_flare_downsample);
+	xr_delete(b_hdr10_bloom_upsample);
+	xr_delete(b_hdr10_bloom_blur);
+	xr_delete(b_hdr10_bloom_downsample);
 	xr_delete(b_smaa);
 	xr_delete(b_lut);
 	xr_delete(b_heatvision);
