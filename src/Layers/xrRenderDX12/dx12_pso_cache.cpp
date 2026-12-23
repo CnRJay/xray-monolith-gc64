@@ -5,10 +5,13 @@
 #include <d3dcompiler.h>
 #include <d3d12shader.h>
 #include <tbb/parallel_for.h>
+#include <tbb/task_arena.h>
 #include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <memory>
+#include <thread>
 
 using Microsoft::WRL::ComPtr;
 
@@ -777,6 +780,8 @@ namespace xrDX12
 
 	void CDx12PsoCache::Shutdown()
 	{
+		while (m_backgroundBuilds)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		SaveLibraryToDisk();
 
 		std::lock_guard<std::mutex> lock(m_mutex);
@@ -784,7 +789,6 @@ namespace xrDX12
 		m_computePsos.clear();
 		m_meshPsos.clear();
 		m_graphicsRecipes.clear();
-		m_computeRecipes.clear();
 		m_pipelineLib.Reset();
 		m_loadedLibBlob.clear();
 		m_uiRootSig.Reset();
@@ -798,22 +802,19 @@ namespace xrDX12
 		m_libDirty = false;
 	}
 
-	static constexpr uint32_t kRecipeVersion = 1; // bump when a PSO key is hashed differently
+	static constexpr uint32_t kRecipeVersion = 2; // bump when a PSO key is hashed differently
 
 	void CDx12PsoCache::LoadRecipes()
 	{
 		FILE* f = nullptr;
 		if (m_cachePath.empty() || fopen_s(&f, (m_cachePath + ".recipes").c_str(), "rb") != 0 || !f)
 			return;
-		uint32_t head[4]{}; // version, recipe size, graphics count, compute count
+		uint32_t head[3]{}; // version, recipe size, count
 		if (fread(head, sizeof(head), 1, f) == 1 && head[0] == kRecipeVersion && head[1] == sizeof(SGraphicsRecipe))
 		{
 			SGraphicsRecipe r;
 			for (uint32_t i = 0; i < head[2] && fread(&r, sizeof(r), 1, f) == 1; ++i)
 				m_graphicsRecipes.emplace(r.key, r);
-			uint64_t cs = 0;
-			for (uint32_t i = 0; i < head[3] && fread(&cs, sizeof(cs), 1, f) == 1; ++i)
-				m_computeRecipes.insert(cs);
 		}
 		fclose(f);
 	}
@@ -830,25 +831,18 @@ namespace xrDX12
 		FILE* f = nullptr;
 		if (fopen_s(&f, (m_cachePath + ".recipes").c_str(), "wb") != 0 || !f)
 			return;
-		const uint32_t head[4] = { kRecipeVersion, sizeof(SGraphicsRecipe),
-			uint32_t(m_graphicsRecipes.size()), uint32_t(m_computeRecipes.size()) };
+		const uint32_t head[3] = { kRecipeVersion, sizeof(SGraphicsRecipe), uint32_t(m_graphicsRecipes.size()) };
 		fwrite(head, sizeof(head), 1, f);
 		for (const auto& kv : m_graphicsRecipes)
 			fwrite(&kv.second, sizeof(kv.second), 1, f);
-		for (const uint64_t cs : m_computeRecipes)
-			fwrite(&cs, sizeof(cs), 1, f);
 		fclose(f);
 		m_recipesDirty = false;
 	}
 
-	void CDx12PsoCache::RecordRecipe(const SGraphicsPsoKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc)
+	bool CDx12PsoCache::FillRecipe(SGraphicsRecipe& r, const SGraphicsPsoKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc)
 	{
-		if (desc.pRootSignature != m_modCompatRootSig.Get() || desc.InputLayout.NumElements > 16)
-			return;
-		const auto [it, isNew] = m_graphicsRecipes.try_emplace(key);
-		if (!isNew)
-			return;
-		SGraphicsRecipe& r = it->second;
+		if (key.rootSigKind != 0 || desc.InputLayout.NumElements > 16)
+			return false;
 		r.key = key;
 		r.desc = desc;
 		r.desc.pRootSignature = nullptr;
@@ -860,18 +854,59 @@ namespace xrDX12
 			strncpy_s(r.semantics[i], r.elems[i].SemanticName, _TRUNCATE);
 			r.elems[i].SemanticName = nullptr;
 		}
-		m_recipesDirty = true;
+		return true;
+	}
+
+	void CDx12PsoCache::BuildRecipe(SGraphicsRecipe& r, const D3D12_SHADER_BYTECODE (&code)[5])
+	{
+		r.desc.pRootSignature = m_modCompatRootSig.Get();
+		r.desc.VS = code[0];
+		r.desc.PS = code[1];
+		r.desc.GS = code[2];
+		r.desc.HS = code[3];
+		r.desc.DS = code[4];
+		for (UINT e = 0; e < r.desc.InputLayout.NumElements; ++e)
+			r.elems[e].SemanticName = r.semantics[e];
+		r.desc.InputLayout.pInputElementDescs = r.desc.InputLayout.NumElements ? r.elems : nullptr;
+		GetOrCreateGraphicsPso(r.key, r.desc);
+	}
+
+	void CDx12PsoCache::RecordRecipe(const SGraphicsPsoKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc)
+	{
+		SGraphicsRecipe r;
+		if (!m_graphicsRecipes.count(key) && FillRecipe(r, key, desc))
+		{
+			m_graphicsRecipes.emplace(key, r);
+			m_recipesDirty = true;
+		}
+	}
+
+	// Program type from the version token of a DXBC shader (5 = compute)
+	static bool IsComputeDxbc(const std::vector<uint8_t>& s)
+	{
+		const auto u32At = [&](size_t o) { uint32_t v = 0; if (o + 4 <= s.size()) memcpy(&v, s.data() + o, 4); return v; };
+		for (uint32_t i = 0, n = u32At(28); i < n && 32 + i * 4 < s.size(); ++i)
+		{
+			const uint32_t chunk = u32At(32 + size_t(i) * 4), tag = u32At(chunk);
+			if (tag == 0x58454853u || tag == 0x52444853u) // SHEX, SHDR
+				return (u32At(size_t(chunk) + 8) >> 16) == 5;
+		}
+		return false;
 	}
 
 	void CDx12PsoCache::Prewarm(const std::vector<std::vector<uint8_t>>& shaders)
 	{
 		const auto t0 = std::chrono::steady_clock::now();
 		std::unordered_map<uint64_t, D3D12_SHADER_BYTECODE> byHash;
+		std::vector<uint64_t> compute; // these need nothing but the shader, so all of them can be built
 		for (const auto& s : shaders)
-			byHash.emplace(HashBytes(s.data(), s.size()), D3D12_SHADER_BYTECODE{ s.data(), s.size() });
+		{
+			const uint64_t hash = HashBytes(s.data(), s.size());
+			if (byHash.emplace(hash, D3D12_SHADER_BYTECODE{ s.data(), s.size() }).second && IsComputeDxbc(s))
+				compute.push_back(hash);
+		}
 
 		std::vector<SGraphicsRecipe> graphics;
-		std::vector<uint64_t> compute;
 		uint32_t builtBefore = 0;
 		{
 			std::lock_guard<std::mutex> lock(m_mutex);
@@ -893,9 +928,6 @@ namespace xrDX12
 					m_recipesDirty = true;
 				}
 			}
-			for (const uint64_t cs : m_computeRecipes)
-				if (byHash.count(cs) && !m_computePsos.count({ cs, false }))
-					compute.push_back(cs);
 		}
 
 		tbb::parallel_for(size_t(0), graphics.size() + compute.size(), [&](size_t i)
@@ -911,16 +943,7 @@ namespace xrDX12
 			}
 			SGraphicsRecipe& r = graphics[i];
 			const auto code = [&](uint64_t h) { return h ? byHash.at(h) : D3D12_SHADER_BYTECODE{}; };
-			r.desc.pRootSignature = m_modCompatRootSig.Get();
-			r.desc.VS = code(r.key.vsHash);
-			r.desc.PS = code(r.key.psHash);
-			r.desc.GS = code(r.key.gsHash);
-			r.desc.HS = code(r.key.hsHash);
-			r.desc.DS = code(r.key.dsHash);
-			for (UINT e = 0; e < r.desc.InputLayout.NumElements; ++e)
-				r.elems[e].SemanticName = r.semantics[e];
-			r.desc.InputLayout.pInputElementDescs = r.desc.InputLayout.NumElements ? r.elems : nullptr;
-			GetOrCreateGraphicsPso(r.key, r.desc);
+			BuildRecipe(r, { code(r.key.vsHash), code(r.key.psHash), code(r.key.gsHash), code(r.key.hsHash), code(r.key.dsHash) });
 		});
 
 		std::lock_guard<std::mutex> lock(m_mutex);
@@ -930,7 +953,8 @@ namespace xrDX12
 			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
 	}
 
-	ID3D12PipelineState* CDx12PsoCache::GetOrCreateGraphicsPso(const SGraphicsPsoKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc)
+	ID3D12PipelineState* CDx12PsoCache::GetOrCreateGraphicsPso(const SGraphicsPsoKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc,
+		bool* building)
 	{
 		if (!m_device || CDx12Device::Instance().IsDeviceRemoved())
 			return nullptr;
@@ -941,7 +965,44 @@ namespace xrDX12
 			if (it != m_graphicsPsos.end())
 				return it->second.Get();
 		}
-		// Built without the lock, so Prewarm can build many at once
+		if (building)
+		{
+			struct SJob
+			{
+				SGraphicsRecipe      recipe;
+				std::vector<uint8_t> code[5];
+			};
+			auto job = std::make_shared<SJob>();
+			if (FillRecipe(job->recipe, key, desc))
+			{
+				*building = true;
+				{
+					std::lock_guard<std::mutex> lock(m_mutex);
+					if (!m_building.insert(key).second)
+						return nullptr;
+				}
+				const D3D12_SHADER_BYTECODE* stages[5] = { &desc.VS, &desc.PS, &desc.GS, &desc.HS, &desc.DS };
+				for (int i = 0; i < 5; ++i)
+				{
+					const uint8_t* p = static_cast<const uint8_t*>(stages[i]->pShaderBytecode);
+					job->code[i].assign(p, p + stages[i]->BytecodeLength); // the shader may be freed meanwhile
+				}
+				++m_backgroundBuilds;
+				static tbb::task_arena s_arena(4, 0); // own arena, so the game's threads never pick these up while they wait
+				s_arena.enqueue([this, job]
+				{
+					const auto code = [&](int i) { return D3D12_SHADER_BYTECODE{ job->code[i].data(), job->code[i].size() }; };
+					BuildRecipe(job->recipe, { code(0), code(1), code(2), code(3), code(4) });
+					{
+						std::lock_guard<std::mutex> lock(m_mutex);
+						m_building.erase(job->recipe.key);
+					}
+					--m_backgroundBuilds;
+				});
+				return nullptr;
+			}
+		}
+		// Built without the lock, so many can be built at once
 
 		ComPtr<ID3D12PipelineState> pso;
 		wchar_t libName[64];
@@ -1152,8 +1213,6 @@ namespace xrDX12
 		}
 
 		std::lock_guard<std::mutex> lock(m_mutex);
-		if (!key.usesBindlessRootSig && m_computeRecipes.insert(key.csHash).second)
-			m_recipesDirty = true;
 		++m_builtAtFirstUse;
 		++m_computePsoCount;
 		return m_computePsos.emplace(key, std::move(pso)).first->second.Get();

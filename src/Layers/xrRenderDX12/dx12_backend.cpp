@@ -911,7 +911,13 @@ namespace xrDX12
 			desc.DSVFormat = m_dsvFormat;
 			desc.SampleDesc.Count = 1;
 
-			ID3D12PipelineState* pso = CDx12PsoCache::Instance().GetOrCreateGraphicsPso(key, desc);
+			// In game a missing scene pipeline is built in the background and its draws wait for it, so the frame
+			// never does. Full screen passes have no depth test and cannot be left out.
+			bool building = false;
+			const bool mayWait = effState.depthStencil.DepthEnable && !Device.dwPrecacheFrame;
+			ID3D12PipelineState* pso = CDx12PsoCache::Instance().GetOrCreateGraphicsPso(key, desc, mayWait ? &building : nullptr);
+			if (building)
+				return false;
 			if (!pso)
 			{
 				static std::unordered_map<uint64_t, bool> s_loggedFailedKeys;

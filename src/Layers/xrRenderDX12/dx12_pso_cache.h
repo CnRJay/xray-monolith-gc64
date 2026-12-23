@@ -123,7 +123,8 @@ namespace xrDX12
 		ID3D12RootSignature* GetBindlessRootSig() const { return m_bindlessRootSig.Get(); }
 		ID3D12RootSignature* GetUiRootSig() const { return m_uiRootSig.Get(); }
 
-		ID3D12PipelineState* GetOrCreateGraphicsPso(const SGraphicsPsoKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc);
+		ID3D12PipelineState* GetOrCreateGraphicsPso(const SGraphicsPsoKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc,
+			bool* building = nullptr); // if given, a missing PSO is built in the background and this is set until it is ready
 		ID3D12PipelineState* GetOrCreateComputePso(const SComputePsoKey& key, const D3D12_COMPUTE_PIPELINE_STATE_DESC& desc);
 		ID3D12PipelineState* GetOrCreateMeshShaderPso(const SMeshShaderPsoKey& key, const SMeshShaderPsoDesc& desc);
 
@@ -159,6 +160,8 @@ namespace xrDX12
 		};
 
 		bool CreateRootSignatures(bool supportsSm66Bindless);
+		static bool FillRecipe(SGraphicsRecipe& r, const SGraphicsPsoKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc);
+		void BuildRecipe(SGraphicsRecipe& r, const D3D12_SHADER_BYTECODE (&code)[5]);
 		void RecordRecipe(const SGraphicsPsoKey& key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc);
 		void LoadRecipes();
 		void SaveRecipes();
@@ -178,7 +181,8 @@ namespace xrDX12
 		std::unordered_map<SMeshShaderPsoKey, Microsoft::WRL::ComPtr<ID3D12PipelineState>, SMeshKeyHash>   m_meshPsos;
 
 		std::unordered_map<SGraphicsPsoKey, SGraphicsRecipe, SGraphicsKeyHash> m_graphicsRecipes;
-		std::unordered_set<uint64_t>                                           m_computeRecipes; // ModCompat shader hashes
+		std::unordered_set<SGraphicsPsoKey, SGraphicsKeyHash>                  m_building;
+		std::atomic<int> m_backgroundBuilds{ 0 };
 		bool     m_recipesDirty    = false;
 		uint32_t m_builtAtFirstUse = 0;
 
