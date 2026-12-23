@@ -578,6 +578,7 @@ u64 CRender::ComputeShaderSettingsSignature() const
 	           (u64(o.ssfx_bloom) << 12) | (u64(o.ssfx_taa) << 13) | (u64(o.ssfx_fog) << 14) |
 	           (u64(o.ssfx_motionblur) << 15) | (u64(o.ssfx_motionvectors) << 16) | (u64(o.ssfx_glass) << 17) |
 	           (u64(o.ssfx_special_pos) << 18) | (u64(o.ssfx_terrain_build) << 19) |
-	           (u64(o.ssfx_rain_ripples) << 20) | (u64(o.ssfx_water_waves_build) << 21));
+	           (u64(o.ssfx_rain_ripples) << 20) | (u64(o.ssfx_water_waves_build) << 21) |
+	           (u64(o.ssfx_ice) << 22));
 	return h;
 }

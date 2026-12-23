@@ -650,10 +650,8 @@ void CDSGraphManager::r_dsgraph_insert_static(dxRender_Visual *pVisual)
 #endif
 
 	// Water rendering
-#if RENDER == R_R4
+#if (RENDER == R_R4) || (RENDER == R_R5)
 	if (sh->flags.isWater && (RImplementation.o.ssfx_water || RImplementation.o.ssfx_ice))
-#elif RENDER == R_R5
-	if (sh->flags.isWater && RImplementation.o.ssfx_water)
 #endif
 	{
 		RGraph.mapWater.emplace_back(distSQ, SSA, nullptr, pVisual, &Fidentity, sh, false);

@@ -1295,14 +1295,12 @@ void CDSGraphManager::r_dsgraph_render_water(bool clearGraph)
 		dxRender_Visual* V = N.pVisual;
 		VERIFY(V);
 
-#ifdef USE_DX11
-		if (RImplementation.o.ssfx_ice)
+#if defined(USE_DX11) || defined(USE_DX12)
+		if (RImplementation.o.ssfx_ice && RImplementation.Target->s_ssfx_ice)
 		{
 			RCache.set_Shader(RImplementation.Target->s_ssfx_ice);
 		}
-		else if (RImplementation.o.ssfx_water)
-#elif defined(USE_DX12)
-		if (RImplementation.o.ssfx_water && RImplementation.Target->s_ssfx_water)
+		else if (RImplementation.o.ssfx_water && RImplementation.Target->s_ssfx_water)
 #endif
 		{
 			RCache.set_Shader(RImplementation.Target->s_ssfx_water);

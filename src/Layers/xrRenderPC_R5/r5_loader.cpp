@@ -422,6 +422,19 @@ void CRender::level_Load(IReader* fs)
 				TargetSVP->s_ssfx_water.create("ssfx_water");
 			}
 		}
+		if (o.ssfx_ice)
+		{
+			if (TargetMain)
+			{
+				TargetMain->s_ssfx_ice.destroy();
+				TargetMain->s_ssfx_ice.create("ssfx_ice");
+			}
+			if (TargetSVP)
+			{
+				TargetSVP->s_ssfx_ice.destroy();
+				TargetSVP->s_ssfx_ice.create("ssfx_ice");
+			}
+		}
 
 		if (o.ssfx_terrain && o.ssfx_terrain_build && MapTextures[0][0] && TargetMain && TargetMain->b_ssfx_terrain)
 		{

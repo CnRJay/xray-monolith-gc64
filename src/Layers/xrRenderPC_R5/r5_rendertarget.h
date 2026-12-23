@@ -264,6 +264,7 @@ public:
 	ref_shader s_ssfx_volumetric_blur;
 	ref_shader s_ssfx_water_ssr;
 	ref_shader s_ssfx_water;
+	ref_shader s_ssfx_ice;
 	ref_shader s_ssfx_water_blur;
 	ref_shader s_ssfx_ao;
 	ref_shader s_ssfx_special_pos;

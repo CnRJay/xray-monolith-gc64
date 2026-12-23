@@ -1316,6 +1316,18 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		if (!svp_pass && ps_r4_native_graphics && ps_r5_dxr && ps_r5_dxr_dynamic_tlas)
 			CollectDxrDynamicInstances_R5(GMBase.RGraph.mapDynamicPasses, Device.m_rt_view.vCameraPosition);
 		GMBase.r_dsgraph_render_dynamic(0, clearGraph && !busMaskRuns);
+		// SSS ice replaces the water and is opaque, it goes in the gbuffer and reads copies of the scene below it
+		if (o.ssfx_ice && !GMBase.RGraph.mapWater.empty())
+		{
+			static const shared_str rtNameTemp(r2_RT_ssfx_temp);
+			ref_rt& sceneColor = (o.dx11_hdr10 && Target->rt_Generic_2) ? Target->rt_Generic_2 : Target->rt_ssfx_temp;
+			Target->copy_rt(sceneColor, Target->rt_Color);
+			Target->copy_rt(Target->rt_ssfx_accum, Target->rt_Position);
+			RCache.override_Texture(rtNameTemp, sceneColor->pTexture);
+			RCache.set_xform_world_prev(Fidentity);
+			GMBase.r_dsgraph_render_water(clearGraph);
+			RCache.override_Texture(rtNameTemp, Target->rt_ssfx_temp->pTexture);
+		}
 		Target->disable_aniso();
 	}
 
@@ -1858,7 +1870,7 @@ namespace
 		Fvector face_center;
 		float face_radius;
 		const bool has_volumetric =
-			(ps_r4_volumetric_froxels != 0) ||
+			(ps_r4_native_graphics && ps_r4_volumetric_froxels) ||
 			(RImplementation.o.advancedpp && ps_r2_ls_flags.is(R2FLAG_VOLUMETRIC_LIGHTS) &&
 				(L->flags.bVolumetric || ps_ssfx_volumetric.x > 0.f));
 		if (has_volumetric)
@@ -2975,7 +2987,22 @@ void CRender::render_lights(light_Package& LP)
 
 				for (light* L : batchLights)
 				{
-					auto doLight = [&]() { Target->accum_spot(L); };
+					auto doLight = [&]()
+					{
+						Target->accum_spot(L);
+						render_indirect(L);
+						if (!(ps_r4_native_graphics && ps_r4_volumetric_froxels) &&
+							(L->flags.bVolumetric || ps_ssfx_volumetric.x > 0.f) &&
+							RImplementation.o.advancedpp && ps_r2_ls_flags.is(R2FLAG_VOLUMETRIC_LIGHTS))
+						{
+							PIX_EVENT(ACCUM_VOLUMETRIC);
+							const float w = float(Target->Width);
+							const float h = float(Target->Height);
+							Target->accum_volumetric(L);
+							if (RImplementation.o.ssfx_volumetric)
+								Target->set_viewport_size(HW.pContext, w, h);
+						}
+					};
 					TargetMain->SetActive();
 					doLight();
 					if (Device.m_SecondViewport.dual_accum)

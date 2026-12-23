@@ -400,6 +400,8 @@ CRenderTarget::CRenderTarget(u32 w, u32 h, bool mainTarget)
 		s_ssfx_water.create("ssfx_water");
 		s_ssfx_water_blur.create(b_ssfx_water_blur, "ssfx_water_blur");
 	}
+	if (RImplementation.o.ssfx_ice)
+		s_ssfx_ice.create("ssfx_ice");
 	if (RImplementation.o.ssfx_ao || RImplementation.o.ssfx_il)
 		s_ssfx_ao.create(b_ssfx_ao, "ssfx_ao");
 

@@ -231,6 +231,7 @@ void CRender::create()
 	o.ssfx_terrain       = shaderExists("deffer_terrain_high_flat_d.ps");
 	o.ssfx_volumetric    = shaderExists("ssfx_volumetric_blur.ps");
 	o.ssfx_water         = shaderExists("ssfx_water.ps");
+	o.ssfx_ice           = shaderExists("ssfx_ice.ps");
 	o.ssfx_ao            = shaderExists("ssfx_ao.ps");
 	o.ssfx_il            = shaderExists("ssfx_il.ps");
 	o.ssfx_sss           = shaderExists("ssfx_sss.ps");
@@ -250,6 +251,7 @@ void CRender::create()
 	Msg("- SSS RAIN SHADER INSTALLED %i (RIPPLES %i)", o.ssfx_rain, o.ssfx_rain_ripples);
 	Msg("- SSS TERRAIN SHADER INSTALLED %i (HEIGHT BUILD %i)", o.ssfx_terrain, o.ssfx_terrain_build);
 	Msg("- SSS WATER SHADER INSTALLED %i (WAVES BUILD %i)", o.ssfx_water, o.ssfx_water_waves_build);
+	Msg("- SSS ICE SHADER INSTALLED %i", o.ssfx_ice);
 	Msg("- SSS AO SHADER INSTALLED %i (SPECIAL POS %i)", o.ssfx_ao, o.ssfx_special_pos);
 	Msg("- SSS IL=%i SSR=%i SSS=%i BLOOM=%i FOG=%i VOL=%i MBLUR=%i TAA=%i",
 		o.ssfx_il, o.ssfx_ssr, o.ssfx_sss, o.ssfx_bloom, o.ssfx_fog, o.ssfx_volumetric, o.ssfx_motionblur, o.ssfx_taa);

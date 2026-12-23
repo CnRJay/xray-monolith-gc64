@@ -265,7 +265,35 @@ void CRenderTarget::accum_spot_geom_destroy()
 
 void CRenderTarget::accum_volumetric_geom_create()
 {
-	// Simple proxy uses cone geometry for now
+	struct SVolSlice { Fvector m_Vert[4]; };
+
+	SVolSlice slices[VOLUMETRIC_SLICES];
+	float t = 0.0f;
+	const float dt = 1.0f / float(VOLUMETRIC_SLICES - 1);
+	for (int i = 0; i < VOLUMETRIC_SLICES; ++i)
+	{
+		slices[i].m_Vert[0] = Fvector().set(0.f, 0.f, t);
+		slices[i].m_Vert[1] = Fvector().set(0.f, 1.f, t);
+		slices[i].m_Vert[2] = Fvector().set(1.f, 0.f, t);
+		slices[i].m_Vert[3] = Fvector().set(1.f, 1.f, t);
+		t += dt;
+	}
+	R_CHK(dx10BufferUtils::CreateVertexBuffer(&g_accum_volumetric_vb, slices, sizeof(slices)));
+
+	u16 indices[VOLUMETRIC_SLICES * 6];
+	u16* pInd = indices;
+	for (u16 i = 0; i < VOLUMETRIC_SLICES; ++i, pInd += 6)
+	{
+		const u16 base = i * 4;
+		pInd[0] = base;
+		pInd[1] = base + 1;
+		pInd[2] = base + 2;
+		pInd[3] = base + 2;
+		pInd[4] = base + 1;
+		pInd[5] = base + 3;
+	}
+	R_CHK(dx10BufferUtils::CreateIndexBuffer(&g_accum_volumetric_ib, indices, sizeof(indices)));
+	g_accum_volumetric.create(D3DFVF_XYZ, g_accum_volumetric_vb, g_accum_volumetric_ib);
 }
 
 void CRenderTarget::accum_volumetric_geom_destroy()
@@ -375,6 +403,7 @@ void CRenderTarget::phase_scene_prepare()
 	}
 
 	m_bHasActiveVolumetric = false;
+	m_bHasActiveVolumetric_spot = false;
 }
 
 void CRenderTarget::phase_scene_begin()
@@ -854,10 +883,100 @@ void CRenderTarget::accum_direct_cascade(u32 sub_phase, Fmatrix& xform, Fmatrix&
 		D3DSTENCILOP_KEEP, st_pass, D3DSTENCILOP_KEEP);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, vertCount, i_offset, primCount);
 	RCache.set_ZFunc(D3DCMP_LESSEQUAL);
+
+	if (!(ps_r4_native_graphics && ps_r4_volumetric_froxels) &&
+		RImplementation.o.advancedpp && ps_sunshafts_mode && sub_phase == SE_SUN_FAR)
+	{
+		accum_direct_volumetric(sub_phase, Offset, m_shadow);
+	}
 }
 
 void CRenderTarget::accum_direct_blend() {}
-void CRenderTarget::accum_direct_volumetric(u32 /*sub_phase*/, const u32 /*Offset*/, const Fmatrix& /*mShadow*/) {}
+
+void CRenderTarget::accum_direct_volumetric(u32 sub_phase, const u32 /*Offset*/, const Fmatrix& mShadow)
+{
+	PIX_EVENT(accum_direct_volumetric);
+
+	if (!(ps_sunshafts_mode == R2SS_VOLUMETRIC || ps_sunshafts_mode == R2SS_COMBINE_SUNSHAFTS))
+		return;
+	if (sub_phase != SE_SUN_NEAR && sub_phase != SE_SUN_FAR)
+		return;
+	if (!s_accum_direct_volumetric || !s_accum_direct_volumetric->E[0])
+		return;
+	light* fuckingsun = static_cast<light*>(RImplementation.Lights.sun_adapted._get());
+	if (!fuckingsun)
+		return;
+
+	phase_vol_accumulator();
+	RCache.set_ColorWriteEnable();
+
+	ref_selement Element = s_accum_direct_volumetric->E[0];
+	if (Element && !Element->passes.empty() && Element->passes[0] && Element->passes[0]->T)
+	{
+		static ref_selement s_resolved_for = nullptr;
+		if (!ps_r__light_lean || s_resolved_for != Element)
+		{
+			for (auto& loader : *Element->passes[0]->T)
+			{
+				if (loader.first == 0)
+					loader.second.create(r2_RT_smap_depth);
+			}
+			if (ps_r__light_lean)
+				s_resolved_for = Element;
+		}
+	}
+
+	u32 Offset = 0;
+	u32 i_offset = 0;
+	static const u16 kQuadIdx[6] = { 0, 1, 2, 0, 2, 3 };
+	static const Fvector3 kNdcQuad[4] = {
+		{ -1.0f,  1.0f, 0.5f },
+		{ -1.0f, -1.0f, 0.5f },
+		{  1.0f, -1.0f, 0.5f },
+		{  1.0f,  1.0f, 0.5f }
+	};
+	u16* pib = RCache.Index.Lock(6, i_offset);
+	CopyMemory(pib, kQuadIdx, sizeof(kQuadIdx));
+	RCache.Index.Unlock(6);
+
+	Fmatrix invFull;
+	const Fmatrix& fullXf = GetActiveFullTransform();
+	D3DXMatrixInverse(reinterpret_cast<D3DXMATRIX*>(&invFull), nullptr, reinterpret_cast<const D3DXMATRIX*>(&fullXf));
+	Fvector4* pv = static_cast<Fvector4*>(RCache.Vertex.Lock(4, g_combine_cuboid.stride(), Offset));
+	for (u32 i = 0; i < 4; ++i)
+	{
+		Fvector3 wp;
+		invFull.transform(wp, kNdcQuad[i]);
+		pv->set(wp.x, wp.y, wp.z, 1.0f);
+		++pv;
+	}
+	RCache.Vertex.Unlock(4, g_combine_cuboid.stride());
+
+	Fvector L_clr;
+	L_clr.set(fuckingsun->color.r, fuckingsun->color.g, fuckingsun->color.b);
+
+	Fmatrix m_Texgen;
+	m_Texgen.identity();
+	RCache.xforms.set_W(m_Texgen);
+	RCache.xforms.set_V(GetActiveView());
+	RCache.xforms.set_P(GetActiveProject());
+	u_compute_texgen_screen(m_Texgen);
+
+	extern float OLES_SUN_LIMIT_27_01_07;
+	const float zMin = 0.0f;
+	const float zMax = (SE_SUN_NEAR == sub_phase) ? ps_r2_sun_near : OLES_SUN_LIMIT_27_01_07;
+
+	RCache.set_Geometry(g_combine_cuboid);
+	RCache.set_Element(Element);
+	RCache.set_CullMode(CULL_NONE);
+	RCache.set_c("Ldynamic_color", L_clr.x, L_clr.y, L_clr.z, 0.0f);
+	RCache.set_c("m_shadow", mShadow);
+	RCache.set_c("m_texgen", m_Texgen);
+	RCache.set_c("volume_range", zMin, zMax, 0.0f, 0.0f);
+	RCache.set_ZFunc((SE_SUN_NEAR == sub_phase) ? D3DCMP_GREATER : D3DCMP_ALWAYS);
+	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, i_offset, 2);
+	RCache.set_ZFunc(D3DCMP_LESSEQUAL);
+}
 
 // ----------------------------------------------------------------------------
 // Dynamic Point & Spot Light Scissor + Accumulation
@@ -1163,7 +1282,184 @@ void CRenderTarget::accum_reflected(light* L)
 	accum_point(L);
 }
 
-void CRenderTarget::accum_volumetric(light* /*L*/) {}
+void CRenderTarget::accum_volumetric(light* L)
+{
+	if (!L || !s_accum_volume || !s_accum_volume->E[0] || !g_accum_volumetric)
+		return;
+
+	// [ SSS ] Fade through distance volumetric lights.
+	if (ps_ssfx_volumetric.x > 0.0f)
+	{
+		const float Falloff = ps_ssfx_volumetric.y -
+			std::min(std::max((L->vis.distance - 20.0f) * 0.01f, 0.0f), 1.0f) * ps_ssfx_volumetric.y;
+		L->m_volumetric_intensity = Falloff;
+		L->flags.bVolumetric = (Falloff > 0.0f);
+	}
+	if (!L->flags.bVolumetric)
+		return;
+
+	PIX_EVENT(accum_volumetric);
+
+	if (!RImplementation.o.ssfx_volumetric || !rt_ssfx_volumetric)
+	{
+		phase_vol_accumulator();
+	}
+	else
+	{
+		if (!m_bHasActiveVolumetric_spot)
+		{
+			m_bHasActiveVolumetric_spot = true;
+			clear_rt_neutral(rt_ssfx_volumetric, 0.0f, 0.0f, 0.0f, 0.0f);
+		}
+		u_setrt(rt_ssfx_volumetric, nullptr, nullptr, nullptr);
+		RCache.set_Stencil(FALSE);
+		RCache.set_CullMode(CULL_NONE);
+		RCache.set_ColorWriteEnable();
+	}
+
+	const Fmatrix& mView = GetActiveView();
+	const Fmatrix& mInvView = GetActiveInvView();
+	const Fmatrix& mProject = GetActiveProject();
+	const Fmatrix& mFull = GetActiveFullTransform();
+
+	RCache.set_xform_world(L->rt_xform());
+	RCache.set_xform_view(mView);
+	RCache.set_xform_project(mProject);
+	RCache.set_ColorWriteEnable();
+	RCache.set_CullMode(CULL_NONE);
+
+	// Shadow & lightmap xforms + frustum clip planes
+	Fmatrix m_Shadow, m_Lmap;
+	CFrustum ClipFrustum;
+	{
+		const float smapsize = float(RImplementation.o.smapsize);
+		const float fTexelOffs = 0.5f / smapsize;
+		const float view_dim = float(L->X.S.size - 2) / smapsize;
+		const float view_sx = float(L->X.S.posX + 1) / smapsize;
+		const float view_sy = float(L->X.S.posY + 1) / smapsize;
+		const float fRange = ps_r2_ls_depth_scale;
+		const float fBias = ps_r2_ls_depth_bias;
+
+		const Fmatrix m_TexelAdjust = {
+			view_dim / 2.f, 0.0f, 0.0f, 0.0f,
+			0.0f, -view_dim / 2.f, 0.0f, 0.0f,
+			0.0f, 0.0f, fRange, 0.0f,
+			view_dim / 2.f + view_sx + fTexelOffs, view_dim / 2.f + view_sy + fTexelOffs, fBias, 1.0f
+		};
+
+		const Fmatrix xf_view = L->rt_s_view();
+		Fmatrix xf_project;
+		xf_project.mul(m_TexelAdjust, L->rt_s_project());
+		m_Shadow.mul(xf_view, mInvView);
+		m_Shadow.mulA_44(xf_project);
+
+		const Fmatrix m_TexelAdjust2 = {
+			0.5f, 0.0f, 0.0f, 0.0f,
+			0.0f, -0.5f, 0.0f, 0.0f,
+			0.0f, 0.0f, fRange, 0.0f,
+			0.5f + fTexelOffs, 0.5f + fTexelOffs, fBias, 1.0f
+		};
+		xf_project.mul(m_TexelAdjust2, L->rt_s_project());
+		m_Lmap.mul(xf_view, mInvView);
+		m_Lmap.mulA_44(xf_project);
+
+		Fmatrix mFrustumSrc;
+		mFrustumSrc.mul(L->rt_s_project(), xf_view);
+		ClipFrustum.CreateFromMatrix(mFrustumSrc, FRUSTUM_P_ALL);
+		ClipFrustum.planes[4].d -=
+			(ClipFrustum.planes[4].d + ClipFrustum.planes[5].d) * (1.0f - L->m_volumetric_distance);
+	}
+
+	const Fsphere& lSp = L->rt_sphere();
+	const Fvector& lPos = L->rt_position();
+	const float scaledRadius = lSp.R * L->m_volumetric_distance;
+	const Fvector rr = Fvector().set(scaledRadius, scaledRadius, scaledRadius);
+	Fvector pt = lSp.P;
+	pt.sub(lPos);
+	pt.mul(L->m_volumetric_distance);
+	pt.add(lPos);
+	mView.transform(pt);
+	Fbox aabb;
+	aabb.setb(pt, rr);
+
+	float fQuality = 1.0f;
+	int iNumSlices = 10;
+	Fvector L_clr, L_pos;
+	const Fcolor& vCol = L->rt_color();
+	L_clr.set(vCol.r, vCol.g, vCol.b);
+	L_clr.mul(L->m_volumetric_distance);
+
+	if (ps_ssfx_volumetric.x <= 0.0f)
+	{
+		fQuality = _max(L->m_volumetric_quality, 0.05f);
+		iNumSlices = _max(10, std::min(int(VOLUMETRIC_SLICES), int(VOLUMETRIC_SLICES * fQuality)));
+		fQuality = float(iNumSlices) / float(VOLUMETRIC_SLICES);
+		L_clr.mul(L->m_volumetric_intensity);
+		L_clr.mul(1.0f / fQuality);
+		L_clr.mul(L->get_LOD());
+	}
+	else
+	{
+		fQuality = _max(ps_ssfx_volumetric.z, 0.2f);
+		iNumSlices = std::min(int(VOLUMETRIC_SLICES), _max(10, int(24.0f * fQuality)));
+		const float intensityMod = (L->flags.type == IRender_Light::OMNIPART || L->sss_is_playerlight) ? 0.2f : 1.0f;
+		L_clr.mul(L->m_volumetric_intensity * intensityMod);
+		L_clr.mul(1.0f / fQuality);
+		L_clr.mul(L->get_LOD());
+		fQuality = float(iNumSlices) / 120.0f;
+	}
+
+	const float L_spec = u_diffuse2s(L_clr);
+	mView.transform_tiny(L_pos, lPos);
+
+	if (s_accum_volume->E[0] && !s_accum_volume->E[0]->passes.empty() &&
+		s_accum_volume->E[0]->passes[0] && s_accum_volume->E[0]->passes[0]->T)
+	{
+		static ref_selement s_vol_resolved = nullptr;
+		if (!ps_r__light_lean || s_vol_resolved != s_accum_volume->E[0])
+		{
+			for (auto& loader : *s_accum_volume->E[0]->passes[0]->T)
+			{
+				if (loader.first == 0)
+					loader.second.create(r2_RT_smap_depth);
+			}
+			if (ps_r__light_lean)
+				s_vol_resolved = s_accum_volume->E[0];
+		}
+	}
+
+	RCache.set_Element(s_accum_volume->E[0]);
+	const float att_R = _max(L->m_volumetric_distance * L->rt_range() * 0.95f, 0.01f);
+	RCache.set_c("Ldynamic_pos", L_pos.x, L_pos.y, L_pos.z, 1.0f / (att_R * att_R));
+	RCache.set_c("Ldynamic_color", L_clr.x, L_clr.y, L_clr.z, L_spec);
+	RCache.set_c("m_shadow", m_Shadow);
+	RCache.set_ca("m_lmap", 0, m_Lmap._11, m_Lmap._21, m_Lmap._31, m_Lmap._41);
+	RCache.set_ca("m_lmap", 1, m_Lmap._12, m_Lmap._22, m_Lmap._32, m_Lmap._42);
+	RCache.set_c("vMinBounds", aabb.x1, aabb.y1, aabb.z1, 0.0f);
+	RCache.set_c("vMaxBounds", aabb.x2, aabb.y2, aabb.z1 + (aabb.z2 - aabb.z1) / _max(fQuality, 0.01f), 0.0f);
+
+	{
+		static shared_str strFrustumClipPlane("FrustumClipPlane");
+		Fmatrix invFull;
+		D3DXMatrixInverse(reinterpret_cast<D3DXMATRIX*>(&invFull), nullptr, reinterpret_cast<const D3DXMATRIX*>(&mFull));
+		Fmatrix PlaneTransform;
+		PlaneTransform.transpose(invFull);
+		for (int i = 0; i < 6; ++i)
+		{
+			const Fvector4& ClipPlane = *reinterpret_cast<const Fvector4*>(&ClipFrustum.planes[i].n.x);
+			Fvector4 TransformedPlane;
+			PlaneTransform.transform(TransformedPlane, ClipPlane);
+			TransformedPlane.mul(-1.0f);
+			RCache.set_ca(strFrustumClipPlane, i, TransformedPlane);
+		}
+	}
+
+	RCache.set_ColorWriteEnable(D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
+	RCache.set_Geometry(g_accum_volumetric);
+	RCache.Render(D3DPT_TRIANGLELIST, 0, 0, u32(iNumSlices * 4), 0, u32(iNumSlices * 2));
+	RCache.set_ColorWriteEnable();
+	RCache.set_ClipPlanes(FALSE, static_cast<Fmatrix*>(nullptr), 0);
+}
 
 // ----------------------------------------------------------------------------
 // Bloom, Luminance & Combine (G-Buffer + Lighting + Sky + Forward + HUD + Tonemap)
@@ -1845,7 +2141,7 @@ void CRenderTarget::phase_combine()
 		RCache.set_Stencil(FALSE);
 		RCache.set_ColorWriteEnable();
 
-		const bool water_chain = RImplementation.o.ssfx_water && s_ssfx_water_ssr && s_ssfx_water_blur
+		const bool water_chain = RImplementation.o.ssfx_water && !RImplementation.o.ssfx_ice && s_ssfx_water_ssr && s_ssfx_water_blur
 			&& ((svp_pass && ps_r__svp_skip_ssr == 0) || !svp_pass);
 		const bool lean_water = (ps_r__pp_lean != 0) && RImplementation.GMBase.RGraph.mapWater.empty();
 		if (water_chain && lean_water)
@@ -1878,7 +2174,7 @@ void CRenderTarget::phase_combine()
 				phase_ssfx_water_waves();
 		}
 
-		if (!RImplementation.GMBase.RGraph.mapWater.empty())
+		if (!RImplementation.o.ssfx_ice && !RImplementation.GMBase.RGraph.mapWater.empty())
 		{
 			ref_rt waterMvRt = RImplementation.o.ssfx_motionvectors ? rt_ssfx_motion_vectors : ref_rt(nullptr);
 			u_setrt(rt_Generic_0, nullptr, waterMvRt, baseZB);
