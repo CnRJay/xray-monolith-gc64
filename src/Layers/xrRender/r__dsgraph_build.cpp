@@ -296,6 +296,24 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 	{
 		if (sh->flags.iScopeLense == 3)
 		{
+			// Aiming an alt/secondary sight (e.g. canted T-12W thermal alongside a primary scope):
+			// SVP is inactive and the stock 3DSS reticle pass renders the secondary optic, so keep
+			// every visible scopelense(3) mesh instead of collapsing to the rearmost primary eyepiece.
+			if (Device.m_SecondViewport.svp_alt_sight)
+			{
+				if (CSkeletonX* skeleton = fast_dynamic_cast<CSkeletonX*>(pVisual))
+				{
+					if (!skeleton->SVP_LensBoneVisible())
+						return;
+				}
+				for (const auto& n : RGraph.mapScopeHUDSorted)
+					if (n.pVisual == pVisual && n.pMatrix == xform)
+						return;
+				RGraph.mapScopeHUDSorted.emplace_back(distSQ, SSA, val_pObject, pVisual, xform, sh,
+					i_mask[CDSGraphManager::fl_hud], val_hud_role);
+				return;
+			}
+
 			auto lens_center = [](dxRender_Visual* visual, Fmatrix* root, Fvector& center)
 			{
 				Fmatrix world = *root;

@@ -2938,7 +2938,8 @@ void CRenderTarget::phase_combine()
 		if (rt_Generic_0 && rt_Generic_0->pTexture) RCache.override_Texture(s_rtNameGeneric0, rt_Generic_0->pTexture);
 		if (rt_Color && rt_Color->pTexture)         RCache.override_Texture(s_rtNameAlbedo, rt_Color->pTexture);
 		if (rt_Generic && rt_Generic->pTexture)     RCache.override_Texture(s_rtNameGeneric, rt_Generic->pTexture);
-		if (rt_Position && rt_Position->pTexture)   RCache.override_Texture(s_rtNamePos, rt_Position->pTexture);
+		// Keep $user$position bound to rt_upscaled_pos through 2D UI (e.g. s3ds_scope_late.ps);
+		// TargetMain->SetActive() resets $user$position to rt_Position at the start of next frame.
 		if (rt_Heat && rt_Heat->pTexture)           RCache.override_Texture(s_rtNameHeat, rt_Heat->pTexture);
 	}
 

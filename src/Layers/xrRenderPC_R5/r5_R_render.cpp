@@ -643,7 +643,7 @@ void CRender::ExtractFrame()
 	if (scope_svp_enabled || scope_debug >= 2)
 		svp_snapshot_hud_geom();
 
-	if (scope_svp_enabled && g_pGamePersistent &&
+	if (scope_svp_enabled && !Device.m_SecondViewport.svp_alt_sight && g_pGamePersistent &&
 		(g_pGamePersistent->m_pGShaderConstants->hud_params.y > 0.005f
 			|| (g_pGamePersistent->m_pGShaderConstants->hud_params.x > 0.05f
 				&& !GMBase.RGraph.mapScopeHUDSorted.empty())))
@@ -1503,7 +1503,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 			g_svp_hud_frozen_pass = frozen_was;
 			g_svp_hud_history_write = history_was;
 
-			if (!preExtracted && scope_svp_enabled && g_pGamePersistent &&
+			if (!preExtracted && scope_svp_enabled && !Device.m_SecondViewport.svp_alt_sight && g_pGamePersistent &&
 				(g_pGamePersistent->m_pGShaderConstants->hud_params.y > 0.005f
 					|| (g_pGamePersistent->m_pGShaderConstants->hud_params.x > 0.05f
 						&& !GMBase.RGraph.mapScopeHUDSorted.empty())))

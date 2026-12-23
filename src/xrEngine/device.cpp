@@ -533,6 +533,7 @@ void CRenderDevice::SnapshotRenderFrame()
 	m_rt_view.wind_anim_saved = wind_anim_saved;
 
 	m_rt_view.svp_active = m_SecondViewport.IsSVPActive();
+	m_rt_view.svp_alt_sight = m_SecondViewport.svp_alt_sight;
 	m_rt_view.legacy_svp_frame = !true_pip_on && (m_SecondViewport.IsSVPFrame() || m_SecondViewport.isCamReady);
 	m_rt_view.svp_session = m_SecondViewport.GetSVPSession();
 	m_rt_view.svp_optic_epoch = m_SecondViewport.svp_optic_epoch;

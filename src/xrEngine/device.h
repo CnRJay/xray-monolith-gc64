@@ -638,6 +638,7 @@ public:
 
 		// Frozen True-PIP & Legacy-SVP state owned by the Render Thread during Frame N.
 		bool svp_active = false;
+		bool svp_alt_sight = false;
 		bool legacy_svp_frame = false;
 		u32 svp_session = 0;
 		u32 svp_optic_epoch = 0;
