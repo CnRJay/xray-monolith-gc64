@@ -119,7 +119,7 @@ void CDSGraphManager::set_Object(IRenderable* O)
 {
 	val_pObject = O;		// nullptr is OK, trust me :)
 	val_busTag = O ? O->renderable.bus_mask & bus_live_bits : 0;
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	if (O && g_rt_object_arena.active)
 		g_rt_object_arena.capture(O);
 #endif

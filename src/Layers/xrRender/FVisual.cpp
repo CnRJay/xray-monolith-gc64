@@ -29,7 +29,7 @@
 #include "../xrRenderPC_R5/r5_meshlet_culler.h"
 #endif
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 // A model's own vertices, static or skinned. Level geometry is measured in CMeshletManager
 static float ModelUvDensity(IReader* data)
 {
@@ -257,7 +257,7 @@ void Fvisual::Load(const char* N, IReader* data, u32 dwFlags)
 		}
 	}
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	if (!loaded_v)
 		uv_density = ModelUvDensity(data);
 #endif

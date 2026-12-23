@@ -207,7 +207,7 @@ static constexpr u32 bus_hidden_max = 16;
 // the id + 1 of the game object a draw belongs to, 0 for a level root attachment or particles
 static u32 bus_object_id(IRenderable* object)
 {
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	if (g_rt_object_arena.active && CRenderThread::IsOnRenderThread())
 	{
 		const SObjectRenderSnapshot* snap = object ? g_rt_object_arena.find(object) : nullptr;

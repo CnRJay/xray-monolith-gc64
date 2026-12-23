@@ -659,7 +659,7 @@ bool CRenderTarget::phase_ssfx_build_terrain()
 	if (!E || E->passes.empty() || !E->passes[0] || !E->passes[0]->T)
 		return false;
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	// Ensure all 4 terrain height/detail source textures have finished async loading before baking
 	// into $user$ssfx_terrain_h; otherwise apply_load() would bind NULL and permanently bake zeros.
 	bool allLoaded = true;
@@ -697,7 +697,7 @@ bool CRenderTarget::phase_ssfx_build_terrain()
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	RCache.set_RT(nullptr, 0);
 #endif
 	SSFX_GEN_MIPS(rt_ssfx_terrain_height);

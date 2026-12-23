@@ -188,6 +188,7 @@ void CRender::create()
 	if (strstr(Core.Params, "-smap2560")) o.smapsize = 2560;
 	if (strstr(Core.Params, "-smap3072")) o.smapsize = 3072;
 	if (strstr(Core.Params, "-smap4096")) o.smapsize = 4096;
+	if (strstr(Core.Params, "-smap8192")) o.smapsize = 8192;
 
 	o.volsize = 2;
 	o.mrt = 1;
