@@ -15,6 +15,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Added a Hide Weapon in Scope option to the PIP menu if you never want to see your gun in the scope
 - Added an Interior Darkness slider to Advanced Graphics that makes the inside of buildings darker without touching the outdoors (off by default)
 - Added headings to the Advanced Graphics menu, so settings like Contact Shadows Strength are easier to find
+- Textures now load only as sharp as they look on your screen, so far away things use much less video memory with no visible difference
+- Uncompressed mod textures are now compressed in the background while you play and use about a quarter of the video memory from the next launch. Your mod files are not touched, and textures that would look worse are left alone. The copies are kept in appdata\textures_cache (up to 8 GB) and you can delete that folder at any time
 
 **Fixes**
 - Fixed the game shrinking into the corner of a white or black screen with DLSS or FSR while holding some scopes and sights
