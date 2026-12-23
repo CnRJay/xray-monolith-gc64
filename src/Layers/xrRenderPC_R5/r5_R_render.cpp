@@ -153,58 +153,31 @@ namespace
 
 		constexpr float kMaxDynDistSq = 40.0f * 40.0f;
 		constexpr float kMinPlayerDistSq = 0.55f * 0.55f;
-		static xr_vector<const void*> seenObjs;
-		seenObjs.clear();
 
-		for (u32 iPass = 0; iPass < SHADER_PASSES_MAX; ++iPass)
+		for (const auto& pkt : dynPasses[0][0])
 		{
-			const auto& q = dynPasses[0][iPass];
-			for (const auto& pkt : q)
+			const auto& item = pkt.item;
+			CKinematics* skeleton = CDxrManagerDX12::SkeletonOf(item.pVisual);
+			if (!skeleton || !item.pMatrix || item.b_hud_mode)
+				continue;
+
+			// Meshes of one skeleton share a shape. The same skeleton can be drawn in several places
+			auto it = std::find_if(s_frameDxrDynInsts.begin(), s_frameDxrDynInsts.end(), [&](const CDxrManagerDX12::SDxrDynamicInstance& di)
 			{
-				if (s_frameDxrDynInsts.size() >= CDxrManagerDX12::kMaxDynInstances)
-					return;
-				const auto& item = pkt.item;
-				if (!item.pVisual || !item.pMatrix || item.b_hud_mode)
-					continue;
-				const void* key = item.pObject ? static_cast<const void*>(item.pObject) : static_cast<const void*>(item.pMatrix);
-				if (std::find(seenObjs.begin(), seenObjs.end(), key) != seenObjs.end())
-					continue;
-
+				return di.skeleton == skeleton && !std::memcmp(&di.xform, item.pMatrix, sizeof(Fmatrix));
+			});
+			if (it == s_frameDxrDynInsts.end())
+			{
 				Fvector center;
-				item.pMatrix->transform_tiny(center, item.pVisual->vis.sphere.P);
+				item.pMatrix->transform_tiny(center, skeleton->vis.sphere.P);
 				const float d2 = center.distance_to_sqr(camPos);
-				if (d2 > kMaxDynDistSq || d2 < kMinPlayerDistSq)
+				if (d2 > kMaxDynDistSq || d2 < kMinPlayerDistSq || skeleton->vis.sphere.R < 0.05f ||
+					s_frameDxrDynInsts.size() >= CDxrManagerDX12::kMaxDynInstances)
 					continue;
-
-				Fbox b = item.pVisual->vis.box;
-				if (!b.is_valid())
-					continue;
-				Fvector bCenter, bSize;
-				b.getcenter(bCenter);
-				b.getsize(bSize);
-				if (bSize.x < 0.08f && bSize.y < 0.08f && bSize.z < 0.08f)
-					continue;
-				bSize.x = clampr(bSize.x, 0.14f, 6.0f);
-				bSize.y = clampr(bSize.y, 0.14f, 6.0f);
-				bSize.z = clampr(bSize.z, 0.14f, 6.0f);
-
-				const bool isSkinned =
-					(item.pVisual->Type == MT_SKELETON_GEOMDEF_ST ||
-					 item.pVisual->Type == MT_SKELETON_GEOMDEF_PM ||
-					 item.pVisual->Type == MT_SKELETON_ANIM ||
-					 item.pVisual->Type == MT_SKELETON_RIGID);
-
-				Fmatrix localM, worldM;
-				localM.scale(bSize.x, bSize.y, bSize.z);
-				localM.c.set(bCenter);
-				worldM.mul_43(*item.pMatrix, localM);
-
-				CDxrManagerDX12::SDxrDynamicInstance di{};
-				di.xform = worldM;
-				di.proxyType = isSkinned ? 0u : 1u;
-				s_frameDxrDynInsts.push_back(di);
-				seenObjs.push_back(key);
+				it = s_frameDxrDynInsts.insert(it, { *item.pMatrix, skeleton, d2, {} });
 			}
+			if (std::find(it->meshes.begin(), it->meshes.end(), item.pVisual) == it->meshes.end())
+				it->meshes.push_back(item.pVisual);
 		}
 	}
 

@@ -5,6 +5,7 @@
 #include "../xrRenderDX12/dx12_native_rhi.h"
 #include "../xrRenderDX12/dx12_shader.h"
 #include "../xrRenderDX12/dx12_rt.h"
+#include "../xrRender/SH_Texture.h"
 
 #include <atomic>
 #include <cstdint>
@@ -12,6 +13,9 @@
 #include <vector>
 
 class dxRender_Visual;
+
+// Main color texture of a visual, null if it has none
+ref_texture ResolveVisualBaseTexture(const dxRender_Visual* fv);
 
 // ============================================================================
 // Native DX12 Static Level Meshlet Pipeline (CMeshletManagerDX12)

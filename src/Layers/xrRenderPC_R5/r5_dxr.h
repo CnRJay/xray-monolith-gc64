@@ -15,14 +15,18 @@
 #include <mutex>
 #include <vector>
 
+class CKinematics;
+class CSkeletonX;
+class dxRender_Visual;
+
 // ============================================================================
 // Native DX12 DXR 1.1 Inline RayQuery, SHARC & DLSS-RR Manager (CDxrManagerDX12)
 // ============================================================================
 // Builds compacted static opaque + alpha-tested foliage BLASes, hit-surface
-// bindless material tables, shared dynamic proxy BLASes, per-frame dynamic TLAS,
+// bindless material tables, posed skeleton BLASes, per-frame dynamic TLAS,
 // and executes SM 6.6 Inline RayQuery compute shaders with SVGF + SHARC:
 //   - Bindless Hit-Surface Material Shading + SHARC World Radiance Cache
-//   - Dynamic TLAS (posed NPC capsules + dynamic props) + Alpha-Tested Foliage
+//   - Dynamic TLAS (posed NPCs + dynamic props) + Alpha-Tested Foliage
 //   - Hardware Ray-Traced Contact-Hardening Soft Sun Shadows (r5_dxr_shadows)
 //   - Hardware Ray-Traced Dynamic Light Soft Shadows         (r5_dxr_dyn_lights)
 //   - Hardware Ray-Traced Hemisphere AO + Bent Normals       (r5_dxr_ao)
@@ -37,8 +41,14 @@ public:
 	static constexpr u32 kMaxWorldLights   = 64u;
 	static constexpr u32 kMaxRtDynLights   = 32u;
 	static constexpr u32 kMaxDynInstances  = 256u; // NPCs and props, on top of the level and its trees
-	// InstanceID is the shape's first triangle in the shared index buffer, or this for stand-in shapes (DXR_PROXY_INSTANCE in HLSL)
-	static constexpr u32 kProxyInstanceId  = 0xFFFFFFu;
+	static constexpr u32 kMaxTris          = 1u << 24; // InstanceID (24 bits) is the shape's first triangle in the shared index buffer
+	// Room for posed skeletons, about 20 HD stalkers. The nearest ones win
+	static constexpr u32 kMaxSkins         = 128u;
+	static constexpr u32 kMaxSkinMeshes    = 16u;      // Materials per skeleton
+	static constexpr u32 kSkinVerts        = 1500000u;
+	static constexpr u32 kSkinTris         = 2000000u;
+	static constexpr u64 kSkinBlasBytes    = 128ull << 20;
+	static constexpr u64 kSkinScratchBytes = 16ull << 20;
 	static constexpr u32 kInvalidSrv       = 0xFFFFFFFFu;
 
 	// 32-byte DXR hit-surface vertex, in the space of its shape (matches DxrVertexGPU in HLSL)
@@ -78,14 +88,20 @@ public:
 		Fvector4 extra;      // x = invConeDelta, y = sourceRadius (m), z = isShadowed, w = specScale
 	};
 
-	// Dynamic TLAS instance descriptor (NPC bone capsule or prop OBB proxy)
+	// A skeleton drawn this frame (stalker, mutant, door, prop) with the meshes it draws
 	struct SDxrDynamicInstance
 	{
-		Fmatrix xform;
-		u8      proxyType = 0; // 0 = capsule (NPC/mutant), 1 = box (prop/door/vehicle)
+		Fmatrix                       xform;
+		CKinematics*                  skeleton = nullptr;
+		float                         distSq = 0.0f;
+		std::vector<dxRender_Visual*> meshes;
 	};
 
 	static CDxrManagerDX12& Instance();
+
+	// The skinned mesh of a visual and its skeleton, null for anything else
+	static CSkeletonX* SkinnedMesh(dxRender_Visual* v);
+	static CKinematics* SkeletonOf(dxRender_Visual* v);
 
 	// GPU timer slots after the frame timers in r5_R_render.cpp. Each pass has three: start, traced, denoised
 	enum EDxrTimer : u32
@@ -147,8 +163,8 @@ public:
 	// Pre-allocates viewport-sized DXR/SVGF textures + refreshes live bindless material SRVs on the main thread
 	bool PrepareFrame(u32 width, u32 height, u32 frameIndex = 0u);
 
-	// Rebuilds per-frame dynamic TLAS (when r5_dxr_dynamic_tlas != 0) or selects static TLAS
-	void UpdateDynamicTLAS(const std::vector<SDxrDynamicInstance>& dynInstances, u32 frameIndex);
+	// Rebuilds per-frame dynamic TLAS (when r5_dxr_dynamic_tlas != 0) or selects static TLAS. Sorts the list nearest first
+	void UpdateDynamicTLAS(std::vector<SDxrDynamicInstance>& dynInstances, u32 frameIndex);
 
 	// Uploads active world-space dynamic lights for off-screen DXR hit-surface shading & SHARC
 	void UpdateWorldLights(const SDxrWorldLightGPU* lights, u32 lightCount);
@@ -325,7 +341,32 @@ private:
 	bool EnsureGuideResources(u32 width, u32 height);
 	bool EnsureSharcResources();
 	bool EnsureDynamicTlasResources();
-	bool BuildProxyBlases();
+
+	// A skeleton posed on the GPU, with one shape for all its meshes
+	struct SDxrSkin
+	{
+		const CKinematics*         skeleton = nullptr;
+		std::vector<const void*>   meshData;  // Index data of each mesh, tells when the skeleton draws other meshes
+		std::vector<u32>           meshVerts;
+		std::vector<float>         pose;      // Bones as 3x4 matrices
+		D3D12MA::VirtualAllocation vertAlloc{}, triAlloc{}, blasAlloc{};
+		u64                        firstVert = 0, firstTri = 0, blasOffset = 0;
+		u32                        vertCount = 0, triCount = 0;
+		u32                        lastUsed = 0;
+		u32                        refits = 0;
+		bool                       built = false;
+	};
+	struct SDxrSkinCopy
+	{
+		xrDX12::CDx12NativeBuffer* dst;
+		u64                        dstOffset;
+		xrDX12::SUploadSlice       src;
+	};
+	bool EnsureSkinResources();
+	void ReleaseSkin(SDxrSkin& skin);
+	SDxrSkin* AcquireSkin(const SDxrDynamicInstance& di, u32 frameIndex, u32& uploadedVerts, std::vector<SDxrSkinCopy>& copies);
+	void UpdateSkins(ID3D12GraphicsCommandList4* cmd, std::vector<SDxrDynamicInstance>& dynInstances, u32 frameIndex,
+		std::vector<SDxrSkin*>& outSkins);
 	void RefreshMaterialTable(ID3D12GraphicsCommandList* cmd, u32 frameSlot, u32 frameIndex);
 	SDxrSceneCB BuildSceneCB(const SR5ViewContext& vc, const CNativeWorldGI::SWgiSpecFallbackCB* wgiCb) const;
 	void ReleaseSizeResources();
@@ -384,11 +425,9 @@ private:
 	u32      m_sharcDispatches = 0;
 	u32      m_dynLightDispatches = 0;
 
-	// Acceleration structures (level + tree BLASes in one buffer, proxy BLASes, static/triple-buffered dynamic TLAS)
+	// Acceleration structures (level + tree BLASes in one buffer, static/triple-buffered dynamic TLAS)
 	Microsoft::WRL::ComPtr<ID3D12Resource> m_blasRes;
 	std::vector<D3D12_RAYTRACING_INSTANCE_DESC> m_fixedInsts; // level and trees, first in every dynamic TLAS
-	Microsoft::WRL::ComPtr<ID3D12Resource> m_capsuleBlasRes;
-	Microsoft::WRL::ComPtr<ID3D12Resource> m_boxBlasRes;
 	Microsoft::WRL::ComPtr<ID3D12Resource> m_tlasRes;
 	xrDX12::SDescriptorIndex               m_tlasSrv{};
 	xrDX12::SDescriptorIndex               m_activeTlasSrv{};
@@ -397,6 +436,18 @@ private:
 	Microsoft::WRL::ComPtr<ID3D12Resource> m_dynTlasScratch[xrDX12::kMaxFramesInFlight];
 	Microsoft::WRL::ComPtr<ID3D12Resource> m_dynTlasInstBuf[xrDX12::kMaxFramesInFlight];
 	xrDX12::SDescriptorIndex               m_dynTlasSrv[xrDX12::kMaxFramesInFlight]{};
+
+	// Posed skeletons. Their vertices, triangles and materials sit after the level's in the shared buffers
+	std::vector<SDxrSkin>                          m_skins;
+	Microsoft::WRL::ComPtr<D3D12MA::VirtualBlock>  m_skinVertBlock;
+	Microsoft::WRL::ComPtr<D3D12MA::VirtualBlock>  m_skinTriBlock;
+	Microsoft::WRL::ComPtr<D3D12MA::VirtualBlock>  m_skinBlasBlock;
+	Microsoft::WRL::ComPtr<ID3D12Resource>         m_skinBlasRes;
+	Microsoft::WRL::ComPtr<ID3D12Resource>         m_skinScratchRes;
+	xrDX12::CDx12NativeBuffer                      m_skinRestBuf; // Rest pose, same layout as the posed vertices
+	u32                                            m_skinFirstVert = 0;
+	u32                                            m_skinFirstTri = 0;
+	u32                                            m_skinFirstMat = 0;
 
 	// Bindless hit-surface geometry + material + world-lights + SHARC buffers
 	xrDX12::CDx12NativeBuffer     m_dxrVertsBuf;
@@ -411,6 +462,7 @@ private:
 	SDxrLevelGeometry             m_pendingGeometry;
 
 	// SM 6.6 DXIL Inline RayQuery compute shaders & PSOs
+	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csSkin;
 	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csShadows;
 	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csShadowsTemporal;
 	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csShadowsDenoise;
@@ -427,6 +479,7 @@ private:
 	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csDynLightsDenoise;
 	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csRrGuides;
 
+	ID3D12PipelineState* m_psoSkin = nullptr;
 	ID3D12PipelineState* m_psoShadows = nullptr;
 	ID3D12PipelineState* m_psoShadowsTemporal = nullptr;
 	ID3D12PipelineState* m_psoShadowsDenoise = nullptr;

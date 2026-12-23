@@ -5,6 +5,7 @@
 #include "r5_dxr.h"
 #include "r5_console.h"
 #include "r5_texture_streamer.h"
+#include "r5_meshlet_culler.h"
 #include "../xrRenderDX12/dx12_device.h"
 #include "../xrRenderDX12/dx12_allocator.h"
 #include "../xrRenderDX12/dx12_pso_cache.h"
@@ -13,6 +14,7 @@
 #include "../xrRenderPC_R4/r4_dxc_compiler.h"
 #include "../xrRenderPC_R4/r4_shader_cache.h"
 #include "../xrRender/xrRender_console.h"
+#include "../xrRender/FSkinned.h"
 #include "../../xrCore/profiler.h"
 #include "../../xrEngine/Environment.h"
 #include "../../xrEngine/IGame_Persistent.h"
@@ -182,11 +184,12 @@ namespace
 		const void* data,
 		u32 elemCount,
 		u32 strideBytes,
+		u32 spareCount = 0, // Room for more elements at the end
 		bool allowUav = false)
 	{
 		if (!data || elemCount == 0 || strideBytes == 0)
 			return false;
-		if (!buf.CreateStructured(name, elemCount, strideBytes, allowUav))
+		if (!buf.CreateStructured(name, elemCount + spareCount, strideBytes, allowUav))
 			return false;
 
 		const uint64_t totalBytes = uint64_t(elemCount) * strideBytes;
@@ -493,7 +496,8 @@ bool CDxrManagerDX12::EnsureShaders()
 		return false;
 	}
 
-	if (CompileBindlessComputePso("native_dxr_shadows.hlsl", "CSMain", m_csShadows, m_psoShadows) &&
+	if (CompileBindlessComputePso("native_dxr_skin.hlsl", "CSMain", m_csSkin, m_psoSkin) &&
+		CompileBindlessComputePso("native_dxr_shadows.hlsl", "CSMain", m_csShadows, m_psoShadows) &&
 		CompileBindlessComputePso("native_dxr_shadows.hlsl", "CSTemporal", m_csShadowsTemporal, m_psoShadowsTemporal) &&
 		CompileBindlessComputePso("native_dxr_shadows.hlsl", "CSDenoise", m_csShadowsDenoise, m_psoShadowsDenoise) &&
 		CompileBindlessComputePso("native_dxr_ao.hlsl", "CSMain", m_csAo, m_psoAo) &&
@@ -612,71 +616,398 @@ bool CDxrManagerDX12::EnsureDynamicTlasResources()
 	return true;
 }
 
-bool CDxrManagerDX12::BuildProxyBlases()
+CSkeletonX* CDxrManagerDX12::SkinnedMesh(dxRender_Visual* v)
+{
+	if (v && v->Type == MT_SKELETON_GEOMDEF_ST)
+		return static_cast<CSkeletonX_ST*>(v);
+	if (v && v->Type == MT_SKELETON_GEOMDEF_PM)
+		return static_cast<CSkeletonX_PM*>(v);
+	return nullptr;
+}
+
+CKinematics* CDxrManagerDX12::SkeletonOf(dxRender_Visual* v)
+{
+	const CSkeletonX* mesh = SkinnedMesh(v);
+	return mesh ? mesh->Parent : nullptr;
+}
+
+bool CDxrManagerDX12::EnsureSkinResources()
+{
+	if (m_skinRestBuf.IsValid())
+		return true;
+
+	ID3D12Device5* dev5 = xrDX12::CDx12Device::Instance().GetDevice5();
+	auto makeBlock = [](u64 size, ComPtr<D3D12MA::VirtualBlock>& block)
+	{
+		D3D12MA::VIRTUAL_BLOCK_DESC desc{};
+		desc.Size = size;
+		return SUCCEEDED(D3D12MA::CreateVirtualBlock(&desc, block.ReleaseAndGetAddressOf()));
+	};
+	if (!makeBlock(kSkinVerts, m_skinVertBlock) || !makeBlock(kSkinTris, m_skinTriBlock) || !makeBlock(kSkinBlasBytes, m_skinBlasBlock) ||
+		!CreateDefaultBuffer(dev5, kSkinBlasBytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+			D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, m_skinBlasRes, L"xrDX12_DXR_SkinBLAS") ||
+		!CreateDefaultBuffer(dev5, kSkinScratchBytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+			D3D12_RESOURCE_STATE_COMMON, m_skinScratchRes, L"xrDX12_DXR_SkinScratch"))
+	{
+		return false;
+	}
+	m_skins.resize(kMaxSkins);
+	return m_skinRestBuf.CreateStructured("DxrSkinRest", kSkinVerts, sizeof(SDxrVertexGPU), false);
+}
+
+void CDxrManagerDX12::ReleaseSkin(SDxrSkin& skin)
+{
+	if (skin.vertAlloc.AllocHandle)
+		m_skinVertBlock->FreeAllocation(skin.vertAlloc);
+	if (skin.triAlloc.AllocHandle)
+		m_skinTriBlock->FreeAllocation(skin.triAlloc);
+	if (skin.blasAlloc.AllocHandle)
+		m_skinBlasBlock->FreeAllocation(skin.blasAlloc);
+	const size_t firstMat = m_skinFirstMat + size_t(&skin - m_skins.data()) * kMaxSkinMeshes;
+	std::fill_n(m_materialsCpu.begin() + firstMat, kMaxSkinMeshes, SDxrMaterialInit{});
+	m_materialsDirty = true;
+	skin = {};
+}
+
+namespace
+{
+	D3D12_RAYTRACING_GEOMETRY_DESC SkinGeometry(u32 firstTri, u32 triCount, const xrDX12::CDx12NativeBuffer& verts,
+		const xrDX12::CDx12NativeBuffer& indices, u32 vertCount)
+	{
+		D3D12_RAYTRACING_GEOMETRY_DESC geom{};
+		geom.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+		geom.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+		geom.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
+		geom.Triangles.VertexCount = vertCount;
+		geom.Triangles.VertexBuffer.StartAddress = verts.GetResource()->GetGPUVirtualAddress();
+		geom.Triangles.VertexBuffer.StrideInBytes = sizeof(CDxrManagerDX12::SDxrVertexGPU);
+		geom.Triangles.IndexFormat = DXGI_FORMAT_R32_UINT;
+		geom.Triangles.IndexCount = triCount * 3u;
+		geom.Triangles.IndexBuffer = indices.GetResource()->GetGPUVirtualAddress() + u64(firstTri) * 3u * sizeof(u32);
+		return geom;
+	}
+
+	D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS SkinInputs(const D3D12_RAYTRACING_GEOMETRY_DESC& geom)
+	{
+		D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs{};
+		inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+		inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE |
+			D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
+		inputs.NumDescs = 1;
+		inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+		inputs.pGeometryDescs = &geom;
+		return inputs;
+	}
+
+	// Rest pose vertex: matId holds four bone indices and pad their weights, 8 bits each
+	void PutSkinVertex(CDxrManagerDX12::SDxrVertexGPU& out, const Fvector& pos, const Fvector& normal, float u, float v,
+		const u16* bones, const float* weights, u32 count)
+	{
+		out.pos = pos;
+		out.uv.set(u, v);
+		out.packedNormal = CDxrManagerDX12::PackOctNormal(normal);
+		out.matId = 0u;
+		out.pad = 0u;
+		// The last weight takes the rounding error
+		int left = 255;
+		for (u32 i = 0; i < count; ++i)
+		{
+			const int w = (i + 1u == count) ? left : clampr(int(weights[i] * 255.0f + 0.5f), 0, left);
+			left -= w;
+			out.matId |= u32(bones[i] & 0xFFu) << (i * 8u);
+			out.pad |= u32(w) << (i * 8u);
+		}
+	}
+}
+
+CDxrManagerDX12::SDxrSkin* CDxrManagerDX12::AcquireSkin(
+	const SDxrDynamicInstance& di, u32 frameIndex, u32& uploadedVerts, std::vector<SDxrSkinCopy>& copies)
+{
+	struct SMesh { CSkeletonX* skel; dxRender_Visual* visual; const u16* indices; u32 indexCount; u32 vertCount; };
+	static std::vector<SMesh> meshes;
+	static std::vector<const void*> meshData;
+	meshes.clear();
+	meshData.clear();
+	u32 vertCount = 0, triCount = 0;
+	for (dxRender_Visual* v : di.meshes)
+	{
+		CSkeletonX* s = SkinnedMesh(v);
+		SMesh m{ s, v, *s->m_Indices, s->m_Indices.size(), 0u };
+		m.vertCount = *s->Vertices1W ? s->Vertices1W.size() : *s->Vertices2W ? s->Vertices2W.size() :
+			*s->Vertices3W ? s->Vertices3W.size() : s->Vertices4W.size();
+		if (v->Type == MT_SKELETON_GEOMDEF_PM)
+		{
+			const FSlideWindow& full = static_cast<CSkeletonX_PM*>(v)->GetSWI().sw[0];
+			if (full.offset + full.num_tris * 3u > m.indexCount)
+				continue;
+			m.indices += full.offset;
+			m.indexCount = full.num_tris * 3u;
+		}
+		if (!m.indices || m.indexCount < 3u || !m.vertCount)
+			continue;
+		meshes.push_back(m);
+		meshData.push_back(m.indices);
+		vertCount += m.vertCount;
+		triCount += m.indexCount / 3u;
+	}
+	if (meshes.empty() || di.skeleton->LL_BoneCount() > 256u)
+		return nullptr;
+
+	SDxrSkin* freeSkin = nullptr;
+	for (SDxrSkin& skin : m_skins)
+	{
+		if (skin.skeleton == di.skeleton)
+		{
+			if (skin.lastUsed == frameIndex || (skin.meshData == meshData && skin.vertCount == vertCount && skin.triCount == triCount))
+			{
+				skin.lastUsed = frameIndex;
+				return &skin;
+			}
+			ReleaseSkin(skin);
+		}
+		if (!skin.skeleton)
+			freeSkin = &skin;
+	}
+
+	// New meshes are spread over frames to avoid hitches
+	if (uploadedVerts && uploadedVerts + vertCount > 100000u)
+		return nullptr;
+
+	auto& dev = xrDX12::CDx12Device::Instance();
+	const D3D12_RAYTRACING_GEOMETRY_DESC geom = SkinGeometry(m_skinFirstTri, triCount, m_dxrVertsBuf, m_dxrIndicesBuf, m_skinFirstVert + kSkinVerts);
+	const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs = SkinInputs(geom);
+	D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info{};
+	dev.GetDevice5()->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &info);
+	if (!info.ResultDataMaxSizeInBytes || info.ScratchDataSizeInBytes > kSkinScratchBytes ||
+		vertCount > kSkinVerts || triCount > kSkinTris || info.ResultDataMaxSizeInBytes > kSkinBlasBytes)
+		return nullptr;
+
+	auto allocate = [](D3D12MA::VirtualBlock* block, u64 size, u64 alignment, D3D12MA::VirtualAllocation& alloc, u64& offset)
+	{
+		D3D12MA::VIRTUAL_ALLOCATION_DESC desc{};
+		desc.Size = size;
+		desc.Alignment = alignment;
+		return SUCCEEDED(block->Allocate(&desc, &alloc, &offset));
+	};
+	for (;;)
+	{
+		if (freeSkin)
+		{
+			if (allocate(m_skinVertBlock.Get(), vertCount, 1u, freeSkin->vertAlloc, freeSkin->firstVert) &&
+				allocate(m_skinTriBlock.Get(), triCount, 1u, freeSkin->triAlloc, freeSkin->firstTri) &&
+				allocate(m_skinBlasBlock.Get(), info.ResultDataMaxSizeInBytes, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT,
+					freeSkin->blasAlloc, freeSkin->blasOffset))
+				break;
+			ReleaseSkin(*freeSkin);
+		}
+		// Full: drop the one not seen for longest. Nearer ones are already marked as used this frame
+		SDxrSkin* oldest = nullptr;
+		for (SDxrSkin& skin : m_skins)
+			if (skin.skeleton && skin.lastUsed != frameIndex && (!oldest || skin.lastUsed < oldest->lastUsed))
+				oldest = &skin;
+		if (!oldest)
+			return nullptr;
+		ReleaseSkin(*oldest);
+		freeSkin = oldest;
+	}
+
+	SDxrSkin& skin = *freeSkin;
+	auto& allocator = xrDX12::CDx12Allocator::Instance();
+	const auto vertSlice = allocator.AllocateUpload(dev.GetFrameIndex(), u64(vertCount) * sizeof(SDxrVertexGPU), 16u);
+	const auto idxSlice = allocator.AllocateUpload(dev.GetFrameIndex(), u64(triCount) * 3u * sizeof(u32), 16u);
+	if (!vertSlice.IsValid() || !idxSlice.IsValid())
+	{
+		ReleaseSkin(skin);
+		return nullptr;
+	}
+
+	auto* outVert = static_cast<SDxrVertexGPU*>(static_cast<void*>(vertSlice.cpuPtr));
+	auto* outIdx = static_cast<u32*>(static_cast<void*>(idxSlice.cpuPtr));
+	u32 baseVert = m_skinFirstVert + u32(skin.firstVert);
+	const size_t firstMat = m_skinFirstMat + size_t(&skin - m_skins.data()) * kMaxSkinMeshes;
+	for (size_t mi = 0; mi < meshes.size(); ++mi)
+	{
+		const SMesh& m = meshes[mi];
+		SDxrVertexGPU sv;
+		for (u32 i = 0; i < m.vertCount; ++i)
+		{
+			if (const vertBoned1W* v = *m.skel->Vertices1W)
+			{
+				const u16 bone = u16(v[i].matrix);
+				PutSkinVertex(sv, v[i].P, v[i].N, v[i].u, v[i].v, &bone, nullptr, 1u);
+			}
+			else if (const vertBoned2W* v = *m.skel->Vertices2W)
+			{
+				const u16 bones[2] = { v[i].matrix0, v[i].matrix1 };
+				const float w0 = 1.0f - v[i].w;
+				PutSkinVertex(sv, v[i].P, v[i].N, v[i].u, v[i].v, bones, &w0, 2u);
+			}
+			else if (const vertBoned3W* v = *m.skel->Vertices3W)
+			{
+				const u16 bones[3] = { v[i].m[0], v[i].m[1], v[i].m[2] };
+				const float w[2] = { v[i].w[0], v[i].w[1] };
+				PutSkinVertex(sv, v[i].P, v[i].N, v[i].u, v[i].v, bones, w, 3u);
+			}
+			else
+			{
+				const vertBoned4W& v4 = (*m.skel->Vertices4W)[i];
+				const u16 bones[4] = { v4.m[0], v4.m[1], v4.m[2], v4.m[3] };
+				const float w[3] = { v4.w[0], v4.w[1], v4.w[2] };
+				PutSkinVertex(sv, v4.P, v4.N, v4.u, v4.v, bones, w, 4u);
+			}
+			*outVert++ = sv;
+		}
+		for (u32 i = 0; i < m.indexCount / 3u * 3u; ++i)
+			*outIdx++ = baseVert + m.indices[i];
+		baseVert += m.vertCount;
+		skin.meshVerts.push_back(m.vertCount);
+		if (mi < kMaxSkinMeshes)
+			m_materialsCpu[firstMat + mi].tex = ResolveVisualBaseTexture(m.visual);
+	}
+	copies.push_back({ &m_skinRestBuf, skin.firstVert * sizeof(SDxrVertexGPU), vertSlice });
+	copies.push_back({ &m_dxrIndicesBuf, (m_skinFirstTri + skin.firstTri) * 3u * sizeof(u32), idxSlice });
+	uploadedVerts += vertCount;
+	m_materialsDirty = true;
+
+	skin.skeleton = di.skeleton;
+	skin.meshData = meshData;
+	skin.vertCount = vertCount;
+	skin.triCount = triCount;
+	skin.lastUsed = frameIndex;
+	return &skin;
+}
+
+void CDxrManagerDX12::UpdateSkins(ID3D12GraphicsCommandList4* cmd, std::vector<SDxrDynamicInstance>& dynInstances, u32 frameIndex,
+	std::vector<SDxrSkin*>& outSkins)
 {
 	auto& dev = xrDX12::CDx12Device::Instance();
-	if (!dev.IsCreated() || !dev.GetDevice5())
-		return false;
+	std::sort(dynInstances.begin(), dynInstances.end(),
+		[](const SDxrDynamicInstance& a, const SDxrDynamicInstance& b) { return a.distSq < b.distSq; });
 
-	std::vector<D3D12_GPU_VIRTUAL_ADDRESS> addrs;
-	uint64_t bytes = 0, rawBytes = 0;
+	for (SDxrSkin& skin : m_skins)
+		if (skin.skeleton && frameIndex - skin.lastUsed > 120u)
+			ReleaseSkin(skin);
 
-	// 1. Unit capsule proxy BLAS (radius 0.5, height 1.0 centered at origin along Y) for NPCs/mutants
-	if (!m_capsuleBlasRes)
+	// 1. Upload meshes that are new
+	static std::vector<SDxrSkinCopy> copies;
+	copies.clear();
+	u32 uploadedVerts = 0;
+	for (const SDxrDynamicInstance& di : dynInstances)
+		outSkins.push_back(AcquireSkin(di, frameIndex, uploadedVerts, copies));
+
+	if (!copies.empty())
 	{
-		std::vector<Fvector> verts;
-		std::vector<u32> idx;
-		const u32 segs = 10u;
-		const u32 rings = 6u;
-		for (u32 r = 0; r <= rings; ++r)
-		{
-			const float v = float(r) / float(rings);
-			const float phi = v * PI;
-			const float sinP = std::sin(phi);
-			const float cosP = std::cos(phi);
-			const float y = cosP * 0.5f;
-			const float rad = sinP * 0.5f;
-			for (u32 s = 0; s < segs; ++s)
-			{
-				const float theta = (float(s) / float(segs)) * PI_MUL_2;
-				verts.push_back(Fvector{ std::cos(theta) * rad, y, std::sin(theta) * rad });
-			}
-		}
-		for (u32 r = 0; r < rings; ++r)
-		{
-			for (u32 s = 0; s < segs; ++s)
-			{
-				const u32 sn = (s + 1u) % segs;
-				const u32 a = r * segs + s;
-				const u32 b = r * segs + sn;
-				const u32 c = (r + 1u) * segs + s;
-				const u32 d = (r + 1u) * segs + sn;
-				idx.push_back(a); idx.push_back(c); idx.push_back(b);
-				idx.push_back(b); idx.push_back(c); idx.push_back(d);
-			}
-		}
-		BuildCompactedBlases(dev, verts.data(), sizeof(Fvector), u32(verts.size()), idx.data(), u32(idx.size()),
-			{ { 0u, u32(idx.size()), true } }, L"xrDX12_DXR_CapsuleProxyBLAS", m_capsuleBlasRes, addrs, bytes, rawBytes);
+		m_skinRestBuf.TransitionTo(cmd, D3D12_RESOURCE_STATE_COPY_DEST);
+		m_dxrIndicesBuf.TransitionTo(cmd, D3D12_RESOURCE_STATE_COPY_DEST);
+		dev.FlushBarriers(cmd);
+		for (const SDxrSkinCopy& c : copies)
+			cmd->CopyBufferRegion(c.dst->GetResource(), c.dstOffset, c.src.resource, c.src.offset, c.src.size);
+		m_skinRestBuf.TransitionTo(cmd, kSrvAll);
+		m_dxrIndicesBuf.TransitionTo(cmd, kSrvAll);
 	}
+	if (m_materialsDirty)
+		RefreshMaterialTable(cmd, dev.GetFrameIndex(), frameIndex);
 
-	// 2. Unit box proxy BLAS ([-0.5..+0.5]^3) for dynamic props/doors/vehicles
-	if (!m_boxBlasRes)
+	// 2. Find the ones that moved. Far ones are posed every other frame, still ones cost nothing
+	struct SJob { SDxrSkin* skin; D3D12_GPU_VIRTUAL_ADDRESS pose; u64 scratch; bool refit; };
+	static std::vector<SJob> jobs;
+	static std::vector<float> pose;
+	jobs.clear();
+	u64 scratchUsed = 0;
+	for (size_t i = 0; i < dynInstances.size(); ++i)
 	{
-		static const Fvector kBoxVerts[8] = {
-			{ -0.5f, -0.5f, -0.5f }, {  0.5f, -0.5f, -0.5f },
-			{  0.5f,  0.5f, -0.5f }, { -0.5f,  0.5f, -0.5f },
-			{ -0.5f, -0.5f,  0.5f }, {  0.5f, -0.5f,  0.5f },
-			{  0.5f,  0.5f,  0.5f }, { -0.5f,  0.5f,  0.5f },
-		};
-		static const u32 kBoxIdx[36] = {
-			0,2,1, 0,3,2, 4,5,6, 4,6,7,
-			0,1,5, 0,5,4, 2,3,7, 2,7,6,
-			1,2,6, 1,6,5, 3,0,4, 3,4,7
-		};
-		BuildCompactedBlases(dev, kBoxVerts, sizeof(Fvector), 8u, kBoxIdx, 36u,
-			{ { 0u, 36u, true } }, L"xrDX12_DXR_BoxProxyBLAS", m_boxBlasRes, addrs, bytes, rawBytes);
+		SDxrSkin* skin = outSkins[i];
+		if (!skin || std::any_of(jobs.begin(), jobs.end(), [skin](const SJob& j) { return j.skin == skin; }))
+			continue;
+		const u32 slot = u32(skin - m_skins.data());
+		if (skin->built && dynInstances[i].distSq > 15.0f * 15.0f && ((frameIndex + slot) & 1u))
+			continue;
+
+		CKinematics* K = dynInstances[i].skeleton;
+		const u32 boneCount = K->LL_BoneCount();
+		pose.resize(boneCount * 12u);
+		auto setBone = [](u32 b, const Fmatrix& m) { CopyFmatrixToDxrTransform(m, reinterpret_cast<float(*)[4]>(&pose[b * 12u])); };
+		if (g_rt_bone_arena.active && K->m_rt_bone_frame == g_rt_bone_arena.frame_id && K->m_rt_bone_count == boneCount)
+		{
+			xrCriticalSectionGuard guard(&g_rt_bone_arena.lock);
+			for (u32 b = 0; b < boneCount; ++b)
+				setBone(b, g_rt_bone_arena.matrices[K->m_rt_bone_offset + b]);
+		}
+		else
+		{
+			xrCriticalSectionGuard guard(&K->UCalc_Mutex);
+			for (u32 b = 0; b < boneCount; ++b)
+				setBone(b, K->LL_GetBoneInstance(u16(b)).mRenderTransform);
+		}
+		if (skin->built && skin->pose == pose)
+			continue;
+
+		// Refitting slowly makes the shape slower to trace, so build it again now and then
+		const bool refit = skin->built && skin->refits < 64u + slot % 16u;
+		const D3D12_RAYTRACING_GEOMETRY_DESC geom = SkinGeometry(m_skinFirstTri, skin->triCount, m_dxrVertsBuf, m_dxrIndicesBuf, m_skinFirstVert + kSkinVerts);
+		const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs = SkinInputs(geom);
+		D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info{};
+		dev.GetDevice5()->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &info);
+		const u64 scratchBytes = ((refit ? info.UpdateScratchDataSizeInBytes : info.ScratchDataSizeInBytes) + 255ull) & ~255ull;
+		if (scratchUsed + scratchBytes > kSkinScratchBytes)
+			continue;
+		const auto cb = xrDX12::NativePass::UploadCB(pose.data(), pose.size() * sizeof(float));
+		if (!cb.gpuAddr)
+			continue;
+		jobs.push_back({ skin, cb.gpuAddr, scratchUsed, refit });
+		scratchUsed += scratchBytes;
+		skin->pose = pose;
+		skin->refits = refit ? skin->refits + 1u : 0u;
+		skin->built = true;
 	}
-	return m_capsuleBlasRes != nullptr && m_boxBlasRes != nullptr;
+	if (jobs.empty())
+		return;
+
+	// 3. Pose the vertices
+	m_dxrVertsBuf.TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+	dev.FlushBarriers(cmd);
+	cmd->SetComputeRootSignature(xrDX12::CDx12PsoCache::Instance().GetBindlessRootSig());
+	cmd->SetPipelineState(m_psoSkin);
+	for (const SJob& job : jobs)
+	{
+		cmd->SetComputeRootConstantBufferView(1, job.pose);
+		u32 first = u32(job.skin->firstVert);
+		const u32 firstMat = m_skinFirstMat + u32(job.skin - m_skins.data()) * kMaxSkinMeshes;
+		for (size_t mi = 0; mi < job.skin->meshVerts.size(); ++mi)
+		{
+			const u32 count = job.skin->meshVerts[mi];
+			const u32 rc[6] = { m_skinRestBuf.GetSrv().index, m_dxrVertsBuf.GetUav().index, first, m_skinFirstVert + first, count,
+				firstMat + std::min(u32(mi), kMaxSkinMeshes - 1u) };
+			cmd->SetComputeRoot32BitConstants(0, 6, rc, 0);
+			cmd->Dispatch((count + 63u) / 64u, 1u, 1u);
+			first += count;
+		}
+	}
+	m_dxrVertsBuf.TransitionTo(cmd, kSrvAll);
+	dev.FlushBarriers(cmd);
+
+	// 4. Fit their shapes to the new pose
+	D3D12_RESOURCE_BARRIER uav{};
+	uav.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV; // Every resource: covers last frame's rays and builds
+	cmd->ResourceBarrier(1, &uav);
+	for (const SJob& job : jobs)
+	{
+		const D3D12_RAYTRACING_GEOMETRY_DESC geom = SkinGeometry(m_skinFirstTri + u32(job.skin->firstTri), job.skin->triCount,
+			m_dxrVertsBuf, m_dxrIndicesBuf, m_skinFirstVert + kSkinVerts);
+		D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC build{};
+		build.Inputs = SkinInputs(geom);
+		build.DestAccelerationStructureData = m_skinBlasRes->GetGPUVirtualAddress() + job.skin->blasOffset;
+		build.ScratchAccelerationStructureData = m_skinScratchRes->GetGPUVirtualAddress() + job.scratch;
+		if (job.refit)
+		{
+			build.Inputs.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE;
+			build.SourceAccelerationStructureData = build.DestAccelerationStructureData;
+		}
+		cmd->BuildRaytracingAccelerationStructure(&build, 0, nullptr);
+	}
+	uav.UAV.pResource = m_skinBlasRes.Get();
+	cmd->ResourceBarrier(1, &uav);
+	xrDX12::CDx12Backend::Instance().InvalidateBoundPipeline();
 }
 
 bool CDxrManagerDX12::EnsureSizeResources(u32 width, u32 height)
@@ -823,7 +1154,7 @@ bool CDxrManagerDX12::BuildStaticLevelAS(const SDxrLevelGeometry& g)
 	if (!dev.IsCreated() || !caps.supportsRaytracing11 || !caps.supportsShaderModel66 || !dev5)
 		return false;
 	const u32 triCount = u32(g.indices.size() / 3u);
-	if (g.models.empty() || g.placements.empty() || triCount >= kProxyInstanceId)
+	if (g.models.empty() || g.placements.empty() || triCount + kSkinTris > kMaxTris)
 		return false;
 
 	CTimer timer;
@@ -920,6 +1251,10 @@ bool CDxrManagerDX12::BuildStaticLevelAS(const SDxrLevelGeometry& g)
 	m_materialsCpu = g.materials;
 	if (m_materialsCpu.empty())
 		m_materialsCpu.push_back(SDxrMaterialInit{});
+	m_skinFirstVert = u32(g.verts.size());
+	m_skinFirstTri = triCount;
+	m_skinFirstMat = u32(m_materialsCpu.size());
+	m_materialsCpu.resize(m_skinFirstMat + kMaxSkins * kMaxSkinMeshes);
 
 	std::vector<SDxrMaterialGPU> initMats(m_materialsCpu.size());
 	for (size_t i = 0; i < m_materialsCpu.size(); ++i)
@@ -930,8 +1265,8 @@ bool CDxrManagerDX12::BuildStaticLevelAS(const SDxrLevelGeometry& g)
 		initMats[i].roughness = m_materialsCpu[i].roughness;
 	}
 
-	UploadStaticBufferImmediate(m_dxrVertsBuf, "DxrHitVerts", g.verts.data(), u32(g.verts.size()), sizeof(SDxrVertexGPU));
-	UploadStaticBufferImmediate(m_dxrIndicesBuf, "DxrHitIndices", g.indices.data(), u32(g.indices.size()), sizeof(u32));
+	UploadStaticBufferImmediate(m_dxrVertsBuf, "DxrHitVerts", g.verts.data(), u32(g.verts.size()), sizeof(SDxrVertexGPU), kSkinVerts, true);
+	UploadStaticBufferImmediate(m_dxrIndicesBuf, "DxrHitIndices", g.indices.data(), triCount * 3u, sizeof(u32), kSkinTris * 3u);
 	UploadStaticBufferImmediate(m_dxrMaterialsBuf, "DxrHitMaterials", initMats.data(), u32(initMats.size()), sizeof(SDxrMaterialGPU));
 
 	m_worldLightsBuf.CreateStructured("DxrWorldLights", kMaxWorldLights, sizeof(SDxrWorldLightGPU), false);
@@ -954,7 +1289,7 @@ bool CDxrManagerDX12::BuildStaticLevelAS(const SDxrLevelGeometry& g)
 
 	Msg("* [DX12 DXR 1.1] Built COMPACTED level: %u tris, %u shapes, %u placed, %u mats (%.1f MB -> %.1f MB AS) in %u ms (Shaders=%s).",
 		m_triCount, u32(g.models.size()), u32(m_fixedInsts.size()),
-		u32(m_materialsCpu.size()),
+		m_skinFirstMat,
 		double(blasRawBytes) / (1024.0 * 1024.0),
 		double(m_asTotalBytes) / (1024.0 * 1024.0),
 		timer.GetElapsed_ms(),
@@ -1021,7 +1356,7 @@ bool CDxrManagerDX12::PrepareFrame(u32 width, u32 height, u32 frameIndex)
 	return true;
 }
 
-void CDxrManagerDX12::UpdateDynamicTLAS(const std::vector<SDxrDynamicInstance>& dynInstances, u32 /*frameIndex*/)
+void CDxrManagerDX12::UpdateDynamicTLAS(std::vector<SDxrDynamicInstance>& dynInstances, u32 frameIndex)
 {
 	m_lastDynInstCount = 0u;
 	m_activeTlasSrv = m_tlasSrv;
@@ -1032,10 +1367,8 @@ void CDxrManagerDX12::UpdateDynamicTLAS(const std::vector<SDxrDynamicInstance>& 
 
 	auto& dev = xrDX12::CDx12Device::Instance();
 	ID3D12GraphicsCommandList* rawCmd = dev.GetCommandList();
-	if (!rawCmd || !dev.IsFrameActive() || !EnsureDynamicTlasResources())
+	if (!rawCmd || !dev.IsFrameActive() || !EnsureDynamicTlasResources() || !EnsureSkinResources())
 		return;
-
-	BuildProxyBlases();
 
 	ComPtr<ID3D12GraphicsCommandList4> cmd4;
 	if (FAILED(rawCmd->QueryInterface(IID_PPV_ARGS(&cmd4))) || !cmd4)
@@ -1050,6 +1383,11 @@ void CDxrManagerDX12::UpdateDynamicTLAS(const std::vector<SDxrDynamicInstance>& 
 
 	PROF_EVENT("CDxrManagerDX12::UpdateDynamicTLAS", PROF_CAT(Rendering));
 
+	dev.WriteGpuTimestamp(TS_DxrScene);
+	static std::vector<SDxrSkin*> skins;
+	skins.clear();
+	UpdateSkins(cmd4.Get(), dynInstances, frameIndex, skins);
+
 	D3D12_RAYTRACING_INSTANCE_DESC* mapped = nullptr;
 	if (FAILED(instBuf->Map(0, nullptr, reinterpret_cast<void**>(&mapped))) || !mapped)
 		return;
@@ -1059,24 +1397,19 @@ void CDxrManagerDX12::UpdateDynamicTLAS(const std::vector<SDxrDynamicInstance>& 
 	const u32 maxInstCount = instCount + kMaxDynInstances;
 	m_activeAlphaTest = m_hasAlphaTest;
 
-	// Nearby dynamic NPC bone capsules & dynamic props/doors
-	for (const auto& di : dynInstances)
+	// Stalkers, mutants, doors and props in the pose they are drawn
+	for (size_t i = 0; i < dynInstances.size() && instCount < maxInstCount; ++i)
 	{
-		if (instCount >= maxInstCount)
-			break;
-		ID3D12Resource* blas = (di.proxyType == 0u) ? m_capsuleBlasRes.Get() : m_boxBlasRes.Get();
-		if (!blas)
+		const SDxrSkin* skin = skins[i];
+		if (!skin || !skin->built)
 			continue;
-		D3D12_RAYTRACING_INSTANCE_DESC& d = mapped[instCount];
+		D3D12_RAYTRACING_INSTANCE_DESC& d = mapped[instCount++];
 		std::memset(&d, 0, sizeof(d));
-		CopyFmatrixToDxrTransform(di.xform, d.Transform);
-		d.InstanceID = kProxyInstanceId;
-		d.InstanceMask = 0xFEu; // Rough stand-in shapes, hidden from reflections (mask 0x01)
-		// Faces point inwards so the object inside does not shadow itself (the capsule is already built that way)
-		d.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE |
-			(di.proxyType == 0u ? D3D12_RAYTRACING_INSTANCE_FLAG_NONE : D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_FRONT_COUNTERCLOCKWISE);
-		d.AccelerationStructure = blas->GetGPUVirtualAddress();
-		++instCount;
+		CopyFmatrixToDxrTransform(dynInstances[i].xform, d.Transform);
+		d.InstanceID = m_skinFirstTri + u32(skin->firstTri);
+		d.InstanceMask = 0xFFu;
+		d.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE;
+		d.AccelerationStructure = m_skinBlasRes->GetGPUVirtualAddress() + skin->blasOffset;
 	}
 
 	instBuf->Unmap(0, nullptr);
@@ -1092,7 +1425,6 @@ void CDxrManagerDX12::UpdateDynamicTLAS(const std::vector<SDxrDynamicInstance>& 
 	buildDesc.DestAccelerationStructureData = tlasRes->GetGPUVirtualAddress();
 	buildDesc.Inputs = inputs;
 	buildDesc.ScratchAccelerationStructureData = scratchRes->GetGPUVirtualAddress();
-	dev.WriteGpuTimestamp(TS_DxrScene);
 	cmd4->BuildRaytracingAccelerationStructure(&buildDesc, 0, nullptr);
 
 	D3D12_RESOURCE_BARRIER uavBarrier{};
@@ -2125,8 +2457,17 @@ void CDxrManagerDX12::UnloadLevel()
 	m_tlasRes.Reset();
 	m_blasRes.Reset();
 	m_fixedInsts.clear();
-	m_capsuleBlasRes.Reset();
-	m_boxBlasRes.Reset();
+
+	m_skins.clear();
+	for (D3D12MA::VirtualBlock* block : { m_skinVertBlock.Get(), m_skinTriBlock.Get(), m_skinBlasBlock.Get() })
+		if (block)
+			block->Clear();
+	m_skinVertBlock.Reset();
+	m_skinTriBlock.Reset();
+	m_skinBlasBlock.Reset();
+	m_skinBlasRes.Reset();
+	m_skinScratchRes.Reset();
+	m_skinRestBuf.Destroy();
 
 	m_dxrVertsBuf.Destroy();
 	m_dxrIndicesBuf.Destroy();
@@ -2161,6 +2502,7 @@ void CDxrManagerDX12::Destroy()
 	UnloadLevel();
 	ReleaseSizeResources();
 	ReleaseGuideResources();
+	m_csSkin.reset();
 	m_csShadows.reset();
 	m_csShadowsTemporal.reset();
 	m_csShadowsDenoise.reset();
@@ -2176,6 +2518,7 @@ void CDxrManagerDX12::Destroy()
 	m_csDynLights.reset();
 	m_csDynLightsDenoise.reset();
 	m_csRrGuides.reset();
+	m_psoSkin = nullptr;
 	m_psoShadows = nullptr;
 	m_psoShadowsTemporal = nullptr;
 	m_psoShadowsDenoise = nullptr;

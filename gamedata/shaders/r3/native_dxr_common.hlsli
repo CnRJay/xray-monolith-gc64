@@ -12,8 +12,7 @@ static const float DXR_HIZ_SKY = 65000.0f;
 static const uint  DXR_SHARC_CAPACITY = 262144u;
 static const uint  DXR_SHARC_MASK     = 262143u;
 static const uint  DXR_INVALID_SRV    = 0xFFFFFFFFu;
-// InstanceID is the shape's first triangle in the shared index buffer, or this for stand-in shapes
-static const uint  DXR_PROXY_INSTANCE = 0xFFFFFFu;
+// InstanceID is the shape's first triangle in the shared index buffer
 // Only faces turned towards the light cast shadows, same as the shadow maps
 static const uint  DXR_LIGHT_RAY_FLAGS = RAY_FLAG_CULL_FRONT_FACING_TRIANGLES;
 // Soft bounce light skips leaves: testing them costs several ms and barely shows (matches r5_dxr.cpp)
@@ -92,6 +91,14 @@ float3 DxrUnpackOctNormal(uint packed)
     n.y += (n.y >= 0.0f) ? -t : t;
     float lenSq = dot(n, n);
     return (lenSq > 1e-6f) ? (n * rsqrt(lenSq)) : float3(0.0f, 1.0f, 0.0f);
+}
+
+uint DxrPackOctNormal(float3 n)
+{
+    n /= max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6f);
+    float2 f = (n.z >= 0.0f) ? n.xy : (1.0f - abs(n.yx)) * float2(n.x >= 0.0f ? 1.0f : -1.0f, n.y >= 0.0f ? 1.0f : -1.0f);
+    int2 q = int2(round(clamp(f, -1.0f, 1.0f) * 32767.0f));
+    return (uint(q.x) & 0xFFFFu) | (uint(q.y) << 16u);
 }
 
 float DxrUnpackHemi(float mtlHemi, uint isHemiSq)
@@ -453,7 +460,7 @@ float3 DxrEvaluateHitSurface(
     float3 hitN = -rayDir;
     bool isFoliage = false;
 
-    if (scene.vSceneFlags.x != 0u && instId != DXR_PROXY_INSTANCE &&
+    if (scene.vSceneFlags.x != 0u &&
         scene.vGeomIndices.x != DXR_INVALID_SRV &&
         scene.vGeomIndices.y != DXR_INVALID_SRV &&
         scene.vGeomIndices.z != DXR_INVALID_SRV)
@@ -495,7 +502,7 @@ float3 DxrEvaluateHitSurface(
     }
     else
     {
-        // Dynamic prop or NPC capsule proxy: warm neutral outdoor fabric/metal proxy
+        // No hit-surface data: neutral outdoor grey
         hitN = normalize(float3(-rayDir.x, max(-rayDir.y, 0.35f), -rayDir.z));
         albedo = float3(0.24f, 0.23f, 0.21f);
     }

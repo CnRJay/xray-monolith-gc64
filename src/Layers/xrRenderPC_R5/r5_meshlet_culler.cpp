@@ -79,39 +79,42 @@ namespace
 			(P->ps && P->ps->cName.size() && strstr(P->ps->cName.c_str(), "aref"));
 		return hasAref;
 	}
+}
 
-	ref_texture ResolveVisualBaseTexture(const dxRender_Visual* fv)
+ref_texture ResolveVisualBaseTexture(const dxRender_Visual* fv)
+{
+	if (!fv || !fv->shader)
+		return {};
+	ShaderElement* E = fv->shader->E[0]._get();
+	if (!E || E->passes.empty())
+		return {};
+	SPass* P = E->passes[0]._get();
+	if (!P || !P->T || P->T->empty())
+		return {};
+	u32 wantStage = u32(-1);
+	if (P->constants)
 	{
-		if (!fv || !fv->shader)
-			return {};
-		ShaderElement* E = fv->shader->E[0]._get();
-		if (!E || E->passes.empty())
-			return {};
-		SPass* P = E->passes[0]._get();
-		if (!P || !P->T || P->T->empty())
-			return {};
-		u32 wantStage = u32(-1);
-		if (P->constants)
-		{
-			if (auto c = P->constants->get("s_base"))
-				wantStage = c->samp.index;
-		}
-		ref_texture firstValid;
-		for (const auto& entry : *P->T)
-		{
-			if (!entry.second || !entry.second->cName.size())
-				continue;
-			const char* name = entry.second->cName.c_str();
-			if (name[0] == '$')
-				continue;
-			if (wantStage != u32(-1) && entry.first == wantStage)
-				return entry.second;
-			if (!firstValid)
-				firstValid = entry.second;
-		}
-		return firstValid;
+		if (auto c = P->constants->get("s_base"))
+			wantStage = c->samp.index;
 	}
+	ref_texture firstValid;
+	for (const auto& entry : *P->T)
+	{
+		if (!entry.second || !entry.second->cName.size())
+			continue;
+		const char* name = entry.second->cName.c_str();
+		if (name[0] == '$')
+			continue;
+		if (wantStage != u32(-1) && entry.first == wantStage)
+			return entry.second;
+		if (!firstValid)
+			firstValid = entry.second;
+	}
+	return firstValid;
+}
 
+namespace
+{
 	bool VisualIsLandscape(const Fvisual* fv)
 	{
 		if (!fv || !fv->shader)

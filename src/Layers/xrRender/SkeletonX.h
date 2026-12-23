@@ -23,6 +23,7 @@ struct SEnumVerticesCallback;
 
 class CSkeletonX
 {
+	friend class CDxrManagerDX12; // Ray tracing reads the mesh
 protected:
 	enum { vertRenderFVF = D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1 };
 
