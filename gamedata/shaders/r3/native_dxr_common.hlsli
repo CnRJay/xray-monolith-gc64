@@ -59,7 +59,34 @@ struct DxrSceneCBData
     float4 vSunDirActive;     // xyz = dir TOWARD sun (world, normalized), w = sunActive (0/1)
     float4 vSunColorUnder;    // rgb = sun radiance, w = isUnderground (0/1)
     float4 vHemiColorPad;     // rgb = hemi/sky ambient radiance, w = pad
+    uint4  vEnvIndices;       // x = env0SrvIdx, y = env1SrvIdx, z = smpLinearClampIdx, w = pad
+    float4 vEnvColorWeight;   // rgb = calibrated linear sky hemi color, w = envWeight (0..1)
+    float4 vAmbColorRot;      // rgb = calibrated linear ambient floor, w = skyRotation (radians)
 };
+
+// Samples live Atmospherics/weather sky cubemap irradiance in world space (returns 0 underground)
+float3 DxrSampleSkyDomeIrradiance(float3 worldDir, DxrSceneCBData scene)
+{
+    if (scene.vSunColorUnder.w > 0.5f)
+        return float3(0.0f, 0.0f, 0.0f);
+
+    float3 d = normalize(float3(worldDir.x, max(worldDir.y, 0.02f), worldDir.z));
+    if (scene.vEnvIndices.x != DXR_INVALID_SRV &&
+        scene.vEnvIndices.y != DXR_INVALID_SRV &&
+        scene.vEnvIndices.z != DXR_INVALID_SRV)
+    {
+        TextureCube<float4> env0 = ResourceDescriptorHeap[scene.vEnvIndices.x];
+        TextureCube<float4> env1 = ResourceDescriptorHeap[scene.vEnvIndices.y];
+        SamplerState smpLinear = SamplerDescriptorHeap[scene.vEnvIndices.z];
+        float3 e0 = env0.SampleLevel(smpLinear, d, 4.0f).rgb;
+        float3 e1 = env1.SampleLevel(smpLinear, d, 4.0f).rgb;
+        float3 envLin = pow(saturate(lerp(e0, e1, saturate(scene.vEnvColorWeight.w))), 2.2f);
+        return max(envLin * scene.vEnvColorWeight.rgb, 0.0f);
+    }
+
+    float upVis = saturate(worldDir.y * 0.5f + 0.5f);
+    return max(scene.vEnvColorWeight.rgb * (upVis * 0.55f), 0.0f);
+}
 
 float3 DxrUnpackViewNormal(float2 enc, uint isStereo)
 {
@@ -529,10 +556,15 @@ float3 DxrEvaluateHitSurface(
     }
 
     // 2. Live Nearby World-Space Dynamic Lights (campfires, lamps, flashlights)
+    // Pick top 2 strongest contributing lights and trace shadow rays so lights NEVER leak through walls!
     uint lightCount = min(scene.vCacheIndices.w, 32u);
     if (lightCount > 0u && scene.vCacheIndices.z != DXR_INVALID_SRV)
     {
         StructuredBuffer<DxrWorldLightGPU> lights = ResourceDescriptorHeap[scene.vCacheIndices.z];
+        uint   bestIdx[2] = { 0u, 0u };
+        float  bestScore[2] = { 0.0f, 0.0f };
+        float3 bestIrr[2] = { float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f) };
+
         [loop]
         for (uint li = 0u; li < lightCount; ++li)
         {
@@ -557,22 +589,53 @@ float3 DxrEvaluateHitSurface(
                 att *= spotAtt * spotAtt;
             }
             float3 linCol = pow(max(L.colorType.rgb, 0.0f), 2.2f);
-            directIrr += linCol * (ndl * att * (1.0f / DXR_PI));
+            float3 irr = linCol * (ndl * att * (1.0f / DXR_PI));
+            float score = dot(irr, float3(0.2126f, 0.7152f, 0.0722f));
+            if (score > bestScore[0])
+            {
+                bestScore[1] = bestScore[0]; bestIdx[1] = bestIdx[0]; bestIrr[1] = bestIrr[0];
+                bestScore[0] = score;        bestIdx[0] = li;         bestIrr[0] = irr;
+            }
+            else if (score > bestScore[1])
+            {
+                bestScore[1] = score;        bestIdx[1] = li;         bestIrr[1] = irr;
+            }
+        }
+
+        [unroll]
+        for (uint k = 0u; k < 2u; ++k)
+        {
+            if (bestScore[k] <= 0.001f)
+                continue;
+            DxrWorldLightGPU L = lights[bestIdx[k]];
+            float3 toL = L.posRange.xyz - hitWorldPos;
+            float dist = length(toL);
+            float vis = 1.0f;
+            if (traceSunShadow && dist > 0.35f)
+            {
+                float dummyT;
+                bool occ = DxrTraceShadowOccluded(
+                    tlas, hitWorldPos + hitN * 0.08f, toL / dist, 0.04f, dist - 0.25f, DXR_LIGHT_RAY_FLAGS,
+                    scene, smpLinearWrap, dummyT);
+                vis = occ ? 0.0f : 1.0f;
+            }
+            directIrr += bestIrr[k] * vis;
         }
     }
 
-    // 3. SHARC Multi-Bounce World-Space Radiance Cache (prevents dark interiors & adds 2nd+ bounce!)
+    // 3. SHARC Multi-Bounce World-Space Radiance Cache (true multi-bounce; no fake outdoor glow inside rooms!)
     float4 sharc = DxrSharcQuery(hitWorldPos, hitN, scene);
-    float3 indirectIrr = sharc.rgb * saturate(sharc.w * 2.5f);
+    float sharcConf = saturate(sharc.w * 2.5f);
+    float3 indirectIrr = sharc.rgb;
 
-    // 4. Calibrated Sky/Hemi Ambient Fallback when outdoor & SHARC has not warmed up yet
-    float upVis = saturate(hitN.y * 0.45f + 0.55f);
-    float3 hemiIrr = (scene.vSunColorUnder.w < 0.5f)
-        ? (scene.vHemiColorPad.rgb * upVis * 0.42f)
-        : (scene.vHemiColorPad.rgb * 0.12f);
+    // 4. Cold-cache fallback ONLY until SHARC populates this cell (prevents black flash on first frame)
+    float3 coldFallback = (scene.vSunColorUnder.w < 0.5f)
+        ? (DxrSampleSkyDomeIrradiance(hitN, scene) * 0.25f)
+        : (scene.vAmbColorRot.rgb * 0.15f);
+    float3 bounceIrr = lerp(coldFallback, indirectIrr, sharcConf);
 
-    float3 totalRad = albedo * (directIrr + max(indirectIrr, hemiIrr));
-    return clamp(totalRad, 0.0f, 6.0f);
+    float3 totalRad = albedo * (directIrr + bounceIrr);
+    return clamp(totalRad, 0.0f, 8.0f);
 }
 
 #endif // NATIVE_DXR_COMMON_HLSLI

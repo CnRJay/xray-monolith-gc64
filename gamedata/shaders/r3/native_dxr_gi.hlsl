@@ -1,13 +1,18 @@
 // ============================================================================
-// Native DX12 DXR 1.1 Hybrid Path-Traced Global Illumination (SM 6.6 DXIL)
+// Native DX12 DXR 1.1 Physical Sky + Multi-Bounce Global Illumination (SM 6.6)
 // ============================================================================
-// Half-resolution hardware cosine-weighted hemisphere RayQuery diffuse GI:
-//  - On-screen ray hit -> samples live direct + emissive scene radiance (exact 1st-bounce color bleed!)
-//  - Off-screen ray hit -> samples 2-cascade World GI 3D Radiance Clipmap (infinite-bounce cache, ZERO wall leaks!)
-//  - Sky miss -> subtle outdoor sky-visibility tracking
-//  - Motion-vector temporal SVGF + depth/normal edge-stopping spatial denoise
-// Output matches CNativeWorldGI's half-res R16G16B16A16F format (rgb=irradiance, a=skyVis)
-// so native_gi_apply.ps handles full-res joint-bilateral upsample & Atmos/SSS24 calibration identically!
+// Real ray-traced diffuse sky & multi-bounce GI that replaces X-Ray's baked
+// hemisphere/lightmap ambient (when r5_dxr_gi_replace=1):
+//   - CSMain:    Half-res cosine-weighted hemisphere RayQuery (world + HUD!)
+//                * Ray miss -> samples live Atmospherics sky dome cubemaps
+//                * Ray hit  -> live on-screen direct + SHARC infinite-bounce OR
+//                              off-screen bindless textured + shadowed Sun/lights + SHARC
+//   - CSDenoise: Temporal SVGF reprojection (2x2 depth disocclusion + variance clamp)
+//                + 1st edge-stopping bilateral filter (skipped under DLSS-RR)
+//   - CSSpatial: 2nd A-Trous edge-stopping pass at stride 2 (skipped under DLSS-RR;
+//                never feeds back into temporal history)
+//   - CSApply:   Full-res joint-bilateral 2x2 upsample + seamless distant sky fade
+//                + physical PBR albedo/metalness composite into rt_Accumulator UAV
 
 #include "native_dxr_common.hlsli"
 
@@ -16,19 +21,19 @@ cbuffer DxrGiRootIndices : register(b0)
     uint g_tlasSrvIdx;
     uint g_posSrvIdx;
     uint g_colSrvIdx;
-    uint g_accumSrvIdx;
+    uint g_accumSrvIdx;      // CSMain: accum SRV | CSApply: accum UAV
     uint g_mvSrvIdx;
     uint g_hizSrvIdx;
     uint g_stbnSrvIdx;
-    uint g_wgiClip0SrvIdx;
-    uint g_wgiClip1SrvIdx;
-    uint g_inRawSrvIdx;      // CSDenoise: raw half-res GI SRV
-    uint g_histSrvIdx;       // CSDenoise: prev denoised half-res GI SRV
-    uint g_outUavIdx;        // CSMain: raw UAV | CSDenoise: denoised out UAV
+    uint g_aoSrvIdx;         // CSApply: XeGTAO / DXR AO SRV
+    uint g_padIdx;
+    uint g_inRawSrvIdx;      // CSDenoise/CSSpatial/CSApply: input half-res GI SRV
+    uint g_histSrvIdx;       // CSDenoise: prev temporal half-res GI SRV
+    uint g_outUavIdx;        // CSMain/CSDenoise/CSSpatial: output half-res GI UAV
     uint g_smpPointIdx;
     uint g_smpLinearIdx;
     uint g_smpLinearWrapIdx;
-    uint g_flags;            // bit0=stereoNormals, bit1=hemiSq, bit2=historyValid, bit3=dlssRR, bits4..5=quality
+    uint g_flags;            // bit0=stereo, bit1=hemiSq, bit2=histValid, bit3=dlssRR, bits4..5=quality, bit6=replaceMode
 };
 
 cbuffer DxrGiPassCB : register(b1)
@@ -42,14 +47,17 @@ cbuffer DxrGiPassCB : register(b1)
     float4 vSunDirWorld;     // xyz = dir TOWARD sun, w = sunActive (0/1)
     float4 vSunColor;        // rgb = sun radiance, w = frameIndex
     float4 vSkyColor;        // rgb = sky radiance, w = isUnderground (0/1)
-    float4 vParams;          // x = unused, y = maxRayDist, z = maxViewZ, w = hasClipmap (0/1)
+    float4 vParams;          // x = giBoost, y = maxRayDist, z = maxViewZ, w = giBounce
 };
 
-cbuffer DxrGiWgiCB : register(b2)
+cbuffer DxrGiSceneCB : register(b2)
 {
     DxrSceneCBData g_scene;
 };
 
+// ----------------------------------------------------------------------------
+// Pass 1: Half-Res Cosine-Weighted Hemisphere Sky + Multi-Bounce RayQuery
+// ----------------------------------------------------------------------------
 [numthreads(8, 8, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID)
 {
@@ -72,22 +80,36 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         return;
     }
 
-    float mvz = mvTex.Load(int3(fullPix, 0)).b;
-    if (DxrIsHudTag(mvz))
-    {
-        outTex[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.5f);
-        return;
-    }
-
     const uint isStereo = g_flags & 1u;
     const uint quality = (g_flags >> 4u) & 3u;
+    const bool replaceMode = ((g_flags & 64u) != 0u);
     const uint frameIdx = uint(vSunColor.w);
+
+    float mvz = mvTex.Load(int3(fullPix, 0)).b;
+    bool isHud = DxrIsHudTag(mvz);
 
     float2 uv = (float2(fullPix) + 0.5f) * vFullParams.zw;
     float3 viewPos = DxrReconstructViewPos(uv, viewZ, vProjParams);
     float3 viewN = DxrUnpackViewNormal(gpos.xy, isStereo);
-    float3 worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
     float3 worldN = normalize(mul(float4(viewN, 0.0f), mInvView).xyz);
+
+    // HUD weapons sit in a separate near frustum and can poke into walls:
+    // trace from camera world pos so guns/hands pick up real room darkening, window sky light & campfire bounce!
+    float3 worldPos;
+    float3 origin;
+    if (isHud)
+    {
+        float3 camPos = mInvView[3].xyz;
+        float3 camFwd = normalize(mInvView[2].xyz);
+        worldPos = camPos + camFwd * 0.16f;
+        origin = worldPos + worldN * 0.10f;
+    }
+    else
+    {
+        worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
+        float bias = 0.055f + 0.0022f * viewZ;
+        origin = worldPos + worldN * bias;
+    }
 
     float3 T, B;
     DxrBuildOrthonormalBasis(worldN, T, B);
@@ -97,23 +119,21 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     Texture2D<float4> accumTex = ResourceDescriptorHeap[g_accumSrvIdx];
     Texture2D<float2> hizTex   = ResourceDescriptorHeap[g_hizSrvIdx];
     Texture3D<float4> stbnTex  = ResourceDescriptorHeap[g_stbnSrvIdx];
-    Texture3D<float4> clip0    = ResourceDescriptorHeap[g_wgiClip0SrvIdx];
-    Texture3D<float4> clip1    = ResourceDescriptorHeap[g_wgiClip1SrvIdx];
 
     SamplerState smpPoint      = SamplerDescriptorHeap[g_smpPointIdx];
     SamplerState smpLinear     = SamplerDescriptorHeap[g_smpLinearIdx];
     SamplerState smpLinearWrap = SamplerDescriptorHeap[g_smpLinearWrapIdx];
 
-    float bias = 0.06f + 0.0025f * viewZ;
-    float3 origin = worldPos + worldN * bias;
     float maxRayDist = vParams.y;
-    const uint spp = (quality >= 2u) ? 2u : 1u;
+    float bounceScale = max(vParams.w, 0.1f);
+    // Low=1 spp, High=2 spp, Ultra=3 spp (HUD capped at 2 spp for low overhead)
+    const uint spp = isHud ? min(quality + 1u, 2u) : (quality + 1u);
 
     float3 radSum = float3(0.0f, 0.0f, 0.0f);
     float skySum = 0.0f;
 
     [unroll]
-    for (uint s = 0u; s < 2u; ++s)
+    for (uint s = 0u; s < 3u; ++s)
     {
         if (s >= spp)
             break;
@@ -127,7 +147,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         RayDesc ray;
         ray.Origin = origin;
         ray.Direction = dir;
-        ray.TMin = 0.05f;
+        ray.TMin = isHud ? 0.18f : 0.05f;
         ray.TMax = maxRayDist;
 
         bool hit = false;
@@ -137,8 +157,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         float3x3 hitWorldToObj = float3x3(1, 0, 0, 0, 1, 0, 0, 0, 1);
         float hitT = 0.0f;
 
-        // Treat foliage cards as opaque on secondary diffuse bounce rays: avoids any-hit alpha testing
-        // while preserving true canopy sky-blocking and green forest leaf bounce.
+        // Opaque secondary rays include real tree canopies + buildings + stalkers at 5-10x speed of alpha-test!
         RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
         q.TraceRayInline(tlas, RAY_FLAG_NONE, 0xFFu, ray);
         q.Proceed();
@@ -158,7 +177,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             float3 bounceRad = float3(0.0f, 0.0f, 0.0f);
             bool gotScreen = false;
 
-            // 1. Check on-screen live direct+emissive radiance first (gives vivid 1st-bounce color bleed!)
+            // 1. Check on-screen live direct + emissive radiance (vivid 1st-bounce color bleed!)
             float3 hitView = mul(float4(hitWorld, 1.0f), mView).xyz;
             if (hitView.z > 0.2f)
             {
@@ -169,22 +188,19 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                     if (abs(scrZ - hitView.z) < max(0.45f, hitView.z * 0.09f))
                     {
                         float3 hitAccum = max(accumTex.SampleLevel(smpLinear, proj.xy, 0.0f).rgb, 0.0f);
+                        float3 hitAlbedo = pow(saturate(colTex.SampleLevel(smpLinear, proj.xy, 0.0f).rgb), 2.2f);
                         bool isPbrAccum = ((g_flags & 3u) != 0u);
-                        if (isPbrAccum)
-                        {
-                            bounceRad = min(hitAccum * 1.15f, float3(2.5f, 2.5f, 2.5f));
-                        }
-                        else
-                        {
-                            float3 hitAlbedo = pow(saturate(colTex.SampleLevel(smpLinear, proj.xy, 0.0f).rgb), 2.2f);
-                            bounceRad = min(hitAlbedo * hitAccum * 1.15f, float3(2.5f, 2.5f, 2.5f));
-                        }
+                        float3 directHitRad = isPbrAccum ? hitAccum : (hitAlbedo * hitAccum);
+                        // Also add SHARC multi-bounce + sky bounce at the on-screen hit point!
+                        float4 hitSharc = DxrSharcQuery(hitWorld, -dir, g_scene);
+                        float3 multiBounce = hitAlbedo * hitSharc.rgb * saturate(hitSharc.w * 2.0f);
+                        bounceRad = min(max(directHitRad, multiBounce * 0.85f) + multiBounce * 0.35f, float3(5.0f, 5.0f, 5.0f));
                         gotScreen = true;
                     }
                 }
             }
 
-            // 2. Off-screen DXR hit: shade REAL bindless hit-surface texture + Sun + dynamic lights + SHARC!
+            // 2. Off-screen DXR hit: real bindless textured albedo + shadowed Sun + shadowed lights + SHARC!
             if (!gotScreen && g_scene.vSceneFlags.x != 0u)
             {
                 float3 hitN;
@@ -193,37 +209,27 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                     g_scene, smpLinearWrap, (quality >= 1u), hitN);
             }
 
-            // 3. Multi-bounce fallback / blend with 3D World GI Radiance Clipmap cache
-            if (vParams.w > 0.5f)
-            {
-                float4 voxRad = DxrSampleWorldClipmap(
-                    hitWorld - dir * 0.30f, clip0, clip1, smpLinearWrap,
-                    g_scene.vWgiClip0Origin, g_scene.vWgiClip0Extra,
-                    g_scene.vWgiClip1Origin, g_scene.vWgiClip1Extra);
-                if (!gotScreen && g_scene.vSceneFlags.x == 0u)
-                    bounceRad = voxRad.rgb * 1.25f;
-                else
-                    bounceRad = max(bounceRad, voxRad.rgb * 0.55f);
-            }
-
-            // Distance attenuation keeps local bounce rich and avoids distant washout
-            float distFade = 1.0f - smoothstep(maxRayDist * 0.65f, maxRayDist, hitT);
-            radSum += bounceRad * distFade;
+            float distFade = 1.0f - smoothstep(maxRayDist * 0.78f, maxRayDist, hitT);
+            radSum += bounceRad * (bounceScale * distFade);
         }
         else
         {
-            // Ray escaped to open sky (record sky visibility; combine_1 handles primary sky dome)
-            skySum += (vSkyColor.w < 0.5f) ? saturate(dir.y * 1.5f + 0.25f) : 0.0f;
+            // Ray escaped to open sky: sample live Atmospherics sky dome irradiance!
+            skySum += 1.0f;
+            if (replaceMode)
+            {
+                radSum += DxrSampleSkyDomeIrradiance(dir, g_scene);
+            }
         }
     }
 
-    float3 outRad = clamp(radSum / float(spp), 0.0f, 3.0f);
+    float3 outRad = clamp(radSum / float(spp), 0.0f, 8.0f);
     float outSky = saturate(skySum / float(spp));
     outTex[id.xy] = float4(outRad, outSky);
 }
 
 // ----------------------------------------------------------------------------
-// Pass 2: Half-Res Motion-Vector Temporal SVGF + Depth/Normal Bilateral Filter
+// Pass 2: Half-Res Temporal SVGF + 1st Edge-Stopping Bilateral Filter
 // ----------------------------------------------------------------------------
 [numthreads(8, 8, 1)]
 void CSDenoise(uint3 id : SV_DispatchThreadID)
@@ -253,13 +259,14 @@ void CSDenoise(uint3 id : SV_DispatchThreadID)
     float3 centerN = DxrUnpackViewNormal(gpos.xy, isStereo);
     float4 cVal = rawTex.Load(int3(id.xy, 0));
 
-    float invZTol = 1.0f / max(centerZ * 0.055f, 0.05f);
-    float4 sumVal = cVal * 4.0f;
-    float sumW = 4.0f;
+    float4 filtered = cVal;
     float3 minRgb = cVal.rgb;
     float3 maxRgb = cVal.rgb;
 
-    int stride = dlssRR ? 1 : 2;
+    float invZTol = 1.0f / max(centerZ * 0.055f, 0.05f);
+    float4 sumVal = cVal * 4.0f;
+    float sumW = 4.0f;
+
     [unroll]
     for (int dy = -1; dy <= 1; ++dy)
     {
@@ -268,19 +275,22 @@ void CSDenoise(uint3 id : SV_DispatchThreadID)
         {
             if (dx == 0 && dy == 0)
                 continue;
-            int2 hp = clamp(int2(id.xy) + int2(dx, dy) * stride, int2(0, 0), int2(halfDims) - 1);
+            int2 hp = clamp(int2(id.xy) + int2(dx, dy), int2(0, 0), int2(halfDims) - 1);
             int2 fp = min(hp * 2, int2(fullDims) - 1);
             float4 sp = posTex.Load(int3(fp, 0));
             if (sp.z <= 0.005f)
                 continue;
             float wZ = exp(-abs(sp.z - centerZ) * invZTol);
             float3 sN = DxrUnpackViewNormal(sp.xy, isStereo);
-            float wN = pow(saturate(dot(centerN, sN)), 5.0f);
+            float wN = pow(saturate(dot(centerN, sN)), 6.0f);
             float w = wZ * wN * ((dx == 0 || dy == 0) ? 2.0f : 1.0f);
             float4 sv = rawTex.Load(int3(hp, 0));
-            sumVal += sv * w;
-            sumW += w;
-            if (wZ > 0.35f)
+            if (!dlssRR)
+            {
+                sumVal += sv * w;
+                sumW += w;
+            }
+            if (wZ > 0.35f && wN > 0.25f)
             {
                 minRgb = min(minRgb, sv.rgb);
                 maxRgb = max(maxRgb, sv.rgb);
@@ -288,28 +298,44 @@ void CSDenoise(uint3 id : SV_DispatchThreadID)
         }
     }
 
-    float4 filtered = sumVal / max(sumW, 1e-4f);
+    if (!dlssRR)
+        filtered = sumVal / max(sumW, 1e-4f);
 
     if (histValid)
     {
         float4 mv = mvTex.Load(int3(fullPix, 0));
-        if (!DxrIsHudTag(mv.b) && !DxrIsSkinnedTag(mv.b))
+        bool isHud = DxrIsHudTag(mv.b);
+        if (!DxrIsSkinnedTag(mv.b))
         {
-            float2 uv = (float2(fullPix) + 0.5f) * vFullParams.zw;
-            float3 viewPos = DxrReconstructViewPos(uv, centerZ, vProjParams);
-            float3 worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
-            float2 prevUv;
-            float prevZ;
-            if (DxrComputePrevUV(uv, mv.xy, worldPos, mPrevViewProj, prevUv, prevZ))
+            Texture2D<float4> histTex = ResourceDescriptorHeap[g_histSrvIdx];
+            SamplerState smpLinear = SamplerDescriptorHeap[g_smpLinearIdx];
+            if (isHud)
             {
-                Texture2D<float4> histTex = ResourceDescriptorHeap[g_histSrvIdx];
-                SamplerState smpLinear = SamplerDescriptorHeap[g_smpLinearIdx];
-                float4 hist = histTex.SampleLevel(smpLinear, prevUv, 0.0f);
-                float3 pad = max((maxRgb - minRgb) * 0.35f, float3(0.05f, 0.05f, 0.05f));
+                // HUD stays screen-locked: light temporal smooth stabilizes weapon bounce without ghosting
+                float2 uv = (float2(fullPix) + 0.5f) * vFullParams.zw;
+                float4 hist = histTex.SampleLevel(smpLinear, uv, 0.0f);
+                float3 pad = max((maxRgb - minRgb) * 0.35f, float3(0.04f, 0.04f, 0.04f));
                 float3 clampedRgb = clamp(hist.rgb, max(minRgb - pad, 0.0f), maxRgb + pad);
-                float blend = dlssRR ? 0.65f : 0.86f;
+                float blend = dlssRR ? 0.55f : 0.78f;
                 filtered.rgb = lerp(filtered.rgb, clampedRgb, blend);
-                filtered.a = lerp(filtered.a, hist.a, blend * 0.8f);
+                filtered.a = lerp(filtered.a, hist.a, blend);
+            }
+            else
+            {
+                float2 uv = (float2(fullPix) + 0.5f) * vFullParams.zw;
+                float3 viewPos = DxrReconstructViewPos(uv, centerZ, vProjParams);
+                float3 worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
+                float2 prevUv;
+                float prevZ;
+                if (DxrComputePrevUV(uv, mv.xy, worldPos, mPrevViewProj, prevUv, prevZ))
+                {
+                    float4 hist = histTex.SampleLevel(smpLinear, prevUv, 0.0f);
+                    float3 pad = max((maxRgb - minRgb) * 0.40f, float3(0.04f, 0.04f, 0.04f));
+                    float3 clampedRgb = clamp(hist.rgb, max(minRgb - pad, 0.0f), maxRgb + pad);
+                    float blend = dlssRR ? 0.60f : 0.88f;
+                    filtered.rgb = lerp(filtered.rgb, clampedRgb, blend);
+                    filtered.a = lerp(filtered.a, hist.a, blend * 0.85f);
+                }
             }
         }
     }
@@ -317,5 +343,189 @@ void CSDenoise(uint3 id : SV_DispatchThreadID)
     if (any(isnan(filtered)) || any(isinf(filtered)))
         filtered = float4(0.0f, 0.0f, 0.0f, 1.0f);
 
-    outTex[id.xy] = float4(clamp(filtered.rgb, 0.0f, 3.0f), saturate(filtered.a));
+    outTex[id.xy] = float4(clamp(filtered.rgb, 0.0f, 8.0f), saturate(filtered.a));
+}
+
+// ----------------------------------------------------------------------------
+// Pass 3: 2nd A-Trous Edge-Stopping Spatial Pass (stride 2; skipped under DLSS-RR)
+// ----------------------------------------------------------------------------
+[numthreads(8, 8, 1)]
+void CSSpatial(uint3 id : SV_DispatchThreadID)
+{
+    uint2 halfDims = uint2(vHalfParams.xy);
+    uint2 fullDims = uint2(vFullParams.xy);
+    if (any(id.xy >= halfDims))
+        return;
+
+    int2 fullPix = min(int2(id.xy * 2u), int2(fullDims) - 1);
+    Texture2D<float4> posTex  = ResourceDescriptorHeap[g_posSrvIdx];
+    Texture2D<float4> inTex   = ResourceDescriptorHeap[g_inRawSrvIdx];
+    RWTexture2D<float4> outTex = ResourceDescriptorHeap[g_outUavIdx];
+
+    float4 gpos = posTex.Load(int3(fullPix, 0));
+    float centerZ = gpos.z;
+    float4 cVal = inTex.Load(int3(id.xy, 0));
+    if (centerZ <= 0.005f || centerZ > vParams.z || isnan(centerZ) || isinf(centerZ))
+    {
+        outTex[id.xy] = cVal;
+        return;
+    }
+
+    const uint isStereo = g_flags & 1u;
+    float3 centerN = DxrUnpackViewNormal(gpos.xy, isStereo);
+    float invZTol = 1.0f / max(centerZ * 0.050f, 0.04f);
+
+    float4 sumVal = cVal * 4.0f;
+    float sumW = 4.0f;
+
+    [unroll]
+    for (int dy = -1; dy <= 1; ++dy)
+    {
+        [unroll]
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            if (dx == 0 && dy == 0)
+                continue;
+            int2 hp = clamp(int2(id.xy) + int2(dx, dy) * 2, int2(0, 0), int2(halfDims) - 1);
+            int2 fp = min(hp * 2, int2(fullDims) - 1);
+            float4 sp = posTex.Load(int3(fp, 0));
+            if (sp.z <= 0.005f)
+                continue;
+            float wZ = exp(-abs(sp.z - centerZ) * invZTol);
+            float3 sN = DxrUnpackViewNormal(sp.xy, isStereo);
+            float wN = pow(saturate(dot(centerN, sN)), 8.0f);
+            float w = wZ * wN * ((dx == 0 || dy == 0) ? 2.0f : 1.0f);
+            sumVal += inTex.Load(int3(hp, 0)) * w;
+            sumW += w;
+        }
+    }
+
+    float4 res = sumVal / max(sumW, 1e-4f);
+    if (any(isnan(res)) || any(isinf(res)))
+        res = cVal;
+    outTex[id.xy] = float4(clamp(res.rgb, 0.0f, 8.0f), saturate(res.a));
+}
+
+// ----------------------------------------------------------------------------
+// Pass 4: Full-Res Joint-Bilateral 2x2 Upsample + Physical Composite -> rt_Accumulator
+// ----------------------------------------------------------------------------
+[numthreads(8, 8, 1)]
+void CSApply(uint3 id : SV_DispatchThreadID)
+{
+    uint2 fullDims = uint2(vFullParams.xy);
+    uint2 halfDims = uint2(vHalfParams.xy);
+    if (any(id.xy >= fullDims))
+        return;
+
+    Texture2D<float4> posTex   = ResourceDescriptorHeap[g_posSrvIdx];
+    float4 cPos = posTex.Load(int3(id.xy, 0));
+    float centerZ = cPos.z;
+    if (centerZ <= 0.001f || isnan(centerZ) || isinf(centerZ))
+        return;
+
+    const uint isStereo = g_flags & 1u;
+    const uint isHemiSq = (g_flags >> 1u) & 1u;
+    const bool replaceMode = ((g_flags & 64u) != 0u);
+
+    Texture2D<float4> colTex   = ResourceDescriptorHeap[g_colSrvIdx];
+    Texture2D<float4> mvTex    = ResourceDescriptorHeap[g_mvSrvIdx];
+    Texture2D<float4> giTex    = ResourceDescriptorHeap[g_inRawSrvIdx];
+    RWTexture2D<float4> accTex = ResourceDescriptorHeap[g_accumSrvIdx];
+
+    float4 gcol = colTex.Load(int3(id.xy, 0));
+    float mvz = mvTex.Load(int3(id.xy, 0)).b;
+    bool isHud = DxrIsHudTag(mvz);
+
+    float3 centerViewN = DxrUnpackViewNormal(cPos.xy, isStereo);
+    float3 worldN = normalize(mul(float4(centerViewN, 0.0f), mInvView).xyz);
+
+    float mtl = DxrUnpackMtl(cPos.w);
+    float hemi = DxrUnpackHemi(cPos.w, isHemiSq);
+    bool isFlora = DxrIsFloraMtl(mtl) || DxrIsFloraTag(mvz);
+
+    // Joint-bilateral 2x2 upsample of half-res denoised RT irradiance
+    float3 rtIrr = float3(0.0f, 0.0f, 0.0f);
+    if (centerZ < vParams.z)
+    {
+        float2 halfCoord = (float2(id.xy) + 0.5f) * 0.5f - 0.5f;
+        int2 baseHalf = int2(floor(halfCoord));
+        float2 fracHalf = frac(halfCoord);
+
+        float invDepthSigma = 1.0f / max(centerZ * 0.045f, 0.03f);
+        float3 sumRgb = float3(0.0f, 0.0f, 0.0f);
+        float sumW = 0.0f;
+
+        [unroll]
+        for (int dy = 0; dy <= 1; ++dy)
+        {
+            [unroll]
+            for (int dx = 0; dx <= 1; ++dx)
+            {
+                int2 hp = clamp(baseHalf + int2(dx, dy), int2(0, 0), int2(halfDims) - 1);
+                int2 fp = min(hp * 2, int2(fullDims) - 1);
+                float4 sPos = posTex.Load(int3(fp, 0));
+                float wBil = ((dx == 0) ? (1.0f - fracHalf.x) : fracHalf.x)
+                           * ((dy == 0) ? (1.0f - fracHalf.y) : fracHalf.y);
+                float wDepth = (sPos.z > 0.001f) ? exp(-abs(sPos.z - centerZ) * invDepthSigma) : 0.0f;
+                float3 sN = DxrUnpackViewNormal(sPos.xy, isStereo);
+                float wNorm = pow(saturate(dot(centerViewN, sN)), 6.0f);
+                float w = max(wBil * wDepth * wNorm, 1e-5f);
+                sumRgb += giTex.Load(int3(hp, 0)).rgb * w;
+                sumW += w;
+            }
+        }
+        rtIrr = sumRgb / max(sumW, 1e-4f);
+    }
+
+    // Fine micro-crevice grounding from XeGTAO / DXR AO (subtle in replaceMode since RT already computes macro/mid occlusion)
+    float ao = 1.0f;
+    if (g_aoSrvIdx != DXR_INVALID_SRV)
+    {
+        Texture2D<float4> aoTex = ResourceDescriptorHeap[g_aoSrvIdx];
+        SamplerState smpLinear = SamplerDescriptorHeap[g_smpLinearIdx];
+        float2 uv = (float2(id.xy) + 0.5f) * vFullParams.zw;
+        ao = saturate(aoTex.SampleLevel(smpLinear, uv, 0.0f).a);
+    }
+
+    float3 albedoLin = pow(saturate(gcol.rgb), 2.2f);
+    // Respect Atmos PBR metalness so metallic surfaces don't pick up fake diffuse ambient
+    if (DxrIsAtmosPbrWorldOrHud(mtl, isHud))
+    {
+        float metal = DxrAtmosPbrMetal(gcol);
+        albedoLin *= (1.0f - metal * 0.92f);
+    }
+
+    float giBoost = max(vParams.x, 0.05f);
+    float3 outGi = float3(0.0f, 0.0f, 0.0f);
+
+    if (replaceMode)
+    {
+        // Seamless distant horizon sky fallback past maxViewZ so far hills never turn black
+        float3 farSkyIrr = DxrSampleSkyDomeIrradiance(worldN, g_scene) * saturate(hemi * 1.15f);
+        float farFade = isHud ? 0.0f : smoothstep(vParams.z * 0.78f, vParams.z, centerZ);
+        float3 finalIrr = lerp(rtIrr, farSkyIrr, farFade);
+
+        // Micro-crevice grounding + subtle underground/night adaptation floor (never harsh digital zero)
+        float crevice = isHud ? lerp(0.82f, 1.0f, ao) : lerp(0.62f, 1.0f, ao);
+        float3 minFloor = g_scene.vAmbColorRot.rgb * 0.14f;
+        float floraBoost = isFlora ? 1.12f : 1.0f;
+        outGi = (finalIrr * crevice + minFloor) * albedoLin * (giBoost * floraBoost);
+    }
+    else
+    {
+        // Legacy additive A/B comparison mode (r5_dxr_gi_replace 0)
+        if (centerZ >= vParams.z || isHud)
+            return;
+        float outdoorDamp = lerp(1.0f, 0.24f, smoothstep(0.25f, 0.72f, hemi));
+        float floraDamp = isFlora ? 0.35f : 1.0f;
+        float crevice = lerp(0.10f, 1.0f, ao * ao);
+        float3 albSoft = albedoLin / (1.0f + albedoLin * 0.65f);
+        outGi = rtIrr * (0.85f * outdoorDamp * floraDamp * giBoost) * albSoft * crevice;
+    }
+
+    if (any(isnan(outGi)) || any(isinf(outGi)))
+        return;
+
+    float4 curAccum = accTex[id.xy];
+    accTex[id.xy] = float4(curAccum.rgb + clamp(outGi, 0.0f, 6.0f), curAccum.a);
 }

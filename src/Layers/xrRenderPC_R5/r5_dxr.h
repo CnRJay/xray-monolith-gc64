@@ -169,6 +169,15 @@ public:
 	// Uploads active world-space dynamic lights for off-screen DXR hit-surface shading & SHARC
 	void UpdateWorldLights(const SDxrWorldLightGPU* lights, u32 lightCount);
 
+	// Latches live Atmospherics/weather environment cubemaps & calibrated linear irradiance for RT Sky + SHARC
+	void SetEnvironmentLighting(
+		const xrDX12::NativePass::SSrvBind& env0Bind,
+		const xrDX12::NativePass::SSrvBind& env1Bind,
+		float envWeight,
+		const Fvector& envColorLin,
+		const Fvector& ambColorLin,
+		float skyRot);
+
 	// Updates SHARC world-space radiance hash cache from live G-Buffer + 1/16th screen bounce rays
 	bool DispatchSharcUpdate(
 		xrDX12::CDx12RenderTarget* posRt,
@@ -247,9 +256,7 @@ public:
 		xrDX12::CDx12RenderTarget* accumRt,
 		xrDX12::CDx12RenderTarget* mvRt,
 		xrDX12::CDx12NativeTexture3D* stbnTex,
-		const CNativeWorldGI::SWgiSpecFallbackCB* wgiCb,
-		const xrDX12::NativePass::SSrvBind& wgiClip0Bind,
-		const xrDX12::NativePass::SSrvBind& wgiClip1Bind,
+		const xrDX12::NativePass::SSrvBind& aoBind,
 		const SR5ViewContext& vc,
 		const Fmatrix& prevViewProj,
 		bool prevValid,
@@ -330,6 +337,9 @@ private:
 		Fvector4 vSunDirActive;
 		Fvector4 vSunColorUnder;
 		Fvector4 vHemiColorPad;
+		u32      vEnvIndices[4];
+		Fvector4 vEnvColorWeight;
+		Fvector4 vAmbColorRot;
 	};
 
 	CDxrManagerDX12() = default;
@@ -472,6 +482,8 @@ private:
 	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csReflResolve;
 	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csGi;
 	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csGiDenoise;
+	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csGiSpatial;
+	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csGiApply;
 	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csSharcUpdate;
 	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csSharcResolve;
 	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csSharcClear;
@@ -489,6 +501,8 @@ private:
 	ID3D12PipelineState* m_psoReflResolve = nullptr;
 	ID3D12PipelineState* m_psoGi = nullptr;
 	ID3D12PipelineState* m_psoGiDenoise = nullptr;
+	ID3D12PipelineState* m_psoGiSpatial = nullptr;
+	ID3D12PipelineState* m_psoGiApply = nullptr;
 	ID3D12PipelineState* m_psoSharcUpdate = nullptr;
 	ID3D12PipelineState* m_psoSharcResolve = nullptr;
 	ID3D12PipelineState* m_psoSharcClear = nullptr;
@@ -519,6 +533,14 @@ private:
 	xrDX12::CDx12NativeTexture2D m_rrDiffAlbedoTex;
 	xrDX12::CDx12NativeTexture2D m_rrSpecAlbedoTex;
 	xrDX12::CDx12NativeTexture2D m_rrNormRoughTex;
+
+	// Live Atmospherics/weather sky dome environment cubemaps & calibrated linear irradiance
+	xrDX12::NativePass::SSrvBind m_liveEnv0Bind{};
+	xrDX12::NativePass::SSrvBind m_liveEnv1Bind{};
+	float   m_liveEnvWeight = 0.0f;
+	Fvector m_liveEnvColorLin{ 0.35f, 0.35f, 0.35f };
+	Fvector m_liveAmbColorLin{ 0.04f, 0.04f, 0.04f };
+	float   m_liveSkyRot = 0.0f;
 };
 
 #endif // USE_DX12

@@ -506,6 +506,8 @@ bool CDxrManagerDX12::EnsureShaders()
 		CompileBindlessComputePso("native_dxr_reflections.hlsl", "CSResolve", m_csReflResolve, m_psoReflResolve) &&
 		CompileBindlessComputePso("native_dxr_gi.hlsl", "CSMain", m_csGi, m_psoGi) &&
 		CompileBindlessComputePso("native_dxr_gi.hlsl", "CSDenoise", m_csGiDenoise, m_psoGiDenoise) &&
+		CompileBindlessComputePso("native_dxr_gi.hlsl", "CSSpatial", m_csGiSpatial, m_psoGiSpatial) &&
+		CompileBindlessComputePso("native_dxr_gi.hlsl", "CSApply", m_csGiApply, m_psoGiApply) &&
 		CompileBindlessComputePso("native_dxr_sharc.hlsl", "CSUpdate", m_csSharcUpdate, m_psoSharcUpdate) &&
 		CompileBindlessComputePso("native_dxr_sharc.hlsl", "CSResolve", m_csSharcResolve, m_psoSharcResolve) &&
 		CompileBindlessComputePso("native_dxr_sharc.hlsl", "CSClear", m_csSharcClear, m_psoSharcClear) &&
@@ -1457,6 +1459,22 @@ void CDxrManagerDX12::UpdateWorldLights(const SDxrWorldLightGPU* lights, u32 lig
 	}
 }
 
+void CDxrManagerDX12::SetEnvironmentLighting(
+	const xrDX12::NativePass::SSrvBind& env0Bind,
+	const xrDX12::NativePass::SSrvBind& env1Bind,
+	float envWeight,
+	const Fvector& envColorLin,
+	const Fvector& ambColorLin,
+	float skyRot)
+{
+	m_liveEnv0Bind = env0Bind;
+	m_liveEnv1Bind = env1Bind;
+	m_liveEnvWeight = clampr(envWeight, 0.0f, 1.0f);
+	m_liveEnvColorLin = envColorLin;
+	m_liveAmbColorLin = ambColorLin;
+	m_liveSkyRot = skyRot;
+}
+
 CDxrManagerDX12::SDxrSceneCB CDxrManagerDX12::BuildSceneCB(
 	const SR5ViewContext& vc,
 	const CNativeWorldGI::SWgiSpecFallbackCB* wgiCb) const
@@ -1496,6 +1514,13 @@ CDxrManagerDX12::SDxrSceneCB CDxrManagerDX12::BuildSceneCB(
 	sc.vSunDirActive.set(toSun.x, toSun.y, toSun.z, vc.sunActive ? 1.0f : 0.0f);
 	sc.vSunColorUnder.set(vc.vSunColor.x, vc.vSunColor.y, vc.vSunColor.z, ps_ssfx_is_underground ? 1.0f : 0.0f);
 	sc.vHemiColorPad.set(vc.vHemiColor.x, vc.vHemiColor.y, vc.vHemiColor.z, 0.0f);
+
+	sc.vEnvIndices[0] = m_liveEnv0Bind.srv.IsValid() ? m_liveEnv0Bind.srv.index : kInvalidSrv;
+	sc.vEnvIndices[1] = m_liveEnv1Bind.srv.IsValid() ? m_liveEnv1Bind.srv.index : kInvalidSrv;
+	sc.vEnvIndices[2] = xrDX12::NativePass::SmpLinearClamp().index;
+	sc.vEnvIndices[3] = 0u;
+	sc.vEnvColorWeight.set(m_liveEnvColorLin.x, m_liveEnvColorLin.y, m_liveEnvColorLin.z, m_liveEnvWeight);
+	sc.vAmbColorRot.set(m_liveAmbColorLin.x, m_liveAmbColorLin.y, m_liveAmbColorLin.z, m_liveSkyRot);
 	return sc;
 }
 
@@ -1555,6 +1580,7 @@ bool CDxrManagerDX12::DispatchSharcUpdate(
 		(CDX11ShaderCache::Instance().IsGBufferStereographic() ? 1u : 0u) |
 		(CDX11ShaderCache::Instance().IsGBufferHemiSq() ? 2u : 0u);
 	rc[13] = xrDX12::NativePass::SmpLinearWrap().index;
+	rc[14] = m_sharcResolvedBuf.GetSrv().index;
 
 	// One-time / post-teleport GPU clear of SHARC hash table (100% D3D12-legal structured buffer clear)
 	if (m_sharcNeedsClear)
@@ -1583,6 +1609,8 @@ bool CDxrManagerDX12::DispatchSharcUpdate(
 	sceneCb.vSceneFlags[1] = 0u; // Prevent UAV+SRV aliasing on sharcHashBuf during CSUpdate!
 	const auto sceneSlice = xrDX12::NativePass::UploadCB(&sceneCb, sizeof(sceneCb));
 
+	if (m_liveEnv0Bind.srv.IsValid()) TransitionSrvBind(dev, cmd, m_liveEnv0Bind);
+	if (m_liveEnv1Bind.srv.IsValid()) TransitionSrvBind(dev, cmd, m_liveEnv1Bind);
 	posRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceAll);
 	colRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceAll);
 	accumRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceAll);
@@ -2212,9 +2240,7 @@ bool CDxrManagerDX12::DispatchRayTracedGI(
 	xrDX12::CDx12RenderTarget* accumRt,
 	xrDX12::CDx12RenderTarget* mvRt,
 	xrDX12::CDx12NativeTexture3D* stbnTex,
-	const CNativeWorldGI::SWgiSpecFallbackCB* wgiCb,
-	const xrDX12::NativePass::SSrvBind& wgiClip0Bind,
-	const xrDX12::NativePass::SSrvBind& wgiClip1Bind,
+	const xrDX12::NativePass::SSrvBind& aoBind,
 	const SR5ViewContext& vc,
 	const Fmatrix& prevViewProj,
 	bool prevValid,
@@ -2226,7 +2252,7 @@ bool CDxrManagerDX12::DispatchRayTracedGI(
 	if (!ps_r4_native_graphics || !ps_r5_dxr || !ps_r5_dxr_gi || vc.isSVP)
 		return false;
 	if (!IsReady() || !hizTex || !hizTex->IsValid() || !posRt || !posRt->IsValid() ||
-		!colRt || !colRt->IsValid() || !accumRt || !accumRt->IsValid() ||
+		!colRt || !colRt->IsValid() || !accumRt || !accumRt->IsValid() || !accumRt->GetUavIndex().IsValid() ||
 		!mvRt || !mvRt->IsValid() || !stbnTex || !stbnTex->IsValid())
 	{
 		return false;
@@ -2240,7 +2266,7 @@ bool CDxrManagerDX12::DispatchRayTracedGI(
 		return false;
 
 	ID3D12RootSignature* bindlessRS = xrDX12::CDx12PsoCache::Instance().GetBindlessRootSig();
-	if (!bindlessRS || !m_psoGi || !m_psoGiDenoise)
+	if (!bindlessRS || !m_psoGi || !m_psoGiDenoise || !m_psoGiSpatial || !m_psoGiApply)
 		return false;
 
 	PROF_EVENT("CDxrManagerDX12::DispatchRayTracedGI", PROF_CAT(Rendering));
@@ -2249,7 +2275,6 @@ bool CDxrManagerDX12::DispatchRayTracedGI(
 	const u32 prevIdx = m_giCurIdx;
 	const u32 curIdx = 1u - prevIdx;
 	const u32 quality = static_cast<u32>(clampr(ps_r5_dxr_quality, 0, 2));
-	const bool hasWgi = (wgiCb != nullptr && wgiClip0Bind.srv.IsValid() && wgiClip1Bind.srv.IsValid());
 
 	hizTex->TransitionTo(cmd, kSrvAll);
 	posRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceAll);
@@ -2257,11 +2282,9 @@ bool CDxrManagerDX12::DispatchRayTracedGI(
 	accumRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceAll);
 	mvRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceAll);
 	stbnTex->TransitionTo(cmd, kSrvAll);
-	if (hasWgi)
-	{
-		TransitionSrvBind(dev, cmd, wgiClip0Bind);
-		TransitionSrvBind(dev, cmd, wgiClip1Bind);
-	}
+	if (aoBind.srv.IsValid()) TransitionSrvBind(dev, cmd, aoBind);
+	if (m_liveEnv0Bind.srv.IsValid()) TransitionSrvBind(dev, cmd, m_liveEnv0Bind);
+	if (m_liveEnv1Bind.srv.IsValid()) TransitionSrvBind(dev, cmd, m_liveEnv1Bind);
 	m_giRawTex.TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 	m_giHistTex[prevIdx].TransitionTo(cmd, kSrvAll);
 	dev.FlushBarriers(cmd);
@@ -2277,10 +2300,10 @@ bool CDxrManagerDX12::DispatchRayTracedGI(
 	cb.vSunDirWorld.set(-vc.vSunDir.x, -vc.vSunDir.y, -vc.vSunDir.z, vc.sunActive ? 1.0f : 0.0f);
 	cb.vSunColor.set(vc.vSunColor.x, vc.vSunColor.y, vc.vSunColor.z, float(vc.frameIndex & 63u));
 	cb.vSkyColor.set(vc.vHemiColor.x, vc.vHemiColor.y, vc.vHemiColor.z, ps_ssfx_is_underground ? 1.0f : 0.0f);
-	static const float kMaxRayDist[3] = { 24.0f, 36.0f, 52.0f };
-	cb.vParams.set(0.0f, kMaxRayDist[quality], 110.0f, hasWgi ? 1.0f : 0.0f);
+	static const float kMaxRayDist[3] = { 28.0f, 42.0f, 60.0f };
+	cb.vParams.set(ps_r5_dxr_gi_boost, kMaxRayDist[quality], 115.0f, ps_r5_dxr_gi_bounce);
 
-	const SDxrSceneCB sceneCb = BuildSceneCB(vc, hasWgi ? wgiCb : nullptr);
+	const SDxrSceneCB sceneCb = BuildSceneCB(vc, nullptr);
 
 	const auto cbSlice = xrDX12::NativePass::UploadCB(&cb, sizeof(cb));
 	const auto sceneSlice = xrDX12::NativePass::UploadCB(&sceneCb, sizeof(sceneCb));
@@ -2290,7 +2313,8 @@ bool CDxrManagerDX12::DispatchRayTracedGI(
 		(CDX11ShaderCache::Instance().IsGBufferHemiSq() ? 2u : 0u) |
 		((prevValid && m_giHistValid) ? 4u : 0u) |
 		(dlssRRActive ? 8u : 0u) |
-		((quality & 3u) << 4u);
+		((quality & 3u) << 4u) |
+		(ps_r5_dxr_gi_replace ? 64u : 0u);
 
 	uint32_t rc[16]{};
 	rc[0]  = m_activeTlasSrv.index;
@@ -2300,8 +2324,8 @@ bool CDxrManagerDX12::DispatchRayTracedGI(
 	rc[4]  = mvRt->GetSrvIndex().index;
 	rc[5]  = hizTex->GetSrv().index;
 	rc[6]  = stbnTex->GetSrv().index;
-	rc[7]  = hasWgi ? wgiClip0Bind.srv.index : stbnTex->GetSrv().index;
-	rc[8]  = hasWgi ? wgiClip1Bind.srv.index : stbnTex->GetSrv().index;
+	rc[7]  = aoBind.srv.IsValid() ? aoBind.srv.index : kInvalidSrv;
+	rc[8]  = 0u;
 	rc[9]  = m_giRawTex.GetSrv().index;
 	rc[10] = m_giHistTex[prevIdx].GetSrv().index;
 	rc[11] = m_giRawTex.GetMipUav(0).index;
@@ -2313,7 +2337,7 @@ bool CDxrManagerDX12::DispatchRayTracedGI(
 	const u32 hgx = (m_halfW + 7u) / 8u;
 	const u32 hgy = (m_halfH + 7u) / 8u;
 
-	// Pass 1: Half-res cosine-weighted hardware RayQuery diffuse bounce + Hit-Surface + SHARC
+	// Pass 1: Half-res cosine-weighted hardware RayQuery sky + multi-bounce GI (world + HUD)
 	cmd->SetComputeRootSignature(bindlessRS);
 	cmd->SetPipelineState(m_psoGi);
 	cmd->SetComputeRoot32BitConstants(0, 16, rc, 0);
@@ -2321,7 +2345,7 @@ bool CDxrManagerDX12::DispatchRayTracedGI(
 	cmd->SetComputeRootConstantBufferView(2, sceneSlice.gpuAddr);
 	cmd->Dispatch(hgx, hgy, 1u);
 
-	// Pass 2: Half-res spatial bilateral + temporal SVGF denoise
+	// Pass 2: Half-res temporal SVGF + 1st bilateral filter -> m_giHistTex[curIdx]
 	m_giRawTex.TransitionTo(cmd, kSrvAll);
 	m_giHistTex[curIdx].TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 	dev.FlushBarriers(cmd);
@@ -2336,6 +2360,39 @@ bool CDxrManagerDX12::DispatchRayTracedGI(
 	cmd->Dispatch(hgx, hgy, 1u);
 
 	m_giHistTex[curIdx].TransitionTo(cmd, kSrvAll);
+
+	// Pass 3: 2nd A-Trous edge-stopping filter (stride 2 -> m_giRawTex; skipped under DLSS-RR; preserves clean history!)
+	u32 applyInSrv = m_giHistTex[curIdx].GetSrv().index;
+	if (!dlssRRActive)
+	{
+		m_giRawTex.TransitionTo(cmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+		dev.FlushBarriers(cmd);
+
+		rc[9]  = m_giHistTex[curIdx].GetSrv().index;
+		rc[11] = m_giRawTex.GetMipUav(0).index;
+		cmd->SetPipelineState(m_psoGiSpatial);
+		cmd->SetComputeRoot32BitConstants(0, 16, rc, 0);
+		cmd->SetComputeRootConstantBufferView(1, cbSlice.gpuAddr);
+		cmd->SetComputeRootConstantBufferView(2, sceneSlice.gpuAddr);
+		cmd->Dispatch(hgx, hgy, 1u);
+
+		m_giRawTex.TransitionTo(cmd, kSrvAll);
+		applyInSrv = m_giRawTex.GetSrv().index;
+	}
+
+	// Pass 4: Full-res joint-bilateral upsample + distant sky fade + physical composite into rt_Accumulator UAV
+	accumRt->TransitionTo(cmd, xrDX12::EResourceState::UnorderedAccess);
+	dev.FlushBarriers(cmd);
+
+	rc[3]  = accumRt->GetUavIndex().index;
+	rc[9]  = applyInSrv;
+	cmd->SetPipelineState(m_psoGiApply);
+	cmd->SetComputeRoot32BitConstants(0, 16, rc, 0);
+	cmd->SetComputeRootConstantBufferView(1, cbSlice.gpuAddr);
+	cmd->SetComputeRootConstantBufferView(2, sceneSlice.gpuAddr);
+	cmd->Dispatch((width + 7u) / 8u, (height + 7u) / 8u, 1u);
+
+	accumRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceAll);
 	dev.FlushBarriers(cmd);
 	dev.WriteGpuTimestamp(TS_DxrGi + 2);
 
@@ -2512,6 +2569,8 @@ void CDxrManagerDX12::Destroy()
 	m_csReflResolve.reset();
 	m_csGi.reset();
 	m_csGiDenoise.reset();
+	m_csGiSpatial.reset();
+	m_csGiApply.reset();
 	m_csSharcUpdate.reset();
 	m_csSharcResolve.reset();
 	m_csSharcClear.reset();
@@ -2528,6 +2587,8 @@ void CDxrManagerDX12::Destroy()
 	m_psoReflResolve = nullptr;
 	m_psoGi = nullptr;
 	m_psoGiDenoise = nullptr;
+	m_psoGiSpatial = nullptr;
+	m_psoGiApply = nullptr;
 	m_psoSharcUpdate = nullptr;
 	m_psoSharcResolve = nullptr;
 	m_psoSharcClear = nullptr;

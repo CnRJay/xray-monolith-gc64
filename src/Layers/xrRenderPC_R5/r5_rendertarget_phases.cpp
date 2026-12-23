@@ -1712,6 +1712,64 @@ void CRenderTarget::phase_luminance()
 	RCache.set_Z(TRUE);
 }
 
+void CRenderTarget::SyncLiveEnvmapsForDxr()
+{
+	if (!g_pGamePersistent)
+		return;
+	CEnvDescriptorMixer& envdesc = *g_pGamePersistent->Environment().CurrentEnv;
+	if (envdesc.m_pDescriptorMixer)
+	{
+		auto& envdescren = *reinterpret_cast<dxEnvDescriptorMixerRender*>(&*envdesc.m_pDescriptorMixer);
+		const STextureList& env_textures = envdescren.sky_r_textures_env;
+		if (env_textures.size() >= 1 && env_textures[0].second && !env_textures[0].second->IsLoaded())
+			env_textures[0].second->Load();
+		if (env_textures.size() >= 2 && env_textures[1].second && !env_textures[1].second->IsLoaded())
+			env_textures[1].second->Load();
+		ID3DBaseTexture* e0 = (env_textures.size() >= 1 && env_textures[0].second) ? env_textures[0].second->surface_get() : nullptr;
+		ID3DBaseTexture* e1 = (env_textures.size() >= 2 && env_textures[1].second) ? env_textures[1].second->surface_get() : nullptr;
+		xrDX12::HoldSkyUntilLoaded(e0, e1);
+		if (t_envmap_0) t_envmap_0->surface_set(e0);
+		_RELEASE(e0);
+		if (t_envmap_1) t_envmap_1->surface_set(e1);
+		_RELEASE(e1);
+	}
+
+	auto texSrvBind = [](const ref_texture& t) -> xrDX12::NativePass::SSrvBind
+	{
+		if (!t) return xrDX12::NativePass::SSrvBind::Null();
+		return xrDX12::NativePass::SSrvBind::FromSrvView(t->get_SRView());
+	};
+
+	// Match Atmospherics v2.69 / SSS 24 hm_weather_colors() exact linear weather calibration
+	const float lumHemi = ps_r2_sun_lumscale_hemi;
+	const Fvector envPrev{
+		(envdesc.hemi_color.x * 2.0f + EPS) * 2.0f * lumHemi,
+		(envdesc.hemi_color.y * 2.0f + EPS) * 2.0f * lumHemi,
+		(envdesc.hemi_color.z * 2.0f + EPS) * 2.0f * lumHemi
+	};
+	const Fvector envTint{
+		powf(_max(envdesc.hemi_color.x, 0.0f), 2.2f),
+		powf(_max(envdesc.hemi_color.y, 0.0f), 2.2f),
+		powf(_max(envdesc.hemi_color.z, 0.0f), 2.2f)
+	};
+	const float lPrev = envPrev.x * 0.2126f + envPrev.y * 0.7152f + envPrev.z * 0.0722f;
+	const float lTint = _max(envTint.x * 0.2126f + envTint.y * 0.7152f + envTint.z * 0.0722f, 1e-6f);
+	const float scale = (lPrev / lTint) * 1.75f; // ATMOS_CUBE_LEVEL
+	const Fvector envColLin{ envTint.x * scale, envTint.y * scale, envTint.z * scale };
+
+	const float ambMul = ps_r2_sun_lumscale_amb + g_pGamePersistent->nv_shader_data.lum_factor;
+	const float minamb = 0.001f;
+	const Fvector ambColLin{
+		powf(_max(envdesc.ambient.x * 2.0f, minamb) * ambMul, 2.2f),
+		powf(_max(envdesc.ambient.y * 2.0f, minamb) * ambMul, 2.2f),
+		powf(_max(envdesc.ambient.z * 2.0f, minamb) * ambMul, 2.2f)
+	};
+
+	CDxrManagerDX12::Instance().SetEnvironmentLighting(
+		texSrvBind(t_envmap_0), texSrvBind(t_envmap_1),
+		envdesc.weight, envColLin, ambColLin, envdesc.sky_rotation);
+}
+
 void CRenderTarget::phase_combine()
 {
 	PIX_EVENT(phase_combine);
@@ -1786,6 +1844,7 @@ void CRenderTarget::phase_combine()
 		RCache.MarkRTDirty();
 	}
 	bool ssfx_PrevPos_Required = false;
+	bool dxr_gi_replaced_ambient = false;
 	if (!_menu_pp && (Device.true_pip_on || !svp_pass))
 	{
 		PIX_EVENT(ambient_and_indirect);
@@ -1841,15 +1900,16 @@ void CRenderTarget::phase_combine()
 			? CDxrManagerDX12::Instance().GetAoSrvBind()
 			: m_native_gfx->GetGtaoSrvBind();
 		const bool dxr_gi_enabled = (ps_r4_native_graphics && ps_r5_dxr && ps_r5_dxr_gi && CDxrManagerDX12::Instance().IsReady());
-		const bool use_dxr_gi = (!svp_pass && dxr_gi_enabled && m_native_world_gi && hasHiZ && posRt && colRt && accRt &&
-			m_native_gfx->GetSTBNTex() && m_native_gfx->GetHiZTex() && aoForGi.srv.IsValid());
+		const bool use_dxr_gi = (!svp_pass && dxr_gi_enabled && hasHiZ && posRt && colRt && accRt &&
+			m_native_gfx->GetSTBNTex() && m_native_gfx->GetHiZTex());
 		const bool dlssRRActive = (ps_r4_upscaler == 2 && ps_r5_dlss_rr > 0 &&
 			CStreamlineManager::Instance().IsDlssRRSupported());
 
-		// World light volume: lets DXR GI and Ultra SSR see light that is off screen.
-		// Low/Medium/High SSR skip the 3D clipmap dispatches when DXR GI is not active.
-		const bool use_ssr_world_vol = (!svp_pass && ps_r4_native_ssr && ps_r__ssfx_ssr_enable && ps_r4_native_ssr_quality >= 2);
-		if (m_native_world_gi && !svp_pass && hasHiZ && (use_dxr_gi || use_ssr_world_vol))
+		// World light volume: ONLY needed for Ultra SSR when DXR Reflections are OFF.
+		// DXR GI uses SHARC directly and no longer pays for the redundant 3D voxel clipmap!
+		const bool use_dxr_refl_now = (!svp_pass && ps_r5_dxr && ps_r5_dxr_reflections && CDxrManagerDX12::Instance().IsReady());
+		const bool use_ssr_world_vol = (!svp_pass && !use_dxr_refl_now && ps_r4_native_ssr && ps_r__ssfx_ssr_enable && ps_r4_native_ssr_quality >= 2);
+		if (m_native_world_gi && !svp_pass && hasHiZ && use_ssr_world_vol)
 		{
 			const bool hasLights = m_native_lighting && m_native_lighting->HasClustersThisFrame();
 			m_native_world_gi->Dispatch(
@@ -1867,20 +1927,20 @@ void CRenderTarget::phase_combine()
 				clear_rt_neutral(rt_ssfx_il, 0.0f, 0.0f, 0.0f, 0.0f);
 				m_ssfx_il_cleared = true;
 			}
-			const bool hasWgiCache = use_dxr_gi && m_native_world_gi->HasClipmapValid();
-			if (use_dxr_gi && CDxrManagerDX12::Instance().DispatchRayTracedGI(
-				m_native_gfx->GetHiZTex(), posRt, colRt, accRt, mvRt, m_native_gfx->GetSTBNTex(),
-				hasWgiCache ? &m_native_world_gi->GetSpecFallbackCB() : nullptr,
-				hasWgiCache ? m_native_world_gi->GetClipmapRadSrv(0) : xrDX12::NativePass::SSrvBind::Null(),
-				hasWgiCache ? m_native_world_gi->GetClipmapRadSrv(1) : xrDX12::NativePass::SSrvBind::Null(),
-				m_native_gfx->GetViewContext(),
-				m_native_gfx->GetPrevViewProj(),
-				m_native_gfx->HasPrevHiZ(),
-				dlssRRActive,
-				Width, Height))
+			if (use_dxr_gi)
 			{
-				m_native_world_gi->ApplyExternalGIToAccumulator(
-					accRt, CDxrManagerDX12::Instance().GetGiSrvBind(), posRt, colRt, aoForGi, Width, Height);
+				SyncLiveEnvmapsForDxr();
+				if (CDxrManagerDX12::Instance().DispatchRayTracedGI(
+					m_native_gfx->GetHiZTex(), posRt, colRt, accRt, mvRt, m_native_gfx->GetSTBNTex(),
+					aoForGi,
+					m_native_gfx->GetViewContext(),
+					m_native_gfx->GetPrevViewProj(),
+					m_native_gfx->HasPrevHiZ(),
+					dlssRRActive,
+					Width, Height))
+				{
+					dxr_gi_replaced_ambient = (ps_r5_dxr_gi_replace != 0);
+				}
 			}
 		}
 		else if (use_dxr_ao || use_native_gtao)
@@ -1949,6 +2009,16 @@ void CRenderTarget::phase_combine()
 			(envdesc.hemi_color.z * 2.0f + EPS) * 2.0f * ps_r2_sun_lumscale_hemi,
 			envdesc.weight
 		};
+		// Phase 1 Real-RT Lighting: when physical Sky + Multi-Bounce RTGI ran into rt_Accumulator,
+		// zero out combine_1's baked diffuse hemi & ambient while keeping envclr.w (sky cubemap blend)
+		// so Atmospherics fog/sky/NVG/tonemap stay 100% intact and rooms darken naturally!
+		if (dxr_gi_replaced_ambient)
+		{
+			ambclr.set(0.0f, 0.0f, 0.0f, 0.0f);
+			envclr.x = 0.0f;
+			envclr.y = 0.0f;
+			envclr.z = 0.0f;
+		}
 		Fvector4 fogclr{ envdesc.fog_color.x, envdesc.fog_color.y, envdesc.fog_color.z, 0.0f };
 
 		const float cur_fov = GetActiveFov();
@@ -2017,11 +2087,12 @@ void CRenderTarget::phase_combine()
 	}
 
 	// 2b. Standalone Jimenez multi-bounce colored XeGTAO / DXR AO when combine_1 did not read an AO RT
-	if (use_dxr_ao && !native_gtao_consumed_in_combine1 && !_menu_pp && gen0Rt)
+	// (Skip when RTGI already replaced ambient and applied micro-crevice grounding in CSApply!)
+	if (!dxr_gi_replaced_ambient && use_dxr_ao && !native_gtao_consumed_in_combine1 && !_menu_pp && gen0Rt)
 	{
 		m_native_gfx->ApplyExternalAOStandalone(gen0Rt, CDxrManagerDX12::Instance().GetAoSrvBind(), posRt, colRt, accRt, Width, Height);
 	}
-	else if (use_native_gtao && !native_gtao_consumed_in_combine1 && !_menu_pp && m_native_gfx->HasGtaoThisFrame() && gen0Rt)
+	else if (!dxr_gi_replaced_ambient && use_native_gtao && !native_gtao_consumed_in_combine1 && !_menu_pp && m_native_gfx->HasGtaoThisFrame() && gen0Rt)
 	{
 		m_native_gfx->ApplyGTAOStandalone(gen0Rt, posRt, colRt, accRt, Width, Height);
 	}

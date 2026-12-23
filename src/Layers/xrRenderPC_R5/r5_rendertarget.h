@@ -496,6 +496,7 @@ public:
 	void phase_ui_3d_icons_postprocess();
 	void phase_bloom();
 	void phase_luminance();
+	void SyncLiveEnvmapsForDxr();
 	void phase_combine();
 	void phase_smaa();
 	void phase_combine_volumetric();

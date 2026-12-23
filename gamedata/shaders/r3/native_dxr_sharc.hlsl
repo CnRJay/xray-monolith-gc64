@@ -28,7 +28,7 @@ cbuffer DxrSharcRootIndices : register(b0)
     uint g_frameIndex;
     uint g_flags;         // bit0=stereoNormals, bit1=hemiSq (PBR accumulator)
     uint g_smpLinearWrapIdx;
-    uint g_pad0;
+    uint g_sharcResolvedSrvIdx; // CSUpdate: read-only previous resolved SHARC buffer for infinite-bounce feedback!
     uint g_pad1;
 };
 
@@ -43,6 +43,37 @@ cbuffer DxrSharcSceneCB : register(b2)
 {
     DxrSceneCBData g_scene;
 };
+
+float4 SharcQueryPrevious(
+    float3 worldPos,
+    float3 worldN,
+    RWStructuredBuffer<uint2> sharcHash,
+    StructuredBuffer<float4> sharcResolved)
+{
+    uint lod = DxrSharcComputeLod(worldPos, g_scene.vCamPosPad.xyz);
+    [unroll]
+    for (uint passLod = 0u; passLod < 2u; ++passLod)
+    {
+        uint curLod = min(lod + passLod, 5u);
+        uint keyLo, keyHi16, slotBase;
+        DxrSharcBuildKey(worldPos, worldN, curLod, keyLo, keyHi16, slotBase);
+        [unroll]
+        for (uint probe = 0u; probe < 4u; ++probe)
+        {
+            uint idx = (slotBase + probe) & DXR_SHARC_MASK;
+            uint2 entry = sharcHash[idx];
+            if (entry.x == 0u)
+                break;
+            if (entry.x == keyLo && (entry.y & 0xFFFFu) == keyHi16)
+            {
+                float4 r = sharcResolved[idx];
+                if (r.w > 0.05f)
+                    return r;
+            }
+        }
+    }
+    return float4(0.0f, 0.0f, 0.0f, 0.0f);
+}
 
 void SharcDeposit(
     float3 worldPos,
@@ -133,25 +164,17 @@ void CSUpdate(uint3 id : SV_DispatchThreadID)
     float3 worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
     float3 worldN = normalize(mul(float4(viewN, 0.0f), mInvView).xyz);
 
-    // 1. Inject live on-screen surface radiance (Enhanced Shaders / Atmos rt_Accumulator is ALREADY albedo-multiplied!)
+    // 1. Inject live on-screen direct surface radiance + sky/bounce sample from 1 hemisphere ray
     float3 accum = max(accumTex.Load(int3(pix, 0)).rgb, 0.0f);
+    float3 albedo = pow(saturate(colTex.Load(int3(pix, 0)).rgb), 2.2f);
     bool isPbrAccum = ((g_flags & 3u) != 0u);
-    float3 liveRad;
-    if (isPbrAccum)
-    {
-        liveRad = min(accum, float3(6.0f, 6.0f, 6.0f));
-    }
-    else
-    {
-        float3 albedo = pow(saturate(colTex.Load(int3(pix, 0)).rgb), 2.2f);
-        liveRad = min(albedo * accum, float3(6.0f, 6.0f, 6.0f));
-    }
-    SharcDeposit(worldPos, worldN, liveRad, g_frameIndex, sharcHash, sharcAccum);
+    float3 liveRad = isPbrAccum ? min(accum, float3(6.0f, 6.0f, 6.0f)) : min(albedo * accum, float3(6.0f, 6.0f, 6.0f));
 
-    // 2. Trace 1 cosine-weighted world bounce ray to seed off-screen SHARC cells with real textured shading
+    // 2. Trace 1 cosine-weighted world bounce ray to seed off-screen SHARC cells AND feed sky/multi-bounce back!
     Texture3D<float4> stbnTex = ResourceDescriptorHeap[g_stbnSrvIdx];
     RaytracingAccelerationStructure tlas = ResourceDescriptorHeap[g_tlasSrvIdx];
     SamplerState smpLinearWrap = SamplerDescriptorHeap[g_smpLinearWrapIdx];
+    StructuredBuffer<float4> sharcResolvedSrv = ResourceDescriptorHeap[g_sharcResolvedSrvIdx];
 
     float3 T, B;
     DxrBuildOrthonormalBasis(worldN, T, B);
@@ -196,8 +219,22 @@ void CSUpdate(uint3 id : SV_DispatchThreadID)
         float3 hitRad = DxrEvaluateHitSurface(
             tlas, hitInst, hitPrim, hitBary, hitWorldToObj, hitWorld, dir, hitT,
             g_scene, smpLinearWrap, true, hitN);
-        SharcDeposit(hitWorld, hitN, hitRad, g_frameIndex, sharcHash, sharcAccum);
+        // Infinite-bounce feedback from previous resolved SHARC cell at hit point (clamped for energy conservation)
+        float4 prevHit = SharcQueryPrevious(hitWorld, hitN, sharcHash, sharcResolvedSrv);
+        float3 multiHitRad = clamp(hitRad + prevHit.rgb * (0.45f * saturate(prevHit.w * 2.0f)), 0.0f, 8.0f);
+        SharcDeposit(hitWorld, hitN, multiHitRad, g_frameIndex, sharcHash, sharcAccum);
+
+        // Deposit 1st+ bounce irradiance onto originating on-screen surface too
+        liveRad = clamp(liveRad + albedo * multiHitRad, 0.0f, 8.0f);
     }
+    else
+    {
+        // Ray escaped to open sky: deposit true live Atmospherics sky irradiance onto originating surface!
+        float3 skyIrr = DxrSampleSkyDomeIrradiance(dir, g_scene);
+        liveRad = clamp(liveRad + albedo * skyIrr, 0.0f, 8.0f);
+    }
+
+    SharcDeposit(worldPos, worldN, liveRad, g_frameIndex, sharcHash, sharcAccum);
 }
 
 [numthreads(64, 1, 1)]

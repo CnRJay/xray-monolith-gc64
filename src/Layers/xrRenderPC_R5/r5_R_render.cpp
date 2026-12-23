@@ -1012,6 +1012,7 @@ void CRender::RenderSubmit()
 		}
 		if (ps_r5_dxr_reflections || ps_r5_dxr_gi)
 		{
+			TargetMain->SyncLiveEnvmapsForDxr();
 			CDxrManagerDX12::Instance().DispatchSharcUpdate(
 				posRt, colRt, accRt, mvRt, stbnTex, vc, TargetMain->Width, TargetMain->Height);
 		}
