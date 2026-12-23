@@ -326,8 +326,8 @@ jobs:
               "\n\n---\n\n"
               "**Quick Install:**\n"
               f"1. Download `STALKER-Anomaly-DX11_{__import__('os').environ['RELEASE_TAG']}.zip` below.\n"
-              "2. **Delete your existing `ANOMALY/gamedata/` folder first** (MO2 / G.A.M.M.A. users — your mods live in `GAMMA/mods/`, not here; this clears leftover scripts/shaders from older builds. Non-MO2 manual users: back it up first if you have loose mods in it).\n"
-              "3. Extract `bin/` and `gamedata/` directly into your **Anomaly root folder** (overwrite `bin/` when prompted — do not install as an MO2 mod).\n"
+              "2. **Delete your existing `ANOMALY/gamedata/` folder first, except `gamedata/configs/axr_options.ltx`** if you have one there (that file holds your in-game/MCM settings if it isn't already in an MO2 mod). MO2 / G.A.M.M.A. mods live in `GAMMA/mods/`, not here; this clears leftover scripts/shaders from older builds. Non-MO2 manual users: back it up first if you have loose mods in it.\n"
+              "3. Extract `bin/` and `gamedata/` directly into your **Anomaly root folder** (overwrite `bin/` when prompted, do not install as an MO2 mod).\n"
               "4. Launch **Anomaly (DX11)** as usual. No manual `shaders_cache` deletion needed; existing saves and G.A.M.M.A. / SSS 24 / Atmospherics 2.69 work out of the box.\n"
           )
           Path("release_notes.md").write_text((notes + quick_install) if notes else quick_install.lstrip(), encoding="utf-8")

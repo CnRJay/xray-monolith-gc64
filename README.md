@@ -95,7 +95,7 @@ Measured in Cordon on a heavily modded G.A.M.M.A. install.
 > Don't install this as an MO2 mod. The files go straight into your Anomaly folder.
 
 1. **Back up** the `bin` and `gamedata` folders in your Anomaly folder.
-2. **Delete** `ANOMALY/gamedata`. This clears out old engine files that can cause conflicts. G.A.M.M.A. and MO2 mods are safe because they live in `GAMMA/mods`. If you put mods in `ANOMALY/gamedata` by hand, you will need to add them back afterwards.
+2. **Delete** `ANOMALY/gamedata`, **except `gamedata/configs/axr_options.ltx`** if you have one there (that file holds your in-game and MCM settings if it isn't already stored inside an MO2 mod). Deleting the rest clears out old engine files that can cause conflicts. G.A.M.M.A. and MO2 mods are safe because they live in `GAMMA/mods`. If you put mods in `ANOMALY/gamedata` by hand, you will need to add them back afterwards.
 3. **Download** `STALKER-Anomaly-DX11_<version>.zip` from the [latest release](https://github.com/CnRJay/NextRay-Engine/releases/latest).
 4. **Extract** `bin` and `gamedata` into your Anomaly folder and overwrite when asked.
 5. **Launch** Anomaly (DX11) like usual, through MO2 or directly.
