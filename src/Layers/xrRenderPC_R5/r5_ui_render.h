@@ -273,18 +273,6 @@ private:
 	std::shared_ptr<xrDX12::CDx12Texture> m_levelLogoTex;
 };
 
-class dxStatGraphRenderR5 : public IStatGraphRender
-{
-public:
-	dxStatGraphRenderR5() = default;
-	~dxStatGraphRenderR5() override = default;
-
-	void Copy(IStatGraphRender& _in) override { (void)_in; }
-	void OnDeviceCreate() override {}
-	void OnDeviceDestroy() override {}
-	void OnRender(CStatGraph& owner) override { (void)owner; }
-};
-
 class dxStatsRenderR5 : public IStatsRender
 {
 public:

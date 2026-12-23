@@ -8,6 +8,7 @@
 #include "../xrRender/dxThunderboltRender.h"
 #include "../xrRender/dxThunderboltDescRender.h"
 #include "../xrRender/dxWallMarkArray.h"
+#include "../xrRender/dxStatGraphRender.h"
 #include "r5_imgui_render.h"
 #include "r5_ui_render.h"
 
@@ -23,7 +24,7 @@ dxRenderFactory RenderFactoryImpl;
 
 R5_FACTORY_IMPL(UISequenceVideoItem, dxUISequenceVideoItemR5)
 R5_FACTORY_IMPL(UIShader, dxUIShaderR5)
-R5_FACTORY_IMPL(StatGraphRender, dxStatGraphRenderR5)
+R5_FACTORY_IMPL(StatGraphRender, dxStatGraphRender)
 R5_FACTORY_IMPL(ConsoleRender, dxConsoleRenderR5)
 R5_FACTORY_IMPL(RenderDeviceRender, dxRenderDeviceRender)
 R5_FACTORY_IMPL(ApplicationRender, dxApplicationRender)

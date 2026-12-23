@@ -4,11 +4,8 @@
 #include "r5.h"
 #include "r5_ui_render.h"
 #include "../xrRender/dxRenderFactory.h"
-
-class IDebugRender;
-class CDUInterface;
-extern IDebugRender* GetDebugRenderR5();
-extern CDUInterface* GetDrawUtilitiesR5();
+#include "../xrRender/dxDebugRender.h"
+#include "../xrRender/D3DUtils.h"
 
 BOOL DllMainXrRenderR5(HANDLE /*hModule*/, DWORD ul_reason_for_call, LPVOID /*lpReserved*/)
 {
@@ -17,9 +14,9 @@ BOOL DllMainXrRenderR5(HANDLE /*hModule*/, DWORD ul_reason_for_call, LPVOID /*lp
 	case DLL_PROCESS_ATTACH:
 		::Render = &RImplementation;
 		::RenderFactory = &RenderFactoryImpl;
-		::DU = GetDrawUtilitiesR5();
+		::DU = &DUImpl;
 		::UIRender = &UIRenderImplR5;
-		::DRender = GetDebugRenderR5();
+		::DRender = &DebugRenderImpl;
 		xrRenderR5_initconsole();
 		break;
 	case DLL_THREAD_ATTACH:

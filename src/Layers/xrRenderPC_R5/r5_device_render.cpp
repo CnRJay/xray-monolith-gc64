@@ -5,6 +5,7 @@
 #include "r5_rendertarget.h"
 #include "r5_console.h"
 #include "r5_ui_render.h"
+#include "../xrRender/D3DUtils.h"
 #include "r5_streamline.h"
 #include "r5_reflex.h"
 #include "r5_fsr3.h"
@@ -259,6 +260,13 @@ void dxRenderDeviceRender::OnDeviceCreate(LPCSTR shName)
 	Resources->OnDeviceCreate(shName);
 	UIRenderImplR5.CreateUIGeom();
 
+	if (!g_dedicated_server)
+	{
+		m_WireShader.create("editor\\wire");
+		m_SelectionShader.create("editor\\selection");
+		DUImpl.OnDeviceCreate();
+	}
+
 	if (::Render)
 		::Render->create();
 	if (Device.Statistic)
@@ -269,6 +277,7 @@ void dxRenderDeviceRender::OnDeviceDestroy(BOOL bKeepTextures)
 {
 	xrDX12::CDx12Device::Instance().FlushAllQueues();
 	gpu_timeline::destroy();
+	DUImpl.OnDeviceDestroy();
 	m_WireShader.destroy();
 	m_SelectionShader.destroy();
 	UIRenderImplR5.DestroyUIGeom();

@@ -50,7 +50,9 @@
     <ClCompile Include="stdafx.cpp"><Filter>R5 Renderer</Filter></ClCompile>
     <ClCompile Include="xrRender_R5.cpp"><Filter>R5 Renderer</Filter></ClCompile>
     <ClCompile Include="r5_console.cpp"><Filter>R5 Renderer</Filter></ClCompile>
-    <ClCompile Include="r5_debug_render.cpp"><Filter>R5 Renderer</Filter></ClCompile>
+    <ClCompile Include="..\xrRender\dxDebugRender.cpp"><Filter>R5 Renderer</Filter></ClCompile>
+    <ClCompile Include="..\xrRender\D3DUtils.cpp"><Filter>R5 Renderer</Filter></ClCompile>
+    <ClCompile Include="..\xrRender\dxStatGraphRender.cpp"><Filter>R5 Renderer</Filter></ClCompile>
     <ClCompile Include="r5_device_render.cpp"><Filter>R5 Renderer</Filter></ClCompile>
     <ClCompile Include="r5_factory.cpp"><Filter>R5 Renderer</Filter></ClCompile>
     <ClCompile Include="r5_imgui_render.cpp"><Filter>R5 Renderer</Filter></ClCompile>

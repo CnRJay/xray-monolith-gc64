@@ -2,6 +2,9 @@
 #include "dxDebugRender.h"
 #include "dxUIShader.h"
 #include "dxRenderDeviceRender.h"
+#if defined(USE_DX12)
+#include "../xrRenderPC_R5/r5_ui_render.h"
+#endif
 
 dxDebugRender DebugRenderImpl;
 
@@ -75,7 +78,7 @@ void dxDebugRender::Render()
 			xr_vector<FVF::L>& vert_vec = m_vert.second;
 			auto& ind_vec = inds_hud.at(color);
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 			RCache.set_Shader(dxRenderDeviceRender::Instance().m_WireShader);
 			RCache.set_c("tfactor", float(color_get_R(color)) / 255.f, float(color_get_G(color)) / 255.f, float(color_get_B(color)) / 255.f, float(color_get_A(color)) / 255.f);
 #endif
@@ -104,7 +107,7 @@ void dxDebugRender::Render()
 		xr_vector<FVF::L>& vert_vec = m_vert.second;
 		auto& ind_vec = inds.at(color);
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 		RCache.set_Shader(dxRenderDeviceRender::Instance().m_WireShader);
 		RCache.set_c("tfactor", float(color_get_R(color)) / 255.f, float(color_get_G(color)) / 255.f, float(color_get_B(color)) / 255.f, float(color_get_A(color)) / 255.f);
 #endif
@@ -200,8 +203,8 @@ void dxDebugRender::add_lines(Fvector const* vertices, u32 const& vertex_count, 
 
 void dxDebugRender::NextSceneMode()
 {
-//	This mode is not supported in DX10
-#if	!(defined(USE_DX10) || defined(USE_DX11))
+//	This mode is not supported in DX10/DX11/DX12
+#if	!(defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12))
 	HW.Caps.SceneMode			= (HW.Caps.SceneMode+1)%3;
 #endif	//	USE_DX10
 }
@@ -220,7 +223,13 @@ void dxDebugRender::OnFrameEnd()
 
 void dxDebugRender::SetShader(const debug_shader &shader)
 {
+#if defined(USE_DX12)
+	const auto* uiSh = static_cast<const dxUIShaderR5*>(&*shader);
+	if (uiSh && uiSh->GetCustomShader())
+		RCache.set_Shader(const_cast<ref_shader&>(uiSh->GetCustomShader()));
+#else
 	RCache.set_Shader(((dxUIShader*)&*shader)->hShader);
+#endif
 }
 
 void dxDebugRender::CacheSetXformWorld(const Fmatrix& M)
@@ -235,9 +244,9 @@ void dxDebugRender::CacheSetCullMode(CullMode m)
 
 void dxDebugRender::SetAmbient(u32 colour)
 {
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	//	TODO: DX10: Check if need this for DX10
-	VERIFY(!"Not implemented for DX10");
+	(void)colour;
 #else	//	USE_DX10
 	CHK_DX(HW.pDevice->SetRenderState (D3DRS_AMBIENT, colour));
 #endif	//	USE_DX10

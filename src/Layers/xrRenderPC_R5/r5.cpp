@@ -15,6 +15,7 @@
 #include "../xrRender/dxEnvironmentRender.h"
 #include "../xrRender/dxWallMarkArray.h"
 #include "../xrRender/dxUIShader.h"
+#include "../xrRender/dxDebugRender.h"
 #include "../xrRender/SkeletonCustom.h"
 #include "../../xrEngine/igame_persistent.h"
 #include "../../xrEngine/environment.h"
@@ -445,10 +446,16 @@ void CRender::OnFrame()
 
 void CRender::CaptureDebugRender()
 {
+	DebugRenderImpl.CaptureForRenderThread();
+	if (rdebug_render)
+		rdebug_render->CaptureForRenderThread();
 }
 
 void CRender::FlushDebugRender()
 {
+	DebugRenderImpl.Render();
+	if (rdebug_render)
+		rdebug_render->Render();
 }
 
 namespace

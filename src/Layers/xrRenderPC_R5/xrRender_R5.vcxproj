@@ -150,7 +150,6 @@
     <ClCompile Include="r5_loader.cpp" />
     <ClCompile Include="r5_screenshot.cpp" />
     <ClCompile Include="r5_console.cpp" />
-    <ClCompile Include="r5_debug_render.cpp" />
     <ClCompile Include="r5_device_render.cpp" />
     <ClCompile Include="r5_factory.cpp" />
     <ClCompile Include="r5_imgui_render.cpp" />
@@ -350,6 +349,9 @@
     <ClCompile Include="..\xrRender\light_vis.cpp" />
     <ClCompile Include="..\xrRender\LightTrack.cpp" />
     <ClCompile Include="..\xrRender\dxWallMarkArray.cpp" />
+    <ClCompile Include="..\xrRender\dxDebugRender.cpp" />
+    <ClCompile Include="..\xrRender\D3DUtils.cpp" />
+    <ClCompile Include="..\xrRender\dxStatGraphRender.cpp" />
     <ClCompile Include="..\xrRender\dxUIShader.cpp" />
     <ClCompile Include="..\xrRender\dxEnvironmentRender.cpp" />
     <ClCompile Include="..\xrRender\dxRainRender.cpp" />
