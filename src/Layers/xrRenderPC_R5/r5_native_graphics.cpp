@@ -250,12 +250,15 @@ void CNativeGraphics::Destroy()
 
 	m_upscaleMvTex.Destroy();
 	m_upscaleReactTex.Destroy();
+	m_upscaleCompTex.Destroy();
+	m_upscaleDeltaTex.Destroy();
 	m_upscaleOutTex.Destroy();
 	m_upscaleInW = 0;
 	m_upscaleInH = 0;
 	m_upscaleOutW = 0;
 	m_upscaleOutH = 0;
 	m_upscaleOutFmt = DXGI_FORMAT_UNKNOWN;
+	m_upscaleDeltaValidThisFrame = false;
 
 	m_shared.reset();
 
@@ -378,6 +381,7 @@ bool CNativeGraphics::EnsureShaders()
 	st->csSsrResolve      = CompileShader("native_ssr_resolve.cs", EShaderStage::Compute);
 	st->csTaa             = CompileShader("native_taa.cs", EShaderStage::Compute);
 	st->csMvPrepare       = CompileShader("native_mv_prepare.cs", EShaderStage::Compute);
+	st->csReactiveDelta   = CompileShader("native_reactive_delta.cs", EShaderStage::Compute);
 	st->csBloomDown       = CompileShader("native_bloom_down.cs", EShaderStage::Compute);
 	st->csBloomUp         = CompileShader("native_bloom_up.cs", EShaderStage::Compute);
 	st->csHistBuild       = CompileShader("native_histogram_build.cs", EShaderStage::Compute);
@@ -401,7 +405,7 @@ bool CNativeGraphics::EnsureShaders()
 
 	if (!st->csHiZBuild || !st->csHiZReduce || !st->csGtao || !st->csGtaoDenoise ||
 		!st->csContact || !st->csContactDenoise ||
-		!st->csSsrTrace || !st->csSsrResolve || !st->csTaa || !st->csMvPrepare ||
+		!st->csSsrTrace || !st->csSsrResolve || !st->csTaa || !st->csMvPrepare || !st->csReactiveDelta ||
 		!st->csBloomDown || !st->csBloomUp || !st->csHistBuild || !st->csHistAdapt ||
 		!st->vsApply || !st->psApply || !st->psSsrApply ||
 		!st->psRcasApply || !st->psPosHeatUpscale || !st->psDepthUpscale ||
@@ -1457,30 +1461,87 @@ bool CNativeGraphics::DispatchAndExportHistogramExposure(CDx12RenderTarget* bloo
 	return true;
 }
 
+void CNativeGraphics::AccumulateUpscalerReactiveDelta(CDx12RenderTarget* preRt, CDx12RenderTarget* postRt,
+	u32 renderW, u32 renderH, float threshold, float scale, float maxCap, bool accumulate)
+{
+	PIX_EVENT(NATIVE_UPSCALER_REACTIVE_DELTA);
+	if (!preRt || !preRt->IsValid() || !postRt || !postRt->IsValid() || renderW == 0 || renderH == 0)
+		return;
+	if (!EnsureShaders() || !m_shared || !m_shared->csReactiveDelta)
+		return;
+
+	if (m_upscaleInW != renderW || m_upscaleInH != renderH ||
+		!m_upscaleMvTex.IsValid() || !m_upscaleReactTex.IsValid() ||
+		!m_upscaleCompTex.IsValid() || !m_upscaleDeltaTex.IsValid())
+	{
+		m_upscaleMvTex.Destroy();
+		m_upscaleReactTex.Destroy();
+		m_upscaleCompTex.Destroy();
+		m_upscaleDeltaTex.Destroy();
+		m_upscaleInW = 0;
+		m_upscaleInH = 0;
+		m_upscaleDeltaValidThisFrame = false;
+
+		if (!m_upscaleMvTex.Create("NativeUpscaleMV", renderW, renderH, DXGI_FORMAT_R16G16_FLOAT, 1, true) ||
+			!m_upscaleReactTex.Create("NativeUpscaleReact", renderW, renderH, DXGI_FORMAT_R8_UNORM, 1, true) ||
+			!m_upscaleCompTex.Create("NativeUpscaleComp", renderW, renderH, DXGI_FORMAT_R8_UNORM, 1, true) ||
+			!m_upscaleDeltaTex.Create("NativeUpscaleDelta", renderW, renderH, DXGI_FORMAT_R8_UNORM, 1, true))
+		{
+			m_upscaleMvTex.Destroy();
+			m_upscaleReactTex.Destroy();
+			m_upscaleCompTex.Destroy();
+			m_upscaleDeltaTex.Destroy();
+			return;
+		}
+		m_upscaleInW = renderW;
+		m_upscaleInH = renderH;
+	}
+
+	m_cbData.vScreenParams.set(float(renderW), float(renderH), 1.0f / float(renderW), 1.0f / float(renderH));
+	m_cbData.vMisc.set(threshold, scale, maxCap, (accumulate && m_upscaleDeltaValidThisFrame) ? 1.0f : 0.0f);
+
+	SSrvBind srvs[2] = { SSrvBind::FromRT(preRt), SSrvBind::FromRT(postRt) };
+	SUavBind uavs[1] = { SUavBind::FromTex2D(m_upscaleDeltaTex) };
+	DispatchCS(m_shared->csReactiveDelta.get(), UploadFrameCB(), {}, srvs, 2, uavs, 1, nullptr, 0,
+		(renderW + 7u) / 8u, (renderH + 7u) / 8u, 1u);
+
+	m_upscaleDeltaValidThisFrame = true;
+}
+
 bool CNativeGraphics::PrepareUpscalerMotionVectors(CDx12RenderTarget* posRt, CDx12RenderTarget* rawMvRt,
 	u32 renderW, u32 renderH,
-	CDx12NativeTexture2D** outMvTex, CDx12NativeTexture2D** outReactTex)
+	CDx12NativeTexture2D** outMvTex, CDx12NativeTexture2D** outReactTex, CDx12NativeTexture2D** outCompTex)
 {
 	PIX_EVENT(NATIVE_UPSCALER_MV_PREPARE);
 	if (outMvTex) *outMvTex = nullptr;
 	if (outReactTex) *outReactTex = nullptr;
+	if (outCompTex) *outCompTex = nullptr;
 	if (!posRt || !posRt->IsValid() || renderW == 0 || renderH == 0)
 		return false;
 	if (!EnsureShaders() || !m_shared || !m_shared->csMvPrepare)
 		return false;
 
-	if (m_upscaleInW != renderW || m_upscaleInH != renderH || !m_upscaleMvTex.IsValid() || !m_upscaleReactTex.IsValid())
+	if (m_upscaleInW != renderW || m_upscaleInH != renderH ||
+		!m_upscaleMvTex.IsValid() || !m_upscaleReactTex.IsValid() ||
+		!m_upscaleCompTex.IsValid() || !m_upscaleDeltaTex.IsValid())
 	{
 		m_upscaleMvTex.Destroy();
 		m_upscaleReactTex.Destroy();
+		m_upscaleCompTex.Destroy();
+		m_upscaleDeltaTex.Destroy();
 		m_upscaleInW = 0;
 		m_upscaleInH = 0;
+		m_upscaleDeltaValidThisFrame = false;
 
 		if (!m_upscaleMvTex.Create("NativeUpscaleMV", renderW, renderH, DXGI_FORMAT_R16G16_FLOAT, 1, true) ||
-			!m_upscaleReactTex.Create("NativeUpscaleReact", renderW, renderH, DXGI_FORMAT_R8_UNORM, 1, true))
+			!m_upscaleReactTex.Create("NativeUpscaleReact", renderW, renderH, DXGI_FORMAT_R8_UNORM, 1, true) ||
+			!m_upscaleCompTex.Create("NativeUpscaleComp", renderW, renderH, DXGI_FORMAT_R8_UNORM, 1, true) ||
+			!m_upscaleDeltaTex.Create("NativeUpscaleDelta", renderW, renderH, DXGI_FORMAT_R8_UNORM, 1, true))
 		{
 			m_upscaleMvTex.Destroy();
 			m_upscaleReactTex.Destroy();
+			m_upscaleCompTex.Destroy();
+			m_upscaleDeltaTex.Destroy();
 			return false;
 		}
 		m_upscaleInW = renderW;
@@ -1496,15 +1557,19 @@ bool CNativeGraphics::PrepareUpscalerMotionVectors(CDx12RenderTarget* posRt, CDx
 	m_cbData.mPrevViewProj = prevVp;
 	m_cbData.vScreenParams.set(float(renderW), float(renderH), 1.0f / float(renderW), 1.0f / float(renderH));
 	m_cbData.vProjParams.set(RV.mProject._11, RV.mProject._22, RV.mProject._31, RV.mProject._32);
+	m_cbData.vMisc.z = m_upscaleDeltaValidThisFrame ? 1.0f : 0.0f;
 	m_cbData.vMisc.w = RV.pda_3d_active ? 1.0f : 0.0f;
 
-	SSrvBind srvs[2] = { SSrvBind::FromRT(posRt), SSrvBind::FromRT(rawMvRt) };
-	SUavBind uavs[2] = { SUavBind::FromTex2D(m_upscaleMvTex), SUavBind::FromTex2D(m_upscaleReactTex) };
-	DispatchCS(m_shared->csMvPrepare.get(), UploadFrameCB(), {}, srvs, 2, uavs, 2, nullptr, 0,
+	SSrvBind srvs[3] = { SSrvBind::FromRT(posRt), SSrvBind::FromRT(rawMvRt), SSrvBind::FromTex2D(m_upscaleDeltaTex) };
+	SUavBind uavs[3] = { SUavBind::FromTex2D(m_upscaleMvTex), SUavBind::FromTex2D(m_upscaleReactTex), SUavBind::FromTex2D(m_upscaleCompTex) };
+	DispatchCS(m_shared->csMvPrepare.get(), UploadFrameCB(), {}, srvs, 3, uavs, 3, nullptr, 0,
 		(renderW + 7u) / 8u, (renderH + 7u) / 8u, 1u);
+
+	m_upscaleDeltaValidThisFrame = false;
 
 	if (outMvTex) *outMvTex = &m_upscaleMvTex;
 	if (outReactTex) *outReactTex = &m_upscaleReactTex;
+	if (outCompTex) *outCompTex = &m_upscaleCompTex;
 	return true;
 }
 

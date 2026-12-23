@@ -12,6 +12,7 @@ struct SStreamlineDlssInputs
 	ID3D12Resource* depthRes = nullptr;
 	ID3D12Resource* motionVecRes = nullptr;
 	ID3D12Resource* reactiveMaskRes = nullptr;
+	ID3D12Resource* transparencyMaskRes = nullptr;
 	ID3D12Resource* exposureRes = nullptr;
 	ID3D12Resource* diffuseAlbedoRes = nullptr;
 	ID3D12Resource* specularAlbedoRes = nullptr;
@@ -23,6 +24,7 @@ struct SStreamlineDlssInputs
 	D3D12_RESOURCE_STATES depthState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 	D3D12_RESOURCE_STATES motionVecState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 	D3D12_RESOURCE_STATES reactiveMaskState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+	D3D12_RESOURCE_STATES transparencyMaskState = D3D12_RESOURCE_STATE_COMMON;
 	D3D12_RESOURCE_STATES exposureState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 	D3D12_RESOURCE_STATES diffuseAlbedoState = D3D12_RESOURCE_STATE_COMMON;
 	D3D12_RESOURCE_STATES specularAlbedoState = D3D12_RESOURCE_STATE_COMMON;
@@ -124,7 +126,6 @@ private:
 	bool m_dlssGSupported = false;
 	bool m_reflexSupported = false;
 	bool m_pclSupported = false;
-	bool m_preferFastCnn = false;
 	u32  m_dlssGMaxFrames = 1;
 
 	int m_appliedReflexMode = -1;

@@ -1912,7 +1912,16 @@ void CRenderTarget::phase_combine()
 		ps_r4_native_graphics && ps_r4_clustered_lights && hasHiZ &&
 		m_native_lighting && m_native_lighting->HasClustersThisFrame() &&
 		posRt && genTmp && genRt && gen0Rt);
-	if (gen0_dirty || want_fwd_particle_lights)
+	const bool need_upscaler_reactive_delta = (isMain && !svp_pass && !_menu_pp &&
+		ps_r4_upscaler >= 2 && CNativeUpscalerManager::Instance().IsHardwareUpscalerActive(ps_r4_upscaler) &&
+		m_native_gfx && genTmp && gen0Rt);
+	const bool do_copy_scene_water = (gen0_dirty || want_fwd_particle_lights);
+	if (need_upscaler_reactive_delta && do_copy_scene_water)
+	{
+		// Capture SSR reflections, water surface, and rain streak delta BEFORE rt_Generic_temp is refreshed
+		m_native_gfx->AccumulateUpscalerReactiveDelta(genTmp, gen0Rt, Width, Height, 0.045f, 0.90f, 0.72f, false);
+	}
+	if (do_copy_scene_water)
 	{
 		PIX_EVENT(copy_scene_water);
 		copy_rt(rt_Generic_temp, rt_Generic_0);
@@ -1935,6 +1944,12 @@ void CRenderTarget::phase_combine()
 		copy_rt(rt_Generic, rt_Generic_0);
 		m_native_lighting->ApplyForwardParticleLighting(
 			m_native_gfx->GetViewContext(), gen0Rt, posRt, genTmp, genRt, Width, Height);
+	}
+	if (need_upscaler_reactive_delta)
+	{
+		// Capture forward-rendered particles (fire, smoke, gunsmoke, sparks, muzzle flashes, anomalies, glass)
+		// before volumetric fog and LUT grading so DLSS / FSR 3.1 reactive masks stay clean and ghost-free.
+		m_native_gfx->AccumulateUpscalerReactiveDelta(genTmp, gen0Rt, Width, Height, 0.025f, 1.65f, 0.95f, do_copy_scene_water);
 	}
 	if (isMain)
 		xrDX12::CDx12Device::Instance().WriteGpuTimestamp(6); // TS_FwdEnd
@@ -3145,7 +3160,8 @@ void CRenderTarget::phase_ssfx_taa()
 		uin.dlssPreset = ps_r4_dlss_preset;
 		uin.sharpness = clampr(ps_r4_native_rcas_sharpness, 0.0f, 1.0f);
 		uin.isSVP = isSVPPass;
-		uin.isHDR = true;
+		// rt_Generic_0 is post-tonemap SDR (R8G8B8A8_UNORM from combine_1.ps), NOT linear HDR.
+		uin.isHDR = false;
 		uin.resetHistory = m_taa_seed_history;
 
 		const u32 vendorId = xrDX12::CDx12Device::Instance().GetCaps().vendorId;

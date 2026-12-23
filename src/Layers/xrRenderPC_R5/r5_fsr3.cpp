@@ -409,9 +409,8 @@ bool CFsr3Manager::EnsureFfxApiUpscaleContext(u32 maxRenderW, u32 maxRenderH, u3
 	ffxCreateContextDescUpscale upDesc{};
 	upDesc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
 	upDesc.header.pNext = &verDesc.header;
-	upDesc.flags = FFX_UPSCALE_ENABLE_AUTO_EXPOSURE;
-	if (isHDR)
-		upDesc.flags |= FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE;
+	// Only enable auto-exposure for linear HDR buffers; SDR R8G8B8A8_UNORM is already tonemapped and exposed.
+	upDesc.flags = isHDR ? (FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE | FFX_UPSCALE_ENABLE_AUTO_EXPOSURE) : 0u;
 	upDesc.maxRenderSize = { maxRenderW, maxRenderH };
 	upDesc.maxUpscaleSize = { displayW, displayH };
 	upDesc.fpMessage = FfxApiLogCallbackDX12;
@@ -490,9 +489,8 @@ bool CFsr3Manager::EnsureLegacyContext(u32 maxRenderW, u32 maxRenderH, u32 displ
 	ZeroMemory(m_contextMem, sizeof(FfxFsr3UpscalerContext));
 
 	FfxFsr3UpscalerContextDescription desc{};
-	desc.flags = FFX_FSR3UPSCALER_ENABLE_AUTO_EXPOSURE;
-	if (isHDR)
-		desc.flags |= FFX_FSR3UPSCALER_ENABLE_HIGH_DYNAMIC_RANGE;
+	// Only enable auto-exposure for linear HDR buffers; SDR R8G8B8A8_UNORM is already tonemapped and exposed.
+	desc.flags = isHDR ? (FFX_FSR3UPSCALER_ENABLE_HIGH_DYNAMIC_RANGE | FFX_FSR3UPSCALER_ENABLE_AUTO_EXPOSURE) : 0u;
 
 	desc.maxRenderSize.width = maxRenderW;
 	desc.maxRenderSize.height = maxRenderH;
@@ -561,6 +559,9 @@ bool CFsr3Manager::EvaluateFSR3(ID3D12GraphicsCommandList* cmd, const SFsr3Dispa
 		dd.reactive = in.reactiveMaskRes
 			? ffxApiGetResourceDX12(in.reactiveMaskRes, FFX_API_RESOURCE_STATE_COMMON)
 			: FfxApiResource{};
+		dd.transparencyAndComposition = in.transparencyAndCompositionRes
+			? ffxApiGetResourceDX12(in.transparencyAndCompositionRes, FFX_API_RESOURCE_STATE_COMMON)
+			: FfxApiResource{};
 		dd.output = ffxApiGetResourceDX12(in.colorOutputRes, FFX_API_RESOURCE_STATE_COMMON);
 		dd.jitterOffset = { in.jitterPx.x, -in.jitterPx.y };
 		dd.motionVectorScale = { -float(in.renderWidth), -float(in.renderHeight) };
@@ -614,6 +615,7 @@ bool CFsr3Manager::EvaluateFSR3(ID3D12GraphicsCommandList* cmd, const SFsr3Dispa
 	dd.depth = wrapRes(in.depthRes, L"FSR3_InputDepth", FFX_RESOURCE_STATE_COMMON, DXGI_FORMAT_R24_UNORM_X8_TYPELESS);
 	dd.motionVectors = wrapRes(in.motionVecRes, L"FSR3_InputMotionVectors", FFX_RESOURCE_STATE_COMMON);
 	dd.reactive = wrapRes(in.reactiveMaskRes, L"FSR3_InputReactiveMask", FFX_RESOURCE_STATE_COMMON);
+	dd.transparencyAndComposition = wrapRes(in.transparencyAndCompositionRes, L"FSR3_InputTransparencyAndComposition", FFX_RESOURCE_STATE_COMMON);
 	dd.dilatedDepth = wrapRes(m_dilatedDepthTex.GetResource(), L"FSR3_DilatedDepth", FFX_RESOURCE_STATE_COMMON);
 	dd.dilatedMotionVectors = wrapRes(m_dilatedMvTex.GetResource(), L"FSR3_DilatedMV", FFX_RESOURCE_STATE_COMMON);
 	dd.reconstructedPrevNearestDepth = wrapRes(m_reconstructedDepthTex.GetResource(), L"FSR3_ReconstructedDepth", FFX_RESOURCE_STATE_COMMON);

@@ -243,9 +243,10 @@ public:
 		{
 			xrDX12::CDx12NativeTexture2D* mvTex = nullptr;
 			xrDX12::CDx12NativeTexture2D* reactTex = nullptr;
+			xrDX12::CDx12NativeTexture2D* compTex = nullptr;
 			xrDX12::CDx12NativeTexture2D* outTex = nullptr;
 
-			if (nativeGfx->PrepareUpscalerMotionVectors(in.posRt, in.mvRt, in.renderWidth, in.renderHeight, &mvTex, &reactTex) &&
+			if (nativeGfx->PrepareUpscalerMotionVectors(in.posRt, in.mvRt, in.renderWidth, in.renderHeight, &mvTex, &reactTex, &compTex) &&
 				nativeGfx->EnsureUpscaleOutput(in.displayWidth, in.displayHeight, in.isHDR, &outTex))
 			{
 				m_lastPreparedMvTex = mvTex;
@@ -267,6 +268,8 @@ public:
 				transitionDepthToCommon();
 				mvTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
 				reactTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
+				if (compTex)
+					compTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
 				outTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
 				auto* expTex = in.isHDR ? nativeGfx->GetExposureTex() : nullptr;
 				if (expTex)
@@ -291,6 +294,7 @@ public:
 				dlss.depthRes = in.depthRes;
 				dlss.motionVecRes = mvTex->GetResource();
 				dlss.reactiveMaskRes = reactTex->GetResource();
+				dlss.transparencyMaskRes = compTex ? compTex->GetResource() : nullptr;
 				dlss.exposureRes = expTex ? expTex->GetResource() : nullptr;
 				dlss.diffuseAlbedoRes = rrDiffTex ? rrDiffTex->GetResource() : nullptr;
 				dlss.specularAlbedoRes = rrSpecTex ? rrSpecTex->GetResource() : nullptr;
@@ -301,6 +305,7 @@ public:
 				dlss.depthState = D3D12_RESOURCE_STATE_COMMON;
 				dlss.motionVecState = D3D12_RESOURCE_STATE_COMMON;
 				dlss.reactiveMaskState = D3D12_RESOURCE_STATE_COMMON;
+				dlss.transparencyMaskState = D3D12_RESOURCE_STATE_COMMON;
 				dlss.exposureState = D3D12_RESOURCE_STATE_COMMON;
 				dlss.diffuseAlbedoState = D3D12_RESOURCE_STATE_COMMON;
 				dlss.specularAlbedoState = D3D12_RESOURCE_STATE_COMMON;
@@ -357,9 +362,10 @@ public:
 		{
 			xrDX12::CDx12NativeTexture2D* mvTex = nullptr;
 			xrDX12::CDx12NativeTexture2D* reactTex = nullptr;
+			xrDX12::CDx12NativeTexture2D* compTex = nullptr;
 			xrDX12::CDx12NativeTexture2D* outTex = nullptr;
 
-			if (nativeGfx->PrepareUpscalerMotionVectors(in.posRt, in.mvRt, in.renderWidth, in.renderHeight, &mvTex, &reactTex) &&
+			if (nativeGfx->PrepareUpscalerMotionVectors(in.posRt, in.mvRt, in.renderWidth, in.renderHeight, &mvTex, &reactTex, &compTex) &&
 				nativeGfx->EnsureUpscaleOutput(in.displayWidth, in.displayHeight, in.isHDR, &outTex))
 			{
 				m_lastPreparedMvTex = mvTex;
@@ -371,6 +377,8 @@ public:
 				transitionDepthToCommon();
 				mvTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
 				reactTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
+				if (compTex)
+					compTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
 				outTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
 				dev.FlushBarriers(cmd);
 
@@ -384,6 +392,7 @@ public:
 				fsr.depthRes = in.depthRes;
 				fsr.motionVecRes = mvTex->GetResource();
 				fsr.reactiveMaskRes = reactTex->GetResource();
+				fsr.transparencyAndCompositionRes = compTex ? compTex->GetResource() : nullptr;
 				fsr.renderWidth = in.renderWidth;
 				fsr.renderHeight = in.renderHeight;
 				fsr.displayWidth = in.displayWidth;

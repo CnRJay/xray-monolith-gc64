@@ -112,9 +112,12 @@ public:
 		xrDX12::CDx12RenderTarget* mvRt, u32 width, u32 height, bool isSVP, bool seedHistory);
 
 	// Tier 4: Hardware Upscaler Helpers (DLSS 4.5 / FSR 3.1.2 DX12 — works even when r4_native_graphics == 0)
+	void AccumulateUpscalerReactiveDelta(xrDX12::CDx12RenderTarget* preRt, xrDX12::CDx12RenderTarget* postRt,
+		u32 renderW, u32 renderH, float threshold, float scale, float maxCap, bool accumulate);
 	bool PrepareUpscalerMotionVectors(xrDX12::CDx12RenderTarget* posRt, xrDX12::CDx12RenderTarget* rawMvRt,
 		u32 renderW, u32 renderH,
-		xrDX12::CDx12NativeTexture2D** outMvTex, xrDX12::CDx12NativeTexture2D** outReactTex);
+		xrDX12::CDx12NativeTexture2D** outMvTex, xrDX12::CDx12NativeTexture2D** outReactTex,
+		xrDX12::CDx12NativeTexture2D** outCompTex = nullptr);
 	bool EnsureUpscaleOutput(u32 displayW, u32 displayH, bool isHDR,
 		xrDX12::CDx12NativeTexture2D** outTex);
 	void ApplyUpscaledColorWithRCAS(const xrDX12::NativePass::SSrvBind& srcBind, xrDX12::CDx12RenderTarget* mvRt,
@@ -191,6 +194,7 @@ private:
 
 		std::unique_ptr<xrDX12::CDx12ShaderModule> csTaa;
 		std::unique_ptr<xrDX12::CDx12ShaderModule> csMvPrepare;
+		std::unique_ptr<xrDX12::CDx12ShaderModule> csReactiveDelta;
 		std::unique_ptr<xrDX12::CDx12ShaderModule> psRcasApply;
 		std::unique_ptr<xrDX12::CDx12ShaderModule> psPosHeatUpscale;
 		std::unique_ptr<xrDX12::CDx12ShaderModule> psDepthUpscale;
@@ -286,5 +290,8 @@ private:
 	DXGI_FORMAT                  m_upscaleOutFmt = DXGI_FORMAT_UNKNOWN;
 	xrDX12::CDx12NativeTexture2D m_upscaleMvTex;
 	xrDX12::CDx12NativeTexture2D m_upscaleReactTex;
+	xrDX12::CDx12NativeTexture2D m_upscaleCompTex;
+	xrDX12::CDx12NativeTexture2D m_upscaleDeltaTex;
+	bool                         m_upscaleDeltaValidThisFrame = false;
 	xrDX12::CDx12NativeTexture2D m_upscaleOutTex;
 };

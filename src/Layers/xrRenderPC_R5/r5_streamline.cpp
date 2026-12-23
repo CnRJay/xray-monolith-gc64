@@ -92,29 +92,6 @@ namespace
 		}
 	}
 
-	bool ShouldPreferFastCnnDX12(const DXGI_ADAPTER_DESC3& desc)
-	{
-		if (desc.DedicatedVideoMemory > 0 && desc.DedicatedVideoMemory <= (SIZE_T(8704) * 1024u * 1024u))
-			return true;
-
-		std::wstring name(desc.Description);
-		for (wchar_t& ch : name)
-			ch = towlower(ch);
-
-		static const wchar_t* const kFastCnnTokens[] = {
-			L"laptop", L"max-q", L"rtx 20", L"rtx 30", L"titan rtx", L"quadro rtx",
-			L"2050", L"2060", L"2070", L"2080",
-			L"3050", L"3060", L"3070", L"3080", L"3090",
-			L"4050", L"4060"
-		};
-		for (const wchar_t* tok : kFastCnnTokens)
-		{
-			if (name.find(tok) != std::wstring::npos)
-				return true;
-		}
-		return false;
-	}
-
 	sl::float4x4 ToSlMatrixDX12(const Fmatrix& m)
 	{
 		sl::float4x4 out;
@@ -145,8 +122,6 @@ bool CStreamlineManager::InitInterposer(const DXGI_ADAPTER_DESC3& adapterDesc)
 		Msg("* [SL DX12] Non-NVIDIA adapter (0x%04X); NVIDIA Streamline disabled.", adapterDesc.VendorId);
 		return false;
 	}
-
-	m_preferFastCnn = ShouldPreferFastCnnDX12(adapterDesc);
 
 	wchar_t exePath[MAX_PATH] = {};
 	if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) == 0)
@@ -389,7 +364,6 @@ void CStreamlineManager::Shutdown()
 	m_dlssGSupported = false;
 	m_reflexSupported = false;
 	m_pclSupported = false;
-	m_preferFastCnn = false;
 	m_appliedReflexMode = -1;
 	m_appliedReflexLimitUs = 0;
 	m_dlssGAppliedMode = 0;
@@ -615,33 +589,22 @@ bool CStreamlineManager::EvaluateDLSS(ID3D12GraphicsCommandList* cmd, const SStr
 		opts.mode = MapQualityToDlssModeDX12(in.qualityMode);
 		opts.outputWidth = in.displayWidth;
 		opts.outputHeight = in.displayHeight;
-		// rt_Generic_0 is post-tonemap_sRGB from combine_1.ps; keep DLSS-RR in matching SDR color space
-		// so albedo demodulation preserves dark terrain/mud micro-detail without crushing darks.
-		const bool rrUseHdr = false;
-		opts.colorBuffersHDR = rrUseHdr ? sl::Boolean::eTrue : sl::Boolean::eFalse;
+		opts.colorBuffersHDR = in.isHDR ? sl::Boolean::eTrue : sl::Boolean::eFalse;
 		opts.preExposure = 1.0f;
 		opts.exposureScale = 1.0f;
-		opts.useAutoExposure = (in.exposureRes == nullptr) ? sl::Boolean::eTrue : sl::Boolean::eFalse;
+		// AutoExposure is intended for linear HDR inputs; SDR R8G8B8A8_UNORM is already tonemapped & exposed.
+		opts.useAutoExposure = (in.isHDR && in.exposureRes == nullptr) ? sl::Boolean::eTrue : sl::Boolean::eFalse;
 		opts.alphaUpscalingEnabled = sl::Boolean::eFalse;
 
 		if (in.preset == 0)
 		{
+			// Default Auto mode to DLSS 4 Transformer Preset K across quality tiers for crisp anti-ghosting.
 			opts.dlaaPreset = sl::DLSSPreset::ePresetK;
 			opts.ultraQualityPreset = sl::DLSSPreset::ePresetK;
-			if (m_preferFastCnn)
-			{
-				opts.qualityPreset = sl::DLSSPreset::ePresetE;
-				opts.balancedPreset = sl::DLSSPreset::ePresetE;
-				opts.performancePreset = sl::DLSSPreset::ePresetE;
-				opts.ultraPerformancePreset = sl::DLSSPreset::ePresetE;
-			}
-			else
-			{
-				opts.qualityPreset = sl::DLSSPreset::ePresetK;
-				opts.balancedPreset = sl::DLSSPreset::ePresetK;
-				opts.performancePreset = sl::DLSSPreset::ePresetK;
-				opts.ultraPerformancePreset = sl::DLSSPreset::ePresetE;
-			}
+			opts.qualityPreset = sl::DLSSPreset::ePresetK;
+			opts.balancedPreset = sl::DLSSPreset::ePresetK;
+			opts.performancePreset = sl::DLSSPreset::ePresetK;
+			opts.ultraPerformancePreset = sl::DLSSPreset::ePresetK;
 		}
 		else if (in.preset == 1)
 		{
@@ -746,9 +709,10 @@ bool CStreamlineManager::EvaluateDLSS(ID3D12GraphicsCommandList* cmd, const SStr
 	sl::Resource resDepth(sl::ResourceType::eTex2d, in.depthRes, uint32_t(in.depthState));
 	sl::Resource resMvec(sl::ResourceType::eTex2d, in.motionVecRes, uint32_t(in.motionVecState));
 	sl::Resource resReactive(sl::ResourceType::eTex2d, in.reactiveMaskRes, uint32_t(in.reactiveMaskState));
+	sl::Resource resTransparency(sl::ResourceType::eTex2d, in.transparencyMaskRes, uint32_t(in.transparencyMaskState));
 	sl::Resource resExposure(sl::ResourceType::eTex2d, in.exposureRes, uint32_t(in.exposureState));
 
-	sl::ResourceTag tags[6];
+	sl::ResourceTag tags[7];
 	u32 numTags = 0;
 	tags[numTags++] = sl::ResourceTag(&resColorIn, sl::kBufferTypeScalingInputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExt);
 	tags[numTags++] = sl::ResourceTag(&resColorOut, sl::kBufferTypeScalingOutputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &displayExt);
@@ -756,6 +720,8 @@ bool CStreamlineManager::EvaluateDLSS(ID3D12GraphicsCommandList* cmd, const SStr
 	tags[numTags++] = sl::ResourceTag(&resMvec, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExt);
 	if (in.reactiveMaskRes)
 		tags[numTags++] = sl::ResourceTag(&resReactive, sl::kBufferTypeBiasCurrentColorHint, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExt);
+	if (in.transparencyMaskRes)
+		tags[numTags++] = sl::ResourceTag(&resTransparency, sl::kBufferTypeTransparencyLayer, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExt);
 
 	auto fnSetTag = reinterpret_cast<PFun_slSetTagForFrame*>(m_fnSetTagForFrame);
 	if (fnSetTag(frameToken, viewport, tags, numTags, cmd) != sl::Result::eOk)
@@ -923,9 +889,10 @@ bool CStreamlineManager::EvaluateDLSSRR(ID3D12GraphicsCommandList* cmd, const SS
 	sl::Resource resNormRough(sl::ResourceType::eTex2d, in.normalRoughnessRes, uint32_t(in.normalRoughnessState));
 	sl::Resource resSpecHitDist(sl::ResourceType::eTex2d, in.specularHitDistRes, uint32_t(in.specularHitDistState));
 	sl::Resource resReactive(sl::ResourceType::eTex2d, in.reactiveMaskRes, uint32_t(in.reactiveMaskState));
+	sl::Resource resTransparency(sl::ResourceType::eTex2d, in.transparencyMaskRes, uint32_t(in.transparencyMaskState));
 	sl::Resource resExposure(sl::ResourceType::eTex2d, in.exposureRes, uint32_t(in.exposureState));
 
-	sl::ResourceTag tags[10];
+	sl::ResourceTag tags[11];
 	u32 numTags = 0;
 	tags[numTags++] = sl::ResourceTag(&resColorIn, sl::kBufferTypeScalingInputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExt);
 	tags[numTags++] = sl::ResourceTag(&resColorOut, sl::kBufferTypeScalingOutputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &displayExt);
@@ -938,6 +905,8 @@ bool CStreamlineManager::EvaluateDLSSRR(ID3D12GraphicsCommandList* cmd, const SS
 		tags[numTags++] = sl::ResourceTag(&resSpecHitDist, sl::kBufferTypeSpecularHitDistance, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExt);
 	if (in.reactiveMaskRes)
 		tags[numTags++] = sl::ResourceTag(&resReactive, sl::kBufferTypeBiasCurrentColorHint, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExt);
+	if (in.transparencyMaskRes)
+		tags[numTags++] = sl::ResourceTag(&resTransparency, sl::kBufferTypeTransparencyLayer, sl::ResourceLifecycle::eValidUntilEvaluate, &renderExt);
 
 	auto fnSetTag = reinterpret_cast<PFun_slSetTagForFrame*>(m_fnSetTagForFrame);
 	if (fnSetTag(frameToken, viewport, tags, numTags, cmd) != sl::Result::eOk)

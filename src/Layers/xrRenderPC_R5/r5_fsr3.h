@@ -13,6 +13,7 @@ struct SFsr3DispatchInputs
 	ID3D12Resource* depthRes = nullptr;
 	ID3D12Resource* motionVecRes = nullptr;
 	ID3D12Resource* reactiveMaskRes = nullptr;
+	ID3D12Resource* transparencyAndCompositionRes = nullptr;
 
 	u32 renderWidth = 0;
 	u32 renderHeight = 0;
