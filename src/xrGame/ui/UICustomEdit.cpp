@@ -337,6 +337,8 @@ void CUICustomEdit::CaptureFocus(bool bCapture)
 {
 	if (bCapture)
 		GetParent()->SetKeyboardCapture(this, true);
+	else if (m_bInputFocus && GetParent())
+		GetParent()->SetKeyboardCapture(this, false);
 
 	m_bInputFocus = bCapture;
 }
