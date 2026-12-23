@@ -1781,7 +1781,7 @@
 		<text>Reflections and Puddles</text>
 	</string>
 	<string id="ui_mm_native_graphics_header_weather">
-		<text>Rain and Wind</text>
+		<text>Wind</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_preset">
 		<text>Quality Preset</text>
@@ -1793,7 +1793,7 @@
 		<text>Advanced Graphics</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_graphics_desc">
-		<text>Master toggle for all DX11 graphics features below (GTAO, Contact Shadows, Global Illumination, Volumetric Fog, SSR, Bloom, Auto-Exposure, Rain, and Wind). Turn off to revert to classic Anomaly rendering.\nDefault: On. (r4_native_graphics)</text>
+		<text>Master toggle for the native DX11 graphics pipeline (GTAO, Contact Shadows, Volumetric Fog, SSR, Bloom, Auto-Exposure, Wind, plus DLSS, FSR, and TAA). Turn off to revert completely to classic rendering; use the Off preset above if you want classic effects while keeping DLSS, FSR, or TAA.\nDefault: On. (r4_native_graphics)</text>
 	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_reflex">
 		<text>NVIDIA Reflex Low Latency</text>

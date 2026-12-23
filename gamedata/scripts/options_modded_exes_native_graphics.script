@@ -16,6 +16,7 @@ end
 local PAGE_PATH = "modded_exes/visual/native_graphics"
 
 -- Off, Low, Medium, High, Ultra. Same values as s_graphics_tiers in xrRender_console.cpp.
+-- false means "leave unchanged / ignore when matching" (used by Off so quality choices aren't wiped).
 local TIERS = {
 	r4_native_graphics                = { 1, 1, 1, 1, 1 },
 	r4_native_exposure                = { 0, 1, 1, 1, 1 },
@@ -24,22 +25,29 @@ local TIERS = {
 	r4_native_bloom                   = { 0, 1, 1, 1, 1 },
 	r4_native_wind                    = { 0, 1, 1, 1, 1 },
 	r4_native_gtao                    = { 0, 1, 1, 1, 1 },
-	r4_native_gtao_quality            = { 0, 0, 1, 2, 2 },
+	r4_native_gtao_quality            = { false, 0, 1, 2, 2 },
 	r4_native_contact_shadows         = { 0, 1, 1, 1, 1 },
-	r4_native_contact_shadows_quality = { 0, 0, 1, 2, 2 },
+	r4_native_contact_shadows_quality = { false, 0, 1, 2, 2 },
 	r4_volumetric_froxels             = { 0, 1, 1, 1, 1 },
-	r4_volumetric_quality             = { 0, 0, 1, 1, 2 },
+	r4_volumetric_quality             = { false, 0, 1, 1, 2 },
 	r4_native_ssr                     = { 0, 1, 1, 1, 1 },
-	r4_native_ssr_quality             = { 0, 0, 1, 1, 2 },
+	r4_native_ssr_quality             = { false, 0, 1, 1, 2 },
 }
 
 -- The preset that the values on the page add up to, applied or not. "0" (Custom) when they match none.
 local function shown_preset()
+	local master = ui_options.opt_temp[PAGE_PATH .. "/r4_native_graphics"] or get_console_cmd(0, "r4_native_graphics")
+	if tostring(master) == "0" then
+		return "1"
+	end
 	for tier = 1, 5 do
 		local match = true
 		for id, values in pairs(TIERS) do
-			local v = ui_options.opt_temp[PAGE_PATH .. "/" .. id] or get_console_cmd(0, id)
-			match = match and tostring(v) == tostring(values[tier])
+			local expected = values[tier]
+			if expected ~= false then
+				local v = ui_options.opt_temp[PAGE_PATH .. "/" .. id] or get_console_cmd(0, id)
+				match = match and tostring(v) == tostring(expected)
+			end
 		end
 		if match then
 			return tostring(tier)
@@ -58,16 +66,25 @@ local function ensure_preset_hook()
 	local UI = ui_options.UIOptions
 
 	local function clear_preset_row(ui)
-		ui:CacheValue(PAGE_PATH, "r4_native_preset", nil, ui:GetOption(PAGE_PATH .. "/r4_native_preset"))
+		local opt_v = ui:GetOption(PAGE_PATH .. "/r4_native_preset")
+		if opt_v then
+			ui:CacheValue(PAGE_PATH, "r4_native_preset", nil, opt_v)
+		end
 	end
 
 	local orig_cb_list = UI.Callback_List
 	UI.Callback_List = function(self, ctrl, path, opt, v)
 		if path == PAGE_PATH and opt == "r4_native_preset" then
 			local tier = tonumber(self:GetContent(path, opt, v)[ctrl:CurrentID()][1])
-			if tier > 0 then
+			if tier and tier > 0 then
 				for id, values in pairs(TIERS) do
-					self:CacheValue(path, id, tostring(values[tier]), self:GetOption(path .. "/" .. id))
+					local target = values[tier]
+					if target ~= false then
+						local opt_v = self:GetOption(path .. "/" .. id)
+						if opt_v then
+							self:CacheValue(path, id, tostring(target), opt_v)
+						end
+					end
 				end
 			end
 			self._preset_refresh = true

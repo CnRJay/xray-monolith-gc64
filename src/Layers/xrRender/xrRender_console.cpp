@@ -2140,6 +2140,7 @@ void xrRender_initconsole()
 	}
 	{
 		// Off, Low, Medium, High, Ultra. options_modded_exes_native_graphics.script shows the same values.
+		// -1 means "leave unchanged / ignore when matching" (used by Off so quality choices aren't wiped).
 		struct SGraphicsTier { int* value; int tiers[5]; };
 		static const SGraphicsTier s_graphics_tiers[] = {
 			{ &ps_r4_native_graphics,                { 1, 1, 1, 1, 1 } }, // DLSS, FSR, TAA and Hi-Z culling need it even when every effect is off
@@ -2149,13 +2150,13 @@ void xrRender_initconsole()
 			{ &ps_r4_native_bloom,                   { 0, 1, 1, 1, 1 } },
 			{ &ps_r4_native_wind,                    { 0, 1, 1, 1, 1 } },
 			{ &ps_r4_native_gtao,                    { 0, 1, 1, 1, 1 } },
-			{ &ps_r4_native_gtao_quality,            { 0, 0, 1, 2, 2 } },
+			{ &ps_r4_native_gtao_quality,            { -1, 0, 1, 2, 2 } },
 			{ &ps_r4_native_contact_shadows,         { 0, 1, 1, 1, 1 } },
-			{ &ps_r4_native_contact_shadows_quality, { 0, 0, 1, 2, 2 } },
+			{ &ps_r4_native_contact_shadows_quality, { -1, 0, 1, 2, 2 } },
 			{ &ps_r4_volumetric_froxels,             { 0, 1, 1, 1, 1 } },
-			{ &ps_r4_volumetric_quality,             { 0, 0, 1, 1, 2 } },
+			{ &ps_r4_volumetric_quality,             { -1, 0, 1, 1, 2 } },
 			{ &ps_r4_native_ssr,                     { 0, 1, 1, 1, 1 } },
-			{ &ps_r4_native_ssr_quality,             { 0, 0, 1, 1, 2 } },
+			{ &ps_r4_native_ssr_quality,             { -1, 0, 1, 1, 2 } },
 		};
 
 		class CCC_NativePreset : public CCC_Integer
@@ -2166,11 +2167,14 @@ void xrRender_initconsole()
 			// The preset the current settings add up to, 0 (Custom) when they match none
 			static int Current()
 			{
+				if (!ps_r4_native_graphics)
+					return 1; // Off
 				for (int t = 0; t < 5; ++t)
 				{
 					bool match = true;
 					for (const SGraphicsTier& s : s_graphics_tiers)
-						match &= *s.value == s.tiers[t];
+						if (s.tiers[t] >= 0)
+							match &= (*s.value == s.tiers[t]);
 					if (match)
 						return t + 1;
 				}
@@ -2196,7 +2200,8 @@ void xrRender_initconsole()
 				{
 					static const LPCSTR names[] = { "Off", "Low", "Medium", "High", "Ultra" };
 					for (const SGraphicsTier& s : s_graphics_tiers)
-						*s.value = s.tiers[*value - 1];
+						if (s.tiers[*value - 1] >= 0)
+							*s.value = s.tiers[*value - 1];
 					Msg("* [NATIVE_GFX] Applied preset: %s", names[*value - 1]);
 				}
 				// Only the settings themselves are saved, so individual tweaks persist across restarts.
