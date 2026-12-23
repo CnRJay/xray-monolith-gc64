@@ -1273,7 +1273,7 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 		m_lastScanFrame = curFrame;
 		std::lock_guard<std::mutex> lock(m_mutex);
 
-		struct SCandidate { SStreamEntry* entry; int score; u32 age; };
+		struct SCandidate { SStreamEntry* entry; int score; u32 age; u32 targetMip; };
 		static std::vector<SCandidate> promoCandidates;
 		static std::vector<SCandidate> demoCandidates;
 		promoCandidates.clear();
@@ -1298,7 +1298,12 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 
 			const u32 age = (curFrame >= e->lastUsedFrame) ? (curFrame - e->lastUsedFrame) : 0u;
 
-			if (!e->inFlight && e->currentMip > e->minAllowedMip && (e->pinned || (e->lastUsedFrame > 0 && age <= 24u)))
+			// Over budget, textures in view still get a readable size: half for gear, characters and weapons, a quarter for the
+			// rest. Picked here so textures already at that size don't hold up the queue for the others.
+			const u32 targetMip = (overBudget && !e->pinned)
+				? std::min(e->minAllowedMip + (e->priorityBoost >= 4000 ? 1u : 2u), e->tailMip)
+				: e->minAllowedMip;
+			if (!e->inFlight && e->currentMip > targetMip && (e->pinned || (e->lastUsedFrame > 0 && age <= 24u)))
 			{
 				// Boost promotion score when hardware Sampler Feedback reports crisp mip demand
 				int fbBonus = 0;
@@ -1308,13 +1313,13 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 						fbBonus = int(e->currentMip - e->feedbackMinMip) * 256;
 				}
 				const int score = e->priorityBoost + fbBonus + (24 - int(std::min(age, 24u))) * 32 + int(e->currentMip - e->minAllowedMip) * 16;
-				promoCandidates.push_back({ e, score, age });
+				promoCandidates.push_back({ e, score, age, targetMip });
 			}
 
 			if (checkDemo && !e->inFlight && !e->pinned && e->hiTex && e->currentMip < e->tailMip)
 			{
 				if (age >= minStaleFrames && (curFrame >= e->lastPromotedFrame) && (curFrame - e->lastPromotedFrame) >= minPromoAge)
-					demoCandidates.push_back({ e, 0, age });
+					demoCandidates.push_back({ e, 0, age, e->tailMip });
 			}
 		}
 
@@ -1375,20 +1380,13 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 					for (size_t i = 0; i < promoCandidates.size() && i < slotsFree; ++i)
 					{
 						SStreamEntry* e = promoCandidates[i].entry;
-						if (overBudget && !e->pinned && e->priorityBoost < 4000)
-							continue;
-						const u32 targetMip = (overBudget && !e->pinned && (e->minAllowedMip + 1u) < e->tailMip)
-							? (e->minAllowedMip + 1u)
-							: e->minAllowedMip;
-						if (targetMip >= e->currentMip)
-							continue;
 
 						SPromoteRequest req{};
 						req.tex = e->tex;
 						req.generation = e->generation;
 						req.resolvedPath = e->resolvedPath;
 						req.dds = e->dds;
-						req.targetMip = targetMip;
+						req.targetMip = promoCandidates[i].targetMip;
 
 						e->inFlight = true;
 						m_pendingJobs.push_back(std::move(req));
