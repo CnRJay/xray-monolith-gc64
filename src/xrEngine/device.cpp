@@ -890,15 +890,25 @@ void CRenderDevice::on_idle()
 		if (psLua_ParallelGC_debug && psLua_ParallelGC && Device.LuaGCDebug)
 			Device.LuaGCDebug();
 
-		// Compute Frame N camera/HUD/wind matrices BEFORE waiting for the Render Thread,
-		// shrinking the RT idle bubble (m_pRender->SetCacheXform touches RCache and is deferred
-		// until after FlushRenderThread).
+		// Sync barrier: join Frame N-1 Render Thread before mutating RCache.xforms, prev matrices,
+		// grass bender prev-positions, or wind_anim_prev. (PreRenderHOM already overlapped above.)
+		FlushRenderThread();
+
+		if (m_rt_needs_reset.exchange(false, std::memory_order_acq_rel))
+		{
+			Reset();
+			return;
+		}
+
+		// Safe sync window: Render Thread is quiescent. Update Frame N camera/HUD/wind matrices
+		// and push RCache xforms without racing Frame N-1 shader/constant-buffer binds.
 		START_PROFILE("Matrices", PROF_CAT(Camera));
 		mFullTransform.mul(mProject, mView);
 		mFullTransformHud.mul(mProjectHud, mView);
 		mFullTransformCam.mul(mProjectCam, mView);
 		mFullTransformCamAttached.mul(mProjectCamAttached, mView);
 		mFullTransform3DIcons.mul(mProject3DIcons, mView);
+		m_pRender->SetCacheXform(mView, mProject);
 
 		Device.matrices_previous[0] = Device.matrices[0];
 		Device.matrices_previous[1] = Device.matrices[1];
@@ -954,17 +964,6 @@ void CRenderDevice::on_idle()
 		mView_saved = mView;
 		mProject_saved = mProject;
 		STOP_PROFILE;
-
-		// Sync barrier: join Frame N-1 Render Thread.
-		FlushRenderThread();
-
-		if (m_rt_needs_reset.exchange(false, std::memory_order_acq_rel))
-		{
-			Reset();
-			return;
-		}
-
-		m_pRender->SetCacheXform(mView, mProject);
 
 		// Safe sync window: Render Thread is quiescent. Drain deferred deletions from Frame N-1.
 		if (Device.ModelDefferClear)
