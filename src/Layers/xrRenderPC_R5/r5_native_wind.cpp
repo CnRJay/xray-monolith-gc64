@@ -173,9 +173,10 @@ void CNativeWindField::Update(const SR5ViewContext& vc, bool allowAsyncCompute, 
 	}
 	cb.vParams.set(dt, ps_r4_native_wind_strength, vc.fRainDensity, float(activeShocks));
 
-	const float gustWave = 0.85f
-		+ 0.25f * sinf(vc.fTimeSec * 0.47f + vc.vCameraPos.x * 0.015f)
-		+ 0.15f * sinf(vc.fTimeSec * 1.13f + vc.vCameraPos.z * 0.022f);
+	// Smooth time-only atmospheric gust wave (never couple to camera position so foliage MVs stay exact)
+	const float gustWave = 0.92f
+		+ 0.12f * sinf(vc.fTimeSec * 0.35f)
+		+ 0.06f * sinf(vc.fTimeSec * 0.77f);
 	const float liveGust = clampr(gustWave * ps_r4_native_wind_strength + nearbyShockBoost * 0.45f, 0.65f, 2.25f);
 	m_liveGustFactor.store(liveGust, std::memory_order_relaxed);
 

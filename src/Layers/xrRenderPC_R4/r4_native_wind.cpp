@@ -173,10 +173,12 @@ void CNativeWindField::Update(CRenderGraph& rg)
 	}
 	cb.vParams.set(dt, ps_r4_native_wind_strength, vc.fRainDensity, float(activeShocks));
 
-	// Coherent multi-frequency gust wave for grass/tree foliage shaders (cl_wind_params)
-	const float gustWave = 0.85f
-		+ 0.25f * sinf(vc.fTimeSec * 0.47f + vc.vCameraPos.x * 0.015f)
-		+ 0.15f * sinf(vc.fTimeSec * 1.13f + vc.vCameraPos.z * 0.022f);
+	// Smooth time-only atmospheric gust wave for foliage shaders (cl_wind_params).
+	// Never couple to camera position: foliage shaders use the single live wind_params.y for both
+	// current and previous frame positions, so camera-coupled gusts break tree motion vectors.
+	const float gustWave = 0.92f
+		+ 0.12f * sinf(vc.fTimeSec * 0.35f)
+		+ 0.06f * sinf(vc.fTimeSec * 0.77f);
 	const float liveGust = clampr(gustWave * ps_r4_native_wind_strength + nearbyShockBoost * 0.45f, 0.65f, 2.25f);
 	m_liveGustFactor.store(liveGust, std::memory_order_relaxed);
 
