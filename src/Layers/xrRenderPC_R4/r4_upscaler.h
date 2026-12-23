@@ -252,10 +252,11 @@ public:
 		{
 			ID3D11Texture2D* mvTex = nullptr;
 			ID3D11Texture2D* reactTex = nullptr;
+			ID3D11Texture2D* compTex = nullptr;
 			ID3D11Texture2D* outTex = nullptr;
 			ID3D11ShaderResourceView* outSrv = nullptr;
 
-			if (nativeGfx->PrepareUpscalerMotionVectors(in.posSrv, in.motionVecSrv, in.renderWidth, in.renderHeight, in.msaa, &mvTex, &reactTex) &&
+			if (nativeGfx->PrepareUpscalerMotionVectors(in.posSrv, in.motionVecSrv, in.renderWidth, in.renderHeight, in.msaa, &mvTex, &reactTex, &compTex) &&
 				nativeGfx->EnsureUpscaleOutput(in.displayWidth, in.displayHeight, in.isHDR, &outTex, &outSrv))
 			{
 				const auto& RV = Device.m_rt_view;
@@ -268,6 +269,7 @@ public:
 				fsr.depthTex = in.depthTex;
 				fsr.motionVecTex = mvTex;
 				fsr.reactiveMaskTex = reactTex;
+				fsr.transparencyAndCompositionTex = compTex;
 				fsr.renderWidth = in.renderWidth;
 				fsr.renderHeight = in.renderHeight;
 				fsr.displayWidth = in.displayWidth;

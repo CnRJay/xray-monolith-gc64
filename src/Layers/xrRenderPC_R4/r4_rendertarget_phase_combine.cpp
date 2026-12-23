@@ -726,7 +726,21 @@ void CRenderTarget::phase_combine()
 	const bool lean_glass = (ps_r__pp_lean != 0) && !gen0_dirty;
 	if (RImplementation.o.ssfx_glass && lean_glass)
 		svp_stats_lean_flags |= svp_stats::LEAN_GLASS;
-	if ((RImplementation.o.ssfx_glass && !lean_glass) || want_fwd_particle_lights)
+	const bool need_upscaler_reactive_delta = (this == RImplementation.TargetMain && !svp_pass && !_menu_pp
+		&& !RImplementation.o.dx10_msaa && ps_r4_upscaler >= 2
+		&& CNativeUpscalerManager::Instance().IsHardwareUpscalerActive(ps_r4_upscaler)
+		&& m_native_gfx && rt_Generic_temp && rt_Generic_0);
+	const bool do_copy_scene_water = ((RImplementation.o.ssfx_glass && !lean_glass) || want_fwd_particle_lights);
+	if (need_upscaler_reactive_delta && do_copy_scene_water)
+	{
+		// Capture SSR reflections, water surface, and rain streak delta BEFORE rt_Generic_temp is refreshed
+		m_native_gfx->AccumulateUpscalerReactiveDelta(
+			rt_Generic_temp->pTexture->get_SRView(),
+			rt_Generic_0->pTexture->get_SRView(),
+			Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
+			0.045f, 0.90f, 0.72f, false);
+	}
+	if (do_copy_scene_water)
 	{
 		PIX_EVENT(copy_scene_water);
 		svp_copy_begin(SVP_CP_SCENE, rt_copy_bytes(rt_Generic_temp));
@@ -779,6 +793,17 @@ void CRenderTarget::phase_combine()
 		if (_menu_pp && g_pGamePersistent) g_pGamePersistent->OnRenderPPUI_main(); // PP-UI
 	}
 	tm_end(svp_stats::SEC_C_FWD);
+
+	// Capture forward-rendered particles (fire, smoke, gunsmoke, sparks, muzzle flashes, anomalies, glass)
+	// before volumetric fog and LUT grading so DLSS / FSR 3.1 reactive masks stay clean and ghost-free.
+	if (need_upscaler_reactive_delta)
+	{
+		m_native_gfx->AccumulateUpscalerReactiveDelta(
+			rt_Generic_temp->pTexture->get_SRView(),
+			rt_Generic_0->pTexture->get_SRView(),
+			Device.m_rt_view.dwWidth, Device.m_rt_view.dwHeight,
+			0.025f, 1.65f, 0.95f, do_copy_scene_water);
+	}
 
 	//	Igor: for volumetric lights
 	//	combine light volume here

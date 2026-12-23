@@ -317,11 +317,18 @@ void CNativeGraphics::Destroy()
 	_RELEASE(m_upscaleReactUav);
 	_RELEASE(m_upscaleReactSrv);
 	_RELEASE(m_upscaleReactTex);
+	_RELEASE(m_upscaleCompUav);
+	_RELEASE(m_upscaleCompSrv);
+	_RELEASE(m_upscaleCompTex);
+	_RELEASE(m_upscaleDeltaUav);
+	_RELEASE(m_upscaleDeltaSrv);
+	_RELEASE(m_upscaleDeltaTex);
 	_RELEASE(m_upscaleOutUav);
 	_RELEASE(m_upscaleOutSrv);
 	_RELEASE(m_upscaleOutTex);
 	m_upscaleInW = m_upscaleInH = 0;
 	m_upscaleOutW = m_upscaleOutH = 0;
+	m_upscaleDeltaValidThisFrame = false;
 
 	_RELEASE(m_histUav);
 	_RELEASE(m_histBuf);
@@ -358,6 +365,7 @@ void CNativeGraphics::Destroy()
 	_RELEASE(m_csTaaMsaa);
 	_RELEASE(m_csMvPrepare);
 	_RELEASE(m_csMvPrepareMsaa);
+	_RELEASE(m_csReactiveDelta);
 	_RELEASE(m_psRcasApply);
 	_RELEASE(m_psRcasApplyMsaa);
 	_RELEASE(m_psPosHeatUpscale);
@@ -503,6 +511,7 @@ bool CNativeGraphics::ShareImmutableFrom(const CNativeGraphics* master)
 	addRefCopy(m_csTaaMsaa, master->m_csTaaMsaa);
 	addRefCopy(m_csMvPrepare, master->m_csMvPrepare);
 	addRefCopy(m_csMvPrepareMsaa, master->m_csMvPrepareMsaa);
+	addRefCopy(m_csReactiveDelta, master->m_csReactiveDelta);
 	addRefCopy(m_psRcasApply, master->m_psRcasApply);
 	addRefCopy(m_psRcasApplyMsaa, master->m_psRcasApplyMsaa);
 	addRefCopy(m_psPosHeatUpscale, master->m_psPosHeatUpscale);
@@ -654,6 +663,7 @@ bool CNativeGraphics::EnsureShaders()
 		!loadCS("native_taa.cs", msaaMacros, &m_csTaaMsaa) ||
 		!loadCS("native_mv_prepare.cs", pBaseMacros, &m_csMvPrepare) ||
 		!loadCS("native_mv_prepare.cs", msaaMacros, &m_csMvPrepareMsaa) ||
+		!loadCS("native_reactive_delta.cs", pBaseMacros, &m_csReactiveDelta) ||
 		!loadCS("native_bloom_down.cs", pBaseMacros, &m_csBloomDown) ||
 		!loadCS("native_bloom_up.cs", pBaseMacros, &m_csBloomUp) ||
 		!loadCS("native_histogram_build.cs", pBaseMacros, &m_csHistBuild) ||
@@ -2202,18 +2212,15 @@ bool CNativeGraphics::DispatchAndExportHistogramExposure(ID3D11ShaderResourceVie
 	return true;
 }
 
-bool CNativeGraphics::PrepareUpscalerMotionVectors(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* rawMvSrv,
-	u32 renderW, u32 renderH, bool msaa,
-	ID3D11Texture2D** outMvTex, ID3D11Texture2D** outReactTex)
+void CNativeGraphics::AccumulateUpscalerReactiveDelta(ID3D11ShaderResourceView* preSrv, ID3D11ShaderResourceView* postSrv,
+	u32 renderW, u32 renderH, float threshold, float scale, float maxCap, bool accumulate)
 {
-	if (outMvTex) *outMvTex = nullptr;
-	if (outReactTex) *outReactTex = nullptr;
-	if (!posSrv || !HW.pDevice || !HW.pContext || renderW == 0 || renderH == 0)
-		return false;
-	if (!EnsureShaders() || !m_csMvPrepare)
-		return false;
+	if (!preSrv || !postSrv || !HW.pDevice || !HW.pContext || renderW == 0 || renderH == 0)
+		return;
+	if (!EnsureShaders() || !m_csReactiveDelta)
+		return;
 
-	if (m_upscaleInW != renderW || m_upscaleInH != renderH || !m_upscaleMvTex || !m_upscaleReactTex)
+	if (m_upscaleInW != renderW || m_upscaleInH != renderH || !m_upscaleDeltaTex || !m_upscaleMvTex || !m_upscaleReactTex || !m_upscaleCompTex)
 	{
 		_RELEASE(m_upscaleMvUav);
 		_RELEASE(m_upscaleMvSrv);
@@ -2221,11 +2228,20 @@ bool CNativeGraphics::PrepareUpscalerMotionVectors(ID3D11ShaderResourceView* pos
 		_RELEASE(m_upscaleReactUav);
 		_RELEASE(m_upscaleReactSrv);
 		_RELEASE(m_upscaleReactTex);
+		_RELEASE(m_upscaleCompUav);
+		_RELEASE(m_upscaleCompSrv);
+		_RELEASE(m_upscaleCompTex);
+		_RELEASE(m_upscaleDeltaUav);
+		_RELEASE(m_upscaleDeltaSrv);
+		_RELEASE(m_upscaleDeltaTex);
 		m_upscaleInW = 0;
 		m_upscaleInH = 0;
+		m_upscaleDeltaValidThisFrame = false;
 
 		if (!CreateTex2DUavSrv(renderW, renderH, DXGI_FORMAT_R16G16_FLOAT, &m_upscaleMvTex, &m_upscaleMvSrv, &m_upscaleMvUav) ||
-			!CreateTex2DUavSrv(renderW, renderH, DXGI_FORMAT_R8_UNORM, &m_upscaleReactTex, &m_upscaleReactSrv, &m_upscaleReactUav))
+			!CreateTex2DUavSrv(renderW, renderH, DXGI_FORMAT_R8_UNORM, &m_upscaleReactTex, &m_upscaleReactSrv, &m_upscaleReactUav) ||
+			!CreateTex2DUavSrv(renderW, renderH, DXGI_FORMAT_R8_UNORM, &m_upscaleCompTex, &m_upscaleCompSrv, &m_upscaleCompUav) ||
+			!CreateTex2DUavSrv(renderW, renderH, DXGI_FORMAT_R8_UNORM, &m_upscaleDeltaTex, &m_upscaleDeltaSrv, &m_upscaleDeltaUav))
 		{
 			_RELEASE(m_upscaleMvUav);
 			_RELEASE(m_upscaleMvSrv);
@@ -2233,6 +2249,92 @@ bool CNativeGraphics::PrepareUpscalerMotionVectors(ID3D11ShaderResourceView* pos
 			_RELEASE(m_upscaleReactUav);
 			_RELEASE(m_upscaleReactSrv);
 			_RELEASE(m_upscaleReactTex);
+			_RELEASE(m_upscaleCompUav);
+			_RELEASE(m_upscaleCompSrv);
+			_RELEASE(m_upscaleCompTex);
+			_RELEASE(m_upscaleDeltaUav);
+			_RELEASE(m_upscaleDeltaSrv);
+			_RELEASE(m_upscaleDeltaTex);
+			return;
+		}
+		m_upscaleInW = renderW;
+		m_upscaleInH = renderH;
+	}
+
+	PIX_EVENT(NATIVE_UPSCALER_REACTIVE_DELTA);
+
+	m_cbData.vScreenParams.set(float(renderW), float(renderH), 1.0f / float(renderW), 1.0f / float(renderH));
+	m_cbData.vMisc.set(threshold, scale, maxCap, (accumulate && m_upscaleDeltaValidThisFrame) ? 1.0f : 0.0f);
+	UploadFrameCB();
+
+	ID3D11RenderTargetView* oldRtvs[8]{};
+	ID3D11DepthStencilView* oldDsv = nullptr;
+	HW.pContext->OMGetRenderTargets(8, oldRtvs, &oldDsv);
+	ID3D11RenderTargetView* nullRtvs[8]{};
+	HW.pContext->OMSetRenderTargets(8, nullRtvs, nullptr);
+
+	ID3D11ShaderResourceView* srvs[2] = { preSrv, postSrv };
+	HW.pContext->CSSetShader(m_csReactiveDelta, nullptr, 0);
+	HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
+	HW.pContext->CSSetShaderResources(0, 2, srvs);
+	HW.pContext->CSSetUnorderedAccessViews(0, 1, &m_upscaleDeltaUav, nullptr);
+	HW.pContext->Dispatch((renderW + 7u) / 8u, (renderH + 7u) / 8u, 1u);
+	UnbindComputeSlots();
+
+	HW.pContext->OMSetRenderTargets(8, oldRtvs, oldDsv);
+	for (auto* rtv : oldRtvs) _RELEASE(rtv);
+	_RELEASE(oldDsv);
+
+	m_upscaleDeltaValidThisFrame = true;
+}
+
+bool CNativeGraphics::PrepareUpscalerMotionVectors(ID3D11ShaderResourceView* posSrv, ID3D11ShaderResourceView* rawMvSrv,
+	u32 renderW, u32 renderH, bool msaa,
+	ID3D11Texture2D** outMvTex, ID3D11Texture2D** outReactTex, ID3D11Texture2D** outCompTex)
+{
+	if (outMvTex) *outMvTex = nullptr;
+	if (outReactTex) *outReactTex = nullptr;
+	if (outCompTex) *outCompTex = nullptr;
+	if (!posSrv || !HW.pDevice || !HW.pContext || renderW == 0 || renderH == 0)
+		return false;
+	if (!EnsureShaders() || !m_csMvPrepare)
+		return false;
+
+	if (m_upscaleInW != renderW || m_upscaleInH != renderH || !m_upscaleMvTex || !m_upscaleReactTex || !m_upscaleCompTex || !m_upscaleDeltaTex)
+	{
+		_RELEASE(m_upscaleMvUav);
+		_RELEASE(m_upscaleMvSrv);
+		_RELEASE(m_upscaleMvTex);
+		_RELEASE(m_upscaleReactUav);
+		_RELEASE(m_upscaleReactSrv);
+		_RELEASE(m_upscaleReactTex);
+		_RELEASE(m_upscaleCompUav);
+		_RELEASE(m_upscaleCompSrv);
+		_RELEASE(m_upscaleCompTex);
+		_RELEASE(m_upscaleDeltaUav);
+		_RELEASE(m_upscaleDeltaSrv);
+		_RELEASE(m_upscaleDeltaTex);
+		m_upscaleInW = 0;
+		m_upscaleInH = 0;
+		m_upscaleDeltaValidThisFrame = false;
+
+		if (!CreateTex2DUavSrv(renderW, renderH, DXGI_FORMAT_R16G16_FLOAT, &m_upscaleMvTex, &m_upscaleMvSrv, &m_upscaleMvUav) ||
+			!CreateTex2DUavSrv(renderW, renderH, DXGI_FORMAT_R8_UNORM, &m_upscaleReactTex, &m_upscaleReactSrv, &m_upscaleReactUav) ||
+			!CreateTex2DUavSrv(renderW, renderH, DXGI_FORMAT_R8_UNORM, &m_upscaleCompTex, &m_upscaleCompSrv, &m_upscaleCompUav) ||
+			!CreateTex2DUavSrv(renderW, renderH, DXGI_FORMAT_R8_UNORM, &m_upscaleDeltaTex, &m_upscaleDeltaSrv, &m_upscaleDeltaUav))
+		{
+			_RELEASE(m_upscaleMvUav);
+			_RELEASE(m_upscaleMvSrv);
+			_RELEASE(m_upscaleMvTex);
+			_RELEASE(m_upscaleReactUav);
+			_RELEASE(m_upscaleReactSrv);
+			_RELEASE(m_upscaleReactTex);
+			_RELEASE(m_upscaleCompUav);
+			_RELEASE(m_upscaleCompSrv);
+			_RELEASE(m_upscaleCompTex);
+			_RELEASE(m_upscaleDeltaUav);
+			_RELEASE(m_upscaleDeltaSrv);
+			_RELEASE(m_upscaleDeltaTex);
 			return false;
 		}
 		m_upscaleInW = renderW;
@@ -2251,6 +2353,7 @@ bool CNativeGraphics::PrepareUpscalerMotionVectors(ID3D11ShaderResourceView* pos
 	m_cbData.mPrevViewProj = prevVp;
 	m_cbData.vScreenParams.set(float(renderW), float(renderH), 1.0f / float(renderW), 1.0f / float(renderH));
 	m_cbData.vProjParams.set(RV.mProject._11, RV.mProject._22, RV.mProject._31, RV.mProject._32);
+	m_cbData.vMisc.z = m_upscaleDeltaValidThisFrame ? 1.0f : 0.0f;
 	m_cbData.vMisc.w = RV.pda_3d_active ? 1.0f : 0.0f;
 	UploadFrameCB();
 
@@ -2260,12 +2363,12 @@ bool CNativeGraphics::PrepareUpscalerMotionVectors(ID3D11ShaderResourceView* pos
 	ID3D11RenderTargetView* nullRtvs[8]{};
 	HW.pContext->OMSetRenderTargets(8, nullRtvs, nullptr);
 
-	ID3D11ShaderResourceView* srvs[2] = { posSrv, rawMvSrv };
-	ID3D11UnorderedAccessView* uavs[2] = { m_upscaleMvUav, m_upscaleReactUav };
+	ID3D11ShaderResourceView* srvs[3] = { posSrv, rawMvSrv, m_upscaleDeltaValidThisFrame ? m_upscaleDeltaSrv : nullptr };
+	ID3D11UnorderedAccessView* uavs[3] = { m_upscaleMvUav, m_upscaleReactUav, m_upscaleCompUav };
 	HW.pContext->CSSetShader(msaa ? m_csMvPrepareMsaa : m_csMvPrepare, nullptr, 0);
 	HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
-	HW.pContext->CSSetShaderResources(0, 2, srvs);
-	HW.pContext->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
+	HW.pContext->CSSetShaderResources(0, 3, srvs);
+	HW.pContext->CSSetUnorderedAccessViews(0, 3, uavs, nullptr);
 	HW.pContext->Dispatch((renderW + 7u) / 8u, (renderH + 7u) / 8u, 1u);
 	UnbindComputeSlots();
 
@@ -2273,8 +2376,11 @@ bool CNativeGraphics::PrepareUpscalerMotionVectors(ID3D11ShaderResourceView* pos
 	for (auto* rtv : oldRtvs) _RELEASE(rtv);
 	_RELEASE(oldDsv);
 
+	m_upscaleDeltaValidThisFrame = false;
+
 	if (outMvTex) *outMvTex = m_upscaleMvTex;
 	if (outReactTex) *outReactTex = m_upscaleReactTex;
+	if (outCompTex) *outCompTex = m_upscaleCompTex;
 	return true;
 }
 

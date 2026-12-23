@@ -11,6 +11,7 @@ struct SFsr3DispatchInputs
 	ID3D11Texture2D* depthTex = nullptr;
 	ID3D11Texture2D* motionVecTex = nullptr;
 	ID3D11Texture2D* reactiveMaskTex = nullptr;
+	ID3D11Texture2D* transparencyAndCompositionTex = nullptr;
 
 	u32 renderWidth = 0;
 	u32 renderHeight = 0;
