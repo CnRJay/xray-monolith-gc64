@@ -22,13 +22,23 @@ BOOL r_optimize_calculate_bones = TRUE;
 
 class IRenderable;
 
+// skeleton updates running on this thread, bone callbacks can query other skeletons
+static thread_local u32 s_calc_depth = 0;
+
 void CKinematics::CalculateBones(BOOL bForceExact)
 {
 	PROF_EVENT("CKinematics::CalculateBones", PROF_CAT(Animation));
 	// early out.
 	// check if the info is still relevant
 	// skip all the computations - assume nothing changes in a small period of time :)
-	if (RDEVICE.dwTimeGlobal == UCalc_Time) return; // early out for "fast" update
+	if (RDEVICE.dwTimeGlobal == UCalc_Time) // early out for "fast" update
+	{
+		// another thread is still writing this pose, wait for it
+		// never wait from inside another skeleton's update, two of them could wait on each other
+		if (UCalc_Busy && !s_calc_depth)
+			xrCriticalSectionGuard g(UCalc_Mutex);
+		return;
+	}
 
 	// demonized: reduce calculate bones updates when the object is far away and not in frustum
 	// Available only if can get parent xform
@@ -139,6 +149,7 @@ void CKinematics::CalculateBones(BOOL bForceExact)
 	UpdateCallback update_cb = nullptr;
 	{
 		xrCriticalSectionGuard g(UCalc_Mutex);
+		if (RDEVICE.dwTimeGlobal == UCalc_Time) return; // another thread finished it while we waited
 		if (!bForceExact && (RDEVICE.dwTimeGlobal < (UCalc_Time + UCalc_Interval * update_rate_k))) return; // early out for "slow" update
 		if (Update_Visibility) Visibility_Update();
 
@@ -146,6 +157,8 @@ void CKinematics::CalculateBones(BOOL bForceExact)
 		// here we have either:
 		//	1:	timeout elapsed
 		//	2:	exact computation required
+		++s_calc_depth;
+		UCalc_Busy = true;
 		UCalc_Time = RDEVICE.dwTimeGlobal;
 
 		// exact computation
@@ -189,6 +202,8 @@ void CKinematics::CalculateBones(BOOL bForceExact)
 		else
 			UCalc_ThisFrame = false;
 
+		UCalc_Busy = false;
+		--s_calc_depth;
 		update_cb = Update_Callback;
 	}
 	if (update_cb) update_cb(this);

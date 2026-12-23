@@ -167,7 +167,8 @@ protected:
 	accel* bone_map_P; // bones  associations	(shared)	- sorted by name-pointer
 
 	BOOL Update_Visibility;
-	u32 UCalc_Time;
+	std::atomic<u32> UCalc_Time;
+	std::atomic<bool> UCalc_Busy{false}; // UCalc_Time is stamped but the bones are still being written
 	s32 UCalc_Visibox;
 	u32 Visibox_frame = 0;
 	bool UCalc_ThisFrame;
