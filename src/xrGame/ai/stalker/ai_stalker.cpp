@@ -606,6 +606,10 @@ void CAI_Stalker::reload(LPCSTR section)
 
 void CAI_Stalker::Die(CObject* who)
 {
+	m_flinch_angles.set(0.f, 0.f, 0.f);
+	m_flinch_vel.set(0.f, 0.f, 0.f);
+	m_flinch_last_time = 0;
+
 	movement().on_death();
 
 	notify_on_wounded_or_killed(who);
@@ -1670,8 +1674,11 @@ void CAI_Stalker::apply_hit_flinch(const Fvector& world_dir, float hit_power, u1
 {
 	if (!g_ai_hit_flinch || !g_Alive() || wounded())
 		return;
-	if (!_valid(world_dir) || !_valid(hit_power) || hit_power <= EPS_S || world_dir.square_magnitude() < EPS_S)
+	if (!_valid(world_dir) || !_valid(hit_power) || !_valid(XFORM()) || hit_power <= EPS_S || world_dir.square_magnitude() < EPS_S)
 		return;
+
+	const bool was_idle = (m_flinch_last_time == 0) ||
+		(m_flinch_angles.square_magnitude() < 1e-7f && m_flinch_vel.square_magnitude() < 1e-7f);
 
 	Fvector dir = world_dir;
 	dir.normalize();
@@ -1721,11 +1728,20 @@ void CAI_Stalker::apply_hit_flinch(const Fvector& world_dir, float hit_power, u1
 	clamp(m_flinch_vel.x, -kMaxVel, kMaxVel);
 	clamp(m_flinch_vel.y, -kMaxVel, kMaxVel);
 	clamp(m_flinch_vel.z, -kMaxVel, kMaxVel);
-	m_flinch_last_time = Device.dwTimeGlobal;
+	if (was_idle)
+		m_flinch_last_time = Device.dwTimeGlobal;
 }
 
 void CAI_Stalker::update_hit_flinch()
 {
+	if (!_valid(m_flinch_angles) || !_valid(m_flinch_vel))
+	{
+		m_flinch_angles.set(0.f, 0.f, 0.f);
+		m_flinch_vel.set(0.f, 0.f, 0.f);
+		m_flinch_last_time = Device.dwTimeGlobal;
+		return;
+	}
+
 	if (m_flinch_angles.square_magnitude() < 1e-7f && m_flinch_vel.square_magnitude() < 1e-7f)
 	{
 		m_flinch_angles.set(0.f, 0.f, 0.f);
@@ -1765,8 +1781,8 @@ void CAI_Stalker::BoneCallback(CBoneInstance* B)
 	self->LookAtActor(B);
 	if (g_ai_hit_flinch && self->g_Alive() && !self->wounded() && _valid(B->mTransform))
 	{
-		const Fvector& flinch = self->hit_flinch_angles();
-		if (flinch.square_magnitude() > 1e-6f)
+		const Fvector flinch = self->hit_flinch_angles();
+		if (_valid(flinch) && flinch.square_magnitude() > 1e-6f)
 		{
 			Fvector a;
 			a.mul(flinch, 0.55f);

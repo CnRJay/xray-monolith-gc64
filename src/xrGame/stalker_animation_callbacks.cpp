@@ -25,8 +25,8 @@ static IC void apply_bone_hit_flinch(CBoneInstance* bone, const callback_params*
 	const CAI_Stalker* st = parameter->m_object;
 	if (!st->g_Alive() || st->wounded())
 		return;
-	const Fvector& flinch = st->hit_flinch_angles();
-	if (flinch.square_magnitude() <= 1e-6f)
+	const Fvector flinch = st->hit_flinch_angles();
+	if (!_valid(flinch) || flinch.square_magnitude() <= 1e-6f)
 		return;
 
 	Fvector a;
