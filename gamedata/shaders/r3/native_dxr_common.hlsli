@@ -689,18 +689,15 @@ float3 DxrEvaluateHitSurface(
         }
     }
 
-    // 3. SHARC Multi-Bounce World-Space Radiance Cache (true multi-bounce; no fake outdoor glow inside rooms!)
+    // Pure physical direct exitant radiance (shadowed Sun + shadowed dynamic lights ONLY —
+    // ZERO fake outdoor sky fallback so dark interiors never glow cyan/grey when off-screen!).
+    float3 directRad = albedo * directIrr;
+
+    // Combine with SHARC multi-bounce exitant radiance when available (SHARC already stores
+    // exitant L_o = albedo * (direct + indirect), so take max() without double-multiplying albedo!)
     float4 sharc = DxrSharcQuery(hitWorldPos, hitN, scene);
-    float sharcConf = saturate(sharc.w * 2.5f);
-    float3 indirectIrr = sharc.rgb;
-
-    // 4. Cold-cache fallback ONLY until SHARC populates this cell (prevents black flash on first frame)
-    float3 coldFallback = (scene.vSunColorUnder.w < 0.5f)
-        ? (DxrSampleSkyDomeIrradiance(hitN, scene) * 0.25f)
-        : (scene.vAmbColorRot.rgb * 0.15f);
-    float3 bounceIrr = lerp(coldFallback, indirectIrr, sharcConf);
-
-    float3 totalRad = albedo * (directIrr + bounceIrr);
+    float3 cachedRad = sharc.rgb * saturate(sharc.w * 2.5f);
+    float3 totalRad = max(directRad, cachedRad);
     return clamp(totalRad, 0.0f, 8.0f);
 }
 

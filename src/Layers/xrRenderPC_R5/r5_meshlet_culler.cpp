@@ -176,6 +176,33 @@ namespace
 		return true;
 	}
 
+	// DXR BLAS opaque solid filter: accepts two-sided solid roofs/walls/planks (CullMode=NONE)
+	// while strictly excluding glass, water, decals, and forward alpha-blended meshes.
+	bool VisualIsOpaqueSolidForDxr(const dxRender_Visual* fv)
+	{
+		if (!fv || !fv->shader)
+			return false;
+		ShaderElement* E = fv->shader->E[0]._get();
+		if (!E || E->passes.empty())
+			return false;
+		if (E->flags.iPriority > 0 || E->flags.bStrictB2F || E->flags.bDistort)
+			return false;
+		SPass* P = E->passes[0]._get();
+		if (!P)
+			return false;
+		if (P->vs && P->vs->cName.size() && strstr(P->vs->cName.c_str(), "aref"))
+			return false;
+		if (P->ps && P->ps->cName.size() && strstr(P->ps->cName.c_str(), "aref"))
+			return false;
+		if (P->state && P->state->state)
+		{
+			const auto& desc = P->state->state->GetDesc();
+			if (desc.blend.RenderTarget[0].BlendEnable)
+				return false;
+		}
+		return true;
+	}
+
 	// Upload static structured buffer via synchronous immediate staging (safe during level_Load when !IsFrameActive)
 	bool UploadStaticStructuredBuffer(
 		xrDX12::CDx12NativeBuffer& buf,
@@ -913,7 +940,7 @@ void CMeshletManagerDX12::BuildFromVisuals(
 				continue;
 
 			const bool isAlphaFoliage = VisualIsAlphaTestedFoliage(baseV);
-			const bool isOpaqueSolid = (!isAlphaFoliage && VisualIsOpaqueSolidForHwShadow(baseV));
+			const bool isOpaqueSolid = (!isAlphaFoliage && VisualIsOpaqueSolidForDxr(baseV));
 			if (!isOpaqueSolid && !isAlphaFoliage)
 				continue;
 

@@ -216,20 +216,30 @@ void CSUpdate(uint3 id : SV_DispatchThreadID)
     {
         float3 hitWorld = ray.Origin + dir * hitT;
         float3 hitN;
-        float3 hitRad = DxrEvaluateHitSurface(
+        // Pure physical direct exitant radiance at hit point (shadowed sun + dynamic lights, ZERO fake sky!)
+        float3 hitDirectRad = DxrEvaluateHitSurface(
             tlas, hitInst, hitPrim, hitBary, hitWorldToObj, hitWorld, dir, hitT,
             g_scene, smpLinearWrap, true, hitN);
-        // Infinite-bounce feedback from previous resolved SHARC cell at hit point (clamped for energy conservation)
-        float4 prevHit = SharcQueryPrevious(hitWorld, hitN, sharcHash, sharcResolvedSrv);
-        float3 multiHitRad = clamp(hitRad + prevHit.rgb * (0.45f * saturate(prevHit.w * 2.0f)), 0.0f, 8.0f);
-        SharcDeposit(hitWorld, hitN, multiHitRad, g_frameIndex, sharcHash, sharcAccum);
 
-        // Deposit 1st+ bounce irradiance onto originating on-screen surface too
-        liveRad = clamp(liveRad + albedo * multiHitRad, 0.0f, 8.0f);
+        // Energy-conserving rendering equation: L_o(P) = L_direct(P) + albedo(P) * L_o(B)
+        // where L_o(B) combines B's live direct radiance with its previous-frame multi-bounce SHARC cache.
+        float4 prevHit = SharcQueryPrevious(hitWorld, hitN, sharcHash, sharcResolvedSrv);
+        float3 prevHitRad = prevHit.rgb * saturate(prevHit.w * 2.5f);
+        float3 hitExitant = max(hitDirectRad, prevHitRad);
+
+        // Seed off-screen cell ONLY if cold or directly illuminated (never overwrite multi-bounce indirect cells
+        // with a dark direct-only sample, and never inject fake sky into dark rooms!)
+        float hitDirectLum = dot(hitDirectRad, float3(0.2126f, 0.7152f, 0.0722f));
+        float prevHitLum   = dot(prevHitRad,   float3(0.2126f, 0.7152f, 0.0722f));
+        if (prevHit.w < 0.05f || hitDirectLum > prevHitLum)
+            SharcDeposit(hitWorld, hitN, hitExitant, g_frameIndex, sharcHash, sharcAccum);
+
+        // Deposit physically energy-conserving bounce onto originating on-screen surface
+        liveRad = clamp(liveRad + albedo * hitExitant, 0.0f, 8.0f);
     }
     else
     {
-        // Ray escaped to open sky: deposit true live Atmospherics sky irradiance onto originating surface!
+        // Ray escaped to open sky (outdoors or through a window!): deposit real live sky irradiance!
         float3 skyIrr = DxrSampleSkyDomeIrradiance(dir, g_scene);
         liveRad = clamp(liveRad + albedo * skyIrr, 0.0f, 8.0f);
     }
@@ -267,9 +277,9 @@ void CSResolve(uint3 id : SV_DispatchThreadID)
         float nextW = min(prev.w + 0.25f, 1.0f);
         sharcResolved[idx] = float4(clamp(nextRad, 0.0f, 8.0f), nextW);
     }
-    else if (age > 45u)
+    else if (age > 360u)
     {
-        // Evict stale cells so open-addressing stays fast and responsive when moving across the map
+        // Evict stale cells after ~3-4 seconds so looking up/down in an interior never loses room cache
         sharcHash[idx] = uint2(0u, 0u);
         sharcResolved[idx] = float4(0.0f, 0.0f, 0.0f, 0.0f);
     }

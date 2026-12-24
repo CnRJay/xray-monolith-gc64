@@ -192,7 +192,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
             float3 bounceRad = float3(0.0f, 0.0f, 0.0f);
             bool gotScreen = false;
 
-            // 1. Check on-screen live direct + emissive radiance (vivid 1st-bounce color bleed!)
+            // 1. Check on-screen live direct + SHARC exitant radiance (view-independent parity with off-screen!)
             float3 hitView = mul(float4(hitWorld, 1.0f), mView).xyz;
             if (hitView.z > 0.2f)
             {
@@ -206,18 +206,23 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                         float3 hitAlbedo = pow(saturate(colTex.SampleLevel(smpLinear, proj.xy, 0.0f).rgb), 2.2f);
                         bool isPbrAccum = ((g_flags & 3u) != 0u);
                         float3 directHitRad = isPbrAccum ? hitAccum : (hitAlbedo * hitAccum);
-                        // Also add SHARC multi-bounce + sky bounce at the on-screen hit point!
-                        float4 hitSharc = DxrSharcQuery(hitWorld, -dir, g_scene);
-                        float3 multiBounce = hitAlbedo * hitSharc.rgb * saturate(hitSharc.w * 2.0f);
-                        bounceRad = min(max(directHitRad, multiBounce * 0.85f) + multiBounce * 0.35f, float3(5.0f, 5.0f, 5.0f));
+                        // Sample hit surface's actual world normal from G-Buffer so SHARC bucket matches off-screen hits!
+                        float2 hitEncN = posTex.SampleLevel(smpPoint, proj.xy, 0.0f).xy;
+                        float3 hitViewN = DxrUnpackViewNormal(hitEncN, isStereo);
+                        float3 hitWorldN = normalize(mul(float4(hitViewN, 0.0f), mInvView).xyz);
+                        if (dot(hitWorldN, dir) > 0.0f)
+                            hitWorldN = -hitWorldN;
+                        // SHARC already stores exitant radiance L_o = albedo * (direct + indirect): never double-multiply albedo!
+                        float4 hitSharc = DxrSharcQuery(hitWorld, hitWorldN, g_scene);
+                        float3 cachedRad = hitSharc.rgb * saturate(hitSharc.w * 2.5f);
+                        bounceRad = min(max(directHitRad, cachedRad), float3(6.0f, 6.0f, 6.0f));
                         gotScreen = true;
                     }
                 }
             }
 
             // 2. Off-screen DXR hit: SHaRC-first fast path for mid/far hits (>=2.5m) with confident cached radiance
-            //    (avoids redundant albedo texture fetch, 32-light loop, and secondary shadow rays!),
-            //    falling back to full bindless DxrEvaluateHitSurface on near-field (<2.5m) or cold cells.
+            //    (exact same exitant L_o as on-screen hits!), falling back to DxrEvaluateHitSurface on near-field/cold cells.
             if (!gotScreen && g_scene.vSceneFlags.x != 0u)
             {
                 bool gotSharc = false;
@@ -225,7 +230,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                 {
                     float4 cached = DxrQueryHitSurfaceSharc(
                         hitInst, hitPrim, hitBary, hitWorldToObj, hitWorld, dir, g_scene);
-                    if (cached.w >= 0.40f)
+                    if (cached.w >= 0.35f)
                     {
                         bounceRad = cached.rgb;
                         gotSharc = true;
