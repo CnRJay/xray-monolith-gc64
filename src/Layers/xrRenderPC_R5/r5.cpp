@@ -444,7 +444,10 @@ void CRender::OnFrame()
 	{
 		details_reload_pending = false;
 		if (b_loaded)
+		{
+			Device.FlushRenderThread();
 			details_reload(Details);
+		}
 	}
 	if (!Device.IsDecoupledRenderBusy())
 	{
