@@ -150,17 +150,50 @@ void CSoundRender_Core::update(const Fvector& P, const Fvector& D, const Fvector
 	// update EFX
 	if (m_is_supported)
 	{
-		if (bListenerMoved)
+		bool refresh_env = (bListenerMoved != FALSE);
+		m_dynamic_env_timer -= dt_sec;
+		if (psSoundEfxDynamicReverb && !bUserEnvironment && !reverb_overwrite &&
+			(m_dynamic_env_timer <= 0.f || P.distance_to_sqr(m_dynamic_env_pos) > 0.25f))
+		{
+			refresh_env = true;
+		}
+
+		if (refresh_env)
 		{
 			bListenerMoved = FALSE;
 			e_target_ptr = get_environment(P);
 			if (!e_target_ptr)
 				e_target_ptr = &e_identity;
+
+			// Only synthesize dynamic raycasted room reverb when the listener is NOT inside an authored
+			// senvironment reverb zone (preserves X-18/underground/modded reverb zones 100%).
+			const bool has_authored_reverb =
+				bUserEnvironment ||
+				reverb_overwrite ||
+				(e_target_ptr != &e_identity && e_target_ptr->Room > 0.05f);
+
+			if (!has_authored_reverb && psSoundEfxDynamicReverb && geom_MODEL != nullptr)
+			{
+				if (m_dynamic_env_timer <= 0.f || !m_dynamic_env_valid || P.distance_to_sqr(m_dynamic_env_pos) > 0.25f)
+				{
+					m_dynamic_env_valid = update_dynamic_environment(P);
+					m_dynamic_env_pos = P;
+					m_dynamic_env_timer = 0.15f;
+				}
+				if (m_dynamic_env_valid)
+					e_target_ptr = &e_dynamic;
+			}
+			else
+			{
+				m_dynamic_env_valid = false;
+			}
 		}
 
 		// demonized: Interpolate from e_current to 95% of e_target in close to exact time
 		constexpr float percent = 0.95f;
-		float alpha = 1.0f - std::exp(std::log(1.0f - percent) * dt_sec / snd_efx_environment_change_time);
+		float alpha = (snd_efx_environment_change_time > EPS_S)
+			? (1.0f - std::exp(std::log(1.0f - percent) * dt_sec / snd_efx_environment_change_time))
+			: 1.0f;
 		clamp(alpha, 0.f, 1.f);
 		//Msg("interpolating from e_current to e_target %.2f", std::min(e_current.Reverb, e_target_ptr->Reverb) / std::max(e_current.Reverb, e_target_ptr->Reverb));
 		e_current.lerp(e_current, *e_target_ptr, alpha);
@@ -190,6 +223,93 @@ void CSoundRender_Core::update(const Fvector& P, const Fvector& D, const Fvector
 	update_events();
 
 	bLocked = FALSE;
+}
+
+bool CSoundRender_Core::update_dynamic_environment(const Fvector& P)
+{
+	if (!geom_MODEL)
+		return false;
+
+	// 8 hemispherical + cardinal acoustic probe rays (weighted toward ceiling/sky to separate indoor vs outdoor)
+	struct SProbeRay
+	{
+		Fvector dir;
+		float weight;
+	};
+	static const SProbeRay kProbeRays[8] = {
+		{ {  0.000f,  1.000f,  0.000f }, 2.2f }, // straight up (roof/sky test)
+		{ {  0.577f,  0.577f,  0.577f }, 1.2f }, // upper diagonal NE
+		{ { -0.577f,  0.577f,  0.577f }, 1.2f }, // upper diagonal NW
+		{ {  0.000f,  0.707f, -0.707f }, 1.2f }, // upper diagonal S
+		{ {  1.000f,  0.100f,  0.000f }, 1.0f }, // +X wall
+		{ { -1.000f,  0.100f,  0.000f }, 1.0f }, // -X wall
+		{ {  0.000f,  0.100f,  1.000f }, 1.0f }, // +Z wall
+		{ {  0.000f,  0.100f, -1.000f }, 1.0f }, // -Z wall
+	};
+	constexpr float kMaxProbeDist = 28.f;
+
+	float total_weight = 0.f;
+	float hit_weight = 0.f;
+	float dist_sum = 0.f;
+	float sky_hit = 0.f;
+
+	for (int i = 0; i < 8; ++i)
+	{
+		Fvector dir = kProbeRays[i].dir;
+		dir.normalize_safe();
+		total_weight += kProbeRays[i].weight;
+
+#ifdef _EDITOR
+		ETOOLS::ray_options(CDB::OPT_ONLYNEAREST | CDB::OPT_CULL);
+		ETOOLS::ray_query(geom_MODEL, P, dir, kMaxProbeDist);
+		const u32 r_cnt = ETOOLS::r_count();
+		const CDB::RESULT* res = r_cnt ? ETOOLS::r_begin() : nullptr;
+#else
+		geom_DB.ray_options(CDB::OPT_ONLYNEAREST | CDB::OPT_CULL);
+		geom_DB.ray_query(geom_MODEL, P, dir, kMaxProbeDist);
+		const u32 r_cnt = geom_DB.r_count();
+		const CDB::RESULT* res = r_cnt ? geom_DB.r_begin() : nullptr;
+#endif
+		if (res && res->range > 0.1f)
+		{
+			hit_weight += kProbeRays[i].weight;
+			dist_sum += res->range * kProbeRays[i].weight;
+			if (i == 0)
+				sky_hit = 1.f;
+		}
+	}
+
+	const float raw_enclosure = (total_weight > EPS_S) ? (hit_weight / total_weight) : 0.f;
+	// Require roof coverage or substantial surrounding walls so open outdoor courtyards stay dry
+	const float enclosure = clampr((raw_enclosure - 0.30f) / 0.65f, 0.f, 1.f) * (sky_hit > 0.5f ? 1.f : 0.45f);
+	if (enclosure <= 0.02f)
+	{
+		e_dynamic.set_identity();
+		return false;
+	}
+
+	const float avg_dist = (hit_weight > EPS_S) ? clampr(dist_sum / hit_weight, 1.5f, kMaxProbeDist) : 6.f;
+	const float size_t = clampr((avg_dist - 2.f) / (kMaxProbeDist - 2.f), 0.f, 1.f);
+
+	e_dynamic.set_identity();
+	e_dynamic.version = sndenv_ver_extended;
+	// Scale reverb gain gently with enclosure so small wooden shacks stay subtle and concrete halls bloom naturally
+	e_dynamic.Room = clampr(enclosure * (0.28f + 0.24f * size_t), 0.f, 0.55f);
+	e_dynamic.RoomHF = clampr(0.75f - 0.25f * size_t, 0.35f, 0.85f);
+	e_dynamic.RoomLF = 0.85f;
+	e_dynamic.Density = clampr(0.65f + 0.35f * size_t, 0.5f, 1.0f);
+	e_dynamic.EnvironmentDiffusion = clampr(0.70f + 0.25f * enclosure, 0.5f, 1.0f);
+	e_dynamic.DecayTime = clampr(0.45f + 2.15f * size_t, 0.35f, 2.8f);
+	e_dynamic.DecayHFRatio = clampr(0.55f + 0.25f * (1.f - size_t), 0.4f, 0.85f);
+	e_dynamic.DecayLFRatio = 0.90f;
+	e_dynamic.Reflections = clampr(enclosure * (0.45f + 0.35f * (1.f - size_t)), 0.f, 0.90f);
+	e_dynamic.ReflectionsDelay = clampr((avg_dist * 2.f) / 343.f, 0.005f, 0.06f);
+	e_dynamic.Reverb = clampr(enclosure * (0.40f + 0.65f * size_t), 0.f, 1.15f);
+	e_dynamic.ReverbDelay = clampr(0.012f + 0.038f * size_t, 0.01f, 0.06f);
+	e_dynamic.AirAbsorptionHF = 0.994f;
+	e_dynamic.RoomRolloffFactor = 0.f;
+	e_dynamic.clamp();
+	return true;
 }
 
 static u32 g_saved_event_count = 0;
@@ -265,6 +385,8 @@ float CSoundRender_Core::get_occlusion_to(const Fvector& hear_pt, const Fvector&
 		pos.add(snd_pt);
 		dir.sub(pos, hear_pt);
 		float range = dir.magnitude();
+		if (range <= EPS_S)
+			return occ_value;
 		dir.div(range);
 
 #ifdef _EDITOR
@@ -304,6 +426,8 @@ float CSoundRender_Core::get_occlusion(Fvector& P, float R, Fvector* occ)
 	pos.add(P);
 	dir.sub(pos, base);
 	range = dir.magnitude();
+	if (range <= EPS_S)
+		return occ_value;
 	dir.div(range);
 
 	if (0 != geom_MODEL)
@@ -340,6 +464,56 @@ float CSoundRender_Core::get_occlusion(Fvector& P, float R, Fvector* occ)
 				occ[1].set(V[T.verts[1]]);
 				occ[2].set(V[T.verts[2]]);
 				occ_value = psSoundOcclusionScale;
+			}
+		}
+
+		// 3. Multi-ray partial diffraction around doorways/pillars/corners (2 side offsets +/-0.35m)
+		if (psSoundEfxMultiRayOcc && range > 1.5f)
+		{
+			Fvector side;
+			side.set(-dir.z, 0.f, dir.x);
+			const float side_len = side.magnitude();
+			if (side_len > EPS_S)
+			{
+				side.div(side_len);
+				side.mul(0.35f);
+				float occ_sum = occ_value;
+				for (int s = -1; s <= 1; s += 2)
+				{
+					Fvector target_pt;
+					target_pt.mad(P, side, float(s));
+					Fvector sdir;
+					sdir.sub(target_pt, base);
+					const float srange = sdir.magnitude();
+					if (srange <= EPS_S)
+					{
+						occ_sum += 1.f;
+						continue;
+					}
+					sdir.div(srange);
+					float socc = 1.f;
+					float su, sv, sr;
+					if (CDB::TestRayTri(base, sdir, occ, su, sv, sr, true) && sr > 0.f && sr < srange)
+					{
+						socc = psSoundOcclusionScale;
+					}
+					else
+					{
+#ifdef _EDITOR
+						ETOOLS::ray_options(CDB::OPT_ONLYFIRST);
+						ETOOLS::ray_query(geom_MODEL, base, sdir, srange);
+						if (0 != ETOOLS::r_count())
+							socc = psSoundOcclusionScale;
+#else
+						geom_DB.ray_options(CDB::OPT_ONLYFIRST);
+						geom_DB.ray_query(geom_MODEL, base, sdir, srange);
+						if (0 != geom_DB.r_count())
+							socc = psSoundOcclusionScale;
+#endif
+					}
+					occ_sum += socc;
+				}
+				occ_value = occ_sum / 3.f;
 			}
 		}
 	}

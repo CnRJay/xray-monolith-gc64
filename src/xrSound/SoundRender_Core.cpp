@@ -28,6 +28,10 @@ float psSoundVMusicFactor = 1.f;
 int psSoundCacheSizeMB = 256;
 
 float snd_efx_environment_change_time = 1.66f;
+BOOL psSoundEfxOcclusionLpf = TRUE;
+BOOL psSoundEfxDynamicReverb = TRUE;
+BOOL psSoundEfxMultiRayOcc = TRUE;
+int psSoundHrtf = 0;
 
 CSoundRender_Core* SoundRender = nullptr;
 CSound_manager_interface* Sound = nullptr;
@@ -45,6 +49,7 @@ CSoundRender_Core::CSoundRender_Core()
 	s_emitters_u = 0;
 	e_current.set_identity();
 	e_identity.set_identity();
+	e_dynamic.set_identity();
 	e_target_ptr = &e_identity;
 	bListenerMoved = FALSE;
 	bReady = FALSE;
@@ -200,6 +205,9 @@ float CSoundRender_Core::ai_range(int game_type, float max_ai_distance) const
 void CSoundRender_Core::set_geometry_occ(CDB::MODEL* M)
 {
 	geom_MODEL = M;
+	m_dynamic_env_valid = false;
+	m_dynamic_env_timer = 0.f;
+	e_dynamic.set_identity();
 }
 
 void CSoundRender_Core::set_geometry_som(IReader* I)

@@ -1336,6 +1336,10 @@ void CCC_Register()
 	CMD3(CCC_Mask, "snd_acceleration", &psSoundFlags, ss_Hardware);
 	CMD3(CCC_Mask, "snd_efx", &psSoundFlags, ss_EFX);
 	CMD4(CCC_Float, "snd_efx_environment_change_time", &snd_efx_environment_change_time, 0.f, 3.f);
+	CMD4(CCC_Integer, "snd_efx_occlusion_lpf", &psSoundEfxOcclusionLpf, FALSE, TRUE);
+	CMD4(CCC_Integer, "snd_efx_dynamic_reverb", &psSoundEfxDynamicReverb, FALSE, TRUE);
+	CMD4(CCC_Integer, "snd_efx_multiray_occ", &psSoundEfxMultiRayOcc, FALSE, TRUE);
+	CMD4(CCC_Integer, "snd_hrtf", &psSoundHrtf, 0, 2);
 	CMD4(CCC_Integer, "snd_targets", &psSoundTargets, 32, 1024);
 	CMD4(CCC_Integer, "snd_cache_size", &psSoundCacheSizeMB, 8, 256);
 

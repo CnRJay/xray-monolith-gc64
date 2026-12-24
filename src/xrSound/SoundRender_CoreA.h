@@ -76,12 +76,17 @@ public:
 	ALuint effect{};
 	ALuint effectfv{};
 	ALuint slot{};
+	int m_applied_hrtf = -1;
 
 	virtual void update_listener(const Fvector& P, const Fvector& D, const Fvector& N, float dt);
 
-	// EFX Slots
+	// EFX Slots & per-source low-pass filters
 	void LoadEffect();
 	void DestroyEffect();
+	ALuint create_lowpass_filter();
+	void destroy_filter(ALuint& filter);
+	void update_lowpass_filter(ALuint filter, float gain, float gain_hf);
+	void apply_hrtf_mode();
 
 public:
 	CSoundRender_CoreA();

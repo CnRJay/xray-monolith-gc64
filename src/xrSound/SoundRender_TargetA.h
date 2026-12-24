@@ -24,10 +24,17 @@ public:
 	BOOL cache_parameters_valid = FALSE;
 	u32 startup_buffers_queued = 0;
 	ALuint Slot;
+	ALuint m_directFilter = 0;
+	BOOL m_directFilterBound = FALSE;
+	float cache_filter_gainhf = 1.f;
 
 	ALuint buf_block;
 private:
-	void invalidate_parameter_cache() { cache_parameters_valid = FALSE; }
+	void invalidate_parameter_cache()
+	{
+		cache_parameters_valid = FALSE;
+		cache_filter_gainhf = -1.f;
+	}
 	void prepare_block_storage();
 	void queue_initial_buffer();
 	void fill_block(ALuint BufferID, ALuint block_size);

@@ -21,7 +21,12 @@ protected:
 
 	CSoundRender_Environment e_current;
 	CSoundRender_Environment e_identity;
+	CSoundRender_Environment e_dynamic;
 	CSoundRender_Environment* e_target_ptr;
+	Fvector m_dynamic_env_pos = { 0.f, 0.f, 0.f };
+	float m_dynamic_env_timer = 0.f;
+	bool m_dynamic_env_valid = false;
+	bool update_dynamic_environment(const Fvector& P);
 
 public:
 	typedef std::pair<ref_sound_data_ptr, float> event;
