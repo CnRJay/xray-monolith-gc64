@@ -16,6 +16,8 @@
 extern	BOOL death_anim_debug;
 #endif // DEBUG
 
+BOOL g_ph_active_ragdoll = TRUE;
+
 character_shell_control::character_shell_control():
 	m_shot_up_factor(0.f),
 	m_after_death_velocity_factor(1.f),
@@ -23,13 +25,15 @@ character_shell_control::character_shell_control():
 	m_Pred_Time(0.0),
 	m_stuck_time(0.f),
 	m_stuck_anchor_init(false),
-	m_stuck_damped(false)
+	m_stuck_damped(false),
+	m_death_elapsed(kMuscleDecaySec)
 {
 	m_stuck_anchor.set(0.f, 0.f, 0.f);
 }
 
 void character_shell_control::Load(LPCSTR section)
 {
+	m_death_elapsed = kMuscleDecaySec;
 	skel_airr_ang_factor = pSettings->r_float(section, "ph_skeleton_airr_ang_factor");
 	skel_airr_lin_factor = pSettings->r_float(section, "ph_skeleton_airr_lin_factor");
 	hinge_force_factor1 = pSettings->r_float(section, "ph_skeleton_hinger_factor1");
@@ -163,8 +167,24 @@ void character_shell_control::UpdateFrictionAndJointResistanse(CPhysicsShell* sh
 		skel_remain_time = 0;
 	};
 
-	float curr_joint_resistance = hinge_force_factor1 -
-		(skel_remain_time * hinge_force_factor1) / skel_ddelay;
+	float curr_joint_resistance = (skel_ddelay > EPS)
+		? (hinge_force_factor1 - (skel_remain_time * hinge_force_factor1) / skel_ddelay)
+		: hinge_force_factor1;
+
+	if (g_ph_active_ragdoll && sh && sh->isActive() && sh->isEnabled() && m_death_elapsed < kMuscleDecaySec)
+	{
+		if (m_time_delta > 0.f && m_time_delta < 0.5f)
+			m_death_elapsed += m_time_delta;
+
+		if (m_death_elapsed < kMuscleDecaySec)
+		{
+			const float s = clampr(1.f - (m_death_elapsed / kMuscleDecaySec), 0.f, 1.f);
+			const float tone = s * s * (3.f - 2.f * s) * (m_was_wounded ? 0.45f : 1.0f);
+			const float active_resist = _max(hinge_force_factor1, 1.0f) * 3.5f * tone;
+			curr_joint_resistance += active_resist;
+		}
+	}
+
 	sh->set_JointResistance(curr_joint_resistance);
 
 

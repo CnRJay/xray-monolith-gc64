@@ -368,6 +368,7 @@ void CCharacterPhysicsSupport::in_NetDestroy()
 	destroy_animation_collision();
 	DestroyIKController();
 	xr_delete(m_collision_activating_delay);
+	m_character_shell_control.expire_active_ragdoll();
 }
 
 void CCharacterPhysicsSupport::in_NetSave(NET_Packet& P)
@@ -468,6 +469,7 @@ void CCharacterPhysicsSupport::KillHit(SHit& H)
 	//KA->SetUpdateTracksCalback( &tracks_disable_update );
 
 	m_character_shell_control.TestForWounded(m_EntityAlife.XFORM(), m_EntityAlife.Visual()->dcast_PKinematics());
+	m_character_shell_control.reset_active_ragdoll();
 	Fmatrix prev_pose;
 	prev_pose.set(mXFORM);
 
@@ -1483,6 +1485,7 @@ void CCharacterPhysicsSupport::in_Die(bool hit)
 	{
 		if (m_EntityAlife.use_simplified_visual())
 			return;
+		m_character_shell_control.reset_active_ragdoll();
 		ActivateShell(NULL);
 		m_PhysicMovementControl->DestroyCharacter();
 		return;
