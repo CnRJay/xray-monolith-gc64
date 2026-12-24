@@ -1485,7 +1485,8 @@ void CCharacterPhysicsSupport::in_Die(bool hit)
 	{
 		if (m_EntityAlife.use_simplified_visual())
 			return;
-		m_character_shell_control.reset_active_ragdoll();
+		if (!m_pPhysicsShell && m_eState != esDead)
+			m_character_shell_control.reset_active_ragdoll();
 		ActivateShell(NULL);
 		m_PhysicMovementControl->DestroyCharacter();
 		return;

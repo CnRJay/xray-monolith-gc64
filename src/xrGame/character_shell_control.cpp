@@ -26,7 +26,8 @@ character_shell_control::character_shell_control():
 	m_stuck_time(0.f),
 	m_stuck_anchor_init(false),
 	m_stuck_damped(false),
-	m_death_elapsed(kMuscleDecaySec)
+	m_death_elapsed(kMuscleDecaySec),
+	m_ragdoll_started(false)
 {
 	m_stuck_anchor.set(0.f, 0.f, 0.f);
 }
@@ -34,6 +35,7 @@ character_shell_control::character_shell_control():
 void character_shell_control::Load(LPCSTR section)
 {
 	m_death_elapsed = kMuscleDecaySec;
+	m_ragdoll_started = false;
 	skel_airr_ang_factor = pSettings->r_float(section, "ph_skeleton_airr_ang_factor");
 	skel_airr_lin_factor = pSettings->r_float(section, "ph_skeleton_airr_lin_factor");
 	hinge_force_factor1 = pSettings->r_float(section, "ph_skeleton_hinger_factor1");
@@ -156,6 +158,9 @@ void character_shell_control::CalculateTimeDelta()
 
 void character_shell_control::UpdateFrictionAndJointResistanse(CPhysicsShell* sh)
 {
+	if (!sh)
+		return;
+
 	//Преобразование skel_ddelay из кадров в секунды и линейное нарастание сопротивления в джоинтах со временем от момента смерти 
 
 	if (skel_remain_time != 0)
@@ -171,12 +176,15 @@ void character_shell_control::UpdateFrictionAndJointResistanse(CPhysicsShell* sh
 		? (hinge_force_factor1 - (skel_remain_time * hinge_force_factor1) / skel_ddelay)
 		: hinge_force_factor1;
 
-	if (g_ph_active_ragdoll && sh && sh->isActive() && sh->isEnabled() && m_death_elapsed < kMuscleDecaySec)
+	if (m_death_elapsed < kMuscleDecaySec)
 	{
-		if (m_time_delta > 0.f && m_time_delta < 0.5f)
+		if (sh->isActive() && sh->isEnabled())
+			m_ragdoll_started = true;
+
+		if (m_ragdoll_started && m_time_delta > 0.f && m_time_delta < 0.5f)
 			m_death_elapsed += m_time_delta;
 
-		if (m_death_elapsed < kMuscleDecaySec)
+		if (g_ph_active_ragdoll && sh->isActive() && sh->isEnabled() && m_death_elapsed < kMuscleDecaySec)
 		{
 			const float s = clampr(1.f - (m_death_elapsed / kMuscleDecaySec), 0.f, 1.f);
 			const float tone = s * s * (3.f - 2.f * s) * (m_was_wounded ? 0.45f : 1.0f);

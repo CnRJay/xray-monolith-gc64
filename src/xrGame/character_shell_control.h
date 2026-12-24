@@ -15,8 +15,8 @@ public:
 	void TestForWounded(const Fmatrix& xform, IKinematics* CKA);
 	void UpdateFrictionAndJointResistanse(CPhysicsShell* sh);
 	void CalculateTimeDelta();
-	void reset_active_ragdoll() { m_death_elapsed = 0.f; }
-	void expire_active_ragdoll() { m_death_elapsed = kMuscleDecaySec; }
+	void reset_active_ragdoll() { m_death_elapsed = 0.f; m_ragdoll_started = false; }
+	void expire_active_ragdoll() { m_death_elapsed = kMuscleDecaySec; m_ragdoll_started = false; }
 private:
 	static constexpr float kMuscleDecaySec = 0.45f;
 	//skeleton modell(!share?)
@@ -60,4 +60,5 @@ private:
 
 	// Lightweight active-ragdoll muscle-tone decay during first 0.45s of free ragdoll after death
 	float m_death_elapsed;
+	bool m_ragdoll_started;
 };
