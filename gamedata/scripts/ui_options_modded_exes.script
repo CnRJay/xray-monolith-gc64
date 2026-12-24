@@ -86,6 +86,59 @@ function on_xml_read()
 		-- Extra options in vanilla options (not Modded Exes Options)
 		local need_init_opt_coder = false
 
+		-- Inject 3D Headphone Audio (HRTF) and EFX/EAX toggle into Sound -> General
+		local sound_gen = nil
+		for _, top in ipairs(ui_options.options) do
+			if top.id == "sound" and top.gr then
+				for _, sub in ipairs(top.gr) do
+					if sub.id == "general" then sound_gen = sub; break end
+				end
+				break
+			end
+		end
+		if sound_gen and sound_gen.gr then
+			local dev_idx = nil
+			local has_efx = false
+			local has_hrtf = false
+			for i, row in ipairs(sound_gen.gr) do
+				if row.id == "sound_device" then dev_idx = i end
+				if row.cmd == "snd_efx" or row.id == "eax" or row.id == "efx_spatial" then has_efx = true end
+				if row.cmd == "snd_hrtf" or row.id == "hrtf" then has_hrtf = true end
+			end
+			local insert_idx = dev_idx and (dev_idx + 1) or (#sound_gen.gr + 1)
+			if not has_hrtf and get_console_cmd(0, "snd_hrtf") then
+				table.insert(sound_gen.gr, insert_idx, {
+					id      = "hrtf",
+					type    = "list",
+					val     = 0,
+					def     = "0",
+					cmd     = "snd_hrtf",
+					curr    = {function() return get_console_cmd(0, "snd_hrtf") end},
+					content = {function()
+						return {
+							{ "0", "snd_hrtf_auto" },
+							{ "1", "snd_hrtf_on" },
+							{ "2", "snd_hrtf_off" },
+						}
+					end},
+					restart = false,
+				})
+				insert_idx = insert_idx + 1
+				need_init_opt_coder = true
+			end
+			if not has_efx and get_console_cmd(0, "snd_efx") then
+				table.insert(sound_gen.gr, insert_idx, {
+					id      = "efx_spatial",
+					type    = "check",
+					val     = 1,
+					def     = true,
+					cmd     = "snd_efx",
+					restart = true,
+				})
+				need_init_opt_coder = true
+			end
+		end
+
 		-- Monitor selection
 		function cont_vid_monitor()
 			local cont = {}

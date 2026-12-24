@@ -1,5 +1,6 @@
 --- Sound options tree
 
+local page_sound_spatial = options_modded_exes_sound_spatial.PAGE
 local page_doppler = options_modded_exes_doppler.PAGE
 local page_sound_delay = options_modded_exes_sound_delay.PAGE
 local page_sound_distance = options_modded_exes_sound_distance.PAGE
@@ -10,6 +11,7 @@ options_builder.import_into(this)
 -- Options group
 GROUP = group {
 	{ id = "sound" },
+	page_sound_spatial,
 	page_doppler,
     page_sound_delay,
 	page_sound_distance

@@ -19,6 +19,29 @@
 		<text>Saves current weather conditions so they will be exactly recreated on load</text>
 	</string>
 
+	<string id="ui_mm_sound_general_hrtf">
+		<text>3D Headphone Audio (HRTF)</text>
+	</string>
+	<string id="ui_mm_sound_general_hrtf_desc">
+		<text>Directional 3D binaural audio for headphones. Auto detects Windows headphone devices automatically; choose On if you use headphones through a DAC, interface, or virtual mixer.</text>
+	</string>
+	<string id="ui_mm_sound_general_efx_spatial">
+		<text>EFX Spatial Audio &amp; Reverb</text>
+	</string>
+	<string id="ui_mm_sound_general_efx_spatial_desc">
+		<text>Enables OpenAL EFX dynamic room reverb, wall/terrain occlusion muffling, and distance air absorption. Requires a game restart.</text>
+	</string>
+
+	<string id="ui_mm_lst_snd_hrtf_auto">
+		<text>Auto (Detect Headphones)</text>
+	</string>
+	<string id="ui_mm_lst_snd_hrtf_on">
+		<text>On (Headphones)</text>
+	</string>
+	<string id="ui_mm_lst_snd_hrtf_off">
+		<text>Off (Speakers)</text>
+	</string>
+
 	<string id="ui_mm_lst_ON">
 		<text>ON</text>
 	</string>
@@ -619,6 +642,31 @@
 	</string>
 	<string id="ui_mm_sound_modded_exes">
 		<text>Sound</text>
+	</string>
+
+	<string id="ui_mm_menu_sound_spatial">
+		<text>Spatial Audio &amp; EFX</text>
+	</string>
+	<string id="ui_mm_sound_spatial_modded_exes">
+		<text>Spatial Audio &amp; EFX</text>
+	</string>
+	<string id="ui_mm_modded_exes_sound_sound_spatial_snd_efx_occlusion_lpf">
+		<text>Wall &amp; Terrain Muffling</text>
+	</string>
+	<string id="ui_mm_modded_exes_sound_sound_spatial_snd_efx_occlusion_lpf_desc">
+		<text>Uses an EFX low-pass filter to muffle high frequencies when sounds are blocked by walls or terrain. Requires EFX Spatial Audio enabled.</text>
+	</string>
+	<string id="ui_mm_modded_exes_sound_sound_spatial_snd_efx_multiray_occ">
+		<text>Multi-Ray Corner Occlusion</text>
+	</string>
+	<string id="ui_mm_modded_exes_sound_sound_spatial_snd_efx_multiray_occ_desc">
+		<text>Casts multiple occlusion rays around sound sources for smoother transitions around doorways and corners.</text>
+	</string>
+	<string id="ui_mm_modded_exes_sound_sound_spatial_snd_efx_dynamic_reverb">
+		<text>Dynamic Room Reverb</text>
+	</string>
+	<string id="ui_mm_modded_exes_sound_sound_spatial_snd_efx_dynamic_reverb_desc">
+		<text>Automatically measures nearby walls and ceilings to adapt room reverb indoors and outdoors. Requires EFX Spatial Audio enabled.</text>
 	</string>
 	
 	<string id="ui_mm_menu_doppler">
