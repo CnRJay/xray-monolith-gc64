@@ -34,6 +34,7 @@ class CFPCamEffector;
 ENGINE_API extern float psHUD_FOV;
 ENGINE_API extern float psHUD_FOV_def;
 BOOL g_freelook_while_reloading = 1;
+BOOL g_cam_stair_smooth = TRUE;
 
 void CActor::cam_Set(EActorCameras style)
 {
@@ -532,19 +533,40 @@ void CActor::cam_Update(float dt, float fFOV)
 	else
 		current_ik_cam_shift = 0;
 
-	// Alex ADD: smooth crouch fix
-	float HeightInterpolationSpeed = 4.f;
-
+	// Framerate-independent exponential crouch smoothing (avoids linear overshoot on low-FPS frames)
+	const float target_cam_height = CameraHeight();
 	if (CurrentHeight < 0.0f)
-		CurrentHeight = CameraHeight();
-
-	if (CurrentHeight != CameraHeight())
+		CurrentHeight = target_cam_height;
+	else if (CurrentHeight != target_cam_height)
 	{
-		CurrentHeight = (CurrentHeight * (1.0f - HeightInterpolationSpeed * dt)) + (CameraHeight() *
-			HeightInterpolationSpeed * dt);
+		const float crouch_alpha = 1.f - expf(-clampr(dt, 0.f, 0.1f) * 8.f);
+		CurrentHeight += (target_cam_height - CurrentHeight) * crouch_alpha;
 	}
 
-	Fvector point = {0, CurrentHeight + current_ik_cam_shift, 0};
+	// Grounded stair/curb step-up camera Y damper (camera-only visual offset; never modifies physics XFORM)
+	extern BOOL g_cam_stair_smooth;
+	float stair_cam_offset = 0.f;
+	const float raw_world_y = XFORM().c.y;
+	const bool allow_stair_smooth =
+		g_cam_stair_smooth &&
+		g_Alive() &&
+		!Holder() &&
+		!(mstate_real & (mcJump | mcFall | mcClimb)) &&
+		(dt > EPS_S && dt < 0.15f);
+
+	if (allow_stair_smooth && m_bCamStairSmoothValid && _abs(raw_world_y - m_fCamStairSmoothY) <= 0.65f)
+	{
+		const float stair_alpha = 1.f - expf(-dt * 18.f);
+		m_fCamStairSmoothY += (raw_world_y - m_fCamStairSmoothY) * stair_alpha;
+		stair_cam_offset = clampr(m_fCamStairSmoothY - raw_world_y, -0.45f, 0.45f);
+	}
+	else
+	{
+		m_fCamStairSmoothY = raw_world_y;
+		m_bCamStairSmoothValid = true;
+	}
+
+	Fvector point = {0, CurrentHeight + current_ik_cam_shift + stair_cam_offset, 0};
 	Fvector dangle = {0, 0, 0};
 	Fmatrix xform;
 	xform.setXYZ(0, r_torso.yaw, 0);

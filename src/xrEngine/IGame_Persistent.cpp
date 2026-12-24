@@ -393,19 +393,47 @@ void IGame_Persistent::GrassBendersUpdate(u16 id, u8& data_idx, u32& data_frame,
 	// Empty slot, let's use this
 	if (data_idx == NULL)
 	{
-		u8 idx = grass_shader_data.index + 1;
+		const u8 max_benders = static_cast<u8>(_min(15, static_cast<int>(ps_ssfx_grass_interactive.y)));
+		u8 chosen = 0;
 
-		// Add to grass blenders array
-		if (grass_shader_data.id[idx] == NULL)
+		// 1. Scan all available slots for an empty one instead of giving up on a single busy slot
+		for (u8 step = 0; step < max_benders; ++step)
 		{
-			data_idx = idx;
-			GrassBendersSet(idx, id, position, Fvector3().set(0, -99, 0), 0, 0, 0.0f, init_radius, BENDER_ANIM_DEFAULT, true);
-
-			grass_shader_data.str_target[idx] = init_str;
-			grass_shader_data.radius_curr[idx] = init_radius;
+			const u8 candidate = static_cast<u8>(((grass_shader_data.index + step) % max_benders) + 1);
+			if (grass_shader_data.id[candidate] == NULL)
+			{
+				chosen = candidate;
+				grass_shader_data.index = candidate < max_benders ? candidate : 0;
+				break;
+			}
 		}
-		// Back to 0 when the array limit is reached
-		grass_shader_data.index = idx < ps_ssfx_grass_interactive.y ? idx : 0;
+
+		// 2. If all slots are occupied, evict the farthest non-explosion bender when the new entity is clearly closer
+		if (chosen == 0 && max_benders > 0)
+		{
+			const float new_dist_sqr = position.distance_to_xz_sqr(Device.vCameraPosition);
+			float farthest_dist_sqr = new_dist_sqr / 0.75f;
+			for (u8 candidate = 1; candidate <= max_benders; ++candidate)
+			{
+				if (grass_shader_data.anim[candidate] == BENDER_ANIM_EXPLOSION)
+					continue;
+				const float d2 = grass_shader_data.pos[candidate].distance_to_xz_sqr(Device.vCameraPosition);
+				if (d2 > farthest_dist_sqr)
+				{
+					farthest_dist_sqr = d2;
+					chosen = candidate;
+				}
+			}
+		}
+
+		if (chosen != 0)
+		{
+			data_idx = chosen;
+			GrassBendersSet(chosen, id, position, Fvector3().set(0, -99, 0), 0, 0, 0.0f, init_radius, BENDER_ANIM_DEFAULT, true);
+
+			grass_shader_data.str_target[chosen] = init_str;
+			grass_shader_data.radius_curr[chosen] = init_radius;
+		}
 	}
 	else
 	{
@@ -481,6 +509,7 @@ void IGame_Persistent::GrassBendersAddShot(u16 id, Fvector position, Fvector3 di
 
 void IGame_Persistent::GrassBendersUpdateAnimations()
 {
+	const float dt = _min(Device.fTimeDelta, 0.1f);
 	for (int idx = 1; idx < ps_ssfx_grass_interactive.y + 1; idx++)
 	{
 		if (grass_shader_data.id[idx] != NULL)
@@ -490,7 +519,7 @@ void IGame_Persistent::GrassBendersUpdateAnimations()
 			case BENDER_ANIM_EXPLOSION: // Internal Only ( You can use BENDER_ANIM_PULSE for anomalies )
 			{
 				// Radius
-				grass_shader_data.time[idx] += Device.fTimeDelta * grass_shader_data.speed[idx];
+				grass_shader_data.time[idx] += dt * grass_shader_data.speed[idx];
 				grass_shader_data.radius_curr[idx] = grass_shader_data.radius[idx] * std::min(1.0f, grass_shader_data.time[idx]);
 
 				grass_shader_data.str_target[idx] = std::min(1.0f, grass_shader_data.str_target[idx]);
@@ -502,11 +531,11 @@ void IGame_Persistent::GrassBendersUpdateAnimations()
 				// Intensity
 				if (grass_shader_data.str_target[idx] <= grass_shader_data.str[idx])
 				{
-					grass_shader_data.str[idx] -= Device.fTimeDelta * grass_shader_data.fade[idx] * diff;
+					grass_shader_data.str[idx] -= dt * grass_shader_data.fade[idx] * diff;
 				}
 				else
 				{
-					grass_shader_data.str[idx] += Device.fTimeDelta * grass_shader_data.speed[idx] * diff;
+					grass_shader_data.str[idx] += dt * grass_shader_data.speed[idx] * diff;
 
 					if (grass_shader_data.str[idx] >= grass_shader_data.str_target[idx])
 						grass_shader_data.str_target[idx] = 0;

@@ -250,6 +250,8 @@ CActor::CActor() : CEntityAlive(), current_ik_cam_shift(0)
 
 	// Alex ADD: for smooth crouch fix
 	CurrentHeight = -1.f;
+	m_fCamStairSmoothY = 0.f;
+	m_bCamStairSmoothValid = false;
 
 	m_night_vision = NULL;
 	m_bNightVisionAllow = true;

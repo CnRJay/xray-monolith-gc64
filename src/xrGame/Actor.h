@@ -471,6 +471,8 @@ public:
 
 	// Alex ADD: for smooth crouch fix
 	float CurrentHeight;
+	float m_fCamStairSmoothY;
+	bool m_bCamStairSmoothValid;
 
 	bool CanSprint();
 	bool CanRun();
