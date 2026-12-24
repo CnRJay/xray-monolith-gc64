@@ -139,8 +139,12 @@ namespace
 
 		constexpr uint32_t kMaxRegs = 32;
 		std::array<uint32_t, kMaxRegs> regMap;
+		std::array<int32_t, kMaxRegs> semIdxOverride;
 		for (uint32_t i = 0; i < kMaxRegs; ++i)
+		{
 			regMap[i] = i;
+			semIdxOverride[i] = -1;
+		}
 
 		bool needsRemap = false;
 		std::array<bool, kMaxRegs> usedTargetReg{};
@@ -181,8 +185,8 @@ namespace
 		}
 
 		// Mod shaders occasionally skip a semantic index (e.g. VS outputs TEXCOORD0..4 while PS declares
-		// TEXCOORD0,1,3,4,5). If an unmatched PS register would collide with a remapped slot, redirect it
-		// to an unused upstream output register so ISGN never has duplicate register indices in DX12.
+		// TEXCOORD0,1,3,4,5). Redirect unmatched PS registers to an unused upstream output register AND
+		// update their ISGN SemanticIndex so D3D12 VS->PS signature linkage matches cleanly.
 		for (uint32_t psReg : unmatchedPsRegs)
 		{
 			bool foundInUp = false;
@@ -197,11 +201,13 @@ namespace
 			if (usedTargetReg[psReg] || !foundInUp)
 			{
 				uint32_t fallbackReg = UINT32_MAX;
+				int32_t fallbackSemIdx = -1;
 				for (const auto& uo : upOuts)
 				{
 					if (uo.Register < kMaxRegs && !usedTargetReg[uo.Register] && uo.SystemValueType == D3D_NAME_UNDEFINED)
 					{
 						fallbackReg = uo.Register;
+						fallbackSemIdx = static_cast<int32_t>(uo.SemanticIndex);
 						break;
 					}
 				}
@@ -219,9 +225,10 @@ namespace
 				if (fallbackReg < kMaxRegs)
 				{
 					usedTargetReg[fallbackReg] = true;
-					if (regMap[psReg] != fallbackReg)
+					if (regMap[psReg] != fallbackReg || fallbackSemIdx >= 0)
 					{
 						regMap[psReg] = fallbackReg;
+						semIdxOverride[psReg] = fallbackSemIdx;
 						needsRemap = true;
 					}
 				}
@@ -349,12 +356,23 @@ namespace
 				{
 					for (uint32_t e = 0; e < elemCount; ++e)
 					{
+						const size_t elemBase = 8u + e * elemSz;
 						uint32_t reg = 0;
-						memcpy(&reg, cdata + 8u + e * elemSz + regOff, 4);
-						if (reg < kMaxRegs && regMap[reg] != reg)
+						memcpy(&reg, cdata + elemBase + regOff, 4);
+						if (reg < kMaxRegs)
 						{
-							reg = regMap[reg];
-							memcpy(cdata + 8u + e * elemSz + regOff, &reg, 4);
+							if (semIdxOverride[reg] >= 0)
+							{
+								const uint32_t newSemIdx = static_cast<uint32_t>(semIdxOverride[reg]);
+								// ISGN: SemanticIndex at +4; ISG1: Stream at +0, Name at +4, SemanticIndex at +8
+								const size_t semOff = isV1 ? 8u : 4u;
+								memcpy(cdata + elemBase + semOff, &newSemIdx, 4);
+							}
+							if (regMap[reg] != reg)
+							{
+								reg = regMap[reg];
+								memcpy(cdata + elemBase + regOff, &reg, 4);
+							}
 						}
 					}
 					patchedSig = true;
