@@ -101,6 +101,7 @@ public:
 		Fmatrix const* m_rotation;
 		CAI_Stalker const* m_object;
 		CBlend const* const* m_blend;
+		float m_flinch_weight;
 		bool m_forward;
 
 		callback_params()
@@ -113,6 +114,7 @@ public:
 			m_rotation = 0;
 			m_object = 0;
 			m_blend = 0;
+			m_flinch_weight = 0.f;
 			m_forward = false;
 		}
 	}; // struct callback_params

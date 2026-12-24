@@ -322,7 +322,6 @@ void CAI_Stalker::Hit(SHit* pHDS)
 
 	if (g_Alive())
 	{
-
 		{
 			const CEntityAlive *entity_alive = smart_cast<const CEntityAlive*>(pHDS->initiator());
 			if(entity_alive && entity_alive->g_Alive() && tfGetRelationType(entity_alive) == ALife::eRelationTypeEnemy)
@@ -436,6 +435,14 @@ void CAI_Stalker::Hit(SHit* pHDS)
 		}
 
 		HDS.ApplyScriptHit(&tLuaHit);
+
+		if (HDS.hit_type == ALife::eHitTypeFireWound ||
+		    HDS.hit_type == ALife::eHitTypeWound ||
+		    HDS.hit_type == ALife::eHitTypeStrike ||
+		    HDS.hit_type == ALife::eHitTypeExplosion)
+		{
+			apply_hit_flinch(HDS.dir, HDS.power, HDS.bone());
+		}
 
 		float const damage_factor = invulnerable() ? 0.f : 100.f;
 		memory().hit().add(damage_factor * HDS.damage(), HDS.direction(), HDS.who, HDS.boneID);

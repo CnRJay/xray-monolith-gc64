@@ -16,6 +16,27 @@
 
 typedef CStalkerAnimationManager::callback_params callback_params;
 
+extern BOOL g_ai_hit_flinch;
+
+static IC void apply_bone_hit_flinch(CBoneInstance* bone, const callback_params* parameter)
+{
+	if (!g_ai_hit_flinch || !parameter || parameter->m_flinch_weight <= 0.f || !parameter->m_object)
+		return;
+	const CAI_Stalker* st = parameter->m_object;
+	if (!st->g_Alive() || st->wounded())
+		return;
+	const Fvector& flinch = st->hit_flinch_angles();
+	if (flinch.square_magnitude() <= 1e-6f)
+		return;
+
+	Fvector a;
+	a.mul(flinch, parameter->m_flinch_weight);
+	Fmatrix flinch_m;
+	flinch_m.setXYZ(a.x, a.y, a.z);
+	if (_valid(flinch_m))
+		bone->mTransform.mulA_43(flinch_m);
+}
+
 static void _BCL callback_rotation(CBoneInstance* bone)
 {
 	if (!_valid( bone->mTransform )) return;
@@ -37,6 +58,7 @@ static void _BCL callback_rotation(CBoneInstance* bone)
 	Fvector position = bone->mTransform.c;
 	R_ASSERT(_valid( *parameter->m_rotation ));
 	bone->mTransform.mulA_43(*parameter->m_rotation);
+	apply_bone_hit_flinch(bone, parameter);
 	CWeaponShotEffector& effector = object->weapon_shot_effector();
 	if (!effector.IsActive())
 	{
@@ -109,6 +131,7 @@ static void _BCL callback_rotation_blend(CBoneInstance* const bone)
 	Fvector position = bone->mTransform.c;
 	R_ASSERT(_valid( rotation ));
 	bone->mTransform.mulA_43(rotation);
+	apply_bone_hit_flinch(bone, parameter);
 	bone->mTransform.c = position;
 	R_ASSERT(_valid( bone->mTransform ));
 }
@@ -129,6 +152,7 @@ void CStalkerAnimationManager::assign_bone_callbacks()
 	m_head_params.m_rotation = &object().sight().current_head_rotation();
 	m_head_params.m_object = &object();
 	m_head_params.m_blend = 0;
+	m_head_params.m_flinch_weight = 0.50f;
 	m_head_params.m_forward = true;
 
 	int head_bone = kinematics->LL_BoneID(pSettings->r_string(section, "bone_head"));
@@ -137,6 +161,7 @@ void CStalkerAnimationManager::assign_bone_callbacks()
 	m_shoulder_params.m_rotation = &object().sight().current_shoulder_rotation();
 	m_shoulder_params.m_object = &object();
 	m_shoulder_params.m_blend = 0;
+	m_shoulder_params.m_flinch_weight = 0.45f;
 	m_shoulder_params.m_forward = true;
 
 	int shoulder_bone = kinematics->LL_BoneID(pSettings->r_string(section, "bone_shoulder"));
@@ -145,6 +170,7 @@ void CStalkerAnimationManager::assign_bone_callbacks()
 	m_spine_params.m_rotation = &object().sight().current_spine_rotation();
 	m_spine_params.m_object = &object();
 	m_spine_params.m_blend = 0;
+	m_spine_params.m_flinch_weight = 0.30f;
 	m_spine_params.m_forward = true;
 
 	int spine_bone = kinematics->LL_BoneID(pSettings->r_string(section, "bone_spin"));
@@ -169,6 +195,7 @@ void CStalkerAnimationManager::assign_bone_blend_callbacks(bool const& forward_d
 	m_head_params.m_rotation = &object().sight().current_head_rotation();
 	m_head_params.m_object = &object();
 	m_head_params.m_blend = &global().blend();
+	m_head_params.m_flinch_weight = 0.50f;
 	m_head_params.m_forward = forward_direction;
 
 	int head_bone = kinematics->LL_BoneID(pSettings->r_string(section, "bone_head"));
@@ -177,6 +204,7 @@ void CStalkerAnimationManager::assign_bone_blend_callbacks(bool const& forward_d
 	m_shoulder_params.m_rotation = &object().sight().current_shoulder_rotation();
 	m_shoulder_params.m_object = &object();
 	m_shoulder_params.m_blend = &global().blend();
+	m_shoulder_params.m_flinch_weight = 0.45f;
 	m_shoulder_params.m_forward = forward_direction;
 
 	int shoulder_bone = kinematics->LL_BoneID(pSettings->r_string(section, "bone_shoulder"));
@@ -186,6 +214,7 @@ void CStalkerAnimationManager::assign_bone_blend_callbacks(bool const& forward_d
 	m_spine_params.m_rotation = &object().sight().current_spine_rotation();
 	m_spine_params.m_object = &object();
 	m_spine_params.m_blend = &global().blend();
+	m_spine_params.m_flinch_weight = 0.30f;
 	m_spine_params.m_forward = forward_direction;
 
 	int spine_bone = kinematics->LL_BoneID(pSettings->r_string(section, "bone_spin"));
