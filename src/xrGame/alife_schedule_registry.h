@@ -14,7 +14,7 @@
 #include "profiler.h"
 
 class CALifeScheduleRegistry : public CSafeMapIterator<
-		ALife::_OBJECT_ID, CSE_ALifeSchedulable, std::less<ALife::_OBJECT_ID>, true>
+		ALife::_OBJECT_ID, CSE_ALifeSchedulable, std::less<ALife::_OBJECT_ID>, false>
 {
 private:
 	struct SSmartRuntime
@@ -30,7 +30,7 @@ private:
 	xr_unordered_flat_map<ALife::_OBJECT_ID, SSmartRuntime> m_smart_runtime;
 
 protected:
-	typedef CSafeMapIterator<ALife::_OBJECT_ID, CSE_ALifeSchedulable, std::less<ALife::_OBJECT_ID>, true> inherited;
+	typedef CSafeMapIterator<ALife::_OBJECT_ID, CSE_ALifeSchedulable, std::less<ALife::_OBJECT_ID>, false> inherited;
 
 protected:
 	u32 m_objects_per_update;

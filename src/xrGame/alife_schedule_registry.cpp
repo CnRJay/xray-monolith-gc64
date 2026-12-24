@@ -57,7 +57,7 @@ void CALifeScheduleRegistry::update()
 	u32 scanned = 0;
 	u32 updated = 0;
 
-	while (!m_objects.empty() && scanned < total_objects && updated < update_limit && !time_over())
+	while (!m_objects.empty() && scanned < total_objects && updated < update_limit)
 	{
 		if (updated && effective_time_limit > 0.f && m_timer.GetElapsed_sec() >= effective_time_limit)
 			break;
@@ -85,9 +85,9 @@ void CALifeScheduleRegistry::update()
 				if (static_cast<s32>(Device.dwTimeGlobal - state.next_allowed_time) < 0)
 					continue;
 
-				if (state.ewma_cost_us >= kSlowThresholdUs && m_max_process_time > 0.f && !m_first_update)
+				if (state.ewma_cost_us >= kSlowThresholdUs && effective_time_limit > 0.f && !m_first_update)
 				{
-					const float rem_sec = m_max_process_time - m_timer.GetElapsed_sec();
+					const float rem_sec = effective_time_limit - m_timer.GetElapsed_sec();
 					const u32 rem_us = rem_sec > 0.f ? static_cast<u32>(rem_sec * 1000000.f) : 0u;
 					const u32 reserve_us = _min(_max(state.ewma_cost_us, kSlowThresholdUs), 20000u);
 					if (rem_us < reserve_us)
