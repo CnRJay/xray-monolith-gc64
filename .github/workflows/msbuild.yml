@@ -10,10 +10,15 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Optional version tag to publish as a GitHub Release (e.g. v1.0.7). Leave empty for a CI build only."
+        description: "Optional version tag to publish as a GitHub Release (e.g. v1.0.9). Leave empty for a CI/cache-warm build only."
         required: false
         default: ""
         type: string
+      build_profiled:
+        description: "Also build/warm ProfiledDX11 cache even when release_tag is empty."
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -157,7 +162,7 @@ jobs:
   build_profiled_dx11:
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-      (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+      (github.event_name == 'workflow_dispatch' && (inputs.release_tag != '' || inputs.build_profiled))
     name: Build ProfiledDX11 (x64, Optick Enabled)
     runs-on: windows-2025-vs2026
 
