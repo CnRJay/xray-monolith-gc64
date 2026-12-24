@@ -154,6 +154,65 @@ void CDetailManager::hw_Load_Geom()
 		}
 	}
 	hw_overflow_logged = false;
+	hw_obj_smap_ok.clear();
+
+	// Allocate DX12 instance buffer BEFORE building hw_VB/hw_IB so an OOM cleanly falls back
+	// to batched legacy VB/IB and non-redirected shaders instead of leaving 1-copy geometry.
+	if (hw_instancing)
+	{
+		const u32 grid = u32(iCeil(dm_slot_size / ps_r__Detail_density)) + 1;
+		const u32 cells = grid * grid;
+		double items_total = 0.0;
+		u32 slots_used = 0;
+		const u32 slot_count = dtSlots ? (dtH.size_x * dtH.size_z) : 0;
+		for (u32 i = 0; i < slot_count; ++i)
+		{
+			DetailSlot& DS = dtSlots[i];
+			double cover = 0.0;
+			for (int p = 0; p < dm_obj_in_slot; ++p)
+			{
+				if (DS.r_id(p) == DetailSlot::ID_Empty) continue;
+				const DetailPalette& pal = DS.palette[p];
+				cover += double(pal.a0 + pal.a1 + pal.a2 + pal.a3) / 60.0;
+			}
+			if (cover <= 0.0) continue;
+			items_total += cover * double(cells);
+			++slots_used;
+		}
+		const double per_slot = slots_used ? (items_total / double(slots_used)) : 0.0;
+		double want = ceil(1.15 * double(dm_cache_size) * 0.997 * per_slot);
+		if (want < double(1 << 18)) want = double(1 << 18);
+		if (want > double(1 << 20)) want = double(1 << 20);
+		hw_instance_cap = u32(want);
+
+		auto* buf = new xrDX12::CDx12NativeBuffer();
+		if (buf->CreateStructured("R5_DetailInstanceBuf", hw_instance_cap, hw_InstanceStride, false))
+		{
+			hw_instanceBuf_dx12 = buf;
+			s_stagingInstances.reserve(std::min(hw_instance_cap, 262144u));
+			hw_frame_filled = u32(-1);
+			Msg("* [DX12 DETAILS] InstanceBuf(%uK), stride(%u), cap(%u), slot_avg(%.1f), slots(%u), shaders(ok)",
+				(hw_instance_cap * hw_InstanceStride) / 1024u, u32(hw_InstanceStride), hw_instance_cap, per_slot, slots_used);
+		}
+		else
+		{
+			delete buf;
+			hw_instanceBuf_dx12 = nullptr;
+			hw_instance_cap = 0;
+			hw_instancing = false;
+			Msg("! [DX12 DETAILS] Failed to allocate instance StructuredBuffer, falling back to legacy path");
+
+			extern bool g_dt_suppress_instancing_redirect;
+			const bool prevSuppress = g_dt_suppress_instancing_redirect;
+			g_dt_suppress_instancing_redirect = true;
+			for (u32 o = 0; o < objects.size(); ++o)
+			{
+				if (objects[o] && objects[o]->shader_name.size())
+					objects[o]->shader.create(objects[o]->shader_name.c_str(), objects[o]->texture_name.c_str());
+			}
+			g_dt_suppress_instancing_redirect = prevSuppress;
+		}
+	}
 	const u32 dwCopies = hw_instancing ? 1u : hw_BatchSize;
 
 	u32 totalVerts = 0;
@@ -208,8 +267,9 @@ void CDetailManager::hw_Load_Geom()
 
 			if (simplified > (D.number_indices * 65u) / 100u)
 			{
+				xr_vector<u32> prunedIdx(D.number_indices);
 				const size_t pruned = meshopt_simplifyWithAttributes(
-					dstIdx.data(),
+					prunedIdx.data(),
 					srcIdx.data(),
 					D.number_indices,
 					&D.vertices[0].P.x,
@@ -225,7 +285,10 @@ void CDetailManager::hw_Load_Geom()
 					meshopt_SimplifyPrune,
 					nullptr);
 				if (pruned >= 9 && pruned < simplified)
+				{
+					dstIdx.swap(prunedIdx);
 					simplified = pruned;
+				}
 			}
 
 			if (simplified >= 9 && simplified <= (D.number_indices * 70u) / 100u)
@@ -334,51 +397,32 @@ void CDetailManager::hw_Load_Geom()
 		hw_inst_count.assign(3 * objects.size(), 0);
 		hw_run_base.assign(3 * objects.size(), 0);
 		hw_run_count.assign(3 * objects.size(), 0);
+		hw_obj_smap_ok.assign(objects.size(), 0);
+		{
+			static shared_str strInstBase("dt_instance_base");
+			for (u32 o = 0; o < objects.size(); ++o)
+			{
+				Shader* S = objects[o]->shader._get();
+				ShaderElement* Esm = S ? S->E[2]._get() : nullptr;
+				if (!Esm || Esm->passes.empty())
+					continue;
+				bool ok = true;
+				for (u32 p = 0; p < Esm->passes.size(); ++p)
+				{
+					R_constant_table* T = Esm->passes[p]->constants._get();
+					R_constant* C = T ? T->get(strInstBase) : nullptr;
+					if (!T || !C || 0 == (C->destination & RC_dest_vertex) || T->dt_instance_size != u16(hw_InstanceStride))
+					{
+						ok = false;
+						break;
+					}
+				}
+				hw_obj_smap_ok[o] = ok ? 1 : 0;
+			}
+		}
 		m_res_obj_radii.resize(objects.size());
 		for (u32 o = 0; o < objects.size(); ++o)
 			m_res_obj_radii[o] = objects[o]->bv_sphere.R;
-
-		const u32 grid = u32(iCeil(dm_slot_size / ps_r__Detail_density)) + 1;
-		const u32 cells = grid * grid;
-		double items_total = 0.0;
-		u32 slots_used = 0;
-		const u32 slot_count = dtSlots ? (dtH.size_x * dtH.size_z) : 0;
-		for (u32 i = 0; i < slot_count; ++i)
-		{
-			DetailSlot& DS = dtSlots[i];
-			double cover = 0.0;
-			for (int p = 0; p < dm_obj_in_slot; ++p)
-			{
-				if (DS.r_id(p) == DetailSlot::ID_Empty) continue;
-				const DetailPalette& pal = DS.palette[p];
-				cover += double(pal.a0 + pal.a1 + pal.a2 + pal.a3) / 60.0;
-			}
-			if (cover <= 0.0) continue;
-			items_total += cover * double(cells);
-			++slots_used;
-		}
-		const double per_slot = slots_used ? (items_total / double(slots_used)) : 0.0;
-		double want = ceil(1.15 * double(dm_cache_size) * 0.997 * per_slot);
-		if (want < double(1 << 18)) want = double(1 << 18);
-		if (want > double(1 << 20)) want = double(1 << 20);
-		hw_instance_cap = u32(want);
-
-		auto* buf = new xrDX12::CDx12NativeBuffer();
-		if (buf->CreateStructured("R5_DetailInstanceBuf", hw_instance_cap, hw_InstanceStride, false))
-		{
-			hw_instanceBuf_dx12 = buf;
-			s_stagingInstances.reserve(std::min(hw_instance_cap, 262144u));
-			hw_frame_filled = u32(-1);
-			Msg("* [DX12 DETAILS] InstanceBuf(%uK), stride(%u), cap(%u), slot_avg(%.1f), slots(%u), shaders(ok)",
-				(hw_instance_cap * hw_InstanceStride) / 1024u, u32(hw_InstanceStride), hw_instance_cap, per_slot, slots_used);
-		}
-		else
-		{
-			delete buf;
-			hw_instanceBuf_dx12 = nullptr;
-			hw_instancing = false;
-			Msg("! [DX12 DETAILS] Failed to allocate instance StructuredBuffer, falling back to legacy path");
-		}
 	}
 }
 
@@ -402,6 +446,7 @@ void CDetailManager::hw_Unload()
 	hw_inst_base.clear();
 	hw_inst_count.clear();
 	hw_obj_lod1.clear();
+	hw_obj_smap_ok.clear();
 	m_res_obj_radii.clear();
 	gpu_PoolReset();
 	hw_run_base.clear();
@@ -1062,7 +1107,7 @@ void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave
 			Shader* S = objects[O]->shader._get();
 			if (!S)
 				return nullptr;
-			if (smap_element)
+			if (smap_element && O < hw_obj_smap_ok.size() && hw_obj_smap_ok[O])
 			{
 				ShaderElement* Esm = S->E[2]._get();
 				if (Esm)
