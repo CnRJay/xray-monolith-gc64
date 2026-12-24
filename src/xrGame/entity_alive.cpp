@@ -433,11 +433,16 @@ void CEntityAlive::PlaceBloodWallmark(const Fvector& dir, const Fvector& start_p
 		if (!pK)
 			return;
 
-		CBoneData const& bone_data = pK->LL_GetData((u16)result.element);
-		SGameMtl* pMaterial = GMLib.GetMaterialByIdx(bone_data.game_mtl_idx);
+		const u16 bone_id = (u16)result.element;
+		if (bone_id < pK->LL_BoneCount())
+		{
+			CBoneData const& bone_data = pK->LL_GetData(bone_id);
+			SGameMtl* pMaterial = GMLib.GetMaterialByIdx(bone_data.game_mtl_idx);
 
-		if (pMaterial->Flags.is(SGameMtl::flBloodmark))
-			::Render->add_SkeletonWallmark(&result.O->renderable.xform, pK, pwallmarks_vector, end_point, dir, wallmark_size);
+			if (pMaterial && pMaterial->Flags.is(SGameMtl::flBloodmark))
+				::Render->add_SkeletonWallmark(&result.O->renderable.xform, pK, pwallmarks_vector, end_point, dir, wallmark_size);
+		}
+		return;
 	}
 
 	//если кровь долетела до статического объекта
