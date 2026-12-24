@@ -36,6 +36,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed grass dancing and jittering when using FSR 3.1
 - Fixed mid-range stalker NPCs ghosting with DLSS, FSR and TAA
 - Fixed secondary and canted thermal sights not working properly under True PIP and upscaling
+- Fixed blocky pixelation in canted thermal sights, legacy thermal scopes and HeatVision when using DLSS or FSR
 - Fixed the player's own body shadow missing parts
 - Fixed typing in menus like the F7 item spawner triggering in-game character keybinds
 - Fixed NPCs getting stuck in frozen poses during gameplay
