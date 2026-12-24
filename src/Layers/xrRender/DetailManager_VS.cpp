@@ -111,6 +111,29 @@ void CDetailManager::hw_Load_Geom()
 			hw_instancing = false;
 			Msg("! [DETAILS] instance record mismatch, legacy path");
 		}
+		if (!hw_instancing)
+		{
+			// Recompile detail shaders without instancing VS redirection so objects that had been
+			// routed to dt_inst_* (which lack the legacy 'array' cbuffer) still render on the legacy path.
+			extern bool g_dt_suppress_instancing_redirect;
+			const bool prevSuppress = g_dt_suppress_instancing_redirect;
+			g_dt_suppress_instancing_redirect = true;
+			for (u32 o = 0; o < objects.size(); o++)
+			{
+				if (objects[o] && objects[o]->shader_name.size())
+					objects[o]->shader.create(objects[o]->shader_name.c_str(), objects[o]->texture_name.c_str());
+			}
+			g_dt_suppress_instancing_redirect = prevSuppress;
+		}
+	}
+	if (!hw_instancing)
+	{
+		// Clamp legacy batch size so high-poly mod detail meshes never overflow 16-bit vertex indices
+		u32 maxVerts = 0;
+		for (u32 o = 0; o < objects.size(); o++)
+			maxVerts = _max(maxVerts, objects[o]->number_vertices);
+		if (maxVerts > 0 && hw_BatchSize * maxVerts > 65535u)
+			hw_BatchSize = _max(1u, 65535u / maxVerts);
 	}
 	// which shader elements each detail object carries, element 2 is the depth only shadow one
 	for (u32 o = 0; o < objects.size(); o++)

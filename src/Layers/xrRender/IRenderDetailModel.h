@@ -31,6 +31,7 @@ public:
 
 	ref_shader shader;
 	shared_str shader_name; // shader file this object loaded, named in the element inventory log
+	shared_str texture_name; // base texture this object loaded, kept for legacy shader fallback
 	fvfVertexIn* vertices;
 	u32 number_vertices;
 	u16* indices;

@@ -134,6 +134,20 @@ void CDetailManager::hw_Load_Geom()
 			hw_instancing = false;
 			Msg("! [DX12 DETAILS] instance record mismatch, legacy path");
 		}
+		if (!hw_instancing)
+		{
+			// Recompile detail shaders without instancing VS redirection so objects that had been
+			// routed to dt_inst_* still render cleanly on the legacy path.
+			extern bool g_dt_suppress_instancing_redirect;
+			const bool prevSuppress = g_dt_suppress_instancing_redirect;
+			g_dt_suppress_instancing_redirect = true;
+			for (u32 o = 0; o < objects.size(); ++o)
+			{
+				if (objects[o] && objects[o]->shader_name.size())
+					objects[o]->shader.create(objects[o]->shader_name.c_str(), objects[o]->texture_name.c_str());
+			}
+			g_dt_suppress_instancing_redirect = prevSuppress;
+		}
 	}
 	hw_overflow_logged = false;
 	const u32 dwCopies = hw_instancing ? 1u : hw_BatchSize;

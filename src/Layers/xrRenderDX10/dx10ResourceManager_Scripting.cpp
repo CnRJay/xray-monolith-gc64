@@ -18,6 +18,7 @@
 #if RENDER == R_R4
 #include	"../xrRender/xrRender_console.h"
 extern bool g_dt_compiling_grass_blend;
+extern bool g_dt_suppress_instancing_redirect;
 #endif
 
 using namespace luabind;
@@ -551,7 +552,8 @@ Shader* CResourceManager::_lua_Create(LPCSTR d_shader, LPCSTR s_textures)
 	C.detail_scaler = NULL;
 
 #if RENDER == R_R4
-	const bool isDetailsBlend = (0 == xr_strcmp(s_shader, "details_blend"));
+	const bool isDetailsBlend = (0 == _stricmp(s_shader, "details_blend"));
+	const bool isDetailsScript = (0 == _strnicmp(s_shader, "details_", 8)) && (0 != _stricmp(s_shader, "details_set"));
 	struct GrassBlendScope
 	{
 		bool prev;
@@ -560,7 +562,7 @@ Shader* CResourceManager::_lua_Create(LPCSTR d_shader, LPCSTR s_textures)
 			if (active) g_dt_compiling_grass_blend = true;
 		}
 		~GrassBlendScope() { g_dt_compiling_grass_blend = prev; }
-	} grassBlendScope(isDetailsBlend && ps_r__detail_instancing != 0);
+	} grassBlendScope(isDetailsBlend && ps_r__detail_instancing != 0 && !g_dt_suppress_instancing_redirect);
 #endif
 
 	// Compile element	(LOD0 - HQ)
@@ -622,28 +624,27 @@ Shader* CResourceManager::_lua_Create(LPCSTR d_shader, LPCSTR s_textures)
 		S.E[2] = C._lua_Compile(s_shader, "l_point");;
 	}
 #if RENDER == R_R4
-	else if (isDetailsBlend && ps_r__detail_instancing && S.E[0] && !S.E[0]->passes.empty())
+	else if (isDetailsScript && ps_r__detail_instancing && !g_dt_suppress_instancing_redirect && S.E[0] && !S.E[0]->passes.empty())
 	{
-		// Synthesize depth-only instanced grass shadow cascade element (E[2]) using the same resolved s_base
-		// texture bound by E[0] (preserving Atmospherics pbr_grass per-level textures as well as standard SSS/vanilla).
+		// Synthesize depth-only instanced grass shadow cascade element (E[2]) for any instanced details_* shader
+		// using the same resolved s_base texture bound by E[0] (preserving Atmospherics pbr_grass, custom mod shaders, and vanilla).
+		SPass* P0 = S.E[0]->passes[0]._get();
+		const bool hasInstDecode = (P0 && P0->constants && P0->constants->get("dt_instance_base") != nullptr);
 		string_path fn, rel;
 		strconcat(sizeof(rel), rel, ::Render->getShaderPath(), "dt_inst_grass_shadow.vs");
-		if (FS.exist(fn, "$game_shaders$", rel))
+		if (hasInstDecode && FS.exist(fn, "$game_shaders$", rel))
 		{
 			LPCSTR baseTex = *C.L_textures[0] ? *C.L_textures[0] : "null";
-			if (SPass* P0 = S.E[0]->passes[0]._get())
+			if (P0->T)
 			{
-				if (P0->constants && P0->T)
+				if (ref_constant cBase = P0->constants->get("s_base"))
 				{
-					if (ref_constant cBase = P0->constants->get("s_base"))
+					for (u32 ti = 0; ti < P0->T->size(); ++ti)
 					{
-						for (u32 ti = 0; ti < P0->T->size(); ++ti)
+						if ((*P0->T)[ti].first == cBase->samp.index && (*P0->T)[ti].second)
 						{
-							if ((*P0->T)[ti].first == cBase->samp.index && (*P0->T)[ti].second)
-							{
-								baseTex = (*P0->T)[ti].second->cName.c_str();
-								break;
-							}
+							baseTex = (*P0->T)[ti].second->cName.c_str();
+							break;
 						}
 					}
 				}
