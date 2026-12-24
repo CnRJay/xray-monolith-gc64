@@ -197,7 +197,7 @@ void CALifeSwitchManager::try_switch_online(CSE_ALifeDynamicObject* I)
 			const float dist_sqr = graph().actor()->o_Position.distance_to_sqr(I->o_Position);
 
 #ifdef SPAWN_ANTIFREEZE
-			if (g_alife_switch_prewarm && g_pGameLevel)
+			if (g_alife_switch_prewarm && g_pGameLevel && I->can_switch_online())
 			{
 				const float online_d = online_distance();
 				const float prewarm_d = online_d + 30.f;
