@@ -14,6 +14,7 @@
 #include "../xrRenderDX10/dx10BufferUtils.h"
 #ifdef USE_DX11
 #include "../../3rd party/meshoptimizer/meshoptimizer.h"
+#include "../xrRenderPC_R4/r4_gpu_grass_cull.h"
 #endif
 
 const int quant = 16384;
@@ -472,7 +473,12 @@ void CDetailManager::hw_Unload()
 	hw_obj_lod1.clear();
 	hw_obj_smap_ok.clear();
 	m_res_obj_radii.clear();
+	m_gpu_resident_enabled = false;
+	m_res_frame_active = false;
+	m_gpu_cull_frame_active = false;
 	gpu_PoolReset();
+	CGpuGrassCuller::Instance().ResetResidentPool();
+	m_gpu_pool_reset_pending = false;
 	hw_run_base.clear();
 	hw_run_count.clear();
 	hw_run_slots.clear();

@@ -413,6 +413,7 @@ RDEVICE.Statistic->TEST0.End		();
 	D.vis.box.getsphere(D.vis.sphere.P, D.vis.sphere.R);
 
 #ifdef USE_DX11
-	gpu_SlotUploadDecompressed(D);
+	if (hw_instancing && m_gpu_resident_enabled)
+		gpu_SlotUploadDecompressed(D);
 #endif
 }

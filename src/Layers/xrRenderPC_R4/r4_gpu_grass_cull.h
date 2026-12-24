@@ -63,7 +63,8 @@ public:
 		ID3D11DeviceContext* ctx,
 		const CDetailManager::SResidentBlockUpload* uploads,
 		u32 uploadCount,
-		u32 requiredBlockCount);
+		u32 requiredBlockCount,
+		xr_vector<CDetailManager::SResidentBlockUpload>* failedOut = nullptr);
 
 	bool DispatchResident(
 		ID3D11DeviceContext* ctx,
@@ -163,6 +164,10 @@ private:
 	ID3D11ShaderResourceView* m_bucketLookupSrv = nullptr;
 	ID3D11Buffer* m_objRadiiBuf = nullptr;
 	ID3D11ShaderResourceView* m_objRadiiSrv = nullptr;
+
+	// Reusable scratch buffers for coalesced multi-block resident uploads
+	xr_vector<CDetailManager::InstanceHW> m_uploadInstScratch;
+	xr_vector<u32> m_uploadMetaScratch;
 };
 
 #endif // USE_DX11

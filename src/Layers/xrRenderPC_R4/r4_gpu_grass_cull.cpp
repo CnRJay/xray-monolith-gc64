@@ -65,6 +65,8 @@ void CGpuGrassCuller::ResetResidentPool()
 	SafeReleaseGrass(m_poolMetaSrv);
 	SafeReleaseGrass(m_poolMetaBuf);
 	m_poolBlockCap = 0;
+	m_uploadInstScratch.clear();
+	m_uploadMetaScratch.clear();
 }
 
 bool CGpuGrassCuller::EnsureShaders()
@@ -431,12 +433,15 @@ bool CGpuGrassCuller::UploadResidentBlocks(
 	ID3D11DeviceContext* ctx,
 	const CDetailManager::SResidentBlockUpload* uploads,
 	u32 uploadCount,
-	u32 requiredBlockCount)
+	u32 requiredBlockCount,
+	xr_vector<CDetailManager::SResidentBlockUpload>* failedOut)
 {
-	if (!ctx)
+	if (!ctx || !EnsureResidentPoolBuffers(ctx, requiredBlockCount))
+	{
+		if (failedOut && uploads && uploadCount > 0)
+			failedOut->insert(failedOut->end(), uploads, uploads + uploadCount);
 		return false;
-	if (!EnsureResidentPoolBuffers(ctx, requiredBlockCount))
-		return false;
+	}
 	if (!uploads || uploadCount == 0)
 		return true;
 
@@ -444,20 +449,71 @@ bool CGpuGrassCuller::UploadResidentBlocks(
 
 	constexpr u32 kInstStride = CDetailManager::hw_InstanceStride;
 	constexpr u32 kBlkElems = CDetailManager::kResidentBlockSize;
+	constexpr u32 kMaxRunBlocks = 256u;
+
+	xr_vector<u32> order;
+	order.reserve(uploadCount);
 	for (u32 i = 0; i < uploadCount; ++i)
 	{
-		const auto& u = uploads[i];
-		if (u.count == 0 || u.poolBlockId >= m_poolBlockCap)
-			continue;
-		const u32 cnt = std::min<u32>(u.count, kBlkElems);
+		if (uploads[i].count > 0 && uploads[i].poolBlockId < m_poolBlockCap)
+			order.push_back(i);
+	}
+	if (order.empty())
+		return true;
 
-		const u32 instByteOff = u.poolBlockId * kBlkElems * kInstStride;
-		D3D11_BOX instBox{ instByteOff, 0, 0, instByteOff + cnt * kInstStride, 1, 1 };
-		ctx->UpdateSubresource(m_poolInstBuf, 0, &instBox, u.instances, 0, 0);
+	if (order.size() > 1)
+	{
+		std::stable_sort(order.begin(), order.end(),
+			[uploads](u32 a, u32 b) { return uploads[a].poolBlockId < uploads[b].poolBlockId; });
+	}
 
-		const u32 metaByteOff = u.poolBlockId * kBlkElems * u32(sizeof(u32));
-		D3D11_BOX metaBox{ metaByteOff, 0, 0, metaByteOff + cnt * u32(sizeof(u32)), 1, 1 };
-		ctx->UpdateSubresource(m_poolMetaBuf, 0, &metaBox, u.meta, 0, 0);
+	const size_t n = order.size();
+	size_t idx = 0;
+	while (idx < n)
+	{
+		const u32 firstBlock = uploads[order[idx]].poolBlockId;
+		size_t runEnd = idx + 1;
+		while (runEnd < n && (runEnd - idx) < kMaxRunBlocks &&
+			uploads[order[runEnd]].poolBlockId == firstBlock + u32(runEnd - idx))
+		{
+			++runEnd;
+		}
+
+		const u32 runBlocks = u32(runEnd - idx);
+		if (runBlocks == 1u)
+		{
+			const auto& u = uploads[order[idx]];
+			const u32 cnt = std::min<u32>(u.count, kBlkElems);
+
+			const u32 instByteOff = u.poolBlockId * kBlkElems * kInstStride;
+			D3D11_BOX instBox{ instByteOff, 0, 0, instByteOff + cnt * kInstStride, 1, 1 };
+			ctx->UpdateSubresource(m_poolInstBuf, 0, &instBox, u.instances, 0, 0);
+
+			const u32 metaByteOff = u.poolBlockId * kBlkElems * u32(sizeof(u32));
+			D3D11_BOX metaBox{ metaByteOff, 0, 0, metaByteOff + cnt * u32(sizeof(u32)), 1, 1 };
+			ctx->UpdateSubresource(m_poolMetaBuf, 0, &metaBox, u.meta, 0, 0);
+		}
+		else
+		{
+			const u32 totalElems = runBlocks * kBlkElems;
+			m_uploadInstScratch.resize(totalElems);
+			m_uploadMetaScratch.resize(totalElems);
+			for (u32 b = 0; b < runBlocks; ++b)
+			{
+				const auto& u = uploads[order[idx + b]];
+				std::memcpy(&m_uploadInstScratch[b * kBlkElems], u.instances, kBlkElems * kInstStride);
+				std::memcpy(&m_uploadMetaScratch[b * kBlkElems], u.meta, kBlkElems * sizeof(u32));
+			}
+
+			const u32 instByteOff = firstBlock * kBlkElems * kInstStride;
+			D3D11_BOX instBox{ instByteOff, 0, 0, instByteOff + totalElems * kInstStride, 1, 1 };
+			ctx->UpdateSubresource(m_poolInstBuf, 0, &instBox, m_uploadInstScratch.data(), 0, 0);
+
+			const u32 metaByteOff = firstBlock * kBlkElems * u32(sizeof(u32));
+			D3D11_BOX metaBox{ metaByteOff, 0, 0, metaByteOff + totalElems * u32(sizeof(u32)), 1, 1 };
+			ctx->UpdateSubresource(m_poolMetaBuf, 0, &metaBox, m_uploadMetaScratch.data(), 0, 0);
+		}
+		idx = runEnd;
 	}
 	return true;
 }
