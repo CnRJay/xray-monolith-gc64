@@ -389,6 +389,7 @@ int ps_r4_tex_stream_screen_size = 1;
 int ps_r4_tex_compress = 1;
 int ps_r4_gpu_grass_cull = 1;
 int ps_r4_gpu_grass_hiz = 1;
+int ps_r4_gpu_grass_lod = 1;
 int ps_r4_dithered_lod = 1;
 int ps_r4_meshlets = 1;
 int ps_r4_meshlets_hiz = 1;
@@ -1894,6 +1895,7 @@ void xrRender_initconsole()
 	}
 	CMD4(CCC_Integer, "r4_gpu_grass_cull", &ps_r4_gpu_grass_cull, 0, 1);
 	CMD4(CCC_Integer, "r4_gpu_grass_hiz", &ps_r4_gpu_grass_hiz, 0, 1);
+	CMD4(CCC_Integer, "r4_gpu_grass_lod", &ps_r4_gpu_grass_lod, 0, 1);
 	CMD4(CCC_Integer, "r4_dithered_lod", &ps_r4_dithered_lod, 0, 1);
 	CMD4(CCC_Integer, "r4_meshlets", &ps_r4_meshlets, 0, 1);
 	CMD4(CCC_Integer, "r4_meshlets_hiz", &ps_r4_meshlets_hiz, 0, 1);

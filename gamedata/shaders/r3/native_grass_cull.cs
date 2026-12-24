@@ -16,14 +16,14 @@ struct DetailInstance
 
 struct GrassBucketMeta
 {
-    uint srcBase;
-    uint srcCount;
-    uint dstBase;
-    uint indexCount;
-    uint startIndex;
-    uint baseVertex;
-    uint pad0;
-    uint pad1;
+    uint  srcBase;
+    uint  srcCount;
+    uint  dstBase;
+    uint  indexCount;
+    uint  startIndex;
+    uint  baseVertex;
+    uint  lod1Bucket; // 0xFFFFFFFF if no LOD1, else companion LOD1 bucket index
+    float lod1DistSq; // squared camera distance threshold for LOD1
 };
 
 cbuffer GrassCullCB : register(b0)
@@ -37,7 +37,7 @@ cbuffer GrassCullCB : register(b0)
     float4 vFadeParams;       // x = mode (1=cam, 2=light), y = fadeDistSq, zw = lightXZ
     float4 vHiZParams;        // x = width, y = height, z = maxMip, w = hizEnabled (0/1)
     float4 vPrevProjScale;    // x = abs(prevProj._11), y = abs(prevProj._22), z = prevProj._31, w = prevProj._32
-    uint4  vCounts;           // x = totalInstances, y = bucketCount, z = ditherLodEnabled, w = pad
+    uint4  vCounts;           // x = totalInstances, y = totalBuckets, z = flags (bit0=dither, bit1=forceLod1), w = primaryBuckets
 };
 
 StructuredBuffer<DetailInstance>  t_srcInstances : register(t0);
@@ -167,7 +167,7 @@ bool IsOccludedByPrevHiZ(float3 sphereCenter, float radius)
 void CSCullGrass(uint3 tid : SV_DispatchThreadID)
 {
     uint idx = tid.x;
-    if (idx >= vCounts.x || vCounts.y == 0u)
+    if (idx >= vCounts.x || vCounts.w == 0u)
         return;
 
     DetailInstance inst = t_srcInstances[idx];
@@ -178,6 +178,8 @@ void CSCullGrass(uint3 tid : SV_DispatchThreadID)
         return;
 
     // 2. Distance / light fade cull + optional stochastic thinning in outer fade band
+    float3 dCam = inst.pos.xyz - vCameraPos.xyz;
+    float camDistSq = dot(dCam, dCam);
     float fadeScale = 1.0f;
     if (vFadeParams.x > 1.5f)
     {
@@ -186,20 +188,18 @@ void CSCullGrass(uint3 tid : SV_DispatchThreadID)
     }
     else if (vFadeParams.x > 0.5f)
     {
-        float3 dCam = inst.pos.xyz - vCameraPos.xyz;
-        float distSq = dot(dCam, dCam);
-        if (distSq > vFadeParams.y)
-            fadeScale = saturate(1.0f - (distSq - vFadeParams.y) * 0.005f);
+        if (camDistSq > vFadeParams.y)
+            fadeScale = saturate(1.0f - (camDistSq - vFadeParams.y) * 0.005f);
     }
 
     if (fadeScale <= 0.01f)
         return;
 
-    if (vCounts.z != 0u && fadeScale < 0.99f)
+    float tuHash = HashWorldXZ(inst.pos.xz);
+    if ((vCounts.z & 1u) != 0u && fadeScale < 0.99f)
     {
         // Stochastic distance thinning: drops outer-band tufts cleanly before VS/PS
-        float rnd = HashWorldXZ(inst.pos.xz);
-        if (rnd > saturate(fadeScale * 1.15f))
+        if (tuHash > saturate(fadeScale * 1.15f))
             return;
     }
 
@@ -219,16 +219,33 @@ void CSCullGrass(uint3 tid : SV_DispatchThreadID)
     if (IsOccludedByPrevHiZ(center, radius))
         return;
 
-    // 5. Find owning bucket and compact into culled output buffer
-    uint b = FindBucket(idx, vCounts.y);
+    // 5. Find owning primary bucket and route to LOD0 or companion LOD1 bucket
+    uint b = FindBucket(idx, vCounts.w);
     GrassBucketMeta meta = t_buckets[b];
     if (idx < meta.srcBase || idx >= (meta.srcBase + meta.srcCount))
         return;
 
-    uint localSlot = 0u;
-    u_indirectArgs.InterlockedAdd(b * 20u + 4u, 1u, localSlot);
-    if (localSlot < meta.srcCount)
+    uint targetBucket = b;
+    if (meta.lod1Bucket != 0xFFFFFFFFu)
     {
-        u_culledInstances[meta.dstBase + localSlot] = inst;
+        bool useLod1 = ((vCounts.z & 2u) != 0u);
+        if (!useLod1)
+        {
+            // +/-15% hash-dithered distance band avoids a visible LOD seam
+            float thresh = meta.lod1DistSq * (0.85f + 0.30f * tuHash);
+            useLod1 = (camDistSq > thresh);
+        }
+        if (useLod1)
+            targetBucket = meta.lod1Bucket;
+    }
+
+    GrassBucketMeta dstMeta = meta;
+    if (targetBucket != b)
+        dstMeta = t_buckets[targetBucket];
+    uint localSlot = 0u;
+    u_indirectArgs.InterlockedAdd(targetBucket * 20u + 4u, 1u, localSlot);
+    if (localSlot < dstMeta.srcCount)
+    {
+        u_culledInstances[dstMeta.dstBase + localSlot] = inst;
     }
 }

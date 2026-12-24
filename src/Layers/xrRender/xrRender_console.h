@@ -348,6 +348,7 @@ extern ECORE_API int ps_r4_tex_stream_screen_size;
 extern ECORE_API int ps_r4_tex_compress;
 extern ECORE_API int ps_r4_gpu_grass_cull;
 extern ECORE_API int ps_r4_gpu_grass_hiz;
+extern ECORE_API int ps_r4_gpu_grass_lod;
 extern ECORE_API int ps_r4_dithered_lod;
 extern ECORE_API int ps_r4_meshlets;
 extern ECORE_API int ps_r4_meshlets_hiz;
