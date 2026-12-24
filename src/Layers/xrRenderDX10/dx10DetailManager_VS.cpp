@@ -61,6 +61,9 @@ float GoToValue(float& current, float go_to)
 enum { DETAIL_INSTANCE_SRV_SLOT = 3 };
 static xr_vector<SGrassBucketMetaGPU> s_gpuGrassBuckets;
 static xr_vector<u32> s_gpuGrassBucketMap;
+static xr_vector<u32> s_gpuGrassLod1BucketMap;
+static xr_vector<u32> s_gpuGrassLod1DstBase;
+static bool s_gpuGrassForceLod1 = false;
 static_assert(sizeof(CDetailManager::InstanceHW) == CDetailManager::hw_InstanceStride, "InstanceHW must match hw_InstanceStride");
 #endif
 
@@ -120,13 +123,16 @@ void CDetailManager::hw_Render(light* L)
 		hw_Fill_Instances();
 	}
 
-	// GPU-driven compute frustum + distance + dither + previous-frame Hi-Z grass culling
+	// GPU-driven compute frustum + distance + dither + previous-frame Hi-Z grass culling + auto-LOD1
+	s_gpuGrassForceLod1 = false;
 	if (hw_instancing && ps_r4_gpu_grass_cull && !objects.empty() && hw_instanceSRV)
 	{
 		const u32 nObj = (u32)objects.size();
 		const u32 totalSlots = 3u * nObj;
 		s_gpuGrassBuckets.clear();
 		s_gpuGrassBucketMap.assign(totalSlots, u32(-1));
+		s_gpuGrassLod1BucketMap.assign(totalSlots, u32(-1));
+		s_gpuGrassLod1DstBase.assign(totalSlots, 0u);
 
 		xr_vector<u32> objVOff(nObj, 0u);
 		xr_vector<u32> objIOff(nObj, 0u);
@@ -160,12 +166,57 @@ void CDetailManager::hw_Render(light* L)
 				meta.indexCount = objects[O]->number_indices;
 				meta.startIndex = objIOff[O];
 				meta.baseVertex = objVOff[O];
+				meta.lod1Bucket = u32(-1);
+				meta.lod1DistSq = 0.0f;
 				s_gpuGrassBucketMap[slot] = (u32)s_gpuGrassBuckets.size();
 				s_gpuGrassBuckets.push_back(meta);
 			}
 		}
 
-		if (totalInstances > 0 && !s_gpuGrassBuckets.empty())
+		const u32 primaryBucketCount = (u32)s_gpuGrassBuckets.size();
+		u32 dstCursor = totalInstances;
+		const bool isSmap = (RImplementation.phase == CRender::PHASE_SMAP);
+		const bool isSvp = Device.m_SecondViewport.IsSVPFrame();
+		const bool enableLod1 = (ps_r4_gpu_grass_lod != 0) && (hw_obj_lod1.size() == nObj);
+		const float svpDistMul = isSvp ? 4.0f : 1.0f; // 2x farther LOD1 switch inside magnified PIP scopes
+		s_gpuGrassForceLod1 = enableLod1 && isSmap;
+
+		if (enableLod1 && primaryBucketCount > 0)
+		{
+			for (u32 vid = 0; vid < 3u; ++vid)
+			{
+				for (u32 O = 0; O < nObj; ++O)
+				{
+					const DetailLod1& lod1 = hw_obj_lod1[O];
+					if (lod1.indexCount == 0)
+						continue;
+					const u32 slot = vid * nObj + O;
+					const u32 bIdx = s_gpuGrassBucketMap[slot];
+					if (bIdx == u32(-1))
+						continue;
+
+					const u32 lod1Idx = (u32)s_gpuGrassBuckets.size();
+					SGrassBucketMetaGPU lod1Meta{};
+					lod1Meta.srcBase = u32(-1);
+					lod1Meta.srcCount = s_gpuGrassBuckets[bIdx].srcCount;
+					lod1Meta.dstBase = dstCursor;
+					lod1Meta.indexCount = lod1.indexCount;
+					lod1Meta.startIndex = lod1.startIndex;
+					lod1Meta.baseVertex = s_gpuGrassBuckets[bIdx].baseVertex;
+					lod1Meta.lod1Bucket = u32(-1);
+					lod1Meta.lod1DistSq = 0.0f;
+
+					s_gpuGrassBuckets[bIdx].lod1Bucket = lod1Idx;
+					s_gpuGrassBuckets[bIdx].lod1DistSq = lod1.distSq * svpDistMul;
+					s_gpuGrassLod1BucketMap[slot] = lod1Idx;
+					s_gpuGrassLod1DstBase[slot] = dstCursor;
+					dstCursor += lod1Meta.srcCount;
+					s_gpuGrassBuckets.push_back(lod1Meta);
+				}
+			}
+		}
+
+		if (totalInstances > 0 && primaryBucketCount > 0)
 		{
 			Fmatrix cullVP;
 			cullVP.mul(RCache.get_xform_project(), RCache.get_xform_view());
@@ -177,7 +228,7 @@ void CDetailManager::hw_Render(light* L)
 				fadeParams.set(1.f, fade_distance, 0.f, 0.f);
 
 			const bool isMainGbuf = (RImplementation.phase == CRender::PHASE_NORMAL &&
-				!Device.m_SecondViewport.IsSVPFrame() && L == nullptr);
+				!isSvp && L == nullptr);
 			CNativeGraphics* ng = (isMainGbuf && ps_r4_gpu_grass_hiz && ps_r4_native_graphics && RImplementation.Target)
 				? RImplementation.Target->m_native_gfx : nullptr;
 			const bool hasPrevHiZ = (ng != nullptr && ng->HasPrevHiZ());
@@ -186,9 +237,10 @@ void CDetailManager::hw_Render(light* L)
 				HW.pContext,
 				hw_instanceSRV,
 				totalInstances,
-				hw_instance_cap,
+				_max(hw_instance_cap, dstCursor),
 				s_gpuGrassBuckets.data(),
 				(u32)s_gpuGrassBuckets.size(),
+				primaryBucketCount,
 				cullVP,
 				camPos,
 				fadeParams,
@@ -200,7 +252,8 @@ void CDetailManager::hw_Render(light* L)
 				hasPrevHiZ ? ng->GetHeight() : 0u,
 				hasPrevHiZ ? ng->GetHiZMipCount() : 0u,
 				hasPrevHiZ,
-				isMainGbuf && (ps_r4_dithered_lod != 0));
+				isMainGbuf && (ps_r4_dithered_lod != 0),
+				s_gpuGrassForceLod1);
 		}
 	}
 #endif
@@ -646,14 +699,27 @@ void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave
 					if (gpuCullActive)
 					{
 						const u32 bIdx = s_gpuGrassBucketMap[rbase + O];
+						const u32 lod1Idx = s_gpuGrassLod1BucketMap[rbase + O];
 						if (bIdx != u32(-1))
 						{
-							inst_base.set(float(hw_inst_base[rbase + O]), 0.f, 0.f, 0.f);
-							RCache.set_c(strInstBase, inst_base);
-							RCache.RenderInstancedIndirect(
-								D3DPT_TRIANGLELIST,
-								CGpuGrassCuller::Instance().GetIndirectArgsBuffer(),
-								CGpuGrassCuller::Instance().GetBucketByteOffset(bIdx));
+							if (!(s_gpuGrassForceLod1 && lod1Idx != u32(-1)))
+							{
+								inst_base.set(float(hw_inst_base[rbase + O]), 0.f, 0.f, 0.f);
+								RCache.set_c(strInstBase, inst_base);
+								RCache.RenderInstancedIndirect(
+									D3DPT_TRIANGLELIST,
+									CGpuGrassCuller::Instance().GetIndirectArgsBuffer(),
+									CGpuGrassCuller::Instance().GetBucketByteOffset(bIdx));
+							}
+							if (lod1Idx != u32(-1))
+							{
+								inst_base.set(float(s_gpuGrassLod1DstBase[rbase + O]), 0.f, 0.f, 0.f);
+								RCache.set_c(strInstBase, inst_base);
+								RCache.RenderInstancedIndirect(
+									D3DPT_TRIANGLELIST,
+									CGpuGrassCuller::Instance().GetIndirectArgsBuffer(),
+									CGpuGrassCuller::Instance().GetBucketByteOffset(lod1Idx));
+							}
 							Device.Statistic->RenderDUMP_DT_Count += count;
 							RCache.stat.r.s_details.add(count * Object.number_vertices);
 						}

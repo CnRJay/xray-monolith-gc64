@@ -343,6 +343,14 @@ public:
 	// per var_id per object ranges into the instance buffer, indexed vid * objects.size() + O
 	xr_vector<u32> hw_inst_base;
 	xr_vector<u32> hw_inst_count;
+	// optional auto-simplified LOD1 index range appended to hw_IB (shares LOD0 vertices in hw_VB)
+	struct DetailLod1
+	{
+		u32 startIndex = 0;
+		u32 indexCount = 0;
+		float distSq = 0.f;
+	};
+	xr_vector<DetailLod1> hw_obj_lod1;
 	u32 hw_frame_filled;
 	u32 hw_instance_cap;
 	bool hw_instancing; // latched from r__detail_instancing at level load

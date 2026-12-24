@@ -8,6 +8,7 @@
 #include "dx12_native_rhi.h"
 #include "../xrRenderPC_R5/r5_gpu_grass_cull.h"
 #include "../xrRenderPC_R5/r5_native_graphics.h"
+#include "../../3rd party/meshoptimizer/meshoptimizer.h"
 
 #include <immintrin.h>
 
@@ -28,6 +29,9 @@ namespace
 	static xr_vector<CDetailManager::InstanceHW> s_stagingInstances;
 	static xr_vector<SGrassBucketMetaGPU> s_gpuGrassBuckets;
 	static xr_vector<u32> s_gpuGrassBucketMap;
+	static xr_vector<u32> s_gpuGrassLod1BucketMap;
+	static xr_vector<u32> s_gpuGrassLod1DstBase;
+	static bool s_gpuGrassForceLod1 = false;
 
 	static u32 s_prevGrassFrame = u32(-1);
 	static float s_prevGrassTime = 0.0f;
@@ -160,6 +164,99 @@ void CDetailManager::hw_Load_Geom()
 		totalIndices += objects[o]->number_indices * dwCopies;
 	}
 
+	// Build auto-simplified LOD1 index ranges for heavy detail meshes (>= 24 tris) under instancing.
+	// Reuses LOD0 vertices in hw_VB and appends LOD1 indices after all LOD0 indices in hw_IB.
+	hw_obj_lod1.assign(objects.size(), DetailLod1{});
+	xr_vector<xr_vector<u16>> lod1IndicesPerObj;
+	u32 totalLod1Indices = 0;
+	if (hw_instancing)
+	{
+		lod1IndicesPerObj.resize(objects.size());
+		u32 lod1Count = 0;
+		u32 lod0TrisTotal = 0;
+		u32 lod1TrisTotal = 0;
+		const float uvWeights[2] = { 0.5f, 0.5f };
+
+		for (u32 o = 0; o < objects.size(); ++o)
+		{
+			const CDetail& D = *objects[o];
+			if (D.number_indices < 72 || D.number_vertices < 12)
+				continue;
+
+			const u32 targetIdx = _max<u32>(36u, ((D.number_indices * 3u) / 10u / 3u) * 3u);
+			xr_vector<u32> srcIdx(D.number_indices);
+			for (u32 i = 0; i < D.number_indices; ++i)
+				srcIdx[i] = D.indices[i];
+
+			xr_vector<u32> dstIdx(D.number_indices);
+			size_t simplified = meshopt_simplifyWithAttributes(
+				dstIdx.data(),
+				srcIdx.data(),
+				D.number_indices,
+				&D.vertices[0].P.x,
+				D.number_vertices,
+				sizeof(CDetail::fvfVertexIn),
+				&D.vertices[0].u,
+				sizeof(CDetail::fvfVertexIn),
+				uvWeights,
+				2,
+				nullptr,
+				targetIdx,
+				0.08f,
+				0,
+				nullptr);
+
+			if (simplified > (D.number_indices * 65u) / 100u)
+			{
+				const size_t pruned = meshopt_simplifyWithAttributes(
+					dstIdx.data(),
+					srcIdx.data(),
+					D.number_indices,
+					&D.vertices[0].P.x,
+					D.number_vertices,
+					sizeof(CDetail::fvfVertexIn),
+					&D.vertices[0].u,
+					sizeof(CDetail::fvfVertexIn),
+					uvWeights,
+					2,
+					nullptr,
+					targetIdx,
+					0.12f,
+					meshopt_SimplifyPrune,
+					nullptr);
+				if (pruned >= 9 && pruned < simplified)
+					simplified = pruned;
+			}
+
+			if (simplified >= 9 && simplified <= (D.number_indices * 70u) / 100u)
+			{
+				xr_vector<u32> optIdx(simplified);
+				meshopt_optimizeVertexCache(optIdx.data(), dstIdx.data(), simplified, D.number_vertices);
+
+				lod1IndicesPerObj[o].resize(simplified);
+				for (size_t i = 0; i < simplified; ++i)
+					lod1IndicesPerObj[o][i] = u16(optIdx[i]);
+
+				const u32 lod0Tris = D.number_indices / 3u;
+				const float switchDist = (lod0Tris >= 150u)
+					? clampr(16.f + D.bv_sphere.R * 8.f, 16.f, 26.f)
+					: clampr(24.f + D.bv_sphere.R * 10.f, 24.f, 38.f);
+
+				hw_obj_lod1[o].startIndex = totalIndices + totalLod1Indices;
+				hw_obj_lod1[o].indexCount = u32(simplified);
+				hw_obj_lod1[o].distSq = switchDist * switchDist;
+				totalLod1Indices += u32(simplified);
+				++lod1Count;
+				lod0TrisTotal += lod0Tris;
+				lod1TrisTotal += u32(simplified) / 3u;
+			}
+		}
+
+		if (lod1Count > 0)
+			Msg("* [DX12 DETAILS] Auto-LOD1: %u/%u heavy meshes simplified (%u -> %u tris total)",
+			    lod1Count, u32(objects.size()), lod0TrisTotal, lod1TrisTotal);
+	}
+
 #pragma pack(push, 1)
 	struct vertHW
 	{
@@ -176,7 +273,7 @@ void CDetailManager::hw_Load_Geom()
 	};
 
 	xr_vector<vertHW> verts(totalVerts);
-	xr_vector<u16> indices(totalIndices);
+	xr_vector<u16> indices(totalIndices + totalLod1Indices);
 
 	s_detailVbBase.resize(objects.size());
 	s_detailIbBase.resize(objects.size());
@@ -213,6 +310,18 @@ void CDetailManager::hw_Load_Geom()
 
 		vOffset += D.number_vertices * dwCopies;
 		iOffset += D.number_indices * dwCopies;
+	}
+	if (totalLod1Indices > 0)
+	{
+		for (u32 o = 0; o < objects.size(); ++o)
+		{
+			const xr_vector<u16>& lod1 = lod1IndicesPerObj[o];
+			if (!lod1.empty())
+			{
+				CopyMemory(&indices[iOffset], lod1.data(), lod1.size() * sizeof(u16));
+				iOffset += u32(lod1.size());
+			}
+		}
 	}
 
 	R_CHK(dx10BufferUtils::CreateVertexBuffer(&hw_VB, verts.data(), static_cast<UINT>(verts.size() * sizeof(vertHW))));
@@ -289,6 +398,7 @@ void CDetailManager::hw_Unload()
 	}
 	hw_inst_base.clear();
 	hw_inst_count.clear();
+	hw_obj_lod1.clear();
 	hw_run_base.clear();
 	hw_run_count.clear();
 	hw_run_slots.clear();
@@ -504,13 +614,16 @@ void CDetailManager::hw_Render(light* L)
 		hw_Fill_Instances();
 	}
 
-	// GPU-driven DX12 Compute Frustum + Distance + Dither + Previous-Frame Hi-Z Grass Culling
+	// GPU-driven DX12 Compute Frustum + Distance + Dither + Previous-Frame Hi-Z Grass Culling + Auto-LOD1
+	s_gpuGrassForceLod1 = false;
 	if (hw_instancing && ps_r4_gpu_grass_cull && !objects.empty() && instBuf && instBuf->IsValid())
 	{
 		const u32 nObj = (u32)objects.size();
 		const u32 totalSlots = 3u * nObj;
 		s_gpuGrassBuckets.clear();
 		s_gpuGrassBucketMap.assign(totalSlots, u32(-1));
+		s_gpuGrassLod1BucketMap.assign(totalSlots, u32(-1));
+		s_gpuGrassLod1DstBase.assign(totalSlots, 0u);
 
 		xr_vector<u32> objVOff(nObj, 0u);
 		xr_vector<u32> objIOff(nObj, 0u);
@@ -544,12 +657,57 @@ void CDetailManager::hw_Render(light* L)
 				meta.indexCount = objects[O]->number_indices;
 				meta.startIndex = objIOff[O];
 				meta.baseVertex = objVOff[O];
+				meta.lod1Bucket = u32(-1);
+				meta.lod1DistSq = 0.0f;
 				s_gpuGrassBucketMap[slot] = (u32)s_gpuGrassBuckets.size();
 				s_gpuGrassBuckets.push_back(meta);
 			}
 		}
 
-		if (totalInstances > 0 && !s_gpuGrassBuckets.empty())
+		const u32 primaryBucketCount = (u32)s_gpuGrassBuckets.size();
+		u32 dstCursor = totalInstances;
+		const bool isSmap = (RImplementation.phase == CRender::PHASE_SMAP);
+		const bool isSvp = Device.m_SecondViewport.IsSVPFrame();
+		const bool enableLod1 = (ps_r4_gpu_grass_lod != 0) && (hw_obj_lod1.size() == nObj);
+		const float svpDistMul = isSvp ? 4.0f : 1.0f;
+		s_gpuGrassForceLod1 = enableLod1 && isSmap;
+
+		if (enableLod1 && primaryBucketCount > 0)
+		{
+			for (u32 vid = 0; vid < 3u; ++vid)
+			{
+				for (u32 O = 0; O < nObj; ++O)
+				{
+					const DetailLod1& lod1 = hw_obj_lod1[O];
+					if (lod1.indexCount == 0)
+						continue;
+					const u32 slot = vid * nObj + O;
+					const u32 bIdx = s_gpuGrassBucketMap[slot];
+					if (bIdx == u32(-1))
+						continue;
+
+					const u32 lod1Idx = (u32)s_gpuGrassBuckets.size();
+					SGrassBucketMetaGPU lod1Meta{};
+					lod1Meta.srcBase = u32(-1);
+					lod1Meta.srcCount = s_gpuGrassBuckets[bIdx].srcCount;
+					lod1Meta.dstBase = dstCursor;
+					lod1Meta.indexCount = lod1.indexCount;
+					lod1Meta.startIndex = lod1.startIndex;
+					lod1Meta.baseVertex = s_gpuGrassBuckets[bIdx].baseVertex;
+					lod1Meta.lod1Bucket = u32(-1);
+					lod1Meta.lod1DistSq = 0.0f;
+
+					s_gpuGrassBuckets[bIdx].lod1Bucket = lod1Idx;
+					s_gpuGrassBuckets[bIdx].lod1DistSq = lod1.distSq * svpDistMul;
+					s_gpuGrassLod1BucketMap[slot] = lod1Idx;
+					s_gpuGrassLod1DstBase[slot] = dstCursor;
+					dstCursor += lod1Meta.srcCount;
+					s_gpuGrassBuckets.push_back(lod1Meta);
+				}
+			}
+		}
+
+		if (totalInstances > 0 && primaryBucketCount > 0)
 		{
 			Fmatrix cullVP;
 			cullVP.mul(RCache.get_xform_project(), RCache.get_xform_view());
@@ -561,7 +719,7 @@ void CDetailManager::hw_Render(light* L)
 				fadeParams.set(1.f, fade_distance, 0.f, 0.f);
 
 			const bool isMainGbuf = (RImplementation.phase == CRender::PHASE_NORMAL &&
-				!Device.m_SecondViewport.IsSVPFrame() && L == nullptr);
+				!isSvp && L == nullptr);
 			CNativeGraphics* ng = (isMainGbuf && ps_r4_gpu_grass_hiz && ps_r4_native_graphics && RImplementation.Target)
 				? RImplementation.Target->m_native_gfx : nullptr;
 			const bool hasPrevHiZ = (ng != nullptr && ng->HasPrevHiZ());
@@ -569,9 +727,10 @@ void CDetailManager::hw_Render(light* L)
 			CGpuGrassCuller::Instance().Dispatch(
 				*instBuf,
 				totalInstances,
-				hw_instance_cap,
+				_max(hw_instance_cap, dstCursor),
 				s_gpuGrassBuckets.data(),
 				(u32)s_gpuGrassBuckets.size(),
+				primaryBucketCount,
 				cullVP,
 				camPos,
 				fadeParams,
@@ -583,7 +742,8 @@ void CDetailManager::hw_Render(light* L)
 				hasPrevHiZ ? ng->GetHeight() : 0u,
 				hasPrevHiZ ? ng->GetHiZMipCount() : 0u,
 				hasPrevHiZ,
-				isMainGbuf && (ps_r4_dithered_lod != 0));
+				isMainGbuf && (ps_r4_dithered_lod != 0),
+				s_gpuGrassForceLod1);
 		}
 	}
 
@@ -823,14 +983,27 @@ void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave
 					if (gpuCullActive)
 					{
 						const u32 bIdx = s_gpuGrassBucketMap[rbase + O];
+						const u32 lod1Idx = s_gpuGrassLod1BucketMap[rbase + O];
 						if (bIdx != u32(-1))
 						{
-							inst_base.set(float(hw_inst_base[rbase + O]), 0.f, 0.f, 0.f);
-							RCache.set_c(strInstBase, inst_base);
-							RCache.RenderInstancedIndirect(
-								D3DPT_TRIANGLELIST,
-								CGpuGrassCuller::Instance().GetIndirectArgsBuffer(),
-								CGpuGrassCuller::Instance().GetBucketByteOffset(bIdx));
+							if (!(s_gpuGrassForceLod1 && lod1Idx != u32(-1)))
+							{
+								inst_base.set(float(hw_inst_base[rbase + O]), 0.f, 0.f, 0.f);
+								RCache.set_c(strInstBase, inst_base);
+								RCache.RenderInstancedIndirect(
+									D3DPT_TRIANGLELIST,
+									CGpuGrassCuller::Instance().GetIndirectArgsBuffer(),
+									CGpuGrassCuller::Instance().GetBucketByteOffset(bIdx));
+							}
+							if (lod1Idx != u32(-1))
+							{
+								inst_base.set(float(s_gpuGrassLod1DstBase[rbase + O]), 0.f, 0.f, 0.f);
+								RCache.set_c(strInstBase, inst_base);
+								RCache.RenderInstancedIndirect(
+									D3DPT_TRIANGLELIST,
+									CGpuGrassCuller::Instance().GetIndirectArgsBuffer(),
+									CGpuGrassCuller::Instance().GetBucketByteOffset(lod1Idx));
+							}
 							Device.Statistic->RenderDUMP_DT_Count += count;
 							RCache.stat.r.s_details.add(count * Object.number_vertices);
 						}

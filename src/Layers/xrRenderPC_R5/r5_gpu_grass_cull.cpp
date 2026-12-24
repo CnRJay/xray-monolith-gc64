@@ -107,6 +107,7 @@ bool CGpuGrassCuller::Dispatch(
 	u32 instanceCap,
 	const SGrassBucketMetaGPU* buckets,
 	u32 bucketCount,
+	u32 primaryBucketCount,
 	const Fmatrix& viewProj,
 	const Fvector& camPos,
 	const Fvector4& fadeParams,
@@ -118,12 +119,13 @@ bool CGpuGrassCuller::Dispatch(
 	u32 hizHeight,
 	u32 hizMipCount,
 	bool enableHiZ,
-	bool enableDitherThinning)
+	bool enableDitherThinning,
+	bool forceLod1)
 {
 	m_active = false;
 	auto& dev = xrDX12::CDx12Device::Instance();
 	ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
-	if (!dev.IsFrameActive() || !cmd || !srcInstanceBuf.IsValid() || totalInstances == 0 || !buckets || bucketCount == 0)
+	if (!dev.IsFrameActive() || !cmd || !srcInstanceBuf.IsValid() || totalInstances == 0 || !buckets || bucketCount == 0 || primaryBucketCount == 0)
 		return false;
 
 	if (!EnsureShaders() || !EnsureBuffers(instanceCap, bucketCount))
@@ -147,8 +149,8 @@ bool CGpuGrassCuller::Dispatch(
 	cb.vPrevProjScale.set(_abs(prevProj._11), _abs(prevProj._22), prevProj._31, prevProj._32);
 	cb.vCounts[0] = totalInstances;
 	cb.vCounts[1] = bucketCount;
-	cb.vCounts[2] = enableDitherThinning ? 1u : 0u;
-	cb.vCounts[3] = 0u;
+	cb.vCounts[2] = (enableDitherThinning ? 1u : 0u) | (forceLod1 ? 2u : 0u);
+	cb.vCounts[3] = primaryBucketCount;
 
 	const auto cbSlice = xrDX12::NativePass::UploadCB(&cb, sizeof(cb));
 	if (!cbSlice.IsValid())

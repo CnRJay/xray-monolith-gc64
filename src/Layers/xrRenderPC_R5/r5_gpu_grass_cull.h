@@ -23,8 +23,8 @@ struct SGrassBucketMetaGPU
 	u32 indexCount;
 	u32 startIndex;
 	u32 baseVertex;
-	u32 pad0;
-	u32 pad1;
+	u32 lod1Bucket;   // 0xFFFFFFFF if no LOD1, else companion LOD1 bucket index
+	float lod1DistSq; // squared camera distance threshold for LOD1
 };
 
 class CGpuGrassCuller
@@ -40,6 +40,7 @@ public:
 		u32 instanceCap,
 		const SGrassBucketMetaGPU* buckets,
 		u32 bucketCount,
+		u32 primaryBucketCount,
 		const Fmatrix& viewProj,
 		const Fvector& camPos,
 		const Fvector4& fadeParams,
@@ -51,7 +52,8 @@ public:
 		u32 hizHeight,
 		u32 hizMipCount,
 		bool enableHiZ,
-		bool enableDitherThinning);
+		bool enableDitherThinning,
+		bool forceLod1);
 
 	void EndPass() { m_active = false; }
 

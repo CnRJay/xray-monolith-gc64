@@ -402,6 +402,9 @@
     <ClCompile Include="..\..\3rd party\meshoptimizer\overdrawoptimizer.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="..\..\3rd party\meshoptimizer\simplifier.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <!-- AMD FidelityFX FSR 3.1.2 DX12 Backend & Shared Upscaler SDK -->
     <ClCompile Include="..\..\3rd party\ffx_fsr3_dx12\src\backends\dx12\ffx_dx12.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
