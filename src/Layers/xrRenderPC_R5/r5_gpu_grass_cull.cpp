@@ -378,23 +378,26 @@ bool CGpuGrassCuller::UploadResidentBlocks(
 
 bool CGpuGrassCuller::EnsureResidentDynamicBuffers(u32 activeBlockCount, u32 nObj)
 {
-	if (activeBlockCount > m_activeBlockCap)
+	if (activeBlockCount > m_activeBlockCap || !m_activeBlocksBuf.IsValid())
 	{
+		m_activeBlockCap = 0;
 		const u32 newCap = std::max(activeBlockCount, 2048u);
 		if (!m_activeBlocksBuf.CreateStructured("R5_GrassActiveBlocks", newCap, sizeof(CDetailManager::SResidentActiveBlock), false))
 			return false;
 		m_activeBlockCap = newCap;
 	}
 	const u32 lookupNeeded = 3u * nObj;
-	if (lookupNeeded > m_lookupCap)
+	if (lookupNeeded > m_lookupCap || !m_bucketLookupBuf.IsValid())
 	{
+		m_lookupCap = 0;
 		const u32 newCap = std::max(lookupNeeded, 256u);
 		if (!m_bucketLookupBuf.CreateStructured("R5_GrassBucketLookup", newCap, sizeof(u32), false))
 			return false;
 		m_lookupCap = newCap;
 	}
-	if (nObj > m_objRadiiCap)
+	if (nObj > m_objRadiiCap || !m_objRadiiBuf.IsValid())
 	{
+		m_objRadiiCap = 0;
 		const u32 newCap = std::max(nObj, 64u);
 		if (!m_objRadiiBuf.CreateStructured("R5_GrassObjRadii", newCap, sizeof(float), false))
 			return false;
