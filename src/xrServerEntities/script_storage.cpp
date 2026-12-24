@@ -295,7 +295,138 @@ static void put_function(lua_State* state, u8 const* buffer, u32 const buffer_si
 
 namespace
 {
-	std::unordered_map<std::string, xr_vector<u8>> s_script_preload_cache;
+	struct SLooseScriptMeta
+	{
+		u64 lastWriteTime = 0;
+		u64 fileSize = 0;
+	};
+
+	struct SCachedScript
+	{
+		xr_vector<u8> bytes;
+		u64 lastWriteTime = 0;
+		u64 fileSize = 0;
+		bool isLoose = false;
+	};
+
+	std::unordered_map<std::string, SCachedScript> s_script_preload_cache;
+
+	bool HasScriptExtension(const char* name)
+	{
+		const size_t len = xr_strlen(name);
+		return len > 7 && _stricmp(name + len - 7, ".script") == 0;
+	}
+
+	void ScanLooseScriptsRecursive(
+		const std::string& dirPath,
+		const std::string& relPrefix,
+		std::unordered_map<std::string, SLooseScriptMeta>& outMeta)
+	{
+		std::string pattern = dirPath;
+		if (!pattern.empty() && pattern.back() != '\\' && pattern.back() != '/')
+			pattern.push_back('\\');
+		pattern.push_back('*');
+
+		WIN32_FIND_DATAA fd{};
+		HANDLE hFind = FindFirstFileExA(
+			pattern.c_str(),
+			FindExInfoBasic,
+			&fd,
+			FindExSearchNameMatch,
+			nullptr,
+			FIND_FIRST_EX_LARGE_FETCH);
+		if (hFind == INVALID_HANDLE_VALUE)
+			return;
+
+		do
+		{
+			const char* name = fd.cFileName;
+			if (name[0] == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0')))
+				continue;
+
+			if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+			{
+				std::string subDir = dirPath;
+				if (!subDir.empty() && subDir.back() != '\\' && subDir.back() != '/')
+					subDir.push_back('\\');
+				subDir.append(name);
+				subDir.push_back('\\');
+
+				std::string subRel = relPrefix;
+				subRel.append(name);
+				subRel.push_back('\\');
+
+				ScanLooseScriptsRecursive(subDir, subRel, outMeta);
+			}
+			else if (HasScriptExtension(name))
+			{
+				std::string relPath = relPrefix;
+				relPath.append(name);
+
+				string_path full;
+				FS.update_path(full, "$game_scripts$", relPath.c_str());
+				xr_strlwr(full);
+
+				SLooseScriptMeta meta{};
+				meta.lastWriteTime = (static_cast<u64>(fd.ftLastWriteTime.dwHighDateTime) << 32)
+					| static_cast<u64>(fd.ftLastWriteTime.dwLowDateTime);
+				meta.fileSize = (static_cast<u64>(fd.nFileSizeHigh) << 32)
+					| static_cast<u64>(fd.nFileSizeLow);
+				outMeta[full] = meta;
+			}
+		} while (FindNextFileA(hFind, &fd));
+
+		FindClose(hFind);
+	}
+
+	void ScanLooseScripts(std::unordered_map<std::string, SLooseScriptMeta>& outMeta)
+	{
+		string_path scriptsRoot;
+		FS.update_path(scriptsRoot, "$game_scripts$", "");
+		if (!scriptsRoot[0])
+			return;
+		ScanLooseScriptsRecursive(scriptsRoot, std::string(), outMeta);
+	}
+
+	bool ReadLooseFileBytes(const char* fullPath, xr_vector<u8>& outBytes)
+	{
+		outBytes.clear();
+		HANDLE hFile = CreateFileA(
+			fullPath,
+			GENERIC_READ,
+			FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+			nullptr,
+			OPEN_EXISTING,
+			FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN,
+			nullptr);
+		if (hFile == INVALID_HANDLE_VALUE)
+			return false;
+
+		LARGE_INTEGER sz{};
+		bool ok = GetFileSizeEx(hFile, &sz) != FALSE && sz.QuadPart >= 0 && sz.QuadPart <= 64LL * 1024LL * 1024LL;
+		if (ok && sz.QuadPart > 0)
+		{
+			const size_t totalBytes = static_cast<size_t>(sz.QuadPart);
+			outBytes.resize(totalBytes);
+			size_t totalRead = 0;
+			while (totalRead < totalBytes)
+			{
+				DWORD chunk = 0;
+				const DWORD toRead = static_cast<DWORD>(_min<size_t>(totalBytes - totalRead, 16u * 1024u * 1024u));
+				if (!ReadFile(hFile, outBytes.data() + totalRead, toRead, &chunk, nullptr) || chunk == 0)
+				{
+					ok = false;
+					break;
+				}
+				totalRead += chunk;
+			}
+		}
+
+		CloseHandle(hFile);
+		if (!ok)
+			outBytes.clear();
+		return ok;
+	}
 }
 
 void CScriptStorage::clear_script_preload_cache()
@@ -310,6 +441,9 @@ void CScriptStorage::preload_scripts()
 	FS.file_list(fset, "$game_scripts$", FS_ListFiles, "*.script");
 	if (fset.empty())
 		return;
+
+	std::unordered_map<std::string, SLooseScriptMeta> looseMeta;
+	ScanLooseScripts(looseMeta);
 
 	xr_vector<xr_string> paths;
 	paths.reserve(fset.size());
@@ -347,8 +481,72 @@ void CScriptStorage::preload_scripts()
 	s_script_preload_cache.reserve(paths.size());
 	for (size_t i = 0; i < paths.size(); ++i)
 	{
-		if (!buffers[i].empty())
-			s_script_preload_cache.emplace(paths[i].c_str(), std::move(buffers[i]));
+		if (buffers[i].empty())
+			continue;
+
+		SCachedScript entry{};
+		entry.bytes = std::move(buffers[i]);
+		auto metaIt = looseMeta.find(paths[i].c_str());
+		if (metaIt != looseMeta.end())
+		{
+			entry.isLoose = true;
+			entry.lastWriteTime = metaIt->second.lastWriteTime;
+			entry.fileSize = metaIt->second.fileSize;
+		}
+		s_script_preload_cache.emplace(paths[i].c_str(), std::move(entry));
+	}
+}
+
+void CScriptStorage::refresh_script_preload_cache()
+{
+	if (s_script_preload_cache.empty())
+	{
+		preload_scripts();
+		return;
+	}
+
+	std::unordered_map<std::string, SLooseScriptMeta> looseMeta;
+	ScanLooseScripts(looseMeta);
+
+	// Evict any previously cached loose scripts that were removed from disk
+	for (auto it = s_script_preload_cache.begin(); it != s_script_preload_cache.end(); )
+	{
+		if (it->second.isLoose && looseMeta.find(it->first) == looseMeta.end())
+			it = s_script_preload_cache.erase(it);
+		else
+			++it;
+	}
+
+	// Re-read only loose scripts that are new, now override a .db entry, or changed on disk
+	for (const auto& kv : looseMeta)
+	{
+		const std::string& path = kv.first;
+		const SLooseScriptMeta& meta = kv.second;
+
+		auto it = s_script_preload_cache.find(path);
+		if (it != s_script_preload_cache.end()
+			&& it->second.isLoose
+			&& it->second.lastWriteTime == meta.lastWriteTime
+			&& it->second.fileSize == meta.fileSize)
+		{
+			continue;
+		}
+
+		xr_vector<u8> bytes;
+		if (ReadLooseFileBytes(path.c_str(), bytes) && !bytes.empty())
+		{
+			SCachedScript entry{};
+			entry.bytes = std::move(bytes);
+			entry.lastWriteTime = meta.lastWriteTime;
+			entry.fileSize = meta.fileSize;
+			entry.isLoose = true;
+			s_script_preload_cache[path] = std::move(entry);
+		}
+		else if (it != s_script_preload_cache.end())
+		{
+			// File became empty or unreadable: drop stale cache entry so do_file falls back to FS.r_open
+			s_script_preload_cache.erase(it);
+		}
 	}
 }
 
@@ -496,9 +694,8 @@ void CScriptStorage::reinit()
 	if (m_virtual_machine)
 		lua_close(m_virtual_machine);
 
-	// Preload all .script files into RAM once per session (eliminates repeated USVFS opens on save loads/quickloads)
-	if (s_script_preload_cache.empty())
-		preload_scripts();
+	// Preload all .script files into RAM on first init, and incrementally refresh modified loose scripts on reload
+	refresh_script_preload_cache();
 	
 #ifdef USE_GSC_MEM_ALLOC
     m_virtual_machine = lua_newstate(lua_alloc, NULL);
@@ -1067,7 +1264,7 @@ bool CScriptStorage::do_file(LPCSTR caScriptName, LPCSTR caNameSpaceName)
 		if (it != s_script_preload_cache.end())
 		{
 			// Keep script bytes resident across VM reinits (save loads / quickloads) without copying or erasing
-			cachedReader = IReader(it->second.data(), static_cast<int>(it->second.size()));
+			cachedReader = IReader(it->second.bytes.data(), static_cast<int>(it->second.bytes.size()));
 			l_tpFileReader = &cachedReader;
 			fromPreloadCache = true;
 		}

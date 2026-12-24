@@ -95,6 +95,7 @@ public:
 	virtual void on_error(lua_State* L) = 0;
     void DebuggerAttach();
 	void preload_scripts();
+	void refresh_script_preload_cache();
 	void clear_script_preload_cache();
 
 #ifdef LUA_DEBUG_PRINT //DEBUG
