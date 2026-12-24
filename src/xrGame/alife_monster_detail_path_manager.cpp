@@ -122,6 +122,12 @@ void CALifeMonsterDetailPathManager::make_inactual()
 	m_path.clear();
 }
 
+void CALifeMonsterDetailPathManager::replan()
+{
+	if (!completed() && !failed())
+		actualize();
+}
+
 void CALifeMonsterDetailPathManager::actualize()
 {
 	GameGraph::_GRAPH_ID old_next_gv = GameGraph::_GRAPH_ID(-1);
@@ -295,9 +301,10 @@ void CALifeMonsterDetailPathManager::follow_path(const ALife::_TIME_ID& time_del
 			if (g_alife_overhaul && g_alife_continuous_move && distance_between > EPS_S)
 			{
 				const CLevelGraph* lg = ai().get_level_graph();
+				const CGameLevelCrossTable* ct = ai().get_cross_table();
 				const GameGraph::CVertex* v_cur = ai().game_graph().vertex(cur_gv);
 				const GameGraph::CVertex* v_next = ai().game_graph().vertex(next_gv);
-				if (lg && v_cur && v_next &&
+				if (lg && ct && v_cur && v_next &&
 				    v_cur->level_id() == v_next->level_id() &&
 				    v_cur->level_id() == lg->level_id())
 				{
@@ -306,18 +313,28 @@ void CALifeMonsterDetailPathManager::follow_path(const ALife::_TIME_ID& time_del
 					interp_pos.lerp(v_cur->level_point(), v_next->level_point(), t);
 					if (lg->valid_vertex_position(interp_pos))
 					{
-						const u32 hint_node = lg->valid_vertex_id(object().get_object().m_tNodeID)
-							? object().get_object().m_tNodeID
+						const u32 cur_node = object().get_object().m_tNodeID;
+						const u32 hint_node = (lg->valid_vertex_id(cur_node) &&
+						                       ct->vertex(cur_node).game_vertex_id() == cur_gv)
+							? cur_node
 							: v_cur->level_vertex_id();
-						const u32 snapped = lg->vertex(hint_node, interp_pos);
-						if (lg->valid_vertex_id(snapped) && lg->is_accessible(snapped))
+						if (lg->valid_vertex_id(hint_node))
 						{
-							const Fvector snapped_pos = lg->vertex_position(snapped);
-							if (snapped_pos.distance_to_sqr(interp_pos) < (25.f * 25.f) &&
-							    _abs(snapped_pos.y - interp_pos.y) < 3.f)
+							const Fvector hint_pos = lg->vertex_position(hint_node);
+							u32 snapped = u32(-1);
+							// Walk connected, accessible navmesh nodes so squads never jump across walls/locked doors,
+							// and preserve the (m_tGraphID, m_tNodeID) cross-table invariant strictly.
+							lg->farthest_vertex_in_direction(hint_node, hint_pos, interp_pos, snapped, nullptr, true);
+							if (lg->valid_vertex_id(snapped) && lg->is_accessible(snapped) &&
+							    ct->vertex(snapped).game_vertex_id() == cur_gv)
 							{
-								object().get_object().m_tNodeID = snapped;
-								object().get_object().o_Position = snapped_pos;
+								const Fvector snapped_pos = lg->vertex_position(snapped);
+								if (snapped_pos.distance_to_sqr(interp_pos) < (25.f * 25.f) &&
+								    _abs(snapped_pos.y - interp_pos.y) < 3.f)
+								{
+									object().get_object().m_tNodeID = snapped;
+									object().get_object().o_Position = snapped_pos;
+								}
 							}
 						}
 					}

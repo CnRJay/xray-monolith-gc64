@@ -74,6 +74,7 @@ public:
 	bool completed() const;
 	bool actual() const;
 	void make_inactual();
+	void replan();
 	bool failed() const;
 	IC const PATH& path() const;
 	IC const float& walked_distance() const;
