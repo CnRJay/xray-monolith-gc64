@@ -766,7 +766,7 @@ void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave
 			Shader* S = objects[O]->shader._get();
 			if (!S)
 				return nullptr;
-			if (smap_element)
+			if (smap_element && O < hw_obj_smap_ok.size() && hw_obj_smap_ok[O])
 			{
 				ShaderElement* Esm = S->E[2]._get();
 				if (Esm)

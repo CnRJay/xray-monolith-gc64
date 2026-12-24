@@ -209,8 +209,9 @@ void CDetailManager::hw_Load_Geom()
 			// Disconnected petals / multi-card meshes can hit border locks; retry with component pruning
 			if (simplified > (D.number_indices * 65u) / 100u)
 			{
+				xr_vector<u32> prunedIdx(D.number_indices);
 				const size_t pruned = meshopt_simplifyWithAttributes(
-					dstIdx.data(),
+					prunedIdx.data(),
 					srcIdx.data(),
 					D.number_indices,
 					&D.vertices[0].P.x,
@@ -226,7 +227,10 @@ void CDetailManager::hw_Load_Geom()
 					meshopt_SimplifyPrune,
 					nullptr);
 				if (pruned >= 9 && pruned < simplified)
+				{
+					dstIdx.swap(prunedIdx);
 					simplified = pruned;
+				}
 			}
 
 			if (simplified >= 9 && simplified <= (D.number_indices * 70u) / 100u)
@@ -370,6 +374,29 @@ void CDetailManager::hw_Load_Geom()
 		hw_inst_count.assign(3 * objects.size(), 0);
 		hw_run_base.assign(3 * objects.size(), 0);
 		hw_run_count.assign(3 * objects.size(), 0);
+		hw_obj_smap_ok.assign(objects.size(), 0);
+		{
+			static shared_str strInstBase("dt_instance_base");
+			for (u32 o = 0; o < objects.size(); ++o)
+			{
+				Shader* S = objects[o]->shader._get();
+				ShaderElement* Esm = S ? S->E[2]._get() : nullptr;
+				if (!Esm || Esm->passes.empty())
+					continue;
+				bool ok = true;
+				for (u32 p = 0; p < Esm->passes.size(); ++p)
+				{
+					R_constant_table* T = Esm->passes[p]->constants._get();
+					R_constant* C = T ? T->get(strInstBase) : nullptr;
+					if (!T || !C || 0 == (C->destination & RC_dest_vertex) || T->dt_instance_size != u16(hw_InstanceStride))
+					{
+						ok = false;
+						break;
+					}
+				}
+				hw_obj_smap_ok[o] = ok ? 1 : 0;
+			}
+		}
 		m_res_obj_radii.resize(objects.size());
 		for (u32 o = 0; o < objects.size(); ++o)
 			m_res_obj_radii[o] = objects[o]->bv_sphere.R;
@@ -443,6 +470,7 @@ void CDetailManager::hw_Unload()
 	hw_inst_base.clear();
 	hw_inst_count.clear();
 	hw_obj_lod1.clear();
+	hw_obj_smap_ok.clear();
 	m_res_obj_radii.clear();
 	gpu_PoolReset();
 	hw_run_base.clear();

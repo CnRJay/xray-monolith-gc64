@@ -357,6 +357,7 @@ public:
 		float distSq = 0.f;
 	};
 	xr_vector<DetailLod1> hw_obj_lod1;
+	xr_vector<u8> hw_obj_smap_ok; // 1 if E[2] passes all decode dt_instance_base with hw_InstanceStride
 
 	// GPU-resident 64-instance block pool (eliminates per-frame hw_Fill_Instances PCIe uploads)
 	enum { kResidentBlockSize = 64, kMaxResidentBlocks = 32768 };
