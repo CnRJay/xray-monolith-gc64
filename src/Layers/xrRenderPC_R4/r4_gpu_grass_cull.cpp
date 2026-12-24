@@ -525,10 +525,11 @@ bool CGpuGrassCuller::EnsureResidentDynamicBuffers(u32 activeBlockCount, u32 nOb
 	if (!HW.pDevice)
 		return false;
 
-	if (activeBlockCount > m_activeBlockCap)
+	if (activeBlockCount > m_activeBlockCap || !m_activeBlocksBuf || !m_activeBlocksSrv)
 	{
 		SafeReleaseGrass(m_activeBlocksSrv);
 		SafeReleaseGrass(m_activeBlocksBuf);
+		m_activeBlockCap = 0;
 		const u32 newCap = std::max(activeBlockCount, 2048u);
 		D3D11_BUFFER_DESC bd{};
 		bd.ByteWidth = newCap * sizeof(CDetailManager::SResidentActiveBlock);
@@ -545,15 +546,19 @@ bool CGpuGrassCuller::EnsureResidentDynamicBuffers(u32 activeBlockCount, u32 nOb
 		srvd.Buffer.FirstElement = 0;
 		srvd.Buffer.NumElements = newCap;
 		if (FAILED(HW.pDevice->CreateShaderResourceView(m_activeBlocksBuf, &srvd, &m_activeBlocksSrv)))
+		{
+			SafeReleaseGrass(m_activeBlocksBuf);
 			return false;
+		}
 		m_activeBlockCap = newCap;
 	}
 
 	const u32 lookupNeeded = 3u * nObj;
-	if (lookupNeeded > m_lookupCap)
+	if (lookupNeeded > m_lookupCap || !m_bucketLookupBuf || !m_bucketLookupSrv)
 	{
 		SafeReleaseGrass(m_bucketLookupSrv);
 		SafeReleaseGrass(m_bucketLookupBuf);
+		m_lookupCap = 0;
 		const u32 newCap = std::max(lookupNeeded, 256u);
 		D3D11_BUFFER_DESC bd{};
 		bd.ByteWidth = newCap * sizeof(u32);
@@ -570,14 +575,18 @@ bool CGpuGrassCuller::EnsureResidentDynamicBuffers(u32 activeBlockCount, u32 nOb
 		srvd.Buffer.FirstElement = 0;
 		srvd.Buffer.NumElements = newCap;
 		if (FAILED(HW.pDevice->CreateShaderResourceView(m_bucketLookupBuf, &srvd, &m_bucketLookupSrv)))
+		{
+			SafeReleaseGrass(m_bucketLookupBuf);
 			return false;
+		}
 		m_lookupCap = newCap;
 	}
 
-	if (nObj > m_objRadiiCap)
+	if (nObj > m_objRadiiCap || !m_objRadiiBuf || !m_objRadiiSrv)
 	{
 		SafeReleaseGrass(m_objRadiiSrv);
 		SafeReleaseGrass(m_objRadiiBuf);
+		m_objRadiiCap = 0;
 		const u32 newCap = std::max(nObj, 64u);
 		D3D11_BUFFER_DESC bd{};
 		bd.ByteWidth = newCap * sizeof(float);
@@ -594,7 +603,10 @@ bool CGpuGrassCuller::EnsureResidentDynamicBuffers(u32 activeBlockCount, u32 nOb
 		srvd.Buffer.FirstElement = 0;
 		srvd.Buffer.NumElements = newCap;
 		if (FAILED(HW.pDevice->CreateShaderResourceView(m_objRadiiBuf, &srvd, &m_objRadiiSrv)))
+		{
+			SafeReleaseGrass(m_objRadiiBuf);
 			return false;
+		}
 		m_objRadiiCap = newCap;
 	}
 
