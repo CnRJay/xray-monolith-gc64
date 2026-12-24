@@ -120,19 +120,25 @@ void ASMain(uint gtid : SV_GroupThreadID, uint dtid : SV_DispatchThreadID)
 
                 if (uvMin.x > 0.002f && uvMin.y > 0.002f && uvMax.x < 0.998f && uvMax.y < 0.998f)
                 {
-                    float pxSpan = max((uvMax.x - uvMin.x) * vHiZParams.x, (uvMax.y - uvMin.y) * vHiZParams.y);
+                    // Map via mip-0 pixel coordinates shifted right by mip so non-POT resolutions
+                    // (1080p, 1440p, ultrawide, DLSS/FSR) sample the exact 2^mip texels covering the rect.
+                    int2 fullDims = max(int2(vHiZParams.xy), int2(1, 1));
+                    int2 pixMin = clamp(int2(floor(uvMin * vHiZParams.xy)), int2(0, 0), fullDims - 1);
+                    int2 pixMax = clamp(int2(floor(uvMax * vHiZParams.xy)), int2(0, 0), fullDims - 1);
+
+                    float pxSpan = float(max(pixMax.x - pixMin.x + 1, pixMax.y - pixMin.y + 1));
                     int maxMip = (int)vHiZParams.z;
                     int mip = clamp((int)ceil(log2(max(pxSpan, 1.0f))), 0, maxMip);
-                    int2 mipDims = max(int2((int)vHiZParams.x >> mip, (int)vHiZParams.y >> mip), int2(1, 1));
+                    int2 mipDims = max(fullDims >> mip, int2(1, 1));
 
-                    int2 p0 = clamp(int2(floor(uvMin * float2(mipDims))), int2(0, 0), mipDims - 1);
-                    int2 p1 = clamp(int2(floor(uvMax * float2(mipDims))), int2(0, 0), mipDims - 1);
+                    int2 p0 = clamp(pixMin >> mip, int2(0, 0), mipDims - 1);
+                    int2 p1 = clamp(pixMax >> mip, int2(0, 0), mipDims - 1);
                     if ((p1.x - p0.x > 1 || p1.y - p0.y > 1) && mip < maxMip)
                     {
                         mip += 1;
-                        mipDims = max(int2((int)vHiZParams.x >> mip, (int)vHiZParams.y >> mip), int2(1, 1));
-                        p0 = clamp(int2(floor(uvMin * float2(mipDims))), int2(0, 0), mipDims - 1);
-                        p1 = clamp(int2(floor(uvMax * float2(mipDims))), int2(0, 0), mipDims - 1);
+                        mipDims = max(fullDims >> mip, int2(1, 1));
+                        p0 = clamp(pixMin >> mip, int2(0, 0), mipDims - 1);
+                        p1 = clamp(pixMax >> mip, int2(0, 0), mipDims - 1);
                     }
 
                     Texture2D<float2> hizTex = ResourceDescriptorHeap[g_hizSrvIdx];

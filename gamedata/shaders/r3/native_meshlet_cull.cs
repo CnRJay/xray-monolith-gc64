@@ -30,7 +30,7 @@ cbuffer MeshletCullCB : register(b0)
     float4 vCameraPos;        // xyz = eye pos, w = pad
     float4 vLightDir;         // xyz = ortho light dir (when ortho mode), w = pad
     float4 vHiZParams;        // x = width, y = height, z = maxMip, w = hizEnabled (0/1)
-    float4 vPrevProjScale;    // x = abs(prevProj._11), y = abs(prevProj._22), zw = pad
+    float4 vPrevProjScale;    // x = abs(prevProj._11), y = abs(prevProj._22), z = prevProj._31, w = prevProj._32
     uint4  vCounts;           // x = meshletCount, y = visualCount, z = gridStrideX, w = flags (bit0=cone, bit1=ortho)
 };
 
@@ -78,10 +78,10 @@ bool IsMeshletOccludedByPrevHiZ(float3 sphereCenter, float radius)
     float yMin = prevView.y - radius;
     float yMax = prevView.y + radius;
 
-    float ndcMinX = vPrevProjScale.x * ((xMin < 0.0f) ? (xMin / zNear) : (xMin / zFar));
-    float ndcMaxX = vPrevProjScale.x * ((xMax > 0.0f) ? (xMax / zNear) : (xMax / zFar));
-    float ndcMinY = vPrevProjScale.y * ((yMin < 0.0f) ? (yMin / zNear) : (yMin / zFar));
-    float ndcMaxY = vPrevProjScale.y * ((yMax > 0.0f) ? (yMax / zNear) : (yMax / zFar));
+    float ndcMinX = vPrevProjScale.x * ((xMin < 0.0f) ? (xMin / zNear) : (xMin / zFar)) + vPrevProjScale.z;
+    float ndcMaxX = vPrevProjScale.x * ((xMax > 0.0f) ? (xMax / zNear) : (xMax / zFar)) + vPrevProjScale.z;
+    float ndcMinY = vPrevProjScale.y * ((yMin < 0.0f) ? (yMin / zNear) : (yMin / zFar)) + vPrevProjScale.w;
+    float ndcMaxY = vPrevProjScale.y * ((yMax > 0.0f) ? (yMax / zNear) : (yMax / zFar)) + vPrevProjScale.w;
 
     float2 invHiZRes = 1.0f / max(vHiZParams.xy, float2(1.0f, 1.0f));
     float2 uvMin = float2(ndcMinX * 0.5f + 0.5f, 0.5f - ndcMaxY * 0.5f) - invHiZRes;
@@ -91,21 +91,27 @@ bool IsMeshletOccludedByPrevHiZ(float3 sphereCenter, float radius)
     if (uvMin.x < 0.002f || uvMin.y < 0.002f || uvMax.x > 0.998f || uvMax.y > 0.998f)
         return false;
 
-    float spanPx = max((uvMax.x - uvMin.x) * vHiZParams.x, (uvMax.y - uvMin.y) * vHiZParams.y);
+    // Map via mip-0 pixel coordinates shifted right by mip so non-POT resolutions
+    // (1080p, 1440p, ultrawide, DLSS/FSR) sample the exact 2^mip texels covering the rect.
+    int2 fullDims = max(int2(vHiZParams.xy), int2(1, 1));
+    int2 pixMin = clamp(int2(floor(uvMin * vHiZParams.xy)), int2(0, 0), fullDims - 1);
+    int2 pixMax = clamp(int2(floor(uvMax * vHiZParams.xy)), int2(0, 0), fullDims - 1);
+
+    float spanPx = float(max(pixMax.x - pixMin.x + 1, pixMax.y - pixMin.y + 1));
     int maxMip = int(vHiZParams.z);
     int mip = clamp(int(ceil(log2(max(spanPx, 1.0f)))), 0, maxMip);
 
-    int2 mipDims = max(int2(int(vHiZParams.x) >> mip, int(vHiZParams.y) >> mip), int2(1, 1));
-    int2 pMin = clamp(int2(floor(uvMin * float2(mipDims))), int2(0, 0), mipDims - 1);
-    int2 pMax = clamp(int2(floor(uvMax * float2(mipDims))), int2(0, 0), mipDims - 1);
+    int2 mipDims = max(fullDims >> mip, int2(1, 1));
+    int2 pMin = clamp(pixMin >> mip, int2(0, 0), mipDims - 1);
+    int2 pMax = clamp(pixMax >> mip, int2(0, 0), mipDims - 1);
 
     // Never skip interior texels (e.g. a narrow doorway between two walls): bump mip when > 2x2
     if ((pMax.x - pMin.x > 1 || pMax.y - pMin.y > 1) && mip < maxMip)
     {
         mip += 1;
-        mipDims = max(int2(int(vHiZParams.x) >> mip, int(vHiZParams.y) >> mip), int2(1, 1));
-        pMin = clamp(int2(floor(uvMin * float2(mipDims))), int2(0, 0), mipDims - 1);
-        pMax = clamp(int2(floor(uvMax * float2(mipDims))), int2(0, 0), mipDims - 1);
+        mipDims = max(fullDims >> mip, int2(1, 1));
+        pMin = clamp(pixMin >> mip, int2(0, 0), mipDims - 1);
+        pMax = clamp(pixMax >> mip, int2(0, 0), mipDims - 1);
     }
 
     float maxOccluderZ = 0.0f;

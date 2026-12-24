@@ -1157,13 +1157,26 @@ void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, ID3D11Sh
 		UnbindComputeSlots();
 	}
 
-	// Pass 2: Finish remaining tiny tail mips (5..N-1) down to 1x1
-	if (m_hizMipCount > 5)
+	// Pass 2: Conservative odd-dimension reduction for remaining mips (starts earlier than mip 5
+	// whenever a mip 0..3 dimension is odd so non-multiple-of-16 resolutions never drop edge texels)
+	u32 reduceStartMip = 5;
+	for (u32 m = 1; m < 5 && m < m_hizMipCount; ++m)
+	{
+		const u32 srcW = _max(width >> (m - 1), 1u);
+		const u32 srcH = _max(height >> (m - 1), 1u);
+		if ((srcW > 1u && (srcW & 1u) != 0u) || (srcH > 1u && (srcH & 1u) != 0u))
+		{
+			reduceStartMip = m;
+			break;
+		}
+	}
+
+	if (m_hizMipCount > reduceStartMip)
 	{
 		HW.pContext->CSSetShader(m_csHiZReduce, nullptr, 0);
 		HW.pContext->CSSetConstantBuffers(0, 1, &m_cbFrame);
 
-		for (u32 m = 5; m < m_hizMipCount; ++m)
+		for (u32 m = reduceStartMip; m < m_hizMipCount; ++m)
 		{
 			const u32 srcW = _max(width >> (m - 1), 1u);
 			const u32 srcH = _max(height >> (m - 1), 1u);

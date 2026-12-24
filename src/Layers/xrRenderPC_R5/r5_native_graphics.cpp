@@ -731,10 +731,23 @@ void CNativeGraphics::BuildHiZPyramid(CDx12RenderTarget* posRt, CDx12RenderTarge
 			(width + 15u) / 16u, (height + 15u) / 16u, 1u);
 	}
 
-	// Pass 2: Finish remaining tail mips (5..N-1) down to 1x1 with per-subresource transitions
-	if (m_hizMipCount > 5)
+	// Pass 2: Conservative odd-dimension reduction for remaining mips (starts earlier than mip 5
+	// whenever a mip 0..3 dimension is odd so non-multiple-of-16 resolutions never drop edge texels)
+	u32 reduceStartMip = 5;
+	for (u32 m = 1; m < 5 && m < m_hizMipCount; ++m)
 	{
-		for (u32 m = 5; m < m_hizMipCount; ++m)
+		const u32 srcW = _max(width >> (m - 1), 1u);
+		const u32 srcH = _max(height >> (m - 1), 1u);
+		if ((srcW > 1u && (srcW & 1u) != 0u) || (srcH > 1u && (srcH & 1u) != 0u))
+		{
+			reduceStartMip = m;
+			break;
+		}
+	}
+
+	if (m_hizMipCount > reduceStartMip)
+	{
+		for (u32 m = reduceStartMip; m < m_hizMipCount; ++m)
 		{
 			const u32 srcW = _max(width >> (m - 1), 1u);
 			const u32 srcH = _max(height >> (m - 1), 1u);
@@ -756,9 +769,9 @@ void CNativeGraphics::BuildHiZPyramid(CDx12RenderTarget* posRt, CDx12RenderTarge
 				(dstW + 7u) / 8u, (dstH + 7u) / 8u, 1u);
 		}
 
-		// Bring remaining UAV subresources (0..3 and N-1) to unified SRV state via barrier batcher
+		// Bring remaining UAV subresources (0..reduceStartMip-2 and N-1) to unified SRV state via barrier batcher
 		const D3D12_RESOURCE_STATES srvAll = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-		for (u32 i = 0; i < 4u; ++i)
+		for (u32 i = 0; i + 1u < reduceStartMip; ++i)
 			m_hizTex.TransitionSubresource(cmd, i, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, srvAll);
 		m_hizTex.TransitionSubresource(cmd, m_hizMipCount - 1u, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, srvAll);
 		m_hizTex.SetTrackedState(srvAll);

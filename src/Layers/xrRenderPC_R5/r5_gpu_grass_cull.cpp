@@ -144,7 +144,7 @@ bool CGpuGrassCuller::Dispatch(
 	cb.vFadeParams = fadeParams;
 	const bool useHiZ = (enableHiZ && prevHiZBind.srv.IsValid() && hizWidth > 0 && hizHeight > 0 && hizMipCount > 0);
 	cb.vHiZParams.set(float(hizWidth), float(hizHeight), float(hizMipCount > 0 ? (hizMipCount - 1u) : 0u), useHiZ ? 1.0f : 0.0f);
-	cb.vPrevProjScale.set(_abs(prevProj._11), _abs(prevProj._22), 0.0f, 0.0f);
+	cb.vPrevProjScale.set(_abs(prevProj._11), _abs(prevProj._22), prevProj._31, prevProj._32);
 	cb.vCounts[0] = totalInstances;
 	cb.vCounts[1] = bucketCount;
 	cb.vCounts[2] = enableDitherThinning ? 1u : 0u;
