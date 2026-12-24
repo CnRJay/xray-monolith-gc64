@@ -16,6 +16,13 @@
 #include "agent_memory_manager.h"
 #include "agent_manager_planner.h"
 #include "profiler.h"
+#include "ai_space.h"
+#include "alife_simulator.h"
+#include "alife_object_registry.h"
+#include "alife_world_engine.h"
+#include "member_order.h"
+#include "ai/stalker/ai_stalker.h"
+#include "xrServer_Objects_ALife_Monsters.h"
 
 CAgentManager::CAgentManager()
 {
@@ -114,6 +121,66 @@ void CAgentManager::update_impl()
 	location().update();
 	member().update();
 	brain().update();
+
+	if (g_alife_overhaul)
+	{
+		if (const CALifeSimulator* sim = ai().get_alife())
+		{
+			if (CALifeWorldEngine* we = sim->get_world_engine())
+			{
+				const auto& enemies = enemy().enemies();
+				if (!enemies.empty())
+				{
+					const CEntityAlive* primary_enemy = nullptr;
+					for (const auto& e : enemies)
+					{
+						if (e.m_object && !e.m_object->getDestroy() && e.m_object->g_Alive())
+						{
+							primary_enemy = e.m_object;
+							break;
+						}
+					}
+					if (primary_enemy)
+					{
+						CAI_Stalker* leader = nullptr;
+						for (auto* m : member().combat_members())
+						{
+							if (!m || m->object().getDestroy() || !m->object().g_Alive())
+								continue;
+							CAI_Stalker* st = &m->object();
+							if (!leader)
+								leader = st;
+
+							we->touch_combat_lock(st->ID());
+							ALife::_OBJECT_ID squad_id = ALife::INVALID_OBJECT_ID;
+							if (const CSE_ALifeMonsterAbstract* se = smart_cast<const CSE_ALifeMonsterAbstract*>(
+								sim->objects().object(st->ID(), true)))
+							{
+								squad_id = se->m_group_id;
+								if (squad_id != ALife::INVALID_OBJECT_ID)
+									we->touch_combat_lock(squad_id);
+							}
+
+							if (st->wounded() || st->GetfHealth() < 0.35f)
+								we->on_entity_distress(st, squad_id);
+						}
+						if (leader)
+							we->post_online_squad_comms(leader, primary_enemy);
+					}
+				}
+				else if (g_alife_squad_comms)
+				{
+					// Idle/patrolling squads have empty combat_members(); poll member().members() instead
+					for (auto* m : member().members())
+					{
+						if (!m || m->object().getDestroy() || !m->object().g_Alive() || m->object().wounded())
+							continue;
+						we->poll_online_squad_comms(&m->object());
+					}
+				}
+			}
+		}
+	}
 }
 
 #ifdef USE_SCHEDULER_IN_AGENT_MANAGER

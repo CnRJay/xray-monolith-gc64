@@ -127,6 +127,7 @@ public:
 	void SoundEvent_Register(ref_sound_data_ptr S, float range);
 	void SoundEvent_Dispatch();
 	void SoundEvent_OnDestDestroy(Feel::Sound*);
+	virtual void OnSoundEventRegistered(CObject* who, int type, const Fvector& position, float range, float volume) {}
 
 	// Loader interface
 	//ref_shader LL_CreateShader (int S, int T, int M, int C);
