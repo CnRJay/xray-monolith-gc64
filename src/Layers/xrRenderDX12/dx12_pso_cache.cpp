@@ -143,6 +143,8 @@ namespace
 			regMap[i] = i;
 
 		bool needsRemap = false;
+		std::array<bool, kMaxRegs> usedTargetReg{};
+		std::vector<uint32_t> unmatchedPsRegs;
 		for (UINT i = 0; i < psSd.InputParameters; ++i)
 		{
 			D3D12_SIGNATURE_PARAMETER_DESC pd{};
@@ -157,12 +159,15 @@ namespace
 				pd.SystemValueType == D3D_NAME_INNER_COVERAGE)
 				continue;
 
+			bool matched = false;
 			for (const auto& uo : upOuts)
 			{
 				const bool nameMatch = (_stricmp(uo.SemanticName, pd.SemanticName) == 0 && uo.SemanticIndex == pd.SemanticIndex);
 				const bool posMatch = (pd.SystemValueType == D3D_NAME_POSITION && uo.SystemValueType == D3D_NAME_POSITION);
 				if ((nameMatch || posMatch) && uo.Register < kMaxRegs)
 				{
+					matched = true;
+					usedTargetReg[uo.Register] = true;
 					if (pd.Register != uo.Register)
 					{
 						regMap[pd.Register] = uo.Register;
@@ -170,6 +175,60 @@ namespace
 					}
 					break;
 				}
+			}
+			if (!matched)
+				unmatchedPsRegs.push_back(pd.Register);
+		}
+
+		// Mod shaders occasionally skip a semantic index (e.g. VS outputs TEXCOORD0..4 while PS declares
+		// TEXCOORD0,1,3,4,5). If an unmatched PS register would collide with a remapped slot, redirect it
+		// to an unused upstream output register so ISGN never has duplicate register indices in DX12.
+		for (uint32_t psReg : unmatchedPsRegs)
+		{
+			bool foundInUp = false;
+			for (const auto& uo : upOuts)
+			{
+				if (uo.Register == psReg)
+				{
+					foundInUp = true;
+					break;
+				}
+			}
+			if (usedTargetReg[psReg] || !foundInUp)
+			{
+				uint32_t fallbackReg = UINT32_MAX;
+				for (const auto& uo : upOuts)
+				{
+					if (uo.Register < kMaxRegs && !usedTargetReg[uo.Register] && uo.SystemValueType == D3D_NAME_UNDEFINED)
+					{
+						fallbackReg = uo.Register;
+						break;
+					}
+				}
+				if (fallbackReg == UINT32_MAX)
+				{
+					for (uint32_t r = 0; r < kMaxRegs; ++r)
+					{
+						if (!usedTargetReg[r])
+						{
+							fallbackReg = r;
+							break;
+						}
+					}
+				}
+				if (fallbackReg < kMaxRegs)
+				{
+					usedTargetReg[fallbackReg] = true;
+					if (regMap[psReg] != fallbackReg)
+					{
+						regMap[psReg] = fallbackReg;
+						needsRemap = true;
+					}
+				}
+			}
+			else
+			{
+				usedTargetReg[psReg] = true;
 			}
 		}
 
