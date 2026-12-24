@@ -31,6 +31,7 @@
 #	include "string_table.h"
 #	include "alife_online_offline_group_brain.h"
 #	include "alife_simulator.h"
+#	include "alife_world_engine.h"
 #	include "alife_object_registry.h"
 #	include "date_time.h"
 #	include "custommonster.h"
@@ -1064,9 +1065,15 @@ u32 CSE_ALifeCreatureAbstract::ef_detector_type() const
 #ifdef XRGAME_EXPORTS
 void CSE_ALifeCreatureAbstract::on_death(CSE_Abstract* killer)
 {
+	const bool first_death = (m_game_death_time == 0);
 	//VERIFY						(!m_game_death_time);
 	m_game_death_time = ai().get_alife() ? alife().time_manager().game_time() : Level().GetGameTime();
 	fHealth = -1.f;
+	if (first_death && ai().get_alife())
+	{
+		if (CALifeWorldEngine* we = ai().get_alife()->get_world_engine())
+			we->on_entity_death(this, killer);
+	}
 }
 #endif // XRGAME_EXPORTS
 

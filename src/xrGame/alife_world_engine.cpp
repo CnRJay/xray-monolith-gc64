@@ -254,6 +254,7 @@ void CALifeWorldEngine::clear()
 		m_last_distress_ms.clear();
 		m_events.clear();
 		m_squad_diversions.clear();
+		m_last_replan_game_time.clear();
 		m_comms_relays.clear();
 		m_pending_shots.clear();
 		m_power_cache.clear();
@@ -286,6 +287,7 @@ void CALifeWorldEngine::on_object_unregistered(ALife::_OBJECT_ID id)
 	m_formation_snapshots.erase(id);
 	m_combat_lock_until_ms.erase(id);
 	m_squad_diversions.erase(id);
+	m_last_replan_game_time.erase(id);
 	m_power_cache.erase(id);
 	m_autonomy_override.erase(id);
 	m_last_distress_ms.erase(id);
@@ -343,6 +345,13 @@ void CALifeWorldEngine::add_vertex_heat(GameGraph::_GRAPH_ID gv,
                                         ALife::_TIME_ID now,
                                         bool bleed_neighbors)
 {
+	combat        = (_valid(combat) && combat > 0.f) ? _min(combat, 10.f) : 0.f;
+	stalker_death = (_valid(stalker_death) && stalker_death > 0.f) ? _min(stalker_death, 10.f) : 0.f;
+	mutant_death  = (_valid(mutant_death) && mutant_death > 0.f) ? _min(mutant_death, 10.f) : 0.f;
+	corpse        = (_valid(corpse) && corpse > 0.f) ? _min(corpse, 10.f) : 0.f;
+	if (combat <= 0.f && stalker_death <= 0.f && mutant_death <= 0.f && corpse <= 0.f)
+		return;
+
 	const CGameGraph* gg = ai().get_game_graph();
 	if (!gg)
 		return;
@@ -492,10 +501,20 @@ void CALifeWorldEngine::apply_squad_formation_online(CSE_ALifeOnlineOfflineGroup
 {
 	if (!g_alife_overhaul || !g_alife_formation_spawn || !group)
 		return;
+	if (group->m_story_id != INVALID_STORY_ID)
+		return;
+	// Do not shuffle squads stationed at smart terrain jobs / camps
+	if (group->brain().movement().detail().completed())
+		return;
 
 	const auto& members = group->squad_members();
 	if (members.size() <= 1)
 		return;
+	for (const auto& kv : members)
+	{
+		if (kv.second && kv.second->g_Alive() && kv.second->m_story_id != INVALID_STORY_ID)
+			return;
+	}
 
 	const CLevelGraph* lg = ai().get_level_graph();
 	const CGameLevelCrossTable* ct = ai().get_cross_table();
@@ -715,10 +734,10 @@ void CALifeWorldEngine::record_online_tactical_state(CCustomMonster* monster, AL
 	{
 		enemy = bm->EnemyMan.get_enemy();
 	}
-	else
+	else if (CAI_Stalker* st = smart_cast<CAI_Stalker*>(monster))
 	{
-		enemy = monster->memory().enemy().selected();
-		danger = monster->memory().danger().selected();
+		enemy = st->memory().enemy().selected();
+		danger = st->memory().danger().selected();
 	}
 	const bool wounded = (monster->GetfHealth() < 0.45f);
 
@@ -742,7 +761,9 @@ void CALifeWorldEngine::record_online_tactical_state(CCustomMonster* monster, AL
 	else if (danger)
 	{
 		mem.last_threat_pos = danger->position();
-		mem.last_enemy_id = danger->object() ? danger->object()->ID() : ALife::INVALID_OBJECT_ID;
+		mem.last_enemy_id = (danger->object() && !danger->object()->getDestroy())
+			? danger->object()->ID()
+			: ALife::INVALID_OBJECT_ID;
 		mem.threat_level = 0.65f;
 		mem.in_combat = false;
 	}
@@ -847,12 +868,16 @@ void CALifeWorldEngine::apply_online_tactical_memory(CCustomMonster* monster, AL
 		return;
 	}
 
+	CAI_Stalker* st = smart_cast<CAI_Stalker*>(monster);
+	if (!st)
+		return;
+
 	// Vanilla invariant: eDangerTypeEnemySound always has a non-null object; fall back to eDangerTypeAttackSound otherwise
 	const CDangerObject::EDangerType dtype = (mem.in_combat || !live_enemy)
 		? CDangerObject::eDangerTypeAttackSound
 		: CDangerObject::eDangerTypeEnemySound;
 
-	monster->memory().danger().add(CDangerObject(
+	st->memory().danger().add(CDangerObject(
 		live_enemy,
 		mem.last_threat_pos,
 		Device.dwTimeGlobal,
@@ -943,8 +968,9 @@ float CALifeWorldEngine::get_vertex_corpse_scent(GameGraph::_GRAPH_ID gv) const
 
 void CALifeWorldEngine::add_vertex_danger(GameGraph::_GRAPH_ID gv, float amount, bool is_mutant)
 {
-	if (amount <= 0.f)
+	if (!g_alife_overhaul || !_valid(amount) || amount <= 0.f)
 		return;
+	amount = clampr(amount, 0.f, 10.f);
 	const ALife::_TIME_ID now = current_game_time();
 	add_vertex_heat(
 		gv,
@@ -1036,7 +1062,7 @@ float CALifeWorldEngine::evaluate_graph_edge_penalty(GameGraph::_GRAPH_ID to_gv,
 {
 	if (!g_alife_overhaul || !g_alife_danger_routing || (profile.danger_weight <= 0.f && profile.combat_weight <= 0.f))
 		return 0.f;
-	if (base_dist <= 0.f || !m_has_active_heat.load(std::memory_order_acquire))
+	if (!_valid(base_dist) || base_dist <= 0.f || !m_has_active_heat.load(std::memory_order_acquire))
 		return 0.f;
 
 	ALifeWorld::SVertexField field;
@@ -1069,6 +1095,8 @@ float CALifeWorldEngine::evaluate_graph_edge_penalty(GameGraph::_GRAPH_ID to_gv,
 	}
 
 	// Strictly non-negative so A* heuristic stays 100% admissible; capped so paths always succeed
+	if (!_valid(penalty_factor))
+		return 0.f;
 	penalty_factor = clampr(penalty_factor, 0.f, 3.5f);
 	return base_dist * penalty_factor;
 }
@@ -1287,17 +1315,20 @@ void CALifeWorldEngine::on_entity_death(CSE_Abstract* killed, CSE_Abstract* kill
 	else if (smart_cast<const CSE_ALifeAnomalousZone*>(killer))
 		killer_kind = ALifeWorld::eKillerAnomaly;
 
-	add_vertex_heat(
-		gv,
-		(killer_kind == ALifeWorld::eKillerHuman) ? 0.75f : 0.25f,
-		victim_is_human ? 1.0f : 0.f,
-		victim_is_human ? 0.f : 1.0f,
-		1.0f,
-		killer_kind,
-		victim_community,
-		now_game,
-		true
-	);
+	if (g_alife_danger_routing || g_alife_event_bus)
+	{
+		add_vertex_heat(
+			gv,
+			(killer_kind == ALifeWorld::eKillerHuman) ? 0.75f : 0.25f,
+			victim_is_human ? 1.0f : 0.f,
+			victim_is_human ? 0.f : 1.0f,
+			1.0f,
+			killer_kind,
+			victim_community,
+			now_game,
+			true
+		);
+	}
 
 	if (g_alife_event_bus)
 	{
@@ -1412,6 +1443,8 @@ void CALifeWorldEngine::on_entity_distress(const CCustomMonster* monster, ALife:
 bool CALifeWorldEngine::can_squad_react_autonomously(const CSE_ALifeOnlineOfflineGroup* group) const
 {
 	if (!g_alife_overhaul || !g_alife_event_bus || !group || group->m_bOnline)
+		return false;
+	if (group->m_story_id != INVALID_STORY_ID)
 		return false;
 	if (!group->can_switch_online() || !group->can_switch_offline())
 		return false;
@@ -1536,6 +1569,7 @@ bool CALifeWorldEngine::update_squad_event_diversion(CSE_ALifeOnlineOfflineGroup
 	bool best_reinforce = false;
 	bool best_scavenge = false;
 	float best_priority = 0.f;
+	bool want_replan = false;
 
 	for (const auto& ev : recent)
 	{
@@ -1569,7 +1603,7 @@ bool CALifeWorldEngine::update_squad_event_diversion(CSE_ALifeOnlineOfflineGroup
 			         age_ms <= 45ull * 1000ull &&
 			         squad_power < 38.f)
 			{
-				group->brain().movement().detail().make_inactual();
+				want_replan = true;
 			}
 		}
 		else
@@ -1590,6 +1624,22 @@ bool CALifeWorldEngine::update_squad_event_diversion(CSE_ALifeOnlineOfflineGroup
 				}
 			}
 		}
+	}
+
+	if (want_replan && best_target_gv == GameGraph::_GRAPH_ID(-1))
+	{
+		bool allow_replan = false;
+		{
+			xrCriticalSectionGuard guard(m_lock);
+			ALife::_TIME_ID& last_replan = m_last_replan_game_time[group->ID];
+			if (last_replan == 0 || now < last_replan || (now - last_replan) >= 30ull * 1000ull)
+			{
+				last_replan = now;
+				allow_replan = true;
+			}
+		}
+		if (allow_replan)
+			group->brain().movement().detail().replan();
 	}
 
 	if (best_target_gv == GameGraph::_GRAPH_ID(-1) || best_priority < 0.25f)
@@ -1748,8 +1798,13 @@ void CALifeWorldEngine::poll_online_squad_comms(CAI_Stalker* receiver)
 
 void CALifeWorldEngine::update_main_thread()
 {
-	if (!g_alife_overhaul || !g_alife_distant_gunfire || Core.ParamsData.test(ECoreParams::nosound))
+	if (!g_alife_overhaul || !g_alife_distant_gunfire || Core.ParamsData.test(ECoreParams::nosound) || !::Sound)
+	{
+		xrCriticalSectionGuard guard(m_lock);
+		if (!m_pending_shots.empty())
+			m_pending_shots.clear();
 		return;
+	}
 
 	const u32 now_ms = Device.dwTimeGlobal;
 	xr_vector<ALifeWorld::SPendingDistantShot> due;
@@ -2047,14 +2102,22 @@ u32 CALifeWorldEngine::get_recent_event_count() const
 
 void CALifeWorldEngine::save_sidecar(LPCSTR save_name_with_ext) const
 {
-	if (!g_alife_overhaul || !g_alife_sidecar_save || !save_name_with_ext || !save_name_with_ext[0])
-		return;
-	const CGameGraph* gg = ai().get_game_graph();
-	if (!gg)
+	if (!save_name_with_ext || !save_name_with_ext[0])
 		return;
 
 	string_path sidecar_path;
 	make_sidecar_path(save_name_with_ext, sidecar_path);
+
+	if (!g_alife_overhaul || !g_alife_sidecar_save)
+	{
+		if (FS.exist(sidecar_path))
+			FS.file_delete(sidecar_path);
+		return;
+	}
+
+	const CGameGraph* gg = ai().get_game_graph();
+	if (!gg)
+		return;
 
 	IWriter* w = FS.w_open(sidecar_path);
 	if (!w)
@@ -2088,7 +2151,10 @@ void CALifeWorldEngine::save_sidecar(LPCSTR save_name_with_ext) const
 		}
 		autonomy_list.reserve(m_autonomy_override.size());
 		for (const auto& kv : m_autonomy_override)
-			autonomy_list.emplace_back(kv.first, kv.second);
+		{
+			if (!m_alife || !m_alife->initialized() || m_alife->objects().object(kv.first, true) != nullptr)
+				autonomy_list.emplace_back(kv.first, kv.second);
+		}
 	}
 
 	w->w_u32(kSidecarMagic);
@@ -2161,15 +2227,20 @@ void CALifeWorldEngine::load_sidecar(LPCSTR save_name_with_ext)
 	const u32 version = r->r_u32();
 	const u32 saved_vertex_count = r->r_u32();
 	const ALife::_TIME_ID saved_time = r->r_u64();
-	(void)saved_time;
+
+	const ALife::_TIME_ID cur_time = current_game_time();
+	const ALife::_TIME_ID time_diff = (cur_time >= saved_time) ? (cur_time - saved_time) : (saved_time - cur_time);
 
 	if (magic != kSidecarMagic || version != kSidecarVersion ||
-	    saved_vertex_count != gg->header().vertex_count())
+	    saved_vertex_count != gg->header().vertex_count() ||
+	    (cur_time != 0 && time_diff > 10000ull))
 	{
-		Msg("~ [NextRay A-Life] Skipping incompatible sidecar '%s' (starting fresh field)", sidecar_path);
+		Msg("~ [NextRay A-Life] Skipping incompatible or stale sidecar '%s' (starting fresh field)", sidecar_path);
 		close_reader();
 		return;
 	}
+
+	auto sanitize_heat = [](float v) -> float { return _valid(v) ? clampr(v, 0.f, 10.f) : 0.f; };
 
 	bool loaded_any_heat = false;
 	{
@@ -2185,10 +2256,10 @@ void CALifeWorldEngine::load_sidecar(LPCSTR save_name_with_ext)
 			{
 				const u32 vid = r->r_u32();
 				ALifeWorld::SVertexField f;
-				f.combat_heat           = r->r_float();
-				f.stalker_death_heat    = r->r_float();
-				f.mutant_death_heat     = r->r_float();
-				f.corpse_scent          = r->r_float();
+				f.combat_heat           = sanitize_heat(r->r_float());
+				f.stalker_death_heat    = sanitize_heat(r->r_float());
+				f.mutant_death_heat     = sanitize_heat(r->r_float());
+				f.corpse_scent          = sanitize_heat(r->r_float());
 				f.last_killer_kind      = r->r_u8();
 				f.last_victim_community = r->r_s16();
 				f.last_update_time      = r->r_u64();
@@ -2217,13 +2288,14 @@ void CALifeWorldEngine::load_sidecar(LPCSTR save_name_with_ext)
 				ALifeWorld::STacticalMemory mem;
 				r->r_fvector3(mem.last_threat_pos);
 				mem.last_enemy_id      = r->r_u32();
-				mem.threat_level       = r->r_float();
+				mem.threat_level       = sanitize_heat(r->r_float());
 				mem.level_id           = r->r_u8();
 				mem.in_combat          = (r->r_u8() != 0);
 				mem.wounded            = (r->r_u8() != 0);
 				mem.recorded_game_time = r->r_u64();
 				mem.recorded_real_ms   = Device.dwTimeGlobal;
-				m_entity_memory[oid] = mem;
+				if (_valid(mem.last_threat_pos) && mem.threat_level > 0.f)
+					m_entity_memory[oid] = mem;
 			}
 		}
 

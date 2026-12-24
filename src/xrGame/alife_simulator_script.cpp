@@ -683,24 +683,36 @@ xr_vector<ALife::_OBJECT_ID>& get_children(const CALifeSimulator *self, CSE_Abst
 
 float alife_get_vertex_danger(const CALifeSimulator* self, u32 game_vertex_id)
 {
+	const CGameGraph* gg = ai().get_game_graph();
+	if (!gg || game_vertex_id >= gg->header().vertex_count())
+		return 0.f;
 	const CALifeWorldEngine* we = self ? self->get_world_engine() : nullptr;
 	return we ? we->get_vertex_danger(static_cast<GameGraph::_GRAPH_ID>(game_vertex_id)) : 0.f;
 }
 
 float alife_get_vertex_combat_heat(const CALifeSimulator* self, u32 game_vertex_id)
 {
+	const CGameGraph* gg = ai().get_game_graph();
+	if (!gg || game_vertex_id >= gg->header().vertex_count())
+		return 0.f;
 	const CALifeWorldEngine* we = self ? self->get_world_engine() : nullptr;
 	return we ? we->get_vertex_combat_heat(static_cast<GameGraph::_GRAPH_ID>(game_vertex_id)) : 0.f;
 }
 
 float alife_get_vertex_corpse_scent(const CALifeSimulator* self, u32 game_vertex_id)
 {
+	const CGameGraph* gg = ai().get_game_graph();
+	if (!gg || game_vertex_id >= gg->header().vertex_count())
+		return 0.f;
 	const CALifeWorldEngine* we = self ? self->get_world_engine() : nullptr;
 	return we ? we->get_vertex_corpse_scent(static_cast<GameGraph::_GRAPH_ID>(game_vertex_id)) : 0.f;
 }
 
 void alife_add_vertex_danger(const CALifeSimulator* self, u32 game_vertex_id, float amount, bool is_mutant)
 {
+	const CGameGraph* gg = ai().get_game_graph();
+	if (!gg || game_vertex_id >= gg->header().vertex_count())
+		return;
 	if (CALifeWorldEngine* we = self ? self->get_world_engine() : nullptr)
 		we->add_vertex_danger(static_cast<GameGraph::_GRAPH_ID>(game_vertex_id), amount, is_mutant);
 }

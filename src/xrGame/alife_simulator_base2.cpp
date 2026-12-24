@@ -91,9 +91,6 @@ void CALifeSimulatorBase::on_death(CSE_Abstract* killed, CSE_Abstract* killer)
 {
 	typedef CSE_ALifeOnlineOfflineGroup::MEMBER GROUP_MEMBER;
 
-	if (m_world_engine)
-		m_world_engine->on_entity_death(killed, killer);
-
 	CSE_ALifeCreatureAbstract* creature = smart_cast<CSE_ALifeCreatureAbstract*>(killed);
 	if (creature)
 		creature->on_death(killer);

@@ -188,6 +188,7 @@ private:
 	// Pillar 3: Event bus, roaming diversions, online squad comms, distant gunfire
 	xr_vector<ALifeWorld::SWorldEvent> m_events;
 	xr_unordered_flat_map<ALife::_OBJECT_ID, ALifeWorld::SSquadDiversion> m_squad_diversions;
+	xr_unordered_flat_map<ALife::_OBJECT_ID, ALife::_TIME_ID> m_last_replan_game_time;
 	xr_vector<ALifeWorld::SSquadCommsRelay> m_comms_relays;
 	xr_vector<ALifeWorld::SPendingDistantShot> m_pending_shots;
 	u32 m_last_distant_burst_ms = 0;
