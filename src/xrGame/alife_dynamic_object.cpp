@@ -18,6 +18,7 @@
 #include "xrServer.h"
 #include "level.h"
 #include "map_manager.h"
+#include "alife_world_engine.h"
 
 void CSE_ALifeDynamicObject::on_spawn()
 {
@@ -177,7 +178,14 @@ void CSE_ALifeDynamicObject::try_switch_offline()
 		return;
 	}
 
-	if (alife().graph().actor()->o_Position.distance_to(o_Position) <= alife().offline_distance())
+	float offline_dist = alife().offline_distance();
+	if (CALifeWorldEngine* we = alife().get_world_engine())
+	{
+		if (we->is_combat_locked(ID))
+			offline_dist += 45.f;
+	}
+
+	if (alife().graph().actor()->o_Position.distance_to(o_Position) <= offline_dist)
 		return;
 
 	alife().switch_offline(this);

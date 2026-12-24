@@ -24,6 +24,7 @@ class CALifeStoryRegistry;
 class CALifeSmartTerrainRegistry;
 class CALifeGroupRegistry;
 class CALifeRegistryContainer;
+class CALifeWorldEngine;
 
 class CSE_Abstract;
 class CSE_ALifeObject;
@@ -54,6 +55,7 @@ protected:
 	CALifeGroupRegistry* m_groups;
 	CALifeRegistryContainer* m_registry_container;
 	inventory::upgrade::Manager* m_upgrade_manager;
+	CALifeWorldEngine* m_world_engine;
 	CRandom32 m_random;
 	bool m_initialized;
 	shared_str* m_server_command_line;
@@ -78,6 +80,8 @@ public:
 	IC CALifeTimeManager& time_manager();
 	IC CALifeRegistryContainer& registry() const;
 	IC inventory::upgrade::Manager& inventory_upgrade_manager() const;
+	IC CALifeWorldEngine& world_engine() const;
+	IC CALifeWorldEngine* get_world_engine() const;
 
 public:
 	CALifeSimulatorBase(xrServer* server, LPCSTR section);

@@ -39,6 +39,9 @@
 #include "../../../actor.h"
 #include "../../../ai_object_location.h"
 #include "../../../ai_space.h"
+#include "../../../alife_simulator.h"
+#include "../../../alife_object_registry.h"
+#include "../../../alife_world_engine.h"
 #include "../../../../xrServerEntities/script_engine.h"
 
 #include "../anti_aim_ability.h"
@@ -393,6 +396,23 @@ void CBaseMonster::shedule_Update(u32 dt)
 	m_anomaly_detector->update_schedule();
 
 	m_pPhysics_support->in_shedule_Update(dt);
+
+	if (g_Alive() && EnemyMan.get_enemy() && !EnemyMan.get_enemy()->getDestroy())
+	{
+		if (const CALifeSimulator* sim = ai().get_alife())
+		{
+			if (CALifeWorldEngine* we = sim->get_world_engine())
+			{
+				we->touch_combat_lock(ID());
+				if (const CSE_ALifeMonsterAbstract* se = smart_cast<const CSE_ALifeMonsterAbstract*>(
+					sim->objects().object(ID(), true)))
+				{
+					if (se->m_group_id != ALife::INVALID_OBJECT_ID)
+						we->touch_combat_lock(se->m_group_id);
+				}
+			}
+		}
+	}
 
 #ifdef DEBUG
 	show_debug_info();

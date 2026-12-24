@@ -18,6 +18,7 @@
 #include "level_graph.h"
 #include "alife_monster_movement_manager.h"
 #include "alife_monster_detail_path_manager.h"
+#include "alife_world_engine.h"
 
 #pragma warning(push)
 #pragma warning(disable:4995)
@@ -258,6 +259,13 @@ void CSE_ALifeOnlineOfflineGroup::try_switch_offline()
 		return;
 	}
 
+	float offline_dist = alife().offline_distance();
+	if (CALifeWorldEngine* we = alife().get_world_engine())
+	{
+		if (we->is_combat_locked(ID))
+			offline_dist += 45.f;
+	}
+
 	MEMBERS::iterator I = m_members.begin();
 	MEMBERS::iterator E = m_members.end();
 	for (; I != E; ++I)
@@ -271,7 +279,7 @@ void CSE_ALifeOnlineOfflineGroup::try_switch_offline()
 		        "Incorrect situation : some of the OnlineOffline group members cannot be switched online due to their personal properties",
 		        (*I).second->name_replace());
 
-		if (alife().graph().actor()->o_Position.distance_to((*I).second->o_Position) <= alife().offline_distance())
+		if (alife().graph().actor()->o_Position.distance_to((*I).second->o_Position) <= offline_dist)
 			return;
 	}
 
@@ -281,6 +289,27 @@ void CSE_ALifeOnlineOfflineGroup::try_switch_offline()
 void CSE_ALifeOnlineOfflineGroup::switch_online()
 {
 	R_ASSERT(!m_bOnline);
+
+	// Spread squad members onto reachable walkable nodes before spawning online
+	if (CALifeWorldEngine* we = alife().get_world_engine())
+	{
+		Fvector travel_dir = {0.f, 0.f, 0.f};
+		const auto& detail = brain().movement().detail();
+		if (detail.path().size() > 1 && ai().get_game_graph())
+		{
+			const GameGraph::_GRAPH_ID cur_gv = m_tGraphID;
+			const GameGraph::_GRAPH_ID next_gv = static_cast<GameGraph::_GRAPH_ID>(detail.path()[detail.path().size() - 2]);
+			if (ai().game_graph().valid_vertex_id(cur_gv) && ai().game_graph().valid_vertex_id(next_gv))
+			{
+				const GameGraph::CVertex* v_cur = ai().game_graph().vertex(cur_gv);
+				const GameGraph::CVertex* v_next = ai().game_graph().vertex(next_gv);
+				if (v_cur->level_id() == v_next->level_id())
+					travel_dir.sub(v_next->level_point(), v_cur->level_point());
+			}
+		}
+		we->apply_squad_formation_online(this, travel_dir);
+	}
+
 	m_bOnline = true;
 
 	MEMBERS::iterator I = m_members.begin();
@@ -320,6 +349,22 @@ void CSE_ALifeOnlineOfflineGroup::switch_offline()
 		m_tNodeID = member->m_tNodeID;
 		m_tGraphID = member->m_tGraphID;
 		m_fDistance = member->m_fDistance;
+
+		if (g_alife_overhaul && g_alife_formation_spawn)
+		{
+			if (CALifeWorldEngine* we = alife().get_world_engine())
+			{
+				// Sync remaining online members' locations before snapshotting their formation offsets
+				for (const auto& it : m_members)
+				{
+					if (it.second && it.second != member && it.second->m_bOnline)
+						it.second->synchronize_location();
+				}
+				Fvector fwd;
+				fwd.set(-_sin(member->o_Angle.y), 0.f, _cos(member->o_Angle.y));
+				we->record_squad_offline(this, fwd);
+			}
+		}
 	}
 
 	MEMBERS::iterator I = m_members.begin();

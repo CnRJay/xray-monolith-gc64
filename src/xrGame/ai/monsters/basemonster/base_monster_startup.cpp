@@ -23,6 +23,7 @@
 #include "../../../../xrServerEntities/xrserver_objects_alife_monsters.h"
 #include "../../../alife_simulator.h"
 #include "../../../alife_object_registry.h"
+#include "../../../alife_world_engine.h"
 #include "../../../xrServer.h"
 #include "../../../inventory_item.h"
 #include "../../../../xrServerEntities/xrServer_objects_ALife.h"
@@ -354,6 +355,20 @@ BOOL CBaseMonster::net_Spawn(CSE_Abstract* DC)
 	control().update_frame();
 	control().update_schedule();
 
+	if (g_Alive())
+	{
+		if (const CALifeSimulator* sim = ai().get_alife())
+		{
+			if (CALifeWorldEngine* we = sim->get_world_engine())
+			{
+				ALife::_OBJECT_ID squad_id = ALife::INVALID_OBJECT_ID;
+				if (const CSE_ALifeMonsterAbstract* se = smart_cast<const CSE_ALifeMonsterAbstract*>(sim->objects().object(ID(), true)))
+					squad_id = se->m_group_id;
+				we->apply_online_tactical_memory(this, squad_id);
+			}
+		}
+	}
+
 	// spawn inventory item
 	//	if (ai().get_alife()) {
 	//		
@@ -388,6 +403,20 @@ BOOL CBaseMonster::net_Spawn(CSE_Abstract* DC)
 
 void CBaseMonster::net_Destroy()
 {
+	if (g_Alive())
+	{
+		if (const CALifeSimulator* sim = ai().get_alife())
+		{
+			if (CALifeWorldEngine* we = sim->get_world_engine())
+			{
+				ALife::_OBJECT_ID squad_id = ALife::INVALID_OBJECT_ID;
+				if (const CSE_ALifeMonsterAbstract* se = smart_cast<const CSE_ALifeMonsterAbstract*>(sim->objects().object(ID(), true)))
+					squad_id = se->m_group_id;
+				we->record_online_tactical_state(this, squad_id);
+			}
+		}
+	}
+
 	// функция должена быть вызвана перед inherited
 	if (m_controlled) m_controlled->on_destroy();
 	if (StateMan) StateMan->critical_finalize();
