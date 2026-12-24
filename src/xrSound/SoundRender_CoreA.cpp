@@ -111,6 +111,91 @@ void CSoundRender_CoreA::LoadEffect()
 	}
 }
 
+ALuint CSoundRender_CoreA::create_lowpass_filter()
+{
+	if (!alGenFilters || !alFilteri || !alFilterf || !psSoundFlags.test(ss_EFX))
+		return 0;
+
+	alGetError();
+	ALuint flt = 0;
+	alGenFilters(1, &flt);
+	if (alGetError() != AL_NO_ERROR || flt == 0)
+		return 0;
+
+	alFilteri(flt, AL_FILTER_TYPE, AL_FILTER_LOWPASS);
+	if (alGetError() != AL_NO_ERROR)
+	{
+		if (alDeleteFilters)
+			alDeleteFilters(1, &flt);
+		return 0;
+	}
+
+	alFilterf(flt, AL_LOWPASS_GAIN, 1.0f);
+	alFilterf(flt, AL_LOWPASS_GAINHF, 1.0f);
+	alGetError();
+	return flt;
+}
+
+void CSoundRender_CoreA::destroy_filter(ALuint& filter)
+{
+	if (filter != 0 && alDeleteFilters && alIsFilter && alIsFilter(filter))
+		alDeleteFilters(1, &filter);
+	filter = 0;
+}
+
+void CSoundRender_CoreA::update_lowpass_filter(ALuint filter, float gain, float gain_hf)
+{
+	if (filter == 0 || !alFilterf)
+		return;
+
+	clamp(gain, 0.f, 1.f);
+	clamp(gain_hf, 0.05f, 1.f);
+	A_CHK(alFilterf(filter, AL_LOWPASS_GAIN, gain));
+	A_CHK(alFilterf(filter, AL_LOWPASS_GAINHF, gain_hf));
+}
+
+static const ALCint* build_hrtf_attribs(int mode, ALCint out_attribs[3])
+{
+	if (mode == 1)
+	{
+		out_attribs[0] = ALC_HRTF_SOFT;
+		out_attribs[1] = ALC_TRUE;
+		out_attribs[2] = 0;
+		return out_attribs;
+	}
+	if (mode == 2)
+	{
+		out_attribs[0] = ALC_HRTF_SOFT;
+		out_attribs[1] = ALC_FALSE;
+		out_attribs[2] = 0;
+		return out_attribs;
+	}
+	return nullptr;
+}
+
+void CSoundRender_CoreA::apply_hrtf_mode()
+{
+	if (!pDevice || m_applied_hrtf == psSoundHrtf)
+		return;
+
+	m_applied_hrtf = psSoundHrtf;
+	const auto resetDevice = FUNCTION_CAST(LPALCRESETDEVICESOFT, alcGetProcAddress(pDevice, "alcResetDeviceSOFT"));
+	if (!resetDevice)
+		return;
+
+	ALCint attribs[3] = {
+		ALC_HRTF_SOFT,
+		(psSoundHrtf == 1) ? ALC_TRUE : ((psSoundHrtf == 2) ? ALC_FALSE : ALC_DONT_CARE_SOFT),
+		0
+	};
+	if (resetDevice(pDevice, attribs) == ALC_TRUE)
+	{
+		ALCint hrtf_status = ALC_HRTF_DISABLED_SOFT;
+		alcGetIntegerv(pDevice, ALC_HRTF_STATUS_SOFT, 1, &hrtf_status);
+		Msg("SOUND: OpenAL: HRTF mode=%d (status=%d)", psSoundHrtf, (int)hrtf_status);
+	}
+}
+
 // load_reverb loads the given initial reverb properties into the given OpenAL
 //  effect object, and returns non-zero on success.
 int CSoundRender_CoreA::load_reverb(ALuint effect_, const EFXEAXREVERBPROPERTIES* reverb)
@@ -321,7 +406,8 @@ void CSoundRender_CoreA::switch_device(LPCSTR device_name)
 		return;
 	}
 
-	ALCcontext* newContext = alcCreateContext(newDevice, nullptr);
+	ALCint hrtfAttribs[3]{};
+	ALCcontext* newContext = alcCreateContext(newDevice, build_hrtf_attribs(psSoundHrtf, hrtfAttribs));
 	if (!newContext)
 	{
 		Msg("! SOUND: Failed to create context for device: %s", deviceDesc.name);
@@ -345,19 +431,20 @@ void CSoundRender_CoreA::switch_device(LPCSTR device_name)
 
 	pDevice = newDevice;
 	pContext = newContext;
+	m_applied_hrtf = psSoundHrtf;
 	snd_device_name = deviceDesc.name;
 
 	alcMakeContextCurrent(pContext);
 	alcDestroyContext(oldContext);
 	alcCloseDevice(oldDevice);
 
+	LoadEffect();
+
 	for (u32 it = 0; it < s_targets.size(); it++)
 	{
 		CSoundRender_TargetA* AlTarget = (CSoundRender_TargetA*)s_targets[it];
 		AlTarget->_initialize();
 	}
-
-	LoadEffect();
 
 	restart_emitters();
 	pause_emitters(false);
@@ -406,7 +493,8 @@ void CSoundRender_CoreA::_initialize(int stage)
 	deviceSpecifier = alcGetString(pDevice, ALC_DEVICE_SPECIFIER);
 
 	// Create context
-	pContext = alcCreateContext(pDevice, NULL);
+	ALCint hrtfAttribs[3]{};
+	pContext = alcCreateContext(pDevice, build_hrtf_attribs(psSoundHrtf, hrtfAttribs));
 	if (pContext == nullptr) {
 		CHECK_OR_EXIT(0, "SOUND: OpenAL: Failed to create context.");
 		bPresent = FALSE;
@@ -414,6 +502,7 @@ void CSoundRender_CoreA::_initialize(int stage)
 		pDevice = nullptr;
 		return;
 	}
+	m_applied_hrtf = psSoundHrtf;
 
 	// clear errors
 	alGetError();
@@ -558,6 +647,9 @@ void CSoundRender_CoreA::update_listener(const Fvector& P, const Fvector& D, con
 {
 	PROF_EVENT("Sound: update_listener", PROF_CAT(Audio));
 	inherited::update_listener(P, D, N, dt);
+
+	if (m_applied_hrtf != psSoundHrtf)
+		apply_hrtf_mode();
 
 	Listener.curVelocity.sub(P, Listener.position);
 
