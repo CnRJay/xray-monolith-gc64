@@ -759,6 +759,21 @@ namespace xrDX12
 		return true;
 	}
 
+	bool CDx12NativeBuffer::UploadDataRange(ID3D12GraphicsCommandList* cmd, uint32_t frameSlot, uint64_t dstByteOffset, const void* data, uint64_t sizeBytes)
+	{
+		if (!cmd || !m_alloc.resource || !data || sizeBytes == 0 || dstByteOffset >= m_sizeBytes)
+			return false;
+		const uint64_t copyLen = std::min(sizeBytes, m_sizeBytes - dstByteOffset);
+		const auto slice = CDx12Allocator::Instance().AllocateUpload(frameSlot, copyLen, 16);
+		if (!slice.IsValid())
+			return false;
+		memcpy(slice.cpuPtr, data, static_cast<size_t>(copyLen));
+		TransitionTo(cmd, D3D12_RESOURCE_STATE_COPY_DEST);
+		CDx12Device::Instance().FlushBarriers(cmd);
+		cmd->CopyBufferRegion(m_alloc.resource, dstByteOffset, slice.resource, slice.offset, copyLen);
+		return true;
+	}
+
 	void CDx12NativeBuffer::ClearUavUint(ID3D12GraphicsCommandList* cmd, uint32_t value)
 	{
 		if (!cmd || !m_alloc.resource || !m_uav.IsValid())

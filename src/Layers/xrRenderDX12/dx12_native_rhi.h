@@ -161,6 +161,7 @@ namespace xrDX12
 			D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after);
 		void SetTrackedState(D3D12_RESOURCE_STATES state) { m_state = state; }
 		bool UploadData(ID3D12GraphicsCommandList* cmd, uint32_t frameSlot, const void* data, uint64_t sizeBytes);
+		bool UploadDataRange(ID3D12GraphicsCommandList* cmd, uint32_t frameSlot, uint64_t dstByteOffset, const void* data, uint64_t sizeBytes);
 		void ClearUavUint(ID3D12GraphicsCommandList* cmd, uint32_t value = 0);
 
 		bool                   IsValid() const { return m_alloc.IsValid(); }

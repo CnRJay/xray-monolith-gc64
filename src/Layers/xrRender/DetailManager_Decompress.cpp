@@ -411,4 +411,8 @@ RDEVICE.Statistic->TEST0.End		();
 	D.vis.clear();
 	D.vis.box.set(Bounds);
 	D.vis.box.getsphere(D.vis.sphere.P, D.vis.sphere.R);
+
+#if defined(USE_DX11) || defined(USE_DX12)
+	gpu_SlotUploadDecompressed(D);
+#endif
 }

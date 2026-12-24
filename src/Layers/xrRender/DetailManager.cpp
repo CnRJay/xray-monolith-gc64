@@ -355,6 +355,150 @@ extern float ps_r__ssaDISCARD_exp;
 extern float ps_r__ssaDISCARD_fade_k;
 extern int ps_r__mt_details;
 
+#if defined(USE_DX11) || defined(USE_DX12)
+void CDetailManager::gpu_PoolReset()
+{
+	xrCriticalSectionGuard guard(&m_gpu_pool_lock);
+	m_gpu_pool_block_next = 0;
+	m_gpu_pool_overflow_logged = false;
+	m_gpu_pool_reset_pending = true;
+	m_gpu_free_blocks.clear();
+	m_gpu_retired_blocks.clear();
+	m_gpu_pending_uploads.clear();
+	m_res_active_blocks.clear();
+	m_res_bucket_max_counts.clear();
+	m_res_snapshot_valid = false;
+}
+
+void CDetailManager::gpu_SlotFreeBlocks(Slot& S)
+{
+	ZeroMemory(S.gpu_part_counts, sizeof(S.gpu_part_counts));
+	S.gpu_spawn_alpha = 0.f;
+	S.gpu_block_cnt.clear_not_free();
+	if (S.gpu_blocks.empty())
+		return;
+
+	const u32 retireFrame = RDEVICE.dwFrame + 2u;
+	xrCriticalSectionGuard guard(&m_gpu_pool_lock);
+	for (u32 blkId : S.gpu_blocks)
+		m_gpu_retired_blocks.push_back({ blkId, retireFrame });
+	S.gpu_blocks.clear_not_free();
+}
+
+void CDetailManager::gpu_PoolRetireUpTo(u32 completedFrame)
+{
+	xrCriticalSectionGuard guard(&m_gpu_pool_lock);
+	if (m_gpu_retired_blocks.empty())
+		return;
+
+	size_t writeIdx = 0;
+	for (size_t i = 0; i < m_gpu_retired_blocks.size(); ++i)
+	{
+		if (m_gpu_retired_blocks[i].retireFrame <= completedFrame)
+			m_gpu_free_blocks.push_back(m_gpu_retired_blocks[i].poolBlockId);
+		else
+			m_gpu_retired_blocks[writeIdx++] = m_gpu_retired_blocks[i];
+	}
+	m_gpu_retired_blocks.resize(writeIdx);
+}
+
+void CDetailManager::gpu_SlotUploadDecompressed(Slot& S)
+{
+	ZeroMemory(S.gpu_part_counts, sizeof(S.gpu_part_counts));
+	S.gpu_blocks.clear_not_free();
+	S.gpu_block_cnt.clear_not_free();
+	S.gpu_spawn_alpha = (RDEVICE.dwPrecacheFrame > 0) ? 1.f : 0.f;
+
+	u32 totalItems = 0;
+	for (u32 sp_id = 0; sp_id < dm_obj_in_slot; ++sp_id)
+	{
+		const SlotPart& sp = S.G[sp_id];
+		if (sp.id == DetailSlot::ID_Empty || sp.id >= objects.size())
+			continue;
+		totalItems += u32(sp.items.size());
+	}
+	if (totalItems == 0)
+		return;
+
+	const u32 numBlocks = (totalItems + kResidentBlockSize - 1u) / kResidentBlockSize;
+	xr_vector<SResidentBlockUpload> staged;
+	staged.resize(numBlocks);
+
+	u32 blkIdx = 0;
+	u32 inBlk = 0;
+	for (u32 sp_id = 0; sp_id < dm_obj_in_slot; ++sp_id)
+	{
+		const SlotPart& sp = S.G[sp_id];
+		if (sp.id == DetailSlot::ID_Empty || sp.id >= objects.size())
+			continue;
+
+		const u32 objBits = sp.id & 0x3FFFu;
+		const u32 itemCnt = u32(sp.items.size());
+		for (u32 itemIdx = 0; itemIdx < itemCnt; ++itemIdx)
+		{
+			const SlotItem& item = *sp.items[itemIdx];
+			const u32 baseVis = item.vis_ID < 3u ? item.vis_ID : 0u;
+			if (S.gpu_part_counts[sp_id][baseVis] < u16(-1))
+				++S.gpu_part_counts[sp_id][baseVis];
+
+			if (inBlk == kResidentBlockSize)
+			{
+				staged[blkIdx].count = kResidentBlockSize;
+				++blkIdx;
+				inBlk = 0;
+			}
+
+			SResidentBlockUpload& dst = staged[blkIdx];
+			dst.instances[inBlk] = item.hw_packed;
+			dst.instances[inBlk].scale = item.scale;
+			dst.instances[inBlk].alpha = 65535u;
+			dst.meta[inBlk] = objBits | (baseVis << 14u) | ((itemIdx & 0xFFFFu) << 16u);
+			++inBlk;
+		}
+	}
+	if (inBlk > 0)
+	{
+		staged[blkIdx].count = inBlk;
+		++blkIdx;
+	}
+	staged.resize(blkIdx);
+	if (staged.empty())
+		return;
+
+	S.gpu_blocks.reserve(staged.size());
+	S.gpu_block_cnt.reserve(staged.size());
+
+	xrCriticalSectionGuard guard(&m_gpu_pool_lock);
+	for (SResidentBlockUpload& blk : staged)
+	{
+		u32 poolId = u32(-1);
+		if (!m_gpu_free_blocks.empty())
+		{
+			poolId = m_gpu_free_blocks.back();
+			m_gpu_free_blocks.pop_back();
+		}
+		else if (m_gpu_pool_block_next < kMaxResidentBlocks)
+		{
+			poolId = m_gpu_pool_block_next++;
+		}
+		else
+		{
+			if (!m_gpu_pool_overflow_logged)
+			{
+				m_gpu_pool_overflow_logged = true;
+				Msg("! [DETAILS] Resident GPU grass pool cap (%u blocks / %u instances) reached",
+					u32(kMaxResidentBlocks), u32(kMaxResidentBlocks * kResidentBlockSize));
+			}
+			break;
+		}
+		blk.poolBlockId = poolId;
+		S.gpu_blocks.push_back(poolId);
+		S.gpu_block_cnt.push_back(u16(blk.count));
+		m_gpu_pending_uploads.push_back(blk);
+	}
+}
+#endif
+
 void CDetailManager::UpdateVisibleM()
 {
 #ifndef _EDITOR
@@ -435,6 +579,255 @@ void CDetailManager::UpdateVisibleM()
 		m_row_visibles[i].clear_not_free();
 
 	RDEVICE.Statistic->RenderDUMP_DT_VIS.Begin();
+
+#if defined(USE_DX11) || defined(USE_DX12)
+	const bool useResidentPath = (hw_instancing && ps_r4_gpu_grass_cull && ps_r4_gpu_grass_resident && !objects.empty());
+	if (useResidentPath)
+	{
+		const u32 nObj = u32(objects.size());
+		const u32 totalSlots = 3u * nObj;
+		const float fadeDt = clampr(RDEVICE.fTimeDelta, 0.f, 0.1f);
+		if (m_row_active_blocks.size() != dm_cache1_line)
+			m_row_active_blocks.resize(dm_cache1_line);
+		if (m_row_bucket_counts.size() != dm_cache1_line)
+			m_row_bucket_counts.resize(dm_cache1_line);
+		for (u32 i = 0; i < dm_cache1_line; ++i)
+		{
+			m_row_active_blocks[i].clear_not_free();
+			m_row_bucket_counts[i].assign(totalSlots, 0u);
+		}
+
+		auto process_row_resident = [&](u32 _mz)
+		{
+			auto& rowBlocks = m_row_active_blocks[_mz];
+			auto& rowCounts = m_row_bucket_counts[_mz];
+			for (u32 _mx = 0; _mx < dm_cache1_line; _mx++)
+			{
+				CacheSlot1& MS = cache_level1[_mz][_mx];
+				if (MS.empty)
+					continue;
+
+				u32 mask = 0xff;
+				u32 res = View.testSphere(MS.vis.sphere.P, MS.vis.sphere.R, mask);
+				u32 mask_svp = 0xff;
+				u32 res_svp = bSVP ? ViewSVP.testSphere(MS.vis.sphere.P, MS.vis.sphere.R, mask_svp) : fcvNone;
+				bool inShadowRing = false;
+				if (shadowCasterRadius > 0.f && fcvNone == res && fcvNone == res_svp)
+				{
+					const float rSum = shadowCasterRadius + MS.vis.sphere.R;
+					inShadowRing = (EYE.distance_to_sqr(MS.vis.sphere.P) <= rSum * rSum);
+				}
+				if (fcvNone == res && fcvNone == res_svp && !inShadowRing)
+					continue;
+
+				constexpr u32 MAX_BATCH = 64;
+				alignas(32) float sx[MAX_BATCH], sy[MAX_BATCH], sz[MAX_BATCH], sr[MAX_BATCH], distSqArr[MAX_BATCH];
+				u8 visMain[MAX_BATCH], visSvp[MAX_BATCH];
+				Slot* activeSlots[MAX_BATCH];
+				u32 nActive = 0;
+				const u32 batchLim = _min(dwCC, MAX_BATCH);
+				for (u32 _i = 0; _i < batchLim; ++_i)
+				{
+					Slot* PS = *MS.slots[_i];
+					if (!PS->empty && !PS->gpu_blocks.empty())
+					{
+						activeSlots[nActive] = PS;
+						sx[nActive] = PS->vis.sphere.P.x;
+						sy[nActive] = PS->vis.sphere.P.y;
+						sz[nActive] = PS->vis.sphere.P.z;
+						sr[nActive] = PS->vis.sphere.R;
+						++nActive;
+					}
+				}
+				if (nActive == 0)
+					continue;
+
+				xrSIMD::Dispatch.ComputeDistSq(sx, sy, sz, nActive, EYE.x, EYE.y, EYE.z, distSqArr);
+				if (fcvPartial == res)
+					xrSIMD::Dispatch.FrustumCullSpheres(sx, sy, sz, sr, nActive, viewPlanes, viewPlaneCount, visMain);
+				if (bSVP && fcvPartial == res_svp)
+					xrSIMD::Dispatch.FrustumCullSpheres(sx, sy, sz, sr, nActive, svpPlanes, svpPlaneCount, visSvp);
+
+				for (u32 _i = 0; _i < nActive; _i++)
+				{
+					Slot* PS = activeSlots[_i];
+					Slot& S = *PS;
+
+					const u32 slot_res = (fcvPartial == res) ? u32(visMain[_i]) : res;
+					const u32 slot_res_svp = (bSVP && fcvPartial == res_svp) ? u32(visSvp[_i]) : res_svp;
+					bool slotShadowRing = false;
+					if (shadowCasterRadius > 0.f)
+					{
+						const float rSum = shadowCasterRadius + sr[_i];
+						slotShadowRing = (distSqArr[_i] <= rSum * rSum);
+					}
+					if (fcvNone == slot_res && fcvNone == slot_res_svp && !slotShadowRing)
+						continue;
+
+#ifndef _EDITOR
+					{
+						extern int ps_r__svp_stats;
+						extern u32 svp_stats_hom_tested;
+						extern u32 svp_stats_hom_rejected;
+						if (ps_r__svp_stats) _InterlockedIncrement(reinterpret_cast<volatile long*>(&svp_stats_hom_tested));
+						if (!RImplementation.HOM.visible(S.vis) && !slotShadowRing)
+						{
+							if (ps_r__svp_stats) _InterlockedIncrement(reinterpret_cast<volatile long*>(&svp_stats_hom_rejected));
+							continue;
+						}
+					}
+#endif
+					const float dist_sq = distSqArr[_i];
+					if (dist_sq > fade_limit)
+					{
+						S.hidden = true;
+						S.gpu_spawn_alpha = 0.f;
+						continue;
+					}
+					if (S.hidden)
+					{
+						S.gpu_spawn_alpha = 0.f;
+						S.hidden = false;
+					}
+					if (S.gpu_spawn_alpha < 1.f)
+						S.gpu_spawn_alpha = _min(1.f, S.gpu_spawn_alpha + fadeDt);
+
+					const float alpha = (dist_sq < fade_start) ? 0.f : (dist_sq - fade_start) / fade_range;
+					const float alpha_i = noScale ? 1.f : clampr(1.f - alpha, 0.f, 1.f);
+					const float ssaScale = (bSVP && fcvNone != slot_res_svp) ? svp_ssa_boost : 1.f;
+					const float dist_sq_rcp = 1.f / _max(dist_sq, 1e-4f);
+
+					float keepP = 1.f;
+					{
+						const float knee = ps_r__Detail_density_knee;
+						const float dist_frac = _sqrt(dist_sq) / dm_fade;
+						if (dist_frac >= 1.f)
+							keepP = 0.f;
+						else if (dist_frac > knee && knee < 1.f)
+						{
+							const float t = (dist_frac - knee) / (1.f - knee);
+							keepP = powf(1.f - t, ps_r__Detail_density_curve);
+						}
+					}
+					if (keepP <= 0.f)
+						continue;
+
+					bool anyPartVisible = false;
+					for (u32 sp_id = 0; sp_id < dm_obj_in_slot; ++sp_id)
+					{
+						const u32 objId = S.G[sp_id].id;
+						if (objId == DetailSlot::ID_Empty || objId >= nObj)
+							continue;
+						const u32 c0 = S.gpu_part_counts[sp_id][0];
+						const u32 c1 = S.gpu_part_counts[sp_id][1];
+						const u32 c2 = S.gpu_part_counts[sp_id][2];
+						const u32 cAll = c0 + c1 + c2;
+						if (cAll == 0)
+							continue;
+
+						const CDetail* Dobj = objects[objId];
+						const float R = Dobj->bv_sphere.R;
+						const float Rq_drcp = R * R * dist_sq_rcp * ssaScale;
+						const float maxScale = Dobj->m_fMaxScale * 0.9f * ps_current_detail_height * alpha_i;
+						const float minScale = Dobj->m_fMinScale * 0.5f * ps_current_detail_height * alpha_i;
+						const float maxSsa = noScale ? maxScale : (maxScale * maxScale * Rq_drcp);
+						if (maxSsa < r_ssaDISCARD)
+							continue;
+
+						anyPartVisible = true;
+						const float minSsa = noScale ? minScale : (minScale * minScale * Rq_drcp);
+						if (maxSsa <= r_ssaCHEAP)
+						{
+							rowCounts[objId] += cAll;
+						}
+						else if (minSsa > r_ssaCHEAP)
+						{
+							rowCounts[objId] += c0;
+							rowCounts[nObj + objId] += c1;
+							rowCounts[2u * nObj + objId] += c2;
+						}
+						else
+						{
+							rowCounts[objId] += cAll;
+							rowCounts[nObj + objId] += c1;
+							rowCounts[2u * nObj + objId] += c2;
+						}
+					}
+
+					if (!anyPartVisible)
+						continue;
+
+					const u32 slot_hash = GetFvectorHash(S.vis.sphere.P);
+					const size_t nBlocks = S.gpu_blocks.size();
+					for (size_t bi = 0; bi < nBlocks; ++bi)
+					{
+						SResidentActiveBlock blk{};
+						blk.poolBlockId = S.gpu_blocks[bi];
+						blk.count = S.gpu_block_cnt[bi];
+						blk.slotHash = slot_hash;
+						blk.slotDistSq = dist_sq;
+						blk.spawnAlpha = S.gpu_spawn_alpha;
+						blk.ssaScale = ssaScale;
+						blk.keepP = keepP;
+						blk.alphaInv = alpha_i;
+						rowBlocks.push_back(blk);
+					}
+				}
+			}
+		};
+
+		if (ps_r__mt_details && dm_cache1_line >= 8)
+		{
+			tbb::parallel_for(tbb::blocked_range<u32>(0, dm_cache1_line, 2),
+				[&](const tbb::blocked_range<u32>& r)
+				{
+					for (u32 _mz = r.begin(); _mz < r.end(); ++_mz)
+						process_row_resident(_mz);
+				});
+		}
+		else
+		{
+			for (u32 _mz = 0; _mz < dm_cache1_line; ++_mz)
+				process_row_resident(_mz);
+		}
+
+		m_res_active_blocks.clear_not_free();
+		m_res_bucket_max_counts.assign(totalSlots, 0u);
+		size_t totalActiveBlocks = 0;
+		for (u32 _mz = 0; _mz < dm_cache1_line; ++_mz)
+			totalActiveBlocks += m_row_active_blocks[_mz].size();
+		m_res_active_blocks.reserve(totalActiveBlocks);
+
+		for (u32 _mz = 0; _mz < dm_cache1_line; ++_mz)
+		{
+			const auto& rb = m_row_active_blocks[_mz];
+			m_res_active_blocks.insert(m_res_active_blocks.end(), rb.begin(), rb.end());
+			const auto& rc = m_row_bucket_counts[_mz];
+			for (u32 s = 0; s < totalSlots; ++s)
+				m_res_bucket_max_counts[s] += rc[s];
+		}
+
+		if (m_res_active_blocks.size() > 1)
+		{
+			std::sort(m_res_active_blocks.begin(), m_res_active_blocks.end(),
+				[](const SResidentActiveBlock& a, const SResidentActiveBlock& b)
+				{
+					return a.slotDistSq < b.slotDistSq;
+				});
+		}
+
+		m_res_no_scale = noScale;
+		m_res_ssa_discard = r_ssaDISCARD;
+		m_res_ssa_cheap = r_ssaCHEAP;
+		m_res_fade_start_ssa = fade_start_ssa;
+		m_res_ssa_discard_exp = ps_r__ssaDISCARD_exp;
+		m_res_snapshot_valid = true;
+
+		RDEVICE.Statistic->RenderDUMP_DT_VIS.End();
+		return;
+	}
+	m_res_snapshot_valid = false;
+#endif
 
 	auto process_row = [&](u32 _mz)
 	{

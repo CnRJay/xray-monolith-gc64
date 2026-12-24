@@ -32,6 +32,7 @@ void CGpuGrassCuller::Destroy()
 {
 	SafeReleaseGrass(m_csClearArgs);
 	SafeReleaseGrass(m_csCullGrass);
+	SafeReleaseGrass(m_csCullGrassResident);
 	SafeReleaseGrass(m_cb);
 	SafeReleaseGrass(m_culledUav);
 	SafeReleaseGrass(m_culledSrv);
@@ -40,11 +41,30 @@ void CGpuGrassCuller::Destroy()
 	SafeReleaseGrass(m_indirectArgsBuf);
 	SafeReleaseGrass(m_bucketMetaSrv);
 	SafeReleaseGrass(m_bucketMetaBuf);
+	ResetResidentPool();
+	SafeReleaseGrass(m_activeBlocksSrv);
+	SafeReleaseGrass(m_activeBlocksBuf);
+	SafeReleaseGrass(m_bucketLookupSrv);
+	SafeReleaseGrass(m_bucketLookupBuf);
+	SafeReleaseGrass(m_objRadiiSrv);
+	SafeReleaseGrass(m_objRadiiBuf);
 	m_shadersAttempted = false;
 	m_shadersReady = false;
 	m_active = false;
 	m_instanceCap = 0;
 	m_bucketCap = 0;
+	m_activeBlockCap = 0;
+	m_lookupCap = 0;
+	m_objRadiiCap = 0;
+}
+
+void CGpuGrassCuller::ResetResidentPool()
+{
+	SafeReleaseGrass(m_poolInstSrv);
+	SafeReleaseGrass(m_poolInstBuf);
+	SafeReleaseGrass(m_poolMetaSrv);
+	SafeReleaseGrass(m_poolMetaBuf);
+	m_poolBlockCap = 0;
 }
 
 bool CGpuGrassCuller::EnsureShaders()
@@ -74,12 +94,23 @@ bool CGpuGrassCuller::EnsureShaders()
 	HW.pDevice->CreateComputeShader(blobCull->GetBufferPointer(), blobCull->GetBufferSize(), nullptr, &m_csCullGrass);
 	SafeReleaseGrass(blobCull);
 
+	ID3DBlob* blobCullRes = nullptr;
+	if (!CDX11ShaderCache::Instance().CompileOrLoadFromFile(
+		"r3\\native_grass_cull.cs", "CSCullGrassResident", "cs_5_0", nullptr, CDX11ShaderCache::kNativeFastFlags, &blobCullRes, "GpuGrassCull"))
+	{
+		SafeReleaseGrass(m_csClearArgs);
+		SafeReleaseGrass(m_csCullGrass);
+		return false;
+	}
+	HW.pDevice->CreateComputeShader(blobCullRes->GetBufferPointer(), blobCullRes->GetBufferSize(), nullptr, &m_csCullGrassResident);
+	SafeReleaseGrass(blobCullRes);
+
 	D3D11_BUFFER_DESC cbd{};
 	cbd.ByteWidth = (sizeof(SGrassCullCB) + 15u) & ~15u;
 	cbd.Usage = D3D11_USAGE_DYNAMIC;
 	cbd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 	cbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-	if (FAILED(HW.pDevice->CreateBuffer(&cbd, nullptr, &m_cb)) || !m_csClearArgs || !m_csCullGrass)
+	if (FAILED(HW.pDevice->CreateBuffer(&cbd, nullptr, &m_cb)) || !m_csClearArgs || !m_csCullGrass || !m_csCullGrassResident)
 	{
 		Destroy();
 		m_shadersAttempted = true;
@@ -300,6 +331,334 @@ bool CGpuGrassCuller::Dispatch(
 	ctx->CSSetShaderResources(0, 3, nullSrvs);
 	ctx->CSSetConstantBuffers(0, 1, &nullCb);
 	RCache.InvalidateCSResources(3);
+
+	m_active = true;
+	return true;
+}
+
+bool CGpuGrassCuller::EnsureResidentPoolBuffers(ID3D11DeviceContext* ctx, u32 requiredBlockCount)
+{
+	if (!HW.pDevice || !ctx || requiredBlockCount == 0)
+		return m_poolInstBuf != nullptr && m_poolMetaBuf != nullptr;
+
+	if (requiredBlockCount <= m_poolBlockCap && m_poolInstBuf && m_poolMetaBuf)
+		return true;
+
+	u32 newBlockCap = std::max(m_poolBlockCap ? m_poolBlockCap * 2u : 4096u, requiredBlockCount);
+	newBlockCap = std::min<u32>(newBlockCap, CDetailManager::kMaxResidentBlocks);
+	if (requiredBlockCount > newBlockCap)
+		return false;
+
+	const u32 elemCount = newBlockCap * CDetailManager::kResidentBlockSize;
+
+	ID3D11Buffer* newInstBuf = nullptr;
+	ID3D11ShaderResourceView* newInstSrv = nullptr;
+	ID3D11Buffer* newMetaBuf = nullptr;
+	ID3D11ShaderResourceView* newMetaSrv = nullptr;
+
+	D3D11_BUFFER_DESC ibd{};
+	ibd.ByteWidth = elemCount * CDetailManager::hw_InstanceStride;
+	ibd.Usage = D3D11_USAGE_DEFAULT;
+	ibd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+	ibd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+	ibd.StructureByteStride = CDetailManager::hw_InstanceStride;
+	if (FAILED(HW.pDevice->CreateBuffer(&ibd, nullptr, &newInstBuf)))
+		return false;
+
+	D3D11_SHADER_RESOURCE_VIEW_DESC isrvd{};
+	isrvd.Format = DXGI_FORMAT_UNKNOWN;
+	isrvd.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+	isrvd.Buffer.FirstElement = 0;
+	isrvd.Buffer.NumElements = elemCount;
+	if (FAILED(HW.pDevice->CreateShaderResourceView(newInstBuf, &isrvd, &newInstSrv)))
+	{
+		SafeReleaseGrass(newInstBuf);
+		return false;
+	}
+
+	D3D11_BUFFER_DESC mbd{};
+	mbd.ByteWidth = elemCount * sizeof(u32);
+	mbd.Usage = D3D11_USAGE_DEFAULT;
+	mbd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+	mbd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+	mbd.StructureByteStride = sizeof(u32);
+	if (FAILED(HW.pDevice->CreateBuffer(&mbd, nullptr, &newMetaBuf)))
+	{
+		SafeReleaseGrass(newInstSrv);
+		SafeReleaseGrass(newInstBuf);
+		return false;
+	}
+
+	D3D11_SHADER_RESOURCE_VIEW_DESC msrvd{};
+	msrvd.Format = DXGI_FORMAT_UNKNOWN;
+	msrvd.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+	msrvd.Buffer.FirstElement = 0;
+	msrvd.Buffer.NumElements = elemCount;
+	if (FAILED(HW.pDevice->CreateShaderResourceView(newMetaBuf, &msrvd, &newMetaSrv)))
+	{
+		SafeReleaseGrass(newMetaBuf);
+		SafeReleaseGrass(newInstSrv);
+		SafeReleaseGrass(newInstBuf);
+		return false;
+	}
+
+	// Preserve existing resident blocks on GPU when growing
+	if (m_poolInstBuf && m_poolMetaBuf && m_poolBlockCap > 0)
+	{
+		const u32 oldElems = m_poolBlockCap * CDetailManager::kResidentBlockSize;
+		D3D11_BOX instBox{ 0, 0, 0, oldElems * CDetailManager::hw_InstanceStride, 1, 1 };
+		ctx->CopySubresourceRegion(newInstBuf, 0, 0, 0, 0, m_poolInstBuf, 0, &instBox);
+		D3D11_BOX metaBox{ 0, 0, 0, oldElems * u32(sizeof(u32)), 1, 1 };
+		ctx->CopySubresourceRegion(newMetaBuf, 0, 0, 0, 0, m_poolMetaBuf, 0, &metaBox);
+	}
+
+	SafeReleaseGrass(m_poolInstSrv);
+	SafeReleaseGrass(m_poolInstBuf);
+	SafeReleaseGrass(m_poolMetaSrv);
+	SafeReleaseGrass(m_poolMetaBuf);
+
+	m_poolInstBuf = newInstBuf;
+	m_poolInstSrv = newInstSrv;
+	m_poolMetaBuf = newMetaBuf;
+	m_poolMetaSrv = newMetaSrv;
+	m_poolBlockCap = newBlockCap;
+	Msg("* [GpuGrassCull] Resident GPU pool grown to %u blocks (%u instances, %.1f MB)",
+		m_poolBlockCap, elemCount, double(elemCount * (CDetailManager::hw_InstanceStride + sizeof(u32))) / (1024.0 * 1024.0));
+	return true;
+}
+
+bool CGpuGrassCuller::UploadResidentBlocks(
+	ID3D11DeviceContext* ctx,
+	const CDetailManager::SResidentBlockUpload* uploads,
+	u32 uploadCount,
+	u32 requiredBlockCount)
+{
+	if (!ctx)
+		return false;
+	if (!EnsureResidentPoolBuffers(ctx, requiredBlockCount))
+		return false;
+	if (!uploads || uploadCount == 0)
+		return true;
+
+	PROF_EVENT("CGpuGrassCuller::UploadResidentBlocks", PROF_CAT(Rendering));
+
+	constexpr u32 kInstStride = CDetailManager::hw_InstanceStride;
+	constexpr u32 kBlkElems = CDetailManager::kResidentBlockSize;
+	for (u32 i = 0; i < uploadCount; ++i)
+	{
+		const auto& u = uploads[i];
+		if (u.count == 0 || u.poolBlockId >= m_poolBlockCap)
+			continue;
+		const u32 cnt = std::min<u32>(u.count, kBlkElems);
+
+		const u32 instByteOff = u.poolBlockId * kBlkElems * kInstStride;
+		D3D11_BOX instBox{ instByteOff, 0, 0, instByteOff + cnt * kInstStride, 1, 1 };
+		ctx->UpdateSubresource(m_poolInstBuf, 0, &instBox, u.instances, 0, 0);
+
+		const u32 metaByteOff = u.poolBlockId * kBlkElems * u32(sizeof(u32));
+		D3D11_BOX metaBox{ metaByteOff, 0, 0, metaByteOff + cnt * u32(sizeof(u32)), 1, 1 };
+		ctx->UpdateSubresource(m_poolMetaBuf, 0, &metaBox, u.meta, 0, 0);
+	}
+	return true;
+}
+
+bool CGpuGrassCuller::EnsureResidentDynamicBuffers(u32 activeBlockCount, u32 nObj)
+{
+	if (!HW.pDevice)
+		return false;
+
+	if (activeBlockCount > m_activeBlockCap)
+	{
+		SafeReleaseGrass(m_activeBlocksSrv);
+		SafeReleaseGrass(m_activeBlocksBuf);
+		const u32 newCap = std::max(activeBlockCount, 2048u);
+		D3D11_BUFFER_DESC bd{};
+		bd.ByteWidth = newCap * sizeof(CDetailManager::SResidentActiveBlock);
+		bd.Usage = D3D11_USAGE_DYNAMIC;
+		bd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+		bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+		bd.StructureByteStride = sizeof(CDetailManager::SResidentActiveBlock);
+		if (FAILED(HW.pDevice->CreateBuffer(&bd, nullptr, &m_activeBlocksBuf)))
+			return false;
+		D3D11_SHADER_RESOURCE_VIEW_DESC srvd{};
+		srvd.Format = DXGI_FORMAT_UNKNOWN;
+		srvd.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+		srvd.Buffer.FirstElement = 0;
+		srvd.Buffer.NumElements = newCap;
+		if (FAILED(HW.pDevice->CreateShaderResourceView(m_activeBlocksBuf, &srvd, &m_activeBlocksSrv)))
+			return false;
+		m_activeBlockCap = newCap;
+	}
+
+	const u32 lookupNeeded = 3u * nObj;
+	if (lookupNeeded > m_lookupCap)
+	{
+		SafeReleaseGrass(m_bucketLookupSrv);
+		SafeReleaseGrass(m_bucketLookupBuf);
+		const u32 newCap = std::max(lookupNeeded, 256u);
+		D3D11_BUFFER_DESC bd{};
+		bd.ByteWidth = newCap * sizeof(u32);
+		bd.Usage = D3D11_USAGE_DYNAMIC;
+		bd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+		bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+		bd.StructureByteStride = sizeof(u32);
+		if (FAILED(HW.pDevice->CreateBuffer(&bd, nullptr, &m_bucketLookupBuf)))
+			return false;
+		D3D11_SHADER_RESOURCE_VIEW_DESC srvd{};
+		srvd.Format = DXGI_FORMAT_UNKNOWN;
+		srvd.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+		srvd.Buffer.FirstElement = 0;
+		srvd.Buffer.NumElements = newCap;
+		if (FAILED(HW.pDevice->CreateShaderResourceView(m_bucketLookupBuf, &srvd, &m_bucketLookupSrv)))
+			return false;
+		m_lookupCap = newCap;
+	}
+
+	if (nObj > m_objRadiiCap)
+	{
+		SafeReleaseGrass(m_objRadiiSrv);
+		SafeReleaseGrass(m_objRadiiBuf);
+		const u32 newCap = std::max(nObj, 64u);
+		D3D11_BUFFER_DESC bd{};
+		bd.ByteWidth = newCap * sizeof(float);
+		bd.Usage = D3D11_USAGE_DYNAMIC;
+		bd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+		bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+		bd.StructureByteStride = sizeof(float);
+		if (FAILED(HW.pDevice->CreateBuffer(&bd, nullptr, &m_objRadiiBuf)))
+			return false;
+		D3D11_SHADER_RESOURCE_VIEW_DESC srvd{};
+		srvd.Format = DXGI_FORMAT_UNKNOWN;
+		srvd.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+		srvd.Buffer.FirstElement = 0;
+		srvd.Buffer.NumElements = newCap;
+		if (FAILED(HW.pDevice->CreateShaderResourceView(m_objRadiiBuf, &srvd, &m_objRadiiSrv)))
+			return false;
+		m_objRadiiCap = newCap;
+	}
+
+	return true;
+}
+
+bool CGpuGrassCuller::DispatchResident(
+	ID3D11DeviceContext* ctx,
+	const CDetailManager::SResidentActiveBlock* activeBlocks,
+	u32 activeBlockCount,
+	const u32* bucketLookup,
+	u32 nObj,
+	const float* objRadii,
+	u32 dstInstanceCap,
+	const SGrassBucketMetaGPU* buckets,
+	u32 bucketCount,
+	u32 primaryBucketCount,
+	const Fmatrix& viewProj,
+	const Fvector& camPos,
+	const Fvector4& fadeParams,
+	const Fvector4& ssaParams,
+	bool noScale,
+	ID3D11ShaderResourceView* prevHiZSrv,
+	const Fmatrix& prevView,
+	const Fmatrix& prevProj,
+	const Fmatrix& prevViewProj,
+	u32 hizWidth,
+	u32 hizHeight,
+	u32 hizMipCount,
+	bool enableHiZ,
+	bool enableDitherThinning,
+	bool forceLod1)
+{
+	m_active = false;
+	if (!ctx || !m_poolInstSrv || !m_poolMetaSrv || !activeBlocks || activeBlockCount == 0 ||
+		!bucketLookup || !objRadii || nObj == 0 || !buckets || bucketCount == 0 || primaryBucketCount == 0)
+		return false;
+
+	if (!EnsureShaders() || !EnsureBuffers(dstInstanceCap, bucketCount) || !EnsureResidentDynamicBuffers(activeBlockCount, nObj))
+		return false;
+
+	PROF_EVENT("CGpuGrassCuller::DispatchResident", PROF_CAT(Rendering));
+
+	D3D11_MAPPED_SUBRESOURCE mapped{};
+	if (FAILED(ctx->Map(m_bucketMetaBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+		return false;
+	std::memcpy(mapped.pData, buckets, bucketCount * sizeof(SGrassBucketMetaGPU));
+	ctx->Unmap(m_bucketMetaBuf, 0);
+
+	if (FAILED(ctx->Map(m_activeBlocksBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+		return false;
+	std::memcpy(mapped.pData, activeBlocks, activeBlockCount * sizeof(CDetailManager::SResidentActiveBlock));
+	ctx->Unmap(m_activeBlocksBuf, 0);
+
+	if (FAILED(ctx->Map(m_bucketLookupBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+		return false;
+	std::memcpy(mapped.pData, bucketLookup, 3u * nObj * sizeof(u32));
+	ctx->Unmap(m_bucketLookupBuf, 0);
+
+	if (FAILED(ctx->Map(m_objRadiiBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+		return false;
+	std::memcpy(mapped.pData, objRadii, nObj * sizeof(float));
+	ctx->Unmap(m_objRadiiBuf, 0);
+
+	SGrassCullCB cb{};
+	cb.mViewProj = viewProj;
+	cb.mPrevView = prevView;
+	cb.mPrevViewProj = prevViewProj;
+	ExtractFrustumPlanes(viewProj, cb.vFrustumPlanes);
+	cb.vCameraPos.set(camPos.x, camPos.y, camPos.z, 0.0f);
+	cb.vFadeParams = fadeParams;
+	const bool useHiZ = (enableHiZ && prevHiZSrv != nullptr && hizWidth > 0 && hizHeight > 0 && hizMipCount > 0);
+	cb.vHiZParams.set(float(hizWidth), float(hizHeight), float(hizMipCount > 0 ? (hizMipCount - 1u) : 0u), useHiZ ? 1.0f : 0.0f);
+	cb.vPrevProjScale.set(_abs(prevProj._11), _abs(prevProj._22), prevProj._31, prevProj._32);
+	cb.vCounts[0] = activeBlockCount * CDetailManager::kResidentBlockSize;
+	cb.vCounts[1] = bucketCount;
+	cb.vCounts[2] = (enableDitherThinning ? 1u : 0u) | (forceLod1 ? 2u : 0u);
+	cb.vCounts[3] = primaryBucketCount;
+	cb.vSsaParams = ssaParams;
+	cb.vResidentParams[0] = nObj;
+	cb.vResidentParams[1] = activeBlockCount;
+	cb.vResidentParams[2] = noScale ? 1u : 0u;
+	cb.vResidentParams[3] = 0u;
+
+	if (FAILED(ctx->Map(m_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+		return false;
+	std::memcpy(mapped.pData, &cb, sizeof(cb));
+	ctx->Unmap(m_cb, 0);
+
+	ID3D11ShaderResourceView* nullVsSrv = nullptr;
+	ctx->VSSetShaderResources(3, 1, &nullVsSrv);
+
+	ID3D11ShaderResourceView* csSrvs[8] = {
+		nullptr,
+		m_bucketMetaSrv,
+		useHiZ ? prevHiZSrv : nullptr,
+		m_poolInstSrv,
+		m_poolMetaSrv,
+		m_activeBlocksSrv,
+		m_bucketLookupSrv,
+		m_objRadiiSrv
+	};
+	ID3D11UnorderedAccessView* csUavs[2] = { m_culledUav, m_indirectArgsUav };
+
+	ctx->CSSetConstantBuffers(0, 1, &m_cb);
+	ctx->CSSetShaderResources(0, 8, csSrvs);
+	ctx->CSSetUnorderedAccessViews(0, 2, csUavs, nullptr);
+
+	ctx->CSSetShader(m_csClearArgs, nullptr, 0);
+	ctx->Dispatch((bucketCount + 63u) / 64u, 1u, 1u);
+
+	ctx->CSSetShader(m_csCullGrassResident, nullptr, 0);
+	ctx->Dispatch(activeBlockCount, 1u, 1u);
+
+	ID3D11UnorderedAccessView* nullUavs[2] = {};
+	ID3D11ShaderResourceView* nullSrvs[8] = {};
+	ID3D11Buffer* nullCb = nullptr;
+	ctx->CSSetShader(nullptr, nullptr, 0);
+	ctx->CSSetUnorderedAccessViews(0, 2, nullUavs, nullptr);
+	ctx->CSSetShaderResources(0, 8, nullSrvs);
+	ctx->CSSetConstantBuffers(0, 1, &nullCb);
+	RCache.InvalidateCSResources(8);
 
 	m_active = true;
 	return true;

@@ -3,6 +3,7 @@
 #if defined(USE_DX12)
 
 #include "../xrRenderDX12/dx12_native_rhi.h"
+#include "../xrRender/DetailManager.h"
 #include <memory>
 
 // ============================================================================
@@ -55,6 +56,38 @@ public:
 		bool enableDitherThinning,
 		bool forceLod1);
 
+	void ResetResidentPool();
+	bool UploadResidentBlocks(
+		const CDetailManager::SResidentBlockUpload* uploads,
+		u32 uploadCount,
+		u32 requiredBlockCount);
+
+	bool DispatchResident(
+		const CDetailManager::SResidentActiveBlock* activeBlocks,
+		u32 activeBlockCount,
+		const u32* bucketLookup,
+		u32 nObj,
+		const float* objRadii,
+		u32 dstInstanceCap,
+		const SGrassBucketMetaGPU* buckets,
+		u32 bucketCount,
+		u32 primaryBucketCount,
+		const Fmatrix& viewProj,
+		const Fvector& camPos,
+		const Fvector4& fadeParams,
+		const Fvector4& ssaParams,
+		bool noScale,
+		const xrDX12::NativePass::SSrvBind& prevHiZBind,
+		const Fmatrix& prevView,
+		const Fmatrix& prevProj,
+		const Fmatrix& prevViewProj,
+		u32 hizWidth,
+		u32 hizHeight,
+		u32 hizMipCount,
+		bool enableHiZ,
+		bool enableDitherThinning,
+		bool forceLod1);
+
 	void EndPass() { m_active = false; }
 
 	bool IsActive() const { return m_active && m_culledBuf.IsValid() && m_indirectArgsBuf.IsValid(); }
@@ -77,10 +110,14 @@ private:
 		Fvector4 vHiZParams;
 		Fvector4 vPrevProjScale;
 		u32 vCounts[4];
+		Fvector4 vSsaParams;
+		u32 vResidentParams[4];
 	};
 
 	bool EnsureShaders();
 	bool EnsureBuffers(u32 instanceCap, u32 bucketCount);
+	bool EnsureResidentPoolBuffers(ID3D12GraphicsCommandList* cmd, u32 requiredBlockCount);
+	bool EnsureResidentDynamicBuffers(u32 activeBlockCount, u32 nObj);
 	static void ExtractFrustumPlanes(const Fmatrix& vp, Fvector4 outPlanes[6]);
 
 	bool m_shadersAttempted = false;
@@ -89,13 +126,24 @@ private:
 
 	u32 m_instanceCap = 0;
 	u32 m_bucketCap = 0;
+	u32 m_poolBlockCap = 0;
+	u32 m_activeBlockCap = 0;
+	u32 m_lookupCap = 0;
+	u32 m_objRadiiCap = 0;
 
 	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csClearArgs;
 	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csCullGrass;
+	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csCullGrassResident;
 
 	xrDX12::CDx12NativeBuffer m_culledBuf;
 	xrDX12::CDx12NativeBuffer m_indirectArgsBuf;
 	xrDX12::CDx12NativeBuffer m_bucketMetaBuf;
+
+	std::unique_ptr<xrDX12::CDx12NativeBuffer> m_poolInstBuf;
+	std::unique_ptr<xrDX12::CDx12NativeBuffer> m_poolMetaBuf;
+	xrDX12::CDx12NativeBuffer m_activeBlocksBuf;
+	xrDX12::CDx12NativeBuffer m_bucketLookupBuf;
+	xrDX12::CDx12NativeBuffer m_objRadiiBuf;
 };
 
 #endif // USE_DX12

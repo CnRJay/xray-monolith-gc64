@@ -7,6 +7,9 @@
 
 void CDetailManager::cache_Initialize()
 {
+#if defined(USE_DX11) || defined(USE_DX12)
+	gpu_PoolReset();
+#endif
 	// Centroid
 	cache_cx = 0;
 	cache_cz = 0;
@@ -67,6 +70,9 @@ void CDetailManager::cache_Task(int gx, int gz, Slot* D)
 
 	D->frame = 0;
 	D->hidden = false;
+#if defined(USE_DX11) || defined(USE_DX12)
+	gpu_SlotFreeBlocks(*D);
+#endif
 	for (u32 i = 0; i < dm_obj_in_slot; i++)
 	{
 		D->G[i].id = DS.r_id(i);

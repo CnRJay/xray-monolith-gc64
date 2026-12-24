@@ -26,6 +26,18 @@ struct GrassBucketMeta
     float lod1DistSq; // squared camera distance threshold for LOD1
 };
 
+struct GrassActiveBlock
+{
+    uint  poolBlockId;
+    uint  count;
+    uint  slotHash;
+    float slotDistSq;
+    float spawnAlpha;
+    float ssaScale;
+    float keepP;
+    float alphaInv;
+};
+
 cbuffer GrassCullCB : register(b0)
 {
     row_major float4x4 mViewProj;
@@ -38,14 +50,33 @@ cbuffer GrassCullCB : register(b0)
     float4 vHiZParams;        // x = width, y = height, z = maxMip, w = hizEnabled (0/1)
     float4 vPrevProjScale;    // x = abs(prevProj._11), y = abs(prevProj._22), z = prevProj._31, w = prevProj._32
     uint4  vCounts;           // x = totalInstances, y = totalBuckets, z = flags (bit0=dither, bit1=forceLod1), w = primaryBuckets
+    float4 vSsaParams;        // x = r_ssaDISCARD, y = r_ssaCHEAP, z = fade_start_ssa, w = ssaDiscardExp
+    uint4  vResidentParams;   // x = nObj, y = activeBlockCount, z = noScale (0/1), w = pad
 };
 
-StructuredBuffer<DetailInstance>  t_srcInstances : register(t0);
-StructuredBuffer<GrassBucketMeta> t_buckets      : register(t1);
-Texture2D<float2>                 t_prevHiZ      : register(t2);
+StructuredBuffer<DetailInstance>   t_srcInstances  : register(t0);
+StructuredBuffer<GrassBucketMeta>  t_buckets       : register(t1);
+Texture2D<float2>                  t_prevHiZ       : register(t2);
+StructuredBuffer<DetailInstance>   t_poolInstances : register(t3);
+StructuredBuffer<uint>             t_poolMeta      : register(t4);
+StructuredBuffer<GrassActiveBlock> t_activeBlocks  : register(t5);
+StructuredBuffer<uint>             t_bucketLookup  : register(t6);
+StructuredBuffer<float>            t_objRadii      : register(t7);
 
 RWStructuredBuffer<DetailInstance> u_culledInstances : register(u0);
 RWByteAddressBuffer                u_indirectArgs    : register(u1);
+
+// Matches CPU dm_grass_instance_hash(x, z) for stable density-curve thinning
+float GrassInstanceHash(float2 xz)
+{
+    int ix = int(floor(xz.x * 137.0f));
+    int iz = int(floor(xz.y * 137.0f));
+    uint h = (uint(ix) * 73856093u) ^ (uint(iz) * 19349663u);
+    h ^= h >> 13u;
+    h *= 0x85EBCA6Bu;
+    h ^= h >> 16u;
+    return float(h & 0x00FFFFFFu) * (1.0f / 16777216.0f);
+}
 
 // Deterministic spatial hash in [0, 1) for stable stochastic distance thinning
 float HashWorldXZ(float2 xz)
@@ -242,6 +273,128 @@ void CSCullGrass(uint3 tid : SV_DispatchThreadID)
     GrassBucketMeta dstMeta = meta;
     if (targetBucket != b)
         dstMeta = t_buckets[targetBucket];
+    uint localSlot = 0u;
+    u_indirectArgs.InterlockedAdd(targetBucket * 20u + 4u, 1u, localSlot);
+    if (localSlot < dstMeta.srcCount)
+    {
+        u_culledInstances[dstMeta.dstBase + localSlot] = inst;
+    }
+}
+
+// Entry 3: GPU-resident 64-instance block culler (1 threadgroup = 1 resident 64-tuft block)
+[numthreads(64, 1, 1)]
+void CSCullGrassResident(uint3 groupID : SV_GroupID, uint3 localID : SV_GroupThreadID)
+{
+    if (groupID.x >= vResidentParams.y || vResidentParams.x == 0u)
+        return;
+
+    GrassActiveBlock blk = t_activeBlocks[groupID.x];
+    if (localID.x >= blk.count)
+        return;
+
+    uint poolIdx = blk.poolBlockId * 64u + localID.x;
+    DetailInstance inst = t_poolInstances[poolIdx];
+    uint packedMeta = t_poolMeta[poolIdx];
+
+    uint objId     = packedMeta & 0x3FFFu;
+    uint baseVisId = (packedMeta >> 14u) & 3u;
+    uint itemIdx   = packedMeta >> 16u;
+    if (objId >= vResidentParams.x)
+        return;
+
+    // 1. Dynamic distance scale, SSA discard, and probabilistic SSA fade
+    float scale = (vResidentParams.z != 0u) ? inst.scale : (inst.scale * blk.alphaInv);
+    if (scale <= 0.001f || blk.spawnAlpha <= 0.001f)
+        return;
+
+    float R = t_objRadii[objId];
+    float Rq_drcp = (R * R / max(blk.slotDistSq, 1e-4f)) * blk.ssaScale;
+    float ssa = (vResidentParams.z != 0u) ? scale : (scale * scale * Rq_drcp);
+    if (ssa < vSsaParams.x)
+        return;
+
+    if (ssa < vSsaParams.z && vSsaParams.z > vSsaParams.x)
+    {
+        float survival = saturate((ssa - vSsaParams.x) / (vSsaParams.z - vSsaParams.x));
+        uint bladeHash = blk.slotHash ^ (itemIdx * 0x9E3779B9u);
+        float val = float(bladeHash) * (1.0f / 4294967296.0f);
+        if (val > pow(survival, vSsaParams.w))
+            return;
+    }
+
+    // 2. Stable density-curve thinning
+    if (blk.keepP < 1.0f && GrassInstanceHash(inst.pos.xz) > blk.keepP)
+        return;
+
+    // 3. Wave-to-still demotion + O(1) bucket lookup
+    uint effVisId = (ssa > vSsaParams.y) ? baseVisId : 0u;
+    uint b = t_bucketLookup[effVisId * vResidentParams.x + objId];
+    if (b == 0xFFFFFFFFu || b >= vCounts.w)
+        return;
+
+    // 4. Distance / light fade cull + optional outer-band dither thinning
+    float3 dCam = inst.pos.xyz - vCameraPos.xyz;
+    float camDistSq = dot(dCam, dCam);
+    float fadeScale = 1.0f;
+    if (vFadeParams.x > 1.5f)
+    {
+        float2 dXZ = inst.pos.xz - vFadeParams.zw;
+        fadeScale = saturate(1.0f - dot(dXZ, dXZ) * 0.005f);
+    }
+    else if (vFadeParams.x > 0.5f)
+    {
+        if (camDistSq > vFadeParams.y)
+            fadeScale = saturate(1.0f - (camDistSq - vFadeParams.y) * 0.005f);
+    }
+    if (fadeScale <= 0.01f)
+        return;
+
+    float tuHash = HashWorldXZ(inst.pos.xz);
+    if ((vCounts.z & 1u) != 0u && fadeScale < 0.99f)
+    {
+        if (tuHash > saturate(fadeScale * 1.15f))
+            return;
+    }
+
+    // 5. Per-tuft 6-plane frustum cull
+    float radius = max(0.55f, scale * 0.85f + 0.35f);
+    float3 center = inst.pos.xyz + float3(0.0f, radius * 0.55f, 0.0f);
+
+    [unroll]
+    for (uint p = 0u; p < 6u; ++p)
+    {
+        float4 pl = vFrustumPlanes[p];
+        if (dot(pl.xyz, center) + pl.w < -radius)
+            return;
+    }
+
+    // 6. Conservative previous-frame Hi-Z occlusion cull (main view only)
+    if (IsOccludedByPrevHiZ(center, radius))
+        return;
+
+    // 7. Route to LOD0 or companion LOD1 bucket and write dynamic scale + spawn alpha
+    GrassBucketMeta meta = t_buckets[b];
+    uint targetBucket = b;
+    if (meta.lod1Bucket != 0xFFFFFFFFu)
+    {
+        bool useLod1 = ((vCounts.z & 2u) != 0u);
+        if (!useLod1)
+        {
+            float thresh = meta.lod1DistSq * (0.85f + 0.30f * tuHash);
+            useLod1 = (camDistSq > thresh);
+        }
+        if (useLod1)
+            targetBucket = meta.lod1Bucket;
+    }
+
+    GrassBucketMeta dstMeta = meta;
+    if (targetBucket != b)
+        dstMeta = t_buckets[targetBucket];
+
+    inst.scale = scale;
+    uint alphaU16 = uint(saturate(blk.spawnAlpha) * 65535.0f + 0.5f);
+    inst.ach = (inst.ach & 0xFFFF0000u) | (alphaU16 & 0xFFFFu);
+
     uint localSlot = 0u;
     u_indirectArgs.InterlockedAdd(targetBucket * 20u + 4u, 1u, localSlot);
     if (localSlot < dstMeta.srcCount)
