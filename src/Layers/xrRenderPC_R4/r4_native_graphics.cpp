@@ -704,8 +704,8 @@ bool CNativeGraphics::EnsureShaders()
 		!loadPS("native_ssr_apply.ps", nullptr, &m_psSsrApply) ||
 		!loadPS("native_rcas_apply.ps", nullptr, &m_psRcasApply) ||
 		!loadPS("native_rcas_apply.ps", msaaOnlyMacros, &m_psRcasApplyMsaa) ||
-		!loadPS("native_pos_heat_upscale.ps", nullptr, &m_psPosHeatUpscale) ||
-		!loadPS("native_pos_heat_upscale.ps", msaaOnlyMacros, &m_psPosHeatUpscaleMsaa) ||
+		!loadPS("native_pos_heat_upscale.ps", pBaseMacros, &m_psPosHeatUpscale) ||
+		!loadPS("native_pos_heat_upscale.ps", msaaMacros, &m_psPosHeatUpscaleMsaa) ||
 		!loadPS("native_pos_heat_upscale.ps", depthOnlyMacros, &m_psDepthUpscale) ||
 		!loadPS("native_bloom_export.ps", nullptr, &m_psBloomExport) ||
 		!loadPS("native_exposure_export.ps", nullptr, &m_psExposureExport))

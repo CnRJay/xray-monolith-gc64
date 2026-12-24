@@ -38,45 +38,143 @@ struct PSOut
     float4 heatOut : SV_Target1;
 };
 
-// Nearest-texel depth-preserving upscale of G-Buffer position and heatvision buffers
-// to display resolution for post-upscale shaders ($user$upscaled_pos, $user$upscaled_heat).
+float4 LoadPosSample(int2 coord)
+{
+#ifdef USE_MSAA
+    return g_Pos.Load(coord, 0);
+#else
+    return g_Pos.Load(int3(coord, 0));
+#endif
+}
+
+float4 LoadHeatSample(int2 coord)
+{
+#ifdef USE_MSAA
+    return g_Heat.Load(coord, 0);
+#else
+    return g_Heat.Load(int3(coord, 0));
+#endif
+}
+
+// Depth-preserving bilateral upscale of G-Buffer normals and heatvision to display resolution
+// for post-upscale shaders ($user$upscaled_pos, $user$upscaled_heat). Depth (z) and bit-packed
+// hemi/material (w) stay exact from the nearest texel so silhouettes and material IDs never bleed.
 PSOut main(PSIn i)
 {
     PSOut o;
     o.posOut  = float4(0.0f, 0.0f, 0.0f, 0.0f);
     o.heatOut = float4(0.0f, 0.0f, 0.0f, 0.0f);
 
-#ifdef USE_MSAA
-    uint pw = 0, ph = 0, ps = 0;
-    g_Pos.GetDimensions(pw, ph, ps);
-    if (pw > 0 && ph > 0)
-    {
-        int2 pp = clamp(int2(i.uv * float2(pw, ph)), int2(0, 0), int2(pw, ph) - 1);
-        o.posOut = g_Pos.Load(pp, 0);
-    }
-    uint hw = 0, hh = 0, hs = 0;
-    g_Heat.GetDimensions(hw, hh, hs);
-    if (hw > 0 && hh > 0)
-    {
-        int2 hp = clamp(int2(i.uv * float2(hw, hh)), int2(0, 0), int2(hw, hh) - 1);
-        o.heatOut = g_Heat.Load(hp, 0);
-    }
-#else
     uint pw = 0, ph = 0;
+#ifdef USE_MSAA
+    uint ps = 0;
+    g_Pos.GetDimensions(pw, ph, ps);
+#else
     g_Pos.GetDimensions(pw, ph);
+#endif
+
+    int2 pNear = int2(0, 0);
+    int2 p00 = int2(0, 0), p10 = int2(0, 0), p01 = int2(0, 0), p11 = int2(0, 0);
+    float w00 = 0.0f, w10 = 0.0f, w01 = 0.0f, w11 = 0.0f;
+    bool hasValidWeights = false;
+
     if (pw > 0 && ph > 0)
     {
-        int2 pp = clamp(int2(i.uv * float2(pw, ph)), int2(0, 0), int2(pw, ph) - 1);
-        o.posOut = g_Pos.Load(int3(pp, 0));
+        int2 maxP = int2(int(pw) - 1, int(ph) - 1);
+        float2 pExact = i.uv * float2(pw, ph);
+        pNear = clamp(int2(pExact), int2(0, 0), maxP);
+        float4 posNear = LoadPosSample(pNear);
+        o.posOut = posNear;
+
+        float2 pCoord = pExact - 0.5f;
+        p00 = clamp(int2(floor(pCoord)), int2(0, 0), maxP);
+        p10 = int2(min(p00.x + 1, maxP.x), p00.y);
+        p01 = int2(p00.x, min(p00.y + 1, maxP.y));
+        p11 = int2(min(p00.x + 1, maxP.x), min(p00.y + 1, maxP.y));
+        float2 pf = saturate(pCoord - float2(p00));
+
+        float bw00 = (1.0f - pf.x) * (1.0f - pf.y);
+        float bw10 = pf.x * (1.0f - pf.y);
+        float bw01 = (1.0f - pf.x) * pf.y;
+        float bw11 = pf.x * pf.y;
+
+        float4 P00 = LoadPosSample(p00);
+        float4 P10 = LoadPosSample(p10);
+        float4 P01 = LoadPosSample(p01);
+        float4 P11 = LoadPosSample(p11);
+
+        float z0 = posNear.z;
+        if (z0 > 0.001f)
+        {
+            float invZ = 1.0f / max(z0, 0.5f);
+            float r00 = (P00.z - z0) * invZ;
+            float r10 = (P10.z - z0) * invZ;
+            float r01 = (P01.z - z0) * invZ;
+            float r11 = (P11.z - z0) * invZ;
+
+            w00 = (P00.z > 0.001f) ? (bw00 * exp(-r00 * r00 * 140.0f)) : 0.0f;
+            w10 = (P10.z > 0.001f) ? (bw10 * exp(-r10 * r10 * 140.0f)) : 0.0f;
+            w01 = (P01.z > 0.001f) ? (bw01 * exp(-r01 * r01 * 140.0f)) : 0.0f;
+            w11 = (P11.z > 0.001f) ? (bw11 * exp(-r11 * r11 * 140.0f)) : 0.0f;
+
+            float3 nSum = UnpackGBufNormal(P00.xy) * w00
+                        + UnpackGBufNormal(P10.xy) * w10
+                        + UnpackGBufNormal(P01.xy) * w01
+                        + UnpackGBufNormal(P11.xy) * w11;
+            if (dot(nSum, nSum) > 1e-6f)
+                o.posOut.xy = PackGBufNormal(nSum);
+            hasValidWeights = true;
+        }
+        else
+        {
+            // Sky pixel: only blend sky texels for heat so foreground heat never halos into sky.
+            w00 = (P00.z <= 0.001f) ? bw00 : 0.0f;
+            w10 = (P10.z <= 0.001f) ? bw10 : 0.0f;
+            w01 = (P01.z <= 0.001f) ? bw01 : 0.0f;
+            w11 = (P11.z <= 0.001f) ? bw11 : 0.0f;
+            hasValidWeights = true;
+        }
     }
+
     uint hw = 0, hh = 0;
+#ifdef USE_MSAA
+    uint hs = 0;
+    g_Heat.GetDimensions(hw, hh, hs);
+#else
     g_Heat.GetDimensions(hw, hh);
+#endif
     if (hw > 0 && hh > 0)
     {
-        int2 hp = clamp(int2(i.uv * float2(hw, hh)), int2(0, 0), int2(hw, hh) - 1);
-        o.heatOut = g_Heat.Load(int3(hp, 0));
+        if (hasValidWeights && hw == pw && hh == ph)
+        {
+            float wSum = w00 + w10 + w01 + w11;
+            if (wSum > 1e-5f)
+            {
+                o.heatOut = (LoadHeatSample(p00) * w00
+                           + LoadHeatSample(p10) * w10
+                           + LoadHeatSample(p01) * w01
+                           + LoadHeatSample(p11) * w11) / wSum;
+            }
+            else
+            {
+                o.heatOut = LoadHeatSample(pNear);
+            }
+        }
+        else
+        {
+            int2 maxH = int2(int(hw) - 1, int(hh) - 1);
+            float2 hCoord = i.uv * float2(hw, hh) - 0.5f;
+            int2 h00 = clamp(int2(floor(hCoord)), int2(0, 0), maxH);
+            int2 h10 = int2(min(h00.x + 1, maxH.x), h00.y);
+            int2 h01 = int2(h00.x, min(h00.y + 1, maxH.y));
+            int2 h11 = int2(min(h00.x + 1, maxH.x), min(h00.y + 1, maxH.y));
+            float2 hf = saturate(hCoord - float2(h00));
+            o.heatOut = lerp(
+                lerp(LoadHeatSample(h00), LoadHeatSample(h10), hf.x),
+                lerp(LoadHeatSample(h01), LoadHeatSample(h11), hf.x),
+                hf.y);
+        }
     }
-#endif
 
     return o;
 }
