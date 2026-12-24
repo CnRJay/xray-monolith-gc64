@@ -550,7 +550,7 @@ void IGame_Persistent::GrassBendersUpdateAnimations()
 			case BENDER_ANIM_WAVY:
 			{
 				// Anim Speed
-				grass_shader_data.time[idx] += Device.fTimeDelta * 1.5f * grass_shader_data.speed[idx];
+				grass_shader_data.time[idx] += dt * 1.5f * grass_shader_data.speed[idx];
 
 				// Curve
 				float curve = sin(grass_shader_data.time[idx]);
@@ -564,7 +564,7 @@ void IGame_Persistent::GrassBendersUpdateAnimations()
 			case BENDER_ANIM_SUCK:
 			{
 				// Anim Speed
-				grass_shader_data.time[idx] += Device.fTimeDelta * grass_shader_data.speed[idx];
+				grass_shader_data.time[idx] += dt * grass_shader_data.speed[idx];
 
 				// Perlin Noise
 				float curve = clampr(PerlinNoise1D->GetContinious(grass_shader_data.time[idx]) + 0.5f, 0.f, 1.f) * -1.0;
@@ -577,7 +577,7 @@ void IGame_Persistent::GrassBendersUpdateAnimations()
 			case BENDER_ANIM_BLOW:
 			{
 				// Anim Speed
-				grass_shader_data.time[idx] += Device.fTimeDelta * 1.2f * grass_shader_data.speed[idx];
+				grass_shader_data.time[idx] += dt * 1.2f * grass_shader_data.speed[idx];
 
 				// Perlin Noise
 				float curve = clampr(PerlinNoise1D->GetContinious(grass_shader_data.time[idx]) + 1.0f, 0.f, 2.0f) * 0.25f;
@@ -590,7 +590,7 @@ void IGame_Persistent::GrassBendersUpdateAnimations()
 			case BENDER_ANIM_PULSE:
 			{
 				// Anim Speed
-				grass_shader_data.time[idx] += Device.fTimeDelta * grass_shader_data.speed[idx];
+				grass_shader_data.time[idx] += dt * grass_shader_data.speed[idx];
 
 				// Radius
 				grass_shader_data.radius_curr[idx] = grass_shader_data.radius[idx] * std::min(1.0f, grass_shader_data.time[idx]);
@@ -668,7 +668,7 @@ float IGame_Persistent::GrassBenderToValue(float& current, float go_to, float in
 {
 	float diff = abs(current - go_to);
 
-	float r_value = Device.fTimeDelta * intensity * (use_easing ? std::min(0.5f, diff) : 1.0f);
+	float r_value = _min(Device.fTimeDelta, 0.1f) * intensity * (use_easing ? std::min(0.5f, diff) : 1.0f);
 
 	if (diff - r_value <= 0)
 	{
