@@ -112,6 +112,9 @@ CAI_Stalker::CAI_Stalker() :
 
 	// LookAtActor feature
 	savedOrientation.set(0.f, 0.f, 0.f);
+	m_flinch_angles.set(0.f, 0.f, 0.f);
+	m_flinch_vel.set(0.f, 0.f, 0.f);
+	m_flinch_last_time = 0;
 	dTimeFSeen = Device.dwTimeGlobal + 1000;
 	dTimeNfSeen = Device.dwTimeGlobal + 1000;
 
@@ -811,6 +814,10 @@ BOOL CAI_Stalker::net_Spawn(CSE_Abstract* DC)
 
 	m_pPhysics_support->in_NetSpawn(e);
 
+	m_flinch_angles.set(0.f, 0.f, 0.f);
+	m_flinch_vel.set(0.f, 0.f, 0.f);
+	m_flinch_last_time = Device.dwTimeGlobal;
+
 	// LookAtActor feature
 	if (g_Alive())
 	{
@@ -1025,6 +1032,8 @@ void CAI_Stalker::UpdateCL()
 
 			if (g_Alive())
 			{
+				update_hit_flinch();
+
 				if (CObjectHandler::planner().initialized())
 				{
 					update_object_handler();
@@ -1627,10 +1636,122 @@ void CAI_Stalker::ChangeVisual(shared_str NewVisual)
 	Visual()->dcast_PKinematics()->CalculateBones(TRUE);
 };
 
+BOOL g_ai_hit_flinch = TRUE;
+
+void CAI_Stalker::apply_hit_flinch(const Fvector& world_dir, float hit_power, u16 bone_id)
+{
+	if (!g_ai_hit_flinch || !g_Alive() || wounded())
+		return;
+	if (!_valid(world_dir) || !_valid(hit_power) || hit_power <= EPS_S || world_dir.square_magnitude() < EPS_S)
+		return;
+
+	Fvector dir = world_dir;
+	dir.normalize();
+
+	// Project impact direction into stalker local axes (k = forward, i = right)
+	const float local_fwd = dir.dotproduct(XFORM().k);
+	const float local_right = dir.dotproduct(XFORM().i);
+
+	const float strength = clampr(0.35f + hit_power * 1.4f, 0.35f, 1.35f);
+
+	// Modulate torso/head reaction by hit zone (head snaps harder, arms twist yaw)
+	float pitch_k = 1.0f;
+	float yaw_k = 0.45f;
+	float roll_k = 0.75f;
+	if (IKinematics* K = smart_cast<IKinematics*>(Visual()))
+	{
+		if (bone_id != BI_NONE && bone_id < K->LL_BoneCount())
+		{
+			LPCSTR bname = K->LL_BoneName_dbg(bone_id);
+			if (bname)
+			{
+				if (strstr(bname, "head") || strstr(bname, "neck"))
+				{
+					pitch_k = 1.35f;
+					roll_k = 1.15f;
+				}
+				else if (strstr(bname, "l_upperarm") || strstr(bname, "l_forearm") || strstr(bname, "l_clavicle"))
+				{
+					yaw_k = 1.1f;
+					m_flinch_vel.y += 2.2f * strength;
+				}
+				else if (strstr(bname, "r_upperarm") || strstr(bname, "r_forearm") || strstr(bname, "r_clavicle"))
+				{
+					yaw_k = 1.1f;
+					m_flinch_vel.y -= 2.2f * strength;
+				}
+			}
+		}
+	}
+
+	// Velocity impulse (rad/s) into critically-damped spring
+	m_flinch_vel.x += -local_fwd * 4.2f * strength * pitch_k;
+	m_flinch_vel.z += local_right * 3.4f * strength * roll_k;
+	m_flinch_vel.y += local_right * 1.6f * strength * yaw_k;
+
+	constexpr float kMaxVel = 7.5f;
+	clamp(m_flinch_vel.x, -kMaxVel, kMaxVel);
+	clamp(m_flinch_vel.y, -kMaxVel, kMaxVel);
+	clamp(m_flinch_vel.z, -kMaxVel, kMaxVel);
+	m_flinch_last_time = Device.dwTimeGlobal;
+}
+
+void CAI_Stalker::update_hit_flinch()
+{
+	if (m_flinch_angles.square_magnitude() < 1e-7f && m_flinch_vel.square_magnitude() < 1e-7f)
+	{
+		m_flinch_angles.set(0.f, 0.f, 0.f);
+		m_flinch_vel.set(0.f, 0.f, 0.f);
+		m_flinch_last_time = Device.dwTimeGlobal;
+		return;
+	}
+
+	const u32 now = Device.dwTimeGlobal;
+	const float dt = (m_flinch_last_time && now > m_flinch_last_time)
+		? clampr(float(now - m_flinch_last_time) * 0.001f, 0.f, 0.05f)
+		: clampr(Device.fTimeDelta, 0.f, 0.05f);
+	m_flinch_last_time = now;
+
+	if (dt <= 0.f)
+		return;
+
+	// Critically-damped 2nd-order spring (omega = 18 rad/s -> crisp 40ms snap, smooth ~250ms recovery)
+	constexpr float omega = 18.f;
+	const float e = expf(-omega * dt);
+	auto step_axis = [omega, dt, e](float& x, float& v)
+	{
+		const float temp = (v + omega * x) * dt;
+		v = (v - omega * temp) * e;
+		x = (x + temp) * e;
+		clamp(x, -0.26f, 0.26f);
+	};
+
+	step_axis(m_flinch_angles.x, m_flinch_vel.x);
+	step_axis(m_flinch_angles.y, m_flinch_vel.y);
+	step_axis(m_flinch_angles.z, m_flinch_vel.z);
+}
+
 void CAI_Stalker::BoneCallback(CBoneInstance* B)
 {
 	CAI_Stalker* self = static_cast<CAI_Stalker*>(B->callback_param());
 	self->LookAtActor(B);
+	if (g_ai_hit_flinch && self->g_Alive() && !self->wounded() && _valid(B->mTransform))
+	{
+		const Fvector& flinch = self->hit_flinch_angles();
+		if (flinch.square_magnitude() > 1e-6f)
+		{
+			Fvector a;
+			a.mul(flinch, 0.55f);
+			Fmatrix F;
+			F.setXYZ(a.x, a.y, a.z);
+			if (_valid(F))
+			{
+				const Fvector pos = B->mTransform.c;
+				B->mTransform.mulA_43(F);
+				B->mTransform.c = pos;
+			}
+		}
+	}
 }
 
 u32 CAI_Stalker::UpdateCL_Period() const

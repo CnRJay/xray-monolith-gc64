@@ -132,6 +132,16 @@ private:
     u32 dTimeFSeen;
     u32 dTimeNfSeen;
 
+    // Procedural bullet hit flinch spring (local pitch/yaw/roll radians)
+    Fvector m_flinch_angles;
+    Fvector m_flinch_vel;
+    u32 m_flinch_last_time;
+
+public:
+    void apply_hit_flinch(const Fvector& world_dir, float hit_power, u16 bone_id);
+    void update_hit_flinch();
+    IC const Fvector& hit_flinch_angles() const { return m_flinch_angles; }
+
 private:
 	float m_fRankDisperison;
 	float m_fRankVisibility;

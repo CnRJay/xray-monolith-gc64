@@ -3467,6 +3467,9 @@ void CCC_RegisterCommands()
 	extern BOOL g_cam_stair_smooth;
 	CMD4(CCC_Integer, "cam_stair_smooth", &g_cam_stair_smooth, 0, 1);
 
+	extern BOOL g_ai_hit_flinch;
+	CMD4(CCC_Integer, "ai_hit_flinch", &g_ai_hit_flinch, 0, 1);
+
 #ifdef DEBUG
 	extern BOOL g_debug_doors;
 	CMD4(CCC_Integer, "ai_debug_doors", &g_debug_doors, 0, 1);
