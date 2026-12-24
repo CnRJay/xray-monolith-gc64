@@ -639,7 +639,7 @@ void CRender::render_lights_shadowmaps(light_Package& LP)
 		if (bDeffered_Shadows || bForward_Shadows)
 		{
 			stats.s_merged++;
-			const bool wantGrassShadow = (Details && Details->dtFS && check_grass_shadow(L, ViewBase) && L->flags.bShadow && !decorative_light);
+			const bool wantGrassShadow = (Details && Details->dtSlots && check_grass_shadow(L, ViewBase) && L->flags.bShadow && !decorative_light);
 			render_light_shadowmap_r4(L, decorative_light, wantGrassShadow, bForward_Shadows, Device.vCameraPosition, Device.dwFrame);
 		}
 		else
@@ -793,7 +793,7 @@ void CRender::render_lights(light_Package& LP)
 					{
 						stats.s_merged++;
 						L_spot_s.push_back(L);
-						const bool wantGrassShadow = (Details && Details->dtFS && check_grass_shadow(L, ViewBase) && L->flags.bShadow && !decorative_light);
+						const bool wantGrassShadow = (Details && Details->dtSlots && check_grass_shadow(L, ViewBase) && L->flags.bShadow && !decorative_light);
 						const bool on_rt = CRenderThread::IsOnRenderThread();
 						const Fvector& cam_pos = on_rt ? Device.m_rt_view.vCameraPosition : Device.vCameraPosition;
 						const u32 cur_frame = on_rt ? Device.m_rt_view.dwFrame : Device.dwFrame;
@@ -1142,7 +1142,7 @@ void CRender::render_lights_submit(light_Package& LP)
 					{
 						stats.s_merged++;
 						L_spot_s.push_back(L);
-						const bool wantGrassShadow = (Details && Details->dtFS && check_grass_shadow(L, ViewBase) && L->flags.bShadow && !decorative_light);
+						const bool wantGrassShadow = (Details && Details->dtSlots && check_grass_shadow(L, ViewBase) && L->flags.bShadow && !decorative_light);
 						const bool on_rt = CRenderThread::IsOnRenderThread();
 						const Fvector& cam_pos = on_rt ? Device.m_rt_view.vCameraPosition : Device.vCameraPosition;
 						const u32 cur_frame = on_rt ? Device.m_rt_view.dwFrame : Device.dwFrame;

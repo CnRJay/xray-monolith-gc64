@@ -2409,7 +2409,7 @@ void CRender::draw_sun_cascade_smap(u32 cascade_ind)
 		RCache.arm_smap_null_ps(false);
 
 		// Grass shadows into sun cascades (matches R4 R_sun.cpp)
-		if (Details && Details->dtFS && psDeviceFlags2.test(rsGrassShadow) && cascade_ind <= ps_ssfx_grass_shadows.x)
+		if (Details && Details->dtSlots && psDeviceFlags2.test(rsGrassShadow) && cascade_ind <= ps_ssfx_grass_shadows.x)
 		{
 			Details->fade_distance = dm_fade * dm_fade * ps_ssfx_grass_shadows.y;
 			Details->hw_Run_Begin(&cascade.cull_frustum, cascade_ind);
@@ -3091,7 +3091,7 @@ void CRender::render_lights(light_Package& LP)
 				{
 					const bool decorative_light = LightHasDecorObjectR5(L);
 					const bool wantGrassShadow =
-						Details && Details->dtFS && CheckGrassShadowR5(L, ViewBase) && L->flags.bShadow && !decorative_light;
+						Details && Details->dtSlots && CheckGrassShadowR5(L, ViewBase) && L->flags.bShadow && !decorative_light;
 					render_light_shadowmap_r5(L, decorative_light, wantGrassShadow, cam_pos, cur_frame);
 					batchLights.push_back(L);
 				}
