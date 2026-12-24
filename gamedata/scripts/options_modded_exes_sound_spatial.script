@@ -1,0 +1,22 @@
+--- Spatial Audio & EFX options page
+-- Master EFX toggle (snd_efx) and 3D Headphone Audio (snd_hrtf) live in Options -> Sound -> General
+-- so each cvar has a single authoritative control in ui_options.
+
+-- Import smart constructors
+options_builder.import_into(this)
+
+PAGE = filter_false(page {
+	{ id = "sound_spatial" },
+	get_item_if_exists(list_bool {
+		id = "snd_efx_occlusion_lpf",
+		def = "1",
+	}),
+	get_item_if_exists(list_bool {
+		id = "snd_efx_multiray_occ",
+		def = "1",
+	}),
+	get_item_if_exists(list_bool {
+		id = "snd_efx_dynamic_reverb",
+		def = "1",
+	}),
+})
