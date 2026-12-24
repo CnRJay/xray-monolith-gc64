@@ -3464,6 +3464,33 @@ void CCC_RegisterCommands()
 	extern BOOL g_alife_switch_prewarm;
 	CMD4(CCC_Integer, "alife_switch_prewarm", &g_alife_switch_prewarm, 0, 1);
 
+	extern BOOL g_alife_overhaul;
+	CMD4(CCC_Integer, "alife_overhaul", &g_alife_overhaul, 0, 1);
+
+	extern BOOL g_alife_continuous_move;
+	CMD4(CCC_Integer, "alife_continuous_move", &g_alife_continuous_move, 0, 1);
+
+	extern BOOL g_alife_formation_spawn;
+	CMD4(CCC_Integer, "alife_formation_spawn", &g_alife_formation_spawn, 0, 1);
+
+	extern BOOL g_alife_memory_persist;
+	CMD4(CCC_Integer, "alife_memory_persist", &g_alife_memory_persist, 0, 1);
+
+	extern BOOL g_alife_danger_routing;
+	CMD4(CCC_Integer, "alife_danger_routing", &g_alife_danger_routing, 0, 1);
+
+	extern BOOL g_alife_event_bus;
+	CMD4(CCC_Integer, "alife_event_bus", &g_alife_event_bus, 0, 1);
+
+	extern BOOL g_alife_distant_gunfire;
+	CMD4(CCC_Integer, "alife_distant_gunfire", &g_alife_distant_gunfire, 0, 1);
+
+	extern BOOL g_alife_squad_comms;
+	CMD4(CCC_Integer, "alife_squad_comms", &g_alife_squad_comms, 0, 1);
+
+	extern BOOL g_alife_sidecar_save;
+	CMD4(CCC_Integer, "alife_sidecar_save", &g_alife_sidecar_save, 0, 1);
+
 	extern BOOL g_cam_stair_smooth;
 	CMD4(CCC_Integer, "cam_stair_smooth", &g_cam_stair_smooth, 0, 1);
 

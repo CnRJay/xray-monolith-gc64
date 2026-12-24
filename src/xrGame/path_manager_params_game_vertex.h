@@ -27,6 +27,10 @@ struct SGameVertex : public SBaseParameters<
 	const VERTEX_TYPES* m_vertex_types;
 	_index_type m_vertex_id;
 	xr_vector<_index_type>* m_path;
+	float m_danger_weight;
+	float m_combat_weight;
+	s16 m_community_index;
+	bool m_is_mutant;
 
 	IC SGameVertex(
 		const VERTEX_TYPES& vertex_types,
@@ -43,7 +47,11 @@ struct SGameVertex : public SBaseParameters<
 			max_range,
 			max_iteration_count,
 			max_visited_node_count
-		)
+		),
+		m_danger_weight(0.f),
+		m_combat_weight(0.f),
+		m_community_index(-1),
+		m_is_mutant(false)
 	{
 		m_vertex_types = &vertex_types;
 	}
@@ -53,3 +61,7 @@ struct SGameVertex : public SBaseParameters<
 		return (m_vertex_id);
 	}
 };
+
+extern float alife_world_evaluate_edge_penalty(GameGraph::_GRAPH_ID to_gv, float base_dist,
+                                               float danger_weight, float combat_weight,
+                                               s16 community_index, bool is_mutant);

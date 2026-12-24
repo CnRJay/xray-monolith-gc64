@@ -8,6 +8,8 @@
 
 #include "stdafx.h"
 #include "alife_graph_registry.h"
+#include "alife_simulator.h"
+#include "alife_world_engine.h"
 #include "../xrEngine/x_ray.h"
 #include "level.h"
 
@@ -35,6 +37,12 @@ void CALifeGraphRegistry::on_load()
 		GRAPH_REGISTRY::iterator E = m_objects.end();
 		for (; I != E; ++I)
 			(*I).objects().clear();
+	}
+
+	if (const CALifeSimulator* sim = ai().get_alife())
+	{
+		if (CALifeWorldEngine* we = sim->get_world_engine())
+			we->on_game_graph_ready();
 	}
 }
 

@@ -153,6 +153,18 @@ IC inventory::upgrade::Manager& CALifeSimulatorBase::inventory_upgrade_manager()
 	return (*m_upgrade_manager);
 }
 
+IC CALifeWorldEngine& CALifeSimulatorBase::world_engine() const
+{
+	VERIFY(initialized());
+	VERIFY(m_world_engine);
+	return (*m_world_engine);
+}
+
+IC CALifeWorldEngine* CALifeSimulatorBase::get_world_engine() const
+{
+	return (m_initialized ? m_world_engine : nullptr);
+}
+
 IC CRandom32& CALifeSimulatorBase::random()
 {
 	return (m_random);

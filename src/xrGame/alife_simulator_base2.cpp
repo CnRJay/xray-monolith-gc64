@@ -17,6 +17,7 @@
 #include "alife_schedule_registry.h"
 #include "alife_smart_terrain_registry.h"
 #include "alife_group_registry.h"
+#include "alife_world_engine.h"
 
 using namespace ALife;
 
@@ -57,6 +58,9 @@ void CALifeSimulatorBase::register_object(CSE_ALifeDynamicObject* object, bool a
 
 void CALifeSimulatorBase::unregister_object(CSE_ALifeDynamicObject* object, bool alife_query)
 {
+	if (m_world_engine)
+		m_world_engine->on_object_unregistered(object->ID);
+
 	object->on_unregister();
 
 	CSE_ALifeInventoryItem* item = smart_cast<CSE_ALifeInventoryItem*>(object);
@@ -86,6 +90,9 @@ void CALifeSimulatorBase::unregister_object(CSE_ALifeDynamicObject* object, bool
 void CALifeSimulatorBase::on_death(CSE_Abstract* killed, CSE_Abstract* killer)
 {
 	typedef CSE_ALifeOnlineOfflineGroup::MEMBER GROUP_MEMBER;
+
+	if (m_world_engine)
+		m_world_engine->on_entity_death(killed, killer);
 
 	CSE_ALifeCreatureAbstract* creature = smart_cast<CSE_ALifeCreatureAbstract*>(killed);
 	if (creature)

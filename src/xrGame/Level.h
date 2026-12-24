@@ -228,6 +228,7 @@ public:
 	virtual void Load_GameSpecific_CFORM(CDB::TRI* T, u32 count);
 	// Events
 	virtual void OnEvent(EVENT E, u64 P1, u64 P2);
+	virtual void OnSoundEventRegistered(CObject* who, int type, const Fvector& position, float range, float volume) override;
 	virtual void _BCL OnFrame(void);
 	virtual void OnRender();
 

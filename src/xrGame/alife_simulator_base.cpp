@@ -21,6 +21,7 @@
 #include "xrserver.h"
 #include "level_graph.h"
 #include "inventory_upgrade_manager.h"
+#include "alife_world_engine.h"
 #include "level.h"
 
 #pragma warning(push)
@@ -45,6 +46,7 @@ CALifeSimulatorBase::CALifeSimulatorBase(xrServer* server, LPCSTR section)
 	m_groups = 0;
 	m_registry_container = 0;
 	m_upgrade_manager = 0;
+	m_world_engine = 0;
 
 	random().seed(u32(CPU::QPC() & 0xffffffff));
 	m_can_register_objects = true;
@@ -62,6 +64,7 @@ void CALifeSimulatorBase::destroy()
 
 void CALifeSimulatorBase::unload()
 {
+	xr_delete(m_world_engine);
 	xr_delete(m_objects);
 	xr_delete(m_header);
 	xr_delete(m_time_manager);
@@ -92,6 +95,7 @@ void CALifeSimulatorBase::reload(LPCSTR section)
 	m_groups = xr_new<CALifeGroupRegistry>();
 	m_registry_container = xr_new<CALifeRegistryContainer>();
 	m_upgrade_manager = xr_new<inventory::upgrade::Manager>();
+	m_world_engine = xr_new<CALifeWorldEngine>(this);
 	m_initialized = true;
 }
 

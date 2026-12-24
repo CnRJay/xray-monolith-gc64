@@ -61,10 +61,11 @@
 #include "smart_cover_animation_planner.h"
 #include "smart_cover_planner_target_selector.h"
 #include "../../../xrEngine/CameraBase.h"
+#include "../../alife_simulator.h"
+#include "../../alife_object_registry.h"
+#include "../../alife_world_engine.h"
 
 #ifdef DEBUG
-#	include "../../alife_simulator.h"
-#	include "../../alife_object_registry.h"
 #	include "../../level.h"
 #	include "../../map_location.h"
 #	include "../../map_manager.h"
@@ -827,6 +828,18 @@ BOOL CAI_Stalker::net_Spawn(CSE_Abstract* DC)
 			CBoneInstance* bone_head = &k->LL_GetBoneInstance(k->LL_BoneID("bip01_head"));
 			bone_head->set_callback(bctCustom, BoneCallback, this);
 		}
+
+		// Re-seed recent tactical/combat memory when switching back online
+		if (const CALifeSimulator* sim = ai().get_alife())
+		{
+			if (CALifeWorldEngine* we = sim->get_world_engine())
+			{
+				ALife::_OBJECT_ID squad_id = ALife::INVALID_OBJECT_ID;
+				if (const CSE_ALifeMonsterAbstract* se = smart_cast<const CSE_ALifeMonsterAbstract*>(sim->objects().object(ID(), true)))
+					squad_id = se->m_group_id;
+				we->apply_online_tactical_memory(this, squad_id);
+			}
+		}
 	}
 
 	return (TRUE);
@@ -834,6 +847,21 @@ BOOL CAI_Stalker::net_Spawn(CSE_Abstract* DC)
 
 void CAI_Stalker::net_Destroy()
 {
+	// Persist combat/danger memory before client AI memory is torn down on offline switch
+	if (g_Alive())
+	{
+		if (const CALifeSimulator* sim = ai().get_alife())
+		{
+			if (CALifeWorldEngine* we = sim->get_world_engine())
+			{
+				ALife::_OBJECT_ID squad_id = ALife::INVALID_OBJECT_ID;
+				if (const CSE_ALifeMonsterAbstract* se = smart_cast<const CSE_ALifeMonsterAbstract*>(sim->objects().object(ID(), true)))
+					squad_id = se->m_group_id;
+				we->record_online_tactical_state(this, squad_id);
+			}
+		}
+	}
+
 #ifdef HOLDERCUSTOM_NEW
 	detach_Holder();
 #endif

@@ -24,6 +24,7 @@
 #	include "alife_smart_terrain_registry.h"
 #	include "alife_object_registry.h"
 #	include "alife_time_manager.h"
+#	include "alife_world_engine.h"
 #	include "date_time.h"
 #	ifdef DEBUG
 #		include "level.h"
@@ -77,9 +78,31 @@ void CALifeOnlineOfflineGroupBrain::on_location_change()
 
 void CALifeOnlineOfflineGroupBrain::update()
 {
+	movement().path_type(MovementManager::ePathTypeGamePath);
+
+	if (g_alife_overhaul && g_alife_event_bus)
+	{
+		GameGraph::_GRAPH_ID div_gv = GameGraph::_GRAPH_ID(-1);
+		u32 div_lvid = u32(-1);
+		Fvector div_pos = {0.f, 0.f, 0.f};
+		if (const CALifeSimulator* sim = ai().get_alife())
+		{
+			if (CALifeWorldEngine* we = sim->get_world_engine())
+			{
+				if (we->update_squad_event_diversion(&object(), div_gv, div_lvid, div_pos))
+				{
+					movement().detail().target(div_gv, div_lvid, div_pos);
+					movement().update();
+					if (!movement().detail().failed())
+						return;
+					we->cancel_squad_diversion(object().ID);
+				}
+			}
+		}
+	}
+
 	CALifeSmartTerrainTask* const task = object().get_current_task();
 	THROW2(task, "CALifeOnlineOfflineGroupBrain returned nil task, while npc is registered in it");
-	movement().path_type(MovementManager::ePathTypeGamePath);
 	movement().detail().target(*task);
 	movement().update();
 }

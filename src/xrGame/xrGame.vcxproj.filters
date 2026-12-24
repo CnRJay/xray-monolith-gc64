@@ -3324,6 +3324,9 @@
     <ClInclude Include="alife_switch_manager_inline.h">
       <Filter>AI\ALife\update_manager\switch_manager</Filter>
     </ClInclude>
+    <ClInclude Include="alife_world_engine.h">
+      <Filter>AI\ALife\update_manager</Filter>
+    </ClInclude>
     <ClInclude Include="saved_game_wrapper.h">
       <Filter>AI\ALife\saved_game_wrapper</Filter>
     </ClInclude>
@@ -7782,6 +7785,9 @@
     </ClCompile>
     <ClCompile Include="alife_switch_manager.cpp">
       <Filter>AI\ALife\update_manager\switch_manager</Filter>
+    </ClCompile>
+    <ClCompile Include="alife_world_engine.cpp">
+      <Filter>AI\ALife\update_manager</Filter>
     </ClCompile>
     <ClCompile Include="saved_game_wrapper.cpp">
       <Filter>AI\ALife\saved_game_wrapper</Filter>

@@ -15,6 +15,7 @@
 #include "alife_graph_registry.h"
 #include "alife_group_registry.h"
 #include "alife_registry_container.h"
+#include "alife_world_engine.h"
 #include "xrserver.h"
 #include "level.h"
 #include "../xrEngine/x_ray.h"
@@ -118,6 +119,9 @@ void CALifeStorageManager::save(LPCSTR save_name_no_check, bool update_name)
 		funct2((LPCSTR)m_save_name);
 #endif
 	//-Alundaio
+
+	if (CALifeWorldEngine* we = get_world_engine())
+		we->save_sidecar(m_save_name);
 
 	if (!update_name)
 		xr_strcpy(m_save_name, save);
@@ -236,6 +240,9 @@ bool CALifeStorageManager::load(LPCSTR save_name_no_check)
 	xr_free(source_data);
 
 	groups().on_after_game_load();
+
+	if (CALifeWorldEngine* we = get_world_engine())
+		we->load_sidecar(m_save_name);
 
 	VERIFY(graph().actor());
 
