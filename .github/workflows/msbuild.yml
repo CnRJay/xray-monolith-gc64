@@ -42,21 +42,23 @@ jobs:
         uses: actions/cache@v6
         with:
           path: |
-            _build/intermediate/DX11
+            _build/intermediate/Release
+            _build/intermediate/ReleaseR4
             _build/_game/bin_dbg/x64/Release/*.lib
             _build/_game/bin_dbg/x64/Release/*.pdb
             _build/lib/ReleaseR4
-          key: msbuild-dx11-v1-${{ hashFiles('src/Common.props', 'src/**/*.vcxproj') }}-${{ github.sha }}
+          key: msbuild-dx11-v2-${{ hashFiles('src/Common.props', 'src/**/*.vcxproj') }}-${{ github.sha }}
           restore-keys: |
-            msbuild-dx11-v1-${{ hashFiles('src/Common.props', 'src/**/*.vcxproj') }}-
+            msbuild-dx11-v2-${{ hashFiles('src/Common.props', 'src/**/*.vcxproj') }}-
+            msbuild-dx11-v2-
 
       - name: Sync source mtimes for incremental MSBuild
         shell: python
         run: |
           import os, pathlib, shutil, subprocess, time
 
-          int_dir = pathlib.Path("_build/intermediate/DX11")
-          sha_file = int_dir / ".cached_sha"
+          int_dirs = [pathlib.Path("_build/intermediate/Release"), pathlib.Path("_build/intermediate/ReleaseR4")]
+          sha_file = pathlib.Path("_build/intermediate/ReleaseR4/.cached_sha")
           cached_sha = sha_file.read_text().strip() if sha_file.exists() else ""
 
           valid_cache = False
@@ -65,21 +67,26 @@ jobs:
               valid_cache = (rc == 0)
 
           if not valid_cache:
-              if int_dir.exists():
-                  shutil.rmtree(int_dir, ignore_errors=True)
+              for d in int_dirs:
+                  if d.exists():
+                      shutil.rmtree(d, ignore_errors=True)
               print("No matching incremental cache; running clean DX11 build.")
           else:
-              # Set all tracked source files older than cached objects, then touch only files changed since cached_sha.
+              # Set all tracked source files older than cached objects/PCHs, then touch only files changed since cached_sha.
               now = time.time()
-              oldest_obj = now
-              for p in int_dir.rglob("*.obj"):
-                  try:
-                      mt = p.stat().st_mtime
-                      if mt < oldest_obj:
-                          oldest_obj = mt
-                  except OSError:
-                      pass
-              base_mtime = min(oldest_obj, now) - 120.0
+              oldest_art = now
+              for d in int_dirs:
+                  if not d.exists():
+                      continue
+                  for ext in ("*.obj", "*.pch", "*.iobj"):
+                      for p in d.rglob(ext):
+                          try:
+                              mt = p.stat().st_mtime
+                              if mt < oldest_art:
+                                  oldest_art = mt
+                          except OSError:
+                              pass
+              base_mtime = min(oldest_art, now) - 120.0
 
               tracked = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0")
               for raw in tracked:
@@ -121,7 +128,7 @@ jobs:
         run: |
           import pathlib, subprocess
           sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-          p = pathlib.Path("_build/intermediate/DX11/.cached_sha")
+          p = pathlib.Path("_build/intermediate/ReleaseR4/.cached_sha")
           p.parent.mkdir(parents=True, exist_ok=True)
           p.write_text(sha)
 
@@ -167,22 +174,27 @@ jobs:
         with:
           path: |
             _build/intermediate/ProfiledDX11
+            _build/intermediate/Profiled
+            _build/intermediate/ProfiledNew
             _build/_game/bin_dbg/x64/Profiled*/*.lib
             _build/_game/bin_dbg/x64/Profiled*/*.pdb
-            _build/_game/bin_dbg/x64/Release/*.lib
-            _build/_game/bin_dbg/x64/Release/*.pdb
             _build/lib/ProfiledDX11
-          key: msbuild-profileddx11-v1-${{ hashFiles('src/Common.props', 'src/**/*.vcxproj') }}-${{ github.sha }}
+          key: msbuild-profileddx11-v2-${{ hashFiles('src/Common.props', 'src/**/*.vcxproj') }}-${{ github.sha }}
           restore-keys: |
-            msbuild-profileddx11-v1-${{ hashFiles('src/Common.props', 'src/**/*.vcxproj') }}-
+            msbuild-profileddx11-v2-${{ hashFiles('src/Common.props', 'src/**/*.vcxproj') }}-
+            msbuild-profileddx11-v2-
 
       - name: Sync source mtimes for incremental MSBuild
         shell: python
         run: |
           import os, pathlib, shutil, subprocess, time
 
-          int_dir = pathlib.Path("_build/intermediate/ProfiledDX11")
-          sha_file = int_dir / ".cached_sha"
+          int_dirs = [
+              pathlib.Path("_build/intermediate/ProfiledDX11"),
+              pathlib.Path("_build/intermediate/Profiled"),
+              pathlib.Path("_build/intermediate/ProfiledNew"),
+          ]
+          sha_file = pathlib.Path("_build/intermediate/ProfiledDX11/.cached_sha")
           cached_sha = sha_file.read_text().strip() if sha_file.exists() else ""
 
           valid_cache = False
@@ -191,20 +203,25 @@ jobs:
               valid_cache = (rc == 0)
 
           if not valid_cache:
-              if int_dir.exists():
-                  shutil.rmtree(int_dir, ignore_errors=True)
+              for d in int_dirs:
+                  if d.exists():
+                      shutil.rmtree(d, ignore_errors=True)
               print("No matching incremental cache; running clean ProfiledDX11 build.")
           else:
               now = time.time()
-              oldest_obj = now
-              for p in int_dir.rglob("*.obj"):
-                  try:
-                      mt = p.stat().st_mtime
-                      if mt < oldest_obj:
-                          oldest_obj = mt
-                  except OSError:
-                      pass
-              base_mtime = min(oldest_obj, now) - 120.0
+              oldest_art = now
+              for d in int_dirs:
+                  if not d.exists():
+                      continue
+                  for ext in ("*.obj", "*.pch", "*.iobj"):
+                      for p in d.rglob(ext):
+                          try:
+                              mt = p.stat().st_mtime
+                              if mt < oldest_art:
+                                  oldest_art = mt
+                          except OSError:
+                              pass
+              base_mtime = min(oldest_art, now) - 120.0
 
               tracked = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0")
               for raw in tracked:
