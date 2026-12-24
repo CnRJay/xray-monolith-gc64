@@ -414,7 +414,7 @@ extern BOOL r_blood_decals_on_objects;
 void CEntityAlive::PlaceBloodWallmark(const Fvector& dir, const Fvector& start_pos, float trace_dist, float wallmark_size, IWallMarkArray* pwallmarks_vector)
 {
 	collide::rq_result result;
-	bool bSurfaceReached = Level().ObjectSpace.RayPick(start_pos, dir, trace_dist, collide::rqtBoth, result, r_blood_decals_on_objects ? nullptr : this);
+	bool bSurfaceReached = Level().ObjectSpace.RayPick(start_pos, dir, trace_dist, collide::rqtBoth, result, this);
 	if (!r_blood_decals_on_objects)
 		bSurfaceReached = bSurfaceReached && !result.O;
 
@@ -428,19 +428,27 @@ void CEntityAlive::PlaceBloodWallmark(const Fvector& dir, const Fvector& start_p
 
 	if (r_blood_decals_on_objects && result.O)
 	{
-		// Dynamic object
+		// Dynamic object (skip the local player's own visual, matching CBulletManager::FireShotmark)
+		if (g_dedicated_server || (Level().CurrentEntity() && Level().CurrentEntity()->ID() == result.O->ID()))
+			return;
+
 		IKinematics* const pK = smart_cast<IKinematics*>(result.O->Visual());
 		if (!pK)
 			return;
 
-		const u16 bone_id = (u16)result.element;
-		if (bone_id < pK->LL_BoneCount())
+		if (result.element >= 0 && result.element < (int)pK->LL_BoneCount())
 		{
-			CBoneData const& bone_data = pK->LL_GetData(bone_id);
-			SGameMtl* pMaterial = GMLib.GetMaterialByIdx(bone_data.game_mtl_idx);
-
-			if (pMaterial && pMaterial->Flags.is(SGameMtl::flBloodmark))
-				::Render->add_SkeletonWallmark(&result.O->renderable.xform, pK, pwallmarks_vector, end_point, dir, wallmark_size);
+			CBoneData const& bone_data = pK->LL_GetData((u16)result.element);
+			if (bone_data.game_mtl_idx < GMLib.CountMaterial())
+			{
+				SGameMtl* pMaterial = GMLib.GetMaterialByIdx(bone_data.game_mtl_idx);
+				if (pMaterial && pMaterial->Flags.is(SGameMtl::flBloodmark))
+				{
+					Fvector wm_start;
+					wm_start.mad(start_pos, dir, _max(0.f, result.range - 0.01f));
+					::Render->add_SkeletonWallmark(&result.O->renderable.xform, pK, pwallmarks_vector, wm_start, dir, wallmark_size);
+				}
+			}
 		}
 		return;
 	}
