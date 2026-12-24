@@ -127,11 +127,12 @@ bool CGpuGrassCuller::EnsureBuffers(u32 instanceCap, u32 bucketCount)
 	if (!HW.pDevice)
 		return false;
 
-	if (instanceCap > m_instanceCap)
+	if (instanceCap > m_instanceCap || !m_culledBuf || !m_culledSrv || !m_culledUav)
 	{
 		SafeReleaseGrass(m_culledUav);
 		SafeReleaseGrass(m_culledSrv);
 		SafeReleaseGrass(m_culledBuf);
+		m_instanceCap = 0;
 
 		const u32 newCap = std::max(instanceCap, 65536u);
 		D3D11_BUFFER_DESC bd{};
@@ -162,12 +163,13 @@ bool CGpuGrassCuller::EnsureBuffers(u32 instanceCap, u32 bucketCount)
 		m_instanceCap = newCap;
 	}
 
-	if (bucketCount > m_bucketCap)
+	if (bucketCount > m_bucketCap || !m_indirectArgsBuf || !m_indirectArgsUav || !m_bucketMetaBuf || !m_bucketMetaSrv)
 	{
 		SafeReleaseGrass(m_indirectArgsUav);
 		SafeReleaseGrass(m_indirectArgsBuf);
 		SafeReleaseGrass(m_bucketMetaSrv);
 		SafeReleaseGrass(m_bucketMetaBuf);
+		m_bucketCap = 0;
 
 		const u32 newBuckets = std::max(bucketCount, 128u);
 

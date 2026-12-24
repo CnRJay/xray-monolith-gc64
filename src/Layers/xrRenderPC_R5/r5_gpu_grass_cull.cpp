@@ -83,16 +83,18 @@ bool CGpuGrassCuller::EnsureShaders()
 
 bool CGpuGrassCuller::EnsureBuffers(u32 instanceCap, u32 bucketCount)
 {
-	if (instanceCap > m_instanceCap)
+	if (instanceCap > m_instanceCap || !m_culledBuf.IsValid())
 	{
+		m_instanceCap = 0;
 		const u32 newCap = std::max(instanceCap, 65536u);
 		if (!m_culledBuf.CreateStructured("R5_GrassCulledInstances", newCap, CDetailManager::hw_InstanceStride, true))
 			return false;
 		m_instanceCap = newCap;
 	}
 
-	if (bucketCount > m_bucketCap)
+	if (bucketCount > m_bucketCap || !m_indirectArgsBuf.IsValid() || !m_bucketMetaBuf.IsValid())
 	{
+		m_bucketCap = 0;
 		const u32 newBuckets = std::max(bucketCount, 128u);
 		if (!m_indirectArgsBuf.CreateRaw("R5_GrassIndirectArgs", newBuckets * 20u, true))
 			return false;
