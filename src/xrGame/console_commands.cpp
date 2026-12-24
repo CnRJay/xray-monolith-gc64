@@ -246,7 +246,7 @@ int g_ai_grenade_throw_delay_step = 500;
 extern u32 g_ai_aim_inertia_time;
 extern u32 g_ai_aim_queue_inertia_time;
 extern float g_ai_danger_ricochet_mult;
-BOOL g_ai_move_to_cover_run = FALSE;
+BOOL g_ai_move_to_cover_run = TRUE;
 BOOL g_ai_enhanced_vision = FALSE;
 
 extern CrosshairSettings g_crosshair_camera_near;

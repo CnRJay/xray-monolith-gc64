@@ -665,7 +665,7 @@ float ps_r2_gloss_min = 0.0f;
 
 // demonized
 BOOL occq_debug = FALSE;
-BOOL r_blood_decals_on_objects = FALSE;
+BOOL r_blood_decals_on_objects = TRUE;
 
 int opt_static = 2;
 int opt_dynamic = 2;

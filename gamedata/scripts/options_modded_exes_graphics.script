@@ -17,7 +17,7 @@ PAGE = filter_false(page {
 	}),
 	get_item_if_exists(list_bool { id = "r_wallmarks_static", def = "1" }),
 	get_item_if_exists(list_bool { id = "r_wallmarks_dynamic", def = "1" }),
-	get_item_if_exists(list_bool { id = "r__blood_decals_on_objects", def = "0" }),
+	get_item_if_exists(list_bool { id = "r__blood_decals_on_objects", def = "1" }),
 	get_item_if_exists(track {
 		id = "r_wallmarks_ssa_k",
 		def = 0.5,

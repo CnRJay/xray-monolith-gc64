@@ -331,7 +331,7 @@ void destroyEngine()
 }
 
 extern int psEngineCfgVer;
-static constexpr int CURRENT_ENGINE_CFG_VER = 16;
+static constexpr int CURRENT_ENGINE_CFG_VER = 18;
 
 static void migrateCvar(LPCSTR name, LPCSTR value)
 {
@@ -448,6 +448,19 @@ static void migrateUserConfig()
 			Console->GetFloat("r4_native_contact_shadows_len", mn, mx) > 1.5f)
 			migrateCvar("r4_native_contact_shadows_len", "1.0");
 		psEngineCfgVer = 16;
+	}
+
+	if (psEngineCfgVer < 18)
+	{
+		// v18 (v17 is used by DX12): Enable stalkers running to cover under fire and fixed dynamic-object
+		// blood decals; recover g_enemy_manager_useful_cache_time from 200ms if legacy script migration reverted it.
+		migrateCvar("ai_move_to_cover_run", "1");
+		migrateCvar("r__blood_decals_on_objects", "1");
+		int mn = 0, mx = 0;
+		if (Console->Commands.find("g_enemy_manager_useful_cache_time") != Console->Commands.end() &&
+			Console->GetInteger("g_enemy_manager_useful_cache_time", mn, mx) == 200)
+			migrateCvar("g_enemy_manager_useful_cache_time", "1000");
+		psEngineCfgVer = 18;
 	}
 
 	Msg("* [ConfigMigration] Migrated %s config v%d -> v%d", Console->ConfigFile, oldVer, psEngineCfgVer);
