@@ -233,7 +233,7 @@ local _full = filter_false(page {
 	}), is_dlss_mode),
 	with_precond(get_item_if_exists(list {
 		id = "r5_dlss_rr",
-		def = "1",
+		def = "0",
 		content = {
 			{ "0", "native_off" },
 			{ "1", "native_dlss_rr_auto" },
