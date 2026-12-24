@@ -22,6 +22,64 @@
 #include <malloc.h>
 #pragma warning(pop)
 
+extern BOOL g_ai_smooth_anims;
+extern float g_ai_anim_blend_time;
+
+namespace
+{
+	CBlend* PlayCycleSmooth(
+		IKinematicsAnimated* skeleton_animated,
+		u16 part_override,
+		const MotionID& motion_id,
+		BOOL bMixIn,
+		PlayCallback callback,
+		void* callback_param,
+		float min_blend_time)
+	{
+		if (!g_ai_smooth_anims || !bMixIn || min_blend_time <= EPS_S)
+		{
+			if (part_override != BI_NONE)
+				return skeleton_animated->LL_PlayCycle(part_override, motion_id, bMixIn, callback, callback_param);
+			return skeleton_animated->PlayCycle(motion_id, bMixIn, callback, callback_param);
+		}
+
+		CMotionDef* m_def = skeleton_animated->LL_GetMotionDef(motion_id);
+		if (!m_def)
+		{
+			if (part_override != BI_NONE)
+				return skeleton_animated->LL_PlayCycle(part_override, motion_id, bMixIn, callback, callback_param);
+			return skeleton_animated->PlayCycle(motion_id, bMixIn, callback, callback_param);
+		}
+
+		const u16 part = (part_override != BI_NONE) ? part_override : m_def->bone_or_part;
+		const float clip_len = skeleton_animated->get_animation_length(motion_id);
+		const bool one_shot = m_def->StopAtEnd();
+		// Cap blend time relative to clip length so short one-shots (reloads/flinches/shots) stay crisp
+		float eff_blend = min_blend_time;
+		if (_valid(clip_len) && clip_len > EPS_S)
+		{
+			const float max_frac = one_shot ? 0.30f : 0.45f;
+			eff_blend = _min(eff_blend, _max(clip_len * max_frac, 0.05f));
+		}
+
+		const float max_rate = (eff_blend > EPS_S) ? (1.f / eff_blend) : 100.f;
+		const float accrue = _max(_min(m_def->Accrue(), max_rate), 0.5f);
+		const float falloff = _max(_min(m_def->Falloff(), max_rate), 0.5f);
+
+		return skeleton_animated->LL_PlayCycle(
+			part,
+			motion_id,
+			TRUE,
+			accrue,
+			falloff,
+			m_def->Speed(),
+			one_shot,
+			callback,
+			callback_param
+		);
+	}
+}
+
 void CStalkerAnimationPair::synchronize(IKinematicsAnimated* skeleton_animated,
                                         const CStalkerAnimationPair& stalker_animation) const
 {
@@ -39,7 +97,18 @@ void CStalkerAnimationPair::synchronize(IKinematicsAnimated* skeleton_animated,
 	if (!motion1 || !(motion1->flags & esmSyncPart))
 		return;
 
-	blend()->timeCurrent = stalker_animation.blend()->timeCurrent;
+	if (g_ai_smooth_anims && stalker_animation.blend()->timeTotal > EPS_S && blend()->timeTotal > EPS_S)
+	{
+		float phase = fmodf(stalker_animation.blend()->timeCurrent, stalker_animation.blend()->timeTotal)
+			/ stalker_animation.blend()->timeTotal;
+		if (phase < 0.f)
+			phase += 1.f;
+		blend()->timeCurrent = clampr(phase, 0.f, 0.9999f) * blend()->timeTotal;
+	}
+	else
+	{
+		blend()->timeCurrent = stalker_animation.blend()->timeCurrent;
+	}
 }
 
 #ifndef USE_HEAD_BONE_PART_FAKE
@@ -55,6 +124,9 @@ void CStalkerAnimationPair::play_global_animation(IKinematicsAnimated* skeleton_
 	//DBG_DrawBones( *m_object );
 	//DBG_ClosedCashedDraw( 50000 );
 
+	const bool anim_mov_ctrl = use_animation_movement_control || this->use_animation_movement_control(skeleton_animated, animation());
+	const float global_blend_time = (mix_animations && !anim_mov_ctrl) ? g_ai_anim_blend_time : 0.f;
+
 	m_blend = 0;
 	for (u16 i = 0; i < MAX_PARTS; ++i)
 	{
@@ -66,12 +138,12 @@ void CStalkerAnimationPair::play_global_animation(IKinematicsAnimated* skeleton_
 		CBlend* blend = 0;
 		if (!m_blend)
 		{
-			blend = skeleton_animated->LL_PlayCycle(i, animation(), mix_animations ? TRUE : FALSE, callback, m_object);
+			blend = PlayCycleSmooth(skeleton_animated, i, animation(), mix_animations ? TRUE : FALSE, callback, m_object, global_blend_time);
 
 			if (blend && !m_blend)
 				m_blend = blend;
 
-			if (use_animation_movement_control || this->use_animation_movement_control(skeleton_animated, animation()))
+			if (anim_mov_ctrl)
 			{
 				m_object->create_anim_mov_ctrl(blend, m_target_matrix, local_animation);
 			}
@@ -82,7 +154,7 @@ void CStalkerAnimationPair::play_global_animation(IKinematicsAnimated* skeleton_
 			}
 		}
 		else
-			skeleton_animated->LL_PlayCycle(i, animation(), mix_animations ? TRUE : FALSE, 0, 0);
+			PlayCycleSmooth(skeleton_animated, i, animation(), mix_animations ? TRUE : FALSE, 0, 0, global_blend_time);
 	}
 	//DBG_OpenCashedDraw();
 	//DBG_DrawBones( *m_object );
@@ -141,7 +213,8 @@ void CStalkerAnimationPair::play(IKinematicsAnimated* skeleton_animated, PlayCal
 		//DBG_OpenCashedDraw();
 		//DBG_DrawBones( *m_object );
 		//DBG_ClosedCashedDraw( 50000 );
-		m_blend = skeleton_animated->PlayCycle(animation(), TRUE, callback, m_object);
+		const float min_blend = m_step_dependence ? g_ai_anim_blend_time : (g_ai_anim_blend_time * 0.85f);
+		m_blend = PlayCycleSmooth(skeleton_animated, BI_NONE, animation(), TRUE, callback, m_object, min_blend);
 
 		if (m_step_dependence && continue_interrupted_animation)
 		{

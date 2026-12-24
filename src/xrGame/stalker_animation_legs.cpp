@@ -18,12 +18,15 @@
 #include "inventory.h"
 #include "stalker_animation_manager_impl.h"
 
+extern BOOL g_ai_smooth_anims;
+
 const float right_forward_angle = PI_DIV_4;
 const float left_forward_angle = PI_DIV_4;
 //const float standing_turn_angle			= PI_DIV_6;
 const float epsilon = EPS_L;
 
 const u32 direction_switch_interval = 500;
+const u32 smooth_direction_switch_interval = 220;
 
 const u32 need_look_back_time_delay = 0;
 
@@ -103,7 +106,8 @@ void CStalkerAnimationManager::legs_assign_direction(float switch_factor, const 
 	}
 
 	VERIFY(m_direction_start <= Device.dwTimeGlobal);
-	if ((Device.dwTimeGlobal - m_direction_start) <= (u32)iFloor(switch_factor * direction_switch_interval))
+	const u32 switch_interval = g_ai_smooth_anims ? smooth_direction_switch_interval : direction_switch_interval;
+	if ((Device.dwTimeGlobal - m_direction_start) <= (u32)iFloor(switch_factor * switch_interval))
 		return;
 
 	m_direction_start = Device.dwTimeGlobal;
@@ -209,8 +213,15 @@ MotionID CStalkerAnimationManager::legs_move_animation()
 
 		if (!legs_switch_factor())
 		{
-			m_previous_speed = 0.f;
-			m_target_speed = 0.f;
+			if (g_ai_smooth_anims)
+			{
+				m_previous_speed *= 0.35f;
+			}
+			else
+			{
+				m_previous_speed = 0.f;
+				m_target_speed = 0.f;
+			}
 		}
 
 		m_previous_speed_direction = speed_direction;

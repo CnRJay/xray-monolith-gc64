@@ -199,6 +199,23 @@ IC void Dequantize(CKey& K, const CBlend& BD, const CMotion& M)
 }
 
 
+#ifndef _EDITOR
+extern int ps_r__anim_smooth_blend;
+#endif
+
+IC float EffectiveBlendWeight(const CBlend* B)
+{
+	const float raw = B->blendAmount;
+#ifndef _EDITOR
+	if (ps_r__anim_smooth_blend && B->blendPower > EPS_S)
+	{
+		const float u = clampr(raw / B->blendPower, 0.f, 1.f);
+		return (u * u * (3.f - 2.f * u)) * B->blendPower;
+	}
+#endif
+	return raw;
+}
+
 IC void MixInterlerp(CKey& Result, const CKey* R, const CBlend* const BA[MAX_BLENDED], int b_count)
 {
 	VERIFY(MAX_BLENDED >= b_count);
@@ -210,51 +227,24 @@ IC void MixInterlerp(CKey& Result, const CKey* R, const CBlend* const BA[MAX_BLE
 		break;
 	case 1:
 		Result = R[0];
-		/*
-		if(Result.T.y>10000){
-		Log("1");
-		Log("BLEND_INST",BLEND_INST.Blend.size());
-		Log("Bone",LL_BoneName_dbg(SelfID));
-		Msg("Result.Q %f,%f,%f,%f",Result.Q.x,Result.Q.y,Result.Q.z,Result.Q.w);
-		Log("Result.T",Result.T);
-		VERIFY(0);
-		}
-		*/
 		break;
 	case 2:
 		{
-			float w0 = BA[0]->blendAmount;
-			float w1 = BA[1]->blendAmount;
+			float w0 = EffectiveBlendWeight(BA[0]);
+			float w1 = EffectiveBlendWeight(BA[1]);
 			float ws = w0 + w1;
 			float w;
 			if (fis_zero(ws)) w = 0;
 			else w = w1 / ws;
-#ifdef DEBUG
-			//.					if (fis_zero(w0+w1) || (!_valid(w))){
-			//.						Debug.fatal		(DEBUG_INFO,"TO ALEXMX VERY IMPORTANT: (TOTAL: %f) w: %f, w0: %f, w1: %f, ws:%f, BIS: %d",w0+w1,w,w0,w1,ws,BLEND_INST.Blend.size());
-			//.					}
-#endif
 			KEY_Interp(Result, R[0], R[1], clampr(w, 0.f, 1.f));
-			/*
-			if(Result.T.y>10000){
-			Log("2");
-			Log("BLEND_INST",BLEND_INST.Blend.size());
-			Log("Bone",LL_BoneName_dbg(SelfID));
-			Msg("Result.Q %f,%f,%f,%f",Result.Q.x,Result.Q.y,Result.Q.z,Result.Q.w);
-			Log("Result.T",Result.T);
-			Log("parent",*parent);
-			VERIFY(0);
-			}
-			*/
 		}
 		break;
 	default:
 		{
-			//int 	count 	= Blend.size();
 			float total = 0;
 			ConsistantKey S[MAX_BLENDED];
 			for (int i = 0; i < b_count; i++)
-				S[i].set(R + i, BA[i]->blendAmount);
+				S[i].set(R + i, EffectiveBlendWeight(BA[i]));
 
 			std::sort(S, S + b_count);
 			CKey tmp;
@@ -267,13 +257,7 @@ IC void MixInterlerp(CKey& Result, const CKey* R, const CBlend* const BA[MAX_BLE
 				if (fis_zero(total)) d = 0.0f;
 				else d = S[cnt].w / total;
 
-				clampr(d, 0.f, 1.f);
-
-#ifdef DEBUG
-				//.						if ((total==0) || (!_valid(S[cnt].w/total))){
-				//.							Debug.fatal		(DEBUG_INFO,"TO ALEXMX VERY IMPORTANT: (TOTAL: %f) w: %f, total: %f, count: %d, real count: %d",total,S[cnt].w,total,count,BLEND_INST.Blend.size());
-				//.						}
-#endif
+				d = clampr(d, 0.f, 1.f);
 
 				KEY_Interp(Result, tmp, *S[cnt].K, d);
 				tmp = Result;

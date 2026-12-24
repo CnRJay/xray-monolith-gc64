@@ -366,6 +366,7 @@ int ps_r4_native_exposure = 1;
 float ps_r4_native_interior_darkness = 0.0f; // dims rooms that see little sky, 0 = off
 int ps_r4_native_shadow_stab = 1;
 int ps_r__anim_lod = 1;
+int ps_r__anim_smooth_blend = 1;
 float ps_r4_volumetric_multiscatter = 1.0f;
 float ps_r4_volumetric_height_fog = 0.75f;
 int ps_r4_clustered_lights = 1;
@@ -1814,6 +1815,7 @@ void xrRender_initconsole()
 	CMD4(CCC_Float, "r4_native_interior_darkness", &ps_r4_native_interior_darkness, 0.0f, 1.0f);
 	CMD4(CCC_Integer, "r4_native_shadow_stab", &ps_r4_native_shadow_stab, 0, 1);
 	CMD4(CCC_Integer, "r__anim_lod", &ps_r__anim_lod, 0, 1);
+	CMD4(CCC_Integer, "r__anim_smooth_blend", &ps_r__anim_smooth_blend, 0, 1);
 	CMD4(CCC_Float, "r4_volumetric_multiscatter", &ps_r4_volumetric_multiscatter, 0.0f, 2.0f);
 	CMD4(CCC_Float, "r4_volumetric_height_fog", &ps_r4_volumetric_height_fog, 0.0f, 2.0f);
 	CMD4(CCC_Integer, "r4_clustered_lights", &ps_r4_clustered_lights, 0, 1);

@@ -15,6 +15,7 @@
 #include "aimers_bone.h"
 #include "stalker_animation_manager.h"
 #include "weapon.h"
+#include "CharacterPhysicsSupport.h"
 
 using MonsterSpace::SBoneRotation;
 
@@ -25,12 +26,36 @@ static float const s_factor_lerp_speed = 1.f;
 
 //#define SIGHT_DEBUG
 
+BOOL g_ai_smooth_anims = 1;
+float g_ai_anim_blend_time = 0.22f;
+float g_ai_anim_lean_strength = 1.0f;
+
+void CSightManager::reset_smooth_state()
+{
+	m_body_yaw_vel = 0.f;
+	m_body_pitch_vel = 0.f;
+	m_head_yaw_vel = 0.f;
+	m_head_pitch_vel = 0.f;
+	m_prev_move_speed = 0.f;
+	m_smooth_accel = 0.f;
+	m_smooth_bank = 0.f;
+	m_smooth_pitch_lean = 0.f;
+	m_smooth_state_init = false;
+}
+
 CSightManager::CSightManager(CAI_Stalker* object) :
 	inherited(object),
 	m_enabled(true),
 	m_turning_in_place(false),
 	m_aiming_type(aiming_none)
 {
+	m_current.m_spine.m_rotation = Fidentity;
+	m_current.m_shoulder.m_rotation = Fidentity;
+	m_current.m_head.m_rotation = Fidentity;
+	m_target.m_spine.m_rotation = Fidentity;
+	m_target.m_shoulder.m_rotation = Fidentity;
+	m_target.m_head.m_rotation = Fidentity;
+	reset_smooth_state();
 }
 
 void CSightManager::Load(LPCSTR section)
@@ -47,6 +72,14 @@ void CSightManager::reinit()
 	m_current.m_head.m_factor = s_free_factors.x;
 	m_current.m_shoulder.m_factor = s_free_factors.y;
 	m_current.m_spine.m_factor = s_free_factors.z;
+
+	m_current.m_spine.m_rotation = Fidentity;
+	m_current.m_shoulder.m_rotation = Fidentity;
+	m_current.m_head.m_rotation = Fidentity;
+	m_target.m_spine.m_rotation = Fidentity;
+	m_target.m_shoulder.m_rotation = Fidentity;
+	m_target.m_head.m_rotation = Fidentity;
+	reset_smooth_state();
 }
 
 void CSightManager::reload(LPCSTR section)
@@ -100,6 +133,66 @@ static inline float select_speed(float const distance, float const speed, float 
 	return min_speed + factor * (speed - min_speed);
 }
 
+static void smooth_damp_angle(
+	float& current,
+	float const target,
+	float& velocity,
+	float max_speed,
+	float smooth_time,
+	float const dt)
+{
+	if (dt <= EPS_S)
+		return;
+
+	smooth_time = _max(0.02f, smooth_time);
+	max_speed = _max(0.1f, max_speed);
+
+	const float orig_current = angle_normalize_signed(current);
+	const float orig_target = angle_normalize_signed(target);
+	float change = angle_normalize_signed(orig_current - orig_target);
+
+	const float max_change = max_speed * smooth_time;
+	change = clampr(change, -max_change, max_change);
+
+	const float eff_target = orig_current - change;
+	const float omega = 2.f / smooth_time;
+	const float x = omega * dt;
+	const float exp_factor = 1.f / (1.f + x + 0.48f * x * x + 0.235f * x * x * x);
+
+	const float temp = (velocity + omega * change) * dt;
+	velocity = (velocity - omega * temp) * exp_factor;
+	float output = eff_target + (change + temp) * exp_factor;
+
+	const float orig_delta = angle_normalize_signed(orig_target - orig_current);
+	const float out_delta = angle_normalize_signed(output - orig_target);
+	if ((orig_delta > 0.f && out_delta > 0.f) || (orig_delta < 0.f && out_delta < 0.f))
+	{
+		output = orig_target;
+		velocity = 0.f;
+	}
+
+	current = angle_normalize_signed(output);
+}
+
+static void slerp_matrix_exp(Fmatrix& current, Fmatrix const& target, float const rate, float const dt)
+{
+	if (dt <= EPS_S)
+		return;
+
+	const float alpha = 1.f - expf(-dt * rate);
+	if (alpha >= 0.999f)
+	{
+		current = target;
+		return;
+	}
+
+	Fquaternion q_cur, q_tgt, q_res;
+	q_cur.set(current);
+	q_tgt.set(target);
+	q_res.slerp(q_cur, q_tgt, clampr(alpha, 0.f, 1.f));
+	current.rotation(q_res);
+}
+
 void CSightManager::Exec_Look(float time_delta)
 {
 	START_PROFILE("Sight Manager", PROF_CAT(AI))
@@ -107,7 +200,10 @@ void CSightManager::Exec_Look(float time_delta)
 		SBoneRotation& head = object().movement().m_head;
 
 		if (object().animation_movement_controlled())
+		{
 			body.target = body.current;
+			reset_smooth_state();
+		}
 
 		// normalizing torso angles
 		body.current.yaw = angle_normalize_signed(body.current.yaw);
@@ -159,23 +255,96 @@ void CSightManager::Exec_Look(float time_delta)
 		Msg							( "%6d [%s] after  body[%f]->[%f], head[%f]->[%f]", Device.dwTimeGlobal, object().cName().c_str(), body.current.yaw, body.target.yaw, head.current.yaw, head.target.yaw );
 #endif // #ifdef DEBUG
 
-		m_object->angle_lerp_bounds(body.current.yaw, body.target.yaw,
-		                            select_speed(angle_difference(body.current.yaw, body.target.yaw), body_speed,
-		                                         m_object->aim_min_speed(), m_object->aim_min_angle(), m_object->aim_max_angle()),
-		                            time_delta);
-		m_object->angle_lerp_bounds(body.current.pitch, body.target.pitch,
-		                            select_speed(angle_difference(body.current.pitch, body.target.pitch), body_speed,
-		                                         m_object->aim_min_speed(), m_object->aim_min_angle(), m_object->aim_max_angle()),
-		                            time_delta);
+		if (g_ai_smooth_anims && time_delta > EPS_S && time_delta < 0.25f)
+		{
+			const bool is_free = (object().movement().mental_state() == MonsterSpace::eMentalStateFree);
+			const float body_smooth = is_free ? 0.24f : 0.13f;
+			const float head_smooth = is_free ? 0.14f : 0.075f;
 
-		m_object->angle_lerp_bounds(head.current.yaw, head.target.yaw,
-		                            select_speed(angle_difference(head.current.yaw, head.target.yaw), head_speed,
-		                                         m_object->aim_min_speed(), m_object->aim_min_angle(), m_object->aim_max_angle()),
-		                            time_delta);
-		m_object->angle_lerp_bounds(head.current.pitch, head.target.pitch,
-		                            select_speed(angle_difference(head.current.pitch, head.target.pitch), head_speed,
-		                                         m_object->aim_min_speed(), m_object->aim_min_angle(), m_object->aim_max_angle()),
-		                            time_delta);
+			const float eff_body_yaw_speed = select_speed(
+				angle_difference(body.current.yaw, body.target.yaw), body_speed,
+				m_object->aim_min_speed(), m_object->aim_min_angle(), m_object->aim_max_angle());
+			const float eff_body_pitch_speed = select_speed(
+				angle_difference(body.current.pitch, body.target.pitch), body_speed,
+				m_object->aim_min_speed(), m_object->aim_min_angle(), m_object->aim_max_angle());
+			const float eff_head_yaw_speed = select_speed(
+				angle_difference(head.current.yaw, head.target.yaw), head_speed,
+				m_object->aim_min_speed(), m_object->aim_min_angle(), m_object->aim_max_angle());
+			const float eff_head_pitch_speed = select_speed(
+				angle_difference(head.current.pitch, head.target.pitch), head_speed,
+				m_object->aim_min_speed(), m_object->aim_min_angle(), m_object->aim_max_angle());
+
+			smooth_damp_angle(body.current.yaw, body.target.yaw, m_body_yaw_vel, _max(eff_body_yaw_speed, 0.5f), body_smooth, time_delta);
+			smooth_damp_angle(body.current.pitch, body.target.pitch, m_body_pitch_vel, _max(eff_body_pitch_speed, 0.5f), body_smooth, time_delta);
+			smooth_damp_angle(head.current.yaw, head.target.yaw, m_head_yaw_vel, _max(eff_head_yaw_speed, 0.5f), head_smooth, time_delta);
+			smooth_damp_angle(head.current.pitch, head.target.pitch, m_head_pitch_vel, _max(eff_head_pitch_speed, 0.5f), head_smooth, time_delta);
+
+			// Update procedural turn banking and acceleration/braking pitch lean
+			float cur_speed = 0.f;
+			if (CCharacterPhysicsSupport* cps = object().character_physics_support())
+			{
+				if (CPHMovementControl* mc = cps->movement())
+					cur_speed = clampr(object().movement().speed(mc), 0.f, 7.f);
+			}
+
+			if (!m_smooth_state_init)
+			{
+				m_prev_move_speed = cur_speed;
+				m_smooth_accel = 0.f;
+				m_smooth_bank = 0.f;
+				m_smooth_pitch_lean = 0.f;
+				m_smooth_state_init = true;
+			}
+			else
+			{
+				const float raw_accel = clampr((cur_speed - m_prev_move_speed) / _max(time_delta, 0.005f), -6.f, 6.f);
+				m_prev_move_speed = cur_speed;
+				const float accel_alpha = 1.f - expf(-time_delta * 7.f);
+				m_smooth_accel += (raw_accel - m_smooth_accel) * accel_alpha;
+
+				const bool allow_lean =
+					(g_ai_anim_lean_strength > EPS_S) &&
+					(m_aiming_type == aiming_none) &&
+					!object().animation_movement_controlled() &&
+					(object().movement().body_state() == MonsterSpace::eBodyStateStand);
+
+				float target_bank = 0.f;
+				float target_pitch = 0.f;
+				if (allow_lean)
+				{
+					const float speed_factor = clampr(cur_speed / 3.5f, 0.f, 1.f);
+					target_bank = clampr(m_body_yaw_vel * 0.045f * speed_factor, -0.12f, 0.12f) * g_ai_anim_lean_strength;
+					target_pitch = clampr(-m_smooth_accel * 0.018f, -0.09f, 0.09f) * g_ai_anim_lean_strength;
+				}
+
+				const float lean_alpha = 1.f - expf(-time_delta * 9.f);
+				m_smooth_bank += (target_bank - m_smooth_bank) * lean_alpha;
+				m_smooth_pitch_lean += (target_pitch - m_smooth_pitch_lean) * lean_alpha;
+			}
+		}
+		else
+		{
+			if (!g_ai_smooth_anims || time_delta >= 0.25f)
+				reset_smooth_state();
+
+			m_object->angle_lerp_bounds(body.current.yaw, body.target.yaw,
+			                            select_speed(angle_difference(body.current.yaw, body.target.yaw), body_speed,
+			                                         m_object->aim_min_speed(), m_object->aim_min_angle(), m_object->aim_max_angle()),
+			                            time_delta);
+			m_object->angle_lerp_bounds(body.current.pitch, body.target.pitch,
+			                            select_speed(angle_difference(body.current.pitch, body.target.pitch), body_speed,
+			                                         m_object->aim_min_speed(), m_object->aim_min_angle(), m_object->aim_max_angle()),
+			                            time_delta);
+
+			m_object->angle_lerp_bounds(head.current.yaw, head.target.yaw,
+			                            select_speed(angle_difference(head.current.yaw, head.target.yaw), head_speed,
+			                                         m_object->aim_min_speed(), m_object->aim_min_angle(), m_object->aim_max_angle()),
+			                            time_delta);
+			m_object->angle_lerp_bounds(head.current.pitch, head.target.pitch,
+			                            select_speed(angle_difference(head.current.pitch, head.target.pitch), head_speed,
+			                                         m_object->aim_min_speed(), m_object->aim_min_angle(), m_object->aim_max_angle()),
+			                            time_delta);
+		}
 
 #ifdef DEBUG
 	if ( g_ai_dbg_sight )
@@ -680,9 +849,36 @@ void CSightManager::process_action(float const time_delta)
 			angle_normalize_signed(head.current.roll - body.current.roll)
 		);
 
-	m_current.m_head.m_rotation.setXYZ(Fvector(angles).mul(m_current.m_head.m_factor));
-	m_current.m_shoulder.m_rotation.setXYZ(Fvector(angles).mul(m_current.m_shoulder.m_factor));
-	m_current.m_spine.m_rotation.setXYZ(Fvector(angles).mul(m_current.m_spine.m_factor));
+	if (g_ai_smooth_anims && time_delta <= EPS_S)
+		return;
+
+	if (g_ai_smooth_anims && time_delta < 0.25f)
+	{
+		Fvector head_angles = Fvector(angles).mul(m_current.m_head.m_factor);
+		Fvector shoulder_angles = Fvector(angles).mul(m_current.m_shoulder.m_factor);
+		Fvector spine_angles = Fvector(angles).mul(m_current.m_spine.m_factor);
+
+		// Apply procedural turn banking and acceleration/braking lean to spine with subtle upper-body counter-stabilization
+		spine_angles.x += m_smooth_pitch_lean;
+		spine_angles.z += m_smooth_bank;
+		shoulder_angles.z -= m_smooth_bank * 0.35f;
+
+		Fmatrix target_head, target_shoulder, target_spine;
+		target_head.setXYZ(head_angles);
+		target_shoulder.setXYZ(shoulder_angles);
+		target_spine.setXYZ(spine_angles);
+
+		// Staggered stiffness: head leads gaze, shoulders follow, spine carries torso weight
+		slerp_matrix_exp(m_current.m_head.m_rotation, target_head, 18.f, time_delta);
+		slerp_matrix_exp(m_current.m_shoulder.m_rotation, target_shoulder, 11.f, time_delta);
+		slerp_matrix_exp(m_current.m_spine.m_rotation, target_spine, 8.f, time_delta);
+	}
+	else
+	{
+		m_current.m_head.m_rotation.setXYZ(Fvector(angles).mul(m_current.m_head.m_factor));
+		m_current.m_shoulder.m_rotation.setXYZ(Fvector(angles).mul(m_current.m_shoulder.m_factor));
+		m_current.m_spine.m_rotation.setXYZ(Fvector(angles).mul(m_current.m_spine.m_factor));
+	}
 }
 
 void CSightManager::compute_aiming(float const time_delta, float const angular_speed)
@@ -861,21 +1057,34 @@ static void slerp_rotations(float const time_delta, float const angular_speed, F
 		return;
 	}
 
-	float const test_angle = clampr(_abs(angle), EPS_L, PI);
-	float speed = angular_speed;
-	float const test_speed = PI / 36.f;
-	float const min_speed = PI / 180.f;
-	if (angular_speed > test_speed)
+	float factor = 0.f;
+	if (g_ai_smooth_anims && time_delta < 0.25f)
 	{
-		if (test_angle < test_speed)
+		// Exponential ease-out capped by angular_speed so weapon/head aiming settles smoothly without hard stops
+		const float max_factor = clampr((angular_speed * time_delta) / _max(_abs(angle), EPS_L), 0.f, 1.f);
+		const float exp_rate = clampr(angular_speed * 2.5f, 4.f, 18.f);
+		const float exp_factor = 1.f - expf(-time_delta * exp_rate);
+		factor = _min(max_factor, exp_factor);
+	}
+	else
+	{
+		float const test_angle = clampr(_abs(angle), EPS_L, PI);
+		float speed = angular_speed;
+		float const test_speed = PI / 36.f;
+		float const min_speed = PI / 180.f;
+		if (angular_speed > test_speed)
 		{
-			speed = test_angle;
-			if ((speed < angular_speed) && (speed < min_speed))
-				speed = min_speed;
+			if (test_angle < test_speed)
+			{
+				speed = test_angle;
+				if ((speed < angular_speed) && (speed < min_speed))
+					speed = min_speed;
+			}
 		}
+
+		factor = clampr(time_delta / (angle / speed), 0.f, 1.f);
 	}
 
-	float const factor = clampr(time_delta / (angle / speed), 0.f, 1.f);
 	if (fsimilar(1.f, factor))
 	{
 		current = target;
@@ -904,6 +1113,8 @@ void CSightManager::adjust_orientation()
 	m_target.m_spine.m_rotation = Fidentity;
 	m_target.m_shoulder.m_rotation = Fidentity;
 	m_target.m_head.m_rotation = Fidentity;
+
+	reset_smooth_state();
 
 	SBoneRotation& body = object().movement().m_body;
 	object().XFORM().getXYZ(body.current.pitch, body.current.yaw, body.current.roll);

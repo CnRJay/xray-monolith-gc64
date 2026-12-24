@@ -3449,6 +3449,15 @@ void CCC_RegisterCommands()
 	extern float g_ai_aim_max_angle;
 	CMD4(CCC_Float, "ai_aim_max_angle", &g_ai_aim_max_angle, 0.f, 10.f*PI);
 
+	extern BOOL g_ai_smooth_anims;
+	CMD4(CCC_Integer, "ai_smooth_anims", &g_ai_smooth_anims, 0, 1);
+
+	extern float g_ai_anim_blend_time;
+	CMD4(CCC_Float, "ai_anim_blend_time", &g_ai_anim_blend_time, 0.05f, 0.60f);
+
+	extern float g_ai_anim_lean_strength;
+	CMD4(CCC_Float, "ai_anim_lean_strength", &g_ai_anim_lean_strength, 0.0f, 2.0f);
+
 #ifdef DEBUG
 	extern BOOL g_debug_doors;
 	CMD4(CCC_Integer, "ai_debug_doors", &g_debug_doors, 0, 1);
