@@ -325,6 +325,7 @@ extern ECORE_API int ps_r4_native_exposure;
 extern ECORE_API float ps_r4_native_interior_darkness;
 extern ECORE_API int ps_r4_native_shadow_stab;
 extern ECORE_API int ps_r__anim_lod;
+extern ECORE_API int ps_r__anim_smooth_blend;
 extern ECORE_API float ps_r4_volumetric_multiscatter;
 extern ECORE_API float ps_r4_volumetric_height_fog;
 extern ECORE_API int ps_r4_clustered_lights;

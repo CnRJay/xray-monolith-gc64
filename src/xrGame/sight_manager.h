@@ -78,6 +78,18 @@ private:
 	bool m_turning_in_place;
 
 private:
+	float m_body_yaw_vel;
+	float m_body_pitch_vel;
+	float m_head_yaw_vel;
+	float m_head_pitch_vel;
+	float m_prev_move_speed;
+	float m_smooth_accel;
+	float m_smooth_bank;
+	float m_smooth_pitch_lean;
+	bool m_smooth_state_init;
+
+private:
+	void reset_smooth_state();
 	bool aim_target(Fvector& my_position, Fvector& aim_target, const CGameObject* object) const;
 	void process_action(float const time_delta);
 

@@ -14,6 +14,10 @@
 #include "profiler.h"
 #include "stalker_movement_manager_smart_cover.h"
 #include "Inventory.h"
+#include "CharacterPhysicsSupport.h"
+#include "../xrEngine/motion.h"
+
+extern BOOL g_ai_smooth_anims;
 
 void CStalkerAnimationManager::play_delayed_callbacks()
 {
@@ -197,7 +201,9 @@ void CStalkerAnimationManager::play_legs()
 
 	if (!first_time && !result && legs().blend())
 	{
-		float amount = legs().blend()->blendAmount;
+		float amount = clampr(legs().blend()->blendAmount, 0.f, 1.f);
+		if (g_ai_smooth_anims)
+			amount = amount * amount * (3.f - 2.f * amount);
 		m_previous_speed = (m_target_speed - m_previous_speed) * amount + m_previous_speed;
 	}
 
@@ -205,8 +211,48 @@ void CStalkerAnimationManager::play_legs()
 
 	if (result && legs().blend())
 	{
-		float amount = legs().blend()->blendAmount;
+		float amount = clampr(legs().blend()->blendAmount, 0.f, 1.f);
+		if (g_ai_smooth_anims)
+			amount = amount * amount * (3.f - 2.f * amount);
 		speed = (m_target_speed - m_previous_speed) * amount + m_previous_speed;
+	}
+
+	// Match looping locomotion playback rate to actual physics ground velocity to reduce foot sliding
+	if (legs().blend() && legs().animation())
+	{
+		if (CMotionDef* leg_def = m_skeleton_animated->LL_GetMotionDef(legs().animation()))
+		{
+			const u32 now = Device.dwTimeGlobal;
+			const float dt = (m_last_speed_update_time > 0 && now >= m_last_speed_update_time)
+				? clampr(float(now - m_last_speed_update_time) / 1000.f, 0.f, 0.1f)
+				: 0.f;
+			m_last_speed_update_time = now;
+
+			float target_scale = 1.f;
+			if (g_ai_smooth_anims && !leg_def->StopAtEnd() && m_target_speed > 0.1f && !standing())
+			{
+				if (CCharacterPhysicsSupport* cps = object().character_physics_support())
+				{
+					if (CPHMovementControl* mc = cps->movement())
+					{
+						const float actual_speed = object().movement().speed(mc);
+						target_scale = clampr(actual_speed / m_target_speed, 0.55f, 1.35f);
+					}
+				}
+			}
+
+			if (g_ai_smooth_anims && dt > EPS_S)
+			{
+				const float alpha = 1.f - expf(-dt * 10.f);
+				m_leg_speed_scale += (target_scale - m_leg_speed_scale) * alpha;
+			}
+			else
+			{
+				m_leg_speed_scale = target_scale;
+			}
+
+			legs().blend()->speed = leg_def->Speed() * m_leg_speed_scale;
+		}
 	}
 
 	if (fis_zero(speed))
@@ -241,6 +287,14 @@ void CStalkerAnimationManager::update_impl()
 	play_legs();
 
 	torso().synchronize(m_skeleton_animated, m_legs);
+
+	if (g_ai_smooth_anims && torso().blend() && torso().animation() && m_legs.blend() && m_legs.animation())
+	{
+		CMotionDef* torso_def = m_skeleton_animated->LL_GetMotionDef(torso().animation());
+		CMotionDef* leg_def = m_skeleton_animated->LL_GetMotionDef(m_legs.animation());
+		if (torso_def && leg_def && !torso_def->StopAtEnd() && (torso_def->flags & esmSyncPart) && (leg_def->flags & esmSyncPart))
+			torso().blend()->speed = torso_def->Speed() * m_leg_speed_scale;
+	}
 }
 
 void CStalkerAnimationManager::update()

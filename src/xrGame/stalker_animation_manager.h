@@ -81,6 +81,8 @@ private:
 	float m_previous_speed;
 	float m_target_speed;
 	float m_last_non_zero_speed;
+	float m_leg_speed_scale;
+	u32 m_last_speed_update_time;
 	bool m_special_danger_move;
 
 public:
