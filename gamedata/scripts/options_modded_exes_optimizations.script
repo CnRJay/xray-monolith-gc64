@@ -52,7 +52,6 @@ PAGE = filter_false(page {
 
 	line{},
 
-	get_item_if_exists(list_bool { id = "lua_use_functor_cache", def = "0" }),
 	track {
 		id = "lua_gcstep",
 		def = 300,
@@ -74,22 +73,6 @@ PAGE = filter_false(page {
 	line{},
 
 	get_item_if_exists(list_bool { id = "r__clear_resources_on_unload", def = "0" }),
-	get_item_if_exists(list_bool { id = "r__tex_evict_enabled", def = "0" }),
-	get_item_if_exists(track {
-		id = "r__tex_evict_age_frames",
-		def = 1800,
-		step = 60,
-	}),
-	get_item_if_exists(track {
-		id = "r__tex_evict_batch_size",
-		def = 200,
-		step = 10,
-	}),
-	get_item_if_exists(track {
-		id = "r__tex_evict_interval",
-		def = 600,
-		step = 60,
-	}),
 	list_bool { id = "dltx_use_cache", def = "1" },
 	track {
 		id = "mouse_buffer_size",
@@ -101,18 +84,4 @@ PAGE = filter_false(page {
 		def = 128,
 		step = 32,
 	},
-
-	line{},
-
-	desc {
-		id= "title",
-		text= "ui_mm_modded_exes_optimizations_unstable_text",
-		align= "l",
-		clr= {255,255,255,255}
-	},
-	get_item_if_exists(list_bool { id = "mt_schedulerRT", def = "0" }),
-	get_item_if_exists(list_bool { id = "mt_level_call", def = "0" }),
-	get_item_if_exists(list_bool { id = "mt_task_manager", def = "0"}),
-	get_item_if_exists(list_bool { id = "mt_ui", def = "0"}),
-	get_item_if_exists(check { id = "r__hom_dynamic", def = false }),
 })
