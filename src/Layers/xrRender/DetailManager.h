@@ -216,6 +216,12 @@ public:
 		vis_data vis; // 
 		SlotPart G[dm_obj_in_slot]; // 
 		bool hidden;
+#ifdef USE_DX11
+		xr_vector<u32> gpu_blocks;              // resident GPU pool block IDs (64 instances/block)
+		xr_vector<u16> gpu_block_cnt;           // valid instance count per block (1..64)
+		u16 gpu_part_counts[dm_obj_in_slot][3]; // [sp_id][baseVisId] counts for O(1) CPU bucket sizing
+		float gpu_spawn_alpha;                  // smooth 0..1 fade-in alpha for streamed/revealed slots
+#endif
 
 		Slot()
 		{
@@ -224,6 +230,11 @@ public:
 			type = stReady;
 			sx = sz = 0;
 			vis.clear();
+			hidden = false;
+#ifdef USE_DX11
+			ZeroMemory(gpu_part_counts, sizeof(gpu_part_counts));
+			gpu_spawn_alpha = 0.f;
+#endif
 		}
 	};
 
@@ -346,6 +357,60 @@ public:
 		float distSq = 0.f;
 	};
 	xr_vector<DetailLod1> hw_obj_lod1;
+
+	// GPU-resident 64-instance block pool (eliminates per-frame hw_Fill_Instances PCIe uploads)
+	enum { kResidentBlockSize = 64, kMaxResidentBlocks = 32768 };
+	struct SResidentBlockUpload
+	{
+		u32 poolBlockId = 0;
+		u32 count = 0;
+		InstanceHW instances[kResidentBlockSize];
+		u32 meta[kResidentBlockSize]; // bits 0..13: objId, bits 14..15: baseVisId, bits 16..31: itemIndex
+	};
+	struct SResidentRetiredBlock
+	{
+		u32 poolBlockId = 0;
+		u32 retireFrame = 0;
+	};
+	struct SResidentActiveBlock
+	{
+		u32   poolBlockId;
+		u32   count;
+		u32   slotHash;
+		float slotDistSq;
+		float spawnAlpha;
+		float ssaScale;
+		float keepP;
+		float alphaInv;
+	};
+	static_assert(sizeof(SResidentActiveBlock) == 32, "SResidentActiveBlock must be 32 bytes");
+
+	xrCriticalSection m_gpu_pool_lock;
+	u32 m_gpu_pool_block_next = 0;
+	bool m_gpu_pool_overflow_logged = false;
+	bool m_gpu_pool_reset_pending = false;
+	xr_vector<u32> m_gpu_free_blocks;
+	xr_vector<SResidentRetiredBlock> m_gpu_retired_blocks;
+	xr_vector<SResidentBlockUpload> m_gpu_pending_uploads;
+
+	// Per-frame resident slot snapshot built by UpdateVisibleM() and consumed by hw_Render()
+	xr_vector<xr_vector<SResidentActiveBlock>> m_row_active_blocks;
+	xr_vector<xr_vector<u32>> m_row_bucket_counts;
+	xr_vector<SResidentActiveBlock> m_res_active_blocks;
+	xr_vector<u32> m_res_bucket_max_counts;
+	xr_vector<float> m_res_obj_radii;
+	bool m_res_snapshot_valid = false;
+	bool m_res_no_scale = false;
+	float m_res_ssa_discard = 0.f;
+	float m_res_ssa_cheap = 0.f;
+	float m_res_fade_start_ssa = 0.f;
+	float m_res_ssa_discard_exp = 1.f;
+
+	void gpu_PoolReset();
+	void gpu_SlotFreeBlocks(Slot& S);
+	void gpu_SlotUploadDecompressed(Slot& S);
+	void gpu_PoolRetireUpTo(u32 completedFrame);
+
 	u32 hw_frame_filled;
 	u32 hw_instance_cap;
 	bool hw_instancing; // latched from r__detail_instancing at level load

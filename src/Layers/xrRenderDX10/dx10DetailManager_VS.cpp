@@ -116,16 +116,193 @@ void CDetailManager::hw_Render(light* L)
 	RCache.set_Geometry(hw_Geom);
 
 #ifdef USE_DX11
-	// fill once per frame, the later phases replay the same buffer through their own ranges
+	const bool useResidentPath = (hw_instancing && ps_r4_gpu_grass_cull && ps_r4_gpu_grass_resident &&
+		!objects.empty() && m_res_snapshot_valid);
+
+	// Drain any newly decompressed resident blocks once per frame (0..7 slots/frame = a few KB instead of 20MB Map/WRITE_DISCARD!)
 	if (hw_instancing && hw_frame_filled != cur_frame)
 	{
-		Device.Statistic->RenderDUMP_DT_Count = 0; // accumulates across this frame's phases
-		hw_Fill_Instances();
+		if (m_gpu_pool_reset_pending)
+		{
+			xrCriticalSectionGuard guard(&m_gpu_pool_lock);
+			if (m_gpu_pool_reset_pending)
+			{
+				CGpuGrassCuller::Instance().ResetResidentPool();
+				m_gpu_pool_reset_pending = false;
+			}
+		}
+
+		gpu_PoolRetireUpTo(cur_frame);
+
+		xr_vector<SResidentBlockUpload> uploads;
+		u32 requiredBlocks = 0;
+		{
+			xrCriticalSectionGuard guard(&m_gpu_pool_lock);
+			if (!m_gpu_pending_uploads.empty())
+				uploads.swap(m_gpu_pending_uploads);
+			requiredBlocks = m_gpu_pool_block_next;
+		}
+		if (!uploads.empty() || (useResidentPath && requiredBlocks > 0))
+			CGpuGrassCuller::Instance().UploadResidentBlocks(HW.pContext, uploads.data(), u32(uploads.size()), requiredBlocks);
+
+		if (useResidentPath)
+		{
+			Device.Statistic->RenderDUMP_DT_Count = 0;
+			hw_frame_filled = cur_frame;
+		}
+		else
+		{
+			Device.Statistic->RenderDUMP_DT_Count = 0; // accumulates across this frame's phases
+			hw_Fill_Instances();
+		}
 	}
 
 	// GPU-driven compute frustum + distance + dither + previous-frame Hi-Z grass culling + auto-LOD1
 	s_gpuGrassForceLod1 = false;
-	if (hw_instancing && ps_r4_gpu_grass_cull && !objects.empty() && hw_instanceSRV)
+	if (useResidentPath)
+	{
+		const u32 nObj = (u32)objects.size();
+		const u32 totalSlots = 3u * nObj;
+		s_gpuGrassBuckets.clear();
+		s_gpuGrassBucketMap.assign(totalSlots, u32(-1));
+		s_gpuGrassLod1BucketMap.assign(totalSlots, u32(-1));
+		s_gpuGrassLod1DstBase.assign(totalSlots, 0u);
+		hw_inst_base.assign(totalSlots, 0u);
+		hw_inst_count.assign(totalSlots, 0u);
+
+		if (!m_res_active_blocks.empty() && m_res_bucket_max_counts.size() == totalSlots && m_res_obj_radii.size() == nObj)
+		{
+			xr_vector<u32> objVOff(nObj, 0u);
+			xr_vector<u32> objIOff(nObj, 0u);
+			u32 vo = 0, io = 0;
+			for (u32 O = 0; O < nObj; ++O)
+			{
+				objVOff[O] = vo;
+				objIOff[O] = io;
+				vo += objects[O]->number_vertices;
+				io += objects[O]->number_indices;
+			}
+
+			u32 dstCursor = 0;
+			for (u32 vid = 0; vid < 3u; ++vid)
+			{
+				for (u32 O = 0; O < nObj; ++O)
+				{
+					const u32 slot = vid * nObj + O;
+					const u32 maxCnt = m_res_bucket_max_counts[slot];
+					if (maxCnt == 0)
+						continue;
+
+					SGrassBucketMetaGPU meta{};
+					meta.srcBase = 0u;
+					meta.srcCount = maxCnt;
+					meta.dstBase = dstCursor;
+					meta.indexCount = objects[O]->number_indices;
+					meta.startIndex = objIOff[O];
+					meta.baseVertex = objVOff[O];
+					meta.lod1Bucket = u32(-1);
+					meta.lod1DistSq = 0.0f;
+
+					hw_inst_base[slot] = dstCursor;
+					hw_inst_count[slot] = maxCnt;
+					s_gpuGrassBucketMap[slot] = (u32)s_gpuGrassBuckets.size();
+					s_gpuGrassBuckets.push_back(meta);
+					dstCursor += maxCnt;
+				}
+			}
+
+			const u32 primaryBucketCount = (u32)s_gpuGrassBuckets.size();
+			const bool isSmap = (RImplementation.phase == CRender::PHASE_SMAP);
+			const bool isSvp = Device.m_SecondViewport.IsSVPFrame();
+			const bool enableLod1 = (ps_r4_gpu_grass_lod != 0) && (hw_obj_lod1.size() == nObj);
+			const float svpDistMul = isSvp ? 4.0f : 1.0f;
+			s_gpuGrassForceLod1 = enableLod1 && isSmap;
+
+			if (enableLod1 && primaryBucketCount > 0)
+			{
+				for (u32 vid = 0; vid < 3u; ++vid)
+				{
+					for (u32 O = 0; O < nObj; ++O)
+					{
+						const DetailLod1& lod1 = hw_obj_lod1[O];
+						if (lod1.indexCount == 0)
+							continue;
+						const u32 slot = vid * nObj + O;
+						const u32 bIdx = s_gpuGrassBucketMap[slot];
+						if (bIdx == u32(-1))
+							continue;
+
+						const u32 lod1Idx = (u32)s_gpuGrassBuckets.size();
+						SGrassBucketMetaGPU lod1Meta{};
+						lod1Meta.srcBase = u32(-1);
+						lod1Meta.srcCount = s_gpuGrassBuckets[bIdx].srcCount;
+						lod1Meta.dstBase = dstCursor;
+						lod1Meta.indexCount = lod1.indexCount;
+						lod1Meta.startIndex = lod1.startIndex;
+						lod1Meta.baseVertex = s_gpuGrassBuckets[bIdx].baseVertex;
+						lod1Meta.lod1Bucket = u32(-1);
+						lod1Meta.lod1DistSq = 0.0f;
+
+						s_gpuGrassBuckets[bIdx].lod1Bucket = lod1Idx;
+						s_gpuGrassBuckets[bIdx].lod1DistSq = lod1.distSq * svpDistMul;
+						s_gpuGrassLod1BucketMap[slot] = lod1Idx;
+						s_gpuGrassLod1DstBase[slot] = dstCursor;
+						dstCursor += lod1Meta.srcCount;
+						s_gpuGrassBuckets.push_back(lod1Meta);
+					}
+				}
+			}
+
+			if (primaryBucketCount > 0 && dstCursor > 0)
+			{
+				Fmatrix cullVP;
+				cullVP.mul(RCache.get_xform_project(), RCache.get_xform_view());
+				const Fvector& camPos = on_rt ? Device.m_rt_view.vCameraPosition : Device.vCameraPosition;
+				Fvector4 fadeParams;
+				if (fade_distance <= -1)
+					fadeParams.set(2.f, 0.f, light_position.x, light_position.z);
+				else
+					fadeParams.set(1.f, fade_distance, 0.f, 0.f);
+
+				Fvector4 ssaParams;
+				ssaParams.set(m_res_ssa_discard, m_res_ssa_cheap, m_res_fade_start_ssa, m_res_ssa_discard_exp);
+
+				const bool isMainGbuf = (RImplementation.phase == CRender::PHASE_NORMAL &&
+					!isSvp && L == nullptr);
+				CNativeGraphics* ng = (isMainGbuf && ps_r4_gpu_grass_hiz && ps_r4_native_graphics && RImplementation.Target)
+					? RImplementation.Target->m_native_gfx : nullptr;
+				const bool hasPrevHiZ = (ng != nullptr && ng->HasPrevHiZ());
+
+				CGpuGrassCuller::Instance().DispatchResident(
+					HW.pContext,
+					m_res_active_blocks.data(),
+					u32(m_res_active_blocks.size()),
+					s_gpuGrassBucketMap.data(),
+					nObj,
+					m_res_obj_radii.data(),
+					_max(hw_instance_cap, dstCursor),
+					s_gpuGrassBuckets.data(),
+					(u32)s_gpuGrassBuckets.size(),
+					primaryBucketCount,
+					cullVP,
+					camPos,
+					fadeParams,
+					ssaParams,
+					m_res_no_scale,
+					hasPrevHiZ ? ng->GetHiZSrv() : nullptr,
+					hasPrevHiZ ? ng->GetPrevView() : Fidentity,
+					hasPrevHiZ ? ng->GetPrevProj() : Fidentity,
+					hasPrevHiZ ? ng->GetPrevViewProj() : Fidentity,
+					hasPrevHiZ ? ng->GetWidth() : 0u,
+					hasPrevHiZ ? ng->GetHeight() : 0u,
+					hasPrevHiZ ? ng->GetHiZMipCount() : 0u,
+					hasPrevHiZ,
+					isMainGbuf && (ps_r4_dithered_lod != 0),
+					s_gpuGrassForceLod1);
+			}
+		}
+	}
+	else if (hw_instancing && ps_r4_gpu_grass_cull && !objects.empty() && hw_instanceSRV)
 	{
 		const u32 nObj = (u32)objects.size();
 		const u32 totalSlots = 3u * nObj;

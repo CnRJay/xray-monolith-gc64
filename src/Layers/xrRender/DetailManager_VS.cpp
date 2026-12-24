@@ -370,6 +370,9 @@ void CDetailManager::hw_Load_Geom()
 		hw_inst_count.assign(3 * objects.size(), 0);
 		hw_run_base.assign(3 * objects.size(), 0);
 		hw_run_count.assign(3 * objects.size(), 0);
+		m_res_obj_radii.resize(objects.size());
+		for (u32 o = 0; o < objects.size(); ++o)
+			m_res_obj_radii[o] = objects[o]->bv_sphere.R;
 
 		// expected instances per populated slot from the packed palette coverage over the decompress grid
 		const u32 grid = u32(iCeil(dm_slot_size / ps_r__Detail_density)) + 1;
@@ -440,6 +443,8 @@ void CDetailManager::hw_Unload()
 	hw_inst_base.clear();
 	hw_inst_count.clear();
 	hw_obj_lod1.clear();
+	m_res_obj_radii.clear();
+	gpu_PoolReset();
 	hw_run_base.clear();
 	hw_run_count.clear();
 	hw_run_slots.clear();
