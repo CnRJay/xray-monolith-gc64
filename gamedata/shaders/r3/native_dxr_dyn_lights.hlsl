@@ -267,6 +267,21 @@ void CSMain(uint3 id : SV_DispatchThreadID)
         float3 uCol;
         float3 sCol = EvalLightContribAndTrace(
             lights[topIdx[k]], k, id.xy, viewZ, worldPos, worldN, isHud, isFlora, tlas, stbnTex, smpLinearWrap, uCol);
+
+        // Wave-coherent penumbra-adaptive 2nd ray for #1 dominant dynamic light (e.g. campfire) at Ultra:
+        // halves raw area-light shadow noise on walls & stalkers while uniform tiles pay zero extra rays!
+        if (k == 0u && quality >= 2u && !isHud)
+        {
+            bool lit0 = (dot(sCol, float3(1.0f, 1.0f, 1.0f)) > dot(uCol, float3(0.5f, 0.5f, 0.5f)));
+            if (WaveActiveAnyTrue(lit0) && WaveActiveAnyTrue(!lit0))
+            {
+                float3 uCol2;
+                float3 sCol2 = EvalLightContribAndTrace(
+                    lights[topIdx[0]], 7u, id.xy, viewZ, worldPos, worldN, isHud, isFlora, tlas, stbnTex, smpLinearWrap, uCol2);
+                sCol = 0.5f * (sCol + sCol2);
+            }
+        }
+
         unshSum += uCol;
         shSum   += sCol;
     }
@@ -294,23 +309,19 @@ void CSMain(uint3 id : SV_DispatchThreadID)
     outRaw[id.xy] = float4(visRatio, 1.0f);
 }
 
-// Pass 2: Edge-stopping bilateral + motion-vector temporal SVGF -> writes history & adds into rt_Accumulator
+// Pass 2: Temporal SVGF Reprojection + Variance Clamping -> writes clean UNBLURRED history to m_dynLightHistTex[curIdx]
 [numthreads(8, 8, 1)]
 void CSDenoise(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= g_width || id.y >= g_height)
         return;
 
-    const bool writeHist = (g_outUavIdx != DXR_INVALID_SRV) && ((g_flags & 32u) == 0u);
+    RWTexture2D<float4> histOut = ResourceDescriptorHeap[g_outUavIdx];
     Texture2D<float4> rawTex = ResourceDescriptorHeap[g_inRawSrvIdx];
     float4 centerRaw = rawTex.Load(int3(id.xy, 0));
     if (centerRaw.a < 0.5f)
     {
-        if (writeHist)
-        {
-            RWTexture2D<float4> histOut = ResourceDescriptorHeap[g_outUavIdx];
-            histOut[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-        }
+        histOut[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
     }
 
@@ -319,76 +330,21 @@ void CSDenoise(uint3 id : SV_DispatchThreadID)
     float centerZ = gpos.z;
     if (centerZ <= 0.005f || centerZ > 180.0f || isnan(centerZ) || isinf(centerZ))
     {
-        if (writeHist)
-        {
-            RWTexture2D<float4> histOut = ResourceDescriptorHeap[g_outUavIdx];
-            histOut[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-        }
+        histOut[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
     }
 
-    const uint isStereo   = g_flags & 1u;
-    const bool dlssRR     = ((g_flags & 2u) != 0u);
-    const bool histValid  = ((g_flags & 16u) != 0u) && ((g_flags & 32u) == 0u) && (g_histSrvIdx != DXR_INVALID_SRV);
-    float3 centerN = DxrUnpackViewNormal(gpos.xy, isStereo);
+    const bool dlssRR    = ((g_flags & 2u) != 0u);
+    const bool histValid = ((g_flags & 16u) != 0u) && ((g_flags & 32u) == 0u) && (g_histSrvIdx != DXR_INVALID_SRV);
+    float3 visTemporal = centerRaw.rgb;
 
-    float3 visFiltered = centerRaw.rgb;
-    float3 minVis = centerRaw.rgb;
-    float3 maxVis = centerRaw.rgb;
-
-    float3 refVis = WaveReadLaneFirst(centerRaw.rgb);
-    bool waveUniform = WaveActiveAllTrue(max(abs(centerRaw.r - refVis.r), max(abs(centerRaw.g - refVis.g), abs(centerRaw.b - refVis.b))) < 0.004f);
-
-    if (!waveUniform)
-    {
-        float zTol = max(0.05f, centerZ * 0.022f);
-        float invZTolSq = 1.0f / (zTol * zTol);
-        float3 sum = centerRaw.rgb * 4.0f;
-        float wSum = 4.0f;
-
-        [unroll]
-        for (int dy = -1; dy <= 1; ++dy)
-        {
-            [unroll]
-            for (int dx = -1; dx <= 1; ++dx)
-            {
-                if (dx == 0 && dy == 0)
-                    continue;
-                int2 p = clamp(int2(id.xy) + int2(dx, dy), int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
-                float4 sRaw = rawTex.Load(int3(p, 0));
-                if (sRaw.a < 0.5f)
-                    continue;
-                float4 np = posTex.Load(int3(p, 0));
-                if (np.z <= 0.005f)
-                    continue;
-                float dz = np.z - centerZ;
-                float wZ = exp(-(dz * dz) * invZTolSq);
-                float3 sN = DxrUnpackViewNormal(np.xy, isStereo);
-                float wN = pow(saturate(dot(centerN, sN)), 10.0f);
-                float w = wZ * wN * ((dx == 0 || dy == 0) ? 2.0f : 1.0f);
-                if (!dlssRR)
-                {
-                    sum += sRaw.rgb * w;
-                    wSum += w;
-                }
-                if (wZ > 0.35f && wN > 0.35f)
-                {
-                    minVis = min(minVis, sRaw.rgb);
-                    maxVis = max(maxVis, sRaw.rgb);
-                }
-            }
-        }
-
-        if (!dlssRR)
-            visFiltered = saturate(sum / max(wSum, 1e-4f));
-    }
-
-    // Temporal SVGF reprojection with 2x2 depth disocclusion & neighborhood clamping (eliminates soft-shadow flicker!)
     if (histValid)
     {
         Texture2D<float4> mvTex = ResourceDescriptorHeap[g_mvSrvIdx];
         float4 mv = mvTex.Load(int3(id.xy, 0));
-        if (!DxrIsHudTag(mv.b) && !DxrIsSkinnedTag(mv.b))
+        bool isHud = DxrIsHudTag(mv.b);
+        bool isSkinned = DxrIsSkinnedTag(mv.b);
+        if (!isHud)
         {
             float2 uv = (float2(id.xy) + 0.5f) * vScreenInv.xy;
             float3 viewPos = DxrReconstructViewPos(uv, centerZ, vProjParams);
@@ -403,23 +359,133 @@ void CSDenoise(uint3 id : SV_DispatchThreadID)
                 float4 hd = histTex.GatherAlpha(smpLinear, prevUv);
                 float minHZ = min(min(hd.x, hd.y), min(hd.z, hd.w));
                 float maxHZ = max(max(hd.x, hd.y), max(hd.z, hd.w));
-                float hTol = max(0.08f, prevExpectedZ * 0.045f);
+                float hTol = max(0.08f, prevExpectedZ * (isSkinned ? 0.060f : 0.045f));
                 if (minHZ > 0.005f && abs(minHZ - prevExpectedZ) <= hTol && abs(maxHZ - prevExpectedZ) <= hTol)
                 {
+                    // 3x3 raw neighborhood mean & stdDev for responsive clamping (no blur baked into history!)
+                    float3 m1 = float3(0.0f, 0.0f, 0.0f);
+                    float3 m2 = float3(0.0f, 0.0f, 0.0f);
+                    float wN = 0.0f;
+                    int2 maxCoord = int2(int(g_width) - 1, int(g_height) - 1);
+                    float zClampTol = max(0.08f, centerZ * 0.035f);
+                    [unroll]
+                    for (int dy = -1; dy <= 1; ++dy)
+                    {
+                        [unroll]
+                        for (int dx = -1; dx <= 1; ++dx)
+                        {
+                            int2 p = clamp(int2(id.xy) + int2(dx, dy), int2(0, 0), maxCoord);
+                            float4 sRaw = rawTex.Load(int3(p, 0));
+                            if (sRaw.a < 0.5f)
+                                continue;
+                            float sz = posTex.Load(int3(p, 0)).z;
+                            if (sz > 0.005f && abs(sz - centerZ) < zClampTol)
+                            {
+                                m1 += sRaw.rgb;
+                                m2 += sRaw.rgb * sRaw.rgb;
+                                wN += 1.0f;
+                            }
+                        }
+                    }
+                    float3 mean = (wN > 0.5f) ? (m1 / wN) : centerRaw.rgb;
+                    float3 stdDev = sqrt(max((wN > 0.5f ? (m2 / wN) : (centerRaw.rgb * centerRaw.rgb)) - mean * mean, 0.0f));
+                    float sigmaScale = isSkinned ? 1.35f : 1.75f;
+                    float pad        = isSkinned ? 0.05f : 0.08f;
+                    float3 cMin = saturate(mean - sigmaScale * stdDev - pad);
+                    float3 cMax = saturate(mean + sigmaScale * stdDev + pad);
+
                     float3 histRgb = histTex.SampleLevel(smpLinear, prevUv, 0.0f).rgb;
-                    float3 pad = max((maxVis - minVis) * 0.30f, float3(0.05f, 0.05f, 0.05f));
-                    float3 clampedHist = clamp(histRgb, saturate(minVis - pad), saturate(maxVis + pad));
-                    float blend = dlssRR ? 0.50f : 0.78f;
-                    visFiltered = saturate(lerp(visFiltered, clampedHist, blend));
+                    float3 clampedHist = clamp(histRgb, cMin, cMax);
+                    float blend = dlssRR ? 0.50f : (isSkinned ? 0.72f : 0.88f);
+                    visTemporal = saturate(lerp(centerRaw.rgb, clampedHist, blend));
                 }
             }
         }
     }
 
-    if (writeHist)
+    histOut[id.xy] = float4(visTemporal, centerZ);
+}
+
+// Pass 3: Dense 13-tap Edge-Stopping A-Trous Spatial Filter on temporally-stabilized visibility -> additive rt_Accumulator
+[numthreads(8, 8, 1)]
+void CSApply(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= g_width || id.y >= g_height)
+        return;
+
+    Texture2D<float4> inTex = ResourceDescriptorHeap[g_inRawSrvIdx];
+    float4 centerIn = inTex.Load(int3(id.xy, 0));
+    if (centerIn.a <= 0.005f)
+        return;
+
+    Texture2D<float4> posTex = ResourceDescriptorHeap[g_posSrvIdx];
+    float4 gpos = posTex.Load(int3(id.xy, 0));
+    float centerZ = gpos.z;
+    if (centerZ <= 0.005f || centerZ > 180.0f || isnan(centerZ) || isinf(centerZ))
+        return;
+
+    const uint isStereo = g_flags & 1u;
+    const bool dlssRR   = ((g_flags & 2u) != 0u);
+    float3 visFiltered  = centerIn.rgb;
+
+    if (!dlssRR)
     {
-        RWTexture2D<float4> histOut = ResourceDescriptorHeap[g_outUavIdx];
-        histOut[id.xy] = float4(visFiltered, centerZ);
+        float3 centerN = DxrUnpackViewNormal(gpos.xy, isStereo);
+        float zTol = max(0.05f, centerZ * 0.024f);
+        float invZTolSq = 1.0f / (zTol * zTol);
+        int2 maxCoord = int2(int(g_width) - 1, int(g_height) - 1);
+
+        float3 sum = centerIn.rgb * 4.0f;
+        float wSum = 4.0f;
+
+        // Dense 3x3 stride-1 core
+        [unroll]
+        for (int dy = -1; dy <= 1; ++dy)
+        {
+            [unroll]
+            for (int dx = -1; dx <= 1; ++dx)
+            {
+                if (dx == 0 && dy == 0)
+                    continue;
+                int2 p = clamp(int2(id.xy) + int2(dx, dy), int2(0, 0), maxCoord);
+                float4 sIn = inTex.Load(int3(p, 0));
+                if (sIn.a <= 0.005f)
+                    continue;
+                float4 np = posTex.Load(int3(p, 0));
+                if (np.z <= 0.005f)
+                    continue;
+                float dz = np.z - centerZ;
+                float wZ = exp(-(dz * dz) * invZTolSq);
+                float3 sN = DxrUnpackViewNormal(np.xy, isStereo);
+                float wN = pow(saturate(dot(centerN, sN)), 8.0f);
+                float w = wZ * wN * ((dx == 0 || dy == 0) ? 2.0f : 1.0f);
+                sum += sIn.rgb * w;
+                wSum += w;
+            }
+        }
+
+        // Outer +/-2px cardinal ring smooths soft area-light penumbras on walls & stalkers without checkerboard holes
+        static const int2 kOuter[4] = { int2(-2, 0), int2(2, 0), int2(0, -2), int2(0, 2) };
+        [unroll]
+        for (uint oi = 0u; oi < 4u; ++oi)
+        {
+            int2 p = clamp(int2(id.xy) + kOuter[oi], int2(0, 0), maxCoord);
+            float4 sIn = inTex.Load(int3(p, 0));
+            if (sIn.a <= 0.005f)
+                continue;
+            float4 np = posTex.Load(int3(p, 0));
+            if (np.z <= 0.005f)
+                continue;
+            float dz = np.z - centerZ;
+            float wZ = exp(-(dz * dz) * invZTolSq);
+            float3 sN = DxrUnpackViewNormal(np.xy, isStereo);
+            float wN = pow(saturate(dot(centerN, sN)), 8.0f);
+            float w = wZ * wN * 1.25f;
+            sum += sIn.rgb * w;
+            wSum += w;
+        }
+
+        visFiltered = saturate(sum / max(wSum, 1e-4f));
     }
 
     if (max(visFiltered.r, max(visFiltered.g, visFiltered.b)) <= 1e-4f)

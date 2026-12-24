@@ -513,7 +513,8 @@ bool CDxrManagerDX12::EnsureShaders()
 		CompileBindlessComputePso("native_dxr_sharc.hlsl", "CSResolve", m_csSharcResolve, m_psoSharcResolve) &&
 		CompileBindlessComputePso("native_dxr_sharc.hlsl", "CSClear", m_csSharcClear, m_psoSharcClear) &&
 		CompileBindlessComputePso("native_dxr_dyn_lights.hlsl", "CSMain", m_csDynLights, m_psoDynLights) &&
-		CompileBindlessComputePso("native_dxr_dyn_lights.hlsl", "CSDenoise", m_csDynLightsDenoise, m_psoDynLightsDenoise))
+		CompileBindlessComputePso("native_dxr_dyn_lights.hlsl", "CSDenoise", m_csDynLightsDenoise, m_psoDynLightsDenoise) &&
+		CompileBindlessComputePso("native_dxr_dyn_lights.hlsl", "CSApply", m_csDynLightsApply, m_psoDynLightsApply))
 	{
 		m_shadersReady = true;
 		Msg("* [DX12 DXR 1.1] SM 6.6 Inline RayQuery suite (Hit-Surface + SHARC + Dynamic TLAS + RT Sun/DynLights/AO/Refl/GI + SVGF) compiled & READY.");
@@ -1712,7 +1713,7 @@ bool CDxrManagerDX12::DispatchRayTracedDynamicLights(
 	auto& dev = xrDX12::CDx12Device::Instance();
 	ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
 	ID3D12RootSignature* bindlessRS = xrDX12::CDx12PsoCache::Instance().GetBindlessRootSig();
-	if (!cmd || !dev.IsFrameActive() || !bindlessRS || !m_psoDynLights || !m_psoDynLightsDenoise)
+	if (!cmd || !dev.IsFrameActive() || !bindlessRS || !m_psoDynLights || !m_psoDynLightsDenoise || !m_psoDynLightsApply)
 		return false;
 
 	PROF_EVENT("CDxrManagerDX12::DispatchRayTracedDynamicLights", PROF_CAT(Rendering));
@@ -1793,25 +1794,40 @@ bool CDxrManagerDX12::DispatchRayTracedDynamicLights(
 	cmd->SetComputeRootConstantBufferView(2, sceneSlice.gpuAddr);
 	cmd->Dispatch(gx, gy, 1u);
 
-	// Pass 2: Edge-stopping bilateral + motion-vector temporal SVGF -> history + additive rt_Accumulator
+	// Pass 2: Temporal SVGF accumulation -> clean unblurred history (or direct raw->apply for SVP)
 	m_dynLightRawTex.TransitionTo(cmd, kSrvAll);
-	accumRt->TransitionTo(cmd, xrDX12::EResourceState::UnorderedAccess);
 	dev.FlushBarriers(cmd);
 	dev.WriteGpuTimestamp(timer + 1);
 
-	rc[7] = hasTemporalHist ? m_dynLightHistTex[curIdx].GetMipUav(0).index : kInvalidSrv;
-	cmd->SetPipelineState(m_psoDynLightsDenoise);
+	if (hasTemporalHist)
+	{
+		rc[7] = m_dynLightHistTex[curIdx].GetMipUav(0).index;
+		cmd->SetPipelineState(m_psoDynLightsDenoise);
+		cmd->SetComputeRoot32BitConstants(0, 16, rc, 0);
+		cmd->SetComputeRootConstantBufferView(1, cbSlice.gpuAddr);
+		cmd->SetComputeRootConstantBufferView(2, sceneSlice.gpuAddr);
+		cmd->Dispatch(gx, gy, 1u);
+
+		m_dynLightHistTex[curIdx].TransitionTo(cmd, kSrvAll);
+		m_dynLightCurIdx = curIdx;
+		m_dynLightHistValid = true;
+		rc[6] = m_dynLightHistTex[curIdx].GetSrv().index;
+	}
+	else
+	{
+		rc[6] = m_dynLightRawTex.GetSrv().index;
+	}
+
+	// Pass 3: Dense 13-tap edge-stopping A-Trous spatial filter on temporally-stabilized visibility -> additive rt_Accumulator
+	accumRt->TransitionTo(cmd, xrDX12::EResourceState::UnorderedAccess);
+	dev.FlushBarriers(cmd);
+
+	cmd->SetPipelineState(m_psoDynLightsApply);
 	cmd->SetComputeRoot32BitConstants(0, 16, rc, 0);
 	cmd->SetComputeRootConstantBufferView(1, cbSlice.gpuAddr);
 	cmd->SetComputeRootConstantBufferView(2, sceneSlice.gpuAddr);
 	cmd->Dispatch(gx, gy, 1u);
 
-	if (hasTemporalHist)
-	{
-		m_dynLightHistTex[curIdx].TransitionTo(cmd, kSrvAll);
-		m_dynLightCurIdx = curIdx;
-		m_dynLightHistValid = true;
-	}
 	accumRt->TransitionTo(cmd, xrDX12::EResourceState::RenderTarget);
 	dev.FlushBarriers(cmd);
 	dev.WriteGpuTimestamp(timer + 2);
@@ -2631,6 +2647,7 @@ void CDxrManagerDX12::Destroy()
 	m_csSharcClear.reset();
 	m_csDynLights.reset();
 	m_csDynLightsDenoise.reset();
+	m_csDynLightsApply.reset();
 	m_csRrGuides.reset();
 	m_psoSkin = nullptr;
 	m_psoShadows = nullptr;
@@ -2649,6 +2666,7 @@ void CDxrManagerDX12::Destroy()
 	m_psoSharcClear = nullptr;
 	m_psoDynLights = nullptr;
 	m_psoDynLightsDenoise = nullptr;
+	m_psoDynLightsApply = nullptr;
 	m_psoRrGuides = nullptr;
 	m_shadersAttempted = false;
 	m_shadersReady = false;

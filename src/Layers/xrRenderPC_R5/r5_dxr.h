@@ -495,6 +495,7 @@ private:
 	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csSharcClear;
 	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csDynLights;
 	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csDynLightsDenoise;
+	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csDynLightsApply;
 	std::unique_ptr<xrDX12::CDx12ShaderModule> m_csRrGuides;
 
 	ID3D12PipelineState* m_psoSkin = nullptr;
@@ -514,6 +515,7 @@ private:
 	ID3D12PipelineState* m_psoSharcClear = nullptr;
 	ID3D12PipelineState* m_psoDynLights = nullptr;
 	ID3D12PipelineState* m_psoDynLightsDenoise = nullptr;
+	ID3D12PipelineState* m_psoDynLightsApply = nullptr;
 	ID3D12PipelineState* m_psoRrGuides = nullptr;
 
 	// Viewport-sized DXR outputs & SVGF ping-pong history buffers

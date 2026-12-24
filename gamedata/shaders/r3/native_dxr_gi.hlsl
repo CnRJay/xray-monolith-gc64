@@ -343,37 +343,36 @@ void CSDenoise(uint3 id : SV_DispatchThreadID)
     {
         float4 mv = mvTex.Load(int3(fullPix, 0));
         bool isHud = DxrIsHudTag(mv.b);
-        if (!DxrIsSkinnedTag(mv.b))
+        bool isSkinned = DxrIsSkinnedTag(mv.b);
+        Texture2D<float4> histTex = ResourceDescriptorHeap[g_histSrvIdx];
+        SamplerState smpLinear = SamplerDescriptorHeap[g_smpLinearIdx];
+        if (isHud)
         {
-            Texture2D<float4> histTex = ResourceDescriptorHeap[g_histSrvIdx];
-            SamplerState smpLinear = SamplerDescriptorHeap[g_smpLinearIdx];
-            if (isHud)
+            // HUD stays screen-locked: light temporal smooth stabilizes weapon bounce without ghosting
+            float2 uv = (float2(fullPix) + 0.5f) * vFullParams.zw;
+            float4 hist = histTex.SampleLevel(smpLinear, uv, 0.0f);
+            float3 pad = max((maxRgb - minRgb) * 0.35f, float3(0.04f, 0.04f, 0.04f));
+            float3 clampedRgb = clamp(hist.rgb, max(minRgb - pad, 0.0f), maxRgb + pad);
+            float blend = dlssRR ? 0.55f : 0.78f;
+            filtered.rgb = lerp(filtered.rgb, clampedRgb, blend);
+            filtered.a = lerp(filtered.a, hist.a, blend);
+        }
+        else
+        {
+            float2 uv = (float2(fullPix) + 0.5f) * vFullParams.zw;
+            float3 viewPos = DxrReconstructViewPos(uv, centerZ, vProjParams);
+            float3 worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
+            float2 prevUv;
+            float prevZ;
+            if (DxrComputePrevUV(uv, mv.xy, worldPos, mPrevViewProj, prevUv, prevZ))
             {
-                // HUD stays screen-locked: light temporal smooth stabilizes weapon bounce without ghosting
-                float2 uv = (float2(fullPix) + 0.5f) * vFullParams.zw;
-                float4 hist = histTex.SampleLevel(smpLinear, uv, 0.0f);
-                float3 pad = max((maxRgb - minRgb) * 0.35f, float3(0.04f, 0.04f, 0.04f));
+                float4 hist = histTex.SampleLevel(smpLinear, prevUv, 0.0f);
+                float padScale = isSkinned ? 0.25f : 0.40f;
+                float3 pad = max((maxRgb - minRgb) * padScale, float3(0.04f, 0.04f, 0.04f));
                 float3 clampedRgb = clamp(hist.rgb, max(minRgb - pad, 0.0f), maxRgb + pad);
-                float blend = dlssRR ? 0.55f : 0.78f;
+                float blend = dlssRR ? 0.60f : (isSkinned ? 0.74f : 0.88f);
                 filtered.rgb = lerp(filtered.rgb, clampedRgb, blend);
-                filtered.a = lerp(filtered.a, hist.a, blend);
-            }
-            else
-            {
-                float2 uv = (float2(fullPix) + 0.5f) * vFullParams.zw;
-                float3 viewPos = DxrReconstructViewPos(uv, centerZ, vProjParams);
-                float3 worldPos = mul(float4(viewPos, 1.0f), mInvView).xyz;
-                float2 prevUv;
-                float prevZ;
-                if (DxrComputePrevUV(uv, mv.xy, worldPos, mPrevViewProj, prevUv, prevZ))
-                {
-                    float4 hist = histTex.SampleLevel(smpLinear, prevUv, 0.0f);
-                    float3 pad = max((maxRgb - minRgb) * 0.40f, float3(0.04f, 0.04f, 0.04f));
-                    float3 clampedRgb = clamp(hist.rgb, max(minRgb - pad, 0.0f), maxRgb + pad);
-                    float blend = dlssRR ? 0.60f : 0.88f;
-                    filtered.rgb = lerp(filtered.rgb, clampedRgb, blend);
-                    filtered.a = lerp(filtered.a, hist.a, blend * 0.85f);
-                }
+                filtered.a = lerp(filtered.a, hist.a, blend * 0.85f);
             }
         }
     }

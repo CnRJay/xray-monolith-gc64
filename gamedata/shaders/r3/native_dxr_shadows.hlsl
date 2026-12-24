@@ -222,7 +222,7 @@ void CSTemporal(uint3 id : SV_DispatchThreadID)
         isHud = DxrIsHudTag(mv.b);
     }
 
-    if (isSkinned || isHud)
+    if (isHud)
     {
         outTex[id.xy] = float4(cur.r, centerZ, cur.b, 1.0f);
         return;
@@ -247,45 +247,42 @@ void CSTemporal(uint3 id : SV_DispatchThreadID)
     float4 hd = histTex.GatherGreen(smpLinear, prevUv);
     float minHZ = min(min(hd.x, hd.y), min(hd.z, hd.w));
     float maxHZ = max(max(hd.x, hd.y), max(hd.z, hd.w));
-    float zTol = max(0.08f, prevExpectedZ * 0.045f);
+    float zTol = max(0.08f, prevExpectedZ * (isSkinned ? 0.060f : 0.045f));
     if (minHZ <= 0.005f || abs(minHZ - prevExpectedZ) > zTol || abs(maxHZ - prevExpectedZ) > zTol)
     {
         outTex[id.xy] = float4(cur.r, centerZ, cur.b, 1.0f);
         return;
     }
 
-    // Compute 3x3 local mean & variance (skip 9-tap loop on wave-uniform sunlit/umbra tiles)
-    float mean = cur.r;
-    float stdDev = 0.0f;
-    if (!WaveActiveAllTrue(abs(cur.r - WaveReadLaneFirst(cur.r)) < 0.004f))
+    // Compute 3x3 local mean & variance for responsive clamping (unconditional to avoid 8x4 tile-seam popping)
+    float m1 = 0.0f, m2 = 0.0f, wN = 0.0f;
+    [unroll]
+    for (int dy = -1; dy <= 1; ++dy)
     {
-        float m1 = 0.0f, m2 = 0.0f, wN = 0.0f;
         [unroll]
-        for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx)
         {
-            [unroll]
-            for (int dx = -1; dx <= 1; ++dx)
+            int2 q = clamp(int2(id.xy) + int2(dx, dy), int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
+            float4 s = rawTex.Load(int3(q, 0));
+            if (s.g > 0.005f && abs(s.g - centerZ) < max(0.08f, centerZ * 0.035f))
             {
-                int2 q = clamp(int2(id.xy) + int2(dx, dy), int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
-                float4 s = rawTex.Load(int3(q, 0));
-                if (s.g > 0.005f && abs(s.g - centerZ) < max(0.08f, centerZ * 0.035f))
-                {
-                    m1 += s.r;
-                    m2 += s.r * s.r;
-                    wN += 1.0f;
-                }
+                m1 += s.r;
+                m2 += s.r * s.r;
+                wN += 1.0f;
             }
         }
-        mean = (wN > 0.5f) ? (m1 / wN) : cur.r;
-        stdDev = sqrt(max((wN > 0.5f ? (m2 / wN) : cur.r * cur.r) - mean * mean, 0.0f));
     }
-    float clampMin = saturate(mean - 1.35f * stdDev - 0.06f);
-    float clampMax = saturate(mean + 1.35f * stdDev + 0.06f);
+    float mean = (wN > 0.5f) ? (m1 / wN) : cur.r;
+    float stdDev = sqrt(max((wN > 0.5f ? (m2 / wN) : cur.r * cur.r) - mean * mean, 0.0f));
+    float sigmaScale = isSkinned ? 1.35f : 1.75f;
+    float clampPad   = isSkinned ? 0.06f : 0.08f;
+    float clampMin = saturate(mean - sigmaScale * stdDev - clampPad);
+    float clampMax = saturate(mean + sigmaScale * stdDev + clampPad);
 
     float4 hist = histTex.SampleLevel(smpLinear, prevUv, 0.0f);
     float histVis = clamp(hist.r, clampMin, clampMax);
-    float maxBlend = dlssRR ? 0.55f : 0.80f;
-    float age = min(hist.a + 1.0f, 12.0f);
+    float maxBlend = dlssRR ? 0.55f : (isSkinned ? 0.72f : 0.90f);
+    float age = min(hist.a + 1.0f, 16.0f);
     float blend = min(maxBlend, (age - 1.0f) / max(age, 1.0f));
 
     float outVis = lerp(cur.r, histVis, blend);
@@ -319,17 +316,17 @@ void CSDenoise(uint3 id : SV_DispatchThreadID)
     const bool dlssRR = ((g_flags & 4u) != 0u);
     float outVis = saturate(centerVal.r);
 
-    if (!dlssRR && !WaveActiveAllTrue(abs(centerVal.r - WaveReadLaneFirst(centerVal.r)) < 0.004f))
+    if (!dlssRR)
     {
         float3 centerN = DxrUnpackViewNormal(gpos.xy, isStereo);
-        // Contact hardening: tight 1px stride near occluder, wider 2px stride for distant soft penumbra
-        int stride = (centerVal.b > 0.32f && g_quality >= 1u) ? 2 : 1;
         float zTol = max(0.05f, centerZ * 0.022f);
         float invZTolSq = 1.0f / (zTol * zTol);
+        int2 maxCoord = int2(int(g_width) - 1, int(g_height) - 1);
 
         float sum = centerVal.r * 4.0f;
         float wSum = 4.0f;
 
+        // Dense 3x3 stride-1 core (zero checkerboard holes, razor-sharp contact shadows)
         [unroll]
         for (int dy = -1; dy <= 1; ++dy)
         {
@@ -338,7 +335,7 @@ void CSDenoise(uint3 id : SV_DispatchThreadID)
             {
                 if (dx == 0 && dy == 0)
                     continue;
-                int2 p = clamp(int2(id.xy) + int2(dx, dy) * stride, int2(0, 0), int2(int(g_width) - 1, int(g_height) - 1));
+                int2 p = clamp(int2(id.xy) + int2(dx, dy), int2(0, 0), maxCoord);
                 float4 np = posTex.Load(int3(p, 0));
                 if (np.z <= 0.005f)
                     continue;
@@ -348,6 +345,28 @@ void CSDenoise(uint3 id : SV_DispatchThreadID)
                 float wN = pow(saturate(dot(centerN, sN)), 8.0f);
                 float wK = (dx == 0 || dy == 0) ? 2.0f : 1.0f;
                 float w = wZ * wN * wK;
+                sum += rawTex.Load(int3(p, 0)).r * w;
+                wSum += w;
+            }
+        }
+
+        // Contact-hardening wide ring: add 4 cardinal +/-2px taps for soft penumbras or freshly disoccluded pixels
+        if (g_quality >= 1u && (centerVal.b > 0.22f || centerVal.a < 4.5f))
+        {
+            static const int2 kOuter[4] = { int2(-2, 0), int2(2, 0), int2(0, -2), int2(0, 2) };
+            float outerW = (centerVal.a < 4.5f) ? 1.5f : saturate((centerVal.b - 0.18f) * 3.0f);
+            [unroll]
+            for (uint oi = 0u; oi < 4u; ++oi)
+            {
+                int2 p = clamp(int2(id.xy) + kOuter[oi], int2(0, 0), maxCoord);
+                float4 np = posTex.Load(int3(p, 0));
+                if (np.z <= 0.005f)
+                    continue;
+                float dz = np.z - centerZ;
+                float wZ = exp(-(dz * dz) * invZTolSq);
+                float3 sN = DxrUnpackViewNormal(np.xy, isStereo);
+                float wN = pow(saturate(dot(centerN, sN)), 8.0f);
+                float w = wZ * wN * outerW;
                 sum += rawTex.Load(int3(p, 0)).r * w;
                 wSum += w;
             }
