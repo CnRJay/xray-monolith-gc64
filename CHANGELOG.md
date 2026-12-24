@@ -6,10 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
-## [Unreleased]
+## [1.0.8] - 2026-12-23
 
 **New**
-- The profiling build is now ProfiledDX11.exe, so it no longer replaces your normal game exe
+- The profiling build is now `ProfiledDX11.exe`, so it no longer replaces your normal game exe
 - Added aim sensitivity sliders for 1x, 2x, 4x, 8x and 16x zoom in Control -> Mouse
 - Your gun and its attachments are now see-through in True PIP scopes and fade out as you zoom in, with a Weapon Fade in Scope slider if you want the solid gun back
 - Added a Hide Weapon in Scope option to the PIP menu if you never want to see your gun in the scope
@@ -17,9 +17,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Added headings to the Advanced Graphics menu, so settings like Contact Shadows Strength are easier to find
 - Quality Preset in Advanced Graphics now has Off, Low, Medium, High and Ultra. Off turns every effect on the page off and uses your Screen Space Shaders and Atmospherics settings instead, and picking a preset shows what it changes before you apply it
 - Textures now load only as sharp as they look on your screen, so far away things use much less video memory with no visible difference
-- Uncompressed mod textures are now compressed in the background while you play and use about a quarter of the video memory from the next launch. Your mod files are not touched, and textures that would look worse are left alone. The copies are kept in appdata\textures_cache (up to 8 GB) and you can delete that folder at any time
+- Uncompressed mod textures are now compressed in the background while you play and use about a quarter of the video memory from the next launch. Your mod files are not touched, and textures that would look worse are left alone. The copies are kept in `appdata\textures_cache` (up to 8 GB) and you can delete that folder at any time
+- Switched DLSS to Transformer Preset K for sharper, cleaner upscaling
 
 **Fixes**
+- Big CPU and GPU performance gains across the render thread, occlusion culling, shadow and rain passes, and texture streaming
+- Overhauled Native Contact Shadows so held weapons and hands cast proper shadows and reset the default length to 1.0 to fix dark artifacts on guns and terrain
+- Fixed heavy ghosting and pixelated shading with DLSS and FSR upscaling
+- Fixed smeared and ghosting tree canopies with TAA
+- Fixed grass dancing and jittering when using FSR 3.1
+- Fixed mid-range stalker NPCs ghosting with DLSS, FSR and TAA
+- Fixed secondary and canted thermal sights not working properly under True PIP and upscaling
+- Fixed the player's own body shadow missing parts
+- Fixed typing in menus like the F7 item spawner triggering in-game character keybinds
+- Fixed NPCs sometimes getting stuck in frozen poses or being drawn with a half-updated pose
 - Fixed the game shrinking into the corner of a white or black screen with DLSS or FSR while holding some scopes and sights
 - Fixed True PIP scopes getting darker the more you zoom in
 - Fixed rain drops landing on the scope lens while you are indoors
@@ -28,7 +39,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed the shadow of the PDA and detectors floating in front of your body shadow
 - Fixed a crash when a mutant could not find a path to its target
 - Fixed a crash that could happen in menus after a window was closed
-- Fixed the Quality Preset in Advanced Graphics always jumping back to Custom after you pick one
+- Fixed a shutdown hang or crash when closing the game with DLSS/Streamline active
+- Fixed the Quality Preset in Advanced Graphics always jumping back to Custom or altering SSS 24 when Native Graphics is off
 - Fixed patches of ground staying dry with hard straight edges in the rain
 - Fixed saves taking minutes to load on big mod lists
 - Fixed a false freeze report in the log every time the game starts
@@ -39,7 +51,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed frozen water looking like smooth dark blue streaks with the SSS ice version, used with winter mods like Project INVERNO
 - Fixed a crash when an NPC takes over an enemy that is being removed
 - Fixed a crash that could happen after a script registers the same item twice
-- Fixed NPCs sometimes being drawn or hit with a half-updated pose
 - Fixed the player being listed as an online stalker for scripts
 - Textures sharpen faster after loading a save, turning around or fast travelling
 - Fixed some textures staying blurry when video memory runs low, everything in view now gets a little softer instead
@@ -47,13 +58,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed changes made right after picking a Quality Preset sometimes being lost
 - Fixed old contact shadows staying frozen on screen after turning Contact Shadows off
 - Fixed a close lamp missing its contact shadows when far lamps had taken all the slots
-- Fixed Local lighting for grass and details (r2_lights_details) doing nothing, it now lets lamps cast grass shadows when grass shadows are on
+- Fixed Local lighting for grass and details (`r2_lights_details`) doing nothing, it now lets lamps cast grass shadows when grass shadows are on
 - Fixed a small memory leak in binocular target markers
 - The log now says when an object loses its scripts after a script crash
-- Added get_motion_length for modders
+- Added `get_motion_length` for modders
 - Removed Native Global Illumination, it cost FPS without a visible difference
 - Removed Volumetric Rain, it made rain harder to see and cost FPS in storms. Your SSS rain settings now control the rain
-- Better performance with sun shadows and contact shadows
 
 ---
 
