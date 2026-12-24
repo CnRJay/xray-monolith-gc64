@@ -60,6 +60,7 @@ struct prefetch_event
     ALife::_OBJECT_ID id;
     bool hasAlifeObject;
     bool is_owned = false;
+    bool prefetch_only = false;
 };
 using prefetch_event_queue = xr_vector<prefetch_event>;
 using spawn_events_data_map = xr_unordered_flat_map<ALife::_OBJECT_ID, bool>;
@@ -270,6 +271,7 @@ public:
 	models_set* prefetched_models = nullptr;
 	xrSRWLock prefetch_lock;
     bool PostponedSpawn(ALife::_OBJECT_ID id);
+	void PrefetchModelAsync(LPCSTR visual_name);
 	void ProcessSpawnEvents();
 	static void ProcessPrefetchEvents(void* args);
 	void SortSpawnEventsQueue();

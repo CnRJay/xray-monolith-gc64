@@ -572,6 +572,49 @@ void CLevel::SortSpawnEventsQueue()
     std::stable_sort(queue.begin(), queue.end(), [this](const NET_Event& a, const NET_Event& b) { return SpawnEventCompare(a, b); });
 }
 
+void CLevel::PrefetchModelAsync(LPCSTR visual_name)
+{
+	if (!spawn_antifreeze || !g_bootComplete || closeSignal || !visual_name || !visual_name[0])
+		return;
+	if (!prefetch_events || !prefetched_models || !prefetch_thread_signal)
+		return;
+
+	string_path modelWithoutExtension;
+	xr_strcpy(modelWithoutExtension, visual_name);
+	xr_strlwr(modelWithoutExtension);
+	if (strext(modelWithoutExtension))
+		*strext(modelWithoutExtension) = 0;
+	if (!modelWithoutExtension[0] || xr_strcmp(modelWithoutExtension, ".ogf") == 0)
+		return;
+
+	const xr_string key(modelWithoutExtension);
+	{
+		xrSRWLockGuard g(prefetch_lock, true);
+		if (prefetched_models->find(key) != prefetched_models->end())
+			return;
+	}
+
+	{
+		xrSRWLockGuard g(prefetch_lock);
+		if (closeSignal || !prefetch_events || !prefetched_models)
+			return;
+		if (prefetched_models->find(key) != prefetched_models->end())
+			return;
+		// Cap pending background pre-warms so fast travel or dense hubs don't flood the queue
+		if (prefetch_events->size() >= 256)
+			return;
+
+		prefetch_event E;
+		E.models.insert(key);
+		E.id = ALife::INVALID_OBJECT_ID;
+		E.hasAlifeObject = false;
+		E.is_owned = false;
+		E.prefetch_only = true;
+		prefetch_events->push_back(std::move(E));
+	}
+	unpausePrefetchThreadSignal();
+}
+
 void CLevel::ProcessPrefetchEvents(void* args)
 {
     auto events = reinterpret_cast<spawn_and_prefetch_events*>(args);
@@ -648,6 +691,8 @@ void CLevel::ProcessPrefetchEvents(void* args)
             xrSRWLockGuard g(prefetch_lock);
             for (auto& E : saved_prefetch_events)
             {
+                if (E.prefetch_only)
+                    continue;
                 (E.is_owned ? spawn_events_owned : spawn_events)->queue.push_back(std::move(E.ev));
                 spawn_events_data->emplace(E.id, E.hasAlifeObject); // store compact 1-byte alife flag for ProcessSpawnEvents
             }
@@ -713,7 +758,23 @@ void CLevel::ProcessSpawnEvents()
 					m_pending_root_spawns.size() + m_pending_owned_spawns.size());
 			break;
 		}
-		const bool is_owned_event = m_pending_root_spawns.empty();
+		bool is_owned_event = m_pending_root_spawns.empty();
+		if (!is_owned_event && !m_pending_owned_spawns.empty())
+		{
+			// Drain owned items whose parent is already online before starting the next root NPC,
+			// so spawned NPCs immediately receive their weapons/equipment rather than waiting unarmed.
+			NET_Packet& peekP = data->P;
+			m_pending_owned_spawns.front().implication(peekP);
+			ALife::_OBJECT_ID peek_parent_id = ALife::INVALID_OBJECT_ID;
+			shared_str peek_section;
+			GetSpawnInfo(peekP, peek_parent_id, peek_section);
+			if (peek_parent_id != ALife::INVALID_OBJECT_ID)
+			{
+				CObject* parent = Objects.net_Find(peek_parent_id);
+				if (parent && !parent->getDestroy())
+					is_owned_event = true;
+			}
+		}
 		NET_Event E = std::move(is_owned_event ? m_pending_owned_spawns.front() : m_pending_root_spawns.front());
 		if (is_owned_event)
 			m_pending_owned_spawns.pop_front();

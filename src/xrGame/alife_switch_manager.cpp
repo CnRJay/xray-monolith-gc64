@@ -16,12 +16,12 @@
 #include "xrserver.h"
 #include "ai_space.h"
 #include "level_graph.h"
-
-#ifdef DEBUG
-#	include "level.h"
-#endif // DEBUG
+#include "level.h"
 
 using namespace ALife;
+
+int g_alife_switch_online_max = 3;
+BOOL g_alife_switch_prewarm = TRUE;
 
 struct remove_non_alife_controlled_predicate
 {
@@ -192,7 +192,46 @@ void CALifeSwitchManager::try_switch_online(CSE_ALifeDynamicObject* I)
 				Device.dwTimeGlobal,I->name_replace(),I->ID)
 		);
 #endif
+		if (Device.dwPrecacheFrame == 0 && graph().actor())
+		{
+			const float dist_sqr = graph().actor()->o_Position.distance_to_sqr(I->o_Position);
+
+#ifdef SPAWN_ANTIFREEZE
+			if (g_alife_switch_prewarm && g_pGameLevel)
+			{
+				const float online_d = online_distance();
+				const float prewarm_d = online_d + 30.f;
+				if (dist_sqr > online_d * online_d && dist_sqr <= prewarm_d * prewarm_d)
+				{
+					if (CSE_Visual* vis = I->visual())
+						Level().PrefetchModelAsync(vis->get_visual());
+					const size_t child_cap = _min<size_t>(I->children.size(), 16);
+					for (size_t ci = 0; ci < child_cap; ++ci)
+					{
+						if (CSE_ALifeDynamicObject* child = objects().object(I->children[ci], true))
+						{
+							if (CSE_Visual* cvis = child->visual())
+								Level().PrefetchModelAsync(cvis->get_visual());
+						}
+					}
+				}
+			}
+#endif
+
+			// Spread distant (>45m) squad/wave online switches across ticks to eliminate 150m switch_distance spikes;
+			// nearby spawns (<45m) and initial level loads (dwPrecacheFrame > 0) are never deferred.
+			if (g_alife_switch_online_max > 0 &&
+				m_online_switches_this_tick >= static_cast<u32>(g_alife_switch_online_max) &&
+				dist_sqr > (45.f * 45.f))
+			{
+				return;
+			}
+		}
+
 		I->try_switch_online();
+
+		if (I->m_bOnline)
+			++m_online_switches_this_tick;
 
 		if (!I->m_bOnline && !I->keep_saved_data_anyway())
 			I->clear_client_data();

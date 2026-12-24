@@ -24,11 +24,13 @@ protected:
 
 private:
 	OBJECT_VECTOR m_saved_chidren;
+	u32 m_online_switches_this_tick = 0;
 
 protected:
 	bool synchronize_location(CSE_ALifeDynamicObject* object);
 
 public:
+	void reset_online_switch_budget() { m_online_switches_this_tick = 0; }
 	void try_switch_online(CSE_ALifeDynamicObject* object);
 	void try_switch_offline(CSE_ALifeDynamicObject* object);
 	void switch_online(CSE_ALifeDynamicObject* object);
