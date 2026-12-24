@@ -19,6 +19,7 @@
 #include "alife_graph_registry.h"
 #include "graph_engine.h"
 #include "alife_monster_brain.h"
+#include "alife_world_engine.h"
 
 CALifeMonsterDetailPathManager::CALifeMonsterDetailPathManager(object_type* object)
 {
@@ -132,6 +133,20 @@ void CALifeMonsterDetailPathManager::actualize()
 
 	typedef GraphEngineSpace::CGameVertexParams CGameVertexParams;
 	CGameVertexParams temp = CGameVertexParams(object().m_tpaTerrain);
+	if (g_alife_overhaul && g_alife_danger_routing)
+	{
+		if (const CALifeSimulator* sim = ai().get_alife())
+		{
+			if (const CALifeWorldEngine* we = sim->get_world_engine())
+			{
+				const ALifeWorld::SRoutingProfile prof = we->build_routing_profile(&object().get_object());
+				temp.m_danger_weight = prof.danger_weight;
+				temp.m_combat_weight = prof.combat_weight;
+				temp.m_community_index = prof.community_index;
+				temp.m_is_mutant = prof.is_mutant;
+			}
+		}
+	}
 	bool failed =
 		!ai().graph_engine().search(
 			ai().game_graph(),
@@ -219,10 +234,21 @@ void CALifeMonsterDetailPathManager::update(const ALife::_TIME_ID& time_delta)
 
 void CALifeMonsterDetailPathManager::setup_current_speed()
 {
+	float base_speed;
 	if (ai().game_graph().vertex(object().get_object().m_tGraphID)->level_id() == ai().level_graph().level_id())
-		speed(object().m_fCurrentLevelGoingSpeed);
+		base_speed = object().m_fCurrentLevelGoingSpeed;
 	else
-		speed(object().m_fGoingSpeed);
+		base_speed = object().m_fGoingSpeed;
+
+	if (g_alife_overhaul && g_alife_danger_routing)
+	{
+		if (const CALifeSimulator* sim = ai().get_alife())
+		{
+			if (const CALifeWorldEngine* we = sim->get_world_engine())
+				base_speed *= we->compute_offline_speed_multiplier(&object().get_object());
+		}
+	}
+	speed(base_speed);
 }
 
 void CALifeMonsterDetailPathManager::follow_path(const ALife::_TIME_ID& time_delta)
@@ -256,15 +282,51 @@ void CALifeMonsterDetailPathManager::follow_path(const ALife::_TIME_ID& time_del
 		setup_current_speed();
 		float update_distance = (last_time_delta / ai().alife().time_manager().normal_time_factor()) * speed();
 
-		float distance_between = ai().game_graph().distance(object().get_object().m_tGraphID,
-		                                                    (GameGraph::_GRAPH_ID)m_path[m_path.size() - 2]);
+		const GameGraph::_GRAPH_ID cur_gv = object().get_object().m_tGraphID;
+		const GameGraph::_GRAPH_ID next_gv = (GameGraph::_GRAPH_ID)m_path[m_path.size() - 2];
+		float distance_between = ai().game_graph().distance(cur_gv, next_gv);
 		if (distance_between > (update_distance + m_walked_distance))
 		{
 			m_walked_distance += update_distance;
+
+			// Continuous offline movement on the active level: smoothly advance o_Position & snap
+			// m_tNodeID to the navmesh floor along the edge so squads walk cleanly across switch_distance
+			// instead of teleporting 100-250m per graph vertex hop.
+			if (g_alife_overhaul && g_alife_continuous_move && distance_between > EPS_S)
+			{
+				const CLevelGraph* lg = ai().get_level_graph();
+				const GameGraph::CVertex* v_cur = ai().game_graph().vertex(cur_gv);
+				const GameGraph::CVertex* v_next = ai().game_graph().vertex(next_gv);
+				if (lg && v_cur && v_next &&
+				    v_cur->level_id() == v_next->level_id() &&
+				    v_cur->level_id() == lg->level_id())
+				{
+					const float t = clampr(m_walked_distance / distance_between, 0.f, 1.f);
+					Fvector interp_pos;
+					interp_pos.lerp(v_cur->level_point(), v_next->level_point(), t);
+					if (lg->valid_vertex_position(interp_pos))
+					{
+						const u32 hint_node = lg->valid_vertex_id(object().get_object().m_tNodeID)
+							? object().get_object().m_tNodeID
+							: v_cur->level_vertex_id();
+						const u32 snapped = lg->vertex(hint_node, interp_pos);
+						if (lg->valid_vertex_id(snapped) && lg->is_accessible(snapped))
+						{
+							const Fvector snapped_pos = lg->vertex_position(snapped);
+							if (snapped_pos.distance_to_sqr(interp_pos) < (25.f * 25.f) &&
+							    _abs(snapped_pos.y - interp_pos.y) < 3.f)
+							{
+								object().get_object().m_tNodeID = snapped;
+								object().get_object().o_Position = snapped_pos;
+							}
+						}
+					}
+				}
+			}
 #ifdef DEBUG
 			object().m_fDistanceFromPoint	= m_walked_distance;
 			object().m_fDistanceToPoint		= distance_between;
-			object().m_tNextGraphID			= (GameGraph::_GRAPH_ID)m_path[m_path.size() - 2];
+			object().m_tNextGraphID			= next_gv;
 #endif
 			return;
 		}
