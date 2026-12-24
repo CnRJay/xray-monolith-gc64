@@ -356,6 +356,40 @@ extern float ps_r__ssaDISCARD_fade_k;
 extern int ps_r__mt_details;
 
 #if defined(USE_DX11) || defined(USE_DX12)
+void CDetailManager::gpu_SyncResidentMode()
+{
+	const bool wantResident = (hw_instancing && ps_r4_gpu_grass_cull && ps_r4_gpu_grass_resident && !objects.empty());
+	if (wantResident == m_gpu_resident_enabled)
+		return;
+
+	if (wantResident)
+	{
+		m_gpu_resident_enabled = true;
+		for (u32 i = 0; i < dm_cache_size; ++i)
+		{
+			Slot& S = cache_pool[i];
+			if (!S.empty && S.type == stReady && S.gpu_blocks.empty())
+				gpu_SlotUploadDecompressed(S);
+		}
+	}
+	else
+	{
+		m_gpu_resident_enabled = false;
+		for (u32 i = 0; i < dm_cache_size; ++i)
+		{
+			Slot& S = cache_pool[i];
+			S.gpu_blocks.clear_not_free();
+			S.gpu_block_cnt.clear_not_free();
+			ZeroMemory(S.gpu_part_counts, sizeof(S.gpu_part_counts));
+			ZeroMemory(S.gpu_part_min_scale, sizeof(S.gpu_part_min_scale));
+			ZeroMemory(S.gpu_part_max_scale, sizeof(S.gpu_part_max_scale));
+			S.gpu_spawn_alpha = 0.f;
+			S.frame = 0;
+		}
+		gpu_PoolReset();
+	}
+}
+
 void CDetailManager::gpu_PoolReset()
 {
 	xrCriticalSectionGuard guard(&m_gpu_pool_lock);
@@ -373,6 +407,8 @@ void CDetailManager::gpu_PoolReset()
 void CDetailManager::gpu_SlotFreeBlocks(Slot& S)
 {
 	ZeroMemory(S.gpu_part_counts, sizeof(S.gpu_part_counts));
+	ZeroMemory(S.gpu_part_min_scale, sizeof(S.gpu_part_min_scale));
+	ZeroMemory(S.gpu_part_max_scale, sizeof(S.gpu_part_max_scale));
 	S.gpu_spawn_alpha = 0.f;
 	S.gpu_block_cnt.clear_not_free();
 	if (S.gpu_blocks.empty())
@@ -405,6 +441,8 @@ void CDetailManager::gpu_PoolRetireUpTo(u32 completedFrame)
 void CDetailManager::gpu_SlotUploadDecompressed(Slot& S)
 {
 	ZeroMemory(S.gpu_part_counts, sizeof(S.gpu_part_counts));
+	ZeroMemory(S.gpu_part_min_scale, sizeof(S.gpu_part_min_scale));
+	ZeroMemory(S.gpu_part_max_scale, sizeof(S.gpu_part_max_scale));
 	S.gpu_blocks.clear_not_free();
 	S.gpu_block_cnt.clear_not_free();
 	S.gpu_spawn_alpha = (RDEVICE.dwPrecacheFrame > 0) ? 1.f : 0.f;
@@ -434,12 +472,16 @@ void CDetailManager::gpu_SlotUploadDecompressed(Slot& S)
 
 		const u32 objBits = sp.id & 0x3FFFu;
 		const u32 itemCnt = u32(sp.items.size());
+		float minS = flt_max;
+		float maxS = 0.f;
 		for (u32 itemIdx = 0; itemIdx < itemCnt; ++itemIdx)
 		{
 			const SlotItem& item = *sp.items[itemIdx];
 			const u32 baseVis = item.vis_ID < 3u ? item.vis_ID : 0u;
 			if (S.gpu_part_counts[sp_id][baseVis] < u16(-1))
 				++S.gpu_part_counts[sp_id][baseVis];
+			if (item.scale < minS) minS = item.scale;
+			if (item.scale > maxS) maxS = item.scale;
 
 			if (inBlk == kResidentBlockSize)
 			{
@@ -454,6 +496,11 @@ void CDetailManager::gpu_SlotUploadDecompressed(Slot& S)
 			dst.instances[inBlk].alpha = 65535u;
 			dst.meta[inBlk] = objBits | (baseVis << 14u) | ((itemIdx & 0xFFFFu) << 16u);
 			++inBlk;
+		}
+		if (itemCnt > 0)
+		{
+			S.gpu_part_min_scale[sp_id] = (minS <= maxS) ? minS : 0.f;
+			S.gpu_part_max_scale[sp_id] = maxS;
 		}
 	}
 	if (inBlk > 0)
@@ -581,7 +628,7 @@ void CDetailManager::UpdateVisibleM()
 	RDEVICE.Statistic->RenderDUMP_DT_VIS.Begin();
 
 #if defined(USE_DX11) || defined(USE_DX12)
-	const bool useResidentPath = (hw_instancing && ps_r4_gpu_grass_cull && ps_r4_gpu_grass_resident && !objects.empty());
+	const bool useResidentPath = m_gpu_resident_enabled;
 	if (useResidentPath)
 	{
 		const u32 nObj = u32(objects.size());
@@ -728,8 +775,8 @@ void CDetailManager::UpdateVisibleM()
 						const CDetail* Dobj = objects[objId];
 						const float R = Dobj->bv_sphere.R;
 						const float Rq_drcp = R * R * dist_sq_rcp * ssaScale;
-						const float maxScale = Dobj->m_fMaxScale * 0.9f * ps_current_detail_height * alpha_i;
-						const float minScale = Dobj->m_fMinScale * 0.5f * ps_current_detail_height * alpha_i;
+						const float maxScale = S.gpu_part_max_scale[sp_id] * alpha_i * 1.001f;
+						const float minScale = S.gpu_part_min_scale[sp_id] * alpha_i * 0.999f;
 						const float maxSsa = noScale ? maxScale : (maxScale * maxScale * Rq_drcp);
 						if (maxSsa < r_ssaDISCARD)
 							continue;
@@ -1158,6 +1205,9 @@ void __stdcall CDetailManager::MT_CALC()
 		int s_z = iFloor(EYE.z / dm_slot_size + .5f);
 
 		RDEVICE.Statistic->RenderDUMP_DT_Cache.Begin();
+#if defined(USE_DX11) || defined(USE_DX12)
+		gpu_SyncResidentMode();
+#endif
 		cache_Update(s_x, s_z, EYE, dm_max_decompress);
 		RDEVICE.Statistic->RenderDUMP_DT_Cache.End();
 

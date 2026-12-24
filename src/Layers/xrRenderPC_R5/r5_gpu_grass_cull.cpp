@@ -268,15 +268,17 @@ bool CGpuGrassCuller::EnsureResidentPoolBuffers(ID3D12GraphicsCommandList* cmd, 
 bool CGpuGrassCuller::UploadResidentBlocks(
 	const CDetailManager::SResidentBlockUpload* uploads,
 	u32 uploadCount,
-	u32 requiredBlockCount)
+	u32 requiredBlockCount,
+	xr_vector<CDetailManager::SResidentBlockUpload>* failedOut)
 {
 	auto& dev = xrDX12::CDx12Device::Instance();
 	ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
-	if (!dev.IsFrameActive() || !cmd)
+	if (!dev.IsFrameActive() || !cmd || !EnsureResidentPoolBuffers(cmd, requiredBlockCount))
+	{
+		if (failedOut && uploads && uploadCount > 0)
+			failedOut->insert(failedOut->end(), uploads, uploads + uploadCount);
 		return false;
-
-	if (!EnsureResidentPoolBuffers(cmd, requiredBlockCount))
-		return false;
+	}
 	if (!uploads || uploadCount == 0)
 		return true;
 
@@ -284,16 +286,91 @@ bool CGpuGrassCuller::UploadResidentBlocks(
 	const uint32_t frameSlot = dev.GetFrameIndex();
 	constexpr u64 kInstStride = CDetailManager::hw_InstanceStride;
 	constexpr u64 kBlkElems = CDetailManager::kResidentBlockSize;
+	constexpr u32 kMaxRunBlocks = 256u;
 
+	xr_vector<u32> order;
+	order.reserve(uploadCount);
 	for (u32 i = 0; i < uploadCount; ++i)
 	{
-		const auto& u = uploads[i];
-		if (u.count == 0 || u.poolBlockId >= m_poolBlockCap)
-			continue;
-		const u64 cnt = std::min<u64>(u.count, kBlkElems);
-		m_poolInstBuf->UploadDataRange(cmd, frameSlot, u64(u.poolBlockId) * kBlkElems * kInstStride, u.instances, cnt * kInstStride);
-		m_poolMetaBuf->UploadDataRange(cmd, frameSlot, u64(u.poolBlockId) * kBlkElems * sizeof(u32), u.meta, cnt * sizeof(u32));
+		if (uploads[i].count > 0 && uploads[i].poolBlockId < m_poolBlockCap)
+			order.push_back(i);
 	}
+	if (order.empty())
+		return true;
+
+	if (order.size() > 1)
+	{
+		std::stable_sort(order.begin(), order.end(),
+			[uploads](u32 a, u32 b) { return uploads[a].poolBlockId < uploads[b].poolBlockId; });
+	}
+
+	m_poolInstBuf->TransitionTo(cmd, D3D12_RESOURCE_STATE_COPY_DEST);
+	m_poolMetaBuf->TransitionTo(cmd, D3D12_RESOURCE_STATE_COPY_DEST);
+	dev.FlushBarriers(cmd);
+
+	auto& alloc = xrDX12::CDx12Allocator::Instance();
+	const size_t n = order.size();
+	size_t idx = 0;
+	while (idx < n)
+	{
+		const u32 firstBlock = uploads[order[idx]].poolBlockId;
+		size_t runEnd = idx + 1;
+		while (runEnd < n && (runEnd - idx) < kMaxRunBlocks &&
+			uploads[order[runEnd]].poolBlockId == firstBlock + u32(runEnd - idx))
+		{
+			++runEnd;
+		}
+
+		const u32 runBlocks = u32(runEnd - idx);
+		const u64 instBytes = (runBlocks == 1u)
+			? (std::min<u64>(uploads[order[idx]].count, kBlkElems) * kInstStride)
+			: (u64(runBlocks) * kBlkElems * kInstStride);
+		const u64 metaBytes = (runBlocks == 1u)
+			? (std::min<u64>(uploads[order[idx]].count, kBlkElems) * sizeof(u32))
+			: (u64(runBlocks) * kBlkElems * sizeof(u32));
+
+		const auto instSlice = alloc.AllocateUpload(frameSlot, instBytes, 16);
+		const auto metaSlice = alloc.AllocateUpload(frameSlot, metaBytes, 16);
+		if (!instSlice.IsValid() || !metaSlice.IsValid())
+		{
+			if (failedOut)
+			{
+				for (size_t k = idx; k < n; ++k)
+					failedOut->push_back(uploads[order[k]]);
+			}
+			m_poolInstBuf->TransitionTo(cmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+			m_poolMetaBuf->TransitionTo(cmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+			return false;
+		}
+
+		if (runBlocks == 1u)
+		{
+			const auto& u = uploads[order[idx]];
+			std::memcpy(instSlice.cpuPtr, u.instances, size_t(instBytes));
+			std::memcpy(metaSlice.cpuPtr, u.meta, size_t(metaBytes));
+		}
+		else
+		{
+			auto* dstInst = static_cast<u8*>(instSlice.cpuPtr);
+			auto* dstMeta = static_cast<u8*>(metaSlice.cpuPtr);
+			for (u32 b = 0; b < runBlocks; ++b)
+			{
+				const auto& u = uploads[order[idx + b]];
+				std::memcpy(dstInst + u64(b) * kBlkElems * kInstStride, u.instances, size_t(kBlkElems * kInstStride));
+				std::memcpy(dstMeta + u64(b) * kBlkElems * sizeof(u32), u.meta, size_t(kBlkElems * sizeof(u32)));
+			}
+		}
+
+		const u64 dstInstOff = u64(firstBlock) * kBlkElems * kInstStride;
+		const u64 dstMetaOff = u64(firstBlock) * kBlkElems * sizeof(u32);
+		cmd->CopyBufferRegion(m_poolInstBuf->GetResource(), dstInstOff, instSlice.resource, instSlice.offset, instBytes);
+		cmd->CopyBufferRegion(m_poolMetaBuf->GetResource(), dstMetaOff, metaSlice.resource, metaSlice.offset, metaBytes);
+
+		idx = runEnd;
+	}
+
+	m_poolInstBuf->TransitionTo(cmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+	m_poolMetaBuf->TransitionTo(cmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 	return true;
 }
 

@@ -220,6 +220,8 @@ public:
 		xr_vector<u32> gpu_blocks;              // resident GPU pool block IDs (64 instances/block)
 		xr_vector<u16> gpu_block_cnt;           // valid instance count per block (1..64)
 		u16 gpu_part_counts[dm_obj_in_slot][3]; // [sp_id][baseVisId] counts for O(1) CPU bucket sizing
+		float gpu_part_min_scale[dm_obj_in_slot]; // exact min uploaded item.scale per slot part
+		float gpu_part_max_scale[dm_obj_in_slot]; // exact max uploaded item.scale per slot part
 		float gpu_spawn_alpha;                  // smooth 0..1 fade-in alpha for streamed/revealed slots
 #endif
 
@@ -233,6 +235,8 @@ public:
 			hidden = false;
 #if defined(USE_DX11) || defined(USE_DX12)
 			ZeroMemory(gpu_part_counts, sizeof(gpu_part_counts));
+			ZeroMemory(gpu_part_min_scale, sizeof(gpu_part_min_scale));
+			ZeroMemory(gpu_part_max_scale, sizeof(gpu_part_max_scale));
 			gpu_spawn_alpha = 0.f;
 #endif
 		}
@@ -405,13 +409,17 @@ public:
 	xr_vector<SResidentActiveBlock> m_res_active_blocks;
 	xr_vector<u32> m_res_bucket_max_counts;
 	xr_vector<float> m_res_obj_radii;
+	bool m_gpu_resident_enabled = false;
 	bool m_res_snapshot_valid = false;
+	bool m_res_frame_active = false;
+	bool m_gpu_cull_frame_active = false;
 	bool m_res_no_scale = false;
 	float m_res_ssa_discard = 0.f;
 	float m_res_ssa_cheap = 0.f;
 	float m_res_fade_start_ssa = 0.f;
 	float m_res_ssa_discard_exp = 1.f;
 
+	void gpu_SyncResidentMode();
 	void gpu_PoolReset();
 	void gpu_SlotFreeBlocks(Slot& S);
 	void gpu_SlotUploadDecompressed(Slot& S);

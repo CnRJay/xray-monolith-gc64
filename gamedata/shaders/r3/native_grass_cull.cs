@@ -279,6 +279,10 @@ void CSCullGrass(uint3 tid : SV_DispatchThreadID)
     {
         u_culledInstances[dstMeta.dstBase + localSlot] = inst;
     }
+    else
+    {
+        u_indirectArgs.InterlockedMin(targetBucket * 20u + 4u, dstMeta.srcCount);
+    }
 }
 
 // Entry 3: GPU-resident 64-instance block culler (1 threadgroup = 1 resident 64-tuft block)
@@ -400,5 +404,9 @@ void CSCullGrassResident(uint3 groupID : SV_GroupID, uint3 localID : SV_GroupThr
     if (localSlot < dstMeta.srcCount)
     {
         u_culledInstances[dstMeta.dstBase + localSlot] = inst;
+    }
+    else
+    {
+        u_indirectArgs.InterlockedMin(targetBucket * 20u + 4u, dstMeta.srcCount);
     }
 }

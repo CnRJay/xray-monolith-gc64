@@ -60,7 +60,8 @@ public:
 	bool UploadResidentBlocks(
 		const CDetailManager::SResidentBlockUpload* uploads,
 		u32 uploadCount,
-		u32 requiredBlockCount);
+		u32 requiredBlockCount,
+		xr_vector<CDetailManager::SResidentBlockUpload>* failedOut = nullptr);
 
 	bool DispatchResident(
 		const CDetailManager::SResidentActiveBlock* activeBlocks,

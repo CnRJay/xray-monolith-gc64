@@ -8,6 +8,16 @@
 void CDetailManager::cache_Initialize()
 {
 #if defined(USE_DX11) || defined(USE_DX12)
+	for (u32 i = 0; i < dm_cache_size; ++i)
+	{
+		Slot& S = cache_pool[i];
+		S.gpu_blocks.clear_not_free();
+		S.gpu_block_cnt.clear_not_free();
+		ZeroMemory(S.gpu_part_counts, sizeof(S.gpu_part_counts));
+		ZeroMemory(S.gpu_part_min_scale, sizeof(S.gpu_part_min_scale));
+		ZeroMemory(S.gpu_part_max_scale, sizeof(S.gpu_part_max_scale));
+		S.gpu_spawn_alpha = 0.f;
+	}
 	gpu_PoolReset();
 #endif
 	// Centroid
@@ -71,7 +81,8 @@ void CDetailManager::cache_Task(int gx, int gz, Slot* D)
 	D->frame = 0;
 	D->hidden = false;
 #if defined(USE_DX11) || defined(USE_DX12)
-	gpu_SlotFreeBlocks(*D);
+	if (hw_instancing)
+		gpu_SlotFreeBlocks(*D);
 #endif
 	for (u32 i = 0; i < dm_obj_in_slot; i++)
 	{
