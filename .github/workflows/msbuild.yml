@@ -52,6 +52,16 @@ jobs:
             _build/_game/bin_dbg/x64/Release/*.lib
             _build/_game/bin_dbg/x64/Release/*.pdb
             _build/lib/ReleaseR4
+            src/3rd party/luajit-2/src/lj_vm.obj
+            src/3rd party/luajit-2/src/lj_bcdef.h
+            src/3rd party/luajit-2/src/lj_ffdef.h
+            src/3rd party/luajit-2/src/lj_libdef.h
+            src/3rd party/luajit-2/src/lj_recdef.h
+            src/3rd party/luajit-2/src/lj_folddef.h
+            src/3rd party/luajit-2/src/jit/vmdef.lua
+            src/3rd party/luajit-2/src/host/minilua.exe
+            src/3rd party/luajit-2/src/host/buildvm.exe
+            src/3rd party/luajit-2/src/host/buildvm_arch.h
           key: msbuild-dx11-v2-${{ hashFiles('src/Common.props', 'src/**/*.vcxproj') }}-${{ github.sha }}
           restore-keys: |
             msbuild-dx11-v2-${{ hashFiles('src/Common.props', 'src/**/*.vcxproj') }}-
@@ -91,9 +101,29 @@ jobs:
                                   oldest_art = mt
                           except OSError:
                               pass
+              luajit_gen = [
+                  pathlib.Path("src/3rd party/luajit-2/src/lj_vm.obj"),
+                  pathlib.Path("src/3rd party/luajit-2/src/lj_bcdef.h"),
+                  pathlib.Path("src/3rd party/luajit-2/src/lj_ffdef.h"),
+                  pathlib.Path("src/3rd party/luajit-2/src/lj_libdef.h"),
+                  pathlib.Path("src/3rd party/luajit-2/src/lj_recdef.h"),
+                  pathlib.Path("src/3rd party/luajit-2/src/lj_folddef.h"),
+                  pathlib.Path("src/3rd party/luajit-2/src/jit/vmdef.lua"),
+                  pathlib.Path("src/3rd party/luajit-2/src/host/minilua.exe"),
+                  pathlib.Path("src/3rd party/luajit-2/src/host/buildvm.exe"),
+                  pathlib.Path("src/3rd party/luajit-2/src/host/buildvm_arch.h"),
+              ]
+              for p in luajit_gen:
+                  try:
+                      if p.exists():
+                          mt = p.stat().st_mtime
+                          if mt < oldest_art:
+                              oldest_art = mt
+                  except OSError:
+                      pass
               base_mtime = min(oldest_art, now) - 120.0
 
-              tracked = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0")
+              tracked = subprocess.check_output(["git", "ls-files", "--recurse-submodules", "-z"]).split(b"\0")
               for raw in tracked:
                   if not raw:
                       continue
@@ -184,6 +214,16 @@ jobs:
             _build/_game/bin_dbg/x64/Profiled*/*.lib
             _build/_game/bin_dbg/x64/Profiled*/*.pdb
             _build/lib/ProfiledDX11
+            src/3rd party/luajit-2/src/lj_vm.obj
+            src/3rd party/luajit-2/src/lj_bcdef.h
+            src/3rd party/luajit-2/src/lj_ffdef.h
+            src/3rd party/luajit-2/src/lj_libdef.h
+            src/3rd party/luajit-2/src/lj_recdef.h
+            src/3rd party/luajit-2/src/lj_folddef.h
+            src/3rd party/luajit-2/src/jit/vmdef.lua
+            src/3rd party/luajit-2/src/host/minilua.exe
+            src/3rd party/luajit-2/src/host/buildvm.exe
+            src/3rd party/luajit-2/src/host/buildvm_arch.h
           key: msbuild-profileddx11-v2-${{ hashFiles('src/Common.props', 'src/**/*.vcxproj') }}-${{ github.sha }}
           restore-keys: |
             msbuild-profileddx11-v2-${{ hashFiles('src/Common.props', 'src/**/*.vcxproj') }}-
@@ -226,9 +266,29 @@ jobs:
                                   oldest_art = mt
                           except OSError:
                               pass
+              luajit_gen = [
+                  pathlib.Path("src/3rd party/luajit-2/src/lj_vm.obj"),
+                  pathlib.Path("src/3rd party/luajit-2/src/lj_bcdef.h"),
+                  pathlib.Path("src/3rd party/luajit-2/src/lj_ffdef.h"),
+                  pathlib.Path("src/3rd party/luajit-2/src/lj_libdef.h"),
+                  pathlib.Path("src/3rd party/luajit-2/src/lj_recdef.h"),
+                  pathlib.Path("src/3rd party/luajit-2/src/lj_folddef.h"),
+                  pathlib.Path("src/3rd party/luajit-2/src/jit/vmdef.lua"),
+                  pathlib.Path("src/3rd party/luajit-2/src/host/minilua.exe"),
+                  pathlib.Path("src/3rd party/luajit-2/src/host/buildvm.exe"),
+                  pathlib.Path("src/3rd party/luajit-2/src/host/buildvm_arch.h"),
+              ]
+              for p in luajit_gen:
+                  try:
+                      if p.exists():
+                          mt = p.stat().st_mtime
+                          if mt < oldest_art:
+                              oldest_art = mt
+                  except OSError:
+                      pass
               base_mtime = min(oldest_art, now) - 120.0
 
-              tracked = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0")
+              tracked = subprocess.check_output(["git", "ls-files", "--recurse-submodules", "-z"]).split(b"\0")
               for raw in tracked:
                   if not raw:
                       continue
