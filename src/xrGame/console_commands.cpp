@@ -3458,6 +3458,15 @@ void CCC_RegisterCommands()
 	extern float g_ai_anim_lean_strength;
 	CMD4(CCC_Float, "ai_anim_lean_strength", &g_ai_anim_lean_strength, 0.0f, 2.0f);
 
+	extern int g_alife_switch_online_max;
+	CMD4(CCC_Integer, "alife_switch_online_max", &g_alife_switch_online_max, 0, 64);
+
+	extern BOOL g_alife_switch_prewarm;
+	CMD4(CCC_Integer, "alife_switch_prewarm", &g_alife_switch_prewarm, 0, 1);
+
+	extern BOOL g_cam_stair_smooth;
+	CMD4(CCC_Integer, "cam_stair_smooth", &g_cam_stair_smooth, 0, 1);
+
 #ifdef DEBUG
 	extern BOOL g_debug_doors;
 	CMD4(CCC_Integer, "ai_debug_doors", &g_debug_doors, 0, 1);

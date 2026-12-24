@@ -42,14 +42,14 @@ void CPHInterpolation::UpdateRotations()
 
 void CPHInterpolation::InterpolatePosition(Fvector& pos)
 {
-	pos.lerp(qPositions[0], qPositions[1], ph_world->m_frame_time / fixed_step);
+	const float t = (fixed_step > EPS_S) ? clampr(float(ph_world->m_frame_time / fixed_step), 0.f, 1.f) : 1.f;
+	pos.lerp(qPositions[0], qPositions[1], t);
 }
 
 void CPHInterpolation::InterpolateRotation(Fmatrix& rot)
 {
 	Fquaternion q;
-	float t = ph_world->m_frame_time / fixed_step;
-	VERIFY(t >= 0.f && t <= 1.f);
+	const float t = (fixed_step > EPS_S) ? clampr(float(ph_world->m_frame_time / fixed_step), 0.f, 1.f) : 1.f;
 	q.slerp(qRotations[0], qRotations[1], t);
 	rot.rotation(q);
 }
