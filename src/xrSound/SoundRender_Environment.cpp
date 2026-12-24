@@ -53,8 +53,10 @@ void CSoundRender_Environment::lerp(CSoundRender_Environment& A, CSoundRender_En
 {
 	float fi = 1.f - f;
 
+	version = _max(A.version, B.version);
 	Room = fi * A.Room + f * B.Room;
 	RoomHF = fi * A.RoomHF + f * B.RoomHF;
+	RoomLF = fi * A.RoomLF + f * B.RoomLF;
 	RoomRolloffFactor = fi * A.RoomRolloffFactor + f * B.RoomRolloffFactor;
 	DecayTime = fi * A.DecayTime + f * B.DecayTime;
 	DecayHFRatio = fi * A.DecayHFRatio + f * B.DecayHFRatio;
