@@ -9,15 +9,34 @@
 #include "stdafx.h"
 #include "alife_human_object_handler.h"
 #include "xrServer_Objects_ALife_Monsters.h"
+#include "ai_space.h"
+#include "alife_simulator.h"
+#include "alife_world_engine.h"
 
 u16 CALifeHumanObjectHandler::get_available_ammo_count(const CSE_ALifeItemWeapon* weapon, ALife::OBJECT_VECTOR& objects)
 {
+	if (g_alife_overhaul)
+	{
+		if (const CALifeSimulator* sim = ai().get_alife())
+		{
+			if (const CALifeWorldEngine* we = sim->get_world_engine())
+				return we->count_available_ammo(&object(), weapon);
+		}
+	}
 	return (0);
 }
 
 u16 CALifeHumanObjectHandler::get_available_ammo_count(const CSE_ALifeItemWeapon* weapon, ALife::ITEM_P_VECTOR& items,
                                                        ALife::OBJECT_VECTOR* objects)
 {
+	if (g_alife_overhaul)
+	{
+		if (const CALifeSimulator* sim = ai().get_alife())
+		{
+			if (const CALifeWorldEngine* we = sim->get_world_engine())
+				return we->count_available_ammo(&object(), weapon);
+		}
+	}
 	return (0);
 }
 
@@ -90,11 +109,27 @@ void CALifeHumanObjectHandler::process_items()
 
 CSE_ALifeDynamicObject* CALifeHumanObjectHandler::best_detector()
 {
+	if (g_alife_overhaul)
+	{
+		if (const CALifeSimulator* sim = ai().get_alife())
+		{
+			if (const CALifeWorldEngine* we = sim->get_world_engine())
+				return we->find_best_detector(&object());
+		}
+	}
 	return (0);
 }
 
 CSE_ALifeItemWeapon* CALifeHumanObjectHandler::best_weapon()
 {
+	if (g_alife_overhaul)
+	{
+		if (const CALifeSimulator* sim = ai().get_alife())
+		{
+			if (const CALifeWorldEngine* we = sim->get_world_engine())
+				return we->find_best_weapon(&object());
+		}
+	}
 	return (0);
 }
 

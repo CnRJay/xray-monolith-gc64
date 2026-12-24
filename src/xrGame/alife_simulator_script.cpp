@@ -18,6 +18,7 @@
 #include "alife_spawn_registry.h"
 #include "alife_schedule_registry.h"
 #include "alife_registry_container.h"
+#include "alife_world_engine.h"
 #include "xrServer.h"
 #include "level.h"
 #include "game_graph.h"
@@ -680,6 +681,60 @@ xr_vector<ALife::_OBJECT_ID>& get_children(const CALifeSimulator *self, CSE_Abst
 	return object->children;
 }
 
+float alife_get_vertex_danger(const CALifeSimulator* self, u32 game_vertex_id)
+{
+	const CALifeWorldEngine* we = self ? self->get_world_engine() : nullptr;
+	return we ? we->get_vertex_danger(static_cast<GameGraph::_GRAPH_ID>(game_vertex_id)) : 0.f;
+}
+
+float alife_get_vertex_combat_heat(const CALifeSimulator* self, u32 game_vertex_id)
+{
+	const CALifeWorldEngine* we = self ? self->get_world_engine() : nullptr;
+	return we ? we->get_vertex_combat_heat(static_cast<GameGraph::_GRAPH_ID>(game_vertex_id)) : 0.f;
+}
+
+float alife_get_vertex_corpse_scent(const CALifeSimulator* self, u32 game_vertex_id)
+{
+	const CALifeWorldEngine* we = self ? self->get_world_engine() : nullptr;
+	return we ? we->get_vertex_corpse_scent(static_cast<GameGraph::_GRAPH_ID>(game_vertex_id)) : 0.f;
+}
+
+void alife_add_vertex_danger(const CALifeSimulator* self, u32 game_vertex_id, float amount, bool is_mutant)
+{
+	if (CALifeWorldEngine* we = self ? self->get_world_engine() : nullptr)
+		we->add_vertex_danger(static_cast<GameGraph::_GRAPH_ID>(game_vertex_id), amount, is_mutant);
+}
+
+float alife_get_entity_combat_power(const CALifeSimulator* self, ALife::_OBJECT_ID id)
+{
+	const CALifeWorldEngine* we = self ? self->get_world_engine() : nullptr;
+	return we ? we->evaluate_entity_power(id) : 0.f;
+}
+
+float alife_get_squad_combat_power(const CALifeSimulator* self, ALife::_OBJECT_ID squad_id)
+{
+	const CALifeWorldEngine* we = self ? self->get_world_engine() : nullptr;
+	return we ? we->evaluate_squad_power(squad_id) : 0.f;
+}
+
+void alife_set_squad_autonomy(const CALifeSimulator* self, ALife::_OBJECT_ID squad_id, bool enabled)
+{
+	if (CALifeWorldEngine* we = self ? self->get_world_engine() : nullptr)
+		we->set_squad_autonomy(squad_id, enabled);
+}
+
+bool alife_get_squad_autonomy(const CALifeSimulator* self, ALife::_OBJECT_ID squad_id)
+{
+	const CALifeWorldEngine* we = self ? self->get_world_engine() : nullptr;
+	return we ? we->get_squad_autonomy(squad_id) : true;
+}
+
+u32 alife_get_recent_event_count(const CALifeSimulator* self)
+{
+	const CALifeWorldEngine* we = self ? self->get_world_engine() : nullptr;
+	return we ? we->get_recent_event_count() : 0u;
+}
+
 #pragma optimize("s",on)
 void CALifeSimulator::script_register(lua_State* L)
 {
@@ -752,6 +807,17 @@ void CALifeSimulator::script_register(lua_State* L)
 		.def("objects_iter", &alife_object_iter)
 		.def("objects_without_actor_iter", &alife_object_without_actor_iter)*/
 		.def("max_id", &alife_max_id)
+
+		// NextRay A-Life world field, gear combat power & squad autonomy API
+		.def("get_vertex_danger", &alife_get_vertex_danger)
+		.def("get_vertex_combat_heat", &alife_get_vertex_combat_heat)
+		.def("get_vertex_corpse_scent", &alife_get_vertex_corpse_scent)
+		.def("add_vertex_danger", &alife_add_vertex_danger)
+		.def("get_entity_combat_power", &alife_get_entity_combat_power)
+		.def("get_squad_combat_power", &alife_get_squad_combat_power)
+		.def("set_squad_autonomy", &alife_set_squad_autonomy)
+		.def("get_squad_autonomy", &alife_get_squad_autonomy)
+		.def("get_recent_event_count", &alife_get_recent_event_count)
 
 		, def("alife", &alife)
 	];
