@@ -1635,4 +1635,7 @@
 	<string id="ui_mm_reflex_param_w_desc">
 		<text>Назначение зависит от установленного шейдера коллиматорного прицела. Диапазон: от 0 до 1000. По умолчанию: 0.</text>
 	</string>
+	<string id="ui_mm_lst_renderer_r5">
+		<text>DirectX 12 (R5)</text>
+	</string>
 </string_table>

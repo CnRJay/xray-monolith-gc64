@@ -1,6 +1,6 @@
 #pragma once
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 
 #include <atomic>
 #include <condition_variable>
@@ -21,8 +21,14 @@ public:
 
 	// Points path at the compressed copy of that file, if there is an up-to-date one
 	bool Redirect(string_path& path);
+#if defined(USE_DX11)
 	// Same for textures that are not streamed: the finished texture, or null
 	ID3D11Texture2D* Load(LPCSTR path, int skipTopMips, bool staging, u32& outBytes);
+#endif
+#if defined(USE_DX12)
+	// Same for textures that are not streamed on DX12: reads the cached BC7 DDS bytes into outBytes
+	bool LoadBytes(LPCSTR path, std::vector<u8>& outBytes);
+#endif
 	// Queues the DDS file at path when it is uncompressed. dds: at least its header
 	void Consider(LPCSTR path, LPCSTR name, const void* dds, size_t size);
 	void Shutdown();
@@ -59,4 +65,4 @@ private:
 	std::atomic<bool> m_stop{ false };
 };
 
-#endif // USE_DX11
+#endif // USE_DX11 || USE_DX12

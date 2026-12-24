@@ -1,10 +1,14 @@
 #include "stdafx.h"
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 
 #include "r4_texture_compressor.h"
+#if defined(USE_DX11)
 #include "r4_texture_streamer.h"
 #include "r4_image_io.h"
+#else
+#include "../xrRenderPC_R5/r5_texture_streamer.h"
+#endif
 #include "bc7_encoder.h"
 #include "../xrRender/xrRender_console.h"
 
@@ -77,9 +81,52 @@ namespace
 		xr_strcpy(lower, name);
 		xr_strlwr(lower);
 		int boost;
+#if defined(USE_DX12)
+		addMips = CTextureStreamerDX12::IsStreamableName(lower, boost);
+#else
 		addMips = CTextureStreamer::IsStreamableName(lower, boost);
+#endif
 		return addMips || (strncmp(lower, "ui\\", 3) == 0 && !strstr(lower, "font"));
 	}
+
+#if defined(USE_DX12)
+	void ResizeRGBA8Box(const u8* src, u32 srcW, u32 srcH, u8* dst, u32 dstW, u32 dstH)
+	{
+		if (!src || !dst || srcW == 0 || srcH == 0 || dstW == 0 || dstH == 0)
+			return;
+		const float scaleX = float(srcW) / float(dstW);
+		const float scaleY = float(srcH) / float(dstH);
+		for (u32 dy = 0; dy < dstH; ++dy)
+		{
+			const u32 y0 = u32(dy * scaleY);
+			const u32 y1 = std::min(srcH, std::max(y0 + 1u, u32((dy + 1u) * scaleY)));
+			for (u32 dx = 0; dx < dstW; ++dx)
+			{
+				const u32 x0 = u32(dx * scaleX);
+				const u32 x1 = std::min(srcW, std::max(x0 + 1u, u32((dx + 1u) * scaleX)));
+				u32 sumR = 0, sumG = 0, sumB = 0, sumA = 0, count = 0;
+				for (u32 sy = y0; sy < y1; ++sy)
+				{
+					const u8* row = src + size_t(sy) * srcW * 4u;
+					for (u32 sx = x0; sx < x1; ++sx)
+					{
+						sumR += row[sx * 4u + 0u];
+						sumG += row[sx * 4u + 1u];
+						sumB += row[sx * 4u + 2u];
+						sumA += row[sx * 4u + 3u];
+						++count;
+					}
+				}
+				u8* out = dst + (size_t(dy) * dstW + dx) * 4u;
+				const u32 denom = std::max(1u, count);
+				out[0] = u8(sumR / denom);
+				out[1] = u8(sumG / denom);
+				out[2] = u8(sumB / denom);
+				out[3] = u8(sumA / denom);
+			}
+		}
+	}
+#endif
 }
 
 CTextureCompressor& CTextureCompressor::Instance()
@@ -147,6 +194,7 @@ bool CTextureCompressor::Redirect(string_path& path)
 	return true;
 }
 
+#if defined(USE_DX11)
 ID3D11Texture2D* CTextureCompressor::Load(LPCSTR path, int skipTopMips, bool staging, u32& outBytes)
 {
 	string_path cached;
@@ -165,6 +213,35 @@ ID3D11Texture2D* CTextureCompressor::Load(LPCSTR path, int skipTopMips, bool sta
 	u32 mips = 0;
 	return ok ? xrImageIO::CreateDdsTextureFromMemory(HW.pDevice, data.get(), size, skipTopMips, staging, mips, outBytes) : nullptr;
 }
+#endif
+
+#if defined(USE_DX12)
+bool CTextureCompressor::LoadBytes(LPCSTR path, std::vector<u8>& outBytes)
+{
+	outBytes.clear();
+	string_path cached;
+	xr_strcpy(cached, path);
+	if (!Redirect(cached))
+		return false;
+
+	const HANDLE file = CreateFileA(cached, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+	if (file == INVALID_HANDLE_VALUE)
+		return false;
+	const DWORD size = GetFileSize(file, nullptr);
+	if (size == INVALID_FILE_SIZE || size == 0)
+	{
+		CloseHandle(file);
+		return false;
+	}
+	outBytes.resize(size);
+	DWORD got = 0;
+	const bool ok = ReadFile(file, outBytes.data(), size, &got, nullptr) && got == size;
+	CloseHandle(file);
+	if (!ok)
+		outBytes.clear();
+	return ok;
+}
+#endif
 
 void CTextureCompressor::Consider(LPCSTR path, LPCSTR name, const void* dds, size_t size)
 {
@@ -307,7 +384,11 @@ bool CTextureCompressor::Compress(const SJob& job, std::vector<u8>& out, u64& so
 		else
 		{
 			next.resize(pixels * 4);
+#if defined(USE_DX12)
+			ResizeRGBA8Box(level.data(), std::max(1u, s.width >> (m - 1)), std::max(1u, s.height >> (m - 1)), next.data(), w, h);
+#else
 			xrImageIO::ResizeRGBA8(level.data(), std::max(1u, s.width >> (m - 1)), std::max(1u, s.height >> (m - 1)), next.data(), w, h);
+#endif
 			level.swap(next);
 		}
 
@@ -369,4 +450,4 @@ void CTextureCompressor::Store(const SJob& job, const std::vector<u8>& data)
 	m_cacheBytes += data.size();
 }
 
-#endif // USE_DX11
+#endif // USE_DX11 || USE_DX12

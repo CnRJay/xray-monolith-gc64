@@ -62,7 +62,7 @@ struct ECORE_API STextureList :
 
 	void _copy(const STextureList& Other);
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	// Sharpness the meshes drawn with this list need, see CTexture::NoteNeed.
 	// The main thread builds frame N+1 while the render thread draws N, so odd and even frames have their own slot.
 	IC void NoteNeed(u32 frame, u16 need)
@@ -146,9 +146,9 @@ struct ECORE_API SPass : public xr_resource_flagged
 	ref_ps ps; // may be NULL = FFP, in that case "state" must contain TSS setup
 	ref_vs vs;
 	// may be NULL = FFP, in that case "state" must contain RS setup, *and* FVF-compatible declaration must be used
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	ref_gs gs; // may be NULL = don't use geometry shader at all
-#	ifdef USE_DX11
+#	if defined(USE_DX11) || defined(USE_DX12)
 	ref_hs hs; // may be NULL = don't use hull shader at all
 	ref_ds ds; // may be NULL = don't use domain shader at all
 	ref_cs cs; // may be NULL = don't use compute shader at all

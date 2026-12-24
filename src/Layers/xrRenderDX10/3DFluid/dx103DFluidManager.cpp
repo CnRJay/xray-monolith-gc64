@@ -10,10 +10,31 @@
 #include "dx103DFluidObstacles.h"
 #include "dx103DFluidEmitters.h"
 
+#if defined(USE_DX12)
+#include "../../xrRenderDX12/dx12_backend.h"
+#include "../../xrRenderDX12/dx12_device.h"
+#include "../../xrRenderDX12/dx12_rt.h"
+#endif
+
 dx103DFluidManager FluidManager;
 
 namespace
 {
+#if defined(USE_DX12)
+	inline void ClearFluidRtv(ID3DRenderTargetView* rtv, const float color[4])
+	{
+		if (!rtv || !rtv->ownerRT)
+			return;
+		auto& dev = xrDX12::CDx12Device::Instance();
+		if (dev.IsFrameActive() && dev.GetCommandList())
+			rtv->ownerRT->ClearColor(dev.GetCommandList(), color);
+	}
+#else
+	inline void ClearFluidRtv(ID3DRenderTargetView* rtv, const float color[4])
+	{
+		HW.pContext->ClearRenderTargetView(rtv, color);
+	}
+#endif
 	// For render call
 	//DrawTextureShaderVariable = pEffect->GetVariableByName( "textureNumber")->AsScalar();
 	shared_str strDrawTexture;
@@ -128,11 +149,13 @@ void dx103DFluidManager::Initialize(int width, int height, int depth)
 	desc.Height = height;
 	desc.Depth = depth;
 
+#if !defined(USE_DX12)
 	D3D_SHADER_RESOURCE_VIEW_DESC SRVDesc;
 	ZeroMemory(&SRVDesc, sizeof(SRVDesc));
 	SRVDesc.ViewDimension = D3D_SRV_DIMENSION_TEXTURE3D;
 	SRVDesc.Texture3D.MipLevels = 1;
 	SRVDesc.Texture3D.MostDetailedMip = 0;
+#endif
 
 	for (int rtIndex = 0; rtIndex < NUM_RENDER_TARGETS; rtIndex++)
 	{
@@ -143,7 +166,9 @@ void dx103DFluidManager::Initialize(int width, int height, int depth)
 	for (int rtIndex = 0; rtIndex < NUM_OWN_RENDER_TARGETS; rtIndex++)
 	{
 		desc.Format = RenderTargetFormats[rtIndex];
+#if !defined(USE_DX12)
 		SRVDesc.Format = RenderTargetFormats[rtIndex];
+#endif
 		CreateRTTextureAndViews(rtIndex, desc);
 	}
 
@@ -233,7 +258,16 @@ void dx103DFluidManager::PrepareTexture(int rtIndex)
 void dx103DFluidManager::CreateRTTextureAndViews(int rtIndex, D3D_TEXTURE3D_DESC TexDesc)
 {
 	//	Resources must be already released by Destroy().
-
+#if defined(USE_DX12)
+	const float color[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	auto* rt = new xrDX12::CDx12RenderTarget();
+	R_ASSERT(rt->CreateColor3D(m_pEngineTextureNames[rtIndex], TexDesc.Width, TexDesc.Height, TexDesc.Depth, TexDesc.Format, color));
+	ID3DTexture3D* pRT = xrDX12::SDx12ResourceHandle::FromRenderTarget(rt);
+	pRenderTargetViews[rtIndex] = xrDX12::SDx12RtvView::FromRenderTarget(rt);
+	pRTTextures[rtIndex]->surface_set(pRT);
+	pRT->Release();
+	rt->Release();
+#else
 	ID3DTexture3D* pRT;
 
 	// Create the texture
@@ -252,6 +286,7 @@ void dx103DFluidManager::CreateRTTextureAndViews(int rtIndex, D3D_TEXTURE3D_DESC
 
 	//	CTexture owns ID3DxxTexture3D interface
 	pRT->Release();
+#endif
 }
 
 void dx103DFluidManager::DestroyRTTextureAndViews(int rtIndex)
@@ -267,7 +302,7 @@ void dx103DFluidManager::Reset()
 
 	for (int rtIndex = 0; rtIndex < NUM_OWN_RENDER_TARGETS; rtIndex++)
 	{
-		HW.pContext->ClearRenderTargetView(pRenderTargetViews[rtIndex], color);
+		ClearFluidRtv(pRenderTargetViews[rtIndex], color);
 	}
 }
 
@@ -281,6 +316,10 @@ void dx103DFluidManager::Update(dx103DFluidData& FluidData, float timestep)
 	AttachFluidData(FluidData);
 
 	// All drawing will take place to a viewport with the dimensions of a 3D texture slice
+#if defined(USE_DX12)
+	xrDX12::CDx12Backend::Instance().SetViewport(0.0f, 0.0f, float(m_iTextureWidth), float(m_iTextureHeight), 0.0f, 1.0f);
+	xrDX12::CDx12Backend::Instance().SetScissor(0, 0, m_iTextureWidth, m_iTextureHeight);
+#else
 	D3D_VIEWPORT rtViewport;
 	rtViewport.TopLeftX = 0;
 	rtViewport.TopLeftY = 0;
@@ -294,6 +333,7 @@ void dx103DFluidManager::Update(dx103DFluidData& FluidData, float timestep)
 	rtViewport.Height = m_iTextureHeight;
 #endif // #ifdef USE_DX11
 	HW.pContext->RSSetViewports(1, &rtViewport);
+#endif
 
 	RCache.set_ZB(0);
 
@@ -363,10 +403,14 @@ void dx103DFluidManager::Update(dx103DFluidData& FluidData, float timestep)
 
 	//	Restore render state
 	CRenderTarget* pTarget = RImplementation.Target;
+#if defined(USE_DX12)
+	pTarget->u_setrt(pTarget->rt_Generic_0, 0, 0, HW.pBaseZB); // LDR RT
+#else
 	if (!RImplementation.o.dx10_msaa)
 		pTarget->u_setrt(pTarget->rt_Generic_0, 0, 0, HW.pBaseZB); // LDR RT
 	else
 		pTarget->u_setrt(pTarget->rt_Generic_0_r, 0, 0, pTarget->rt_MSAADepth->pZRT); // LDR RT
+#endif
 
 	RImplementation.rmNormal();
 	//RImplementation.Target->phase_scene_begin();
@@ -416,8 +460,8 @@ void dx103DFluidManager::AdvectColorBFECC(float timestep, bool bTeperature)
 
 	float color[4] = {0, 0, 0, 0};
 
-	HW.pContext->ClearRenderTargetView(pRenderTargetViews[RENDER_TARGET_TEMPVECTOR], color);
-	HW.pContext->ClearRenderTargetView(pRenderTargetViews[RENDER_TARGET_TEMPSCALAR], color);
+	ClearFluidRtv(pRenderTargetViews[RENDER_TARGET_TEMPVECTOR], color);
+	ClearFluidRtv(pRenderTargetViews[RENDER_TARGET_TEMPSCALAR], color);
 
 	RCache.set_RT(pRenderTargetViews[RENDER_TARGET_TEMPVECTOR]);
 	if (bTeperature)
@@ -577,7 +621,7 @@ void dx103DFluidManager::ApplyVorticityConfinement(float timestep)
 
 	// Compute vorticity
 	float color[4] = {0, 0, 0, 0};
-	HW.pContext->ClearRenderTargetView(pRenderTargetViews[RENDER_TARGET_TEMPVECTOR], color);
+	ClearFluidRtv(pRenderTargetViews[RENDER_TARGET_TEMPVECTOR], color);
 
 	//pShaderResourceVariables[RENDER_TARGET_TEMPVECTOR]->SetResource( NULL );
 	//SetRenderTarget( RENDER_TARGET_TEMPVECTOR );
@@ -620,7 +664,7 @@ void dx103DFluidManager::ComputeVelocityDivergence(float timestep)
 	PIX_EVENT(ComputeVelocityDivergence);
 
 	float color[4] = {0, 0, 0, 0};
-	HW.pContext->ClearRenderTargetView(pRenderTargetViews[RENDER_TARGET_TEMPVECTOR], color);
+	ClearFluidRtv(pRenderTargetViews[RENDER_TARGET_TEMPVECTOR], color);
 
 	RCache.set_RT(pRenderTargetViews[RENDER_TARGET_TEMPVECTOR]);
 	RCache.set_Element(m_SimulationTechnique[SS_Divergence]);
@@ -638,7 +682,7 @@ void dx103DFluidManager::ComputePressure(float timestep)
 	PIX_EVENT(ComputePressure);
 
 	float color[4] = {0, 0, 0, 0};
-	HW.pContext->ClearRenderTargetView(pRenderTargetViews[RENDER_TARGET_TEMPSCALAR], color);
+	ClearFluidRtv(pRenderTargetViews[RENDER_TARGET_TEMPSCALAR], color);
 
 	//ID3DxxTexture3D	*pTemp = (ID3DxxTexture3D*) pRTTextures[RENDER_TARGET_TEMPSCALAR]->surface_get();
 	//ID3DxxTexture3D	*pPressure = (ID3DxxTexture3D*) pRTTextures[RENDER_TARGET_PRESSURE]->surface_get();
@@ -737,10 +781,14 @@ void dx103DFluidManager::RenderFluid(dx103DFluidData& FluidData)
 
 	//	Restore render state
 	CRenderTarget* pTarget = RImplementation.Target;
+#if defined(USE_DX12)
+	pTarget->u_setrt(pTarget->rt_Generic_0, 0, 0, HW.pBaseZB); // LDR RT
+#else
 	if (!RImplementation.o.dx10_msaa)
 		pTarget->u_setrt(pTarget->rt_Generic_0, 0, 0, HW.pBaseZB); // LDR RT
 	else
 		pTarget->u_setrt(pTarget->rt_Generic_0_r, 0, 0, pTarget->rt_MSAADepth->pZRT); // LDR RT
+#endif
 
 	RImplementation.rmNormal();
 }
@@ -750,8 +798,8 @@ void dx103DFluidManager::UpdateObstacles(const dx103DFluidData& FluidData, float
 	PIX_EVENT(Fluid_update_obstacles);
 	//	Reset data
 	float color[4] = {0, 0, 0, 0};
-	HW.pContext->ClearRenderTargetView(pRenderTargetViews[RENDER_TARGET_OBSTACLES], color);
-	HW.pContext->ClearRenderTargetView(pRenderTargetViews[RENDER_TARGET_OBSTVELOCITY], color);
+	ClearFluidRtv(pRenderTargetViews[RENDER_TARGET_OBSTACLES], color);
+	ClearFluidRtv(pRenderTargetViews[RENDER_TARGET_OBSTVELOCITY], color);
 
 	RCache.set_RT(pRenderTargetViews[RENDER_TARGET_OBSTACLES], 0);
 	RCache.set_RT(pRenderTargetViews[RENDER_TARGET_OBSTVELOCITY], 1);

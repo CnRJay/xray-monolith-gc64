@@ -2,6 +2,10 @@
 #include "dx103DFluidData.h"
 
 #include "dx103DFluidManager.h"
+#if defined(USE_DX12)
+#include "../../xrRenderDX12/dx12_device.h"
+#include "../../xrRenderDX12/dx12_rt.h"
+#endif
 
 namespace
 {
@@ -39,16 +43,20 @@ dx103DFluidData::dx103DFluidData()
 	desc.Height = FluidManager.GetTextureHeight();
 	desc.Depth = FluidManager.GetTextureDepth();
 
+#if !defined(USE_DX12)
 	D3D_SHADER_RESOURCE_VIEW_DESC SRVDesc;
 	ZeroMemory(&SRVDesc, sizeof(SRVDesc));
 	SRVDesc.ViewDimension = D3D_SRV_DIMENSION_TEXTURE3D;
 	SRVDesc.Texture3D.MipLevels = 1;
 	SRVDesc.Texture3D.MostDetailedMip = 0;
+#endif
 
 	for (int rtIndex = 0; rtIndex < VP_NUM_TARGETS; rtIndex++)
 	{
 		desc.Format = m_VPRenderTargetFormats[rtIndex];
+#if !defined(USE_DX12)
 		SRVDesc.Format = m_VPRenderTargetFormats[rtIndex];
+#endif
 		CreateRTTextureAndViews(rtIndex, desc);
 	}
 }
@@ -68,6 +76,17 @@ dx103DFluidData::~dx103DFluidData()
 
 void dx103DFluidData::CreateRTTextureAndViews(int rtIndex, D3D_TEXTURE3D_DESC TexDesc)
 {
+#if defined(USE_DX12)
+	const float color[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	auto* rt = new xrDX12::CDx12RenderTarget();
+	R_ASSERT(rt->CreateColor3D("xrDX12_Fluid3D_Private", TexDesc.Width, TexDesc.Height, TexDesc.Depth, TexDesc.Format, color));
+	m_pRTTextures[rtIndex] = xrDX12::SDx12ResourceHandle::FromRenderTarget(rt);
+	m_pRenderTargetViews[rtIndex] = xrDX12::SDx12RtvView::FromRenderTarget(rt);
+	auto& dev = xrDX12::CDx12Device::Instance();
+	if (dev.IsFrameActive() && dev.GetCommandList())
+		rt->ClearColor(dev.GetCommandList(), color);
+	rt->Release();
+#else
 	// Create the texture
 	CHK_DX(HW.pDevice->CreateTexture3D(&TexDesc,NULL,&m_pRTTextures[rtIndex]));
 	// Create the render target view
@@ -84,6 +103,7 @@ void dx103DFluidData::CreateRTTextureAndViews(int rtIndex, D3D_TEXTURE3D_DESC Te
 	float color[4] = {0, 0, 0, 0};
 
 	HW.pContext->ClearRenderTargetView(m_pRenderTargetViews[rtIndex], color);
+#endif
 }
 
 void dx103DFluidData::DestroyRTTextureAndViews(int rtIndex)

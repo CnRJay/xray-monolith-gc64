@@ -13,10 +13,12 @@
 
 #include "dxRenderDeviceRender.h"
 
+#if !defined(USE_DX12)
 #pragma warning(push)
 #pragma warning(disable:4995)
 #include "d3dx9.h"
 #pragma warning(pop)
+#endif
 
 CDrawUtilities DUImpl;
 
@@ -98,7 +100,7 @@ u32 m_ColorSafeRect = 0xffB040B0;
 void SPrimitiveBuffer::CreateFromData(D3DPRIMITIVETYPE _pt, u32 _p_cnt, u32 FVF, LPVOID vertices, u32 _v_cnt,
                                       u16* indices, u32 _i_cnt)
 {
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	//	TODO: DX10: Implement SPrimitiveBuffer::CreateFromData for DX10
 	//	VERIFY(!"SPrimitiveBuffer::CreateFromData not implemented for dx10");
 #else	//	USE_DX10
@@ -1524,7 +1526,7 @@ void CDrawUtilities::DrawJoint(const Fvector& p, float radius, u32 clr)
 
 void CDrawUtilities::OnRender()
 {
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	PIX_EVENT(debug_text);
 #endif
 	m_Font->OnRender();

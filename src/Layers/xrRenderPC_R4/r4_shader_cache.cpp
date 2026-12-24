@@ -1,8 +1,10 @@
 #include "stdafx.h"
 #include "r4_shader_cache.h"
-#include "r4_native_graphics.h"
 #include "../xrRender/xrRender_console.h"
 #include "../../xrEngine/x_ray.h"
+#if defined(USE_DX12)
+#include "../xrRenderDX12/dx12_device.h"
+#endif
 #include <tbb/parallel_for.h>
 #include <tbb/blocked_range.h>
 #include <algorithm>
@@ -240,6 +242,21 @@ void CDX11ShaderCache::QueryGpuSignature(u32& outVendor, u32& outDevice, u32& ou
 	outRevision = 0;
 	outDriverVer = 0;
 
+#if defined(USE_DX12)
+	if (IDXGIAdapter4* adapter = xrDX12::CDx12Device::Instance().GetAdapter())
+	{
+		DXGI_ADAPTER_DESC3 desc{};
+		if (SUCCEEDED(adapter->GetDesc3(&desc)))
+		{
+			outVendor = desc.VendorId;
+			outDevice = desc.DeviceId;
+			outRevision = desc.Revision;
+		}
+		LARGE_INTEGER umdVer{};
+		if (SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umdVer)))
+			outDriverVer = u64(umdVer.QuadPart);
+	}
+#else
 	if (HW.m_pAdapter)
 	{
 		DXGI_ADAPTER_DESC desc{};
@@ -255,6 +272,7 @@ void CDX11ShaderCache::QueryGpuSignature(u32& outVendor, u32& outDevice, u32& ou
 			outDriverVer = u64(umdVer.QuadPart);
 		}
 	}
+#endif
 }
 
 void CDX11ShaderCache::Initialize()
@@ -263,8 +281,13 @@ void CDX11ShaderCache::Initialize()
 		return;
 
 	xr_strcpy(m_shaderPathPrefix, ::Render ? ::Render->getShaderPath() : "r3\\");
+#if defined(USE_DX12)
+	FS.update_path(m_cacheFilePath, "$app_data_root$", "shaders_cache\\dx12_cache.bin");
+	FS.update_path(m_manifestFilePath, "$app_data_root$", "shaders_cache\\dx12_manifest.bin");
+#else
 	FS.update_path(m_cacheFilePath, "$app_data_root$", "shaders_cache\\dx11_cache.bin");
 	FS.update_path(m_manifestFilePath, "$app_data_root$", "shaders_cache\\dx11_manifest.bin");
+#endif
 
 	QueryGpuSignature(m_gpuVendorId, m_gpuDeviceId, m_gpuRevision, m_gpuDriverVer);
 	m_shaderBusVer = u32(ShaderBus::version());
@@ -275,10 +298,59 @@ void CDX11ShaderCache::Initialize()
 	m_manifestDirty.store(false, std::memory_order_relaxed);
 
 	CleanupLegacyCacheDir();
+	DetectGBufferEncoding();
 	LoadManifestFromDisk();
 	LoadCacheFromDisk();
 
 	m_initialized = true;
+}
+
+void CDX11ShaderCache::DetectGBufferEncoding()
+{
+	m_gbufStereographic = false;
+	m_gbufHemiSq = false;
+
+	const std::string gbufPath = ResolveNativeRelPath("gbuffer_stage.h");
+	auto file = GetOrLoadSourceFile(gbufPath);
+	if (file && file->exists && !file->bytes.empty())
+	{
+		const char* src = reinterpret_cast<const char*>(file->bytes.data());
+		if (strstr(src, "dot(norm, norm)") != nullptr &&
+			(strstr(src, "1.0f + k") != nullptr || strstr(src, "1.0 + k") != nullptr))
+		{
+			m_gbufStereographic = true;
+		}
+		if (strstr(src, "return he * he;") != nullptr)
+		{
+			m_gbufHemiSq = true;
+		}
+	}
+	Msg("* [ShaderCache] Active G-Buffer encoding: %s normals, %s hemi.",
+		m_gbufStereographic ? "stereographic" : "spherical",
+		m_gbufHemiSq ? "squared" : "linear");
+}
+
+void CDX11ShaderCache::BuildNativeMacros(const D3D_SHADER_MACRO* userDefines, std::vector<D3D_SHADER_MACRO>& outMacros) const
+{
+	outMacros.clear();
+	bool hasStereo = false;
+	bool hasHemi = false;
+	if (userDefines)
+	{
+		for (const D3D_SHADER_MACRO* m = userDefines; m->Name != nullptr; ++m)
+		{
+			if (strcmp(m->Name, "GBUF_NORMAL_STEREOGRAPHIC") == 0 || strcmp(m->Name, "NATIVE_GBUF_STEREOGRAPHIC") == 0)
+				hasStereo = true;
+			if (strcmp(m->Name, "GBUF_HEMI_SQRT") == 0 || strcmp(m->Name, "NATIVE_GBUF_HEMI_SQ") == 0)
+				hasHemi = true;
+			outMacros.push_back(*m);
+		}
+	}
+	if (m_gbufStereographic && !hasStereo)
+		outMacros.push_back({ "GBUF_NORMAL_STEREOGRAPHIC", "1" });
+	if (m_gbufHemiSq && !hasHemi)
+		outMacros.push_back({ "GBUF_HEMI_SQRT", "1" });
+	outMacros.push_back({ nullptr, nullptr });
 }
 
 void CDX11ShaderCache::Shutdown()
@@ -319,6 +391,7 @@ void CDX11ShaderCache::OnDeviceReset()
 		std::lock_guard<std::mutex> lock(m_vfsMutex);
 		m_sourceCache.clear();
 	}
+	DetectGBufferEncoding();
 	QueryGpuSignature(m_gpuVendorId, m_gpuDeviceId, m_gpuRevision, m_gpuDriverVer);
 	PrewarmNativeShaders();
 }
@@ -929,6 +1002,38 @@ HRESULT CDX11ShaderCache::CompileOrLoadFromSource(
 		}
 	}
 
+#if defined(USE_DX12)
+	if ((FAILED(hr) || !pShaderBuf) && !(compileFlags & D3DCOMPILE_ENABLE_BACKWARDS_COMPATIBILITY))
+	{
+		ID3DBlob* compatBuf = nullptr;
+		ID3DBlob* compatErr = nullptr;
+		const HRESULT hrCompat = D3DCompile(
+			pSrcData,
+			srcDataLen,
+			"",
+			pDefines,
+			&includer,
+			pFunctionName,
+			pTarget,
+			compileFlags | D3DCOMPILE_ENABLE_BACKWARDS_COMPATIBILITY,
+			0,
+			&compatBuf,
+			&compatErr);
+		if (SUCCEEDED(hrCompat) && compatBuf)
+		{
+			_RELEASE(pShaderBuf);
+			if (ppErrorMsgs && *ppErrorMsgs) { (*ppErrorMsgs)->Release(); *ppErrorMsgs = nullptr; }
+			pShaderBuf = compatBuf;
+			if (ppErrorMsgs) *ppErrorMsgs = compatErr; else _RELEASE(compatErr);
+			hr = hrCompat;
+		}
+		else
+		{
+			_RELEASE(compatBuf);
+			_RELEASE(compatErr);
+		}
+	}
+#endif
 	if (SUCCEEDED(hr) && pShaderBuf)
 	{
 		const u8* ptr = static_cast<const u8*>(pShaderBuf->GetBufferPointer());
@@ -979,12 +1084,16 @@ bool CDX11ShaderCache::CompileOrLoadFromFile(
 		? (compileFlags | D3DCOMPILE_DEBUG | D3DCOMPILE_SKIP_OPTIMIZATION)
 		: compileFlags;
 
+	std::vector<D3D_SHADER_MACRO> mergedMacros;
+	BuildNativeMacros(pDefines, mergedMacros);
+	const D3D_SHADER_MACRO* effectiveDefines = (mergedMacros.size() > 1) ? mergedMacros.data() : nullptr;
+
 	SKey key{};
 	if (useCache)
 	{
 		key = ComputeShaderKey(
 			file->bytes.data(), file->dataSize, file->includes, parentDir,
-			pEntryPoint, pTarget, pDefines, effectiveFlags);
+			pEntryPoint, pTarget, effectiveDefines, effectiveFlags);
 
 		std::vector<u8> cached;
 		if (LookupBytecode(key, cached))
@@ -1009,7 +1118,7 @@ bool CDX11ShaderCache::CompileOrLoadFromFile(
 		file->bytes.data(),
 		file->dataSize,
 		relPathOrName,
-		pDefines,
+		effectiveDefines,
 		&includer,
 		pEntryPoint,
 		pTarget,
@@ -1059,10 +1168,6 @@ void CDX11ShaderCache::PrewarmNativeShaders()
 		bool useGBufMacros;
 	};
 
-	bool stereoNormals = false;
-	bool sqrtHemi = false;
-	CNativeGraphics::DetectGBufferEncoding(stereoNormals, sqrtHemi);
-
 	auto buildJobMacros = [&](const SNativeJobDesc& d, D3D_SHADER_MACRO outMacros[4]) -> const D3D_SHADER_MACRO*
 	{
 		u32 idx = 0;
@@ -1070,8 +1175,8 @@ void CDX11ShaderCache::PrewarmNativeShaders()
 			outMacros[idx++] = { d.macroName, d.macroVal };
 		if (d.useGBufMacros)
 		{
-			if (stereoNormals) outMacros[idx++] = { "GBUF_NORMAL_STEREOGRAPHIC", "1" };
-			if (sqrtHemi)      outMacros[idx++] = { "GBUF_HEMI_SQRT", "1" };
+			if (m_gbufStereographic) outMacros[idx++] = { "GBUF_NORMAL_STEREOGRAPHIC", "1" };
+			if (m_gbufHemiSq)        outMacros[idx++] = { "GBUF_HEMI_SQRT", "1" };
 		}
 		outMacros[idx] = { nullptr, nullptr };
 		return idx > 0 ? outMacros : nullptr;
@@ -1160,6 +1265,10 @@ void CDX11ShaderCache::PrewarmNativeShaders()
 	// Preload all source files + #include trees on main thread to avoid USVFS thread contention
 	for (const SNativeJobDesc& d : kNativeList)
 	{
+#if defined(USE_DX12)
+		if (d.macroName && (strcmp(d.macroName, "USE_MSAA") == 0 || strcmp(d.macroName, "MSAA_SAMPLES") == 0))
+			continue;
+#endif
 		const std::string normPath = ResolveNativeRelPath(d.file);
 		PreloadFileTree(normPath, visitedFiles);
 		auto f = GetOrLoadSourceFile(normPath);
@@ -1167,8 +1276,11 @@ void CDX11ShaderCache::PrewarmNativeShaders()
 			continue;
 
 		++totalExisting;
-		D3D_SHADER_MACRO macros[4];
-		const D3D_SHADER_MACRO* pDefs = buildJobMacros(d, macros);
+		D3D_SHADER_MACRO baseMacros[2] = { { d.macroName, d.macroVal }, { nullptr, nullptr } };
+		std::vector<D3D_SHADER_MACRO> mergedMacros;
+		BuildNativeMacros(d.macroName ? baseMacros : nullptr, mergedMacros);
+		const D3D_SHADER_MACRO* pDefs = (mergedMacros.size() > 1) ? mergedMacros.data() : nullptr;
+		(void)buildJobMacros;
 		const std::string parentDir = GetDirPrefix(f->normRelPath);
 		const SKey key = ComputeShaderKey(
 			f->bytes.data(), f->dataSize, f->includes, parentDir,
@@ -1206,8 +1318,10 @@ void CDX11ShaderCache::PrewarmNativeShaders()
 			for (size_t i = r.begin(); i != r.end(); ++i)
 			{
 				const SCompiledJob& job = jobs[i];
-				D3D_SHADER_MACRO macros[4];
-				const D3D_SHADER_MACRO* pDefs = buildJobMacros(job.desc, macros);
+				D3D_SHADER_MACRO baseMacros[2] = { { job.desc.macroName, job.desc.macroVal }, { nullptr, nullptr } };
+				std::vector<D3D_SHADER_MACRO> mergedMacros;
+				BuildNativeMacros(job.desc.macroName ? baseMacros : nullptr, mergedMacros);
+				const D3D_SHADER_MACRO* pDefs = (mergedMacros.size() > 1) ? mergedMacros.data() : nullptr;
 
 				CCachedShaderInclude includer(*this, job.parentDir);
 				ID3DBlob* blob = nullptr;
@@ -1333,7 +1447,11 @@ void CDX11ShaderCache::PrewarmManifest(u64 settingsSig)
 		totalJobs, alreadyCached);
 
 	// Preserve existing loading-screen header & tip so we restore them seamlessly afterwards
+#if defined(USE_DX12)
+	const bool canDrawUI = (!g_dedicated_server && pApp != nullptr && xrDX12::CDx12Device::Instance().IsCreated());
+#else
 	const bool canDrawUI = (!g_dedicated_server && pApp != nullptr && HW.pDevice != nullptr);
+#endif
 	string2048 savedHeader{}, savedTipNum{}, savedTip{};
 	if (canDrawUI)
 	{
@@ -1462,6 +1580,34 @@ void CDX11ShaderCache::PrewarmManifest(u64 settingsSig)
 // -----------------------------------------------------------------------------
 void CDX11ShaderCache::CleanupLegacyCacheDir()
 {
+#if defined(USE_DX12)
+	// Clean up legacy loose per-shader fxbc_*.bin and native_*.bin files and the old PSO library in shaders_cache_dx12
+	string_path dx12Dir;
+	FS.update_path(dx12Dir, "$app_data_root$", "shaders_cache_dx12");
+	u32 removed = 0;
+	const char* patterns[] = { "\\fxbc_*.bin", "\\native_*.bin", "\\pso_lib_v5.bin" };
+	for (const char* pat : patterns)
+	{
+		std::string pattern = std::string(dx12Dir) + pat;
+		WIN32_FIND_DATAA ffd{};
+		HANDLE hFind = FindFirstFileA(pattern.c_str(), &ffd);
+		if (hFind != INVALID_HANDLE_VALUE)
+		{
+			do
+			{
+				if (!(ffd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+				{
+					std::string file = std::string(dx12Dir) + "\\" + ffd.cFileName;
+					if (DeleteFileA(file.c_str()))
+						++removed;
+				}
+			} while (FindNextFileA(hFind, &ffd));
+			FindClose(hFind);
+		}
+	}
+	if (removed > 0)
+		Msg("* [ShaderCache] Migrated & removed %u legacy loose DX12 shader cache files.", removed);
+#else
 	string_path legacyDir;
 	FS.update_path(legacyDir, "$app_data_root$", "shaders_cache\\r4");
 
@@ -1477,6 +1623,7 @@ void CDX11ShaderCache::CleanupLegacyCacheDir()
 
 	DeleteDirectoryRecursive(legacyDir);
 	Msg("* [ShaderCache] Migrated & removed legacy loose shader cache directory: %s", legacyDir);
+#endif
 }
 
 bool CDX11ShaderCache::AtomicWriteFile(LPCSTR finalPath, const std::vector<u8>& bytes)
@@ -1645,6 +1792,18 @@ void CDX11ShaderCache::LoadCacheFromDisk()
 	Msg("* [ShaderCache] Loaded %u compiled DX11 shaders from %s (%.1f MB)",
 		loaded, m_cacheFilePath, double(buf.size()) / (1024.0 * 1024.0));
 }
+
+#if defined(USE_DX12)
+std::vector<std::vector<u8>> CDX11ShaderCache::CopyBytecodes()
+{
+	std::shared_lock<std::shared_mutex> lock(m_cacheMutex);
+	std::vector<std::vector<u8>> out;
+	out.reserve(m_entries.size());
+	for (const auto& kv : m_entries)
+		out.push_back(kv.second.bytecode);
+	return out;
+}
+#endif
 
 void CDX11ShaderCache::PruneCacheLocked()
 {

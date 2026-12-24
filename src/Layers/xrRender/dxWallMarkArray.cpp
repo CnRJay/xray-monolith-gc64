@@ -18,7 +18,7 @@ void dxWallMarkArray::AppendMark(LPCSTR s_textures)
 {
 	ref_shader s;
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 
 	LPCSTR sh_name = "effects\\wallmark";
 

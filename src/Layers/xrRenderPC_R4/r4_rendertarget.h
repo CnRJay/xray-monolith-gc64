@@ -323,6 +323,7 @@ public:
 	ref_ps s_bus_mask_cutout;
 	ref_ps s_bus_mask_blend;
 	ID3DBlendState* bs_bus_mask = nullptr;
+	bool bs_bus_mask_ready = false;
 
 	ref_shader s_ssfx_dumb;
 

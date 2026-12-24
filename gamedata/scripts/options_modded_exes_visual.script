@@ -2,6 +2,7 @@
 
 local page_upscaling = options_modded_exes_upscaling.PAGE
 local page_native_graphics = options_modded_exes_native_graphics.PAGE
+local page_raytracing = options_modded_exes_raytracing.PAGE
 local page_ui_hud = options_modded_exes_ui_hud.PAGE
 local page_crosshair = options_modded_exes_crosshair.PAGE
 local page_hdr10 = options_modded_exes_hdr10.PAGE
@@ -18,6 +19,7 @@ GROUP = filter_false(group {
 	{ id = "visual" },
 	page_upscaling,
 	page_native_graphics,
+	page_raytracing,
 	page_graphics,
 	page_ui_hud,
 	page_crosshair,

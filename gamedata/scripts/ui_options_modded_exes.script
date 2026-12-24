@@ -1,10 +1,65 @@
 --- Options menu extension
 
+-- Allow DX12 (renderer_r5) to match any vanilla/mod Video option gated on renderer_r4
+local function enable_r5_in_precondition(precond)
+	if type(precond) ~= "table" then
+		return
+	end
+	local has_r4 = false
+	local has_r5 = false
+	for i = 2, #precond do
+		if precond[i] == "renderer_r4" then
+			has_r4 = true
+		elseif precond[i] == "renderer_r5" then
+			has_r5 = true
+		end
+	end
+	if has_r4 and not has_r5 then
+		precond[#precond + 1] = "renderer_r5"
+	end
+end
+
+local function patch_r5_renderer_options(nodes)
+	if type(nodes) ~= "table" then
+		return
+	end
+	for _, node in ipairs(nodes) do
+		if type(node) == "table" then
+			enable_r5_in_precondition(node.precondition)
+			enable_r5_in_precondition(node.precondition_1)
+			if type(node.gr) == "table" then
+				patch_r5_renderer_options(node.gr)
+			end
+		end
+	end
+end
+
 -- UI entrypoint
 function on_xml_read()
+	-- Wrap ui_options.for_renderer so dynamic checks (e.g. cont_sun_quality) treat renderer_r5 as renderer_r4
+	if ui_options.for_renderer and not ui_options._r5_for_renderer_patched then
+		ui_options._r5_for_renderer_patched = true
+		local orig_for_renderer = ui_options.for_renderer
+		ui_options.for_renderer = function(...)
+			if orig_for_renderer(...) then
+				return true
+			end
+			if get_console_cmd(0, "renderer") == "renderer_r5" then
+				local rend = {...}
+				for i = 1, #rend do
+					if rend[i] == "renderer_r4" then
+						return true
+					end
+				end
+			end
+			return false
+		end
+	end
+
 	ui_options_base = ui_options.init_opt_base
 	ui_options.init_opt_base = function()
 		ui_options_base()
+		patch_r5_renderer_options(ui_options.options)
 		table.insert(ui_options.options, options_modded_exes.GROUP)
 
 		function cont_sound_device()

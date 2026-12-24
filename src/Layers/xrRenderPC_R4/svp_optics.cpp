@@ -4,13 +4,13 @@
 #include "../../xrEngine/igame_persistent.h" // pip env-driven eye pupil for the exit-pupil twilight dimming
 #include "../../xrEngine/environment.h"
 #include "../../xrEngine/svp_gameplay_cvars.h"
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 #include "../../../gamedata/shaders/r3/scope_defines.h" // SCOPE_PHASE_* (kept in sync with the shader)
 #include "svp_physical_optics.h" // pip physical aperture math (exit pupil, virtual eye follower)
 #include "svp_optics.h"
 #endif
 
-#if defined(USE_DX11)	//  Redotix99: for 3D Shader Based Scopes 		(sorry for using the nightvision phase file)
+#if defined(USE_DX11) || defined(USE_DX12)	//  Redotix99: for 3D Shader Based Scopes 		(sorry for using the nightvision phase file)
 struct SSvpObjectiveHudState
 {
 	u32 frame = u32(-1);
@@ -455,7 +455,11 @@ void CRenderTarget::phase_scope_debug()
 		return;
 
 	// snapshot the finished main view so the overlay can sample it without reading the RT it draws into
+#if defined(USE_DX12)
+	copy_rt(rt_secondVP, rt_Generic_0);
+#else
 	HW.pContext->CopyResource(rt_secondVP->pSurface, rt_Generic_0->pSurface);
+#endif
 
 	auto M = RImplementation.TargetMain;
 	auto S = RImplementation.TargetSVP;
@@ -560,6 +564,7 @@ void CRenderTarget::stamp_svp_corner_mask()
 void CRenderTarget::phase_svp_capture()
 {
 	PIX_EVENT(PHASE_SCOPE_SVP_CAPTURE);
+#if defined(USE_DX11)
 	if (ps_r__svp_dlss != 0)
 	{
 		// pip DLSS seam: assemble SvpDlssInputs from the SVP target + cached consts, then EvalSVP_DLSS (stub for now)
@@ -589,13 +594,19 @@ void CRenderTarget::phase_svp_capture()
 		EvalSVP_DLSS(in);
 		return;
 	}
+#endif
 	// pip near-field defocus, thermal falls through to the plain copy
 	if (svp_nearblur_pass()) return;
 	// rt_secondVP alpha is garbage (nothing writes it) and must stay UNREAD, the scope shaders sample
 	// .rgb only and the lens composite blends srcalpha with its OWN forced o.a, never the source alpha
+#if defined(USE_DX12)
+	copy_rt(rt_secondVP, rt_Generic_0);
+#else
 	HW.pContext->CopyResource(rt_secondVP->pSurface, rt_Generic_0->pSurface);
+#endif
 }
 
+#if defined(USE_DX11)
 // pip DLSS-SR eval, a passthrough stub. TODO Ascii replaces the body with the Streamline eval,
 // the SvpDlssInputs signature and the seam call are frozen, no sl::/NGX symbols here
 void CRenderTarget::EvalSVP_DLSS(const SvpDlssInputs& in)
@@ -603,6 +614,7 @@ void CRenderTarget::EvalSVP_DLSS(const SvpDlssInputs& in)
 	// a real eval restores via Target->SetActive(true) then unbinds the CS stage, the copy needs none
 	HW.pContext->CopyResource(rt_secondVP->pSurface, rt_Generic_0->pSurface);
 }
+#endif
 
 void CRenderTarget::svp_objective_hud_prepare(bool svp_follows)
 {
@@ -1727,12 +1739,16 @@ void CRenderTarget::phase_3DSSReticle()
 			{
 				if (M->rt_upscaled_pos_copy && M->rt_upscaled_pos_copy->pTexture && M->rt_upscaled_pos && M->rt_upscaled_pos->pTexture)
 				{
+#if defined(USE_DX12)
+					copy_rt(M->rt_upscaled_pos_copy, M->rt_upscaled_pos);
+#else
 					ID3DBaseTexture* dstP = M->rt_upscaled_pos_copy->pTexture->surface_get();
 					ID3DBaseTexture* srcP = M->rt_upscaled_pos->pTexture->surface_get();
 					if (dstP && srcP)
 						HW.pContext->CopyResource(dstP, srcP);
 					_RELEASE(dstP);
 					_RELEASE(srcP);
+#endif
 					RCache.override_Texture(s_rtNameGeneric2, M->rt_upscaled_pos_copy->pTexture);
 					overrodePosCopy = true;
 				}
@@ -1740,12 +1756,16 @@ void CRenderTarget::phase_3DSSReticle()
 			else
 			{
 				svp_copy_begin(SVP_CP_PASS, rt_copy_bytes(rt_Generic_2));
+#if defined(USE_DX12)
+				copy_rt(rt_Generic_2, RImplementation.Target->rt_Position);
+#else
 				ID3DBaseTexture* dstP = rt_Generic_2->pTexture->surface_get();
 				ID3DBaseTexture* srcP = RImplementation.Target->rt_Position->pTexture->surface_get();
 				if (dstP && srcP)
 					HW.pContext->CopyResource(dstP, srcP);
 				_RELEASE(dstP);
 				_RELEASE(srcP);
+#endif
 				svp_copy_end(SVP_CP_PASS);
 			}
 		}
@@ -1755,23 +1775,31 @@ void CRenderTarget::phase_3DSSReticle()
 		{
 			if (post_display && M->rt_scene_final && M->rt_scene_final->pTexture && M->rt_scene_aa && M->rt_scene_aa->pTexture)
 			{
+#if defined(USE_DX12)
+				copy_rt(M->rt_scene_final, M->rt_scene_aa);
+#else
 				ID3DBaseTexture* dstC = M->rt_scene_final->pTexture->surface_get();
 				ID3DBaseTexture* srcC = M->rt_scene_aa->pTexture->surface_get();
 				if (dstC && srcC)
 					HW.pContext->CopyResource(dstC, srcC);
 				_RELEASE(dstC);
 				_RELEASE(srcC);
+#endif
 				RCache.override_Texture(s_rtNameGenericTemp, M->rt_scene_final->pTexture);
 				overrodePrevFrame = true;
 			}
 			else if (!post_display && rt_Generic_temp && rt_Generic_0)
 			{
+#if defined(USE_DX12)
+				copy_rt(rt_Generic_temp, rt_Generic_0);
+#else
 				ID3DBaseTexture* dstC = rt_Generic_temp->pTexture->surface_get();
 				ID3DBaseTexture* srcC = rt_Generic_0->pTexture->surface_get();
 				if (dstC && srcC)
 					HW.pContext->CopyResource(dstC, srcC);
 				_RELEASE(dstC);
 				_RELEASE(srcC);
+#endif
 			}
 		}
 
@@ -1976,6 +2004,10 @@ void CRenderTarget::phase_3DSSReticle()
 	ID3DDepthStencilView* outZB = post_display ? HW.secret_pBaseZB : HW.pBaseZB;
 
 	// legacy 3D-fake / fake-SVP reticle, the stock path when true_pip is off
+#if defined(USE_DX12)
+	copy_rt(posCopyRt, outPosRt);
+	copy_rt(colorCopyRt, outColorRt);
+#else
 	{
 		ID3DBaseTexture* dstPos = posCopyRt->pTexture->surface_get();
 		ID3DBaseTexture* srcPos = outPosRt->pTexture->surface_get();
@@ -1991,11 +2023,12 @@ void CRenderTarget::phase_3DSSReticle()
 		_RELEASE(dstColor);
 		_RELEASE(srcColor);
 	}
+#endif
 
 	// SSS24 overrides 3DSS models_scope_reticle*.s to sample $user$scene_final, $user$upscaled_pos,
 	// and $user$upscaled_heat. On the unscaled main path SetActive() maps $user$scene_final to rt_Color
 	// (previous frame's post-combine output -> runaway white feedback loop) and $user$upscaled_pos to
-	// rt_Position (bound as RTV1 below -> D3D11 SRV/RTV hazard). Temporarily alias them to the safe copies.
+	// rt_Position (bound as RTV1 below -> SRV/RTV hazard). Temporarily alias them to the safe copies.
 	static const shared_str s_rtNameSceneFinal(r2_RT_scene_final);
 	static const shared_str s_rtNameUpscaledPos(r2_RT_upscaled_pos);
 	static const shared_str s_rtNameUpscaledHeat(r2_RT_upscaled_heat);

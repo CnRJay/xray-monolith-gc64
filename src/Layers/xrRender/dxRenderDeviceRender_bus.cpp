@@ -2,16 +2,81 @@
 
 #include "ResourceManager.h"
 #include "../../xrEngine/shader_bus.h"
+#if defined(USE_DX12)
+#include "../xrRenderDX12/dx12_device.h"
+#include "../xrRenderDX12/dx12_allocator.h"
+#include "../xrRenderDX12/dx12_buffer.h"
+#include "../xrRenderDX12/dx12_rt.h"
+#endif
 
 void bus_alias(LPSTR out, u32 size, LPCSTR id, bool buffer, bool uint_rows);
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 CRT* bus_target_rt(const shared_str& id, bool prev);
+
+#if defined(USE_DX12)
+static float bus_half_to_float(u16 h)
+{
+	const u32 sign = (u32(h & 0x8000u)) << 16;
+	const u32 exp = (h >> 10) & 0x1Fu;
+	const u32 mant = h & 0x03FFu;
+	u32 bits = 0;
+	if (exp == 0)
+	{
+		if (mant == 0)
+		{
+			bits = sign;
+		}
+		else
+		{
+			u32 m = mant;
+			int e = -14;
+			while ((m & 0x0400u) == 0) { m <<= 1; --e; }
+			m &= 0x03FFu;
+			bits = sign | (u32(e + 127) << 23) | (m << 13);
+		}
+	}
+	else if (exp == 31)
+	{
+		bits = sign | 0x7F800000u | (mant << 13);
+	}
+	else
+	{
+		bits = sign | ((exp + 112u) << 23) | (mant << 13);
+	}
+	float out = 0.f;
+	CopyMemory(&out, &bits, sizeof(out));
+	return out;
+}
+
+static void bus_transition_buffer(ID3D12GraphicsCommandList* cmd, xrDX12::CDx12Buffer* buf, D3D12_RESOURCE_STATES after)
+{
+	if (!cmd || !buf || !buf->GetResource())
+		return;
+	const D3D12_RESOURCE_STATES before = buf->GetState();
+	if (before == after)
+		return;
+	D3D12_RESOURCE_BARRIER b{};
+	b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+	b.Transition.pResource = buf->GetResource();
+	b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+	b.Transition.StateBefore = before;
+	b.Transition.StateAfter = after;
+	cmd->ResourceBarrier(1, &b);
+	buf->SetState(after);
+}
+#endif
 
 // one staging copy of a readback block and the frame, level and request it was taken for
 struct bus_readback_slot
 {
+#if defined(USE_DX12)
+	xrDX12::SGpuAllocation staging;
+	u32 row_pitch = 0;
+	u64 fence = 0;
+#else
 	ID3D11Resource* staging;
+#endif
 	u32 frame;
 	u32 epoch;
 	u32 generation;
@@ -35,7 +100,22 @@ static void bus_readback_free(bus_readback_ring& ring)
 {
 	for (u32 k = 0; k < ShaderBus::readback_ring; ++k)
 	{
+#if defined(USE_DX12)
+		if (ring.slots[k].staging.IsValid())
+		{
+			const u64 retireFence = xrDX12::CDx12Device::Instance().IsCreated()
+				? xrDX12::CDx12Device::Instance().GetCurrentFrameFenceTarget()
+				: 0ull;
+			if (retireFence > 0)
+				xrDX12::CDx12Allocator::Instance().DeferRelease(ring.slots[k].staging, retireFence);
+			else
+				ring.slots[k].staging.Reset();
+		}
+		ring.slots[k].row_pitch = 0;
+		ring.slots[k].fence = 0;
+#else
 		_RELEASE(ring.slots[k].staging);
+#endif
 		ring.slots[k].busy = false;
 	}
 }
@@ -81,6 +161,115 @@ static void bus_readback_sent(bus_readback_slot& slot, const ShaderBus::lane_rea
 }
 
 // copies one lane's block of res into a free staging slot of its ring
+#if defined(USE_DX12)
+static void bus_readback_copy(ShaderBus::lane* l, ID3D12Resource* res, xrDX12::CDx12RenderTarget* srcRt, bool isBackBuffer)
+{
+	auto& dev = xrDX12::CDx12Device::Instance();
+	ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
+	ID3D12Device* d3d = dev.GetDevice();
+	if (!dev.IsFrameActive() || !cmd || !d3d || !res)
+		return;
+
+	const ShaderBus::lane_readback& r = *l->readback;
+	const D3D12_RESOURCE_DESC desc = res->GetDesc();
+	const bool readable = desc.SampleDesc.Count == 1 && (desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM ||
+		desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT || desc.Format == DXGI_FORMAT_R10G10B10A2_UNORM ||
+		desc.Format == DXGI_FORMAT_R16G16_FLOAT || desc.Format == DXGI_FORMAT_R16_FLOAT || desc.Format == DXGI_FORMAT_R32_FLOAT ||
+		desc.Format == DXGI_FORMAT_R32G32B32A32_FLOAT || desc.Format == DXGI_FORMAT_R11G11B10_FLOAT);
+
+	bus_readback_ring* ring = bus_readback_ring_of(l);
+
+	if (!readable)
+	{
+		if (!ring->warned)
+			Msg("! [SHADER-BUS] lane '%s' readback refused, the source is multisampled or in format %u",
+			    l->id.c_str(), u32(desc.Format));
+		ring->warned = true;
+		bus_readback_land(l, ShaderBus::readback_refused, Device.dwFrame);
+		return;
+	}
+
+	const u32 descW = u32(desc.Width);
+	const u32 descH = desc.Height;
+	const u32 w = _min(u32(r.w), descW);
+	const u32 h = _min(u32(r.h), descH);
+	const u32 left = u32(clampr(int(r.x * float(descW)) - int(w / 2), 0, int(descW - w)));
+	const u32 top = u32(clampr(int(r.y * float(descH)) - int(h / 2), 0, int(descH - h)));
+
+	if (ring->format != desc.Format || ring->w != w || ring->h != h)
+	{
+		bus_readback_free(*ring);
+		ring->format = desc.Format;
+		ring->w = w;
+		ring->h = h;
+	}
+
+	bus_readback_slot* slot = bus_readback_take(*ring);
+	if (!slot)
+		return;
+
+	D3D12_RESOURCE_DESC regionDesc{};
+	regionDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+	regionDesc.Width = w;
+	regionDesc.Height = h;
+	regionDesc.DepthOrArraySize = 1;
+	regionDesc.MipLevels = 1;
+	regionDesc.Format = desc.Format;
+	regionDesc.SampleDesc.Count = 1;
+	regionDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+
+	D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
+	UINT numRows = 0;
+	UINT64 rowSizeInBytes = 0, totalBytes = 0;
+	d3d->GetCopyableFootprints(&regionDesc, 0, 1, 0, &footprint, &numRows, &rowSizeInBytes, &totalBytes);
+
+	if (!slot->staging.IsValid() || slot->staging.sizeBytes < totalBytes)
+	{
+		if (slot->staging.IsValid())
+			xrDX12::CDx12Allocator::Instance().DeferRelease(slot->staging, dev.GetCurrentFrameFenceTarget());
+		D3D12_RESOURCE_DESC bufDesc{};
+		bufDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+		bufDesc.Width = totalBytes;
+		bufDesc.Height = 1;
+		bufDesc.DepthOrArraySize = 1;
+		bufDesc.MipLevels = 1;
+		bufDesc.Format = DXGI_FORMAT_UNKNOWN;
+		bufDesc.SampleDesc.Count = 1;
+		bufDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+		if (!xrDX12::CDx12Allocator::Instance().CreateResource(
+			bufDesc, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, slot->staging, L"BusReadbackTex"))
+			return;
+	}
+
+	const xrDX12::EResourceState prevState = srcRt ? srcRt->GetState() : xrDX12::EResourceState::RenderTarget;
+	if (srcRt)
+		srcRt->TransitionTo(cmd, xrDX12::EResourceState::CopySrc);
+	else if (isBackBuffer)
+		dev.TransitionTexture(cmd, res, xrDX12::EResourceState::RenderTarget, xrDX12::EResourceState::CopySrc);
+
+	D3D12_TEXTURE_COPY_LOCATION dstLoc{};
+	dstLoc.pResource = slot->staging.resource;
+	dstLoc.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+	dstLoc.PlacedFootprint = footprint;
+
+	D3D12_TEXTURE_COPY_LOCATION srcLoc{};
+	srcLoc.pResource = res;
+	srcLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+	srcLoc.SubresourceIndex = 0;
+
+	D3D12_BOX box = { left, top, 0, left + w, top + h, 1 };
+	cmd->CopyTextureRegion(&dstLoc, 0, 0, 0, &srcLoc, &box);
+
+	if (srcRt)
+		srcRt->TransitionTo(cmd, prevState == xrDX12::EResourceState::Undefined ? xrDX12::EResourceState::ShaderResourcePS : prevState);
+	else if (isBackBuffer)
+		dev.TransitionTexture(cmd, res, xrDX12::EResourceState::CopySrc, xrDX12::EResourceState::RenderTarget);
+
+	slot->row_pitch = footprint.Footprint.RowPitch;
+	slot->fence = dev.GetCurrentFrameFenceTarget();
+	bus_readback_sent(*slot, r);
+}
+#else
 static void bus_readback_copy(ShaderBus::lane* l, ID3D11Resource* res)
 {
 	const ShaderBus::lane_readback& r = *l->readback;
@@ -145,10 +334,62 @@ static void bus_readback_copy(ShaderBus::lane* l, ID3D11Resource* res)
 	HW.pContext->CopySubresourceRegion(slot->staging, 0, 0, 0, 0, res, 0, &box);
 	bus_readback_sent(*slot, r);
 }
+#endif
 
 static void bus_readback_copy_rows(ShaderBus::lane* l);
 
 // copies the block of every armed lane reading this source, null reads the back buffer
+#if defined(USE_DX12)
+void bus_readback_capture(u32 source, ID3DBaseTexture* res)
+{
+	const xr_vector<ShaderBus::lane*>& lanes = ShaderBus::readbacks();
+	if (lanes.empty())
+		return;
+	if (Device.m_SecondViewport.IsSVPFrame() || Device.m_SecondViewport.isCamReady)
+		return;
+
+	u32 first = 0;
+	while (first < lanes.size() && lanes[first]->readback->source != source)
+		++first;
+
+	ID3D12Resource* srcRes = nullptr;
+	xrDX12::CDx12RenderTarget* srcRt = nullptr;
+	bool isBackBuffer = false;
+	if (first < lanes.size())
+	{
+		if (!res)
+		{
+			srcRes = xrDX12::CDx12Device::Instance().GetCurrentBackBuffer();
+			isBackBuffer = (srcRes != nullptr);
+		}
+		else
+		{
+			srcRt = res->renderTarget;
+			srcRes = res->GetD3D12Resource();
+		}
+	}
+
+	for (u32 i = first; srcRes && i < lanes.size(); ++i)
+		if (lanes[i]->readback->source == source)
+			bus_readback_copy(lanes[i], srcRes, srcRt, isBackBuffer);
+
+	if (source != ShaderBus::readback_backbuffer)
+		return;
+
+	// targets copy after the frame's last pass, with the back buffer
+	for (u32 i = 0; i < lanes.size(); ++i)
+	{
+		const ShaderBus::lane_readback& r = *lanes[i]->readback;
+		if (r.source == ShaderBus::readback_buffer)
+			bus_readback_copy_rows(lanes[i]);
+		if (r.source != ShaderBus::readback_target && r.source != ShaderBus::readback_history)
+			continue;
+		CRT* rt = bus_target_rt(r.source_id, r.source == ShaderBus::readback_history);
+		if (rt && rt->pSurface && rt->pSurface->renderTarget && rt->pSurface->renderTarget->GetResource())
+			bus_readback_copy(lanes[i], rt->pSurface->renderTarget->GetResource(), rt->pSurface->renderTarget, false);
+	}
+}
+#else
 void bus_readback_capture(u32 source, ID3D11Resource* res)
 {
 	const xr_vector<ShaderBus::lane*>& lanes = ShaderBus::readbacks();
@@ -187,6 +428,7 @@ void bus_readback_capture(u32 source, ID3D11Resource* res)
 			bus_readback_copy(lanes[i], rt->pSurface);
 	}
 }
+#endif
 
 // an unsigned float of five exponent bits and m mantissa bits
 static float bus_small_float(u32 v, u32 m)
@@ -235,6 +477,26 @@ void bus_readback_poll()
 				continue;
 			}
 
+#if defined(USE_DX12)
+			auto& dev = xrDX12::CDx12Device::Instance();
+			if (!dev.IsCreated() || dev.GetCompletedFence(xrDX12::EQueueType::Direct) < slot->fence)
+				break;
+			slot->busy = false;
+			if (!slot->staging.IsValid())
+			{
+				bus_readback_land(ring.lane, ShaderBus::readback_lost, slot->frame);
+				continue;
+			}
+			void* mappedData = nullptr;
+			D3D12_RANGE readRange{ 0, static_cast<SIZE_T>(slot->staging.sizeBytes) };
+			if (FAILED(slot->staging.resource->Map(0, &readRange, &mappedData)) || !mappedData)
+			{
+				bus_readback_land(ring.lane, ShaderBus::readback_lost, slot->frame);
+				continue;
+			}
+			const u8* mappedBase = static_cast<const u8*>(mappedData);
+			const u32 rowPitch = slot->row_pitch;
+#else
 			D3D11_MAPPED_SUBRESOURCE m;
 			const HRESULT hr = HW.pContext->Map(slot->staging, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m);
 			if (hr == DXGI_ERROR_WAS_STILL_DRAWING)
@@ -245,12 +507,15 @@ void bus_readback_poll()
 				bus_readback_land(ring.lane, ShaderBus::readback_lost, slot->frame);
 				continue;
 			}
+			const u8* mappedBase = static_cast<const u8*>(m.pData);
+			const u32 rowPitch = m.RowPitch;
+#endif
 
 			xr_vector<Fvector4>& out = r.landed;
 			out.resize(ring.w * ring.h);
 			for (u32 y = 0; y < ring.h; ++y)
 			{
-				const u8* src = (const u8*)m.pData + y * m.RowPitch;
+				const u8* src = mappedBase + y * rowPitch;
 				Fvector4* dst = &out[y * ring.w];
 				switch (ring.format)
 				{
@@ -281,7 +546,13 @@ void bus_readback_poll()
 					for (u32 x = 0; x < ring.w; ++x)
 					{
 						float v[2] = { 0.f, 0.f };
+#if defined(USE_DX12)
+						const u16* hsrc = reinterpret_cast<const u16*>(src) + x * n;
+						for (u32 c = 0; c < n; ++c)
+							v[c] = bus_half_to_float(hsrc[c]);
+#else
 						D3DXFloat16To32Array(v, (const D3DXFLOAT16*)src + x * n, n);
+#endif
 						dst[x].set(v[0], v[1], 0.f, 1.f);
 					}
 					break;
@@ -295,11 +566,26 @@ void bus_readback_poll()
 					}
 					break;
 				default:
-					D3DXFloat16To32Array(&dst->x, (const D3DXFLOAT16*)src, ring.w * 4);
+#if defined(USE_DX12)
+				{
+					const u16* hsrc = reinterpret_cast<const u16*>(src);
+					for (u32 x = 0; x < ring.w; ++x)
+						dst[x].set(bus_half_to_float(hsrc[x * 4 + 0]), bus_half_to_float(hsrc[x * 4 + 1]),
+						           bus_half_to_float(hsrc[x * 4 + 2]), bus_half_to_float(hsrc[x * 4 + 3]));
 					break;
 				}
+#else
+					D3DXFloat16To32Array(&dst->x, (const D3DXFLOAT16*)src, ring.w * 4);
+					break;
+#endif
+				}
 			}
+#if defined(USE_DX12)
+			D3D12_RANGE writeRange{ 0, 0 };
+			slot->staging.resource->Unmap(0, &writeRange);
+#else
 			HW.pContext->Unmap(slot->staging, 0);
+#endif
 
 			if (r.reduce != ShaderBus::reduce_none)
 			{
@@ -343,7 +629,7 @@ static void bus_readback_release()
 }
 #endif
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 // a buffer lane's GPU copy, its view behind $user$busbuf_<id> or $user$busbufu_<id> and the change it holds
 struct bus_buffer_slot
 {
@@ -351,7 +637,7 @@ struct bus_buffer_slot
 	ref_texture alias;
 	ID3DBuffer* buffer;
 	ID3DShaderResourceView* view;
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	// the compute view of a buffer a compute pass writes, null for one the rows upload into
 	ID3D11UnorderedAccessView* uav;
 	// a uint buffer as one uint an element, four a row, for atomics
@@ -392,7 +678,7 @@ static void bus_buffers_update()
 		{
 			if (slot->alias)
 				slot->alias->surface_set(nullptr);
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 			_RELEASE(slot->uav);
 			_RELEASE(slot->uav_scalar);
 #endif
@@ -410,6 +696,43 @@ static void bus_buffers_update()
 			bus_alias(alias, sizeof(alias), l->id.c_str(), true, uint_rows);
 			slot->alias.create(alias);
 
+#if defined(USE_DX12)
+			const DXGI_FORMAT fmt = uint_rows ? DXGI_FORMAT_R32G32B32A32_UINT : DXGI_FORMAT_R32G32B32A32_FLOAT;
+			auto* buf = new xrDX12::CDx12Buffer();
+			const bool made = buf->CreateTyped(l->buffer_bound, fmt, slot->gpu, slot->gpu && uint_rows, L"BusTypedBuffer");
+			if (!made)
+			{
+				buf->Release();
+				Msg("! [SHADER-BUS] lane '%s' buffer of %u rows could not be created", l->id.c_str(), l->buffer_bound);
+				continue;
+			}
+			slot->buffer = buf;
+			slot->view = xrDX12::SDx12SrvView::FromPersistentSrv(buf->GetSrvIndex());
+			if (slot->gpu)
+				slot->uav = xrDX12::SDx12UavView::FromPersistentUav(buf->GetUavIndex());
+			if (slot->gpu && uint_rows)
+				slot->uav_scalar = xrDX12::SDx12UavView::FromPersistentUav(buf->GetScalarUavIndex());
+			slot->alias->view_set(nullptr, slot->view);
+
+			// a buffer a compute pass writes starts at zero bits on every create, in either format
+			if (slot->gpu)
+			{
+				auto& dev = xrDX12::CDx12Device::Instance();
+				ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
+				const u64 byteSize = u64(l->buffer_bound) * 16ull;
+				if (dev.IsFrameActive() && cmd && byteSize > 0)
+				{
+					xrDX12::SUploadSlice slice = xrDX12::CDx12Allocator::Instance().AllocateUpload(dev.GetFrameIndex(), byteSize, 16);
+					if (slice.IsValid())
+					{
+						ZeroMemory(slice.cpuPtr, static_cast<size_t>(byteSize));
+						bus_transition_buffer(cmd, buf, D3D12_RESOURCE_STATE_COPY_DEST);
+						cmd->CopyBufferRegion(buf->GetResource(), 0, slice.resource, slice.offset, byteSize);
+						bus_transition_buffer(cmd, buf, D3D12_RESOURCE_STATE_GENERIC_READ);
+					}
+				}
+			}
+#else
 			D3D_BUFFER_DESC bd = {};
 			bd.ByteWidth = l->buffer_bound * 16;
 			bd.Usage = D3D_USAGE_DEFAULT;
@@ -456,13 +779,32 @@ static void bus_buffers_update()
 			if (slot->uav)
 				HW.pContext->ClearUnorderedAccessViewUint(slot->uav, zero);
 #endif
+#endif
 		}
 
 		if (slot->buffer && !slot->gpu && slot->uploaded != l->changes && !l->rows_bound.empty())
 		{
-			D3D_BOX box = { 0, 0, 0, _min(u32(l->rows_bound.size()), l->buffer_bound) * 16, 1, 1 };
+			const u32 uploadBytes = _min(u32(l->rows_bound.size()), l->buffer_bound) * 16;
+#if defined(USE_DX12)
+			auto& dev = xrDX12::CDx12Device::Instance();
+			ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
+			if (dev.IsFrameActive() && cmd && uploadBytes > 0)
+			{
+				xrDX12::SUploadSlice slice = xrDX12::CDx12Allocator::Instance().AllocateUpload(dev.GetFrameIndex(), uploadBytes, 16);
+				if (slice.IsValid())
+				{
+					CopyMemory(slice.cpuPtr, &l->rows_bound[0], uploadBytes);
+					bus_transition_buffer(cmd, slot->buffer, D3D12_RESOURCE_STATE_COPY_DEST);
+					cmd->CopyBufferRegion(slot->buffer->GetResource(), 0, slice.resource, slice.offset, uploadBytes);
+					bus_transition_buffer(cmd, slot->buffer, D3D12_RESOURCE_STATE_GENERIC_READ);
+					slot->uploaded = l->changes;
+				}
+			}
+#else
+			D3D_BOX box = { 0, 0, 0, uploadBytes, 1, 1 };
 			HW.pContext->UpdateSubresource(slot->buffer, 0, &box, &l->rows_bound[0], 0, 0);
 			slot->uploaded = l->changes;
+#endif
 		}
 	}
 }
@@ -475,7 +817,7 @@ static void bus_buffers_release()
 		bus_buffer_slot& slot = bus_buffer_slots[i];
 		if (slot.alias)
 			slot.alias->surface_set(nullptr);
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 		_RELEASE(slot.uav);
 		_RELEASE(slot.uav_scalar);
 #endif
@@ -485,7 +827,7 @@ static void bus_buffers_release()
 	}
 }
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 // the slot of a lane id, one per lane, null for a lane that never had a buffer
 static const bus_buffer_slot* bus_buffer_find(const shared_str& id)
 {
@@ -507,8 +849,16 @@ bool bus_buffer_uav(const shared_str& id, bool scalar, ID3D11UnorderedAccessView
 	return true;
 }
 
+#if defined(USE_DX12)
+xrDX12::CDx12Buffer* bus_buffer_dx12(const shared_str& id)
+{
+	const bus_buffer_slot* slot = bus_buffer_find(id);
+	return (slot && slot->rows) ? slot->buffer : nullptr;
+}
+#endif
+
 // the buffer a compute pass of the owner dispatches from, null until it holds the row
-ID3D11Buffer* bus_buffer_args(const shared_str& id, const shared_str& owner, u32 row)
+ID3DBuffer* bus_buffer_args(const shared_str& id, const shared_str& owner, u32 row)
 {
 	const bus_buffer_slot* slot = bus_buffer_find(id);
 	if (!slot || !slot->rows)
@@ -547,6 +897,36 @@ static void bus_readback_copy_rows(ShaderBus::lane* l)
 	if (!slot)
 		return;
 
+#if defined(USE_DX12)
+	auto& dev = xrDX12::CDx12Device::Instance();
+	ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
+	if (!dev.IsFrameActive() || !cmd)
+		return;
+	const u64 byteSize = u64(count) * 16ull;
+	if (!slot->staging.IsValid() || slot->staging.sizeBytes < byteSize)
+	{
+		if (slot->staging.IsValid())
+			xrDX12::CDx12Allocator::Instance().DeferRelease(slot->staging, dev.GetCurrentFrameFenceTarget());
+		D3D12_RESOURCE_DESC bd{};
+		bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+		bd.Width = byteSize;
+		bd.Height = 1;
+		bd.DepthOrArraySize = 1;
+		bd.MipLevels = 1;
+		bd.Format = DXGI_FORMAT_UNKNOWN;
+		bd.SampleDesc.Count = 1;
+		bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+		if (!xrDX12::CDx12Allocator::Instance().CreateResource(
+			bd, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, slot->staging, L"BusReadbackBuf"))
+			return;
+	}
+	const D3D12_RESOURCE_STATES prevState = buffer->buffer->GetState();
+	bus_transition_buffer(cmd, buffer->buffer, D3D12_RESOURCE_STATE_COPY_SOURCE);
+	cmd->CopyBufferRegion(slot->staging.resource, 0, buffer->buffer->GetResource(), u64(r.first) * 16ull, byteSize);
+	bus_transition_buffer(cmd, buffer->buffer, prevState == D3D12_RESOURCE_STATE_COMMON ? D3D12_RESOURCE_STATE_GENERIC_READ : prevState);
+	slot->row_pitch = u32(byteSize);
+	slot->fence = dev.GetCurrentFrameFenceTarget();
+#else
 	if (!slot->staging)
 	{
 		const D3D11_BUFFER_DESC sd = { count * 16, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0, 0 };
@@ -558,6 +938,7 @@ static void bus_readback_copy_rows(ShaderBus::lane* l)
 
 	D3D11_BOX box = { r.first * 16, 0, 0, (r.first + count) * 16, 1, 1 };
 	HW.pContext->CopySubresourceRegion(slot->staging, 0, 0, 0, 0, buffer->buffer, 0, &box);
+#endif
 	bus_readback_sent(*slot, r);
 }
 #endif
@@ -608,6 +989,30 @@ static u32 bus_target_texel_bytes(u8 format)
 // fills the target and its history with the clear value and moves its clear count
 static void bus_target_clear(bus_target_slot& s)
 {
+#if defined(USE_DX12)
+	auto& dev = xrDX12::CDx12Device::Instance();
+	ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
+	if (dev.IsFrameActive() && cmd)
+	{
+		if (s.cur && s.cur->pSurface && s.cur->pSurface->renderTarget)
+			s.cur->pSurface->renderTarget->ClearColor(cmd, &s.spec.clear.x);
+		if (s.prev && s.prev->pSurface && s.prev->pSurface->renderTarget)
+			s.prev->pSurface->renderTarget->ClearColor(cmd, &s.spec.clear.x);
+		if (s.spec.mips)
+		{
+			if (s.cur && s.cur->pSurface && s.cur->pSurface->renderTarget)
+			{
+				RCache.unbind_texture(&*s.cur->pTexture);
+				s.cur->pSurface->renderTarget->GenerateMips(cmd);
+			}
+			if (s.prev && s.prev->pSurface && s.prev->pSurface->renderTarget)
+			{
+				RCache.unbind_texture(&*s.prev->pTexture);
+				s.prev->pSurface->renderTarget->GenerateMips(cmd);
+			}
+		}
+	}
+#else
 	HW.pContext->ClearRenderTargetView(s.cur->pRT, &s.spec.clear.x);
 	if (s.prev)
 		HW.pContext->ClearRenderTargetView(s.prev->pRT, &s.spec.clear.x);
@@ -622,6 +1027,7 @@ static void bus_target_clear(bus_target_slot& s)
 			HW.pContext->GenerateMips(s.prev->pTexture->get_SRView());
 		}
 	}
+#endif
 	s.clears = ++bus_target_clear_serial;
 }
 
@@ -700,7 +1106,7 @@ static void bus_targets_update()
 			string_path name;
 			bus_alias(name, sizeof(name), t.id.c_str(), false, false);
 			s.uav = uav;
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 			s.cur.create(name, w, h, bus_target_format(t.format), 1, uav, t.mips);
 #else
 			s.cur.create(name, w, h, bus_target_format(t.format), 1, t.mips);
@@ -708,7 +1114,7 @@ static void bus_targets_update()
 			if (t.history)
 			{
 				xr_strcat(name, ShaderBus::history_suffix);
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 				s.prev.create(name, w, h, bus_target_format(t.format), 1, false, t.mips);
 #else
 				s.prev.create(name, w, h, bus_target_format(t.format), 1, t.mips);
@@ -752,7 +1158,13 @@ void bus_target_rotate(const shared_str& id)
 
 	RCache.set_RT(nullptr);
 	RCache.unbind_texture(&*s->prev->pTexture);
+#if defined(USE_DX12)
+	auto& dev = xrDX12::CDx12Device::Instance();
+	if (dev.IsFrameActive() && dev.GetCommandList() && s->prev->pSurface->renderTarget && s->cur->pSurface->renderTarget)
+		s->prev->pSurface->renderTarget->CopyFrom(dev.GetCommandList(), *s->cur->pSurface->renderTarget);
+#else
 	HW.pContext->CopyResource(s->prev->pSurface, s->cur->pSurface);
+#endif
 	s->copied_frame = Device.dwFrame;
 }
 
@@ -760,7 +1172,7 @@ void bus_target_rotate(const shared_str& id)
 u32 bus_target_clears(const shared_str& id)
 {
 	bus_target_slot* s = bus_target_find(id);
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	const bus_buffer_slot* buffer = s ? nullptr : bus_buffer_find(id);
 	if (buffer)
 		return buffer->creates;
@@ -776,7 +1188,7 @@ void bus_device_destroy()
 {
 	bus_buffers_release();
 	bus_buffer_slots.clear();
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	bus_readback_release();
 	bus_readback_rings.clear();
 #endif
@@ -788,7 +1200,7 @@ void bus_device_destroy()
 void bus_device_reset()
 {
 	bus_buffers_release();
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	bus_readback_release();
 #endif
 	bus_targets_release();

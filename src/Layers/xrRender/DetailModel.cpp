@@ -126,9 +126,43 @@ void CDetail::Load(IReader* S)
 
 #ifndef _EDITOR
 #include "xrstripify.h"
+#if defined(USE_DX11) || defined(USE_DX12)
+#include "../../3rd party/meshoptimizer/meshoptimizer.h"
+#endif
 
 void CDetail::Optimize()
 {
+#if defined(USE_DX11) || defined(USE_DX12)
+	if (number_indices < 3 || number_vertices == 0)
+		return;
+
+	xr_vector<u16> opt_indices(number_indices);
+	meshopt_optimizeVertexCache(opt_indices.data(), indices, number_indices, number_vertices);
+
+	xr_vector<u16> remap(number_vertices, u16(0xFFFF));
+	xr_vector<fvfVertexIn> opt_verts;
+	opt_verts.reserve(number_vertices);
+	for (u32 i = 0; i < number_indices; ++i)
+	{
+		const u16 oldIdx = opt_indices[i];
+		u16& mapped = remap[oldIdx];
+		if (mapped == u16(0xFFFF))
+		{
+			mapped = u16(opt_verts.size());
+			opt_verts.push_back(vertices[oldIdx]);
+		}
+		opt_indices[i] = mapped;
+	}
+	for (u32 v = 0; v < number_vertices; ++v)
+	{
+		if (remap[v] == u16(0xFFFF))
+			opt_verts.push_back(vertices[v]);
+	}
+
+	CopyMemory(indices, opt_indices.data(), number_indices * sizeof(u16));
+	CopyMemory(vertices, opt_verts.data(), number_vertices * sizeof(fvfVertexIn));
+	return;
+#endif
 	xr_vector<u16> vec_indices, vec_permute;
 	const int cache = HW.Caps.geometry.dwVertexCache;
 

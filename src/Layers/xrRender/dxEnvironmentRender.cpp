@@ -265,6 +265,9 @@ void dxEnvironmentRender::OnFrame(CEnvironment& env)
 	{
 		ID3DBaseTexture* e0 = mixRen.sky_r_textures[0].second->surface_get();
 		ID3DBaseTexture* e1 = mixRen.sky_r_textures[1].second->surface_get();
+#ifdef USE_DX12
+		xrDX12::HoldSkyUntilLoaded(e0, e1);
+#endif
 
 		tsky0->surface_set(e0);
 		_RELEASE(e0);
@@ -273,7 +276,7 @@ void dxEnvironmentRender::OnFrame(CEnvironment& env)
 	}
 
 	// ******************** Environment params (setting)
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	//	TODO: DX10: Implement environment parameters setting for DX10 (if necessary)
 #else	//	USE_DX10
 
@@ -302,6 +305,9 @@ void dxEnvironmentRender::SyncSkyTextures(CEnvironment& env)
 	{
 		ID3DBaseTexture* e0 = mixRen.rt_sky_r_textures[0].second->surface_get();
 		ID3DBaseTexture* e1 = mixRen.rt_sky_r_textures[1].second->surface_get();
+#ifdef USE_DX12
+		xrDX12::HoldSkyUntilLoaded(e0, e1);
+#endif
 		tsky0->surface_set(e0);
 		_RELEASE(e0);
 		tsky1->surface_set(e1);

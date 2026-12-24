@@ -3,14 +3,30 @@
 
 #include "../../xrEngine/IRenderable.h"
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX12)
+#include "../xrRenderDX12/dx12_buffer_utils.h"
+#include "../xrRenderDX12/dx12_backend.h"
+#elif defined(USE_DX10) || defined(USE_DX11)
 #include "../xrRenderDX10/dx10BufferUtils.h"
 #endif	//	USE_DX11
 
 CBackend RCache;
 
 // Create Quad-IB
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX12)
+
+void CBackend::RestoreQuadIBData()
+{
+}
+
+void CBackend::CreateQuadIB()
+{
+	QuadIB = xrDX12::CDx12Backend::Instance().GetQuadIndexBuffer();
+	if (QuadIB)
+		QuadIB->AddRef();
+}
+
+#elif defined(USE_DX10) || defined(USE_DX11)
 
 void CBackend::RestoreQuadIBData()
 {

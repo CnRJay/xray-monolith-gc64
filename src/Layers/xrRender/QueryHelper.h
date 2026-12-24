@@ -4,7 +4,38 @@
 
 //	Implementation
 
-#if defined(USE_DX11)
+#if defined(USE_DX12)
+
+IC HRESULT CreateQuery(ID3DQuery** ppQuery, D3DQUERYTYPE /*Type*/)
+{
+	if (!ppQuery) return E_INVALIDARG;
+	*ppQuery = new xrDX12::SDx12Query();
+	return S_OK;
+}
+
+IC HRESULT GetData(ID3DQuery* pQuery, void* pData, UINT DataSize, UINT /*Flags*/ = 0)
+{
+	const u64 val = pQuery ? pQuery->result : 1000ull;
+	if (pData && DataSize >= sizeof(u64))
+		*static_cast<u64*>(pData) = val;
+	else if (pData && DataSize >= sizeof(u32))
+		*static_cast<u32*>(pData) = static_cast<u32>(val);
+	return S_OK;
+}
+
+IC HRESULT BeginQuery(ID3DQuery* /*pQuery*/)
+{
+	return S_OK;
+}
+
+IC HRESULT EndQuery(ID3DQuery* pQuery)
+{
+	// Fail-open (> cullfragments=4 in light_vis.cpp) until native DX12 GPU OCCQ query heap is wired
+	if (pQuery) pQuery->result = 1000ull;
+	return S_OK;
+}
+
+#elif defined(USE_DX11)
 
 IC HRESULT CreateQuery ( ID3DQuery **ppQuery, D3DQUERYTYPE Type)
 {

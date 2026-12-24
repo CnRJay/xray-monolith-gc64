@@ -76,7 +76,13 @@ public:
 	// matching `settingsSig`. Updates the loading screen live while compiling misses.
 	void PrewarmManifest(u64 settingsSig);
 
+#if defined(USE_DX12)
+	std::vector<std::vector<u8>> CopyBytecodes();
+#endif
+
 	bool IsInitialized() const { return m_initialized; }
+	bool IsGBufferStereographic() const { return m_gbufStereographic; }
+	bool IsGBufferHemiSq() const { return m_gbufHemiSq; }
 
 private:
 	CDX11ShaderCache() = default;
@@ -192,6 +198,8 @@ private:
 	static u64 ComputeManifestEntryId(const SManifestEntry& e);
 
 	// Disk persistence & legacy cleanup
+	void DetectGBufferEncoding();
+	void BuildNativeMacros(const D3D_SHADER_MACRO* userDefines, std::vector<D3D_SHADER_MACRO>& outMacros) const;
 	void QueryGpuSignature(u32& outVendor, u32& outDevice, u32& outRevision, u64& outDriverVer) const;
 	void LoadCacheFromDisk();
 	void SaveCacheToDisk();
@@ -202,6 +210,8 @@ private:
 	static bool AtomicWriteFile(LPCSTR finalPath, const std::vector<u8>& bytes);
 
 	bool m_initialized = false;
+	bool m_gbufStereographic = false;
+	bool m_gbufHemiSq = false;
 	u32 m_gpuVendorId = 0;
 	u32 m_gpuDeviceId = 0;
 	u32 m_gpuRevision = 0;

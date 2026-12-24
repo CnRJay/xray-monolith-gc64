@@ -60,7 +60,7 @@ void CBlender_rain::Compile(CBlender_Compile& C)
 		//C.r_dx10Texture		("s_water",	"water\\water_studen");
 		//C.r_dx10Texture		("s_water",	"water\\water_normal");
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 		if (RImplementation.o.ssfx_rain_ripples)
 			C.r_dx10Texture("s_water", r2_RT_ssfx_rain_ripples);
 		else

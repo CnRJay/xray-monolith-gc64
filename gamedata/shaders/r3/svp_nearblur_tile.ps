@@ -15,9 +15,9 @@ float nb_size(float z)
 	return min(coc, svp_nearblur_params.z);
 }
 
-float4 main(p_screen I, float4 pos2d : SV_POSITION) : SV_Target
+float4 main(v2p_TL I) : SV_Target
 {
-	int2 coord = int2(pos2d.xy);
+	int2 coord = int2(I.HPos.xy);
 	int2 srcMax = max(int2(svp_nb_tile_params.xy) - 1, int2(0, 0));
 	int mode = int(svp_nb_tile_params.w + 0.5f);
 

@@ -1,10 +1,12 @@
 #include "stdafx.h"
 #pragma hdrstop
 
+#if !defined(USE_DX12)
 #pragma warning(push)
 #pragma warning(disable:4995)
 #include <d3dx9.h>
 #pragma warning(pop)
+#endif
 
 #include "ResourceManager.h"
 #include "blenders\Blender_Recorder.h"
@@ -76,7 +78,7 @@ class cl_texgen : public R_constant_setup
 	{
 		Fmatrix mTexgen;
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 		Fmatrix mTexelAdjust =
 		{
 			0.5f, 0.0f, 0.0f, 0.0f,
@@ -112,7 +114,7 @@ class cl_VPtexgen : public R_constant_setup
 	{
 		Fmatrix mTexgen;
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 		Fmatrix mTexelAdjust =
 		{
 			0.5f, 0.0f, 0.0f, 0.0f,
@@ -234,7 +236,7 @@ static class cl_wind_params : public R_constant_setup
 		if (RE.valid)
 		{
 			float gust = 1.0f;
-#if RENDER == R_R4
+#if (RENDER == R_R4) || (RENDER == R_R5)
 			if (ps_r4_native_graphics && ps_r4_native_wind)
 				gust = RImplementation.GetLiveWindGustFactor();
 #endif
@@ -244,7 +246,7 @@ static class cl_wind_params : public R_constant_setup
 		{
 			CEnvDescriptor& E = *g_pGamePersistent->Environment().CurrentEnv;
 			float gust = 1.0f;
-#if RENDER == R_R4
+#if (RENDER == R_R4) || (RENDER == R_R5)
 			if (ps_r4_native_graphics && ps_r4_native_wind)
 				gust = RImplementation.GetLiveWindGustFactor();
 #endif
@@ -1276,7 +1278,7 @@ static class ssfx_pom : public R_constant_setup
 	}
 }    ssfx_pom;
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 // Set during post-upscaling/post-TAA draws (HUD_AFTER_UPSCALING: 3D PDA pda_overlay, reflex reticles,
 // laser dots, and deferred legacy 3DSS scopes) so shaders that call ssfx_taa_jitter() do not shake
 // on top of the already-unjittered display-resolution frame.
@@ -1291,7 +1293,7 @@ static class ssfx_jitter : public R_constant_setup
 		float JitterY = 0.0f;
 		float activeFlag = ps_ssfx_taa.x;
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 		if (g_post_upscaling_suppress_jitter)
 		{
 			RCache.set_c(C, 0.0f, 0.0f, 0.0f, 0.0f);
@@ -1378,7 +1380,7 @@ static class cl_ssfx_upscaling_setup : public R_constant_setup
 		// x: Upscaler [0 = Off/TAA, 1 = FSR, 2 = DLSS], y: Quality, z: TAA active, w: Sharpness
 		float upscalerCode = 0.0f;
 		float taaActive = 0.0f;
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 		const bool isSvpPass = (Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp);
 		if (isSvpPass && !ps_r__svp_dlss)
 		{
@@ -1536,7 +1538,7 @@ extern float ps_r4_hdr10_sun_dusk_end;
 		} \
 	} name
 
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 #define HDR10_ON (RImplementation.o.dx11_hdr10)
 #else
 #define HDR10_ON (0)
@@ -1660,7 +1662,7 @@ public:
 
 static xr_vector<bus_object_binder*> bus_object_binders;
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 // copies every bound row, the setter zeroes declared rows past the last one set
 class bus_row_binder : public R_constant_setup
 {
@@ -1713,7 +1715,7 @@ static bool bus_fits_vector(R_constant* C)
 	return true;
 }
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 void bus_alias(LPSTR out, u32 size, LPCSTR id, bool buffer, bool uint_rows);
 
 // a slot past its stage's texture count would write past the backend's per-stage arrays
@@ -1723,7 +1725,7 @@ bool bus_slot_fits(u32 slot)
 		return slot < CBackend::mtMaxPixelShaderTextures;
 	if (slot < CTexture::rstGeometry)
 		return slot - CTexture::rstVertex < CBackend::mtMaxVertexShaderTextures;
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 	if (slot >= CTexture::rstCompute)
 		return slot - CTexture::rstCompute < CBackend::mtMaxComputeShaderTextures;
 #endif
@@ -1923,7 +1925,7 @@ void CBlender_Compile::SetMapping()
 		if (!cname || 0 != strncmp(cname, "bus_", 4))
 			continue;
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 		// a bus_ resource binds its lane's buffer or texture unless the .s binds that slot
 		if (C->type == RC_dx10texture)
 		{
@@ -1987,7 +1989,7 @@ void CBlender_Compile::SetMapping()
 			ShaderBus::refuse(cname, "is past the 16 object lanes one pass binds");
 			continue;
 		}
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 		if (rows > ShaderBus::max_rows)
 		{
 			ShaderBus::refuse(cname, "is larger than the 4096 rows a lane allows");
@@ -2018,7 +2020,7 @@ void CBlender_Compile::SetMapping()
 			continue;
 		}
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 		if (!fits)
 		{
 			if (bus_row_binders.size() <= lane->index)

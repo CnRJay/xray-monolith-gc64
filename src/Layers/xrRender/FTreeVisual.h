@@ -24,6 +24,7 @@ public:
 	virtual void Load(LPCSTR N, IReader* data, u32 dwFlags);
 	virtual void Copy(dxRender_Visual* pFrom);
 	virtual void Release();
+	const Fmatrix& GetXform() const { return xform; }
 	float GetScale() const { return _max(xform.i.magnitude(), _max(xform.j.magnitude(), xform.k.magnitude())); }
 
 	FTreeVisual(void);
@@ -55,6 +56,7 @@ private:
 public:
 	FTreeVisual_PM(void);
 	virtual ~FTreeVisual_PM(void);
+	const FSlideWindowItem* GetSWI() const { return pSWI; }
 
 	virtual void Render(float LOD); // LOD - Level Of Detail  [0.0f - min, 1.0f - max], Ignored
 	virtual void Load(LPCSTR N, IReader* data, u32 dwFlags);

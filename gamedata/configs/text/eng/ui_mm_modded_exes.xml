@@ -1735,6 +1735,9 @@
 	<string id="ui_mm_upscaling_header_taa">
 		<text>TAA</text>
 	</string>
+	<string id="ui_mm_upscaling_header_fg">
+		<text>Frame Generation (DX12)</text>
+	</string>
 
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_upscaler">
 		<text>Upscaling / Anti-Aliasing</text>
@@ -1804,6 +1807,18 @@
 	</string>
 	<string id="ui_mm_modded_exes_visual_upscaling_r4_taa_sharpness_desc">
 		<text>Controls post-AA sharpening (RCAS). Set to 0 to disable sharpening.\nDefault: 0.45. (r4_native_rcas_sharpness)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r5_dlss_fg">
+		<text>NVIDIA DLSS Frame Generation</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r5_dlss_fg_desc">
+		<text>Generates extra frames using AI on NVIDIA RTX 40/50 GPUs (DX12 only). Automatically enables NVIDIA Reflex for low latency. Requires sl.dlss_g.dll and nvngx_dlssg.dll in bin/.\n \n- On (2x): Doubles framerate (RTX 40/50).\n- Auto: Enables automatically when GPU-bound.\n- 3x / 4x Multi Frame Gen: RTX 50 series (automatically caps to 2x on RTX 40).\nDefault: Off. (r5_dlss_fg)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r5_fsr_fg">
+		<text>AMD FSR Frame Generation</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r5_fsr_fg_desc">
+		<text>Generates extra frames on any DX12 GPU (AMD, NVIDIA, or Intel) and works alongside DLSS, FSR, or Built-In AA. Requires AMD FidelityFX SDK v2.4 DX12 DLLs (amd_fidelityfx_loader_dx12.dll) in bin/. Automatically paused if NVIDIA DLSS Frame Generation is active.\nDefault: Off. (r5_fsr_fg)</text>
 	</string>
 
 	<!-- Advanced Graphics Page -->
@@ -2216,6 +2231,18 @@
 	<string id="ui_mm_lst_native_dlss_preset_m">
 		<text>Preset M (Performance)</text>
 	</string>
+	<string id="ui_mm_lst_native_dlss_fg_2x">
+		<text>On (2x)</text>
+	</string>
+	<string id="ui_mm_lst_native_dlss_fg_auto">
+		<text>Auto</text>
+	</string>
+	<string id="ui_mm_lst_native_dlss_fg_3x">
+		<text>3x Multi Frame Gen (RTX 50)</text>
+	</string>
+	<string id="ui_mm_lst_native_dlss_fg_4x">
+		<text>4x Multi Frame Gen (RTX 50)</text>
+	</string>
 	<string id="ui_mm_lst_native_q_low">
 		<text>Low</text>
 	</string>
@@ -2296,5 +2323,110 @@
 	</string>
 	<string id="ui_mm_modded_exes_optimizations_r4_static_shadow_cache_desc">
 		<text>Caches shadow maps for stationary lamps and campfires when nothing moves inside their radius, improving FPS in bases and interiors.\nDefault: On. (r4_static_shadow_cache)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r5_dlss_rr">
+		<text>NVIDIA DLSS Ray Reconstruction</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_upscaling_r5_dlss_rr_desc">
+		<text>Optional NVIDIA AI Transformer denoiser and upscaler (Preset F) for ray-traced reflections and global illumination. Requires RTX GPU and sl.dlss_d.dll / nvngx_dlssd.dll in bin/. Note: built-in SVGF denoisers with DLSS Super Resolution are faster and preserve sharper dark terrain micro-detail.\nDefault: Off. (r5_dlss_rr)</text>
+	</string>
+	<string id="ui_mm_lst_native_dlss_rr_auto">
+		<text>Auto (with Ray Tracing)</text>
+	</string>
+	<string id="ui_mm_lst_native_dlss_rr_on">
+		<text>Always On</text>
+	</string>
+	<!-- DX12 Renderer Name -->
+	<string id="ui_mm_lst_renderer_r5">
+		<text>DirectX 12 (R5)</text>
+	</string>
+
+	<!-- Hardware Ray Tracing Page (DX12) -->
+	<string id="ui_mm_menu_raytracing">
+		<text>Ray Tracing (DX12)</text>
+	</string>
+	<string id="ui_mm_raytracing_modded_exes">
+		<text>RAY TRACING (DX12)</text>
+	</string>
+	<string id="ui_mm_raytracing_header_gi">
+		<text>Global Illumination</text>
+	</string>
+	<string id="ui_mm_raytracing_header_shadows">
+		<text>Sun and Dynamic Light Shadows</text>
+	</string>
+	<string id="ui_mm_raytracing_header_refl">
+		<text>Reflections and Ambient Occlusion</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr">
+		<text>Hardware Ray Tracing (DXR)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_desc">
+		<text>Master toggle for DX12 hardware ray tracing. Automatically disabled on GPUs without hardware ray tracing.\nDefault: Off. (r5_dxr)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_quality">
+		<text>Ray Tracing Quality</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_quality_desc">
+		<text>Controls ray counts, trace distance, and filter quality across all DX12 ray-traced effects.\nDefault: Medium. (r5_dxr_quality)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_dynamic_tlas">
+		<text>Dynamic Objects and Foliage</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_dynamic_tlas_desc">
+		<text>Includes nearby stalkers, mutants, dynamic props, and alpha-tested trees in the ray tracing scene so moving characters and leaves cast real ray-traced shadows and bounce light.\nDefault: On. (r5_dxr_dynamic_tlas)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_gi">
+		<text>Ray-Traced Global Illumination</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_gi_desc">
+		<text>Computes real multi-bounce indirect lighting and sky light through windows, doorways, and canopies.\nDefault: On when DXR is enabled. (r5_dxr_gi)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_gi_replace">
+		<text>Replace Baked Ambient Lighting</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_gi_replace_desc">
+		<text>Replaces the engine's baked ambient lighting with ray-traced sky and multi-bounce light so interiors darken naturally away from openings. Turn off to blend ray-traced bounce on top of classic ambient.\nDefault: On. (r5_dxr_gi_replace)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_gi_boost">
+		<text>GI Brightness Scale</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_gi_boost_desc">
+		<text>Adjusts overall brightness of ray-traced sky and indirect bounce lighting.\nDefault: 1.0. (r5_dxr_gi_boost)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_gi_bounce">
+		<text>GI Multi-Bounce Strength</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_gi_bounce_desc">
+		<text>Controls how strongly light bounces off walls and floors into shadowed rooms and corners.\nDefault: 1.35. (r5_dxr_gi_bounce)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_shadows">
+		<text>Ray-Traced Sun Shadows</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_shadows_desc">
+		<text>Traces hardware ray-traced soft contact-hardening sun shadows across world geometry and foliage.\nDefault: On when DXR is enabled. (r5_dxr_shadows)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_sun_replace">
+		<text>Replace Near/Mid Sun Shadow Maps</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_sun_replace_desc">
+		<text>Uses ray-traced sun shadows as the sole near and mid-range sun shadow source, skipping redundant shadow map cascades and avoiding double-darkening.\nDefault: On. (r5_dxr_sun_replace)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_dyn_lights">
+		<text>Ray-Traced Dynamic Light Shadows</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_dyn_lights_desc">
+		<text>Traces temporally stabilized soft area-light shadows for nearby campfires, lamps, and flashlights.\nDefault: On when DXR is enabled. (r5_dxr_dyn_lights)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_reflections">
+		<text>Ray-Traced Reflections</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_reflections_desc">
+		<text>Combines screen-space reflections with hardware ray tracing for accurate off-screen reflections on puddles, wet roads, glass, and metal.\nDefault: On when DXR is enabled. (r5_dxr_reflections)</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_ao">
+		<text>Ray-Traced Ambient Occlusion</text>
+	</string>
+	<string id="ui_mm_modded_exes_visual_raytracing_r5_dxr_ao_desc">
+		<text>Replaces screen-space GTAO with hardware ray-traced ambient occlusion when RTGI ambient replacement is off.\nDefault: Off. (r5_dxr_ao)</text>
 	</string>
 </string_table>

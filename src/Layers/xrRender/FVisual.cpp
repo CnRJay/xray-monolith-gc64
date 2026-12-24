@@ -5,21 +5,31 @@
 #include "stdafx.h"
 #pragma hdrstop
 
+#if !defined(USE_DX12)
+#if !defined(USE_DX12)
 #pragma warning(disable:4995)
 #include <d3dx9.h>
 #pragma warning(default:4995)
+#endif
+#endif
 
 #include "../../xrEngine/fmesh.h"
 #include "../../xrEngine/bone.h"
 #include "fvisual.h"
 #include "uv_density.h"
 
+#if defined(USE_DX12)
+#include "../xrRenderDX12/dx12_buffer_utils.h"
+#else
 #include "../xrRenderDX10/dx10BufferUtils.h"
+#endif
 #if defined(USE_DX11)
 #include "../xrRenderPC_R4/r4_meshlet_culler.h"
+#elif defined(USE_DX12)
+#include "../xrRenderPC_R5/r5_meshlet_culler.h"
 #endif
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 // A model's own vertices, static or skinned. Level geometry is measured in CMeshletManager
 static float ModelUvDensity(IReader* data)
 {
@@ -113,7 +123,7 @@ void Fvisual::Load(const char* N, IReader* data, u32 dwFlags)
 		p_rm_Indices = RImplementation.getIB(ID);
 		p_rm_Indices->AddRef();
 #endif
-#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
+#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4) || (RENDER==R_R5)
 		// check for fast-vertices
 		if (data->find_chunk(OGF_FASTPATH))
 		{
@@ -176,7 +186,7 @@ void Fvisual::Load(const char* N, IReader* data, u32 dwFlags)
 			vCount = data->r_u32();
 			u32 vStride = D3DXGetFVFVertexSize(fvf);
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 			VERIFY(NULL==p_rm_Vertices);
 			R_CHK(dx10BufferUtils::CreateVertexBuffer(&p_rm_Vertices, data->pointer(), vCount*vStride));
 			HW.stats_manager.increment_stats_vb(p_rm_Vertices);
@@ -218,7 +228,7 @@ void Fvisual::Load(const char* N, IReader* data, u32 dwFlags)
 			iCount = data->r_u32();
 			dwPrimitives = iCount / 3;
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 			//BOOL	bSoft		= HW.Caps.geometry.bSoftware || (dwFlags&VLOAD_FORCESOFTWARE);
 			//u32		dwUsage		= /*D3DUSAGE_WRITEONLY |*/ (bSoft?D3DUSAGE_SOFTWAREPROCESSING:0);	// indices are read in model-wallmarks code
 			//BYTE*	bytes		= 0;
@@ -247,7 +257,7 @@ void Fvisual::Load(const char* N, IReader* data, u32 dwFlags)
 		}
 	}
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	if (!loaded_v)
 		uv_density = ModelUvDensity(data);
 #endif
@@ -260,7 +270,7 @@ void Fvisual::Load(const char* N, IReader* data, u32 dwFlags)
 
 void Fvisual::Render(float)
 {
-#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4)
+#if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4) || (RENDER==R_R5)
 #if RENDER == R_R4
 	if (ps_r4_meshlets && m_meshletVisualId != u32(-1) &&
 		(RImplementation.phase == CRender::PHASE_NORMAL || RImplementation.phase == CRender::PHASE_SMAP) &&
@@ -276,8 +286,41 @@ void Fvisual::Render(float)
 		RCache.stat.r.s_static.add(vCount);
 		return;
 	}
+#elif RENDER == R_R5
+	if (ps_r4_meshlets)
+	{
+		auto& mm = CMeshletManagerDX12::Instance();
+		if (RImplementation.phase == CRender::PHASE_SMAP && m_meshletHwShadow && mm.IsHwShadowActive())
+		{
+			// Already rasterized in the single SM 6.6 Hardware AS/MS Mesh Shader pass
+			return;
+		}
+		if (m_meshletVisualId != u32(-1) &&
+			(RImplementation.phase == CRender::PHASE_NORMAL || RImplementation.phase == CRender::PHASE_SMAP) &&
+			!RCache.is_TessEnabled() &&
+			mm.IsCullActive())
+		{
+			RCache.set_Geometry(rm_geom);
+			RCache.RenderIndexedIndirectWithIB32(
+				D3DPT_TRIANGLELIST,
+				mm.GetCulledIBResource(),
+				mm.GetCulledIBByteSize(),
+				mm.GetIndirectArgsResource(),
+				mm.GetVisualArgsByteOffset(m_meshletVisualId));
+			RCache.stat.r.s_static.add(vCount);
+			return;
+		}
+	}
 #endif
-	if (m_fast && RImplementation.phase == CRender::PHASE_SMAP && !RCache.is_TessEnabled())
+#if defined(USE_DX12)
+	// Fastpath shadow meshes contain POSITION0 only; alpha-tested shadow VS (e.g. shadow_direct_base_aref)
+	// reads TEXCOORD0 and requires the full rm_geom vertex layout in D3D12 PSO validation.
+	const auto* activeVs = xrDX12::CDx12Backend::Instance().GetVS();
+	const bool fastAllowed = !(activeVs && strstr(activeVs->GetName().c_str(), "aref"));
+#else
+	const bool fastAllowed = true;
+#endif
+	if (m_fast && fastAllowed && RImplementation.phase == CRender::PHASE_SMAP && !RCache.is_TessEnabled())
 	{
 		RCache.set_Geometry(m_fast->rm_geom);
 		RCache.Render(D3DPT_TRIANGLELIST, m_fast->vBase, 0, m_fast->vCount, m_fast->iBase, m_fast->dwPrimitives);
@@ -318,7 +361,8 @@ void Fvisual::Copy(dxRender_Visual* pSrc)
 	PCOPY(dwPrimitives);
 
 	PCOPY(m_fast);
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 	m_meshletVisualId = u32(-1); // Only baked world-space static level meshes use meshlet culling
+	m_meshletHwShadow = false;
 #endif
 }

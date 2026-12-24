@@ -10,6 +10,15 @@ local function upscaler_present()
 	return ok and b ~= nil and b.max ~= nil
 end
 
+local function framegen_present()
+	local ok1, b1 = pcall(function() return get_console():get_variable_bounds("r5_dlss_fg") end)
+	if ok1 and b1 ~= nil and b1.max ~= nil then
+		return true
+	end
+	local ok2, b2 = pcall(function() return get_console():get_variable_bounds("r5_fsr_fg") end)
+	return ok2 and b2 ~= nil and b2.max ~= nil
+end
+
 local function current_upscaler_mode()
 	if _pending_upscaler ~= nil then
 		return _pending_upscaler
@@ -63,7 +72,7 @@ local function ensure_live_refresh_hook()
 			end
 			local mode = current_upscaler_mode()
 			if mode ~= 2 then
-				clear_cached_controls(self, { "r4_dlss_quality", "r4_dlss_preset", "r4_dlss_sharpness", "r4_dlss_automip" })
+				clear_cached_controls(self, { "r4_dlss_quality", "r4_dlss_preset", "r5_dlss_rr", "r4_dlss_sharpness", "r4_dlss_automip" })
 			end
 			if mode ~= 3 then
 				clear_cached_controls(self, { "r4_fsr_quality", "r4_fsr_sharpness", "r4_fsr_automip" })
@@ -222,6 +231,15 @@ local _full = filter_false(page {
 			{ "6", "native_dlss_preset_f" },
 		},
 	}), is_dlss_mode),
+	with_precond(get_item_if_exists(list {
+		id = "r5_dlss_rr",
+		def = "1",
+		content = {
+			{ "0", "native_off" },
+			{ "1", "native_dlss_rr_auto" },
+			{ "2", "native_dlss_rr_on" },
+		},
+	}), is_dlss_mode),
 	with_precond(get_item_if_exists(track {
 		id = "r4_dlss_sharpness",
 		cmd = "r4_native_rcas_sharpness",
@@ -274,6 +292,25 @@ local _full = filter_false(page {
 		def = 0.45,
 		step = 0.05,
 	}), is_taa_mode),
+
+	-- Frame Generation (DX12 only — auto-hidden on DX11 where r5_*_fg cvars do not exist)
+	cond_line("div_fg", framegen_present),
+	section_title("title_fg", "ui_mm_upscaling_header_fg", framegen_present),
+	get_item_if_exists(list {
+		id = "r5_dlss_fg",
+		def = "0",
+		content = {
+			{ "0", "native_off" },
+			{ "1", "native_dlss_fg_2x" },
+			{ "2", "native_dlss_fg_auto" },
+			{ "3", "native_dlss_fg_3x" },
+			{ "4", "native_dlss_fg_4x" },
+		},
+	}),
+	get_item_if_exists(list_bool {
+		id = "r5_fsr_fg",
+		def = "0",
+	}),
 })
 
 PAGE = upscaler_present() and _full or false

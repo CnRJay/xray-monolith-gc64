@@ -5,9 +5,11 @@
 #include "stdafx.h"
 #pragma hdrstop
 
+#if !defined(USE_DX12)
 #pragma warning(disable:4995)
 #include <d3dx9.h>
 #pragma warning(default:4995)
+#endif
 
 #ifndef _EDITOR
 #include	"../../xrEngine/Render.h"
@@ -19,7 +21,7 @@
 #include "SkeletonCustom.h"
 #include "../../xrEngine/fmesh.h"
 #include "../../xrCPU_Pipe/xrCPU_Pipe.h"
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 #include "BonePaletteSIMD.h"
 #endif
 
@@ -27,7 +29,7 @@ shared_str s_bones_array_const;
 shared_str s_bones_array_prev_const;
 SFrameBoneArena g_rt_bone_arena;
 
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 struct SSvpHudBoneSnapshot
 {
 	CKinematics* parent = nullptr;
@@ -51,7 +53,7 @@ static SSvpHudBoneSnapshot* svp_hud_bones_of(CKinematics* parent)
 
 void svp_hud_bone_snapshot_begin()
 {
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	s_svp_hud_bones.clear();
 	s_svp_hud_bone_frame = Device.dwFrame;
 #endif
@@ -59,7 +61,7 @@ void svp_hud_bone_snapshot_begin()
 
 bool CSkeletonX::SVP_CaptureBoneSnapshot()
 {
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	if (!Parent)
 		return false;
 	xrCriticalSectionGuard guard(&Parent->UCalc_Mutex);
@@ -83,7 +85,7 @@ bool CSkeletonX::SVP_CaptureBoneSnapshot()
 
 bool CSkeletonX::SVP_BoneSnapshotReady() const
 {
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	SSvpHudBoneSnapshot* snapshot = svp_hud_bones_of(Parent);
 	return Parent && s_svp_hud_bone_frame == Device.GetRenderFrame() && snapshot
 		&& snapshot->bones.size() == Parent->LL_BoneCount();
@@ -94,7 +96,7 @@ bool CSkeletonX::SVP_BoneSnapshotReady() const
 
 bool CSkeletonX::SVP_RigidBoneSnapshotXform(Fmatrix& out)
 {
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	if (RenderMode != RM_SINGLE)
 		return false;
 	return SVP_BoneSnapshotXform((u16)RMS_boneid, out);
@@ -105,7 +107,7 @@ bool CSkeletonX::SVP_RigidBoneSnapshotXform(Fmatrix& out)
 
 bool CSkeletonX::SVP_BoneSnapshotXform(Fmatrix& out)
 {
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	u16 bone;
 	if (RenderMode == RM_SINGLE)
 		bone = (u16)RMS_boneid;
@@ -121,7 +123,7 @@ bool CSkeletonX::SVP_BoneSnapshotXform(Fmatrix& out)
 
 bool CSkeletonX::SVP_BoneSnapshotXform(u16 bone, Fmatrix& out)
 {
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	SSvpHudBoneSnapshot* snapshot = svp_hud_bones_of(Parent);
 	if (!Parent || s_svp_hud_bone_frame != Device.GetRenderFrame() || !snapshot
 		|| bone >= snapshot->bones.size())
@@ -135,7 +137,7 @@ bool CSkeletonX::SVP_BoneSnapshotXform(u16 bone, Fmatrix& out)
 
 bool CSkeletonX::SVP_BoneSnapshotXform(const IKinematics* owner, u16 bone, Fmatrix& out)
 {
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	if (static_cast<const IKinematics*>(Parent) != owner)
 		return false;
 	return SVP_BoneSnapshotXform(bone, out);
@@ -146,7 +148,7 @@ bool CSkeletonX::SVP_BoneSnapshotXform(const IKinematics* owner, u16 bone, Fmatr
 
 bool CSkeletonX::SVP_BoneSnapshotVisible(BOOL& visible)
 {
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	SSvpHudBoneSnapshot* snapshot = svp_hud_bones_of(Parent);
 	if (!Parent || s_svp_hud_bone_frame != Device.GetRenderFrame() || !snapshot)
 		return false;
@@ -191,7 +193,7 @@ void CSkeletonX::_Copy(CSkeletonX* B)
 	RMS_boneid = B->RMS_boneid;
 	RMS_bonecount = B->RMS_bonecount;
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	m_Indices = B->m_Indices;
 #endif	//	USE_DX10
 }
@@ -204,7 +206,7 @@ void CSkeletonX::_Render(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount)
 	CBoneInstance* render_bones = Parent->bone_instances;
 	const Fmatrix* arena_bones = nullptr;
 
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	const bool frozen_pose = g_svp_hud_frozen_pass;
 	const bool suppress_history = frozen_pose && !g_svp_hud_history_write;
 	if (frozen_pose && s_svp_hud_bone_frame == Device.m_rt_view.dwFrame)
@@ -233,7 +235,7 @@ void CSkeletonX::_Render(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount)
 		return arena_bones ? arena_bones[idx] : render_bones[idx].mRenderTransform;
 	};
 
-#ifdef USE_DX11 //
+#if defined(USE_DX11) || defined(USE_DX12)
 	if (RImplementation.o.ssfx_motionvectors)
 	{
 		const u32 svp = Device.m_SecondViewport.IsSVPFrame() ? 1u : 0u; // pip this viewport's prev-matrix slot
@@ -331,7 +333,7 @@ void CSkeletonX::_Render(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount)
 			{
 				PROF_EVENT("SEND_MATRICES");
 				u32 count = RMS_bonecount;
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 				if (count > 0)
 				{
 					const u32 byteSize = count * 3 * sizeof(Fvector4);
@@ -435,7 +437,7 @@ void CSkeletonX::_Render(ref_geom& hGeom, u32 vCount, u32 iOffset, u32 pCount)
 					RCache.set_ca(&*array, id + 1, M._12, M._22, M._32, M._42);
 					RCache.set_ca(&*array, id + 2, M._13, M._23, M._33, M._43);
 
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 					if (RImplementation.phase == RImplementation.PHASE_NORMAL)
 					{
 						if (RImplementation.o.ssfx_motionvectors)
@@ -1050,7 +1052,7 @@ void CSkeletonX::_FillVerticesSoft4W(const Fmatrix& view, CSkeletonWallmark& wm,
 	}
 }
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 void CSkeletonX::_DuplicateIndices(const char* N, IReader* data)
 {
 	//	We will have trouble with container since don't know were to take readable indices

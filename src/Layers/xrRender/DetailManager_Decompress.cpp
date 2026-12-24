@@ -335,7 +335,7 @@ RDEVICE.Statistic->TEST0.End		();
 #endif
 			Item.c_hemi = DS.r_qclr(DS.c_hemi, 15);
 			Item.c_sun = DS.r_qclr(DS.c_dir, 15);
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 			Item.alpha = 0.0f;
 			Item.alpha_target = 0.0f;
 			Item.scale_calculated = Item.scale;
@@ -412,7 +412,7 @@ RDEVICE.Statistic->TEST0.End		();
 	D.vis.box.set(Bounds);
 	D.vis.box.getsphere(D.vis.sphere.P, D.vis.sphere.R);
 
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 	if (hw_instancing && m_gpu_resident_enabled)
 		gpu_SlotUploadDecompressed(D);
 #endif

@@ -1,6 +1,6 @@
-name: Build DX11
+name: Build DX11 & DX12
 
-run-name: ${{ format('Build DX11 ({0})', github.ref_name) }}
+run-name: ${{ format('Build DX11/DX12 ({0})', github.ref_name) }}
 
 # Builds only for a release: a version tag, or started by hand
 on:
@@ -10,12 +10,12 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Optional version tag to publish as a GitHub Release (e.g. v1.0.9). Leave empty for a CI/cache-warm build only."
+        description: "Optional version tag to publish as a GitHub Release (e.g. v1.1.0). Leave empty for a CI/cache-warm build only."
         required: false
         default: ""
         type: string
       build_profiled:
-        description: "Also build/warm ProfiledDX11 cache even when release_tag is empty."
+        description: "Also build/warm ProfiledDX11 & ProfiledDX12 caches even when release_tag is empty."
         required: false
         default: false
         type: boolean
@@ -24,16 +24,26 @@ permissions:
   contents: read
 
 concurrency:
-  group: msbuild-dx11-${{ github.ref }}
+  group: msbuild-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   SOLUTION_FILE_PATH: src/engine-vs2026.sln
 
 jobs:
-  build_dx11:
-    name: Build DX11 (x64)
+  build:
+    name: Build ${{ matrix.config }} (x64)
     runs-on: windows-2025-vs2026
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - config: DX11
+            lib_dir: ReleaseR4
+            int_dir: ReleaseR4
+          - config: DX12
+            lib_dir: ReleaseR5
+            int_dir: ReleaseR5
 
     steps:
       - name: Checkout repo
@@ -43,15 +53,15 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
-      - name: Cache MSBuild intermediates & libs (DX11)
+      - name: Cache MSBuild intermediates & libs (${{ matrix.config }})
         uses: actions/cache@v6
         with:
           path: |
             _build/intermediate/Release
-            _build/intermediate/ReleaseR4
+            _build/intermediate/${{ matrix.int_dir }}
             _build/_game/bin_dbg/x64/Release/*.lib
             _build/_game/bin_dbg/x64/Release/*.pdb
-            _build/lib/ReleaseR4
+            _build/lib/${{ matrix.lib_dir }}
             src/3rd party/luajit-2/src/lj_vm.obj
             src/3rd party/luajit-2/src/lj_bcdef.h
             src/3rd party/luajit-2/src/lj_ffdef.h
@@ -62,18 +72,24 @@ jobs:
             src/3rd party/luajit-2/src/host/minilua.exe
             src/3rd party/luajit-2/src/host/buildvm.exe
             src/3rd party/luajit-2/src/host/buildvm_arch.h
-          key: msbuild-dx11-v2-${{ hashFiles('src/Common.props', 'src/**/*.vcxproj') }}-${{ github.sha }}
+          key: msbuild-${{ matrix.config }}-v2-${{ hashFiles('src/Common.props', 'src/**/*.vcxproj') }}-${{ github.sha }}
           restore-keys: |
-            msbuild-dx11-v2-${{ hashFiles('src/Common.props', 'src/**/*.vcxproj') }}-
-            msbuild-dx11-v2-
+            msbuild-${{ matrix.config }}-v2-${{ hashFiles('src/Common.props', 'src/**/*.vcxproj') }}-
+            msbuild-${{ matrix.config }}-v2-
 
       - name: Sync source mtimes for incremental MSBuild
         shell: python
+        env:
+          BUILD_CONFIG: ${{ matrix.config }}
+          INT_DIR: ${{ matrix.int_dir }}
         run: |
           import os, pathlib, shutil, subprocess, time
 
-          int_dirs = [pathlib.Path("_build/intermediate/Release"), pathlib.Path("_build/intermediate/ReleaseR4")]
-          sha_file = pathlib.Path("_build/intermediate/ReleaseR4/.cached_sha")
+          int_dirs = [
+              pathlib.Path("_build/intermediate/Release"),
+              pathlib.Path("_build/intermediate") / os.environ["INT_DIR"],
+          ]
+          sha_file = int_dirs[1] / ".cached_sha"
           cached_sha = sha_file.read_text().strip() if sha_file.exists() else ""
 
           valid_cache = False
@@ -85,9 +101,8 @@ jobs:
               for d in int_dirs:
                   if d.exists():
                       shutil.rmtree(d, ignore_errors=True)
-              print("No matching incremental cache; running clean DX11 build.")
+              print(f"No matching incremental cache; running clean {os.environ['BUILD_CONFIG']} build.")
           else:
-              # Set all tracked source files older than cached objects/PCHs, then touch only files changed since cached_sha.
               now = time.time()
               oldest_art = now
               for d in int_dirs:
@@ -154,47 +169,57 @@ jobs:
           vs-version: "[18.0, 19.0)"
           msbuild-architecture: "x64"
 
-      - name: Build DX11
+      - name: Build ${{ matrix.config }}
         working-directory: ${{ env.GITHUB_WORKSPACE }}
-        run: msbuild ${{ env.SOLUTION_FILE_PATH }} /p:Configuration=DX11 /p:Platform=x64 /m /nologo /v:minimal
+        run: msbuild ${{ env.SOLUTION_FILE_PATH }} /p:Configuration=${{ matrix.config }} /p:Platform=x64 /m /nologo /v:minimal
 
       - name: Record cached commit SHA
         shell: python
+        env:
+          INT_DIR: ${{ matrix.int_dir }}
         run: |
-          import pathlib, subprocess
+          import os, pathlib, subprocess
           sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-          p = pathlib.Path("_build/intermediate/ReleaseR4/.cached_sha")
+          p = pathlib.Path("_build/intermediate") / os.environ["INT_DIR"] / ".cached_sha"
           p.parent.mkdir(parents=True, exist_ok=True)
           p.write_text(sha)
 
-      - name: Upload DX11 Executable
+      - name: Upload ${{ matrix.config }} Executable
         uses: actions/upload-artifact@v7
         with:
-          name: DX11_exe
+          name: ${{ matrix.config }}_exe
           path: ./_build/_game/bin_dbg/*.exe
           if-no-files-found: error
           retention-days: 1
 
-      - name: Zip DX11 PDB
+      - name: Zip ${{ matrix.config }} PDB
         run: |
           Push-Location "./_build/_game/bin_dbg"
-          7z a -tzip -mx=5 "STALKER-Anomaly-DX11_pdb.zip" "*.pdb"
+          7z a -tzip -mx=5 "STALKER-Anomaly-${{ matrix.config }}_pdb.zip" "*.pdb"
           Pop-Location
 
-      - name: Upload DX11 PDB
+      - name: Upload ${{ matrix.config }} PDB
         uses: actions/upload-artifact@v7
         with:
-          name: DX11_pdb
+          name: ${{ matrix.config }}_pdb
           path: ./_build/_game/bin_dbg/*.zip
           if-no-files-found: error
           retention-days: 1
 
-  build_profiled_dx11:
+  build_profiled:
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'workflow_dispatch' && (inputs.release_tag != '' || inputs.build_profiled))
-    name: Build ProfiledDX11 (x64, Optick Enabled)
+    name: Build ${{ matrix.config }} (x64, Optick Enabled)
     runs-on: windows-2025-vs2026
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - config: ProfiledDX11
+            lib_dir: ProfiledDX11
+          - config: ProfiledDX12
+            lib_dir: ProfiledDX12
 
     steps:
       - name: Checkout repo
@@ -204,16 +229,19 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
-      - name: Cache MSBuild intermediates & libs (ProfiledDX11)
+      - name: Cache MSBuild intermediates & libs (${{ matrix.config }})
         uses: actions/cache@v6
         with:
           path: |
+            _build/intermediate/${{ matrix.config }}
             _build/intermediate/ProfiledDX11
             _build/intermediate/Profiled
             _build/intermediate/ProfiledNew
             _build/_game/bin_dbg/x64/Profiled*/*.lib
             _build/_game/bin_dbg/x64/Profiled*/*.pdb
-            _build/lib/ProfiledDX11
+            _build/_game/bin_dbg/x64/Release/*.lib
+            _build/_game/bin_dbg/x64/Release/*.pdb
+            _build/lib/${{ matrix.lib_dir }}
             src/3rd party/luajit-2/src/lj_vm.obj
             src/3rd party/luajit-2/src/lj_bcdef.h
             src/3rd party/luajit-2/src/lj_ffdef.h
@@ -224,22 +252,27 @@ jobs:
             src/3rd party/luajit-2/src/host/minilua.exe
             src/3rd party/luajit-2/src/host/buildvm.exe
             src/3rd party/luajit-2/src/host/buildvm_arch.h
-          key: msbuild-profileddx11-v2-${{ hashFiles('src/Common.props', 'src/**/*.vcxproj') }}-${{ github.sha }}
+          key: msbuild-${{ matrix.config }}-v2-${{ hashFiles('src/Common.props', 'src/**/*.vcxproj') }}-${{ github.sha }}
           restore-keys: |
-            msbuild-profileddx11-v2-${{ hashFiles('src/Common.props', 'src/**/*.vcxproj') }}-
-            msbuild-profileddx11-v2-
+            msbuild-${{ matrix.config }}-v2-${{ hashFiles('src/Common.props', 'src/**/*.vcxproj') }}-
+            msbuild-${{ matrix.config }}-v2-
 
       - name: Sync source mtimes for incremental MSBuild
         shell: python
+        env:
+          BUILD_CONFIG: ${{ matrix.config }}
         run: |
           import os, pathlib, shutil, subprocess, time
 
           int_dirs = [
+              pathlib.Path("_build/intermediate") / os.environ["BUILD_CONFIG"],
               pathlib.Path("_build/intermediate/ProfiledDX11"),
               pathlib.Path("_build/intermediate/Profiled"),
               pathlib.Path("_build/intermediate/ProfiledNew"),
           ]
-          sha_file = pathlib.Path("_build/intermediate/ProfiledDX11/.cached_sha")
+          # Deduplicate when BUILD_CONFIG == ProfiledDX11
+          int_dirs = list(dict.fromkeys(int_dirs))
+          sha_file = int_dirs[0] / ".cached_sha"
           cached_sha = sha_file.read_text().strip() if sha_file.exists() else ""
 
           valid_cache = False
@@ -251,7 +284,7 @@ jobs:
               for d in int_dirs:
                   if d.exists():
                       shutil.rmtree(d, ignore_errors=True)
-              print("No matching incremental cache; running clean ProfiledDX11 build.")
+              print(f"No matching incremental cache; running clean {os.environ['BUILD_CONFIG']} build.")
           else:
               now = time.time()
               oldest_art = now
@@ -319,37 +352,39 @@ jobs:
           vs-version: "[18.0, 19.0)"
           msbuild-architecture: "x64"
 
-      - name: Build ProfiledDX11
+      - name: Build ${{ matrix.config }}
         working-directory: ${{ env.GITHUB_WORKSPACE }}
-        run: msbuild ${{ env.SOLUTION_FILE_PATH }} /p:Configuration=ProfiledDX11 /p:Platform=x64 /m /nologo /v:minimal
+        run: msbuild ${{ env.SOLUTION_FILE_PATH }} /p:Configuration=${{ matrix.config }} /p:Platform=x64 /m /nologo /v:minimal
 
       - name: Record cached commit SHA
         shell: python
+        env:
+          BUILD_CONFIG: ${{ matrix.config }}
         run: |
-          import pathlib, subprocess
+          import os, pathlib, subprocess
           sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-          p = pathlib.Path("_build/intermediate/ProfiledDX11/.cached_sha")
+          p = pathlib.Path("_build/intermediate") / os.environ["BUILD_CONFIG"] / ".cached_sha"
           p.parent.mkdir(parents=True, exist_ok=True)
           p.write_text(sha)
 
-      - name: Upload ProfiledDX11 Executable
+      - name: Upload ${{ matrix.config }} Executable
         uses: actions/upload-artifact@v7
         with:
-          name: ProfiledDX11_exe
+          name: ${{ matrix.config }}_exe
           path: ./_build/_game/bin_dbg/*.exe
           if-no-files-found: error
           retention-days: 1
 
-      - name: Zip ProfiledDX11 PDB
+      - name: Zip ${{ matrix.config }} PDB
         run: |
           Push-Location "./_build/_game/bin_dbg"
-          7z a -tzip -mx=5 "STALKER-Anomaly-ProfiledDX11_pdb.zip" "*.pdb"
+          7z a -tzip -mx=5 "STALKER-Anomaly-${{ matrix.config }}_pdb.zip" "*.pdb"
           Pop-Location
 
-      - name: Upload ProfiledDX11 PDB
+      - name: Upload ${{ matrix.config }} PDB
         uses: actions/upload-artifact@v7
         with:
-          name: ProfiledDX11_pdb
+          name: ${{ matrix.config }}_pdb
           path: ./_build/_game/bin_dbg/*.zip
           if-no-files-found: error
           retention-days: 1
@@ -358,8 +393,8 @@ jobs:
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
-    needs: [build_dx11, build_profiled_dx11]
-    name: Publish DX11 Release
+    needs: [build, build_profiled]
+    name: Publish DX11 & DX12 Release
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -407,20 +442,22 @@ jobs:
           quick_install = (
               "\n\n---\n\n"
               "**Quick Install:**\n"
-              f"1. Download `STALKER-Anomaly-DX11_{__import__('os').environ['RELEASE_TAG']}.zip` below.\n"
+              f"1. Download `STALKER-Anomaly-DX12_{__import__('os').environ['RELEASE_TAG']}.zip` (or `STALKER-Anomaly-DX11_{__import__('os').environ['RELEASE_TAG']}.zip`) below.\n"
               "2. **Delete your existing `ANOMALY/gamedata/` folder first, except `gamedata/configs/axr_options.ltx`** if you have one there (that file holds your in-game/MCM settings if it isn't already in an MO2 mod). MO2 / G.A.M.M.A. mods live in `GAMMA/mods/`, not here; this clears leftover scripts/shaders from older builds. Non-MO2 manual users: back it up first if you have loose mods in it.\n"
               "3. Extract `bin/` and `gamedata/` directly into your **Anomaly root folder** (overwrite `bin/` when prompted, do not install as an MO2 mod).\n"
-              "4. Launch **Anomaly (DX11)** as usual. No manual `shaders_cache` deletion needed; existing saves and G.A.M.M.A. / SSS 24 / Atmospherics 2.69 work out of the box.\n"
+              "4. Launch **Anomaly (DX12 or DX11)** as usual. No manual `shaders_cache` deletion needed; existing saves and G.A.M.M.A. / SSS 24 / Atmospherics 2.69 work out of the box.\n"
           )
           Path("release_notes.md").write_text((notes + quick_install) if notes else quick_install.lstrip(), encoding="utf-8")
 
       - name: Download artifacts
         uses: actions/download-artifact@v8
 
-      - name: Fetch NVIDIA Streamline 2.14.16 & DLSS 310.9.16 Runtime DLLs
+      - name: Fetch NVIDIA Streamline 2.14.16, DLSS 310.9.16, AMD FSR v2.4.0 & DirectStorage Runtime DLLs
         run: |
           set -euo pipefail
-          mkdir -p dlss_runtime
+          mkdir -p dlss_runtime dx12_runtime
+
+          # NVIDIA Streamline 2.14.16 + DLSS 310.9.16 + DLSS-G
           curl -fsSL -o streamline.zip "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip"
           unzip -j -o streamline.zip \
             "bin/x64/sl.interposer.dll" \
@@ -432,35 +469,70 @@ jobs:
             "bin/x64/reflex.license.txt" \
             -d dlss_runtime
           unzip -p streamline.zip "license.txt" > dlss_runtime/streamline.license.txt
-          rm -f streamline.zip
 
           curl -fsSL -o dlss_runtime/nvngx_dlss.dll "https://raw.githubusercontent.com/NVIDIA/DLSS/v310.9.16/lib/Windows_x86_64/rel/nvngx_dlss.dll"
 
-          for f in sl.interposer.dll sl.common.dll sl.dlss.dll sl.reflex.dll sl.pcl.dll nvngx_dlss.dll; do
-            test -s "dlss_runtime/${f}" || { echo "Missing or empty DLL: ${f}"; exit 1; }
-          done
-          ls -lh dlss_runtime/
+          cp dlss_runtime/* dx12_runtime/
+          unzip -j -o streamline.zip \
+            "bin/x64/sl.dlss_g.dll" \
+            "bin/x64/nvngx_dlssg.dll" \
+            -d dx12_runtime
+          rm -f streamline.zip
 
-      - name: Package Drag-and-Drop Anomaly Release
+          # AMD FidelityFX SDK v2.4.0 DX12 signed runtime DLLs (FSR Upscaler + Frame Generation)
+          FFX_BASE="https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v2.4.0/Kits/FidelityFX/signedbin"
+          for f in amd_fidelityfx_loader_dx12.dll amd_fidelityfx_upscaler_dx12.dll amd_fidelityfx_framegeneration_dx12.dll; do
+            curl -fsSL -o "dx12_runtime/${f}" "${FFX_BASE}/${f}"
+          done
+
+          # Microsoft DirectStorage runtime DLLs
+          curl -fsSL -o directstorage.nupkg "https://www.nuget.org/api/v2/package/Microsoft.Direct3D.DirectStorage"
+          unzip -j -o directstorage.nupkg \
+            "native/bin/x64/dstorage.dll" \
+            "native/bin/x64/dstoragecore.dll" \
+            "LICENSE.txt" \
+            -d dx12_runtime
+          mv dx12_runtime/LICENSE.txt dx12_runtime/directstorage.license.txt
+          rm -f directstorage.nupkg
+
+          for f in sl.interposer.dll sl.common.dll sl.dlss.dll sl.reflex.dll sl.pcl.dll nvngx_dlss.dll; do
+            test -s "dlss_runtime/${f}" || { echo "Missing or empty DX11 DLL: ${f}"; exit 1; }
+          done
+          for f in sl.interposer.dll sl.common.dll sl.dlss.dll sl.dlss_g.dll sl.reflex.dll sl.pcl.dll nvngx_dlss.dll nvngx_dlssg.dll amd_fidelityfx_loader_dx12.dll amd_fidelityfx_upscaler_dx12.dll amd_fidelityfx_framegeneration_dx12.dll dstorage.dll dstoragecore.dll; do
+            test -s "dx12_runtime/${f}" || { echo "Missing or empty DX12 DLL: ${f}"; exit 1; }
+          done
+          ls -lh dlss_runtime/ dx12_runtime/
+
+      - name: Package Drag-and-Drop Anomaly Releases
         run: |
           TAG="${{ steps.ver.outputs.tag }}"
-          mkdir -p release/bin release/gamedata release_profiled/bin release_profiled/gamedata pdb
-          cp -r gamedata/. release/gamedata/
-          cp -r gamedata/. release_profiled/gamedata/
-          mv DX11_exe/*.exe release/bin/
-          mv ProfiledDX11_exe/*.exe release_profiled/bin/
-          cp dlss_runtime/* release/bin/
-          cp dlss_runtime/* release_profiled/bin/
+          mkdir -p release_dx11/bin release_dx11/gamedata release_p_dx11/bin release_p_dx11/gamedata \
+                   release_dx12/bin release_dx12/gamedata release_p_dx12/bin release_p_dx12/gamedata pdb
+
+          cp -r gamedata/. release_dx11/gamedata/
+          cp -r gamedata/. release_p_dx11/gamedata/
+          cp -r gamedata/. release_dx12/gamedata/
+          cp -r gamedata/. release_p_dx12/gamedata/
+
+          mv DX11_exe/*.exe release_dx11/bin/
+          mv ProfiledDX11_exe/*.exe release_p_dx11/bin/
+          mv DX12_exe/*.exe release_dx12/bin/
+          mv ProfiledDX12_exe/*.exe release_p_dx12/bin/
+
+          cp dlss_runtime/* release_dx11/bin/
+          cp dlss_runtime/* release_p_dx11/bin/
+          cp dx12_runtime/* release_dx12/bin/
+          cp dx12_runtime/* release_p_dx12/bin/
+
           mv DX11_pdb/*.zip "pdb/STALKER-Anomaly-DX11_${TAG}_pdb.zip"
           mv ProfiledDX11_pdb/*.zip "pdb/STALKER-Anomaly-ProfiledDX11_${TAG}_pdb.zip"
+          mv DX12_pdb/*.zip "pdb/STALKER-Anomaly-DX12_${TAG}_pdb.zip"
+          mv ProfiledDX12_pdb/*.zip "pdb/STALKER-Anomaly-ProfiledDX12_${TAG}_pdb.zip"
 
-          cd release
-          zip -r "../STALKER-Anomaly-DX11_${TAG}.zip" bin gamedata
-          cd ..
-
-          cd release_profiled
-          zip -r "../STALKER-Anomaly-ProfiledDX11_${TAG}.zip" bin gamedata
-          cd ..
+          (cd release_dx11 && zip -r "../STALKER-Anomaly-DX11_${TAG}.zip" bin gamedata)
+          (cd release_p_dx11 && zip -r "../STALKER-Anomaly-ProfiledDX11_${TAG}.zip" bin gamedata)
+          (cd release_dx12 && zip -r "../STALKER-Anomaly-DX12_${TAG}.zip" bin gamedata)
+          (cd release_p_dx12 && zip -r "../STALKER-Anomaly-ProfiledDX12_${TAG}.zip" bin gamedata)
 
       - name: Publish Release
         env:
@@ -474,12 +546,16 @@ jobs:
             gh release upload "${RELEASE_TAG}" \
               STALKER-Anomaly-DX11_*.zip \
               STALKER-Anomaly-ProfiledDX11_*.zip \
+              STALKER-Anomaly-DX12_*.zip \
+              STALKER-Anomaly-ProfiledDX12_*.zip \
               pdb/*.zip \
               --clobber
           else
             gh release create "${RELEASE_TAG}" \
               STALKER-Anomaly-DX11_*.zip \
               STALKER-Anomaly-ProfiledDX11_*.zip \
+              STALKER-Anomaly-DX12_*.zip \
+              STALKER-Anomaly-ProfiledDX12_*.zip \
               pdb/*.zip \
               --title "${RELEASE_TITLE}" \
               --notes-file release_notes.md \

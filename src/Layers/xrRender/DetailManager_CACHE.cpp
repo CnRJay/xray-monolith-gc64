@@ -7,7 +7,7 @@
 
 void CDetailManager::cache_Initialize()
 {
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 	for (u32 i = 0; i < dm_cache_size; ++i)
 	{
 		Slot& S = cache_pool[i];
@@ -80,7 +80,7 @@ void CDetailManager::cache_Task(int gx, int gz, Slot* D)
 
 	D->frame = 0;
 	D->hidden = false;
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 	if (hw_instancing)
 		gpu_SlotFreeBlocks(*D);
 #endif

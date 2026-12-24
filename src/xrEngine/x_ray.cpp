@@ -422,6 +422,17 @@ static void migrateUserConfig()
 		}
 		psEngineCfgVer = 11;
 	}
+	if (psEngineCfgVer < 12)
+	{
+		// v12: Legacy DX12 migration slot (r5_mesh_zprepass removed).
+		psEngineCfgVer = 12;
+	}
+
+	if (psEngineCfgVer < 13)
+	{
+		// v13: Legacy DX12 migration slot.
+		psEngineCfgVer = 13;
+	}
 
 	if (psEngineCfgVer < 14)
 	{
@@ -450,10 +461,18 @@ static void migrateUserConfig()
 		psEngineCfgVer = 16;
 	}
 
+	if (psEngineCfgVer < 17)
+	{
+		// v17: Enable Phase 3 temporally stabilized dynamic light RT + dynamic TLAS defaults on DX12.
+		migrateCvar("r5_dxr_dyn_lights", "1");
+		migrateCvar("r5_dxr_dynamic_tlas", "1");
+		psEngineCfgVer = 17;
+	}
+
 	if (psEngineCfgVer < 18)
 	{
-		// v18 (v17 is used by DX12): Enable stalkers running to cover under fire and fixed dynamic-object
-		// blood decals; recover g_enemy_manager_useful_cache_time from 200ms if legacy script migration reverted it.
+		// v18: Enable stalkers running to cover under fire and fixed dynamic-object blood decals;
+		// recover g_enemy_manager_useful_cache_time from 200ms if legacy script migration reverted it.
 		migrateCvar("ai_move_to_cover_run", "1");
 		migrateCvar("r__blood_decals_on_objects", "1");
 		int mn = 0, mx = 0;

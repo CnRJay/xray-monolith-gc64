@@ -102,9 +102,14 @@ CDetailManager::CDetailManager()
 	hw_BatchSize = 0;
 	hw_VB = 0;
 	hw_IB = 0;
+#if defined(USE_DX11) || defined(USE_DX12)
 #ifdef USE_DX11
 	hw_instanceVB = 0;
 	hw_instanceSRV = 0;
+#endif
+#ifdef USE_DX12
+	hw_instanceBuf_dx12 = nullptr;
+#endif
 	hw_frame_filled = u32(-1);
 	hw_instance_cap = 0;
 	hw_instancing = false;
@@ -350,7 +355,7 @@ extern float ps_r__ssaDISCARD_exp;
 extern float ps_r__ssaDISCARD_fade_k;
 extern int ps_r__mt_details;
 
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 void CDetailManager::gpu_SyncResidentMode()
 {
 	const bool wantResident = (hw_instancing && ps_r4_gpu_grass_cull && ps_r4_gpu_grass_resident && !objects.empty());
@@ -556,7 +561,7 @@ void CDetailManager::UpdateVisibleM()
 	bool bSVP = false;
 	CFrustum ViewSVP;
 	float svp_ssa_boost = 1.0f;
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	if (RDEVICE.true_pip_on && RDEVICE.m_SecondViewport.IsSVPActive() && RDEVICE.matrices[1].mProject._22 > EPS && RDEVICE.matrices[0].mProject._22 > EPS)
 	{
 		Fmatrix mSVP;
@@ -593,7 +598,7 @@ void CDetailManager::UpdateVisibleM()
 	const bool fastUpdate = !!ps_r2_ls_flags_ext.test(R2FLAGEXT_FAST_DETAILS_UPDATE);
 	const bool noScale = !!psDeviceFlags2.test(rsNoScale);
 	const u32 dwCC = dm_cache1_count * dm_cache1_count;
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	// Keep nearby shadow-casting grass slots around the camera even outside the main frustum/HOM
 	// so panning left/right does not drop grass shadows off the screen; CGpuGrassCuller still
 	// frustum-culls off-screen instances on the GPU during the main G-Buffer pass.
@@ -622,7 +627,7 @@ void CDetailManager::UpdateVisibleM()
 
 	RDEVICE.Statistic->RenderDUMP_DT_VIS.Begin();
 
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 	const bool useResidentPath = m_gpu_resident_enabled;
 	if (useResidentPath)
 	{
@@ -885,7 +890,7 @@ void CDetailManager::UpdateVisibleM()
 			u32 res = View.testSphere(MS.vis.sphere.P, MS.vis.sphere.R, mask);
 			u32 mask_svp = 0xff;
 			u32 res_svp = bSVP ? ViewSVP.testSphere(MS.vis.sphere.P, MS.vis.sphere.R, mask_svp) : fcvNone;
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 			bool inShadowRing = false;
 			if (shadowCasterRadius > 0.f && fcvNone == res && fcvNone == res_svp)
 			{
@@ -935,7 +940,7 @@ void CDetailManager::UpdateVisibleM()
 
 				const u32 slot_res = (fcvPartial == res) ? u32(visMain[_i]) : res;
 				const u32 slot_res_svp = (bSVP && fcvPartial == res_svp) ? u32(visSvp[_i]) : res_svp;
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 				bool slotShadowRing = false;
 				if (shadowCasterRadius > 0.f)
 				{
@@ -955,7 +960,7 @@ void CDetailManager::UpdateVisibleM()
 					extern u32 svp_stats_hom_rejected;
 					if (ps_r__svp_stats) _InterlockedIncrement(reinterpret_cast<volatile long*>(&svp_stats_hom_tested));
 					if (!RImplementation.HOM.visible(S.vis)
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 						&& !slotShadowRing
 #endif
 					)
@@ -1047,7 +1052,7 @@ void CDetailManager::UpdateVisibleM()
 							if (ssa > r_ssaCHEAP) vis_id = Item.vis_ID;
 
 							Item.scale_calculated = scale;
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 							Item.hw_packed.scale = scale;
 #endif
 
@@ -1056,7 +1061,7 @@ void CDetailManager::UpdateVisibleM()
 							if (S.hidden)
 							{
 								Item.alpha = 0;
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 								Item.hw_packed.alpha = 0;
 #endif
 								S.hidden = false;
@@ -1064,7 +1069,7 @@ void CDetailManager::UpdateVisibleM()
 							Item.alpha_target = 1;
 							Item.distance = dist_sq;
 							Item.position = S.vis.sphere.P;
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 							Item.radius = S.vis.sphere.R;
 #endif
 						}
@@ -1201,7 +1206,7 @@ void __stdcall CDetailManager::MT_CALC()
 		int s_z = iFloor(EYE.z / dm_slot_size + .5f);
 
 		RDEVICE.Statistic->RenderDUMP_DT_Cache.Begin();
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 		gpu_SyncResidentMode();
 #endif
 		cache_Update(s_x, s_z, EYE, dm_max_decompress);

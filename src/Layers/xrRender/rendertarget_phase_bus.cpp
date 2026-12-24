@@ -1,6 +1,11 @@
 #include "stdafx.h"
 
 #include "../../xrEngine/shader_bus.h"
+#if defined(USE_DX12)
+#include "../xrRenderDX12/dx12_device.h"
+#include "../xrRenderDX12/dx12_backend.h"
+#include "../xrRenderDX12/dx12_buffer.h"
+#endif
 
 CRT* bus_target_rt(const shared_str& id, bool prev);
 void bus_alias(LPSTR out, u32 size, LPCSTR id, bool buffer, bool uint_rows);
@@ -8,9 +13,12 @@ void bus_target_rotate(const shared_str& id);
 u32 bus_target_clears(const shared_str& id);
 void fix_texture_name(LPSTR fn);
 bool bus_slot_fits(u32 slot);
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 bool bus_buffer_uav(const shared_str& id, bool scalar, ID3D11UnorderedAccessView*& uav, u32& rows, CTexture*& alias);
-ID3D11Buffer* bus_buffer_args(const shared_str& id, const shared_str& owner, u32 row);
+ID3DBuffer* bus_buffer_args(const shared_str& id, const shared_str& owner, u32 row);
+#endif
+#if defined(USE_DX12)
+xrDX12::CDx12Buffer* bus_buffer_dx12(const shared_str& id);
 #endif
 
 // compiles one script pass from its own pixel shader over the stock screen space vertex shader, or from its compute shader
@@ -56,7 +64,7 @@ public:
 		const BOOL blend = spec->blend != ShaderBus::blend_none;
 		const D3DBLEND src = spec->blend == ShaderBus::blend_alpha ? D3DBLEND_SRCALPHA : D3DBLEND_ONE;
 		const D3DBLEND dst = spec->blend == ShaderBus::blend_alpha ? D3DBLEND_INVSRCALPHA : D3DBLEND_ONE;
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 		if (spec->cs.size())
 		{
 			C.r_ComputePass(spec->cs.c_str());
@@ -412,7 +420,7 @@ void bus_passes_update()
 			blender.writes_scene = r.writes_scene;
 			r.shader.create(&blender, p.cs.size() ? p.cs.c_str() : p.ps.c_str());
 			reason = blender.reason;
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 			if (!reason.size() && p.cs.size() && !r.shader->E[0]->passes[0]->cs->sh)
 				reason = "its compute shader could not be created";
 			// the lane keeps its kind while the pass lives, every CPU write is refused
@@ -515,11 +523,17 @@ static void bus_pass_mips(const bus_pass_run& r, CRT* const* out)
 		if (r.mips & (1 << o))
 		{
 			RCache.unbind_texture(&*out[o]->pTexture);
+#if defined(USE_DX12)
+			auto& dev = xrDX12::CDx12Device::Instance();
+			if (dev.IsFrameActive() && dev.GetCommandList() && out[o]->pSurface && out[o]->pSurface->renderTarget)
+				out[o]->pSurface->renderTarget->GenerateMips(dev.GetCommandList());
+#else
 			HW.pContext->GenerateMips(out[o]->pTexture->get_SRView());
+#endif
 		}
 }
 
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 // runs one compute pass into its UAV targets or buffer and leaves no compute view bound
 static void bus_pass_compute(bus_pass_run& r)
 {
@@ -528,10 +542,10 @@ static void bus_pass_compute(bus_pass_run& r)
 	CTexture* alias = nullptr;
 	// a buffer without its compute view yet, or with more row groups than one dispatch takes, skips the run
 	if (r.writes_buffer && (!bus_buffer_uav(r.spec.outputs[0], r.scalar, uav, rows, alias) || !uav ||
-		(!r.spec.grid && !r.spec.indirect.size() && (rows + r.spec.group_x - 1) / r.spec.group_x > D3D11_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION)))
+		(!r.spec.grid && !r.spec.indirect.size() && (rows + r.spec.group_x - 1) / r.spec.group_x > 65535u)))
 		return;
 	// a pass whose args lane has no buffer or no such row yet skips the run
-	ID3D11Buffer* args = r.spec.indirect.size() ? bus_buffer_args(r.spec.indirect, r.spec.owner, r.spec.indirect_row) : nullptr;
+	ID3DBuffer* args = r.spec.indirect.size() ? bus_buffer_args(r.spec.indirect, r.spec.owner, r.spec.indirect_row) : nullptr;
 	if (r.spec.indirect.size() && !args)
 		return;
 
@@ -559,8 +573,33 @@ static void bus_pass_compute(bus_pass_run& r)
 	RCache.set_CS(P.cs);
 	RCache.set_c("pass_time", t.x, t.y, t.z, t.w);
 
+#if defined(USE_DX12)
+	auto& dxDev = xrDX12::CDx12Device::Instance();
+	auto& dxBe = xrDX12::CDx12Backend::Instance();
+	ID3D12GraphicsCommandList* cmd = dxDev.GetCommandList();
+	xrDX12::CDx12Buffer* dstBuf = r.writes_buffer ? bus_buffer_dx12(r.spec.outputs[0]) : nullptr;
+	if (dstBuf && cmd && dstBuf->GetState() != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+	{
+		D3D12_RESOURCE_BARRIER b{};
+		b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+		b.Transition.pResource = dstBuf->GetResource();
+		b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+		b.Transition.StateBefore = dstBuf->GetState();
+		b.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+		cmd->ResourceBarrier(1, &b);
+		dstBuf->SetState(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+	}
+	for (u32 o = 0; o < r.spec.output_count; ++o)
+	{
+		if (r.writes_buffer)
+			dxBe.SetUAV(r.uav_slots[o], uav ? uav->uavIndex : xrDX12::SDescriptorIndex{}, nullptr);
+		else if (out[o] && out[o]->pSurface && out[o]->pSurface->renderTarget)
+			dxBe.SetUAV(r.uav_slots[o], out[o]->pSurface->renderTarget->GetUavIndex(), out[o]->pSurface->renderTarget);
+	}
+#else
 	for (u32 o = 0; o < r.spec.output_count; ++o)
 		HW.pContext->CSSetUnorderedAccessViews(r.uav_slots[o], 1, r.writes_buffer ? &uav : &out[o]->pUAView, nullptr);
+#endif
 	const u32 gx = r.spec.group_x;
 	const u32 gy = r.spec.group_y;
 	// each dispatch sees what the one before wrote
@@ -568,6 +607,31 @@ static void bus_pass_compute(bus_pass_run& r)
 	{
 		if (k)
 		{
+#if defined(USE_DX12)
+			if (cmd)
+			{
+				D3D12_RESOURCE_BARRIER uavBarriers[ShaderBus::max_pass_outputs]{};
+				u32 uavBarrierCount = 0;
+				if (dstBuf && dstBuf->GetResource())
+				{
+					uavBarriers[uavBarrierCount].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+					uavBarriers[uavBarrierCount].UAV.pResource = dstBuf->GetResource();
+					++uavBarrierCount;
+				}
+				else
+				{
+					for (u32 o = 0; o < r.spec.output_count; ++o)
+						if (out[o] && out[o]->pSurface && out[o]->pSurface->renderTarget)
+						{
+							uavBarriers[uavBarrierCount].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+							uavBarriers[uavBarrierCount].UAV.pResource = out[o]->pSurface->renderTarget->GetResource();
+							++uavBarrierCount;
+						}
+				}
+				if (uavBarrierCount > 0)
+					cmd->ResourceBarrier(uavBarrierCount, uavBarriers);
+			}
+#endif
 			bus_pass_time(r, t, false);
 			RCache.set_c("pass_time", t.x, t.y, t.z, t.w);
 		}
@@ -586,9 +650,25 @@ static void bus_pass_compute(bus_pass_run& r)
 			RCache.Compute((out[0]->dwWidth + gx - 1) / gx, (out[0]->dwHeight + gy - 1) / gy, 1);
 	}
 
+#if defined(USE_DX12)
+	for (u32 o = 0; o < r.spec.output_count; ++o)
+		dxBe.SetUAV(r.uav_slots[o], {}, nullptr);
+	if (dstBuf && cmd && dstBuf->GetState() != D3D12_RESOURCE_STATE_GENERIC_READ)
+	{
+		D3D12_RESOURCE_BARRIER b{};
+		b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+		b.Transition.pResource = dstBuf->GetResource();
+		b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+		b.Transition.StateBefore = dstBuf->GetState();
+		b.Transition.StateAfter = D3D12_RESOURCE_STATE_GENERIC_READ;
+		cmd->ResourceBarrier(1, &b);
+		dstBuf->SetState(D3D12_RESOURCE_STATE_GENERIC_READ);
+	}
+#else
 	ID3D11UnorderedAccessView* none = nullptr;
 	for (u32 o = 0; o < r.spec.output_count; ++o)
 		HW.pContext->CSSetUnorderedAccessViews(r.uav_slots[o], 1, &none, nullptr);
+#endif
 	RCache.clear_cs_resources();
 	if (r.mips)
 		bus_pass_mips(r, out);
@@ -613,9 +693,13 @@ void CRenderTarget::phase_bus(u32 stage)
 	for (u32 i = 0; i < 4; ++i)
 		saved_rt[i] = RCache.get_RT(i);
 	ID3DDepthStencilView* saved_zb = RCache.get_ZB();
+#if defined(USE_DX12)
+	const D3D12_VIEWPORT saved_vp = xrDX12::CDx12Backend::Instance().GetViewport();
+#else
 	D3D_VIEWPORT saved_vp[1];
 	UINT viewports = 1;
 	HW.pContext->RSGetViewports(&viewports, saved_vp);
+#endif
 
 	for (u32 i = 0; i < runs.size(); ++i)
 	{
@@ -628,9 +712,16 @@ void CRenderTarget::phase_bus(u32 stage)
 			CRT* scratch = stage == ShaderBus::stage_scene ? &*bus_scene_copy : &*rt_Generic_0;
 			RCache.set_RT(nullptr);
 			RCache.unbind_texture(&*scratch->pTexture);
+#if defined(USE_DX12)
+			auto& dev = xrDX12::CDx12Device::Instance();
+			if (dev.IsFrameActive() && dev.GetCommandList() && scratch->pSurface && scene && scene->pSurface &&
+				scratch->pSurface->renderTarget && scene->pSurface->renderTarget)
+				scratch->pSurface->renderTarget->CopyFrom(dev.GetCommandList(), *scene->pSurface->renderTarget);
+#else
 			HW.pContext->CopyResource(scratch->pSurface, scene->pSurface);
+#endif
 		}
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 		if (r.spec.cs.size())
 		{
 			bus_pass_compute(r);
@@ -664,7 +755,14 @@ void CRenderTarget::phase_bus(u32 stage)
 			{
 				RCache.set_RT(nullptr);
 				RCache.unbind_texture(&*pong->pTexture);
+#if defined(USE_DX12)
+				auto& dev = xrDX12::CDx12Device::Instance();
+				if (dev.IsFrameActive() && dev.GetCommandList() && pong->pSurface && own && own->pSurface &&
+					pong->pSurface->renderTarget && own->pSurface->renderTarget)
+					pong->pSurface->renderTarget->CopyFrom(dev.GetCommandList(), *own->pSurface->renderTarget);
+#else
 				HW.pContext->CopyResource(pong->pSurface, own->pSurface);
+#endif
 			}
 		}
 		if (out[0])
@@ -679,11 +777,16 @@ void CRenderTarget::phase_bus(u32 stage)
 			RCache.set_RT(out[o] ? out[o]->pRT : nullptr, o);
 		}
 		RCache.set_ZB(nullptr);
+#if defined(USE_DX12)
+		xrDX12::CDx12Backend::Instance().SetViewport(0.f, 0.f, float(w), float(h), 0.f, 1.f);
+		xrDX12::CDx12Backend::Instance().SetScissor(0, 0, int(w), int(h));
+#else
 		D3D_VIEWPORT vp = {};
 		vp.Width = w;
 		vp.Height = h;
 		vp.MaxDepth = 1;
 		HW.pContext->RSSetViewports(1, &vp);
+#endif
 
 		Fvector4 t;
 		bus_pass_time(r, t);
@@ -734,5 +837,10 @@ void CRenderTarget::phase_bus(u32 stage)
 	for (u32 i = 0; i < 4; ++i)
 		RCache.set_RT(saved_rt[i], i);
 	RCache.set_ZB(saved_zb);
+#if defined(USE_DX12)
+	xrDX12::CDx12Backend::Instance().SetViewport(saved_vp.TopLeftX, saved_vp.TopLeftY, saved_vp.Width, saved_vp.Height, saved_vp.MinDepth, saved_vp.MaxDepth);
+	xrDX12::CDx12Backend::Instance().ResetScissor();
+#else
 	HW.pContext->RSSetViewports(viewports, saved_vp);
+#endif
 }

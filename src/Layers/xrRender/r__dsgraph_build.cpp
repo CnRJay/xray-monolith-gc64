@@ -32,7 +32,7 @@ ICF float CalcSSA(float& distSQ, Fvector& C, dxRender_Visual* V)
     return CalcSSA(distSQ, C, V->vis.sphere.R);
 }
 
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 // Fast IEEE-754 log2 approximation for positive floats (max error < 0.012 mips, zero libm call).
 ICF float FastLog2Pos(float x)
 {
@@ -117,7 +117,7 @@ ICF void NoteTextureNeed(ShaderElement* sh, u16 need)
 
 ICF bool R4FullDetailRejectStatic(dxRender_Visual* pVisual, bool normalPhase)
 {
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	if (ps_r4_full_detail_distance_scale >= 1.f || !normalPhase ||
 		pVisual->flags.test(IRenderVisualFlags::eIgnoreOptimization) || !g_pGamePersistent ||
 		!g_pGamePersistent->Environment().CurrentEnv)
@@ -159,7 +159,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
     {
         VERIFY(pVisual->shader._get());
         const float distance_squared = Device.vCameraPosition.distance_to_sqr(Center);
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
         // Match main's DX11 icon classification and SSA test, outside world HOM culling.
         const float icon_ssa = pVisual->vis.sphere.R / (distance_squared + EPS);
         if (icon_ssa <= r_ssaDISCARD) return;
@@ -168,7 +168,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 #endif
         owned_transforms.push_back(*xform);
         Fmatrix* icon_transform = &owned_transforms.back();
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
         NoteTextureNeed(shader, 0xffff);
         NoteTextureNeed(pVisual->shader->E[4]._get(), 0xffff);
         if (shader->flags.bStrictB2F)
@@ -264,7 +264,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 	}
 
 	// Select shader
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	const bool isNormalPhase = i_mask[CDSGraphManager::fl_normal];
 	ShaderElement* sh = RImplementation.rimp_select_sh_dynamic(pVisual, distSQ, isNormalPhase);
 #else
@@ -277,7 +277,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 	if (!i_mask[shader_priority])
 		return;
 
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	if (ps_r4_tex_stream && ps_r4_tex_stream_screen_size && isNormalPhase)
 	{
 		const bool close = i_mask[CDSGraphManager::fl_hud] || i_mask[CDSGraphManager::fl_cam] || get_HUD() || val_fCustomFOV != 0.f;
@@ -291,7 +291,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 	// Create common node
 	// NOTE: Invisible elements exist only in R1
 
-#if defined(USE_DX11) //  Redotix99: for 3D Shader Based Scopes
+#if defined(USE_DX11) || defined(USE_DX12) //  Redotix99: for 3D Shader Based Scopes
 	if (Device.true_pip_on && sh->flags.iScopeLense > 0)
 	{
 		if (sh->flags.iScopeLense == 3)
@@ -446,7 +446,7 @@ void CDSGraphManager::r_dsgraph_insert_dynamic(dxRender_Visual *pVisual, Fmatrix
 	// HUD rendering
 	if (i_mask[CDSGraphManager::fl_hud])
 	{
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 		if (sh->flags.bAfterUpscaling && !i_mask[CDSGraphManager::fl_cam] && !RImplementation.o.dx10_msaa &&
 			ps_r2_nightvision == 0 && ps_r2_heatvision == 0)
 		{
@@ -642,7 +642,7 @@ void CDSGraphManager::r_dsgraph_insert_static(dxRender_Visual *pVisual)
 		RGraph.mapStaticSorted.Distort.emplace_back(distSQ, SSA, nullptr, pVisual, &Fidentity, sh_d, false);
 
 	// Select shader
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	const bool isNormalPhase = i_mask[CDSGraphManager::fl_normal];
 	ShaderElement* sh = RImplementation.rimp_select_sh_static(pVisual, distSQ, isNormalPhase);
 #else
@@ -655,7 +655,7 @@ void CDSGraphManager::r_dsgraph_insert_static(dxRender_Visual *pVisual)
 	if (!i_mask[shader_priority])
 		return;
 
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	if (ps_r4_tex_stream && ps_r4_tex_stream_screen_size && isNormalPhase)
 	{
 		const u16 need = TextureNeed(pVisual, nullptr);
@@ -666,7 +666,7 @@ void CDSGraphManager::r_dsgraph_insert_static(dxRender_Visual *pVisual)
 #endif
 
 	// Water rendering
-#if RENDER==R_R4
+#if (RENDER == R_R4) || (RENDER == R_R5)
 	if (sh->flags.isWater && (RImplementation.o.ssfx_water || RImplementation.o.ssfx_ice))
 	{
 		RGraph.mapWater.emplace_back(distSQ, SSA, nullptr, pVisual, &Fidentity, sh, false);

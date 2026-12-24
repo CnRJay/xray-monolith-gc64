@@ -98,10 +98,10 @@ namespace R_dsgraph
         }
 	};
 
-#if defined(USE_DX10) || defined(USE_DX11)	//	DX10 needs shader signature to propperly bind deometry to shader
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)	//	DX10 needs shader signature to propperly bind deometry to shader
 	using vs_type = SVS*;
 	using gs_type = ID3DGeometryShader*;
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 	using hs_type = ID3D11HullShader*;
 	using ds_type = ID3D11DomainShader*;
 #endif
@@ -151,13 +151,13 @@ namespace R_dsgraph
 		// Pointers to resources (previously keys in FixedMAPs)
         ID3DState* pState;
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 		gs_type pGS;
 #else
         u64 _unused_pad_gs;
 #endif
 
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 		hs_type pHS;
 		ds_type pDS;
 #else
@@ -172,7 +172,7 @@ namespace R_dsgraph
         RenderPacket(const DSGraphItem<u32, false>& _item, const SPass& pass) : item(_item)
         {
             // Extract resource pointers from shader pass (previously used as map keys)
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
             pVS = &*pass.vs;
             pGS = pass.gs->gs;
 #else
@@ -181,7 +181,7 @@ namespace R_dsgraph
 
             pPS = pass.ps->ps;
 
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
             pHS = pass.hs->sh;
             pDS = pass.ds->sh;
 #endif
@@ -200,11 +200,11 @@ namespace R_dsgraph
 
             keyHigh |= ((u64)pState >> 4 & 0xFFFF) << 48;
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
             keyHigh |= ((u64)pGS >> 4 & 0xFFFF) << 32;
 #endif
 
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
             keyHigh |= ((u64)pHS >> 4 & 0xFFFF) << 16;
             keyHigh |= ((u64)pDS >> 4 & 0xFFFF);
 #endif
@@ -250,8 +250,8 @@ namespace R_dsgraph
 
 		mapDSGraphItems<float, false> mapUI3D;
 		mapDSGraphItems<float, false> mapUI3DEmissive;
-#if RENDER == R_R4
-		// Main draws DX11 material-sorted icons front to back.
+#if RENDER == R_R4 || RENDER == R_R5
+		// Main draws DX11/DX12 material-sorted icons front to back.
 		mapDSGraphItems<float, false> mapUI3DSorted;
 #else
 		mapDSGraphItems<float, true> mapUI3DSorted;
@@ -267,7 +267,7 @@ namespace R_dsgraph
 		mapDSGraphItems<float, false> mapCamAttached;
 		mapSorted<float, true, false, false, false> mapCamAttachedSorted;
 		mapDSGraphItems<float, false> mapWater;
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 		mapDSGraphItems<float, true> mapScopeHUDSorted;
 		mapDSGraphItems<float, true> mapScopeHUDObjective;
 		mapDSGraphItems<float, true> mapReflexHUDSorted;
@@ -359,7 +359,7 @@ namespace R_dsgraph
 				mapCamAttachedSorted.Sorted.clear_and_free();
 				mapCamAttachedSorted.Distort.clear_and_free();
 
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 				mapScopeCamAttached.clear_and_free();
 				mapScopeCamAttachedSorted.clear_and_free();
 				mapScopeHUD.clear_and_free();
@@ -391,7 +391,7 @@ namespace R_dsgraph
 				mapCamAttachedSorted.Sorted.clear();
 				mapCamAttachedSorted.Distort.clear();
 
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 				mapScopeCamAttached.clear();
 				mapScopeCamAttachedSorted.clear();
 				mapScopeHUD.clear();

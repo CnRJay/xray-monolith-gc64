@@ -1,9 +1,13 @@
 #pragma once
 // shader bus mask target, shared by the HUD redraw and the object mask pass
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 #include "ResourceManager.h"
 #include "dxRenderDeviceRender.h"
+#if defined(USE_DX12)
+#include "../xrRenderDX12/dx12_backend.h"
+#else
 #include "../xrRenderDX10/StateManager/dx10StateCache.h"
+#endif
 #include "../../xrEngine/xr_object.h"
 #include "../../Include/xrRender/Kinematics.h"
 #include "../../xrEngine/bone.h"
@@ -73,13 +77,31 @@ static bool bus_mask_begin()
 			T->s_bus_mask_cutout = DEV->_CreatePS("bus_mask_cutout");
 		if (!T->s_bus_mask_blend)
 			T->s_bus_mask_blend = DEV->_CreatePS("bus_mask_blend");
-		if (!T->bs_bus_mask)
+		if (!T->bs_bus_mask_ready)
 		{
+#if defined(USE_DX12)
+			T->bs_bus_mask = {};
+			for (int bi = 0; bi < 8; ++bi)
+			{
+				auto& rt = T->bs_bus_mask.RenderTarget[bi];
+				rt.BlendEnable = TRUE;
+				rt.SrcBlend = D3D12_BLEND_BLEND_FACTOR;
+				rt.DestBlend = D3D12_BLEND_ZERO;
+				rt.BlendOp = D3D12_BLEND_OP_ADD;
+				rt.SrcBlendAlpha = D3D12_BLEND_BLEND_FACTOR;
+				rt.DestBlendAlpha = D3D12_BLEND_ZERO;
+				rt.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+				rt.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+			}
+			T->bs_bus_mask_ready = true;
+#else
 			SimulatorStates bs;
 			bs.set_RS(D3DRS_ALPHABLENDENABLE, TRUE);
 			bs.set_RS(D3DRS_SRCBLEND, D3DBLEND_BLENDFACTOR);
 			bs.set_RS(D3DRS_DESTBLEND, D3DBLEND_ZERO);
 			T->bs_bus_mask = BSManager.GetState(bs);
+			T->bs_bus_mask_ready = (T->bs_bus_mask != nullptr);
+#endif
 		}
 	}
 
@@ -134,6 +156,21 @@ static bool bus_mask_begin()
 
 	if (T->rt_bus_mask)
 	{
+#if defined(USE_DX12)
+		T->clear_rt_neutral(T->rt_bus_mask, 0.f, 0.f, 0.f, 0.f);
+		if (T->rt_bus_object_id)
+			T->clear_rt_neutral(T->rt_bus_object_id, 0.f, 0.f, 0.f, 0.f);
+		if (T->rt_bus_mask_layer)
+			T->clear_rt_neutral(T->rt_bus_mask_layer, 0.f, 0.f, 0.f, 0.f);
+		if (T->rt_bus_particle_mask)
+			T->clear_rt_neutral(T->rt_bus_particle_mask, 0.f, 0.f, 0.f, 0.f);
+		if (T->rt_bus_cover_mask)
+			T->clear_rt_neutral(T->rt_bus_cover_mask, 0.f, 0.f, 0.f, 0.f);
+		if (T->rt_bus_cover_object_id)
+			T->clear_rt_neutral(T->rt_bus_cover_object_id, 0.f, 0.f, 0.f, 0.f);
+		if (T->rt_bus_cover_layer)
+			T->clear_rt_neutral(T->rt_bus_cover_layer, 0.f, 0.f, 0.f, 0.f);
+#else
 		const FLOAT zero[4] = { 0.f, 0.f, 0.f, 0.f };
 		HW.pContext->ClearRenderTargetView(T->rt_bus_mask->pRT, zero);
 		if (T->rt_bus_object_id)
@@ -148,6 +185,7 @@ static bool bus_mask_begin()
 			HW.pContext->ClearRenderTargetView(T->rt_bus_cover_object_id->pRT, zero);
 		if (T->rt_bus_cover_layer)
 			HW.pContext->ClearRenderTargetView(T->rt_bus_cover_layer->pRT, zero);
+#endif
 	}
 
 	if (hud)
@@ -169,7 +207,7 @@ static constexpr u32 bus_hidden_max = 16;
 // the id + 1 of the game object a draw belongs to, 0 for a level root attachment or particles
 static u32 bus_object_id(IRenderable* object)
 {
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	if (g_rt_object_arena.active && CRenderThread::IsOnRenderThread())
 	{
 		const SObjectRenderSnapshot* snap = object ? g_rt_object_arena.find(object) : nullptr;
@@ -198,7 +236,11 @@ static void bus_mask_apply(u32 tag)
 	RCache.set_PS(T->s_bus_mask);
 	RCache.set_ZFunc(D3DCMP_EQUAL);
 	RCache.set_Stencil(FALSE);
+#if defined(USE_DX12)
+	StateManager.SetBlendDesc(T->bs_bus_mask);
+#else
 	StateManager.SetBlendState(T->bs_bus_mask);
+#endif
 	StateManager.SetBlendFactor(tag * (1.f / 16777216.f));
 }
 
@@ -211,7 +253,11 @@ static void bus_mask_apply_particle(u32 tag, const SPass* pass)
 	RCache.set_PS(add == SState::bus_add_one ? T->s_bus_mask_particle_add :
 		add == SState::bus_add_alpha ? T->s_bus_mask_particle_alpha_add : T->s_bus_mask_particle);
 	RCache.set_Stencil(FALSE);
+#if defined(USE_DX12)
+	StateManager.SetBlendDesc(T->bs_bus_mask);
+#else
 	StateManager.SetBlendState(T->bs_bus_mask);
+#endif
 	StateManager.SetBlendFactor(tag * (1.f / 16777216.f));
 }
 
@@ -229,10 +275,14 @@ static void bus_mask_base_to_slot0(const SPS* ps)
 			base->bind(0);
 	if (ps->bus_base_s)
 	{
+#if defined(USE_DX12)
+		xrDX12::CDx12Backend::Instance().CopyPsSamplerSlot(ps->bus_base_s, 0);
+#else
 		ID3DSamplerState* s = nullptr;
 		HW.pContext->PSGetSamplers(ps->bus_base_s, 1, &s);
 		HW.pContext->PSSetSamplers(0, 1, &s);
 		_RELEASE(s);
+#endif
 	}
 }
 
@@ -258,7 +308,11 @@ static bool bus_mask_apply_mesh(u32 tag, const SPass* pass)
 		bus_mask_base_to_slot0(pass->ps._get());
 	RCache.set_Stencil(FALSE);
 	StateManager.SetDepthWriteEnable(FALSE);
+#if defined(USE_DX12)
+	StateManager.SetBlendDesc(T->bs_bus_mask);
+#else
 	StateManager.SetBlendState(T->bs_bus_mask);
+#endif
 	StateManager.SetBlendFactor(tag * (1.f / 16777216.f));
 	return (cutout || blend) && pass->ps->bus_base_t;
 }
@@ -342,7 +396,11 @@ static void bus_hidden_depth_resolve(const xr_vector<Fvector4>& rects)
 		pv->set(r.z, r.y, EPS_S, 1.0f, 0, r.z / sw, r.y / sh); pv++;
 	}
 	RCache.Vertex.Unlock(quads * 4, T->bus_quad()->vb_stride);
+#if defined(USE_DX12)
+	T->clear_dsv(T->rt_bus_hidden_depth->pZRT, D3D12_CLEAR_FLAG_DEPTH, 0.f, 0);
+#else
 	HW.pContext->ClearDepthStencilView(T->rt_bus_hidden_depth->pZRT, D3D_CLEAR_DEPTH, 0.f, 0);
+#endif
 	RCache.set_RT(nullptr, 0);
 	RCache.set_ZB(T->rt_bus_hidden_depth->pZRT);
 	RCache.set_Element(T->s_bus_hidden_resolve->E[0]);

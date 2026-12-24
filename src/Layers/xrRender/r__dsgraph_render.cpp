@@ -9,6 +9,11 @@
 
 #include "FBasicVisual.h"
 #include "CHudInitializer.h"
+#if RENDER == R_R5
+#include "FVisual.h"
+#include "../xrRenderPC_R5/r5_meshlet_culler.h"
+#include "../xrRenderPC_R5/r5_console.h"
+#endif
 
 #include "fhierrarhyvisual.h"
 #include "SkeletonCustom.h"
@@ -32,7 +37,7 @@ extern float r_ssaGLOD_start, r_ssaGLOD_end;
 
 ICF bool R4FullDetailRejectSpatial(ISpatial* spatial, bool normalPhase)
 {
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	if (ps_r4_full_detail_distance_scale >= 1.f || !normalPhase || !spatial || !g_pGamePersistent ||
 		!g_pGamePersistent->Environment().CurrentEnv)
 		return false;
@@ -129,7 +134,7 @@ static LPCSTR s_svp_objective_hud_bucket = nullptr;
 
 static bool svp_exact_hud_pose_window()
 {
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	extern bool svp_objective_hud_current();
 	return svp_objective_hud_current() && Device.true_pip_on;
 #else
@@ -139,7 +144,7 @@ static bool svp_exact_hud_pose_window()
 
 static bool svp_mode2_hud_window()
 {
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	extern int scope_svp_enabled;
 	auto& vp = Device.m_SecondViewport;
 	return scope_svp_enabled >= 2 && Device.true_pip_on && vp.IsSVPFrame();
@@ -150,7 +155,7 @@ static bool svp_mode2_hud_window()
 
 static bool svp_objective_hud_window()
 {
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	auto& vp = Device.m_SecondViewport;
 	const bool on_rt = CRenderThread::IsOnRenderThread();
 	const u32 cam_frame = on_rt ? Device.m_rt_view.svp_camera_frame : vp.svp_camera_frame;
@@ -172,7 +177,7 @@ static bool svp_reject_hud_window()
 // the weapon is faded out of the scope image, its glow, marks and heat go with it
 static bool svp_gun_hidden_window()
 {
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	return svp_mode2_hud_window() && RImplementation.Target->svp_gun_hidden();
 #else
 	return false;
@@ -181,7 +186,7 @@ static bool svp_gun_hidden_window()
 
 static bool svp_gun_glow_hidden_window()
 {
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	return svp_mode2_hud_window() && RImplementation.Target->svp_gun_glow_hidden();
 #else
 	return false;
@@ -194,7 +199,7 @@ struct SSvpGunPatternPass
 	bool on = false;
 	SSvpGunPatternPass(bool wanted)
 	{
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 		on = wanted && svp_mode2_hud_window() && RImplementation.Target->svp_gun_blended();
 		if (on)
 			RImplementation.Target->svp_gun_pattern(false);
@@ -202,7 +207,7 @@ struct SSvpGunPatternPass
 	}
 	~SSvpGunPatternPass()
 	{
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 		if (on)
 			RImplementation.Target->svp_gun_pattern(true);
 #endif
@@ -214,13 +219,13 @@ static bool s_svp_gun_lasers_only = false;
 
 struct SSvpHudPosePass
 {
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 	bool frozen;
 	bool history;
 #endif
 	SSvpHudPosePass(bool active, bool write_history)
 	{
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 		extern bool g_svp_hud_frozen_pass;
 		extern bool g_svp_hud_history_write;
 		frozen = g_svp_hud_frozen_pass;
@@ -234,7 +239,7 @@ struct SSvpHudPosePass
 	}
 	~SSvpHudPosePass()
 	{
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 		extern bool g_svp_hud_frozen_pass;
 		extern bool g_svp_hud_history_write;
 		g_svp_hud_frozen_pass = frozen;
@@ -314,7 +319,7 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 				continue;
 		}
 		RCache.set_Element(item.pSE);
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 		if constexpr (BusMask)
 			bus_mask_apply(item.bus_tag);
 #endif
@@ -327,7 +332,7 @@ void CDSGraphManager::r_dsgraph_render_graph_sorted(R_dsgraph::mapDSGraphItems<T
 		//	//new feature
 		//}
 		V->Render(calcLOD(svp_ssa(item.ssa), V->vis.sphere.R));
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
 		if (s_svp_objective_suppress_wpnfx)
 		{
 			extern void svp_objective_hud_note_draw(u8);
@@ -375,13 +380,13 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 		PROF_EVENT("r_dsgraph_submit", PROF_CAT(Rendering));
 		vs_type pVS = nullptr;
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 		gs_type pGS = nullptr;
 #endif
 
 		ps_type pPS = nullptr;
 
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 		hs_type pHS = nullptr;
 		ds_type pDS = nullptr;
 #endif
@@ -390,9 +395,44 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 		ID3DState* pState = nullptr;
 		STextureList* pTextures = nullptr;
 
-        for (auto& packet : queue)
+#if RENDER == R_R5
+		// Upgrade #4: GPU-Driven Multi-Draw ExecuteIndirect G-Buffer Static Batching
+		// Group equal-state static meshlet packets by (rm_geom, m_meshletVisualId) so consecutive
+		// visual IDs coalesce into a single multi-draw ExecuteIndirect() call with ZERO shader/PSO changes!
+		const bool allowGpuMultiDraw =
+			static_geometry && !BusMask && ps_r4_meshlets && ps_r5_gpu_driven_gbuf &&
+			(RImplementation.phase == CRender::PHASE_NORMAL || RImplementation.phase == CRender::PHASE_SMAP) &&
+			!RCache.is_TessEnabled() && CMeshletManagerDX12::Instance().IsCullActive();
+		if (allowGpuMultiDraw && queue.size() >= 2)
+		{
+			size_t runStart = 0;
+			while (runStart < queue.size())
+			{
+				const auto& k0 = queue[runStart].sortKey;
+				size_t runEnd = runStart + 1;
+				while (runEnd < queue.size() && queue[runEnd].sortKey == k0)
+					++runEnd;
+				if (runEnd - runStart >= 2)
+				{
+					std::sort(queue.begin() + runStart, queue.begin() + runEnd,
+						[](const R_dsgraph::RenderPacket& a, const R_dsgraph::RenderPacket& b)
+						{
+							const u32 ida = (a.item.pVisual && a.item.pVisual->Type == MT_NORMAL)
+								? static_cast<const Fvisual*>(a.item.pVisual)->m_meshletVisualId : u32(-1);
+							const u32 idb = (b.item.pVisual && b.item.pVisual->Type == MT_NORMAL)
+								? static_cast<const Fvisual*>(b.item.pVisual)->m_meshletVisualId : u32(-1);
+							return ida < idb;
+						});
+				}
+				runStart = runEnd;
+			}
+		}
+#endif
+
+        for (size_t pktIdx = 0; pktIdx < queue.size(); ++pktIdx)
         {
-#if defined(USE_DX10) || defined(USE_DX11)
+            auto& packet = queue[pktIdx];
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
             u32 value = 0;
             if constexpr (BusMask)
             {
@@ -417,7 +457,7 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
                 RCache.set_States(pState);
             }
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
             if (packet.pGS != pGS)
             {
                 pGS = packet.pGS;
@@ -425,7 +465,7 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
             }
 #endif
 
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
             if (packet.pHS != pHS)
             {
                 pHS = packet.pHS;
@@ -487,12 +527,65 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 			}
 
 			float LOD = calcLOD(svp_ssa(item.ssa), item.pVisual->vis.sphere.R);
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 			RCache.LOD.set_LOD(LOD);
 #endif
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 			if constexpr (BusMask)
 				bus_mask_apply(value);
+#endif
+#if RENDER == R_R5
+			if (allowGpuMultiDraw && item.fov == 0.f && item.pVisual->Type == MT_NORMAL)
+			{
+				auto& mm = CMeshletManagerDX12::Instance();
+				Fvisual* fv0 = static_cast<Fvisual*>(item.pVisual);
+				const bool hwShadowSkip = (RImplementation.phase == CRender::PHASE_SMAP && fv0->m_meshletHwShadow && mm.IsHwShadowActive());
+				if (!hwShadowSkip && fv0->m_meshletVisualId != u32(-1))
+				{
+					u32 expectedNext = fv0->m_meshletVisualId + 1u;
+					u32 totalVerts = fv0->vCount;
+					size_t endIdx = pktIdx + 1;
+					while (endIdx < queue.size())
+					{
+						const auto& np = queue[endIdx];
+						if (np.pState != pState || np.pGS != pGS || np.pHS != pHS || np.pDS != pDS ||
+							np.pVS != pVS || np.pPS != pPS || np.pCS != pCS || np.pTextures != pTextures)
+							break;
+						if (np.item.fov != 0.f || !np.item.pVisual || np.item.pVisual->Type != MT_NORMAL)
+							break;
+						if (tree_filter == 2)
+							break;
+						if (svp_cull_reject(np.item.pVisual, np.item.pMatrix))
+							break;
+						if (s_svp_ssa_cull > 0.f && !np.item.pMatrix && np.item.ssa < s_svp_ssa_cull)
+							break;
+						const Fvisual* fvN = static_cast<const Fvisual*>(np.item.pVisual);
+						if (fvN->rm_geom._get() != fv0->rm_geom._get() || fvN->m_meshletVisualId != expectedNext)
+							break;
+						if (RImplementation.phase == CRender::PHASE_SMAP && fvN->m_meshletHwShadow && mm.IsHwShadowActive())
+							break;
+						totalVerts += fvN->vCount;
+						++expectedNext;
+						++endIdx;
+					}
+					const u32 runCount = static_cast<u32>(endIdx - pktIdx);
+					if (runCount >= 2u)
+					{
+						RCache.set_Geometry(fv0->rm_geom);
+						RCache.RenderIndexedIndirectMultiWithIB32(
+							D3DPT_TRIANGLELIST,
+							mm.GetCulledIBResource(),
+							mm.GetCulledIBByteSize(),
+							mm.GetIndirectArgsResource(),
+							mm.GetVisualArgsByteOffset(fv0->m_meshletVisualId),
+							runCount);
+						RCache.stat.r.s_static.add(totalVerts);
+						mm.RecordIndirectBatch(runCount);
+						pktIdx = endIdx - 1;
+						continue;
+					}
+				}
+			}
 #endif
 			item.pVisual->Render(LOD);
 		}
@@ -505,14 +598,14 @@ void CDSGraphManager::r_dsgraph_render_graph(RenderQueueArray& queues, u32 _prio
 	}
 }
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 // tagged world draws redraw with the matrix values part 0 used
 static xr_vector<Fmatrix> bus_world_xforms;
 #endif
 
 void CDSGraphManager::r_dsgraph_bus_keep_xforms()
 {
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	bus_world_xforms.clear();
 	u32 count = 0;
 	for (u32 iPass = 0; iPass < SHADER_PASSES_MAX; ++iPass)
@@ -530,7 +623,7 @@ void CDSGraphManager::r_dsgraph_bus_keep_xforms()
 #endif
 }
 
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 void CDSGraphManager::r_dsgraph_render_bus_mask(bool _clear)
 {
 	PROF_EVENT("r_dsgraph_render_bus_mask", PROF_CAT(Rendering));
@@ -567,7 +660,7 @@ static void bus_leaf_render(const Item& item)
 	RImplementation.apply_lmaterial();
 
 	float LOD = calcLOD(item.ssa, item.pVisual->vis.sphere.R);
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 	RCache.LOD.set_LOD(LOD);
 #endif
 	item.pVisual->Render(LOD);
@@ -626,7 +719,7 @@ static void bus_forward_walk(Packets& packets, Sorted& sorted, Hidden& hidden)
 			continue;
 		RCache.set_States(packet.pState);
 		RCache.set_GS(packet.pGS);
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
 		RCache.set_HS(packet.pHS);
 		RCache.set_DS(packet.pDS);
 #endif
@@ -777,7 +870,11 @@ void CDSGraphManager::r_dsgraph_render_bus_forward()
 				// hidden leaves on the layer cover through walls, so their depth starts empty
 				if (hidden)
 				{
+#if defined(USE_DX12)
+					T->clear_dsv(T->rt_bus_hidden_depth->pZRT, D3D12_CLEAR_FLAG_DEPTH, 1.f, 0);
+#else
 					HW.pContext->ClearDepthStencilView(T->rt_bus_hidden_depth->pZRT, D3D_CLEAR_DEPTH, 1.f, 0);
+#endif
 					bus_hidden_depth_pass(bus_hidden, T->rt_bus_cover_layer->pRT);
 					bus_hidden_redraw(bus_hidden);
 				}
@@ -884,7 +981,7 @@ void CDSGraphManager::r_dsgraph_add_bus_hidden()
 
 //////////////////////////////////////////////////////////////////////////
 // HUD render
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 // the redraw draws with the matrix values the list's own draw used
 static xr_vector<Fmatrix> bus_hud_xforms;
 #endif
@@ -910,7 +1007,7 @@ void CDSGraphManager::r_dsgraph_render_hud(bool _clear)
 	}
 	RImplementation.rmNormal();
 
-#if defined(USE_DX11) // Redotix99: for 3D Shader Based Scopes — restore world depth inside the scope opening so grass/LODs pass Z-test
+#if defined(USE_DX11) || defined(USE_DX12) // Redotix99: for 3D Shader Based Scopes — restore world depth inside the scope opening so grass/LODs pass Z-test
 	if (scope_3D_fake_enabled && !(Device.true_pip_on && Device.IsRenderSVPActive())
 		&& (!RGraph.mapScopeHUD.empty() || !RGraph.mapScopeCamAttached.empty()))
 	{
@@ -953,7 +1050,7 @@ void CDSGraphManager::r_dsgraph_render_hud(bool _clear)
 
 void CDSGraphManager::r_dsgraph_render_hud_mask(R_dsgraph::mapDSGraphItems<float, false>& list, bool _clear)
 {
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 	bus_hud_xforms.clear();
 	bus_hud_xforms.reserve(list.size());
 	for (auto& item : list)
@@ -1034,7 +1131,7 @@ void CDSGraphManager::r_dsgraph_capture_hud()
 	}
 }
 
-#if defined(USE_DX11)
+#if defined(USE_DX11) || defined(USE_DX12)
 //////////////////////////////////////////////////////////////////////////
 // strict-sorted render
 void CDSGraphManager::r_dsgraph_render_ScopeSorted()  //  Redotix99: for 3D Shader Based Scopes
@@ -1052,7 +1149,9 @@ void CDSGraphManager::r_dsgraph_render_ScopeSorted()  //  Redotix99: for 3D Shad
 	}
 	RImplementation.rmNormal();
 }
+#endif
 
+#if defined(USE_DX11) || defined(USE_DX12)
 void CDSGraphManager::r_dsgraph_render_hud_after_upscaling()
 {
 	if (RGraph.mapHUDAfterUpscaling.empty())
@@ -1080,6 +1179,8 @@ void CDSGraphManager::r_dsgraph_render_sorted_hud()
 		if (dd.Format == sd.Format && dd.SampleDesc.Count == sd.SampleDesc.Count && dd.Width == sd.Width && dd.Height == sd.Height)
 			HW.pContext->CopyResource(dst, src);
 	}
+#elif RENDER==R_R5
+	RImplementation.Target->copy_rt(RImplementation.Target->rt_Accumulator, RImplementation.Target->rt_Generic_0);
 #endif
 	const bool clear_hud = svp_clear_shared_list(true);
 	if (svp_reject_hud_window())
@@ -1150,7 +1251,9 @@ void CDSGraphManager::r_dsgraph_render_emissive(bool clear, bool renderHUD)
 
 void CDSGraphManager::r_dsgraph_render_water_ssr()
 {
-#ifdef USE_DX11
+#if defined(USE_DX11) || defined(USE_DX12)
+	if (!RImplementation.Target->s_ssfx_water_ssr)
+		return;
 	PROF_EVENT("r_dsgraph_render_water_ssr", PROF_CAT(Rendering));
 	std::sort(RGraph.mapWater.begin(), RGraph.mapWater.end());
 	// docked once, the LPCSTR overload builds a shared_str per name per item
@@ -1192,12 +1295,12 @@ void CDSGraphManager::r_dsgraph_render_water(bool clearGraph)
 		dxRender_Visual* V = N.pVisual;
 		VERIFY(V);
 
-#ifdef USE_DX11
-		if (RImplementation.o.ssfx_ice)
+#if defined(USE_DX11) || defined(USE_DX12)
+		if (RImplementation.o.ssfx_ice && RImplementation.Target->s_ssfx_ice)
 		{
 			RCache.set_Shader(RImplementation.Target->s_ssfx_ice);
 		}
-		else if (RImplementation.o.ssfx_water)
+		else if (RImplementation.o.ssfx_water && RImplementation.Target->s_ssfx_water)
 		{
 			RCache.set_Shader(RImplementation.Target->s_ssfx_water);
 		}
@@ -1614,7 +1717,7 @@ void CDSGraphManager::r_dsgraph_capture_dynamic(CObject* O)
 					}
 				}
 			}
-#if defined(USE_DX10) || defined(USE_DX11)
+#if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
 			// tagged objects the frame drew nowhere join the forward mask draw, in the main capture
 			if (i_mask[CDSGraphManager::fl_normal] && bus_hidden_bits)
 				r_dsgraph_add_bus_hidden();
@@ -1684,7 +1787,7 @@ static void render_ui_3d_graphs(
             RCache.set_Shader(RImplementation.Target->s_ui_icons[visual->skinning + 1]);
             RCache.set_Textures(visual->shader->E[0]->passes[0]->T);
             RCache.set_xform_world(*item.pMatrix);
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
             RImplementation.apply_object(nullptr);
             RImplementation.apply_lmaterial();
 #endif
@@ -1696,7 +1799,7 @@ static void render_ui_3d_graphs(
 #if RENDER != R_R1
     render_icons(mapUI3DEmissive);
 #endif
-#if RENDER == R_R4
+#if RENDER == R_R4 || RENDER == R_R5
     render_icons(mapUI3DSorted, true);
 #else
     render_icons(mapUI3DSorted);

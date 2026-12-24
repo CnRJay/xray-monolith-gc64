@@ -1,7 +1,11 @@
 #include "stdafx.h"
 #include "dx103DFluidGrid.h"
 
+#if defined(USE_DX12)
+#include "../../xrRenderDX12/dx12_buffer_utils.h"
+#else
 #include "../dx10BufferUtils.h"
+#endif
 
 struct VS_INPUT_FLUIDSIM_STRUCT
 {
