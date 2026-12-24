@@ -150,7 +150,7 @@ void CSoundRender_Core::update(const Fvector& P, const Fvector& D, const Fvector
 	// update EFX
 	if (m_is_supported)
 	{
-		bool refresh_env = (bListenerMoved != FALSE);
+		bool refresh_env = (bListenerMoved != FALSE) || (!psSoundEfxDynamicReverb && m_dynamic_env_valid);
 		m_dynamic_env_timer -= dt_sec;
 		if (psSoundEfxDynamicReverb && !bUserEnvironment && !reverb_overwrite &&
 			(m_dynamic_env_timer <= 0.f || P.distance_to_sqr(m_dynamic_env_pos) > 0.25f))

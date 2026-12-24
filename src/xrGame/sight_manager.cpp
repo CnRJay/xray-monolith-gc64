@@ -149,10 +149,11 @@ static void smooth_damp_angle(
 
 	const float orig_current = angle_normalize_signed(current);
 	const float orig_target = angle_normalize_signed(target);
-	float change = angle_normalize_signed(orig_current - orig_target);
+	const float orig_change = angle_normalize_signed(orig_current - orig_target);
+	const float orig_unwrapped_target = orig_current - orig_change;
 
 	const float max_change = max_speed * smooth_time;
-	change = clampr(change, -max_change, max_change);
+	const float change = clampr(orig_change, -max_change, max_change);
 
 	const float eff_target = orig_current - change;
 	const float omega = 2.f / smooth_time;
@@ -163,11 +164,12 @@ static void smooth_damp_angle(
 	velocity = (velocity - omega * temp) * exp_factor;
 	float output = eff_target + (change + temp) * exp_factor;
 
-	const float orig_delta = angle_normalize_signed(orig_target - orig_current);
-	const float out_delta = angle_normalize_signed(output - orig_target);
+	// Check overshoot in the unwrapped angle frame around orig_current so reversing near +-PI never snaps 180 deg
+	const float orig_delta = -orig_change;
+	const float out_delta = output - orig_unwrapped_target;
 	if ((orig_delta > 0.f && out_delta > 0.f) || (orig_delta < 0.f && out_delta < 0.f))
 	{
-		output = orig_target;
+		output = orig_unwrapped_target;
 		velocity = 0.f;
 	}
 

@@ -87,6 +87,7 @@ void CDetail::Load(IReader* S)
 	S->r_stringZ(fnT, sizeof(fnT));
 	shader.create(fnS, fnT);
 	shader_name = fnS;
+	texture_name = fnT;
 
 	// Params
 	m_Flags.assign(S->r_u32());
