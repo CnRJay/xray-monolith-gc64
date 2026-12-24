@@ -154,23 +154,46 @@ void CSoundRender_CoreA::update_lowpass_filter(ALuint filter, float gain, float 
 	A_CHK(alFilterf(filter, AL_LOWPASS_GAINHF, gain_hf));
 }
 
-static const ALCint* build_hrtf_attribs(int mode, ALCint out_attribs[3])
+static const char* hrtf_status_name(ALCint status)
 {
-	if (mode == 1)
+	switch (status)
 	{
-		out_attribs[0] = ALC_HRTF_SOFT;
-		out_attribs[1] = ALC_TRUE;
-		out_attribs[2] = 0;
-		return out_attribs;
+	case ALC_HRTF_DISABLED_SOFT:            return "disabled";
+	case ALC_HRTF_ENABLED_SOFT:             return "enabled";
+	case ALC_HRTF_DENIED_SOFT:              return "denied";
+	case ALC_HRTF_REQUIRED_SOFT:            return "required";
+	case ALC_HRTF_HEADPHONES_DETECTED_SOFT: return "auto-headphones";
+	case ALC_HRTF_UNSUPPORTED_FORMAT_SOFT:  return "unsupported-format";
+	default:                                return "unknown";
 	}
-	if (mode == 2)
-	{
-		out_attribs[0] = ALC_HRTF_SOFT;
-		out_attribs[1] = ALC_FALSE;
-		out_attribs[2] = 0;
-		return out_attribs;
-	}
-	return nullptr;
+}
+
+static const ALCint* build_context_attribs(int mode, ALCint out_attribs[7])
+{
+	out_attribs[0] = ALC_OUTPUT_LIMITER_SOFT;
+	out_attribs[1] = ALC_TRUE;
+	// Force stereo output when HRTF is explicitly requested so 5.1/7.1 virtual-surround
+	// USB gaming headsets still get HRTF instead of failing with ALC_HRTF_UNSUPPORTED_FORMAT_SOFT.
+	out_attribs[2] = ALC_OUTPUT_MODE_SOFT;
+	out_attribs[3] = (mode == 1) ? ALC_STEREO_HRTF_SOFT : ALC_ANY_SOFT;
+	out_attribs[4] = ALC_HRTF_SOFT;
+	out_attribs[5] = (mode == 1) ? ALC_TRUE : ((mode == 2) ? ALC_FALSE : ALC_DONT_CARE_SOFT);
+	out_attribs[6] = 0;
+	return out_attribs;
+}
+
+static void log_device_audio_config(ALCdevice* dev, int hrtf_mode)
+{
+	if (!dev)
+		return;
+	ALCint freq = 0;
+	ALCint hrtf_status = ALC_HRTF_DISABLED_SOFT;
+	ALCint limiter = ALC_FALSE;
+	alcGetIntegerv(dev, ALC_FREQUENCY, 1, &freq);
+	alcGetIntegerv(dev, ALC_HRTF_STATUS_SOFT, 1, &hrtf_status);
+	alcGetIntegerv(dev, ALC_OUTPUT_LIMITER_SOFT, 1, &limiter);
+	Msg("SOUND: OpenAL: Auto-configured %d Hz, HRTF=%s (mode=%d), limiter=%s",
+		(int)freq, hrtf_status_name(hrtf_status), hrtf_mode, (limiter == ALC_TRUE) ? "on" : "off");
 }
 
 void CSoundRender_CoreA::apply_hrtf_mode()
@@ -183,16 +206,17 @@ void CSoundRender_CoreA::apply_hrtf_mode()
 	if (!resetDevice)
 		return;
 
-	ALCint attribs[3] = {
-		ALC_HRTF_SOFT,
-		(psSoundHrtf == 1) ? ALC_TRUE : ((psSoundHrtf == 2) ? ALC_FALSE : ALC_DONT_CARE_SOFT),
-		0
-	};
-	if (resetDevice(pDevice, attribs) == ALC_TRUE)
+	ALCint attribs[7]{};
+	if (resetDevice(pDevice, build_context_attribs(psSoundHrtf, attribs)) == ALC_TRUE)
 	{
 		ALCint hrtf_status = ALC_HRTF_DISABLED_SOFT;
 		alcGetIntegerv(pDevice, ALC_HRTF_STATUS_SOFT, 1, &hrtf_status);
-		Msg("SOUND: OpenAL: HRTF mode=%d (status=%d)", psSoundHrtf, (int)hrtf_status);
+		Msg("SOUND: OpenAL: HRTF mode=%d (%s)", psSoundHrtf, hrtf_status_name(hrtf_status));
+	}
+	else
+	{
+		const ALCenum err = alcGetError(pDevice);
+		Msg("! SOUND: OpenAL: Failed to apply HRTF mode=%d (alcError=0x%04x)", psSoundHrtf, (int)err);
 	}
 }
 
@@ -406,14 +430,15 @@ void CSoundRender_CoreA::switch_device(LPCSTR device_name)
 		return;
 	}
 
-	ALCint hrtfAttribs[3]{};
-	ALCcontext* newContext = alcCreateContext(newDevice, build_hrtf_attribs(psSoundHrtf, hrtfAttribs));
+	ALCint ctxAttribs[7]{};
+	ALCcontext* newContext = alcCreateContext(newDevice, build_context_attribs(psSoundHrtf, ctxAttribs));
 	if (!newContext)
 	{
 		Msg("! SOUND: Failed to create context for device: %s", deviceDesc.name);
 		alcCloseDevice(newDevice);
 		return;
 	}
+	log_device_audio_config(newDevice, psSoundHrtf);
 
 	bReady = false;
 	pause_emitters(true);
@@ -493,8 +518,8 @@ void CSoundRender_CoreA::_initialize(int stage)
 	deviceSpecifier = alcGetString(pDevice, ALC_DEVICE_SPECIFIER);
 
 	// Create context
-	ALCint hrtfAttribs[3]{};
-	pContext = alcCreateContext(pDevice, build_hrtf_attribs(psSoundHrtf, hrtfAttribs));
+	ALCint ctxAttribs[7]{};
+	pContext = alcCreateContext(pDevice, build_context_attribs(psSoundHrtf, ctxAttribs));
 	if (pContext == nullptr) {
 		CHECK_OR_EXIT(0, "SOUND: OpenAL: Failed to create context.");
 		bPresent = FALSE;
@@ -503,6 +528,7 @@ void CSoundRender_CoreA::_initialize(int stage)
 		return;
 	}
 	m_applied_hrtf = psSoundHrtf;
+	log_device_audio_config(pDevice, psSoundHrtf);
 
 	// clear errors
 	alGetError();

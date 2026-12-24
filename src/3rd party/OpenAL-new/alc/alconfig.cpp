@@ -329,28 +329,11 @@ const char *GetConfigValue(const char *devName, const char *blockName, const cha
 #ifdef _WIN32
 void ReadALConfig()
 {
-    WCHAR buffer[MAX_PATH];
-    if(SHGetSpecialFolderPathW(nullptr, buffer, CSIDL_APPDATA, FALSE) != FALSE)
-    {
-        std::string filepath{wstr_to_utf8(buffer)};
-        filepath += "\\alsoft.ini";
-
-        TRACE("Loading config %s...\n", filepath.c_str());
-        al::ifstream f{filepath};
-        if(f.is_open())
-            LoadConfigFromFile(f);
-    }
-
-    std::string ppath{GetProcBinary().path};
-    if(!ppath.empty())
-    {
-        ppath += "\\alsoft.ini";
-        TRACE("Loading config %s...\n", ppath.c_str());
-        al::ifstream f{ppath};
-        if(f.is_open())
-            LoadConfigFromFile(f);
-    }
-
+    // Engine-managed audio configuration: intentionally ignore legacy bin\alsoft.ini
+    // (shipped with Anomaly carrying period_size=20 and hrtf=false) and %APPDATA%\alsoft.ini
+    // so OpenAL-Soft auto-detects the native WASAPI sample rate, format, safe ~20 ms periods,
+    // and Windows headphone/speaker form factor. ALSOFT_CONF remains available as an explicit
+    // environment override for advanced debugging.
     if(auto confpath = al::getenv(L"ALSOFT_CONF"))
     {
         TRACE("Loading config %s...\n", wstr_to_utf8(confpath->c_str()).c_str());
