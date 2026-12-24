@@ -54,22 +54,30 @@ namespace
 	{
 		if (!fv || !fv->shader)
 			return true;
-		ShaderElement* E = fv->shader->E[0]._get();
-		if (!E || E->passes.empty())
-			return true;
-		SPass* P = E->passes[0]._get();
-		if (!P || !P->state)
-			return true;
-		// Check DX11 rasterizer cull mode directly: CULL_NONE -> two-sided (disable backface cone)
-		ID3D11RasterizerState* rs = P->state->state ? P->state->state->GetRasterizerState() : nullptr;
-		if (rs)
+
+		bool checkedAny = false;
+		for (u32 elemIdx = 0; elemIdx < 2; ++elemIdx)
 		{
-			D3D11_RASTERIZER_DESC desc{};
-			rs->GetDesc(&desc);
-			if (desc.CullMode == D3D11_CULL_NONE)
-				return true;
+			ShaderElement* E = fv->shader->E[elemIdx]._get();
+			if (!E || E->passes.empty())
+				continue;
+			for (u32 passIdx = 0; passIdx < E->passes.size(); ++passIdx)
+			{
+				SPass* P = E->passes[passIdx]._get();
+				if (!P || !P->state || !P->state->state)
+					return true;
+				// Treat anything other than standard CW-front CULL_BACK as two-sided (disable backface cone)
+				ID3D11RasterizerState* rs = P->state->state->GetRasterizerState();
+				if (!rs)
+					return true;
+				D3D11_RASTERIZER_DESC desc{};
+				rs->GetDesc(&desc);
+				if (desc.CullMode != D3D11_CULL_BACK || desc.FrontCounterClockwise)
+					return true;
+				checkedAny = true;
+			}
 		}
-		return false;
+		return !checkedAny;
 	}
 }
 
@@ -662,7 +670,7 @@ bool CMeshletManager::DispatchCull(
 	cb.vLightDir.set(lightDir.x, lightDir.y, lightDir.z, 0.0f);
 	const bool useHiZ = (!isOrtho && enableHiZ && prevHiZSrv != nullptr && hizWidth > 0 && hizHeight > 0 && hizMipCount > 0);
 	cb.vHiZParams.set(float(hizWidth), float(hizHeight), float(hizMipCount > 0 ? (hizMipCount - 1u) : 0u), useHiZ ? 1.0f : 0.0f);
-	cb.vPrevProjScale.set(_abs(prevProj._11), _abs(prevProj._22), 0.0f, 0.0f);
+	cb.vPrevProjScale.set(_abs(prevProj._11), _abs(prevProj._22), prevProj._31, prevProj._32);
 	cb.vCounts[0] = m_meshletCount;
 	cb.vCounts[1] = m_visualCount;
 	cb.vCounts[2] = kGridStrideX;
