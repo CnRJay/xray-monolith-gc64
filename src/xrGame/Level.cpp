@@ -11,6 +11,8 @@
 #include "game_cl_base.h"
 #include "entity_alive.h"
 #include "ai_space.h"
+#include "alife_simulator.h"
+#include "alife_world_engine.h"
 #include "ai_debug.h"
 #include "ShootingObject.h"
 #include "GameTaskManager.h"
@@ -1179,9 +1181,24 @@ BOOL mt_TaskManager = FALSE;
 extern std::atomic<u32> g_prof_stalker_updates;
 extern std::atomic<u32> g_prof_binder_updates;
 #endif
+void CLevel::OnSoundEventRegistered(CObject* who, int type, const Fvector& position, float range, float volume)
+{
+	if (const CALifeSimulator* sim = ai().get_alife())
+	{
+		if (CALifeWorldEngine* we = sim->get_world_engine())
+			we->on_sound_event(who, type, position, range, volume);
+	}
+}
+
 void CLevel::OnFrame()
 {
 	PROF_EVENT("CLevel::OnFrame()", PROF_CAT(GameLogic));
+
+	if (const CALifeSimulator* sim = ai().get_alife())
+	{
+		if (CALifeWorldEngine* we = sim->get_world_engine())
+			we->update_main_thread();
+	}
 
     // demonized: update wallmarks before rendering
     ::Render->update_Wallmarks();
