@@ -53,6 +53,25 @@ IC void CGameVertexPathManager::setup(
 }
 
 TEMPLATE_SPECIALIZATION
+IC _dist_type CGameVertexPathManager::evaluate(const _index_type& node_index1, const _index_type& node_index2,
+                                               const _Graph::const_iterator& i) const
+{
+	const _dist_type base_dist = inherited::evaluate(node_index1, node_index2, i);
+	if (m_evaluator && (m_evaluator->m_danger_weight > 0.f || m_evaluator->m_combat_weight > 0.f))
+	{
+		return base_dist + alife_world_evaluate_edge_penalty(
+			static_cast<GameGraph::_GRAPH_ID>(node_index2),
+			base_dist,
+			m_evaluator->m_danger_weight,
+			m_evaluator->m_combat_weight,
+			m_evaluator->m_community_index,
+			m_evaluator->m_is_mutant
+		);
+	}
+	return base_dist;
+}
+
+TEMPLATE_SPECIALIZATION
 IC bool CGameVertexPathManager::is_accessible(const _index_type& vertex_id) const
 {
 	if (!inherited::is_accessible(vertex_id))
@@ -77,4 +96,4 @@ IC bool CGameVertexPathManager::is_accessible(const _index_type& vertex_id) cons
 }
 
 #undef TEMPLATE_SPECIALIZATION
-#undef CGameVertexTypePathManager
+#undef CGameVertexPathManager
