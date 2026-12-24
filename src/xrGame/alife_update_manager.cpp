@@ -94,6 +94,7 @@ float CALifeUpdateManager::shedule_Scale()
 void CALifeUpdateManager::update_switch()
 {
 	init_ef_storage();
+	reset_online_switch_budget();
 
 	START_PROFILE("ALife/switch", PROF_CAT(AI))
 		;
