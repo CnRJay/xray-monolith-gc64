@@ -12,6 +12,9 @@
 #endif
 
 #include "../xrRenderDX10/dx10BufferUtils.h"
+#ifdef USE_DX11
+#include "../../3rd party/meshoptimizer/meshoptimizer.h"
+#endif
 
 const int quant = 16384;
 const int c_hdr = 10;
@@ -160,8 +163,106 @@ void CDetailManager::hw_Load_Geom()
 		dwVerts += D.number_vertices * dwCopies;
 		dwIndices += D.number_indices * dwCopies;
 	}
+#ifdef USE_DX11
+	// Build auto-simplified LOD1 index ranges for heavy detail meshes (>= 24 tris) under instancing.
+	// Reuses LOD0 vertices in hw_VB and appends LOD1 indices after all LOD0 indices in hw_IB.
+	hw_obj_lod1.assign(objects.size(), DetailLod1{});
+	xr_vector<xr_vector<u16>> lod1IndicesPerObj;
+	u32 dwLod1Indices = 0;
+	if (hw_instancing)
+	{
+		lod1IndicesPerObj.resize(objects.size());
+		u32 lod1Count = 0;
+		u32 lod0TrisTotal = 0;
+		u32 lod1TrisTotal = 0;
+		const float uvWeights[2] = { 0.5f, 0.5f };
+
+		for (u32 o = 0; o < objects.size(); o++)
+		{
+			const CDetail& D = *objects[o];
+			if (D.number_indices < 72 || D.number_vertices < 12)
+				continue;
+
+			const u32 targetIdx = _max<u32>(36u, ((D.number_indices * 3u) / 10u / 3u) * 3u);
+			xr_vector<u32> srcIdx(D.number_indices);
+			for (u32 i = 0; i < D.number_indices; ++i)
+				srcIdx[i] = D.indices[i];
+
+			xr_vector<u32> dstIdx(D.number_indices);
+			size_t simplified = meshopt_simplifyWithAttributes(
+				dstIdx.data(),
+				srcIdx.data(),
+				D.number_indices,
+				&D.vertices[0].P.x,
+				D.number_vertices,
+				sizeof(CDetail::fvfVertexIn),
+				&D.vertices[0].u,
+				sizeof(CDetail::fvfVertexIn),
+				uvWeights,
+				2,
+				nullptr,
+				targetIdx,
+				0.08f,
+				0,
+				nullptr);
+
+			// Disconnected petals / multi-card meshes can hit border locks; retry with component pruning
+			if (simplified > (D.number_indices * 65u) / 100u)
+			{
+				const size_t pruned = meshopt_simplifyWithAttributes(
+					dstIdx.data(),
+					srcIdx.data(),
+					D.number_indices,
+					&D.vertices[0].P.x,
+					D.number_vertices,
+					sizeof(CDetail::fvfVertexIn),
+					&D.vertices[0].u,
+					sizeof(CDetail::fvfVertexIn),
+					uvWeights,
+					2,
+					nullptr,
+					targetIdx,
+					0.12f,
+					meshopt_SimplifyPrune,
+					nullptr);
+				if (pruned >= 9 && pruned < simplified)
+					simplified = pruned;
+			}
+
+			if (simplified >= 9 && simplified <= (D.number_indices * 70u) / 100u)
+			{
+				xr_vector<u32> optIdx(simplified);
+				meshopt_optimizeVertexCache(optIdx.data(), dstIdx.data(), simplified, D.number_vertices);
+
+				lod1IndicesPerObj[o].resize(simplified);
+				for (size_t i = 0; i < simplified; ++i)
+					lod1IndicesPerObj[o][i] = u16(optIdx[i]);
+
+				const u32 lod0Tris = D.number_indices / 3u;
+				const float switchDist = (lod0Tris >= 150u)
+					? clampr(16.f + D.bv_sphere.R * 8.f, 16.f, 26.f)
+					: clampr(24.f + D.bv_sphere.R * 10.f, 24.f, 38.f);
+
+				hw_obj_lod1[o].startIndex = dwIndices + dwLod1Indices;
+				hw_obj_lod1[o].indexCount = u32(simplified);
+				hw_obj_lod1[o].distSq = switchDist * switchDist;
+				dwLod1Indices += u32(simplified);
+				++lod1Count;
+				lod0TrisTotal += lod0Tris;
+				lod1TrisTotal += u32(simplified) / 3u;
+			}
+		}
+
+		if (lod1Count > 0)
+			Msg("* [DETAILS] Auto-LOD1: %u/%u heavy meshes simplified (%u -> %u tris total)",
+			    lod1Count, u32(objects.size()), lod0TrisTotal, lod1TrisTotal);
+	}
+	const u32 dwTotalIndices = dwIndices + dwLod1Indices;
+#else
+	const u32 dwTotalIndices = dwIndices;
+#endif
 	u32 vSize = sizeof(vertHW);
-	Msg("* [DETAILS] %d v(%d), %d p", dwVerts, vSize, dwIndices / 3);
+	Msg("* [DETAILS] %d v(%d), %d p", dwVerts, vSize, dwTotalIndices / 3);
 
 #if !defined(USE_DX10) && !defined(USE_DX11)
 	// Determine POOL & USAGE
@@ -220,7 +321,7 @@ void CDetailManager::hw_Load_Geom()
 		u16* pI;
 #if defined(USE_DX10) || defined(USE_DX11)
 		u16* pIOriginal;
-		pIOriginal = xr_alloc<u16>(dwIndices);
+		pIOriginal = xr_alloc<u16>(dwTotalIndices);
 		pI = pIOriginal;
 #else	//	USE_DX10
 		R_CHK(hw_IB->Lock(0,0,(void**)(&pI),0));
@@ -236,8 +337,22 @@ void CDetailManager::hw_Load_Geom()
 				offset = u16(offset + u16(D.number_vertices));
 			}
 		}
+#ifdef USE_DX11
+		if (dwLod1Indices > 0)
+		{
+			for (u32 o = 0; o < objects.size(); o++)
+			{
+				const xr_vector<u16>& lod1 = lod1IndicesPerObj[o];
+				if (!lod1.empty())
+				{
+					CopyMemory(pI, lod1.data(), lod1.size() * sizeof(u16));
+					pI += lod1.size();
+				}
+			}
+		}
+#endif
 #if defined(USE_DX10) || defined(USE_DX11)
-		R_CHK(dx10BufferUtils::CreateIndexBuffer(&hw_IB, pIOriginal, dwIndices*2));
+		R_CHK(dx10BufferUtils::CreateIndexBuffer(&hw_IB, pIOriginal, dwTotalIndices*2));
 		HW.stats_manager.increment_stats_ib(hw_IB);
 		xr_free(pIOriginal);
 #else	//	USE_DX10
@@ -324,6 +439,7 @@ void CDetailManager::hw_Unload()
 	_RELEASE(hw_instanceVB);
 	hw_inst_base.clear();
 	hw_inst_count.clear();
+	hw_obj_lod1.clear();
 	hw_run_base.clear();
 	hw_run_count.clear();
 	hw_run_slots.clear();
