@@ -439,7 +439,7 @@ struct SObjectRenderSnapshot
 	float hotness = 0.f;
 	float transparency = 0.f;
 	float glowing = 0.f;
-	u16 bus_obj_id = u16(-1);
+	u32 bus_obj_id = 0xFFFFu;
 	bool has_ros = false;
 	bool hotness_own = false;
 	bool has_bus_values = false;

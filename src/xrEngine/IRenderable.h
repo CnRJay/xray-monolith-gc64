@@ -38,8 +38,8 @@ public:
 	virtual BOOL renderable_ShadowReceive() { return FALSE; };
 	// the renderable whose draw carries this one, null when it draws alone
 	virtual IRenderable* renderable_Root() { return nullptr; }
-	// the game object id a draw of this renderable belongs to, u16(-1) for none
-	virtual u16 renderable_ObjectID() { return u16(-1); }
+	// the game object id a draw of this renderable belongs to, 0xFFFFu (ALife::INVALID_OBJECT_ID) for none
+	virtual u32 renderable_ObjectID() { return 0xFFFFu; }
 
 	virtual float GetHotness() { return 0.0; }			//--DSR-- HeatVision
 	virtual float GetTransparency() { return 0.0; }		//--DSR-- HeatVision

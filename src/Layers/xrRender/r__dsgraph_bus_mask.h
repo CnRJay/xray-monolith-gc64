@@ -211,12 +211,12 @@ static u32 bus_object_id(IRenderable* object)
 	if (g_rt_object_arena.active && CRenderThread::IsOnRenderThread())
 	{
 		const SObjectRenderSnapshot* snap = object ? g_rt_object_arena.find(object) : nullptr;
-		const u16 id = snap ? snap->bus_obj_id : u16(-1);
-		return id == u16(-1) ? 0 : u32(id) + 1;
+		const u32 id = snap ? snap->bus_obj_id : 0xFFFFu;
+		return (id == 0xFFFFu || id == u32(-1)) ? 0 : id + 1;
 	}
 #endif
-	const u16 id = object ? object->renderable_ObjectID() : u16(-1);
-	return id == u16(-1) ? 0 : u32(id) + 1;
+	const u32 id = object ? object->renderable_ObjectID() : 0xFFFFu;
+	return (id == 0xFFFFu || id == u32(-1)) ? 0 : id + 1;
 }
 
 // what a tagged world draw writes in the walk that runs, 0 draws nothing
