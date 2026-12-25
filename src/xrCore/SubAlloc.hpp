@@ -7,7 +7,11 @@
 
 enum
 {
+#if defined(_WIN64) || defined(__x86_64__) || defined(_M_AMD64)
+	UNIT_SIZE=20,
+#else
 	UNIT_SIZE=12,
+#endif
 	N1=4,
 	N2=4,
 	N3=4,
@@ -44,8 +48,13 @@ struct BLK_NODE
 struct MEM_BLK : public BLK_NODE
 {
 	DWORD NU;
+#if defined(_WIN64) || defined(__x86_64__) || defined(_M_AMD64)
+	DWORD Pad;
+#endif
 } _PACK_ATTR;
 #pragma pack()
+
+static_assert(sizeof(MEM_BLK) == UNIT_SIZE, "PPMd MEM_BLK size must equal UNIT_SIZE");
 
 static BYTE Indx2Units[N_INDEXES], Units2Indx[128]; // constants
 static DWORD GlueCount, SubAllocatorSize = 0;
@@ -67,7 +76,7 @@ inline void BLK_NODE::insert(void* pv, int NU)
 	Stamp++;
 }
 
-inline UINT U2B(UINT NU) { return 8 * NU + 4 * NU; }
+inline UINT U2B(UINT NU) { return UNIT_SIZE * NU; }
 
 inline void SplitBlock(void* pv, UINT OldIndx, UINT NewIndx)
 {
@@ -129,7 +138,7 @@ static void GlueFreeBlocks()
 		{
 			p = (MEM_BLK*)BList[i].remove();
 			if (!p->NU) continue;
-			while ((p1 = p + p->NU)->Stamp == ~0UL)
+			while ((BYTE*)(p1 = p + p->NU) + sizeof(DWORD) <= HeapStart + SubAllocatorSize && p1->Stamp == ~0UL)
 			{
 				p->NU += p1->NU;
 				p1->NU = 0;
@@ -198,13 +207,14 @@ inline void* AllocContext()
 inline void UnitsCpy(void* Dest, void* Src, UINT NU)
 {
 	DWORD *p1 = (DWORD*)Dest, *p2 = (DWORD*)Src;
+	constexpr UINT dwordsPerUnit = UNIT_SIZE / sizeof(DWORD);
+	static_assert(UNIT_SIZE % sizeof(DWORD) == 0, "UNIT_SIZE must be a multiple of 4");
 	do
 	{
-		p1[0] = p2[0];
-		p1[1] = p2[1];
-		p1[2] = p2[2];
-		p1 += 3;
-		p2 += 3;
+		for (UINT k = 0; k < dwordsPerUnit; ++k)
+			p1[k] = p2[k];
+		p1 += dwordsPerUnit;
+		p2 += dwordsPerUnit;
 	}
 	while (--NU);
 }

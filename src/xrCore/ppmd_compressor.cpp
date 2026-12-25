@@ -144,7 +144,7 @@ u32 ppmd_compress_mt(void* dest_buffer, const u32& dest_buffer_size, const void*
 
 		u32 dst_encoded = dest.tell();
 		curr_dst_buff += dst_encoded;
-		R_ASSERT(dest_buffer_size >= dst_encoded);
+		R_ASSERT(dst_buff_size >= dst_encoded);
 		dst_buff_size -= dst_encoded;
 		result_size += dst_encoded;
 

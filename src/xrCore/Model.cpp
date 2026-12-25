@@ -112,6 +112,9 @@ struct
 PPM_CONTEXT _PACK_ATTR* MaxContext;
 #pragma pack()
 
+static_assert(sizeof(PPM_CONTEXT) == UNIT_SIZE, "PPM_CONTEXT size must equal UNIT_SIZE");
+static_assert(2 * sizeof(PPM_CONTEXT::STATE) == UNIT_SIZE, "2 * PPM_CONTEXT::STATE size must equal UNIT_SIZE");
+
 static BYTE NS2BSIndx[256], QTable[260]; // constants
 static PPM_CONTEXT::STATE* FoundState; // found next state transition
 static int InitEsc, OrderFall, RunLength, InitRL, MaxOrder;
