@@ -50,8 +50,11 @@ namespace xrDX12
 			uint32_t height);
 
 		// Submits queued file/memory requests and returns the monotonic fence value to poll
-		uint64_t SubmitFileQueue();
-		uint64_t SubmitMemoryQueue();
+		uint64_t SubmitFileQueue(uint32_t* outStatusSlot = nullptr);
+		uint64_t SubmitMemoryQueue(uint32_t* outStatusSlot = nullptr);
+
+		bool DidFileBatchSucceed(uint32_t statusSlot) const;
+		bool DidMemoryBatchSucceed(uint32_t statusSlot) const;
 
 		uint64_t GetCompletedFileFence() const;
 		uint64_t GetCompletedMemoryFence() const;
@@ -59,8 +62,8 @@ namespace xrDX12
 		// Blocks CPU until all in-flight DirectStorage requests complete (device shutdown/reset)
 		void FlushAll();
 
-		// Checks and logs any DirectStorage queue error records (non-blocking)
-		void PollErrors();
+		// Checks and logs any DirectStorage queue error records (non-blocking); returns total failure count observed
+		uint32_t PollErrors();
 
 		void GetTelemetry(
 			bool& outAvailable,
@@ -73,13 +76,19 @@ namespace xrDX12
 		CDx12DirectStorage() = default;
 		~CDx12DirectStorage() { Shutdown(); }
 
+		static constexpr uint32_t                    kStatusSlots = 64;
+
 		HMODULE                                      m_dll = nullptr;
 		Microsoft::WRL::ComPtr<IDStorageFactory>     m_factory;
 		Microsoft::WRL::ComPtr<IDStorageQueue>       m_fileQueue;
 		Microsoft::WRL::ComPtr<IDStorageQueue>       m_memQueue;
+		Microsoft::WRL::ComPtr<IDStorageStatusArray> m_fileStatusArray;
+		Microsoft::WRL::ComPtr<IDStorageStatusArray> m_memStatusArray;
 		Microsoft::WRL::ComPtr<ID3D12Fence>          m_fileFence;
 		Microsoft::WRL::ComPtr<ID3D12Fence>          m_memFence;
 		HANDLE                                       m_fenceEvent = nullptr;
+		HANDLE                                       m_fileErrorEvent = nullptr;
+		HANDLE                                       m_memErrorEvent = nullptr;
 
 		mutable std::mutex                           m_submitMutex;
 		std::atomic<bool>                            m_available{ false };

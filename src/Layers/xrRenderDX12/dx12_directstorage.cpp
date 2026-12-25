@@ -87,7 +87,8 @@ namespace xrDX12
 		DSTORAGE_QUEUE_DESC memDesc{};
 		memDesc.SourceType = DSTORAGE_REQUEST_SOURCE_MEMORY;
 		memDesc.Capacity = 1024;
-		memDesc.Priority = DSTORAGE_PRIORITY_NORMAL;
+		// DirectStorage contract requires DSTORAGE_PRIORITY_REALTIME for DSTORAGE_REQUEST_SOURCE_MEMORY queues
+		memDesc.Priority = DSTORAGE_PRIORITY_REALTIME;
 		memDesc.Name = "xrDX12_DirectStorage_Memory";
 		memDesc.Device = device;
 
@@ -98,6 +99,14 @@ namespace xrDX12
 			Shutdown();
 			return false;
 		}
+
+		// Cache queue error events once (closed in Shutdown) and allocate per-batch status arrays
+		m_fileErrorEvent = m_fileQueue->GetErrorEvent();
+		m_memErrorEvent = m_memQueue->GetErrorEvent();
+		m_factory->CreateStatusArray(kStatusSlots, "xrDX12_DS_FileStatus",
+			__uuidof(IDStorageStatusArray), reinterpret_cast<void**>(m_fileStatusArray.ReleaseAndGetAddressOf()));
+		m_factory->CreateStatusArray(kStatusSlots, "xrDX12_DS_MemStatus",
+			__uuidof(IDStorageStatusArray), reinterpret_cast<void**>(m_memStatusArray.ReleaseAndGetAddressOf()));
 
 		if (FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_fileFence))) ||
 			FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_memFence))))
@@ -133,9 +142,21 @@ namespace xrDX12
 			if (m_memQueue) m_memQueue->Close();
 			m_fileQueue.Reset();
 			m_memQueue.Reset();
+			m_fileStatusArray.Reset();
+			m_memStatusArray.Reset();
 			m_fileFence.Reset();
 			m_memFence.Reset();
 			m_factory.Reset();
+			if (m_fileErrorEvent)
+			{
+				CloseHandle(m_fileErrorEvent);
+				m_fileErrorEvent = nullptr;
+			}
+			if (m_memErrorEvent)
+			{
+				CloseHandle(m_memErrorEvent);
+				m_memErrorEvent = nullptr;
+			}
 			if (m_fenceEvent)
 			{
 				CloseHandle(m_fenceEvent);
@@ -225,26 +246,50 @@ namespace xrDX12
 		}
 	}
 
-	uint64_t CDx12DirectStorage::SubmitFileQueue()
+	uint64_t CDx12DirectStorage::SubmitFileQueue(uint32_t* outStatusSlot)
 	{
 		std::lock_guard<std::mutex> lock(m_submitMutex);
 		if (!m_fileQueue || !m_fileFence)
 			return 0;
 		const uint64_t val = m_nextFileFence.fetch_add(1, std::memory_order_acq_rel) + 1;
+		const uint32_t slot = static_cast<uint32_t>((val - 1u) % kStatusSlots);
+		if (m_fileStatusArray)
+			m_fileQueue->EnqueueStatus(m_fileStatusArray.Get(), slot);
+		if (outStatusSlot)
+			*outStatusSlot = slot;
 		m_fileQueue->EnqueueSignal(m_fileFence.Get(), val);
 		m_fileQueue->Submit();
 		return val;
 	}
 
-	uint64_t CDx12DirectStorage::SubmitMemoryQueue()
+	uint64_t CDx12DirectStorage::SubmitMemoryQueue(uint32_t* outStatusSlot)
 	{
 		std::lock_guard<std::mutex> lock(m_submitMutex);
 		if (!m_memQueue || !m_memFence)
 			return 0;
 		const uint64_t val = m_nextMemFence.fetch_add(1, std::memory_order_acq_rel) + 1;
+		const uint32_t slot = static_cast<uint32_t>((val - 1u) % kStatusSlots);
+		if (m_memStatusArray)
+			m_memQueue->EnqueueStatus(m_memStatusArray.Get(), slot);
+		if (outStatusSlot)
+			*outStatusSlot = slot;
 		m_memQueue->EnqueueSignal(m_memFence.Get(), val);
 		m_memQueue->Submit();
 		return val;
+	}
+
+	bool CDx12DirectStorage::DidFileBatchSucceed(uint32_t statusSlot) const
+	{
+		if (!m_fileStatusArray || statusSlot >= kStatusSlots)
+			return true;
+		return SUCCEEDED(m_fileStatusArray->GetHResult(statusSlot));
+	}
+
+	bool CDx12DirectStorage::DidMemoryBatchSucceed(uint32_t statusSlot) const
+	{
+		if (!m_memStatusArray || statusSlot >= kStatusSlots)
+			return true;
+		return SUCCEEDED(m_memStatusArray->GetHResult(statusSlot));
 	}
 
 	uint64_t CDx12DirectStorage::GetCompletedFileFence() const
@@ -295,36 +340,36 @@ namespace xrDX12
 		}
 	}
 
-	void CDx12DirectStorage::PollErrors()
+	uint32_t CDx12DirectStorage::PollErrors()
 	{
 		if (!m_available.load(std::memory_order_acquire))
-			return;
+			return 0;
 
+		uint32_t failures = 0;
 		std::lock_guard<std::mutex> lock(m_submitMutex);
-		if (m_fileQueue)
+		if (m_fileQueue && m_fileErrorEvent && WaitForSingleObject(m_fileErrorEvent, 0) == WAIT_OBJECT_0)
 		{
-			HANDLE hErr = m_fileQueue->GetErrorEvent();
-			if (hErr && WaitForSingleObject(hErr, 0) == WAIT_OBJECT_0)
+			DSTORAGE_ERROR_RECORD rec{};
+			m_fileQueue->RetrieveErrorRecord(&rec);
+			if (rec.FailureCount > 0)
 			{
-				DSTORAGE_ERROR_RECORD rec{};
-				m_fileQueue->RetrieveErrorRecord(&rec);
-				if (rec.FailureCount > 0)
-					Msg("! [DX12 DirectStorage] FileQueue errors=%u firstHr=0x%08X cmd=%d",
-						rec.FailureCount, rec.FirstFailure.HResult, int(rec.FirstFailure.CommandType));
+				failures += rec.FailureCount;
+				Msg("! [DX12 DirectStorage] FileQueue errors=%u firstHr=0x%08X cmd=%d",
+					rec.FailureCount, rec.FirstFailure.HResult, int(rec.FirstFailure.CommandType));
 			}
 		}
-		if (m_memQueue)
+		if (m_memQueue && m_memErrorEvent && WaitForSingleObject(m_memErrorEvent, 0) == WAIT_OBJECT_0)
 		{
-			HANDLE hErr = m_memQueue->GetErrorEvent();
-			if (hErr && WaitForSingleObject(hErr, 0) == WAIT_OBJECT_0)
+			DSTORAGE_ERROR_RECORD rec{};
+			m_memQueue->RetrieveErrorRecord(&rec);
+			if (rec.FailureCount > 0)
 			{
-				DSTORAGE_ERROR_RECORD rec{};
-				m_memQueue->RetrieveErrorRecord(&rec);
-				if (rec.FailureCount > 0)
-					Msg("! [DX12 DirectStorage] MemQueue errors=%u firstHr=0x%08X cmd=%d",
-						rec.FailureCount, rec.FirstFailure.HResult, int(rec.FirstFailure.CommandType));
+				failures += rec.FailureCount;
+				Msg("! [DX12 DirectStorage] MemQueue errors=%u firstHr=0x%08X cmd=%d",
+					rec.FailureCount, rec.FirstFailure.HResult, int(rec.FirstFailure.CommandType));
 			}
 		}
+		return failures;
 	}
 
 	void CDx12DirectStorage::GetTelemetry(

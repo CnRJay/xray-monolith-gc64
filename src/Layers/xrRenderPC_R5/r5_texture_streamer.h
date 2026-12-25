@@ -109,6 +109,7 @@ private:
 		u32                                   needFrame = 0;
 		bool                                  pinned = false;
 		bool                                  inFlight = false;
+		bool                                  forceCopyQueue = false;
 		bool                                  alive = true;
 	};
 
@@ -120,6 +121,7 @@ private:
 		SDdsInfo    dds{};
 		u32         targetMip = 0;
 		u32         bytes = 0;
+		bool        forceCopyQueue = false;
 	};
 
 	struct SDsFileMipReq
@@ -174,6 +176,10 @@ private:
 	{
 		u64                            fileFence = 0;
 		u64                            memFence = 0;
+		u32                            fileStatusSlot = 0;
+		u32                            memStatusSlot = 0;
+		bool                           hasFileReqs = false;
+		bool                           hasMemReqs = false;
 		std::vector<SStagedPromotion>  items;
 	};
 

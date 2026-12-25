@@ -673,7 +673,10 @@ bool CTextureStreamerDX12::PrepareDirectStorageMipSlice(LPCSTR resolvedPath, SDd
 			if (onFileQ) continue;
 
 			const UINT fpRowPitch = outStaged.footprints[i].Footprint.RowPitch;
-			const u32 mipBytes = fpRowPitch * numRows[i];
+			// Exact GetCopyableFootprints subresource size: last row is NOT padded to RowPitch
+			const u32 mipBytes = (numRows[i] > 0)
+				? ((numRows[i] - 1u) * fpRowPitch + u32(rowSizeBytes[i]))
+				: 0u;
 			const u32 paddedBytes = (mipBytes + 255u) & ~255u;
 			totalMemBuf += paddedBytes;
 		}
@@ -689,7 +692,9 @@ bool CTextureStreamerDX12::PrepareDirectStorageMipSlice(LPCSTR resolvedPath, SDd
 
 			const SMipLayout& ml = info.mips[firstMip + i];
 			const UINT fpRowPitch = outStaged.footprints[i].Footprint.RowPitch;
-			const u32 mipBytes = fpRowPitch * numRows[i];
+			const u32 mipBytes = (numRows[i] > 0)
+				? ((numRows[i] - 1u) * fpRowPitch + u32(rowSizeBytes[i]))
+				: 0u;
 			if (cursor + mipBytes > outStaged.dsMemBuffer.size())
 				outStaged.dsMemBuffer.resize(cursor + mipBytes, 0u);
 
@@ -1043,7 +1048,7 @@ void CTextureStreamerDX12::WorkerLoop()
 		if (stillAlive)
 		{
 			SDdsSource src(req.resolvedPath.c_str());
-			const bool tryDS = (ps_r5_directstorage != 0) && xrDX12::CDx12DirectStorage::Instance().IsAvailable();
+			const bool tryDS = !req.forceCopyQueue && (ps_r5_directstorage != 0) && xrDX12::CDx12DirectStorage::Instance().IsAvailable();
 			if (!tryDS || !PrepareDirectStorageMipSlice(req.resolvedPath.c_str(), src, req.dds, req.targetMip, staged))
 				ReadAndStageMipSlice(src, req.dds, req.targetMip, staged);
 		}
@@ -1194,6 +1199,14 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 			auto& batch = m_inFlightDs[bi];
 			if (batch.fileFence <= compFile && batch.memFence <= compMem)
 			{
+				const bool fileOk = !batch.hasFileReqs || ds.DidFileBatchSucceed(batch.fileStatusSlot);
+				const bool memOk = !batch.hasMemReqs || ds.DidMemoryBatchSucceed(batch.memStatusSlot);
+				const bool batchOk = fileOk && memOk;
+				if (!batchOk)
+				{
+					Msg("! [DX12 TexStream] DirectStorage batch failed (fileOk=%d memOk=%d); discarding %zu textures & falling back to Copy Queue.",
+						int(fileOk), int(memOk), batch.items.size());
+				}
 				for (auto& item : batch.items)
 				{
 					m_inFlightBytes -= std::min<u64>(m_inFlightBytes, item.requestedBytes);
@@ -1209,6 +1222,14 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 
 					SStreamEntry* e = it->second;
 					e->inFlight = false;
+
+					if (!batchOk)
+					{
+						// Never promote uninitialized VRAM after a DirectStorage queue failure; retry via Copy Queue
+						item.dstAlloc.Reset();
+						e->forceCopyQueue = true;
+						continue;
+					}
 
 					if (!item.ok || !item.dstAlloc.IsValid())
 					{
@@ -1312,8 +1333,10 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 				}
 				dsBatch.items.push_back(std::move(item));
 			}
-			dsBatch.fileFence = hasFileReqs ? ds.SubmitFileQueue() : 0;
-			dsBatch.memFence = hasMemReqs ? ds.SubmitMemoryQueue() : 0;
+			dsBatch.hasFileReqs = hasFileReqs;
+			dsBatch.hasMemReqs = hasMemReqs;
+			dsBatch.fileFence = hasFileReqs ? ds.SubmitFileQueue(&dsBatch.fileStatusSlot) : 0;
+			dsBatch.memFence = hasMemReqs ? ds.SubmitMemoryQueue(&dsBatch.memStatusSlot) : 0;
 			m_inFlightDs.push_back(std::move(dsBatch));
 		}
 
@@ -1514,6 +1537,7 @@ void CTextureStreamerDX12::Update(u32 curFrame)
 					req.dds = e->dds;
 					req.targetMip = targetMip;
 					req.bytes = MipBytes(*e, targetMip);
+					req.forceCopyQueue = e->forceCopyQueue;
 
 					e->inFlight = true;
 					++m_inFlightCount;
