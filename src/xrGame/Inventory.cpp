@@ -351,7 +351,7 @@ bool CInventory::Slot(u16 slot_id, PIItem pIItem, bool bNotActivate, bool strict
 
 	if (!IsGameTypeSingle())
 	{
-		u16 real_parent = pIItem->object().H_Parent() ? pIItem->object().H_Parent()->ID() : u16(-1);
+		ALife::_OBJECT_ID real_parent = pIItem->object().H_Parent() ? pIItem->object().H_Parent()->ID() : ALife::INVALID_OBJECT_ID;
 		if (GetOwner()->object_id() != real_parent)
 		{
 			Msg("! WARNING: CL: actor [%d] tries to place to slot not own item [%d], that has parent [%d]",
@@ -401,7 +401,7 @@ bool CInventory::Slot(u16 slot_id, PIItem pIItem, bool bNotActivate, bool strict
 		}
 		else
 		{
-			u16 real_parent = pIItem->object().H_Parent() ? pIItem->object().H_Parent()->ID() : u16(-1);
+			ALife::_OBJECT_ID real_parent = pIItem->object().H_Parent() ? pIItem->object().H_Parent()->ID() : ALife::INVALID_OBJECT_ID;
 			R_ASSERT2(GetOwner()->object_id() == real_parent,
 			          make_string("! ERROR: CL: actor [%d] doesn't contain [%d], real parent is [%d]",
 				          GetOwner()->object_id(), pIItem->object_id(), real_parent).c_str()
@@ -505,7 +505,7 @@ bool CInventory::Ruck(PIItem pIItem, bool strict_placement)
 
 	if (!IsGameTypeSingle())
 	{
-		u16 real_parent = pIItem->object().H_Parent() ? pIItem->object().H_Parent()->ID() : u16(-1);
+		ALife::_OBJECT_ID real_parent = pIItem->object().H_Parent() ? pIItem->object().H_Parent()->ID() : ALife::INVALID_OBJECT_ID;
 		if (GetOwner()->object_id() != real_parent)
 		{
 			Msg("! WARNING: CL: actor [%d] tries to place to ruck not own item [%d], that has parent [%d]",
@@ -1150,7 +1150,7 @@ bool CInventory::Eat(PIItem pIItem)
 				return false;
 		}
 	*/
-	if (Actor()->m_inventory == this)
+	if (g_actor && g_actor->m_inventory == this)
 	{
 		if (IsGameTypeSingle())
 			Actor()->callback(GameObject::eUseObject)((smart_cast<CGameObject*>(pIItem))->lua_game_object());
@@ -1542,7 +1542,8 @@ void CInventory::TryDeactivateActiveSlot()
 
 void CInventory::BlockSlot(u16 slot_id)
 {
-	//VERIFY(slot_id <= LAST_SLOT);
+	if (slot_id >= m_blocked_slots.size())
+		return;
 
 	++m_blocked_slots[slot_id];
 
@@ -1552,9 +1553,8 @@ void CInventory::BlockSlot(u16 slot_id)
 
 void CInventory::UnblockSlot(u16 slot_id)
 {
-	//VERIFY(slot_id <= LAST_SLOT);
-	VERIFY2(m_blocked_slots[slot_id] > 0,
-	        make_string("blocked slot [%d] underflow").c_str());
+	if (slot_id >= m_blocked_slots.size() || m_blocked_slots[slot_id] == 0)
+		return;
 
 	--m_blocked_slots[slot_id];
 }

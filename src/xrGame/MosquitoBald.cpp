@@ -93,9 +93,9 @@ void CMosquitoBald::UpdateSecondaryHit()
 		if (!(*it).object->getDestroy())
 		{
 			CPhysicsShellHolder* pGameObject = smart_cast<CPhysicsShellHolder*>((&(*it))->object);
-			if (!pGameObject) return;
+			if (!pGameObject) continue;
 
-			if ((&(*it))->zone_ignore) return;
+			if ((&(*it))->zone_ignore) continue;
 			Fvector P;
 			XFORM().transform_tiny(P, CFORM()->getSphere().P);
 
@@ -112,7 +112,7 @@ void CMosquitoBald::UpdateSecondaryHit()
 			float dist = pGameObject->Position().distance_to(P) - pGameObject->Radius();
 			float power = m_fSecondaryHitPower * RelativePower(dist > 0.f ? dist : 0.f, Radius());
 			if (power < 0.0f)
-				return;
+				continue;
 
 			float impulse = m_fHitImpulseScale * power * pGameObject->GetMass();
 			position_in_bone_space.set(0.f, 0.f, 0.f);

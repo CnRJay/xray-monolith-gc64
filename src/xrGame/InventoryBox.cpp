@@ -33,7 +33,8 @@ void CInventoryBox::OnEvent(NET_Packet& P, u16 type)
 			ALife::_OBJECT_ID id;
 			P.r_object_id(id);
 			CObject* itm = Level().Objects.net_Find(id);
-			VERIFY(itm);
+			if (!itm)
+				break;
 			m_items.push_back(id);
 			itm->H_SetParent(this);
 			itm->setVisible(FALSE);
@@ -41,7 +42,7 @@ void CInventoryBox::OnEvent(NET_Packet& P, u16 type)
 
 			CInventoryItem* pIItem = smart_cast<CInventoryItem*>(itm);
 			VERIFY(pIItem);
-			if (CurrentGameUI())
+			if (pIItem && CurrentGameUI())
 			{
 				if (CurrentGameUI()->GetActorMenu().GetMenuMode() == mmDeadBodySearch)
 				{
@@ -64,17 +65,18 @@ void CInventoryBox::OnEvent(NET_Packet& P, u16 type)
 			xr_vector<ALife::_OBJECT_ID>::iterator it;
 			it = std::find(m_items.begin(), m_items.end(), id);
 			VERIFY(it!=m_items.end());
-			m_items.erase(it);
+			if (it != m_items.end())
+				m_items.erase(it);
 
 			bool just_before_destroy = !P.r_eof() && P.r_u8();
 			bool dont_create_shell = (type == GE_TRADE_SELL) || just_before_destroy;
 
 			itm->H_SetParent(NULL, dont_create_shell);
 
-			if (m_in_use)
+			if (m_in_use && g_actor)
 			{
-				CGameObject* GO = smart_cast<CGameObject*>(itm);
-				Actor()->callback(GameObject::eInvBoxItemTake)(this->lua_game_object(), GO->lua_game_object());
+				if (CGameObject* GO = smart_cast<CGameObject*>(itm))
+					g_actor->callback(GameObject::eInvBoxItemTake)(this->lua_game_object(), GO->lua_game_object());
 			}
 		}
 		break;

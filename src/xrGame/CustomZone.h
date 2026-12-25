@@ -163,24 +163,24 @@ protected:
 	float volumetric_quality;
 
 	// Interactive grass Settings
-	float m_fBlowoutTimeLeft;
+	float m_fBlowoutTimeLeft = 0.f;
 
-	s8 m_BendGrass_idle_anim;
-	float m_BendGrass_idle_radius;
-	float m_BendGrass_idle_speed;
-	float m_BendGrass_idle_str;
+	s8 m_BendGrass_idle_anim = -1;
+	float m_BendGrass_idle_radius = 1.f;
+	float m_BendGrass_idle_speed = 1.f;
+	float m_BendGrass_idle_str = 1.f;
 
-	s8 m_BendGrass_whenactive_anim;
-	float m_BendGrass_whenactive_speed;
-	float m_BendGrass_whenactive_str;
+	s8 m_BendGrass_whenactive_anim = -1;
+	float m_BendGrass_whenactive_speed = -1.f;
+	float m_BendGrass_whenactive_str = -1.f;
 
-	bool m_BendGrass_Blowout;
-	s32 m_BendGrass_Blowout_time;
-	float m_BendGrass_Blowout_speed;
-	float m_BendGrass_Blowout_radius;
+	bool m_BendGrass_Blowout = false;
+	s32 m_BendGrass_Blowout_time = -1;
+	float m_BendGrass_Blowout_speed = 0.f;
+	float m_BendGrass_Blowout_radius = 0.f;
 
-	u8 grassbender_id;
-	u32 grassbender_frame;
+	u8 grassbender_id = 0;
+	u32 grassbender_frame = 0;
 
 	void GrassZoneUpdate();
 
@@ -320,8 +320,8 @@ protected:
 	DEFINE_VECTOR(SZoneObjectInfo, OBJECT_INFO_VEC, OBJECT_INFO_VEC_IT);
 	OBJECT_INFO_VEC m_ObjectInfoMap;
 
-	void CreateHit(u16 id_to,
-	               u16 id_from,
+	void CreateHit(ALife::_OBJECT_ID id_to,
+	               ALife::_OBJECT_ID id_from,
 	               const Fvector& hit_dir,
 	               float hit_power,
 	               s16 bone_id,

@@ -169,12 +169,37 @@ BOOL CInventoryOwner::net_Spawn(CSE_Abstract* DC)
 
 void CInventoryOwner::net_Destroy()
 {
+	if (m_pTalkPartner)
+	{
+		if (m_pTalkPartner->m_pTalkPartner == this)
+			m_pTalkPartner->StopTalk();
+		if (IsTalking())
+			StopTalk();
+		else
+			m_pTalkPartner = NULL;
+	}
+	else if (IsTalking())
+	{
+		StopTalk();
+	}
+
 	CAttachmentOwner::net_Destroy();
 
 	inventory().Clear();
 	inventory().SetActiveSlot(NO_ACTIVE_SLOT);
 
 	Level().MapManager().RemoveRelationLocation(this);
+}
+
+void CInventoryOwner::remove_links(CObject* O)
+{
+	if (m_pTalkPartner && m_pTalkPartner == smart_cast<CInventoryOwner*>(O))
+	{
+		if (IsTalking())
+			StopTalk();
+		else
+			m_pTalkPartner = NULL;
+	}
 }
 
 void CInventoryOwner::save(NET_Packet& output_packet)
@@ -232,7 +257,7 @@ void CInventoryOwner::UpdateInventoryOwner(u32 deltaT)
 	{
 		//если наш собеседник перестал говорить с нами,
 		//то и нам нечего ждать.
-		if (!m_pTalkPartner->IsTalking())
+		if (!m_pTalkPartner || !m_pTalkPartner->IsTalking())
 		{
 			StopTalk();
 		}
@@ -611,7 +636,7 @@ void CInventoryOwner::sell_useless_items()
 			continue;
 		}
 		CInventoryItem* item = smart_cast<CInventoryItem*>(*I);
-		if (item->CurrSlot() && item->cast_weapon())
+		if (inventory().InSlot(item) && item->cast_weapon())
 		{
 			kept_ids.push_back((*I)->object().ID());
 			continue;

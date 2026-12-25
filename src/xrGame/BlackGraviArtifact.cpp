@@ -79,12 +79,11 @@ struct SRP
 void CBlackGraviArtefact::net_Relcase(CObject* O)
 {
 	CHudItem::net_Relcase(O);
-	//for vector
+	CPhysicsShellHolder::net_Relcase(O);
+	feel_touch_relcase(O);
 	GAME_OBJECT_LIST_it I = std::remove_if(m_GameObjectList.begin(), m_GameObjectList.end(),
 	                                       SRP(smart_cast<CPhysicsShellHolder*>(O)));
 	m_GameObjectList.erase(I, m_GameObjectList.end());
-	//for list
-	//m_GameObjectList.remove_if(SRP(smart_cast<CPhysicsShellHolder*>(O)));
 }
 
 void CBlackGraviArtefact::UpdateCLChild()
@@ -150,20 +149,22 @@ void CBlackGraviArtefact::feel_touch_new(CObject* O)
 
 void CBlackGraviArtefact::feel_touch_delete(CObject* O)
 {
-	CGameObject* pGameObject = static_cast<CGameObject*>(O);
+	CPhysicsShellHolder* pGameObject = smart_cast<CPhysicsShellHolder*>(O);
 	CArtefact* pArtefact = smart_cast<CArtefact*>(O);
 
 	if (pGameObject && !pArtefact)
 	{
-		m_GameObjectList.erase(std::find(m_GameObjectList.begin(),
-		                                 m_GameObjectList.end(),
-		                                 pGameObject));
+		GAME_OBJECT_LIST_it it = std::find(m_GameObjectList.begin(),
+		                                   m_GameObjectList.end(),
+		                                   pGameObject);
+		if (it != m_GameObjectList.end())
+			m_GameObjectList.erase(it);
 	}
 }
 
 bool CBlackGraviArtefact::feel_touch_contact(CObject* O)
 {
-	CGameObject* pGameObject = static_cast<CGameObject*>(O);
+	CPhysicsShellHolder* pGameObject = smart_cast<CPhysicsShellHolder*>(O);
 
 	if (pGameObject)
 		return true;

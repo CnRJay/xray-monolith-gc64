@@ -48,9 +48,12 @@ void CZoneCampfire::GoEnabledState()
 	m_disabled_sound.destroy();
 
 	LPCSTR str = pSettings->r_string(cNameSect(), "enabling_particles");
-	// a second turn on replaces the handle without destroying it, so the old effect drops the fire's bits first
 	if (m_pEnablingParticles)
+	{
 		ShaderBus::copy_mask(nullptr, m_pEnablingParticles.get());
+		m_pEnablingParticles->Stop(FALSE);
+		Particles::Details::Destroy(m_pEnablingParticles);
+	}
 	m_pEnablingParticles = Particles::Details::Create(str,FALSE);
 	ShaderBus::copy_mask(this, m_pEnablingParticles.get());
 	m_pEnablingParticles->UpdateParent(XFORM(), zero_vel);
@@ -61,7 +64,12 @@ void CZoneCampfire::GoDisabledState()
 {
 	inherited::GoDisabledState();
 
-	R_ASSERT(NULL==m_pDisabledParticles);
+	if (m_pDisabledParticles)
+	{
+		ShaderBus::copy_mask(nullptr, m_pDisabledParticles.get());
+		m_pDisabledParticles->Stop(FALSE);
+		Particles::Details::Destroy(m_pDisabledParticles);
+	}
 	LPCSTR str = pSettings->r_string(cNameSect(), "disabled_particles");
 	m_pDisabledParticles = Particles::Details::Create(str,FALSE);
 	ShaderBus::copy_mask(this, m_pDisabledParticles.get());

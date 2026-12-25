@@ -1,8 +1,38 @@
 #include "pch_script.h"
 #include "CustomOutfit.h"
 #include "ActorHelmet.h"
+#include "Level.h"
+#include "../Include/xrRender/Kinematics.h"
 
 using namespace luabind;
+
+static s16 resolve_outfit_bone_id(CGameObject* item, LPCSTR element)
+{
+	if (!element || !*element)
+		return BI_NONE;
+	CObject* parent = item ? item->H_Parent() : nullptr;
+	if (!parent && IsGameTypeSingle())
+		parent = Level().CurrentViewEntity();
+	if (parent && parent->Visual())
+	{
+		if (IKinematics* K = smart_cast<IKinematics*>(parent->Visual()))
+		{
+			u16 id = K->LL_BoneID(element);
+			if (id != BI_NONE)
+				return s16(id);
+		}
+	}
+	if (item && item->Visual())
+	{
+		if (IKinematics* K = smart_cast<IKinematics*>(item->Visual()))
+		{
+			u16 id = K->LL_BoneID(element);
+			if (id != BI_NONE)
+				return s16(id);
+		}
+	}
+	return BI_NONE;
+}
 
 float GetDefHitTypeProtection_CurrentOutfit(CCustomOutfit* outfit, int hit_type)
 {
@@ -11,7 +41,7 @@ float GetDefHitTypeProtection_CurrentOutfit(CCustomOutfit* outfit, int hit_type)
 
 float GetHitTypeProtection_CurrentOutfit(CCustomOutfit* outfit, int hit_type, LPCSTR element)
 {
-	return outfit->GetHitTypeProtection(ALife::EHitType(hit_type), s16(element));
+	return outfit->GetHitTypeProtection(ALife::EHitType(hit_type), resolve_outfit_bone_id(outfit, element));
 }
 
 float GetDefHitTypeProtection_CurrentHelmet(CHelmet* helm, int hit_type)
@@ -21,7 +51,7 @@ float GetDefHitTypeProtection_CurrentHelmet(CHelmet* helm, int hit_type)
 
 float GetHitTypeProtection_CurrentHelmet(CHelmet* helm, int hit_type, LPCSTR element)
 {
-	return helm->GetHitTypeProtection(ALife::EHitType(hit_type), s16(element));
+	return helm->GetHitTypeProtection(ALife::EHitType(hit_type), resolve_outfit_bone_id(helm, element));
 }
 
 #pragma optimize("s",on)

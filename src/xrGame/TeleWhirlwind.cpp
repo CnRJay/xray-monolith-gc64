@@ -111,14 +111,10 @@ static bool RemovePred(CTelekineticObject* tele_object)
 void CTeleWhirlwind::clear_notrelevant()
 {
 	//убрать все объеты со старыми параметрами
-	objects.erase(
-		std::remove_if(
-			objects.begin(),
-			objects.end(),
-			&RemovePred
-		),
-		objects.end()
-	);
+	auto new_end = std::partition(objects.begin(), objects.end(), [](CTelekineticObject* o) { return !RemovePred(o); });
+	for (auto it = new_end; it != objects.end(); ++it)
+		xr_delete(*it);
+	objects.erase(new_end, objects.end());
 }
 
 CTeleWhirlwindObject::CTeleWhirlwindObject()

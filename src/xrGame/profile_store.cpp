@@ -144,8 +144,8 @@ namespace gamespy_profile
 					static_cast<u8*>(tmp_reader->pointer()),
 					tmp_length
 				);
-				FS.r_close(tmp_reader);
 			}
+			FS.r_close(tmp_reader);
 		}
 		if (m_valid_ltx)
 		{

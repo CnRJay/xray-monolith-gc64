@@ -1194,7 +1194,7 @@ float CInventoryItem::interpolate_states(net_update_IItem const& first, net_upda
 	float ret_val = 0.f;
 	u32 CurTime = Device.dwTimeGlobal;
 
-	if (CurTime == last.dwTimeStamp)
+	if (CurTime == last.dwTimeStamp || last.dwTimeStamp == first.dwTimeStamp)
 		return 0.f;
 
 	float factor = float(CurTime - last.dwTimeStamp) / float(last.dwTimeStamp - first.dwTimeStamp);
@@ -1313,7 +1313,7 @@ void CInventoryItem::UpdateXForm()
 	// Get matrices
 	int boneL = -1, boneR = -1, boneR2 = -1;
 	E->g_WeaponBones(boneL, boneR, boneR2);
-	if (boneR == -1) return;
+	if (boneL == -1 || boneR == -1) return;
 	//	if ((HandDependence() == hd1Hand) || (STATE == eReload) || (!E->g_Alive()))
 	//		boneL = boneR2;
 #pragma todo("TO ALL: serious performance problem")

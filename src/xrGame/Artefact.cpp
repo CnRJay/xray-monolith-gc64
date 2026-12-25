@@ -483,7 +483,7 @@ void CArtefact::OnAnimationEnd(u32 state)
 		break;
 	case eActivating:
 		{
-			if (Local())
+			if (Local() && H_Parent())
 			{
 				SwitchState(eHiding);
 				NET_Packet P;
@@ -530,7 +530,7 @@ void CArtefact::ForceTransform(const Fmatrix& m)
 
 void CArtefact::CreateArtefactActivation()
 {
-	if (m_activationObj)
+	if (m_activationObj || !H_Parent())
 	{
 		return;
 	}
@@ -656,8 +656,11 @@ void SArtefactDetectorsSupport::FollowByPath(LPCSTR path_name, int start_idx, Fv
 	if (m_currPatrolPath)
 	{
 		m_currPatrolVertex = m_currPatrolPath->vertex(start_idx);
-		m_destPoint = m_currPatrolVertex->data().position();
-		m_path_moving_force = force;
+		if (m_currPatrolVertex)
+		{
+			m_destPoint = m_currPatrolVertex->data().position();
+			m_path_moving_force = force;
+		}
 	}
 }
 

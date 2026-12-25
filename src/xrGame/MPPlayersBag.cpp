@@ -25,7 +25,9 @@ void CMPPlayersBag::OnEvent(NET_Packet& P, u16 type)
 		{
 			P.r_object_id(id);
 			CObject* O = Level().Objects.net_Find(id);
+			if (!O) break;
 			CInventoryItem* pIItem = smart_cast<CInventoryItem*>(O);
+			if (!pIItem) break;
 			R_ASSERT(pIItem->m_pInventory==NULL);
 
 #ifdef MP_LOGGING
@@ -40,6 +42,7 @@ void CMPPlayersBag::OnEvent(NET_Packet& P, u16 type)
 		{
 			P.r_object_id(id);
 			CObject* O = Level().Objects.net_Find(id);
+			if (!O) break;
 
 #ifdef MP_LOGGING
 				Msg("--- Rukzak [%d] rejects [%d][%s]", ID(), O->ID(), O->cNameSect().c_str());

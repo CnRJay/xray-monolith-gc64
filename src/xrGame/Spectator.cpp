@@ -313,7 +313,7 @@ void CSpectator::IR_OnKeyboardHold(int cmd)
 			}
 			break;
 		}
-		if (cam_active != eacFreeFly || (pMPGame->Is_Spectator_Camera_Allowed(eacFreeFly) || (PS && PS->testFlag(
+		if (cam_active != eacFreeFly || ((pMPGame && pMPGame->Is_Spectator_Camera_Allowed(eacFreeFly)) || (PS && PS->testFlag(
 			GAME_PLAYER_FLAG_SPECTATOR))))
 			XFORM().c.add(vmove);
 	}
@@ -565,13 +565,14 @@ bool CSpectator::SelectNextPlayerToLook(bool const search_next)
 		if (!ps || ps->testFlag(GAME_PLAYER_FLAG_VERY_VERY_DEAD) /*|| (ps==PS)*/) continue;
 		if (pMPGame && pMPGame->Is_Spectator_TeamCamera_Allowed())
 		{
-			if (ps->team != PS->team && !PS->testFlag(GAME_PLAYER_FLAG_SPECTATOR)) continue;
+			if (PS && ps->team != PS->team && !PS->testFlag(GAME_PLAYER_FLAG_SPECTATOR)) continue;
 		};
 		u16 id = ps->GameID;
 		CObject* pObject = Level().Objects.net_Find(id);
 		if (!pObject) continue;
 		CActor* A = smart_cast<CActor*>(pObject);
 		if (!A) continue;
+		if (PPCount >= 32) break;
 		if (m_last_player_name.size() && (m_last_player_name == ps->getName()))
 		{
 			last_player_idx = PPCount;

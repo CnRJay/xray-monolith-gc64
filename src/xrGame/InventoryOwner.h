@@ -247,6 +247,7 @@ public:
 
 	virtual void OnItemDrop(CInventoryItem* inventory_item, bool just_before_destroy);
 	virtual void OnItemDropUpdate();
+	void remove_links(CObject* O);
 	virtual bool use_bolts() const { return (true); }
 	virtual void spawn_supplies();
 

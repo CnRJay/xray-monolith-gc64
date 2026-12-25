@@ -107,5 +107,5 @@ float CAmebaZone::distance_to_center(CObject* O)
 	XFORM().transform_tiny(P, CFORM()->getSphere().P);
 	Fvector OP;
 	OP.set(O->Position());
-	return _sqrt((P.x - OP.x) * (P.x - OP.x) + (P.x - OP.x) * (P.x - OP.x));
+	return _sqrt((P.x - OP.x) * (P.x - OP.x) + (P.z - OP.z) * (P.z - OP.z));
 }

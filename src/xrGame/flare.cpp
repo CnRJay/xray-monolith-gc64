@@ -19,6 +19,7 @@ BOOL CFlare::net_Spawn(CSE_Abstract* DC)
 
 void CFlare::net_Destroy()
 {
+	SwitchOff();
 	inherited::net_Destroy();
 }
 

@@ -57,11 +57,22 @@ CCustomZone::CCustomZone(void)
 	m_zone_flags.set(eFastMode, TRUE);
 
 	m_eZoneState = eZoneStateIdle;
+
+	m_fBlowoutTimeLeft = 0.f;
+	m_BendGrass_idle_anim = -1;
+	m_BendGrass_whenactive_anim = -1;
+	m_BendGrass_Blowout = false;
+	m_BendGrass_Blowout_time = -1;
+	m_BendGrass_Blowout_speed = 0.f;
+	m_BendGrass_Blowout_radius = 0.f;
+	grassbender_id = 0;
+	grassbender_frame = 0;
 }
 
 CCustomZone::~CCustomZone(void)
 {
-	g_pGamePersistent->GrassBendersRemoveByIndex(grassbender_id);
+	if (grassbender_id > 0 && grassbender_id < 16)
+		g_pGamePersistent->GrassBendersRemoveByIndex(grassbender_id);
 	m_idle_sound.destroy();
 	m_accum_sound.destroy();
 	m_awaking_sound.destroy();
@@ -214,10 +225,10 @@ void CCustomZone::Load(LPCSTR section)
 	if (pSettings->line_exist(section, "hit_big_particles"))
 		m_sHitParticlesBig = pSettings->r_string(section, "hit_big_particles");
 
-	if (pSettings->line_exist(section, "idle_small_particles"))
+	if (pSettings->line_exist(section, "idle_big_particles"))
 		m_sIdleObjectParticlesBig = pSettings->r_string(section, "idle_big_particles");
 
-	if (pSettings->line_exist(section, "idle_big_particles"))
+	if (pSettings->line_exist(section, "idle_small_particles"))
 		m_sIdleObjectParticlesSmall = pSettings->r_string(section, "idle_small_particles");
 
 	if (pSettings->line_exist(section, "idle_particles_dont_stop"))
@@ -665,7 +676,7 @@ void CCustomZone::shedule_Update(u32 dt)
 		else
 		{
 			// Out of range, fadeOut if a grassbender_id is assigned
-			if (grassbender_id)
+			if (grassbender_id > 0 && grassbender_id < 16)
 			{
 				IGame_Persistent::grass_data& GData = g_pGamePersistent->grass_shader_data;
 
@@ -680,8 +691,12 @@ void CCustomZone::shedule_Update(u32 dt)
 				}
 				else
 				{
-					grassbender_id = NULL;
+					grassbender_id = 0;
 				}
+			}
+			else
+			{
+				grassbender_id = 0;
 			}
 		}
 	};
@@ -1266,7 +1281,7 @@ void CCustomZone::OnMove()
 		if (m_pIdleLight && m_pIdleLight->get_active())
 			m_pIdleLight->set_position(Position());
 
-		if (grassbender_id)
+		if (grassbender_id > 0 && grassbender_id < 16)
 		{
 			// Check ID, just in case...
 			if (g_pGamePersistent->grass_shader_data.id[grassbender_id] == ID())
@@ -1432,8 +1447,8 @@ u32 CCustomZone::ef_weapon_type() const
 	return (m_ef_weapon_type);
 }
 
-void CCustomZone::CreateHit(u16 id_to,
-                            u16 id_from,
+void CCustomZone::CreateHit(ALife::_OBJECT_ID id_to,
+                            ALife::_OBJECT_ID id_from,
                             const Fvector& hit_dir,
                             float hit_power,
                             s16 bone_id,
@@ -1444,7 +1459,7 @@ void CCustomZone::CreateHit(u16 id_to,
 	if (OnServer())
 	{
 		if (m_owner_id != u32(-1))
-			id_from = (u16)m_owner_id;
+			id_from = m_owner_id;
 
 		NET_Packet l_P;
 		Fvector hdir = hit_dir;
@@ -1733,14 +1748,17 @@ void CCustomZone::GrassZoneUpdate()
 	else
 		targetAnim = m_BendGrass_idle_anim;
 
+	if (grassbender_id >= 16)
+		grassbender_id = 0;
+
 	// Update grass bender if the animation is > -1
 	if (targetAnim > 0 || (grassbender_id > 0 && GData.anim[grassbender_id] > 0))
 		g_pGamePersistent->GrassBendersUpdate(ID(), grassbender_id, grassbender_frame, Position(), m_BendGrass_idle_radius, 0.0f, false);
-	else
+	else if (grassbender_id > 0)
 		g_pGamePersistent->GrassBendersRemoveByIndex(grassbender_id);
 
-	// Return if grassbender_id doesn't exist
-	if (grassbender_id <= 0)
+	// Return if grassbender_id doesn't exist or is out of bounds
+	if (grassbender_id <= 0 || grassbender_id >= 16)
 		return;
 
 	// Animation transition, diminish intensity to 0 and change.

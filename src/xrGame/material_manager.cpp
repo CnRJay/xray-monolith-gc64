@@ -25,6 +25,8 @@ CMaterialManager::CMaterialManager(CObject* object, CPHMovementControl* movement
 
 	m_my_material_idx = GAMEMTL_NONE_IDX;
 	m_run_mode = false;
+	m_time_to_step = 0.f;
+	m_step_id = 0;
 }
 
 CMaterialManager::~CMaterialManager()
@@ -59,6 +61,7 @@ void CMaterialManager::reinit()
 {
 	m_last_material_idx = GMLib.GetMaterialIdx("default");
 	m_step_id = 0;
+	m_time_to_step = 0.f;
 	m_run_mode = false;
 
 	CEntityAlive* entity_alive = smart_cast<CEntityAlive*>(m_object);
@@ -99,17 +102,17 @@ void CMaterialManager::update(float time_delta, float volume, float step_time, b
 	{
 		if (m_time_to_step < 0)
 		{
-			SoundVec& snd_array = mtl_pair->StepSounds;
+			const SoundVec* snd_array = (m_run_mode && !mtl_pair->BreakingSounds.empty())
+				? &mtl_pair->BreakingSounds
+				: &mtl_pair->StepSounds;
 
-			if (m_run_mode && mtl_pair->BreakingSounds.size() > 0)
-				snd_array = mtl_pair->BreakingSounds;
-
-			if (snd_array.size() > 0)
+			if (!snd_array->empty())
 			{
-				m_step_id = ::Random.randI(0, snd_array.size());
+				const u32 snd_idx = ::Random.randI(0, (s32)snd_array->size());
+				m_step_id = (m_step_id + 1) & 3;
 				m_time_to_step = step_time;
 
-				m_step_sound[m_step_id] = snd_array[m_step_id];
+				m_step_sound[m_step_id] = (*snd_array)[snd_idx];
 				m_step_sound[m_step_id].play_at_pos(m_object, position);
 			}
 		}

@@ -143,6 +143,7 @@ u32 const ReadRegistry_BinaryValue(LPCSTR rKeyName, u8* buffer_dest, u32 const b
 	DWORD tmp_buffer_size = buffer_size;
 
 	res = RegQueryValueEx(hKey, rKeyName, NULL, &value_type, buffer_dest, &tmp_buffer_size);
+	RegCloseKey(hKey);
 
 	if (res != ERROR_SUCCESS)
 	{
