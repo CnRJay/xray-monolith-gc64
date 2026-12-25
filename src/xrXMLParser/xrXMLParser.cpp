@@ -19,11 +19,53 @@ XRXMLPARSER_API CXml::~CXml()
 void CXml::ClearInternal()
 {
 	m_Doc.Clear();
+	m_root = NULL;
+	m_pLocalRoot = NULL;
 }
 
-void ParseFile(LPCSTR path, CMemoryWriter& W, IReader* F, CXml* xml)
+static constexpr u32 kMaxXmlIncludeDepth = 32;
+
+static xr_string MakeXmlIncludeKey(LPCSTR path, LPCSTR filename)
 {
+	xr_string key;
+	if (path)
+		key += path;
+	key.push_back('|');
+	if (filename)
+		key += filename;
+	return key.ToLowerCase();
+}
+
+static void ParseFileImpl(LPCSTR path, CMemoryWriter& W, IReader* F, CXml* xml, u32 depth, xr_vector<xr_string>& includeStack)
+{
+	R_ASSERT2(depth < kMaxXmlIncludeDepth, "XML #include recursion depth limit exceeded (possible cyclic include)");
 	string4096 str;
+
+	auto parseIncludedFile = [&](LPCSTR target_name, LPCSTR orig_inc_name)
+	{
+		xr_string key = MakeXmlIncludeKey(path, target_name);
+		if (std::find(includeStack.begin(), includeStack.end(), key) != includeStack.end())
+		{
+			string1024 err;
+			xr_sprintf(err, sizeof(err), "XML file[%s] parsing failed. Cyclic #include detected:[%s]", path, target_name);
+			R_ASSERT2(false, err);
+			return;
+		}
+
+		IReader* I = FS.r_open(path, target_name);
+		if (!I)
+		{
+			string1024 err;
+			xr_sprintf(err, sizeof(err), "XML file[%s] parsing failed. Can't find include file:[%s]", path, orig_inc_name);
+			R_ASSERT2(false, err);
+			return;
+		}
+
+		includeStack.push_back(std::move(key));
+		ParseFileImpl(path, W, I, xml, depth + 1, includeStack);
+		includeStack.pop_back();
+		FS.r_close(I);
+	};
 
 	while (!F->eof())
 	{
@@ -34,8 +76,6 @@ void ParseFile(LPCSTR path, CMemoryWriter& W, IReader* F, CXml* xml)
 			string256 inc_name;
 			if (_GetItem(str, 1, inc_name, '"'))
 			{
-				IReader* I = NULL;
-
 				if (strstr(inc_name, "*.xml"))
 				{
 					FS_FileSet fset;
@@ -50,32 +90,11 @@ void ParseFile(LPCSTR path, CMemoryWriter& W, IReader* F, CXml* xml)
 							shared_str fn = xml->correct_file_name("ui", strchr(file_name, '\\') + 1);
 							string_path buff;
 							strconcat(sizeof(buff), buff, "ui\\", fn.c_str());
-
-							I = FS.r_open(path, buff);
-
-							if (!I)
-							{
-								string1024 str;
-								xr_sprintf(str, "XML file[%s] parsing failed. Can't find include file:[%s]", path, inc_name);
-								R_ASSERT2(false, str);
-							}
-
-							ParseFile(path, W, I, xml);
-							FS.r_close(I);
+							parseIncludedFile(buff, inc_name);
 						}
 						else
 						{
-							I = FS.r_open(path, it->name.c_str());
-
-							if (!I)
-							{
-								string1024 str;
-								xr_sprintf(str, "XML file[%s] parsing failed. Can't find include file:[%s]", path, inc_name);
-								R_ASSERT2(false, str);
-							}
-
-							ParseFile(path, W, I, xml);
-							FS.r_close(I);
+							parseIncludedFile(it->name.c_str(), inc_name);
 						}
 					}
 				}
@@ -84,28 +103,28 @@ void ParseFile(LPCSTR path, CMemoryWriter& W, IReader* F, CXml* xml)
 					shared_str fn = xml->correct_file_name("ui", strchr(inc_name, '\\') + 1);
 					string_path buff;
 					strconcat(sizeof(buff), buff, "ui\\", fn.c_str());
-					I = FS.r_open(path, buff);
+					if (FS.exist(path, buff))
+						parseIncludedFile(buff, inc_name);
+					else
+						parseIncludedFile(inc_name, inc_name);
 				}
-
-				if (!strstr(inc_name, "*.xml"))
+				else
 				{
-					if (!I)
-						I = FS.r_open(path, inc_name);
-
-					if (!I)
-					{
-						string1024 str;
-						xr_sprintf(str, "XML file[%s] parsing failed. Can't find include file:[%s]", path, inc_name);
-						R_ASSERT2(false, str);
-					}
-					ParseFile(path, W, I, xml);
-					FS.r_close(I);
+					parseIncludedFile(inc_name, inc_name);
 				}
 			}
 		}
 		else
 			W.w_string(str);
 	}
+}
+
+void ParseFile(LPCSTR path, CMemoryWriter& W, IReader* F, CXml* xml)
+{
+	xr_vector<xr_string> includeStack;
+	if (xml && xml->m_xml_file_name[0])
+		includeStack.push_back(MakeXmlIncludeKey(path, xml->m_xml_file_name));
+	ParseFileImpl(path, W, F, xml, 0, includeStack);
 }
 
 void CXml::Load(LPCSTR path_alias, LPCSTR path, LPCSTR _xml_filename)
@@ -120,6 +139,7 @@ void CXml::Load(LPCSTR path_alias, LPCSTR path, LPCSTR _xml_filename)
 //инициализация и загрузка XML файла
 void CXml::Load(LPCSTR path, LPCSTR xml_filename)
 {
+	ClearInternal();
 	xr_strcpy(m_xml_file_name, xml_filename);
 	// Load and parse xml file
 

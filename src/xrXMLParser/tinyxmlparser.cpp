@@ -286,6 +286,11 @@ void TiXmlParsingData::Stamp(const char* now, TiXmlEncoding encoding)
 						++col;
 					} // A normal character.
 				}
+				else
+				{
+					++p;
+					++col;
+				}
 			}
 			else
 			{
@@ -297,11 +302,18 @@ void TiXmlParsingData::Stamp(const char* now, TiXmlEncoding encoding)
 		default:
 			if (encoding == TIXML_ENCODING_UTF8)
 			{
-				// Eat the 1 to 4 byte utf8 character.
+				// Eat the 1 to 4 byte utf8 character without advancing past NUL or now.
 				int step = TiXmlBase::utf8ByteTable[*((const unsigned char*)p)];
 				if (step == 0)
 					step = 1; // Error case from bad encoding, but handle gracefully.
-				p += step;
+				int advanced = 0;
+				while (advanced < step && *p && p < now)
+				{
+					++p;
+					++advanced;
+				}
+				if (advanced == 0)
+					break;
 
 				// Just advance one column, of course.
 				++col;
@@ -644,9 +656,12 @@ const char* TiXmlBase::ReadText(const char* p,
 			}
 		}
 	}
-	if (p)
+	if (p && *p)
+	{
 		p += xr_strlen(endTag);
-	return p;
+		return p;
+	}
+	return 0;
 }
 
 #ifdef TIXML_USE_STL
@@ -1175,6 +1190,8 @@ const char* TiXmlElement::Parse(TiXmlDocument* document, const char* p, TiXmlPar
 #endif
 			if (node)
 			{
+				if (document)
+					document->SetError(TIXML_ERROR_READING_ATTRIBUTES, pErr, data, encoding);
 				node->SetValue(attrib->Value());
 				delete attrib;
 				return 0;
@@ -1336,10 +1353,15 @@ const char* TiXmlComment::Parse(TiXmlDocument* document, const char* p, TiXmlPar
 		value.append(p, 1);
 		++p;
 	}
-	if (p)
+	if (p && *p)
+	{
 		p += xr_strlen(endTag);
+		return p;
+	}
+	if (document)
+		document->SetError(TIXML_ERROR_PARSING_COMMENT, p, data, encoding);
 
-	return p;
+	return 0;
 }
 
 
