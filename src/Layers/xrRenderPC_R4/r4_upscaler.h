@@ -198,8 +198,10 @@ public:
 				dlss.depthTex = in.depthTex;
 				dlss.motionVecTex = mvTex;
 				dlss.reactiveMaskTex = reactTex;
-				// Exposure texture is only meaningful for linear HDR buffers; SDR BGRA8 is already exposed.
-				dlss.exposureTex = in.isHDR ? nativeGfx->GetExposureTex() : nullptr;
+				// Exposure texture is only meaningful for linear HDR buffers when native histogram exposure updates it;
+				// otherwise pass nullptr so DLSS enables its own auto-exposure instead of sampling frozen 1.0f.
+				dlss.exposureTex = (in.isHDR && ps_r4_native_graphics && ps_r4_native_exposure)
+					? nativeGfx->GetExposureTex() : nullptr;
 				dlss.viewportId = in.isSVP ? 1u : 0u;
 				dlss.frameIndex = in.frameIndex;
 				dlss.renderWidth = in.renderWidth;

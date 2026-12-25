@@ -136,7 +136,16 @@ bool CFsr3Manager::EnsureContext(u32 maxRenderW, u32 maxRenderH, u32 displayW, u
 	desc.maxUpscaleSize.height = displayH;
 	desc.fpMessage = FfxLogCallback;
 
-	FfxErrorCode err = ffxGetInterfaceDX11(&desc.backendInterface, ffxGetDeviceDX11(m_device), m_scratchBuf, scratchSize, 2);
+	FfxErrorCode err = FFX_ERROR_BACKEND_API_ERROR;
+	try
+	{
+		err = ffxGetInterfaceDX11(&desc.backendInterface, ffxGetDeviceDX11(m_device), m_scratchBuf, scratchSize, 2);
+	}
+	catch (...)
+	{
+		Msg("! [FSR3] Exception inside ffxGetInterfaceDX11.");
+		err = FFX_ERROR_BACKEND_API_ERROR;
+	}
 	if (err != FFX_OK)
 	{
 		Msg("! [FSR3] ffxGetInterfaceDX11 failed (%d).", int(err));
@@ -147,7 +156,15 @@ bool CFsr3Manager::EnsureContext(u32 maxRenderW, u32 maxRenderH, u32 displayW, u
 		return false;
 	}
 
-	err = ffxFsr3UpscalerContextCreate(static_cast<FfxFsr3UpscalerContext*>(m_contextMem), &desc);
+	try
+	{
+		err = ffxFsr3UpscalerContextCreate(static_cast<FfxFsr3UpscalerContext*>(m_contextMem), &desc);
+	}
+	catch (...)
+	{
+		Msg("! [FSR3] Exception inside ffxFsr3UpscalerContextCreate.");
+		err = FFX_ERROR_BACKEND_API_ERROR;
+	}
 	if (err != FFX_OK)
 	{
 		Msg("! [FSR3] ffxFsr3UpscalerContextCreate failed (%d).", int(err));
@@ -158,6 +175,10 @@ bool CFsr3Manager::EnsureContext(u32 maxRenderW, u32 maxRenderH, u32 displayW, u
 		return false;
 	}
 
+	// Mark context created immediately so ReleaseContext() properly calls ffxFsr3UpscalerContextDestroy
+	// if any subsequent shared-texture allocation fails.
+	m_contextReady = true;
+
 	m_dilatedDepthTex = CreateSharedTex2D(m_device, maxRenderW, maxRenderH, DXGI_FORMAT_R32_FLOAT);
 	m_dilatedMvTex = CreateSharedTex2D(m_device, maxRenderW, maxRenderH, DXGI_FORMAT_R16G16_FLOAT);
 	m_reconstructedDepthTex = CreateSharedTex2D(m_device, maxRenderW, maxRenderH, DXGI_FORMAT_R32_UINT);
@@ -165,6 +186,9 @@ bool CFsr3Manager::EnsureContext(u32 maxRenderW, u32 maxRenderH, u32 displayW, u
 	{
 		Msg("! [FSR3] Failed to allocate FSR 3.1.2 shared dilation textures.");
 		ReleaseContext();
+		m_failedCreate = true;
+		m_failedRenderW = maxRenderW; m_failedRenderH = maxRenderH;
+		m_failedDisplayW = displayW; m_failedDisplayH = displayH; m_failedHdr = isHDR;
 		return false;
 	}
 
@@ -173,7 +197,6 @@ bool CFsr3Manager::EnsureContext(u32 maxRenderW, u32 maxRenderH, u32 displayW, u
 	m_ctxDisplayW = displayW;
 	m_ctxDisplayH = displayH;
 	m_ctxHdr = isHDR;
-	m_contextReady = true;
 
 	Msg("* [FSR3] Created AMD FSR 3.1.2 DX11 context (%ux%u -> %ux%u, hdr=%d).",
 		maxRenderW, maxRenderH, displayW, displayH, isHDR ? 1 : 0);
@@ -232,7 +255,16 @@ bool CFsr3Manager::EvaluateFSR3(ID3D11DeviceContext* ctx, const SFsr3DispatchInp
 	dd.cameraFovAngleVertical = clampr(in.cameraFovVerticalRad, 0.05f, 3.0f);
 	dd.viewSpaceToMetersFactor = 1.0f;
 
-	const FfxErrorCode err = ffxFsr3UpscalerContextDispatch(static_cast<FfxFsr3UpscalerContext*>(m_contextMem), &dd);
+	FfxErrorCode err = FFX_ERROR_BACKEND_API_ERROR;
+	try
+	{
+		err = ffxFsr3UpscalerContextDispatch(static_cast<FfxFsr3UpscalerContext*>(m_contextMem), &dd);
+	}
+	catch (...)
+	{
+		Msg("! [FSR3] Exception inside ffxFsr3UpscalerContextDispatch.");
+		err = FFX_ERROR_BACKEND_API_ERROR;
+	}
 	if (err != FFX_OK)
 	{
 		static u32 s_errCount = 0;

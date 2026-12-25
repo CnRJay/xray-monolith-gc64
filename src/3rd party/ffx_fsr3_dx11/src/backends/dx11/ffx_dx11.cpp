@@ -204,22 +204,13 @@ static void SetNameDX11(ID3D11DeviceChild* resource, wchar_t const* name)
     }
 }
 
-static void TIF(HRESULT result)
-{
-    if (FAILED(result)) {
-
-        wchar_t errorMessage[256];
-        memset(errorMessage, 0, 256);
-        FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM, NULL, result, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT), errorMessage, 255, NULL);
-        char errA[256];
-        size_t returnSize;
-        wcstombs_s(&returnSize, errA, 255, errorMessage, 255);
-#ifdef _DEBUG
-        int32_t msgboxID = MessageBoxW(NULL, errorMessage, L"Error", MB_OK);
-#endif
-        throw 1;
-    }
-}
+#define TIF(expr)                                                  \
+    do {                                                           \
+        const HRESULT _tif_hr = (expr);                            \
+        if (FAILED(_tif_hr)) {                                     \
+            return FFX_ERROR_BACKEND_API_ERROR;                    \
+        }                                                          \
+    } while (0)
 
 // fix up format in case resource passed for UAV cannot be mapped
 static DXGI_FORMAT convertFormatUav(DXGI_FORMAT format)

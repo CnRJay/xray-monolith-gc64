@@ -2,6 +2,8 @@
 
 #if defined(USE_DX11)
 
+#include <atomic>
+#include <mutex>
 #include <d3d11.h>
 #include <dxgi.h>
 
@@ -65,8 +67,8 @@ public:
 	void OnRenderSubmitBegin();
 	void OnPrePresent();
 	void OnPostPresent();
-	bool IsReflexActive() const { return m_initialized && m_reflexSupported && m_appliedReflexMode > 0; }
-	bool IsReflexFrameLimitActive() const { return IsReflexActive() && m_appliedReflexLimitUs > 0; }
+	bool IsReflexActive() const { return m_initialized && m_reflexSupported && m_appliedReflexMode.load(std::memory_order_acquire) > 0; }
+	bool IsReflexFrameLimitActive() const { return IsReflexActive() && m_appliedReflexLimitUs.load(std::memory_order_acquire) > 0; }
 
 	// Evaluate DLSS Super Resolution / DLAA for the given viewport
 	bool EvaluateDLSS(ID3D11DeviceContext* ctx, const SStreamlineDlssInputs& in);
@@ -84,13 +86,14 @@ private:
 	bool m_pclSupported = false;
 	bool m_preferFastCnn = false; // Turing/Ampere/mobile/<=8GB GPUs where Transformer overhead outweighs scaled-res savings
 
-	int m_appliedReflexMode = -1;
-	u32 m_appliedReflexLimitUs = 0;
-	u32 m_simFrameIndex = 0;
-	u32 m_renderFrameIndex = 0;
+	std::mutex m_reflexMutex;
+	std::atomic<int> m_appliedReflexMode{ -1 };
+	std::atomic<u32> m_appliedReflexLimitUs{ 0 };
+	std::atomic<u32> m_simFrameIndex{ 0 };
+	std::atomic<u32> m_renderFrameIndex{ 0 };
 	void* m_simFrameToken = nullptr;    // sl::FrameToken* owned by Main Thread (Simulation stage)
 	void* m_renderFrameToken = nullptr; // sl::FrameToken* latched for Render Thread (Submit/DLSS/Present stage)
-	bool m_renderTokenFresh = false;    // True once latched for current render frame; cleared after Present
+	std::atomic<bool> m_renderTokenFresh{ false };    // True once latched for current render frame; cleared after Present
 
 	// Cached per-viewport DLSS config to avoid redundant slDLSSSetOptions calls
 	struct SVpCache
@@ -100,6 +103,7 @@ private:
 		u32 outW = 0;
 		u32 outH = 0;
 		bool hdr = false;
+		bool hasExposure = false;
 		bool configured = false;
 	};
 	SVpCache m_vpCache[2];

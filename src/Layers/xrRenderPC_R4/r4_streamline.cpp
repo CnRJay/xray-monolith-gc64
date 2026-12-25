@@ -319,13 +319,13 @@ void CStreamlineManager::Shutdown()
 	m_reflexSupported = false;
 	m_pclSupported = false;
 	m_preferFastCnn = false;
-	m_appliedReflexMode = -1;
-	m_appliedReflexLimitUs = 0;
-	m_simFrameIndex = 0;
-	m_renderFrameIndex = 0;
+	m_appliedReflexMode.store(-1, std::memory_order_release);
+	m_appliedReflexLimitUs.store(0, std::memory_order_release);
+	m_simFrameIndex.store(0, std::memory_order_release);
+	m_renderFrameIndex.store(0, std::memory_order_release);
 	m_simFrameToken = nullptr;
 	m_renderFrameToken = nullptr;
-	m_renderTokenFresh = false;
+	m_renderTokenFresh.store(false, std::memory_order_release);
 	m_vpCache[0] = {};
 	m_vpCache[1] = {};
 
@@ -361,19 +361,25 @@ void CStreamlineManager::BeginSimulationFrame(u32 frameIndex, int reflexMode, u3
 	if (!m_initialized || !m_fnGetNewFrameToken)
 		return;
 
-	m_simFrameIndex = (frameIndex > m_simFrameIndex) ? frameIndex : (m_simFrameIndex + 1u);
-	if (m_simFrameIndex <= m_renderFrameIndex)
-		m_simFrameIndex = m_renderFrameIndex + 1u;
+	u32 simIdx = m_simFrameIndex.load(std::memory_order_relaxed);
+	const u32 renIdx = m_renderFrameIndex.load(std::memory_order_acquire);
+	simIdx = (frameIndex > simIdx) ? frameIndex : (simIdx + 1u);
+	if (simIdx <= renIdx)
+		simIdx = renIdx + 1u;
+	m_simFrameIndex.store(simIdx, std::memory_order_release);
+
 	sl::FrameToken* token = nullptr;
 	auto fnToken = reinterpret_cast<PFun_slGetNewFrameToken*>(m_fnGetNewFrameToken);
-	if (fnToken(token, &m_simFrameIndex) == sl::Result::eOk && token)
+	if (fnToken(token, &simIdx) == sl::Result::eOk && token)
 		m_simFrameToken = token;
 
 	if (m_reflexSupported && m_fnReflexSetOptions)
 	{
 		const int mode = clampr(reflexMode, 0, 2);
 		const u32 targetLimitUs = (mode > 0) ? frameLimitUs : 0u;
-		if (mode != m_appliedReflexMode || targetLimitUs != m_appliedReflexLimitUs)
+		const int prevMode = m_appliedReflexMode.load(std::memory_order_acquire);
+		const u32 prevLimit = m_appliedReflexLimitUs.load(std::memory_order_acquire);
+		if (mode != prevMode || targetLimitUs != prevLimit)
 		{
 			sl::ReflexOptions ropts{};
 			ropts.mode = (mode == 2) ? sl::ReflexMode::eLowLatencyWithBoost :
@@ -381,11 +387,12 @@ void CStreamlineManager::BeginSimulationFrame(u32 frameIndex, int reflexMode, u3
 			ropts.frameLimitUs = targetLimitUs;
 			ropts.useMarkersToOptimize = (mode > 0 && m_pclSupported);
 			auto fnSetReflex = reinterpret_cast<PFun_slReflexSetOptions*>(m_fnReflexSetOptions);
+			std::lock_guard<std::mutex> lock(m_reflexMutex);
 			if (fnSetReflex(ropts) == sl::Result::eOk)
 			{
-				const bool modeChanged = (mode != m_appliedReflexMode);
-				m_appliedReflexMode = mode;
-				m_appliedReflexLimitUs = targetLimitUs;
+				const bool modeChanged = (mode != prevMode);
+				m_appliedReflexMode.store(mode, std::memory_order_release);
+				m_appliedReflexLimitUs.store(targetLimitUs, std::memory_order_release);
 				if (modeChanged)
 				{
 					static const char* kNames[3] = { "Off", "On", "On + Boost" };
@@ -394,7 +401,7 @@ void CStreamlineManager::BeginSimulationFrame(u32 frameIndex, int reflexMode, u3
 			}
 		}
 
-		if (m_appliedReflexMode > 0 && m_fnReflexSleep && m_simFrameToken)
+		if (m_appliedReflexMode.load(std::memory_order_acquire) > 0 && m_fnReflexSleep && m_simFrameToken)
 		{
 			PROF_EVENT("Streamline Reflex Sleep", PROF_CAT(Wait));
 			auto fnSleep = reinterpret_cast<PFun_slReflexSleep*>(m_fnReflexSleep);
@@ -402,7 +409,7 @@ void CStreamlineManager::BeginSimulationFrame(u32 frameIndex, int reflexMode, u3
 		}
 	}
 
-	if (m_pclSupported && m_appliedReflexMode > 0 && m_fnPclSetMarker && m_simFrameToken)
+	if (m_pclSupported && m_appliedReflexMode.load(std::memory_order_acquire) > 0 && m_fnPclSetMarker && m_simFrameToken)
 	{
 		auto fnMarker = reinterpret_cast<PFun_slPCLSetMarker*>(m_fnPclSetMarker);
 		const auto& tok = *reinterpret_cast<sl::FrameToken*>(m_simFrameToken);
@@ -415,7 +422,7 @@ void CStreamlineManager::OnSimulationEnd()
 	if (!m_initialized)
 		return;
 
-	if (m_pclSupported && m_appliedReflexMode > 0 && m_fnPclSetMarker && m_simFrameToken)
+	if (m_pclSupported && m_appliedReflexMode.load(std::memory_order_acquire) > 0 && m_fnPclSetMarker && m_simFrameToken)
 	{
 		auto fnMarker = reinterpret_cast<PFun_slPCLSetMarker*>(m_fnPclSetMarker);
 		const auto& tok = *reinterpret_cast<sl::FrameToken*>(m_simFrameToken);
@@ -425,10 +432,11 @@ void CStreamlineManager::OnSimulationEnd()
 	// Latch simulation frame token for the Render Thread at the quiescent sync boundary
 	if (m_simFrameToken)
 	{
+		std::lock_guard<std::mutex> lock(m_reflexMutex);
 		m_renderFrameToken = m_simFrameToken;
-		m_renderFrameIndex = m_simFrameIndex;
+		m_renderFrameIndex.store(m_simFrameIndex.load(std::memory_order_acquire), std::memory_order_release);
 		m_simFrameToken = nullptr;
-		m_renderTokenFresh = true;
+		m_renderTokenFresh.store(true, std::memory_order_release);
 	}
 }
 
@@ -439,19 +447,21 @@ void CStreamlineManager::OnRenderSubmitBegin()
 
 	// If BeginSimulationFrame was skipped on this frame (e.g. dwPrecacheFrame > 0 or loading screen),
 	// allocate a fresh FrameToken so Streamline never receives new constants on a stale frame token.
-	if (!m_renderTokenFresh && m_fnGetNewFrameToken)
+	if (!m_renderTokenFresh.load(std::memory_order_acquire) && m_fnGetNewFrameToken)
 	{
-		m_renderFrameIndex = std::max(m_renderFrameIndex, m_simFrameIndex) + 1u;
+		std::lock_guard<std::mutex> lock(m_reflexMutex);
+		u32 nextRen = std::max(m_renderFrameIndex.load(std::memory_order_acquire), m_simFrameIndex.load(std::memory_order_acquire)) + 1u;
 		sl::FrameToken* token = nullptr;
 		auto fnToken = reinterpret_cast<PFun_slGetNewFrameToken*>(m_fnGetNewFrameToken);
-		if (fnToken(token, &m_renderFrameIndex) == sl::Result::eOk && token)
+		if (fnToken(token, &nextRen) == sl::Result::eOk && token)
 		{
+			m_renderFrameIndex.store(nextRen, std::memory_order_release);
 			m_renderFrameToken = token;
-			m_renderTokenFresh = true;
+			m_renderTokenFresh.store(true, std::memory_order_release);
 		}
 	}
 
-	if (m_pclSupported && m_appliedReflexMode > 0 && m_fnPclSetMarker && m_renderFrameToken)
+	if (m_pclSupported && m_appliedReflexMode.load(std::memory_order_acquire) > 0 && m_fnPclSetMarker && m_renderFrameToken)
 	{
 		auto fnMarker = reinterpret_cast<PFun_slPCLSetMarker*>(m_fnPclSetMarker);
 		const auto& tok = *reinterpret_cast<sl::FrameToken*>(m_renderFrameToken);
@@ -461,7 +471,7 @@ void CStreamlineManager::OnRenderSubmitBegin()
 
 void CStreamlineManager::OnPrePresent()
 {
-	if (!m_initialized || !m_pclSupported || m_appliedReflexMode <= 0 || !m_fnPclSetMarker || !m_renderFrameToken)
+	if (!m_initialized || !m_pclSupported || m_appliedReflexMode.load(std::memory_order_acquire) <= 0 || !m_fnPclSetMarker || !m_renderFrameToken)
 		return;
 
 	auto fnMarker = reinterpret_cast<PFun_slPCLSetMarker*>(m_fnPclSetMarker);
@@ -472,13 +482,13 @@ void CStreamlineManager::OnPrePresent()
 
 void CStreamlineManager::OnPostPresent()
 {
-	if (m_initialized && m_pclSupported && m_appliedReflexMode > 0 && m_fnPclSetMarker && m_renderFrameToken)
+	if (m_initialized && m_pclSupported && m_appliedReflexMode.load(std::memory_order_acquire) > 0 && m_fnPclSetMarker && m_renderFrameToken)
 	{
 		auto fnMarker = reinterpret_cast<PFun_slPCLSetMarker*>(m_fnPclSetMarker);
 		const auto& tok = *reinterpret_cast<sl::FrameToken*>(m_renderFrameToken);
 		fnMarker(sl::PCLMarker::ePresentEnd, tok);
 	}
-	m_renderTokenFresh = false;
+	m_renderTokenFresh.store(false, std::memory_order_release);
 }
 
 void CStreamlineManager::FreeViewportResources(u32 viewportId)
@@ -505,22 +515,26 @@ bool CStreamlineManager::EvaluateDLSS(ID3D11DeviceContext* ctx, const SStreamlin
 	// Ensure we have a valid Render FrameToken for this frame
 	if (!m_renderFrameToken)
 	{
-		m_renderFrameIndex = in.frameIndex;
+		std::lock_guard<std::mutex> lock(m_reflexMutex);
+		u32 renIdx = in.frameIndex;
 		sl::FrameToken* token = nullptr;
 		auto fnToken = reinterpret_cast<PFun_slGetNewFrameToken*>(m_fnGetNewFrameToken);
-		if (fnToken(token, &m_renderFrameIndex) != sl::Result::eOk || !token)
+		if (fnToken(token, &renIdx) != sl::Result::eOk || !token)
 			return false;
+		m_renderFrameIndex.store(renIdx, std::memory_order_release);
 		m_renderFrameToken = token;
 	}
 
 	const sl::FrameToken& frameToken = *reinterpret_cast<sl::FrameToken*>(m_renderFrameToken);
 	sl::ViewportHandle viewport(in.viewportId);
 	const u32 slot = (in.viewportId == 0) ? 0u : 1u;
+	const bool hasExposure = (in.exposureTex != nullptr);
 
-	// Configure DLSS options when mode/preset/output resolution changes
+	// Configure DLSS options when mode/preset/output resolution/exposure state changes
 	auto& cache = m_vpCache[slot];
 	if (!cache.configured || cache.mode != in.qualityMode || cache.preset != in.preset ||
-		cache.outW != in.displayWidth || cache.outH != in.displayHeight || cache.hdr != in.isHDR)
+		cache.outW != in.displayWidth || cache.outH != in.displayHeight || cache.hdr != in.isHDR ||
+		cache.hasExposure != hasExposure)
 	{
 		sl::DLSSOptions opts{};
 		opts.mode = MapQualityToDlssMode(in.qualityMode);
@@ -599,6 +613,7 @@ bool CStreamlineManager::EvaluateDLSS(ID3D11DeviceContext* ctx, const SStreamlin
 		cache.outW = in.displayWidth;
 		cache.outH = in.displayHeight;
 		cache.hdr = in.isHDR;
+		cache.hasExposure = hasExposure;
 		cache.configured = true;
 	}
 

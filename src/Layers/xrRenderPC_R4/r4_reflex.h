@@ -2,6 +2,8 @@
 
 #if defined(USE_DX11)
 
+#include <atomic>
+#include <mutex>
 #include <d3d11.h>
 #include "r4_streamline.h"
 
@@ -19,8 +21,9 @@ public:
 
 	void OnDeviceReset()
 	{
-		m_appliedMode = -1;
-		m_appliedLimitUs = 0;
+		std::lock_guard<std::mutex> lock(m_mutex);
+		m_appliedMode.store(-1, std::memory_order_release);
+		m_appliedLimitUs.store(0, std::memory_order_release);
 	}
 
 	// Main Thread — immediately BEFORE input polling / FrameMove()
@@ -29,10 +32,16 @@ public:
 		if (!device || vendorId != 0x10DEu)
 			return false;
 
-		m_simFrameId = frameIndex ? u64(frameIndex) : (m_simFrameId + 1u);
+		const u64 prevSim = m_simFrameId.load(std::memory_order_relaxed);
+		const u64 prevRen = m_renderFrameId.load(std::memory_order_acquire);
+		u64 nextSim = frameIndex ? u64(frameIndex) : (prevSim + 1u);
+		if (nextSim <= prevSim) nextSim = prevSim + 1u;
+		if (nextSim <= prevRen) nextSim = prevRen + 1u;
+		m_simFrameId.store(nextSim, std::memory_order_release);
+
 		if (CStreamlineManager::Instance().IsInitialized())
 		{
-			CStreamlineManager::Instance().BeginSimulationFrame(u32(m_simFrameId), requestedMode, frameLimitUs);
+			CStreamlineManager::Instance().BeginSimulationFrame(u32(nextSim), requestedMode, frameLimitUs);
 			return CStreamlineManager::Instance().IsReflexActive();
 		}
 
@@ -41,25 +50,27 @@ public:
 
 		const int mode = clampr(requestedMode, 0, 2);
 		const u32 targetLimitUs = (mode > 0) ? frameLimitUs : 0u;
-		if (mode != m_appliedMode || targetLimitUs != m_appliedLimitUs)
+		if (mode != m_appliedMode.load(std::memory_order_acquire) || targetLimitUs != m_appliedLimitUs.load(std::memory_order_acquire))
 		{
+			std::lock_guard<std::mutex> lock(m_mutex);
 			ApplySleepMode(device, mode, targetLimitUs);
-			m_appliedMode = mode;
-			m_appliedLimitUs = targetLimitUs;
+			m_appliedMode.store(mode, std::memory_order_release);
+			m_appliedLimitUs.store(targetLimitUs, std::memory_order_release);
 		}
 
-		if (m_appliedMode > 0 && m_fnSleep)
+		const int curMode = m_appliedMode.load(std::memory_order_acquire);
+		if (curMode > 0 && m_fnSleep)
 		{
 			PROF_EVENT("NVAPI Reflex Sleep", PROF_CAT(Wait));
 			m_fnSleep(device);
 		}
 
-		if (m_appliedMode > 0 && m_fnSetLatencyMarker)
+		if (curMode > 0 && m_fnSetLatencyMarker)
 		{
-			SetMarker(device, m_simFrameId, MARKER_SIMULATION_START);
-			SetMarker(device, m_simFrameId, MARKER_INPUT_SAMPLE);
+			SetMarker(device, nextSim, MARKER_SIMULATION_START);
+			SetMarker(device, nextSim, MARKER_INPUT_SAMPLE);
 		}
-		return m_appliedMode > 0;
+		return curMode > 0;
 	}
 
 	// Main Thread — at quiescent sync point right after ExtractFrame() / before Render Thread Submit
@@ -74,10 +85,11 @@ public:
 			return;
 		}
 
-		if (m_available && m_appliedMode > 0 && m_fnSetLatencyMarker)
-			SetMarker(device, m_simFrameId, MARKER_SIMULATION_END);
+		const u64 simId = m_simFrameId.load(std::memory_order_acquire);
+		if (m_available && m_appliedMode.load(std::memory_order_acquire) > 0 && m_fnSetLatencyMarker)
+			SetMarker(device, simId, MARKER_SIMULATION_END);
 
-		m_renderFrameId = m_simFrameId;
+		m_renderFrameId.store(simId, std::memory_order_release);
 	}
 
 	// Render Thread (or coupled Main Thread) — at dxRenderDeviceRender::Begin()
@@ -92,12 +104,16 @@ public:
 			return;
 		}
 
-		if (!m_available || m_appliedMode <= 0 || !m_fnSetLatencyMarker)
+		if (!m_available || m_appliedMode.load(std::memory_order_acquire) <= 0 || !m_fnSetLatencyMarker)
 			return;
 
-		if (m_renderFrameId == 0)
-			m_renderFrameId = ++m_simFrameId;
-		SetMarker(device, m_renderFrameId, MARKER_RENDERSUBMIT_START);
+		u64 renderId = m_renderFrameId.load(std::memory_order_acquire);
+		if (renderId == 0)
+		{
+			renderId = m_simFrameId.fetch_add(1u, std::memory_order_acq_rel) + 1u;
+			m_renderFrameId.store(renderId, std::memory_order_release);
+		}
+		SetMarker(device, renderId, MARKER_RENDERSUBMIT_START);
 	}
 
 	void OnPrePresent(ID3D11Device* device)
@@ -111,11 +127,12 @@ public:
 			return;
 		}
 
-		if (!m_available || m_appliedMode <= 0 || !m_fnSetLatencyMarker)
+		if (!m_available || m_appliedMode.load(std::memory_order_acquire) <= 0 || !m_fnSetLatencyMarker)
 			return;
 
-		SetMarker(device, m_renderFrameId, MARKER_RENDERSUBMIT_END);
-		SetMarker(device, m_renderFrameId, MARKER_PRESENT_START);
+		const u64 renderId = m_renderFrameId.load(std::memory_order_acquire);
+		SetMarker(device, renderId, MARKER_RENDERSUBMIT_END);
+		SetMarker(device, renderId, MARKER_PRESENT_START);
 	}
 
 	void OnPostPresent(ID3D11Device* device)
@@ -129,10 +146,10 @@ public:
 			return;
 		}
 
-		if (!m_available || m_appliedMode <= 0 || !m_fnSetLatencyMarker)
+		if (!m_available || m_appliedMode.load(std::memory_order_acquire) <= 0 || !m_fnSetLatencyMarker)
 			return;
 
-		SetMarker(device, m_renderFrameId, MARKER_PRESENT_END);
+		SetMarker(device, m_renderFrameId.load(std::memory_order_acquire), MARKER_PRESENT_END);
 	}
 
 	bool IsAvailable() const { return m_available || CStreamlineManager::Instance().IsReflexSupported(); }
@@ -140,13 +157,13 @@ public:
 	{
 		if (CStreamlineManager::Instance().IsInitialized())
 			return CStreamlineManager::Instance().IsReflexActive();
-		return m_available && m_appliedMode > 0;
+		return m_available && m_appliedMode.load(std::memory_order_acquire) > 0;
 	}
 	bool IsReflexFrameLimitActive() const
 	{
 		if (CStreamlineManager::Instance().IsInitialized())
 			return CStreamlineManager::Instance().IsReflexFrameLimitActive();
-		return m_available && m_appliedMode > 0 && m_appliedLimitUs > 0;
+		return m_available && m_appliedMode.load(std::memory_order_acquire) > 0 && m_appliedLimitUs.load(std::memory_order_acquire) > 0;
 	}
 
 private:
@@ -236,7 +253,7 @@ private:
 
 		const int status = m_fnSetSleepMode(device, &params);
 		static const char* kNames[3] = { "Off", "On", "On + Boost" };
-		if (mode != m_appliedMode)
+		if (mode != m_appliedMode.load(std::memory_order_acquire))
 		{
 			if (status == 0)
 				Msg("* [REFLEX] NVIDIA Reflex set to %s.", kNames[clampr(mode, 0, 2)]);
@@ -254,12 +271,13 @@ private:
 		m_fnSetLatencyMarker(device, &params);
 	}
 
+	std::mutex m_mutex;
 	bool m_initAttempted = false;
 	bool m_available = false;
-	int m_appliedMode = -1;
-	u32 m_appliedLimitUs = 0;
-	u64 m_simFrameId = 0;
-	u64 m_renderFrameId = 0;
+	std::atomic<int> m_appliedMode{ -1 };
+	std::atomic<u32> m_appliedLimitUs{ 0 };
+	std::atomic<u64> m_simFrameId{ 0 };
+	std::atomic<u64> m_renderFrameId{ 0 };
 
 	PFN_NvAPI_D3D_SetSleepMode m_fnSetSleepMode = nullptr;
 	PFN_NvAPI_D3D_Sleep m_fnSleep = nullptr;
