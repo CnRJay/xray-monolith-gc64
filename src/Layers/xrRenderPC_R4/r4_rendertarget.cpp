@@ -454,7 +454,10 @@ void CRenderTarget::SetActive(bool force)
 	}
 	RImplementation.Target = this;
 
-	RImplementation.ViewBase.CreateFromMatrix(RV.mFullTransform, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
+	// Never mutate shared RImplementation.ViewBase on the decoupled Render Thread while Main Thread
+	// FrameMove() reads ::Render->ViewBase (GrassBendersUpdate / CParticleEffect::OnFrame).
+	if (!CRenderThread::IsOnRenderThread())
+		RImplementation.ViewBase.CreateFromMatrix(RV.mFullTransform, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
 
 	dwWidth = Width;
 	dwHeight = Height;
@@ -789,16 +792,16 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 		//LV - we should change their formats into D3DFMT_A16B16G16R16F for better HDR support.
 		if (RImplementation.o.dx11_hdr10) {
 			rt_Generic_0 = createUnique(r2_RT_generic0, w, h, D3DFMT_A16B16G16R16F, 1);
-			if (!isMain) m_remap_generic0_idx = (int)RenderTargetRemaps.size() - 1;
+			m_remap_generic0_idx = (int)RenderTargetRemaps.size() - 1;
 			rt_Generic_1 = createUnique(r2_RT_generic1, w, h, D3DFMT_A16B16G16R16F, 1);
 			rt_Generic = createUnique(r2_RT_generic, w, h, D3DFMT_A16B16G16R16F, 1);
-			if (!isMain) m_remap_generic_idx = (int)RenderTargetRemaps.size() - 1;
+			m_remap_generic_idx = (int)RenderTargetRemaps.size() - 1;
 		} else {
 			rt_Generic_0 = createUnique(r2_RT_generic0, w, h, D3DFMT_A8R8G8B8, 1);
-			if (!isMain) m_remap_generic0_idx = (int)RenderTargetRemaps.size() - 1;
+			m_remap_generic0_idx = (int)RenderTargetRemaps.size() - 1;
 			rt_Generic_1 = createUnique(r2_RT_generic1, w, h, D3DFMT_A8R8G8B8, 1);
 			rt_Generic = createUnique(r2_RT_generic, w, h, D3DFMT_A8R8G8B8, 1);
-			if (!isMain) m_remap_generic_idx = (int)RenderTargetRemaps.size() - 1;
+			m_remap_generic_idx = (int)RenderTargetRemaps.size() - 1;
 		}
 
 		rt_fakescope = createUnique(r2_RT_scopert, w, h, D3DFMT_A8R8G8B8, 1); //crookr fakescope
@@ -841,7 +844,7 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 		}
 
 		// pip mipped svp color source, feeds the near-blur prefilter so each sparse ring area-averages
-		if (!isMain)
+		if (!isMain && rt_secondVP && rt_secondVP->pSurface)
 		{
 			D3D_TEXTURE2D_DESC md;
 			rt_secondVP->pSurface->GetDesc(&md);
@@ -849,10 +852,12 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 			md.BindFlags = D3D_BIND_SHADER_RESOURCE | D3D_BIND_RENDER_TARGET;
 			md.MiscFlags = D3D_RESOURCE_MISC_GENERATE_MIPS;
 			md.CPUAccessFlags = 0;
-			R_CHK(HW.pDevice->CreateTexture2D(&md, 0, &m_svp_nb_mip_surf));
-			m_svp_nb_mip_surf->GetDesc(&m_svp_nb_mip_desc);
-			m_svp_nb_mip_tex = dxRenderDeviceRender::Instance().Resources->_CreateTexture("$user$svp_nb_mip");
-			m_svp_nb_mip_tex->surface_set(m_svp_nb_mip_surf);
+			if (SUCCEEDED(HW.pDevice->CreateTexture2D(&md, 0, &m_svp_nb_mip_surf)) && m_svp_nb_mip_surf)
+			{
+				m_svp_nb_mip_surf->GetDesc(&m_svp_nb_mip_desc);
+				m_svp_nb_mip_tex = dxRenderDeviceRender::Instance().Resources->_CreateTexture("$user$svp_nb_mip");
+				m_svp_nb_mip_tex->surface_set(m_svp_nb_mip_surf);
+			}
 
 			// 16x16 tile max-CoC targets for fast whole-tile early-out in svp_nearblur
 			const u32 q4W = _max((w + 3u) / 4u, 1u);
@@ -934,6 +939,11 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 		{
 			rt_ssfx_bloom1 = createUnique(r2_RT_ssfx_bloom1, w / 2.0f, h / 2.0f, D3DFMT_A16B16G16R16F); // Bloom
 			rt_ssfx_bloom_emissive = createUnique(r2_RT_ssfx_bloom_emissive, w, h, D3DFMT_A8R8G8B8, SampleCount); // Emissive
+			if (rt_ssfx_bloom_emissive && rt_ssfx_bloom_emissive->pRT)
+			{
+				const FLOAT bloomBlack[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+				HW.pContext->ClearRenderTargetView(rt_ssfx_bloom_emissive->pRT, bloomBlack);
+			}
 			rt_ssfx_bloom_lens = createUnique(r2_RT_ssfx_bloom_lens, w / 4.0f, h / 4.0f, D3DFMT_A8R8G8B8); // Lens
 
 			rt_ssfx_bloom_tmp2 = createUnique(r2_RT_ssfx_bloom_tmp2, w / 2.0f, h / 2.0f, D3DFMT_A16B16G16R16F); // Bloom / 2
@@ -1366,7 +1376,10 @@ CRenderTarget::CRenderTarget(LPCSTR name, u32 width, u32 height)
 			FLOAT ColorRGBA[4] = { 127.0f / 255.0f, 127.0f / 255.0f, 127.0f / 255.0f, 127.0f / 255.0f };
 			HW.pContext->ClearRenderTargetView(rt_LUM_pool[it]->pRT, ColorRGBA);
 		}
-		u_setrt(Device.dwWidth, Device.dwHeight, HW.pBaseRT,NULL,NULL, HW.pBaseZB);
+		if (isMain)
+			u_setrt(DisplayWidth > 0 ? DisplayWidth : Device.dwWidth, DisplayHeight > 0 ? DisplayHeight : Device.dwHeight, HW.secret_pBaseRT, NULL, NULL, HW.secret_pBaseZB);
+		else
+			u_setrt(Width, Height, baseRT, NULL, NULL, baseZB);
 	}
 
 	// HBAO
