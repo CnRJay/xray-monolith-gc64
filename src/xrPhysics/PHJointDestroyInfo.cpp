@@ -18,7 +18,8 @@ CPHJointDestroyInfo::CPHJointDestroyInfo(float break_force, float break_torque)
 
 bool CPHJointDestroyInfo::Update()
 {
-	dReal sq_breack_force = m_sq_break_force / ph_console::phBreakCommonFactor;
+	dReal break_factor = _max(ph_console::phBreakCommonFactor, EPS_S);
+	dReal sq_breack_force = m_sq_break_force / break_factor;
 	if (dDOT(m_joint_feedback.f1, m_joint_feedback.f1) > sq_breack_force)
 	{
 		m_breaked = true;
@@ -29,12 +30,13 @@ bool CPHJointDestroyInfo::Update()
 		m_breaked = true;
 		return true;
 	}
-	if (dDOT(m_joint_feedback.t1, m_joint_feedback.t1) > sq_breack_force)
+	dReal sq_breack_torque = m_sq_break_torque / break_factor;
+	if (dDOT(m_joint_feedback.t1, m_joint_feedback.t1) > sq_breack_torque)
 	{
 		m_breaked = true;
 		return true;
 	}
-	if (dDOT(m_joint_feedback.t2, m_joint_feedback.t2) > sq_breack_force)
+	if (dDOT(m_joint_feedback.t2, m_joint_feedback.t2) > sq_breack_torque)
 	{
 		m_breaked = true;
 		return true;
