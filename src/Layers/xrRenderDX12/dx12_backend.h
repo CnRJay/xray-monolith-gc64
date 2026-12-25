@@ -151,11 +151,13 @@ namespace xrDX12
 		void RebindActiveRenderTargets(ID3D12GraphicsCommandList* cmd);
 		static D3D12_PRIMITIVE_TOPOLOGY_TYPE TopologyToType(D3D12_PRIMITIVE_TOPOLOGY topo);
 
-		// Null descriptors for unbound ModCompat table entries
-		CDx12Buffer      m_nullCbv;
-		CDx12Buffer      m_quadIb;
-		SDescriptorIndex m_nullSrv;
-		SDescriptorIndex m_nullUav;
+		// Null descriptors for unbound ModCompat table entries & sparse MRT slots
+		CDx12Buffer                 m_nullCbv;
+		CDx12Buffer                 m_quadIb;
+		SDescriptorIndex            m_nullSrv;
+		SDescriptorIndex            m_nullUav;
+		uint32_t                    m_nullRtvSlot = kInvalidDescriptor;
+		D3D12_CPU_DESCRIPTOR_HANDLE m_nullRtvHandle{};
 		Microsoft::WRL::ComPtr<ID3D12CommandSignature> m_drawIndexedIndirectSig;
 		Microsoft::WRL::ComPtr<ID3D12CommandSignature> m_dispatchIndirectSig;
 

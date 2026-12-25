@@ -65,6 +65,18 @@ namespace xrDX12
 			dev.GetSrvUavHeap().WriteUav(d3d, m_nullUav.index, nullptr, nullptr, &uav);
 		}
 
+		// 3b. Persistent Null RTV descriptor for sparse MRT slot preservation (e.g. SV_Target2 without slot 0/1)
+		m_nullRtvSlot = dev.GetRtvHeap().Allocate();
+		if (m_nullRtvSlot == kInvalidDescriptor)
+			return false;
+		{
+			m_nullRtvHandle = dev.GetRtvHeap().GetCpuHandle(m_nullRtvSlot);
+			D3D12_RENDER_TARGET_VIEW_DESC nullRtv{};
+			nullRtv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+			nullRtv.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+			d3d->CreateRenderTargetView(nullptr, &nullRtv, m_nullRtvHandle);
+		}
+
 		// 4. Cached CommandSignatures for DrawIndexedInstancedIndirect & DispatchIndirect
 		{
 			D3D12_INDIRECT_ARGUMENT_DESC arg{};
@@ -102,6 +114,12 @@ namespace xrDX12
 		{
 			dev.GetSrvUavHeap().FreeDeferred(m_nullUav, 0);
 			m_nullUav = {};
+		}
+		if (m_nullRtvSlot != kInvalidDescriptor)
+		{
+			dev.GetRtvHeap().Free(m_nullRtvSlot);
+			m_nullRtvSlot = kInvalidDescriptor;
+			m_nullRtvHandle = {};
 		}
 		m_drawIndexedIndirectSig.Reset();
 		m_dispatchIndirectSig.Reset();
@@ -235,7 +253,7 @@ namespace xrDX12
 
 		count = std::min(count, kMaxRtvs);
 		D3D12_CPU_DESCRIPTOR_HANDLE rtvHandles[kMaxRtvs]{};
-		uint32_t validRtvs = 0;
+		uint32_t highestNonNullPlusOne = 0;
 		uint32_t targetW = 0;
 		uint32_t targetH = 0;
 
@@ -243,6 +261,7 @@ namespace xrDX12
 		{
 			m_rtvFormats[i] = DXGI_FORMAT_UNKNOWN;
 			m_activeRtvs[i] = nullptr;
+			rtvHandles[i] = m_nullRtvHandle;
 		}
 		m_activeDepthRt = nullptr;
 
@@ -266,30 +285,38 @@ namespace xrDX12
 			}
 		};
 
+		// Preserve sparse RTV slot indices 0..count-1 using the persistent null RTV descriptor for null slots
+		// so shaders writing SV_TargetN (e.g. ssfx_sky_mv.ps -> SV_Target2) always land on the exact bound slot.
 		for (uint32_t i = 0; i < count; ++i)
 		{
 			if (i == 0 && includeSwapchainBackbufferAtSlot0)
 			{
-				rtvHandles[validRtvs] = dev.GetCurrentBackBufferRtv();
-				m_rtvFormats[validRtvs] = dev.GetBackBufferFormat();
-				m_activeRtvs[validRtvs] = nullptr;
+				rtvHandles[0] = dev.GetCurrentBackBufferRtv();
+				m_rtvFormats[0] = dev.GetBackBufferFormat();
+				m_activeRtvs[0] = nullptr;
 				targetW = dev.GetWidth();
 				targetH = dev.GetHeight();
-				++validRtvs;
+				highestNonNullPlusOne = 1;
 			}
 			else if (colorRts && colorRts[i] && colorRts[i]->IsValid() && !colorRts[i]->IsDepth())
 			{
 				unbindConflictingSrv(colorRts[i]);
 				colorRts[i]->TransitionTo(cmd, EResourceState::RenderTarget);
-				rtvHandles[validRtvs] = colorRts[i]->GetRtvHandle();
-				m_rtvFormats[validRtvs] = colorRts[i]->GetFormat();
-				m_activeRtvs[validRtvs] = colorRts[i];
+				rtvHandles[i] = colorRts[i]->GetRtvHandle();
+				m_rtvFormats[i] = colorRts[i]->GetFormat();
+				m_activeRtvs[i] = colorRts[i];
 				if (targetW == 0)
 				{
 					targetW = colorRts[i]->GetWidth();
 					targetH = colorRts[i]->GetHeight();
 				}
-				++validRtvs;
+				highestNonNullPlusOne = i + 1;
+			}
+			else
+			{
+				rtvHandles[i] = m_nullRtvHandle;
+				m_rtvFormats[i] = DXGI_FORMAT_UNKNOWN;
+				m_activeRtvs[i] = nullptr;
 			}
 		}
 
@@ -324,14 +351,14 @@ namespace xrDX12
 			}
 		}
 
-		m_numRtvs = validRtvs;
-		m_activeSwapchainRtv0 = (validRtvs > 0 && includeSwapchainBackbufferAtSlot0);
+		m_numRtvs = highestNonNullPlusOne;
+		m_activeSwapchainRtv0 = (highestNonNullPlusOne > 0 && includeSwapchainBackbufferAtSlot0);
 		m_activeSwapchainDsv = useSwapchainDepth;
 		m_rtDirty = false;
 		m_psoDirty = true;
 
 		dev.FlushBarriers(cmd);
-		cmd->OMSetRenderTargets(validRtvs, validRtvs > 0 ? rtvHandles : nullptr, FALSE, pDsv);
+		cmd->OMSetRenderTargets(m_numRtvs, m_numRtvs > 0 ? rtvHandles : nullptr, FALSE, pDsv);
 
 		if (targetW > 0 && targetH > 0)
 		{
@@ -511,13 +538,24 @@ namespace xrDX12
 			return;
 		auto& dev = CDx12Device::Instance();
 		D3D12_CPU_DESCRIPTOR_HANDLE rtvHandles[kMaxRtvs]{};
-		uint32_t validRtvs = 0;
-		for (uint32_t i = 0; i < m_numRtvs && i < kMaxRtvs; ++i)
+		uint32_t highestNonNullPlusOne = 0;
+		const uint32_t limit = std::min(m_numRtvs, kMaxRtvs);
+		for (uint32_t i = 0; i < limit; ++i)
 		{
 			if (i == 0 && m_activeSwapchainRtv0)
-				rtvHandles[validRtvs++] = dev.GetCurrentBackBufferRtv();
+			{
+				rtvHandles[0] = dev.GetCurrentBackBufferRtv();
+				highestNonNullPlusOne = 1;
+			}
 			else if (m_activeRtvs[i] && m_activeRtvs[i]->IsValid())
-				rtvHandles[validRtvs++] = m_activeRtvs[i]->GetRtvHandle();
+			{
+				rtvHandles[i] = m_activeRtvs[i]->GetRtvHandle();
+				highestNonNullPlusOne = i + 1;
+			}
+			else
+			{
+				rtvHandles[i] = m_nullRtvHandle;
+			}
 		}
 		D3D12_CPU_DESCRIPTOR_HANDLE dsvHandle{};
 		const D3D12_CPU_DESCRIPTOR_HANDLE* pDsv = nullptr;
@@ -531,7 +569,7 @@ namespace xrDX12
 			dsvHandle = m_activeDepthRt->GetDsvHandle();
 			pDsv = &dsvHandle;
 		}
-		cmd->OMSetRenderTargets(validRtvs, validRtvs > 0 ? rtvHandles : nullptr, FALSE, pDsv);
+		cmd->OMSetRenderTargets(highestNonNullPlusOne, highestNonNullPlusOne > 0 ? rtvHandles : nullptr, FALSE, pDsv);
 		m_rtDirty = false;
 	}
 
