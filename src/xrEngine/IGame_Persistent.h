@@ -79,13 +79,13 @@ public:
 	}; 
 
 	void GrassBendersUpdateAnimations();
-	void GrassBendersAddExplosion(u16 id, Fvector position, Fvector3 dir, float fade, float speed, float intensity, float radius);
-	void GrassBendersAddShot(u16 id, Fvector position, Fvector3 dir, float fade, float speed, float intensity, float radius);
-	void GrassBendersRemoveById(u16 id);
+	void GrassBendersAddExplosion(u32 id, Fvector position, Fvector3 dir, float fade, float speed, float intensity, float radius);
+	void GrassBendersAddShot(u32 id, Fvector position, Fvector3 dir, float fade, float speed, float intensity, float radius);
+	void GrassBendersRemoveById(u32 id);
 	void GrassBendersRemoveByIndex(u8& idx);
-	void GrassBendersUpdate(u16 id, u8& data_idx, u32& data_frame, Fvector& position, float radius, float str, bool CheckDistance );
+	void GrassBendersUpdate(u32 id, u8& data_idx, u32& data_frame, Fvector& position, float radius, float str, bool CheckDistance );
 	void GrassBendersReset(u8 idx);
-	void GrassBendersSet(u8 idx, u16 id, Fvector position, Fvector3 dir, float fade, float speed, float str, float radius, GrassBenders_Anim anim, bool resetTime);
+	void GrassBendersSet(u8 idx, u32 id, Fvector position, Fvector3 dir, float fade, float speed, float str, float radius, GrassBenders_Anim anim, bool resetTime);
 	float GrassBenderToValue(float& current, float go_to, float intensity, bool use_easing);
 
 	CPerlinNoise1D* PerlinNoise1D;
@@ -94,7 +94,7 @@ public:
 	{
 		u8 index;
 		s8 anim[16];
-		u16 id[16];
+		u32 id[16];
 		Fvector pos[16];
 		Fvector3 dir[16];
 		float radius[16];
