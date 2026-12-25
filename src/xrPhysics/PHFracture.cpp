@@ -325,6 +325,8 @@ bool CPHFracture::Update(CPHElement* element)
 		dJointID joint = dBodyGetJoint(body, i);
 		dJointFeedback* feedback = dJointGetFeedback(joint);
 		VERIFY2(feedback, "Feedback was not set!!!");
+		if (!feedback)
+			continue;
 		dxJoint* b_joint = (dxJoint*)joint;
 		bool b_body_second = (b_joint->node[1].body == body);
 		Fvector joint_position;
@@ -464,12 +466,13 @@ bool CPHFracture::Update(CPHElement* element)
 			first_part_force.add(force);
 			Fvector torque;
 			torque.crossproduct(first_to_point, force);
-			second_part_torque.add(torque);
+			first_part_torque.add(torque);
 		}
 	}
 	Fvector gravity_force;
 	gravity_force.set(0.f, -ph_world->Gravity() * m_firstM.mass, 0.f);
 	first_part_force.add(gravity_force);
+	gravity_force.set(0.f, -ph_world->Gravity() * m_secondM.mass, 0.f);
 	second_part_force.add(gravity_force);
 	dMatrix3 glI1, glI2, glInvI, tmp;
 
@@ -486,13 +489,13 @@ bool CPHFracture::Update(CPHElement* element)
 
 	//compute breaking torque
 	///break_torque=glI2*glInvI*first_part_torque-glI1*glInvI*second_part_torque+crossproduct(second_in_bone,second_part_force)-crossproduct(first_in_bone,first_part_force)
-	Fvector break_torque, vtemp;
+	Fvector break_torque, vtemp, mul_tmp;
 
-	dMULTIPLY0_331((float*)&break_torque, glInvI, (float*)&first_part_torque);
-	dMULTIPLY0_331((float*)&break_torque, glI2, (float*)&break_torque);
+	dMULTIPLY0_331((float*)&mul_tmp, glInvI, (float*)&first_part_torque);
+	dMULTIPLY0_331((float*)&break_torque, glI2, (float*)&mul_tmp);
 
-	dMULTIPLY0_331((float*)&vtemp, glInvI, (float*)&second_part_torque);
-	dMULTIPLY0_331((float*)&vtemp, glI1, (float*)&vtemp);
+	dMULTIPLY0_331((float*)&mul_tmp, glInvI, (float*)&second_part_torque);
+	dMULTIPLY0_331((float*)&vtemp, glI1, (float*)&mul_tmp);
 	break_torque.sub(vtemp);
 
 	//Fvector first_in_bone,second_in_bone;
@@ -525,7 +528,11 @@ bool CPHFracture::Update(CPHElement* element)
 	vtemp.set(second_part_force);
 	vtemp.mul(m_firstM.mass);
 	break_force.sub(vtemp);
-	break_force.mul(1.f / element->getMass()); //element->getMass()//body->mass.mass
+	const float elem_mass = element->getMass();
+	if (elem_mass > EPS)
+		break_force.mul(1.f / elem_mass); //element->getMass()//body->mass.mass
+	else
+		break_force.set(0.f, 0.f, 0.f);
 
 	//vtemp.crossproduct(second_in_bone,second_part_torque);
 	//break_force.add(vtemp);
@@ -536,7 +543,8 @@ bool CPHFracture::Update(CPHElement* element)
 
 	if (m_break_force < bfm)
 	{
-		second_part_force.mul(bfm / m_break_force);
+		if (m_break_force > EPS)
+			second_part_force.mul(bfm / m_break_force);
 		m_pos_in_element.set(second_part_force);
 
 		//m_pos_in_element.add(break_force);
