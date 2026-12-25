@@ -267,6 +267,11 @@ static bool bus_mask_mesh_draws(const SPass* pass)
 	return !pass->state->bus_additive;
 }
 
+#if !defined(USE_DX12)
+static ID3DSamplerState* bus_mask_saved_ps_sampler0 = nullptr;
+static bool bus_mask_saved_ps_sampler0_valid = false;
+#endif
+
 // the pass's base texture and sampler also at slot 0, where the mask shaders sample them
 static void bus_mask_base_to_slot0(const SPS* ps)
 {
@@ -278,6 +283,9 @@ static void bus_mask_base_to_slot0(const SPS* ps)
 #if defined(USE_DX12)
 		xrDX12::CDx12Backend::Instance().CopyPsSamplerSlot(ps->bus_base_s, 0);
 #else
+		_RELEASE(bus_mask_saved_ps_sampler0);
+		HW.pContext->PSGetSamplers(0, 1, &bus_mask_saved_ps_sampler0);
+		bus_mask_saved_ps_sampler0_valid = true;
 		ID3DSamplerState* s = nullptr;
 		HW.pContext->PSGetSamplers(ps->bus_base_s, 1, &s);
 		HW.pContext->PSSetSamplers(0, 1, &s);
@@ -286,13 +294,21 @@ static void bus_mask_base_to_slot0(const SPS* ps)
 	}
 }
 
-// slot 0 back to the texture the backend has on record for it
+// slot 0 back to the texture and sampler the backend has on record for it
 static void bus_mask_slot0_restore()
 {
 	if (CTexture* t = RCache.get_ActiveTexture(0))
 		t->bind(0);
 	else
 		SRVSManager.SetPSResource(0, nullptr);
+#if !defined(USE_DX12)
+	if (bus_mask_saved_ps_sampler0_valid)
+	{
+		HW.pContext->PSSetSamplers(0, 1, &bus_mask_saved_ps_sampler0);
+		_RELEASE(bus_mask_saved_ps_sampler0);
+		bus_mask_saved_ps_sampler0_valid = false;
+	}
+#endif
 }
 
 // mask pixel shader and states for a forward or hidden mesh, its own depth test with the depth write off
@@ -314,7 +330,7 @@ static bool bus_mask_apply_mesh(u32 tag, const SPass* pass)
 	StateManager.SetBlendState(T->bs_bus_mask);
 #endif
 	StateManager.SetBlendFactor(tag * (1.f / 16777216.f));
-	return (cutout || blend) && pass->ps->bus_base_t;
+	return (cutout || blend) && (pass->ps->bus_base_t || pass->ps->bus_base_s);
 }
 
 // model space box of a visual in its current pose, a skeleton's from its visible bones as the engine builds it
@@ -352,6 +368,7 @@ static Fvector4 bus_hidden_rect(const Fbox3& box)
 {
 	const float w = float(Device.m_rt_view.dwWidth ? Device.m_rt_view.dwWidth : Device.dwWidth);
 	const float h = float(Device.m_rt_view.dwHeight ? Device.m_rt_view.dwHeight : Device.dwHeight);
+	const Fmatrix& FT = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.mFullTransform : Device.mFullTransform;
 	Fvector4 r = { w, h, 0.f, 0.f };
 	for (int i = 0; i < 8; ++i)
 	{
@@ -359,8 +376,8 @@ static Fvector4 bus_hidden_rect(const Fbox3& box)
 		box.getpoint(i, p);
 		const Fvector4 v = { p.x, p.y, p.z, 1.f };
 		Fvector4 c;
-		Device.mFullTransform.transform(c, v);
-		if (c.z < 0.f)
+		FT.transform(c, v);
+		if (c.w <= EPS || c.z < 0.f)
 			return { 0.f, 0.f, w, h };
 		const float x = (c.x / c.w + 1.f) * 0.5f * w;
 		const float y = (1.f - c.y / c.w) * 0.5f * h;
@@ -453,6 +470,14 @@ static void bus_mask_pass_begin(u32 pass, ID3DRenderTargetView* rt, u32 layer)
 
 static void bus_mask_unbind(ID3DRenderTargetView* saved[4])
 {
+#if !defined(USE_DX12)
+	if (bus_mask_saved_ps_sampler0_valid)
+	{
+		HW.pContext->PSSetSamplers(0, 1, &bus_mask_saved_ps_sampler0);
+		_RELEASE(bus_mask_saved_ps_sampler0);
+		bus_mask_saved_ps_sampler0_valid = false;
+	}
+#endif
 	bus_mask_pass = bus_pass_tag;
 	RCache.bus_object.redraw = false;
 	StateManager.SetBlendFactor(0.f);

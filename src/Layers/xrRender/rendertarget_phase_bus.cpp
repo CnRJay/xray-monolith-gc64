@@ -191,7 +191,13 @@ static CRT* bus_scene_target(u32 stage)
 	if (stage == ShaderBus::stage_scene)
 		return &*T->rt_Generic_0;
 	if (stage == ShaderBus::stage_post)
+	{
+#if defined(USE_DX11) || defined(USE_DX12)
+		if (T == RImplementation.TargetMain && !(Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp) && T->IsScaled() && T->rt_scene_final)
+			return &*T->rt_scene_final;
+#endif
 		return RImplementation.o.dx10_msaa ? &*T->rt_Generic : &*T->rt_Color;
+	}
 	return nullptr;
 }
 
@@ -484,8 +490,15 @@ void bus_passes_update()
 	for (u32 i = 0; i < bus_runs[ShaderBus::stage_scene].size(); ++i)
 		scene_copy |= bus_runs[ShaderBus::stage_scene][i].reads_image;
 	CRT* g0 = &*RImplementation.Target->rt_Generic_0;
-	if (scene_copy && !bus_scene_copy)
-		bus_scene_copy.create("$user$bus_engine_scene_copy", g0->dwWidth, g0->dwHeight, g0->fmt);
+	if (scene_copy && g0)
+	{
+		if (!bus_scene_copy || bus_scene_copy->dwWidth != g0->dwWidth || bus_scene_copy->dwHeight != g0->dwHeight || bus_scene_copy->fmt != g0->fmt)
+		{
+			if (bus_scene_copy)
+				bus_scene_copy.destroy();
+			bus_scene_copy.create("$user$bus_engine_scene_copy", g0->dwWidth, g0->dwHeight, g0->fmt);
+		}
+	}
 	else if (!scene_copy && bus_scene_copy)
 		bus_scene_copy.destroy();
 
@@ -502,18 +515,20 @@ static void bus_pass_time(bus_pass_run& r, Fvector4& t, bool note = true)
 		r.clears = clears;
 		r.runs = 0;
 	}
+	const u32 cur_frame = Device.GetRenderFrame();
+	const float cur_dt = CRenderThread::IsOnRenderThread() ? Device.m_rt_view.fTimeDelta : Device.fTimeDelta;
 	const bool first = !r.runs || r.enables != r.spec.enables;
-	const float dt = first ? Device.fTimeDelta : float(bus_clock - r.last_clock);
-	const float frames = first ? 1.f : float(Device.dwFrame - r.last_frame);
+	const float dt = first ? cur_dt : float(bus_clock - r.last_clock);
+	const float frames = first ? 1.f : float(cur_frame - r.last_frame);
 	const float runs_since = float(r.runs);
 	const float seed = r.runs ? 0.f : 1.f;
 	r.enables = r.spec.enables;
 	r.last_clock = bus_clock;
-	r.last_frame = Device.dwFrame;
+	r.last_frame = cur_frame;
 	++r.runs;
 	t.set(dt, frames, runs_since, seed);
 	if (note)
-		ShaderBus::set_pass_time(r.spec.id, t, Device.dwFrame);
+		ShaderBus::set_pass_time(r.spec.id, t, cur_frame);
 }
 
 // fills the chain of each output with mips from level 0
@@ -679,7 +694,7 @@ static void bus_pass_compute(bus_pass_run& r)
 void CRenderTarget::phase_bus(u32 stage)
 {
 	if (stage == ShaderBus::stage_frame && bus_runs_any)
-		bus_clock += Device.fTimeDelta;
+		bus_clock += CRenderThread::IsOnRenderThread() ? Device.m_rt_view.fTimeDelta : Device.fTimeDelta;
 
 	xr_vector<bus_pass_run>& runs = bus_runs[stage];
 	if (runs.empty())
@@ -709,17 +724,40 @@ void CRenderTarget::phase_bus(u32 stage)
 
 		if (r.reads_image)
 		{
-			CRT* scratch = stage == ShaderBus::stage_scene ? &*bus_scene_copy : &*rt_Generic_0;
-			RCache.set_RT(nullptr);
-			RCache.unbind_texture(&*scratch->pTexture);
-#if defined(USE_DX12)
-			auto& dev = xrDX12::CDx12Device::Instance();
-			if (dev.IsFrameActive() && dev.GetCommandList() && scratch->pSurface && scene && scene->pSurface &&
-				scratch->pSurface->renderTarget && scene->pSurface->renderTarget)
-				scratch->pSurface->renderTarget->CopyFrom(dev.GetCommandList(), *scene->pSurface->renderTarget);
-#else
-			HW.pContext->CopyResource(scratch->pSurface, scene->pSurface);
+			CRT* scratch = nullptr;
+			if (stage == ShaderBus::stage_scene)
+			{
+				CRT* g0 = &*rt_Generic_0;
+				if (g0 && (!bus_scene_copy || bus_scene_copy->dwWidth != g0->dwWidth || bus_scene_copy->dwHeight != g0->dwHeight || bus_scene_copy->fmt != g0->fmt))
+				{
+					if (bus_scene_copy)
+						bus_scene_copy.destroy();
+					bus_scene_copy.create("$user$bus_engine_scene_copy", g0->dwWidth, g0->dwHeight, g0->fmt);
+				}
+				scratch = &*bus_scene_copy;
+			}
+			else
+			{
+#if defined(USE_DX11) || defined(USE_DX12)
+				if (this == RImplementation.TargetMain && !(Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp) && IsScaled() && rt_scene_aa)
+					scratch = &*rt_scene_aa;
+				else
 #endif
+					scratch = &*rt_Generic_0;
+			}
+			if (scratch && scene && scratch->pSurface && scene->pSurface)
+			{
+				RCache.set_RT(nullptr);
+				RCache.unbind_texture(&*scratch->pTexture);
+#if defined(USE_DX12)
+				auto& dev = xrDX12::CDx12Device::Instance();
+				if (dev.IsFrameActive() && dev.GetCommandList() &&
+					scratch->pSurface->renderTarget && scene->pSurface->renderTarget)
+					scratch->pSurface->renderTarget->CopyFrom(dev.GetCommandList(), *scene->pSurface->renderTarget);
+#else
+				HW.pContext->CopyResource(scratch->pSurface, scene->pSurface);
+#endif
+			}
 		}
 #if defined(USE_DX11) || defined(USE_DX12)
 		if (r.spec.cs.size())

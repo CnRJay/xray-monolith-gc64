@@ -82,7 +82,7 @@ static void bus_textures_update()
 	{
 		bus_texture_slot& slot = bus_texture_slots[i];
 		// the lane never applies its texture, so it marks it used to keep eviction off it
-		slot.target->dwLastUsedFrame = Device.dwFrame;
+		slot.target->dwLastUsedFrame = Device.GetRenderFrame();
 		ID3DBaseTexture* surface = slot.target->surface_get();
 		if (surface != slot.applied)
 		{

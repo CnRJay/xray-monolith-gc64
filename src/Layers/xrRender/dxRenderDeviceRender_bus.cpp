@@ -154,7 +154,7 @@ static bus_readback_slot* bus_readback_take(bus_readback_ring& ring)
 // marks the slot in flight for this frame, level and request
 static void bus_readback_sent(bus_readback_slot& slot, const ShaderBus::lane_readback& r)
 {
-	slot.frame = Device.dwFrame;
+	slot.frame = Device.GetRenderFrame();
 	slot.epoch = ShaderBus::level_epoch();
 	slot.generation = r.generation;
 	slot.busy = true;
@@ -185,7 +185,7 @@ static void bus_readback_copy(ShaderBus::lane* l, ID3D12Resource* res, xrDX12::C
 			Msg("! [SHADER-BUS] lane '%s' readback refused, the source is multisampled or in format %u",
 			    l->id.c_str(), u32(desc.Format));
 		ring->warned = true;
-		bus_readback_land(l, ShaderBus::readback_refused, Device.dwFrame);
+		bus_readback_land(l, ShaderBus::readback_refused, Device.GetRenderFrame());
 		return;
 	}
 
@@ -288,7 +288,7 @@ static void bus_readback_copy(ShaderBus::lane* l, ID3D11Resource* res)
 			Msg("! [SHADER-BUS] lane '%s' readback refused, the source is multisampled or in format %u",
 			    l->id.c_str(), u32(desc.Format));
 		ring->warned = true;
-		bus_readback_land(l, ShaderBus::readback_refused, Device.dwFrame);
+		bus_readback_land(l, ShaderBus::readback_refused, Device.GetRenderFrame());
 		return;
 	}
 
@@ -881,7 +881,7 @@ static void bus_readback_copy_rows(ShaderBus::lane* l)
 		if (!ring->warned)
 			Msg("! [SHADER-BUS] lane '%s' readback refused, a reduce of uint rows", l->id.c_str());
 		ring->warned = true;
-		bus_readback_land(l, ShaderBus::readback_refused, Device.dwFrame);
+		bus_readback_land(l, ShaderBus::readback_refused, Device.GetRenderFrame());
 		return;
 	}
 
@@ -1013,15 +1013,19 @@ static void bus_target_clear(bus_target_slot& s)
 		}
 	}
 #else
-	HW.pContext->ClearRenderTargetView(s.cur->pRT, &s.spec.clear.x);
-	if (s.prev)
+	if (s.cur && s.cur->pRT)
+		HW.pContext->ClearRenderTargetView(s.cur->pRT, &s.spec.clear.x);
+	if (s.prev && s.prev->pRT)
 		HW.pContext->ClearRenderTargetView(s.prev->pRT, &s.spec.clear.x);
 	// every level holds the clear until the first write
 	if (s.spec.mips)
 	{
-		RCache.unbind_texture(&*s.cur->pTexture);
-		HW.pContext->GenerateMips(s.cur->pTexture->get_SRView());
-		if (s.prev)
+		if (s.cur && s.cur->pTexture && s.cur->pTexture->get_SRView())
+		{
+			RCache.unbind_texture(&*s.cur->pTexture);
+			HW.pContext->GenerateMips(s.cur->pTexture->get_SRView());
+		}
+		if (s.prev && s.prev->pTexture && s.prev->pTexture->get_SRView())
 		{
 			RCache.unbind_texture(&*s.prev->pTexture);
 			HW.pContext->GenerateMips(s.prev->pTexture->get_SRView());
@@ -1153,7 +1157,8 @@ void bus_target_rotate(const shared_str& id)
 	bus_target_slot* s = bus_target_find(id);
 	if (!s || !s->cur || !s->prev || !s->cur->pSurface || !s->prev->pSurface)
 		return;
-	if (s->copied_frame == Device.dwFrame || Device.m_SecondViewport.IsSVPFrame())
+	const u32 curFrame = Device.GetRenderFrame();
+	if (s->copied_frame == curFrame || Device.m_SecondViewport.IsSVPFrame())
 		return;
 
 	RCache.set_RT(nullptr);
@@ -1165,7 +1170,7 @@ void bus_target_rotate(const shared_str& id)
 #else
 	HW.pContext->CopyResource(s->prev->pSurface, s->cur->pSurface);
 #endif
-	s->copied_frame = Device.dwFrame;
+	s->copied_frame = curFrame;
 }
 
 // moves on every clear of the target or create of the buffer, 0 for none

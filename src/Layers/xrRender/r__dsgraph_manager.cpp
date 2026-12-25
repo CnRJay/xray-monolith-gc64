@@ -193,7 +193,11 @@ void CDSGraphManager::fade_render	(bool _clear)
 	u32			_offset				= 0;
 	FVF::L*		_v					= (FVF::L*)RCache.Vertex.Lock(_pcount*3,f_geom.stride(),_offset);
 	float		ssaRange			= r_ssaLOD_A - r_ssaLOD_B;
-	Fvector		_ambient_f			= g_pGamePersistent->Environment().CurrentEnv->ambient;
+	Fvector		_ambient_f			= (Device.m_rt_env.valid && CRenderThread::IsOnRenderThread())
+		? Device.m_rt_env.ambient
+		: ((g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
+			? g_pGamePersistent->Environment().CurrentEnv->ambient
+			: Fvector().set(0.f, 0.f, 0.f));
 	u32			_ambient			= psDeviceFlags.test(rsDrawPortals) ? u32(-1) : color_rgba_f(_ambient_f.x,_ambient_f.y,_ambient_f.z,0.f);
 	for (auto& fp : f_portals)
 	{
