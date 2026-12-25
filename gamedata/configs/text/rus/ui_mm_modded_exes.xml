@@ -843,7 +843,7 @@
 	<string id="ui_mm_modded_exes_gameplay_aim_g_interrupt_fire_on_aim_toggle">
 		<text>Останавливать огонь при старте прицеливания (g_interrupt_fire_on_aim_toggle)</text>
 	</string>
-	<string id="ui_mm_modded_exes_gameplay_aim_binoculars_dynamic_zoom_check_desc">
+	<string id="ui_mm_modded_exes_gameplay_aim_g_interrupt_fire_on_aim_toggle_desc">
 		<text>Оружие отменит выстрел при активации прицеливания, поэтому вам нужно будет снова нажать огонь, чтобы начать огонь. Не влияет на оружие, у которого есть анимации перехода от прицеливания к началу и окончанию прицеливания, они всегда будут отменять выстрел</text>
 	</string>
 

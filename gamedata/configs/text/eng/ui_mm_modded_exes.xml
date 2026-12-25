@@ -923,7 +923,7 @@
 	<string id="ui_mm_modded_exes_gameplay_aim_g_interrupt_fire_on_aim_toggle">
 		<text>Interrupt firing on aim start (g_interrupt_fire_on_aim_toggle)</text>
 	</string>
-	<string id="ui_mm_modded_exes_gameplay_aim_binoculars_dynamic_zoom_check_desc">
+	<string id="ui_mm_modded_exes_gameplay_aim_g_interrupt_fire_on_aim_toggle_desc">
 		<text>Weapon will cancel firing when aiming is engaged, so you have to press fire again to start. Doesn't affect weapons that have aim start and aim end transition animations, they will always cancel</text>
 	</string>
 
@@ -1858,24 +1858,6 @@
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_graphics_desc">
 		<text>Master toggle for the native DX11 graphics pipeline (GTAO, Contact Shadows, Volumetric Fog, SSR, Bloom, Auto-Exposure, Wind, plus DLSS, FSR, and TAA). Turn off to revert completely to classic rendering; use the Off preset above if you want classic effects while keeping DLSS, FSR, or TAA.\nDefault: On. (r4_native_graphics)</text>
 	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_reflex">
-		<text>NVIDIA Reflex Low Latency</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_reflex_desc">
-		<text>Reduces input latency on NVIDIA GPUs. Ignored on AMD/Intel GPUs.\nDefault: On. (r4_reflex)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_dlss_preset">
-		<text>DLSS Preset</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_dlss_preset_desc">
-		<text>Selects which NVIDIA DLSS model preset is used. Auto (Recommended) picks the best preset automatically.\nDefault: Auto. (r4_dlss_preset)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_upscaler_automipmap">
-		<text>Automatic Mipmap Bias</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_upscaler_automipmap_desc">
-		<text>Keeps textures sharp when rendering below native resolution with DLSS or FSR.\nDefault: On. (r4_upscaler_automipmap)</text>
-	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_optimize_legacy_btn">
 		<text>Apply Recommended Settings</text>
 	</string>
@@ -1883,18 +1865,6 @@
 		<text>Turns off redundant legacy Anomaly settings that hurt FPS (such as legacy MSAA, old SSAO, and old sun shafts) and enables multithreading and engine optimizations.</text>
 	</string>
 
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_taa">
-		<text>Temporal Anti-Aliasing (TAA)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_taa_desc">
-		<text>Eliminates flickering and jagged edges on foliage, fences, and weapons.\nDefault: On. (r4_native_taa)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rcas_sharpness">
-		<text>Sharpness</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_rcas_sharpness_desc">
-		<text>Controls post-processing sharpening (RCAS). Set to 0 to disable sharpening.\nDefault: 0.45. (r4_native_rcas_sharpness)</text>
-	</string>
 	<string id="ui_mm_modded_exes_visual_native_graphics_r4_native_bloom">
 		<text>Bloom</text>
 	</string>
@@ -2051,32 +2021,7 @@
 		<text>Snaps sun shadow cascades to texel boundaries so shadow edges never shimmer or crawl while moving or turning.\nPerformance impact: None. Default: On. (r4_native_shadow_stab)</text>
 	</string>
 
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_upscaler">
-		<text>Upscaling / Anti-Aliasing</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_upscaler_desc">
-		<text>Selects TAA, NVIDIA DLSS, or AMD FSR 3.1. Detailed settings live under Visual -> Upscaling &amp; Anti-Aliasing.\nDefault: TAA. (r4_upscaler)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_upscaler_quality">
-		<text>Upscaling Quality</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_native_graphics_r4_upscaler_quality_desc">
-		<text>Controls the balance between native resolution sharpness (100%) and higher FPS (Quality 67%, Balanced 58%, Performance 50%).\nDefault: DLAA / Native AA. (r4_upscaler_quality)</text>
-	</string>
-
 	<!-- Expanded True PIP Scope Options -->
-	<string id="ui_mm_modded_exes_visual_pip_r__svp_scale">
-		<text>PiP Scope Resolution Scale</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_pip_r__svp_scale_desc">
-		<text>Controls render resolution inside magnified Picture-in-Picture scopes. Lowering this improves FPS while aiming.\nDefault: 0.50. (r__svp_scale)</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_pip_r__svp_quality">
-		<text>PiP Scope Effects Quality</text>
-	</string>
-	<string id="ui_mm_modded_exes_visual_pip_r__svp_quality_desc">
-		<text>Fast skips expensive secondary effects inside the scope lens for higher FPS while aiming. Full Quality runs every effect inside the scope.\nDefault: Fast. (r__svp_quality)</text>
-	</string>
 	<string id="ui_mm_modded_exes_visual_pip_r__svp_hide_gun">
 		<text>Hide Weapon in Scope</text>
 	</string>
