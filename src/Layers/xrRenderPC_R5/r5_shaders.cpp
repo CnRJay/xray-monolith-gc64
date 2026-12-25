@@ -419,7 +419,9 @@ HRESULT CRender::shader_compile(
 
 	if (ps_r__detail_instancing) pushDef("DETAILS_INSTANCING", "1");
 	if (o.ssfx_core) pushDef("DT_HAS_SSS_CORE", "1");
+	if (o.ssfx_mv_header) pushDef("DT_HAS_MV_HEADER", "1");
 	if (o.ssfx_motionvectors) pushDef("DT_HAS_SSS_MV", "1");
+	if (o.ssfx_sss_extra) pushDef("DT_HAS_SSS_EXTRA", "1");
 
 	xr_sprintf(c_shader_bus, "%d", ShaderBus::version());
 	pushDef("SHADER_BUS", c_shader_bus);
@@ -592,6 +594,6 @@ u64 CRender::ComputeShaderSettingsSignature() const
 	           (u64(o.ssfx_motionblur) << 15) | (u64(o.ssfx_motionvectors) << 16) | (u64(o.ssfx_glass) << 17) |
 	           (u64(o.ssfx_special_pos) << 18) | (u64(o.ssfx_terrain_build) << 19) |
 	           (u64(o.ssfx_rain_ripples) << 20) | (u64(o.ssfx_water_waves_build) << 21) |
-	           (u64(o.ssfx_ice) << 22));
+	           (u64(o.ssfx_ice) << 22) | (u64(o.ssfx_mv_header) << 23) | (u64(o.ssfx_sss_extra) << 24));
 	return h;
 }

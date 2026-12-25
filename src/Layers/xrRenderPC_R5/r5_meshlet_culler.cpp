@@ -1197,6 +1197,9 @@ bool CMeshletManagerDX12::DispatchShadowMeshShaders(
 	cb.vHiZParams.set(0.0f, 0.0f, 0.0f, 0.0f);
 	cb.vPrevProjScale.set(0.0f, 0.0f, 0.0f, 0.0f);
 	const auto cbSlice = xrDX12::NativePass::UploadCB(&cb, sizeof(cb));
+	const uint32_t asGroups = (m_hwMeshletCount + 31u) / 32u;
+	if (!cbSlice.IsValid() || asGroups == 0u || asGroups > 65535u)
+		return false;
 
 	uint32_t rootConsts[16]{};
 	rootConsts[0] = m_hwMeshletBuf.GetSrv().index;
@@ -1207,7 +1210,6 @@ bool CMeshletManagerDX12::DispatchShadowMeshShaders(
 	rootConsts[5] = (enableConeCull ? 1u : 0u) | 2u; // ortho directional sun cascade
 	rootConsts[6] = 0u;
 
-	const uint32_t asGroups = (m_hwMeshletCount + 31u) / 32u;
 	be.DispatchMeshBindless(meshPso, asGroups, 1u, 1u, rootConsts, cbSlice.gpuAddr);
 	++m_hwMeshDispatchCount;
 	m_hwShadowActive = true;

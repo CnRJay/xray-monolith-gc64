@@ -54,7 +54,9 @@ public:
 		u32 ssfx_fog : 1;
 		u32 ssfx_motionblur : 1;
 		u32 ssfx_taa : 1;
+		u32 ssfx_mv_header : 1;
 		u32 ssfx_motionvectors : 1;
+		u32 ssfx_sss_extra : 1;
 		u32 ssfx_glass : 1;
 		u32 ssfx_special_pos : 1;
 		u32 ssfx_terrain_build : 1;
@@ -308,6 +310,7 @@ public:
 	bool    m_rt_defer_occq = false;
 	xr_vector<light*> m_rt_occq_lights;
 	xr_vector<u8> m_rt_sun_needs_render;
+	xr_vector<u8> m_rt_sun_skipped_cascades;
 	bool    m_rt_sun_cascade_reused[3]{};
 	Fmatrix m_rt_sun_light_view[3]{};
 	Fmatrix m_rt_sun_light_proj[3]{};
