@@ -585,41 +585,46 @@ int LJ_FASTCALL lj_gc_preatomic(lua_State *L, MSize worklimit)
     case 0:
       if (gcref(g->gc.gray) == NULL) {
         gc_mark_uv(g);
+        gc_preatomic_stage = 1;
+      }
+      break;
+    case 1:
+      if (gcref(g->gc.gray) == NULL) {
         setgcrefr(g->gc.gray, g->gc.weak);
         setgcrefnull(g->gc.weak);
         lj_assertG(!iswhite(obj2gco(mainthread(g))), "main thread turned white");
         gc_markobj(g, L);
         gc_traverse_curtrace(g);
         gc_mark_gcroot(g);
-        gc_preatomic_stage = 1;
-      }
-      break;
-    case 1:
-      if (gcref(g->gc.gray) == NULL) {
-        setgcrefr(g->gc.gray, g->gc.grayagain);
-        setgcrefnull(g->gc.grayagain);
         gc_preatomic_stage = 2;
       }
       break;
     case 2:
-      if (gcref(g->gc.gray) == NULL)
+      if (gcref(g->gc.gray) == NULL) {
+        setgcrefr(g->gc.gray, g->gc.grayagain);
+        setgcrefnull(g->gc.grayagain);
         gc_preatomic_stage = 3;
+      }
       break;
     case 3:
+      if (gcref(g->gc.gray) == NULL)
+        gc_preatomic_stage = 4;
+      break;
+    case 4:
       gc_mark_uv(g);
       gc_markobj(g, L);
       gc_traverse_curtrace(g);
       gc_mark_gcroot(g);
-      gc_preatomic_stage = 4;
+      gc_preatomic_stage = 5;
       if (gcref(g->gc.gray) == NULL) {
-        gc_preatomic_stage = 3;
+        gc_preatomic_stage = 4;
         g->vmstate = ostate;
         return 1;
       }
       break;
     default:
       if (gcref(g->gc.gray) == NULL) {
-        gc_preatomic_stage = 3;
+        gc_preatomic_stage = 4;
         g->vmstate = ostate;
         return 1;
       }
