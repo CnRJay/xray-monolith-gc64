@@ -142,7 +142,14 @@ void CPHCapture::PhTune(dReal /**step/**/)
 
 void CPHCapture::PullingUpdate()
 {
-	if (!m_taget_element->isActive() || inl_ph_world().Device().dwTimeGlobal - m_time_start > m_capture_time)
+	if (!m_taget_element || !m_taget_element->isActive() || inl_ph_world().Device().dwTimeGlobal - m_time_start > m_capture_time)
+	{
+		Release();
+		return;
+	}
+
+	CBoneInstance* capture_bone = GetCaptureBone();
+	if (!capture_bone)
 	{
 		Release();
 		return;
@@ -151,7 +158,7 @@ void CPHCapture::PullingUpdate()
 	Fvector dir;
 	Fvector capture_bone_position;
 	//CObject* object=smart_cast<CObject*>(m_character->PhysicsRefObject());
-	capture_bone_position.set(m_capture_bone->mTransform.c);
+	capture_bone_position.set(capture_bone->mTransform.c);
 	m_character->PhysicsRefObject()->ObjectXFORM().transform_tiny(capture_bone_position);
 	m_taget_element->GetGlobalPositionDynamic(&dir);
 	dir.sub(capture_bone_position, dir);
@@ -161,7 +168,10 @@ void CPHCapture::PullingUpdate()
 		Release();
 		return;
 	}
-	dir.mul(1.f / dist);
+	if (dist > EPS_S)
+		dir.mul(1.f / dist);
+	else
+		dir.set(0.f, 0.f, 1.f);
 	if (dist < m_capture_distance)
 	{
 		m_back_force = 0.f;
@@ -308,9 +318,16 @@ void CPHCapture::CapturedUpdate()
 		m_character->ApplyForce(m_joint_feedback.f1[0] / f, m_joint_feedback.f1[1] / f, m_joint_feedback.f1[2] / f);
 	}
 
+	CBoneInstance* capture_bone = GetCaptureBone();
+	if (!capture_bone)
+	{
+		Release();
+		return;
+	}
+
 	Fvector capture_bone_position;
 	//CObject* object=smart_cast<CObject*>(m_character->PhysicsRefObject());
-	capture_bone_position.set(m_capture_bone->mTransform.c);
+	capture_bone_position.set(capture_bone->mTransform.c);
 	m_character->PhysicsRefObject()->ObjectXFORM().transform_tiny(capture_bone_position);
 	dBodySetPosition(m_body, capture_bone_position.x, capture_bone_position.y, capture_bone_position.z);
 }
@@ -321,7 +338,8 @@ void CPHCapture::ReleasedUpdate()
 	if (!b_collide)
 	{
 		e_state = cstFree;
-		m_taget_element->Enable();
+		if (m_taget_element)
+			m_taget_element->Enable();
 	}
 	b_collide = false;
 }
@@ -350,7 +368,7 @@ void CPHCapture::object_contactCallbackFun(bool& do_colide, bool bo1, dContact& 
 	{
 		IPHCapture* icapture = capturer->PHCapture();
 		CPHCapture* capture = static_cast<CPHCapture*>(icapture);
-		if (capture)
+		if (capture && capture->m_taget_element)
 		{
 			if (capture->m_taget_element->PhysicsRefObject() == l_pUD2->ph_ref_object)
 			{
@@ -366,7 +384,7 @@ void CPHCapture::object_contactCallbackFun(bool& do_colide, bool bo1, dContact& 
 	if (capturer)
 	{
 		CPHCapture* capture = static_cast<CPHCapture*>(capturer->PHCapture());
-		if (capture)
+		if (capture && capture->m_taget_element)
 		{
 			if (capture->m_taget_element->PhysicsRefObject() == l_pUD1->ph_ref_object)
 			{
@@ -389,8 +407,10 @@ void CPHCapture::RemoveConnection(IPhysicsShellHolder* O)
 
 void CPHCapture::NetRelcase(CPhysicsShell* s)
 {
-	VERIFY(s);
-	VERIFY(s->get_ElementByStoreOrder(0));
-	VERIFY(s->get_ElementByStoreOrder(0)->PhysicsRefObject());
-	RemoveConnection(s->get_ElementByStoreOrder(0)->PhysicsRefObject());
+	if (!s || s->get_ElementsNumber() == 0)
+		return;
+	CPhysicsElement* elem = s->get_ElementByStoreOrder(0);
+	if (!elem)
+		return;
+	RemoveConnection(elem->PhysicsRefObject());
 }

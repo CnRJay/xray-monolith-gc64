@@ -54,26 +54,37 @@ bool can_capture(CPHCharacter* a_character, IPhysicsShellHolder* a_taget_object,
 	//IKinematics* K=	smart_cast<IKinematics*>( a_taget_object->ObjectVisual( ) );
 	IKinematics* K = a_taget_object->ObjectKinematics();
 
-	if (!K || !K->LL_GetBoneInstance(a_taget_element).callback_param())
+	if (!K || a_taget_element >= K->LL_BoneCount())
+		return false;
+
+	CBoneInstance& bi = K->LL_GetBoneInstance(a_taget_element);
+	if (bi.callback_type() != bctPhysics || !bi.callback_param())
 		return false;
 	return true;
 }
 
-static CBoneInstance* get_capture_bone(CPHCharacter* a_character)
+CBoneInstance* CPHCapture::GetCaptureBone()
 {
-	VERIFY(a_character);
-	VERIFY(a_character->PhysicsRefObject());
-	//IKinematics* p_kinematics = smart_cast<IKinematics*>( a_character->PhysicsRefObject()->ObjectVisual( ) );
-	IKinematics* p_kinematics = a_character->PhysicsRefObject()->ObjectKinematics();
-	VERIFY(p_kinematics);
-	CInifile* ini = p_kinematics->LL_UserData();
-	VERIFY(ini);
-	VERIFY(ini->section_exist( "capture" ));
-	u16 capture_bone_id = p_kinematics->LL_BoneID(ini->r_string("capture", "bone"));
+	if (!m_character || !m_character->PhysicsRefObject())
+		return nullptr;
 
-	R_ASSERT2(capture_bone_id != BI_NONE, "wrong capture bone");
+	IKinematics* p_kinematics = m_character->PhysicsRefObject()->ObjectKinematics();
+	if (!p_kinematics)
+		return nullptr;
 
-	return &p_kinematics->LL_GetBoneInstance(capture_bone_id);
+	if (p_kinematics != m_capture_kinematics)
+	{
+		m_capture_kinematics = p_kinematics;
+		m_capture_bone_id = BI_NONE;
+		CInifile* ini = p_kinematics->LL_UserData();
+		if (ini && ini->section_exist("capture") && ini->line_exist("capture", "bone"))
+			m_capture_bone_id = p_kinematics->LL_BoneID(ini->r_string("capture", "bone"));
+	}
+
+	if (m_capture_bone_id == BI_NONE || m_capture_bone_id >= p_kinematics->LL_BoneCount())
+		return nullptr;
+
+	return &p_kinematics->LL_GetBoneInstance(m_capture_bone_id);
 }
 
 /*
@@ -118,9 +129,11 @@ CPHCapture::CPHCapture(CPHCharacter* a_character, IPhysicsShellHolder* a_taget_o
 	m_pull_force(0),
 	m_capture_force(0),
 	m_capture_distance(0),
+	m_pull_distance(0),
 	m_capture_time(0),
 	m_time_start(0),
-	m_capture_bone(0),
+	m_capture_bone_id(BI_NONE),
+	m_capture_kinematics(nullptr),
 	//CPHIsland			m_island;
 	b_collide(false)
 
@@ -131,9 +144,10 @@ CPHCapture::CPHCapture(CPHCharacter* a_character, IPhysicsShellHolder* a_taget_o
 	VERIFY(m_taget_object);
 	VERIFY(m_taget_object->ObjectPPhysicsShell());
 	VERIFY(a_character);
-	m_capture_bone = get_capture_bone(a_character);
-	VERIFY(m_capture_bone);
-	m_taget_element = m_taget_object->ObjectPPhysicsShell()->NearestToPoint(m_capture_bone->mTransform.c, cb);
+	CBoneInstance* capture_bone = GetCaptureBone();
+	if (!capture_bone)
+		return;
+	m_taget_element = m_taget_object->ObjectPPhysicsShell()->NearestToPoint(capture_bone->mTransform.c, cb);
 	if (! m_taget_element)
 		return;
 	Init();
@@ -158,9 +172,11 @@ CPHCapture::CPHCapture(CPHCharacter* a_character, IPhysicsShellHolder* a_taget_o
 	m_pull_force(0),
 	m_capture_force(0),
 	m_capture_distance(0),
+	m_pull_distance(0),
 	m_capture_time(0),
 	m_time_start(0),
-	m_capture_bone(0),
+	m_capture_bone_id(BI_NONE),
+	m_capture_kinematics(nullptr),
 	//CPHIsland			m_island;
 	b_collide(false)
 
@@ -170,7 +186,8 @@ CPHCapture::CPHCapture(CPHCharacter* a_character, IPhysicsShellHolder* a_taget_o
 		return;
 	VERIFY(m_taget_object);
 	VERIFY(a_character);
-	m_capture_bone = get_capture_bone(a_character);
+	if (!GetCaptureBone())
+		return;
 
 	//IRenderVisual* V=m_taget_object->ObjectVisual( );
 	//VERIFY( V );
@@ -180,7 +197,7 @@ CPHCapture::CPHCapture(CPHCharacter* a_character, IPhysicsShellHolder* a_taget_o
 	VERIFY(K);
 
 	CBoneInstance& tag_bone = K->LL_GetBoneInstance(a_taget_element);
-	VERIFY(tag_bone.callback_param( ));
+	VERIFY(tag_bone.callback_type() == bctPhysics && tag_bone.callback_param());
 
 	m_taget_element = (CPhysicsElement*)tag_bone.callback_param();
 	VERIFY(m_taget_element);
@@ -195,7 +212,10 @@ void CPHCapture::Init()
 	VERIFY(m_character->PhysicsRefObject());
 	//VERIFY( m_character->PhysicsRefObject()->ObjectVisual( ) );
 	VERIFY(m_character->PhysicsRefObject()->ObjectKinematics( ));
-	VERIFY(m_capture_bone);
+
+	CBoneInstance* capture_bone = GetCaptureBone();
+	if (!capture_bone)
+		return;
 
 	//IKinematics* p_kinematics = smart_cast<IKinematics*>( m_character->PhysicsRefObject()->ObjectVisual( ) );
 	IKinematics* p_kinematics = m_character->PhysicsRefObject()->ObjectKinematics();
@@ -205,7 +225,7 @@ void CPHCapture::Init()
 
 	Fvector dir;
 	Fvector capture_bone_position;
-	capture_bone_position.set(m_capture_bone->mTransform.c);
+	capture_bone_position.set(capture_bone->mTransform.c);
 	b_character_feedback = true;
 	(m_character->PhysicsRefObject())->ObjectXFORM().transform_tiny(capture_bone_position);
 
@@ -310,4 +330,6 @@ void CPHCapture::Deactivate()
 	m_character = NULL;
 	m_taget_object = NULL;
 	m_taget_element = NULL;
+	m_capture_bone_id = BI_NONE;
+	m_capture_kinematics = nullptr;
 }

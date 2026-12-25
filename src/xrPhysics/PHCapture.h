@@ -12,6 +12,7 @@
 class IPhysicsShellHolder;
 class CPHCharacter;
 class CPhysicsElement;
+class IKinematics;
 struct NearestToPointCallback;
 
 class CPHCapture :
@@ -43,7 +44,8 @@ protected:
 	float m_pull_distance;
 	u32 m_capture_time;
 	u32 m_time_start;
-	CBoneInstance* m_capture_bone;
+	u16 m_capture_bone_id;
+	const IKinematics* m_capture_kinematics;
 	dBodyID m_body;
 	CPHIsland m_island;
 	//bool				b_failed;
@@ -70,6 +72,7 @@ private:
 	void Deactivate();
 	void CreateBody();
 	bool Invalid();
+	CBoneInstance* GetCaptureBone();
 	static void object_contactCallbackFun(bool& do_colide, bool bo1, dContact& c, SGameMtl* /*material_1*/,
 	                                      SGameMtl* /*material_2*/);
 
