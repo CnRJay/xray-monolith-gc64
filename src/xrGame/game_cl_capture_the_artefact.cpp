@@ -281,11 +281,15 @@ void game_cl_CaptureTheArtefact::TranslateGameMessage(u32 msg, NET_Packet& P)
 			VERIFY2(playerIt != players.end(),
 			        make_string("player (ClientID = 0x%08x) that took the artefact not found on client site",
 				        clientId.value()).c_str());
+			if (playerIt == players.end())
+				break;
 
 			game_PlayerState const* ps = playerIt->second;
 			VERIFY2(ps,
 			        make_string("player state (ClientID = 0x%08x) not initialized",
 				        clientId.value()).c_str());
+			if (!ps)
+				break;
 
 			if (ps->team == artefactOwnerTeam)
 			{

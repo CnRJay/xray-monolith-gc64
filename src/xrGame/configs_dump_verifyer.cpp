@@ -51,11 +51,12 @@ namespace mp_anticheat
 	                                          sha_checksum_t& sha_checksum)
 	{
 		char* tmp_info_sect = search_info_section(data, data_size);
-		if (!tmp_info_sect)
+		if (!tmp_info_sect || tmp_info_sect <= reinterpret_cast<char*>(data))
 			return false;
 
 		--tmp_info_sect;
-		u32 tmp_info_sect_size = xr_strlen(tmp_info_sect);
+		u32 max_remain = static_cast<u32>((data + data_size) - reinterpret_cast<u8*>(tmp_info_sect));
+		u32 tmp_info_sect_size = static_cast<u32>(strnlen(tmp_info_sect, max_remain));
 		IReader tmp_reader(tmp_info_sect, tmp_info_sect_size);
 		CInifile tmp_ini(&tmp_reader);
 

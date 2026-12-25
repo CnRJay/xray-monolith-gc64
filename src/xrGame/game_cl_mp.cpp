@@ -446,7 +446,7 @@ void game_cl_mp::TranslateGameMessage(u32 msg, NET_Packet& P)
 		{
 			string1024 mess;
 			P.r_stringZ(mess);
-			Msg(mess);
+			Msg("%s", mess);
 			if (MainMenu() && !g_dedicated_server)
 			{
 				MainMenu()->OnSessionTerminate(mess);
@@ -1123,7 +1123,7 @@ void game_cl_mp::OnPlayerChangeName(NET_Packet& P)
 	xr_sprintf(resStr, "%s\"%s\" %s%s %s\"%s\"", Color_Teams[Team], OldName, Color_Main, *st.translate("mp_is_now"),
 	           Color_Teams[Team], NewName);
 	if (CurrentGameUI()) CurrentGameUI()->CommonMessageOut(resStr);
-	Msg(NewName);
+	Msg("%s", NewName);
 	//-------------------------------------------
 	CObject* pObj = Level().Objects.net_Find(ObjID);
 	if (pObj)

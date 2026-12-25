@@ -160,7 +160,8 @@ void Player_Statistic::Write(FILE* pFile)
 {
 	if (!pFile) return;
 	//----------------------------------------------
-	fwrite(*PName, xr_strlen(PName) + 1, 1, pFile);
+	LPCSTR pname = PName.size() ? *PName : "";
+	fwrite(pname, xr_strlen(pname) + 1, 1, pFile);
 	fwrite(&m_dwTotalShots, 4, 1, pFile);
 	fwrite(m_dwTotalAliveTime, 4, 3, pFile);
 	fwrite(m_dwTotalMoneyRound, 4, 3, pFile);
@@ -241,8 +242,10 @@ void Weapon_Statistic::Write(FILE* pFile)
 {
 	if (!pFile) return;
 	//----------------------------------------------
-	fwrite(*WName, xr_strlen(WName) + 1, 1, pFile);
-	fwrite(*InvName, xr_strlen(InvName) + 1, 1, pFile);
+	LPCSTR wname = WName.size() ? *WName : "";
+	LPCSTR iname = InvName.size() ? *InvName : "";
+	fwrite(wname, xr_strlen(wname) + 1, 1, pFile);
+	fwrite(iname, xr_strlen(iname) + 1, 1, pFile);
 	//----------------------------------------------
 	fwrite(&NumBought, 4, 1, pFile);
 	fwrite(&m_dwRoundsFired, 4, 1, pFile);
@@ -322,6 +325,8 @@ void HitData::Write(FILE* pFile)
 	fwrite(&BoneID, 2, 1, pFile);
 	fwrite(&Deadly, 1, 1, pFile);
 
-	fwrite(*TargetName, xr_strlen(TargetName) + 1, 1, pFile);
-	fwrite(*BoneName, xr_strlen(BoneName) + 1, 1, pFile);
+	LPCSTR tname = TargetName.size() ? *TargetName : "";
+	LPCSTR bname = BoneName.size() ? *BoneName : "";
+	fwrite(tname, xr_strlen(tname) + 1, 1, pFile);
+	fwrite(bname, xr_strlen(bname) + 1, 1, pFile);
 };

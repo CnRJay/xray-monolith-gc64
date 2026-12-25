@@ -444,7 +444,7 @@ void game_cl_ArtefactHunt::shedule_Update(u32 dt)
 				};
 			}
 
-			if (local_player)
+			if (local_player && teams.size() >= 2)
 			{
 				game_TeamState team0 = teams[0];
 				game_TeamState team1 = teams[1];

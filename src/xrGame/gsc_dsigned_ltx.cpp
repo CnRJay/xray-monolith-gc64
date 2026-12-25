@@ -82,7 +82,7 @@ gsc_dsigned_ltx_reader::~gsc_dsigned_ltx_reader()
 bool gsc_dsigned_ltx_reader::load_and_verify(u8* buffer, u32 const size)
 {
 	char* dsign_section = search_dsign_section(buffer, size);
-	if (dsign_section == NULL)
+	if (dsign_section == NULL || dsign_section < reinterpret_cast<char*>(buffer) + 3)
 		return false;
 
 	dsign_section -= 3; // \r\n[
@@ -93,6 +93,9 @@ bool gsc_dsigned_ltx_reader::load_and_verify(u8* buffer, u32 const size)
 
 	shared_str ltx_date = tmp_dsign_reader.r_string(dsign_secion, "date");
 	shared_str ltx_dsign = tmp_dsign_reader.r_string(dsign_secion, "sign_hash");
+
+	if (ltx_date.size() + 1 > dsign_sect_size)
+		return false;
 
 	*dsign_section = 0;
 	xr_strcat(dsign_section, dsign_sect_size, ltx_date.c_str());

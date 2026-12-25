@@ -82,13 +82,13 @@ game_cl_TeamDeathmatch::~game_cl_TeamDeathmatch()
 
 void game_cl_TeamDeathmatch::net_import_state(NET_Packet& P)
 {
-	bool teamsEqual = (!teams.empty()) ? (teams[0].score == teams[1].score) : false;
+	bool teamsEqual = (teams.size() >= 2) ? (teams[0].score == teams[1].score) : false;
 	u16 old_phase = Phase();
 	inherited::net_import_state(P);
 	u16 new_phase = Phase();
 	m_bFriendlyIndicators = !!P.r_u8();
 	m_bFriendlyNames = !!P.r_u8();
-	if (!teams.empty())
+	if (teams.size() >= 2)
 	{
 		if (teamsEqual)
 		{
@@ -499,7 +499,7 @@ void game_cl_TeamDeathmatch::shedule_Update(u32 dt)
 
 void game_cl_TeamDeathmatch::SetScore()
 {
-	if (local_player)
+	if (local_player && teams.size() >= 2)
 	{
 		s16 lt = local_player->team;
 		if (lt >= 0)
@@ -812,7 +812,10 @@ bool game_cl_TeamDeathmatch::IsPlayerInTeam(game_PlayerState* ps, ETeam team)
 
 LPCSTR game_cl_TeamDeathmatch::GetGameScore(string32& score_dest)
 {
-	xr_sprintf(score_dest, "[%d:%d]", teams[0].score, teams[1].score);
+	if (teams.size() >= 2)
+		xr_sprintf(score_dest, "[%d:%d]", teams[0].score, teams[1].score);
+	else
+		xr_strcpy(score_dest, "[0:0]");
 	return score_dest;
 }
 

@@ -110,7 +110,9 @@ void message_filter::dbg_set_message_log_file(string_path const& message_log_fil
 
 void message_filter::dbg_print_msg(NET_Packet& packet, msg_type_subtype_t const& msg_type)
 {
+	u32 const saved_r_pos = packet.r_tell();
 	string256 tmp_string;
+	tmp_string[0] = 0;
 	switch (msg_type.msg_type)
 	{
 	case M_EVENT:
@@ -208,12 +210,13 @@ void message_filter::dbg_print_msg(NET_Packet& packet, msg_type_subtype_t const&
 			xr_sprintf(tmp_string, "--- MESSAGE_ID[%u]         [%7u]", msg_type.msg_type, msg_type.msg_receive_time);
 		};
 	}; //switch (m_type)
+	packet.r_seek(saved_r_pos);
 	if (!xr_strcmp(tmp_string, m_last_string))
 	{
 		++m_strrepeat_count;
 		return;
 	}
-	Msg(tmp_string);
+	Msg("%s", tmp_string);
 	xr_strcpy(m_last_string, tmp_string);
 	if (m_msg_log_file)
 	{

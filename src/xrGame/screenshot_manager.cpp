@@ -97,29 +97,42 @@ void screenshot_manager::prepare_image()
 		u8 r, g, b;
 	};
 #pragma pack(pop)
-	typedef rgb24color rgb24map[RESULT_HEIGHT][RESULT_WIDTH];
-	u32* sizes = reinterpret_cast<u32*>(m_result_writer.pointer());
-	u32* width = sizes; //first dword is width
-	u32* height = ++sizes; //second dword is height
-	u32* rgba = reinterpret_cast<u32*>(++sizes); //then RGBA data
-	rgb24map* dest = reinterpret_cast<rgb24map*>(rgba); //WARNING sorce and dest stored in one place ...
+	constexpr u32 header_size = 2 * sizeof(u32);
+	if (m_result_writer.size() < header_size)
+		return;
 
-	float dx = float(*width) / RESULT_WIDTH;
-	float dy = float(*height) / RESULT_HEIGHT;
+	u32 const* sizes = reinterpret_cast<u32 const*>(m_result_writer.pointer());
+	u32 const src_w = sizes[0];
+	u32 const src_h = sizes[1];
+	u64 const required_bytes = u64(src_w) * u64(src_h) * 4;
+	if (src_w == 0 || src_h == 0 || required_bytes > m_result_writer.size() - header_size)
+		return;
 
-	//removin alfa byte with resize(first pixel)
+	u32 const* rgba = sizes + 2; //then RGBA data
+	xr_vector<rgb24color> dest(RESULT_HEIGHT * RESULT_WIDTH);
+
+	float dx = float(src_w) / RESULT_WIDTH;
+	float dy = float(src_h) / RESULT_HEIGHT;
+
+	//removing alpha byte with resize
 	for (int y = 0; y < RESULT_HEIGHT; ++y)
 	{
+		u32 sy = _min(u32(dy * y), src_h - 1);
 		for (int x = 0; x < RESULT_WIDTH; ++x)
 		{
-			int rgba_index = (u32(dy * y) * (*width)) + u32(dx * x);
-			(*dest)[y][x].r = *reinterpret_cast<u8*>(&rgba[rgba_index]);
-			(*dest)[y][x].g = *(reinterpret_cast<u8*>(&rgba[rgba_index]) + 1);
-			(*dest)[y][x].b = *(reinterpret_cast<u8*>(&rgba[rgba_index]) + 2);
+			u32 sx = _min(u32(dx * x), src_w - 1);
+			u32 rgba_index = (sy * src_w) + sx;
+			rgb24color& dst = dest[y * RESULT_WIDTH + x];
+			dst.r = *reinterpret_cast<u8 const*>(&rgba[rgba_index]);
+			dst.g = *(reinterpret_cast<u8 const*>(&rgba[rgba_index]) + 1);
+			dst.b = *(reinterpret_cast<u8 const*>(&rgba[rgba_index]) + 2);
 		}
 	}
-	*width = RESULT_WIDTH;
-	*height = RESULT_HEIGHT;
+
+	m_result_writer.clear();
+	m_result_writer.w_u32(RESULT_WIDTH);
+	m_result_writer.w_u32(RESULT_HEIGHT);
+	m_result_writer.w(dest.data(), u32(dest.size() * sizeof(rgb24color)));
 }
 
 void screenshot_manager::make_jpeg_file()

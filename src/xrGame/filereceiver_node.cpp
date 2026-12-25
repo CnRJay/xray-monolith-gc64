@@ -34,6 +34,8 @@ namespace file_transfer
 
 	bool filereceiver_node::receive_packet(NET_Packet& packet)
 	{
+		if (!m_writer)
+			return false;
 		if (!m_writer->tell())
 		{
 			if (packet.r_elapsed() < (sizeof(u32) * 2))
@@ -45,9 +47,15 @@ namespace file_transfer
 			packet.r_u32(m_data_size_to_receive);
 			packet.r_u32(m_user_param);
 		}
-		u32 size_to_write = packet.B.count - packet.r_tell();
-		void* pointer = static_cast<void*>(packet.B.data + packet.r_tell());
-		m_writer->w(pointer, size_to_write);
+		u32 size_to_write = (packet.B.count >= packet.r_tell()) ? (packet.B.count - packet.r_tell()) : 0;
+		u32 remaining = (m_writer->tell() < m_data_size_to_receive) ? (m_data_size_to_receive - m_writer->tell()) : 0;
+		if (size_to_write > remaining)
+			size_to_write = remaining;
+		if (size_to_write > 0)
+		{
+			void* pointer = static_cast<void*>(packet.B.data + packet.r_tell());
+			m_writer->w(pointer, size_to_write);
+		}
 		m_last_read_time = Device.dwTimeGlobal;
 		return (m_writer->tell() == m_data_size_to_receive);
 	}
@@ -73,7 +81,13 @@ namespace file_transfer
 		IReader tmp_reader(data_ptr, data_size);
 		while (!tmp_reader.eof())
 		{
+			if (tmp_reader.elapsed() < (int)sizeof(u32))
+				break;
 			u32 const tmp_buffer_size = tmp_reader.r_u32();
+			if (tmp_buffer_size > (u32)tmp_reader.elapsed())
+				break;
+			if (dst_buffers.size() >= dst_buffers.capacity())
+				break;
 			int current_pos = tmp_reader.tell();
 			u8 const* tmp_buffer_ptr = static_cast<u8 const *>(tmp_reader.pointer());
 			dst_buffers.push_back(

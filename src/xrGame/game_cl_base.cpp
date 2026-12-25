@@ -324,6 +324,8 @@ game_PlayerState* game_cl_GameState::GetPlayerByGameID(u32 GameID)
 
 game_PlayerState* game_cl_GameState::GetPlayerByOrderID(u32 idx)
 {
+	if (idx >= players.size())
+		return NULL;
 	PLAYERS_MAP_IT I = players.begin();
 	std::advance(I, idx);
 	game_PlayerState* ps = I->second;
@@ -332,6 +334,8 @@ game_PlayerState* game_cl_GameState::GetPlayerByOrderID(u32 idx)
 
 ClientID game_cl_GameState::GetClientIDByOrderID(u32 idx)
 {
+	if (idx >= players.size())
+		return ClientID();
 	PLAYERS_MAP_IT I = players.begin();
 	std::advance(I, idx);
 	return I->first;
