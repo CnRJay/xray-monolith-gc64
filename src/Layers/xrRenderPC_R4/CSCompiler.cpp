@@ -136,8 +136,8 @@ CSCompiler& CSCompiler::defOutput(LPCSTR ResourceName, ref_rt rt)
 	R_ASSERT(C->type == RC_dx11UAV);
 	u32 stage = C->samp.index;
 
-	if (stage >= m_Textures.size())
-		m_Textures.resize(stage + 1);
+	if (stage >= m_Outputs.size())
+		m_Outputs.resize(stage + 1, nullptr);
 
 	m_Outputs[stage] = rt->pUAView; //!!!dangerous view can be deleted
 
@@ -167,10 +167,10 @@ CSCompiler& CSCompiler::defTexture(LPCSTR ResourceName, ref_texture texture)
 void CSCompiler::end()
 {
 	for (size_t i = 0; i < m_Textures.size(); ++i)
-		m_Textures[i]->AddRef();
+		if (m_Textures[i]) m_Textures[i]->AddRef();
 
 	for (size_t i = 0; i < m_Outputs.size(); ++i)
-		m_Outputs[i]->AddRef();
+		if (m_Outputs[i]) m_Outputs[i]->AddRef();
 
 	//Samplers create by us, thou they should not be AddRef'ed
 

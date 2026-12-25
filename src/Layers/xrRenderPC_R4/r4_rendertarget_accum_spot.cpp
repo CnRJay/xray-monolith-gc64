@@ -517,8 +517,8 @@ void CRenderTarget::accum_volumetric(light* L)
 		//	Set correct depth surface
 		//	It's slow. Make this when shader is created
 		{
-			static bool b_resolved = false;
-			if (!ps_r__light_lean || !b_resolved)
+			ShaderElement* vol_se = s_accum_volume->E[0]._get();
+			if (!ps_r__light_lean || m_accum_volume_smap_se != vol_se)
 			{
 				char* pszSMapName;
 				BOOL b_HW_smap = RImplementation.o.HW_smap;
@@ -545,7 +545,7 @@ void CRenderTarget::accum_volumetric(light* L)
 						loader.second.create(pszSMapName);
 					}
 				}
-				b_resolved = true;
+				m_accum_volume_smap_se = vol_se;
 			}
 		}
 

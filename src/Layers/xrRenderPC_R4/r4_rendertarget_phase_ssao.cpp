@@ -2,7 +2,7 @@
 
 void set_viewport(ID3DDeviceContext* dev, float w, float h)
 {
-	static D3D_VIEWPORT viewport[1] =
+	D3D_VIEWPORT viewport[1] =
 	{
 		0, 0, w, h, 0.f, 1.f
 	};
@@ -212,7 +212,7 @@ void CRenderTarget::phase_ssfx_ao()
 
 	// Save AO frame
 	svp_copy_begin(SVP_CP_HIST, rt_copy_bytes(rt_ssfx_ao));
-	HW.pContext->CopyResource(rt_ssfx_ao->pTexture->surface_get(), rt_ssfx_temp->pTexture->surface_get());
+	HW.pContext->CopyResource(rt_ssfx_ao->pSurface, rt_ssfx_temp->pSurface);
 	svp_copy_end(SVP_CP_HIST);
 
 	//scale_X = w / (ScaleFactor * 2.0f);
@@ -372,7 +372,7 @@ void CRenderTarget::phase_ssfx_il()
 		HW.pContext->CopySubresourceRegion(rt_ssfx_il->pSurface, 0, 0, 0, 0, rt_ssfx_temp2->pSurface, 0, &il_box);
 	}
 	else
-		HW.pContext->CopyResource(rt_ssfx_il->pTexture->surface_get(), rt_ssfx_temp2->pTexture->surface_get());
+		HW.pContext->CopyResource(rt_ssfx_il->pSurface, rt_ssfx_temp2->pSurface);
 	svp_copy_end(SVP_CP_HIST);
 
 	//scale_X = w / ScaleFactor;

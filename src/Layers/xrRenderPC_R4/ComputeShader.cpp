@@ -25,13 +25,13 @@ void ComputeShader::Construct(
 ComputeShader::~ComputeShader()
 {
 	for (size_t i = 0; i < m_Textures.size(); ++i)
-		m_Textures[i]->Release();
+		if (m_Textures[i]) m_Textures[i]->Release();
 
 	for (size_t i = 0; i < m_Outputs.size(); ++i)
-		m_Outputs[i]->Release();
+		if (m_Outputs[i]) m_Outputs[i]->Release();
 
 	for (size_t i = 0; i < m_Samplers.size(); ++i)
-		m_Samplers[i]->Release();
+		if (m_Samplers[i]) m_Samplers[i]->Release();
 }
 
 u32 GetCB(R_constant* C)
@@ -89,8 +89,7 @@ void ComputeShader::Dispatch(u32 dimx, u32 dimy, u32 dimz)
 
 	if (!m_Outputs.empty())
 	{
-		UINT num = 0;
-		HW.pContext->CSSetUnorderedAccessViews(0, m_Outputs.size(), &m_Outputs[0], &num);
+		HW.pContext->CSSetUnorderedAccessViews(0, m_Outputs.size(), &m_Outputs[0], nullptr);
 	}
 
 	HW.pContext->Dispatch(dimx, dimy, dimz);
