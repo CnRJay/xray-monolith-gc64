@@ -178,6 +178,8 @@ void CAI_Trader::OnEvent(NET_Packet& P, u16 type)
 	case GE_OWNERSHIP_TAKE:
 		P.r_object_id(id);
 		Obj = Level().Objects.net_Find(id);
+		if (!Obj)
+			break;
 		if (inventory().CanTakeItem(smart_cast<CInventoryItem*>(Obj)))
 		{
 			Obj->H_SetParent(this);

@@ -185,11 +185,28 @@ void CAI_Crow::net_Destroy()
 {
 	inherited::net_Destroy();
 
+	deadNPCs.clear();
+	nearbyObjects.clear();
+
 	m_Anims.m_death.m_Animations.clear();
 	m_Anims.m_death_dead.m_Animations.clear();
 	m_Anims.m_death_idle.m_Animations.clear();
 	m_Anims.m_fly.m_Animations.clear();
 	m_Anims.m_idle.m_Animations.clear();
+}
+
+void CAI_Crow::net_Relcase(CObject* O)
+{
+	inherited::net_Relcase(O);
+
+	deadNPCs.erase(
+		std::remove(deadNPCs.begin(), deadNPCs.end(), O),
+		deadNPCs.end()
+	);
+	nearbyObjects.erase(
+		std::remove(nearbyObjects.begin(), nearbyObjects.end(), O),
+		nearbyObjects.end()
+	);
 }
 
 // crow update
@@ -385,23 +402,24 @@ void CAI_Crow::shedule_Update(u32 DT)
 		{
 			fGoalChangeTime += fGoalChangeDelta + fGoalChangeDelta * Random.randF(-0.5f, 0.5f);
 
+			deadNPCs.clear_not_free();
 			Level().ObjectSpace.GetNearest(nearbyObjects, Position(), 300.0f, NULL);
 			for (CObject* obj : nearbyObjects) 
 			{
-				if (CEntityAlive* entity = smart_cast<CEntityAlive*>(obj); entity && !entity->g_Alive()) 
+				if (CEntityAlive* entity = smart_cast<CEntityAlive*>(obj); entity && !entity->g_Alive() && !entity->getDestroy()) 
 				{
 					deadNPCs.push_back(entity);
 				}
 			}
 
-			Fvector vP;
+			Fvector vP = Position();
 			if (!deadNPCs.empty()) 
 			{
 				CEntityAlive* targetNPC = deadNPCs[Random.randI(0, deadNPCs.size())];
 				vP = targetNPC->Position();
 				//Msg("Flying to dead NPC at [%f, %f, %f]", vP.x, vP.y, vP.z);
 			}
-			else 
+			else if (Actor())
 			{
 				vP = Actor()->Position();
 				float distanceToActor = Position().distance_to(vP);
@@ -411,18 +429,24 @@ void CAI_Crow::shedule_Update(u32 DT)
 				}
 			}
 
-			Fvector dest_dir;
-			dest_dir.sub(Actor()->Position(), Position());
-			float range = dest_dir.magnitude();
-			dest_dir.normalize();
+			if (Actor())
+			{
+				Fvector dest_dir;
+				dest_dir.sub(Actor()->Position(), Position());
+				float range = dest_dir.magnitude();
+				if (range > EPS)
+				{
+					dest_dir.mul(1.f / range);
 
-			collide::rq_result RQ = GetPickResult(Position(), dest_dir, range, this);
-			if (RQ.element >= 0)
-				vP = Fvector(Position()).mad(dest_dir, RQ.range);
+					collide::rq_result RQ = GetPickResult(Position(), dest_dir, range, this);
+					if (RQ.element >= 0)
+						vP = Fvector(Position()).mad(dest_dir, RQ.range);
 
-			collide::rq_result RQ2 = GetPickResult(Position(), Direction(), range, this);
-			if (RQ2.element >= 0)
-				vP = Fvector(Position()).mad(Direction(), RQ2.range);
+					collide::rq_result RQ2 = GetPickResult(Position(), Direction(), range, this);
+					if (RQ2.element >= 0)
+						vP = Fvector(Position()).mad(Direction(), RQ2.range);
+				}
+			}
 
 			vP.y += +fMinHeight;
 			vGoalDir.x = vP.x + vVarGoal.x * Random.randF(-0.5f, 0.5f);

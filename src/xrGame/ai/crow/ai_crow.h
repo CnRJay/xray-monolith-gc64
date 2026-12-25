@@ -120,6 +120,7 @@ public:
 	void init();
 	virtual BOOL net_Spawn(CSE_Abstract* DC);
 	virtual void net_Destroy();
+	virtual void net_Relcase(CObject* O);
 	virtual BOOL renderable_ShadowGenerate() { return FALSE; }
 	virtual BOOL renderable_ShadowReceive() { return FALSE; }
 	virtual void renderable_Render(IDSGraphManager* DM);
