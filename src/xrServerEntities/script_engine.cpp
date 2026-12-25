@@ -252,7 +252,7 @@ void CScriptEngine::lua_error_not_crash(lua_State* L)
         return;
 
     ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError, "[BusyHandsDebug] Runtime Error");
-    auto stack = get_lua_stack(ai().script_engine().lua());
+    auto stack = get_lua_stack(L ? L : ai().script_engine().lua());
 
     xr_string lua_error_line = "";
     for (auto const& s : stack)
@@ -395,6 +395,7 @@ void CScriptEngine::init()
 #endif
 
 	CScriptStorage::reinit();
+	R_ASSERT2(lua(), "Cannot initialize script virtual machine!");
 
 	// Keep incremental GC paused across VM reinitialization during startup or level/save loading
 	if (m_bLoadGCPaused && lua())
@@ -552,6 +553,10 @@ void CScriptEngine::process_file(LPCSTR file_name, bool reload_modules)
 	m_reload_modules = reload_modules;
 	process_file_if_exists(file_name, true);
 	m_reload_modules = false;
+#ifdef USE_LUA_FUNCTOR_CACHE
+	if (reload_modules)
+		m_functor_cache.clear();
+#endif
 }
 
 void CScriptEngine::register_script_classes()
@@ -641,7 +646,7 @@ void CScriptEngine::restartDebugger				()
 
 bool CScriptEngine::no_file_exists(LPCSTR file_name, u32 string_length)
 {
-	if (m_last_no_file_length != string_length)
+	if (string_length >= sizeof(m_last_no_file) || m_last_no_file_length != string_length)
 		return (false);
 
 	return (!memcmp(m_last_no_file, file_name, string_length * sizeof(char)));
@@ -649,6 +654,12 @@ bool CScriptEngine::no_file_exists(LPCSTR file_name, u32 string_length)
 
 void CScriptEngine::add_no_file(LPCSTR file_name, u32 string_length)
 {
+	if (string_length >= sizeof(m_last_no_file))
+	{
+		m_last_no_file_length = 0;
+		m_last_no_file[0] = 0;
+		return;
+	}
 	m_last_no_file_length = string_length;
 	CopyMemory(m_last_no_file, file_name, (string_length + 1)*sizeof(char));
 }

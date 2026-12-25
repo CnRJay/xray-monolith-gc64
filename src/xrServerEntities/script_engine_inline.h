@@ -35,12 +35,30 @@ IC void CScriptEngine::parse_script_namespace(LPCSTR function_to_call, LPSTR nam
 	}
 	xr_strcpy(name_space, namespace_size, "_G");
 	if (!J)
-		xr_strcpy(function, function_size, function_to_call);
+	{
+		size_t const fn_len = xr_strlen(function_to_call);
+		if (fn_len < function_size)
+			xr_strcpy(function, function_size, function_to_call);
+		else if (function_size > 0)
+			function[0] = 0;
+	}
 	else
 	{
-		CopyMemory(name_space, function_to_call, u32(J - function_to_call)*sizeof(char));
-		name_space[u32(J - function_to_call)] = 0;
-		xr_strcpy(function, function_size, J + 1);
+		size_t const ns_len = size_t(J - function_to_call);
+		if (ns_len < namespace_size)
+		{
+			CopyMemory(name_space, function_to_call, ns_len * sizeof(char));
+			name_space[ns_len] = 0;
+		}
+		else if (namespace_size > 0)
+		{
+			name_space[0] = 0;
+		}
+		size_t const fn_len = xr_strlen(J + 1);
+		if (fn_len < function_size)
+			xr_strcpy(function, function_size, J + 1);
+		else if (function_size > 0)
+			function[0] = 0;
 	}
 }
 
@@ -89,13 +107,6 @@ IC bool CScriptEngine::functor(LPCSTR function_to_call, ::luabind::functor<_resu
 	::luabind::object object;
 	if (!function_object(function_to_call, object))
 	{
-#ifdef USE_LUA_FUNCTOR_CACHE
-		if (lua_use_functor_cache && m_cache_valid && g_bootComplete)
-		{
-			FunctorCacheKey key{ function_to_call, typeid(_result_type).hash_code() };
-			m_functor_cache.try_emplace(key);
-		}
-#endif
 		return (false);
 	}
 

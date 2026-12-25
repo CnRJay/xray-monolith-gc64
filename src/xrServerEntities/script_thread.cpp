@@ -17,8 +17,6 @@
 #include "script_thread.h"
 #include "ai_space.h"
 
-#define LUABIND_HAS_BUGS_WITH_LUA_THREADS
-
 #ifdef USE_DEBUGGER
 #	ifndef USE_LUA_STUDIO
 #		include "script_debugger.h"
@@ -41,6 +39,7 @@ const LPCSTR main_function = "console_command_run_string_main_thread_function";
 CScriptThread::CScriptThread(LPCSTR caNamespaceName, bool do_string, bool reload)
 {
 	m_virtual_machine = 0;
+	m_thread_reference = LUA_NOREF;
 	m_active = false;
 
 	try
@@ -78,13 +77,12 @@ CScriptThread::CScriptThread(LPCSTR caNamespaceName, bool do_string, bool reload
 		m_virtual_machine = lua_newthread(ai().script_engine().lua());
 		//		m_virtual_machine	= lua_newcthread(ai().script_engine().lua(),0);
 		VERIFY2(lua(), "Cannot create new Lua thread");
+		if (m_virtual_machine)
+			m_thread_reference = luaL_ref(ai().script_engine().lua(), LUA_REGISTRYINDEX);
 #if defined(USE_DEBUGGER) && defined(USE_LUA_STUDIO)
 		if ( ai().script_engine().debugger() )
 			ai().script_engine().debugger()->add	( m_virtual_machine );
 #endif // #if defined(USE_DEBUGGER) && defined(USE_LUA_STUDIO)
-		//		print_stack_		(ai().script_engine().lua());
-		//		m_thread_reference	= luaL_ref(ai().script_engine().lua(),LUA_REGISTRYINDEX);
-		//		print_stack_		(ai().script_engine().lua());
 
 		//		if (g_ca_stdout[0]) {
 		//			fputc							(0,stderr);
@@ -132,9 +130,12 @@ CScriptThread::~CScriptThread()
 		if (ai().script_engine().debugger())
 			ai().script_engine().debugger()->remove	( m_virtual_machine );
 #endif // #if defined(USE_DEBUGGER) && defined(USE_LUA_STUDIO)
-#ifndef LUABIND_HAS_BUGS_WITH_LUA_THREADS
-		luaL_unref			(ai().script_engine().lua(),LUA_REGISTRYINDEX,m_thread_reference);
-#endif
+		if (m_thread_reference != LUA_NOREF)
+		{
+			if (lua_State* main_L = ai().script_engine().lua())
+				luaL_unref(main_L, LUA_REGISTRYINDEX, m_thread_reference);
+			m_thread_reference = LUA_NOREF;
+		}
 	}
 	catch (...)
 	{

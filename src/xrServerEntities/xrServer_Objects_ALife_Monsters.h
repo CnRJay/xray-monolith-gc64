@@ -57,7 +57,7 @@ SERVER_ENTITY_DECLARE_BEGIN0(CSE_ALifeTraderAbstract)
 
 #ifdef XRGAME_EXPORTS
 	//для работы с relation system
-	u16 object_id() const;
+	ALife::_OBJECT_ID object_id() const;
 	CHARACTER_COMMUNITY_INDEX Community() const;
 	LPCSTR CommunityName() const;
 	CHARACTER_RANK_VALUE Rank();

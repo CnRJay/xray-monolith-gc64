@@ -546,7 +546,7 @@ shared_str CSE_ALifeTraderAbstract::character_profile()
 #ifdef XRGAME_EXPORTS
 
 //для работы с relation system
-u16 CSE_ALifeTraderAbstract::object_id() const
+ALife::_OBJECT_ID CSE_ALifeTraderAbstract::object_id() const
 {
 	return base()->ID;
 }
@@ -1559,8 +1559,18 @@ void CSE_ALifeCreatureActor::UPDATE_Read(NET_Packet& tNetPacket)
 	Msg("A mi ni hera tut ne chitaem (m_u16NumItems == %d)", m_u16NumItems);
 	{
 		m_BoneDataSize = tNetPacket.r_u8();
-		u32 BodyDataSize = 24 + m_BoneDataSize * m_u16NumItems;
-		tNetPacket.r(m_DeadBodyData, BodyDataSize);
+		u32 BodyDataSize = 24 + u32(m_BoneDataSize) * u32(m_u16NumItems);
+		R_ASSERT2(BodyDataSize <= sizeof(m_DeadBodyData) && BodyDataSize <= tNetPacket.r_elapsed(),
+			"CSE_ALifeCreatureActor::UPDATE_Read: invalid dead body packet size");
+		if (BodyDataSize <= sizeof(m_DeadBodyData) && BodyDataSize <= tNetPacket.r_elapsed())
+		{
+			tNetPacket.r(m_DeadBodyData, BodyDataSize);
+		}
+		else
+		{
+			m_u16NumItems = 0;
+			m_BoneDataSize = 0;
+		}
 	};
 };
 
@@ -1598,8 +1608,10 @@ void CSE_ALifeCreatureActor::UPDATE_Write(NET_Packet& tNetPacket)
 	};
 	////////////// Export dead body ////////////////////
 	{
+		u32 BodyDataSize = 24 + u32(m_BoneDataSize) * u32(m_u16NumItems);
+		if (BodyDataSize > sizeof(m_DeadBodyData))
+			BodyDataSize = sizeof(m_DeadBodyData);
 		tNetPacket.w_u8(m_BoneDataSize);
-		u32 BodyDataSize = 24 + m_BoneDataSize * m_u16NumItems;
 		tNetPacket.w(m_DeadBodyData, BodyDataSize);
 	};
 }

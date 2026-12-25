@@ -1664,7 +1664,7 @@ void CSE_ALifeObjectProjector::UPDATE_Read(NET_Packet& tNetPacket)
 {
 #ifdef PROJECTOR_NEW
 	inherited1::UPDATE_Read(tNetPacket);
-	inherited1::UPDATE_Read(tNetPacket);
+	inherited2::UPDATE_Read(tNetPacket);
 #else
 	inherited::UPDATE_Read(tNetPacket);
 #endif

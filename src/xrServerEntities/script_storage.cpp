@@ -571,7 +571,10 @@ CScriptStorage::~CScriptStorage()
 {
 	clear_script_preload_cache();
 	if (m_virtual_machine)
+	{
 		lua_close(m_virtual_machine);
+		m_virtual_machine = nullptr;
+	}
 }
 
 extern int luaopen_lua_extensions(lua_State* L, bool IsDebug = false);
@@ -607,6 +610,8 @@ bool LoadKernelScriptToGlobal(lua_State* L, const char* name)
 	{
 		int	start = lua_gettop(L);
 		IReader* l_tpFileReader = FS.r_open(FileName);
+		if (!l_tpFileReader)
+			return false;
 
 		string_path NameSpace;
 		xr_strcpy(NameSpace, name);
@@ -614,7 +619,10 @@ bool LoadKernelScriptToGlobal(lua_State* L, const char* name)
 		if (strext(NameSpace))
 			*strext(NameSpace) = 0;
 
-		if (luaL_loadbuffer(L, (const char*)l_tpFileReader->pointer(), l_tpFileReader->length(), NameSpace))
+		int load_err = luaL_loadbuffer(L, (const char*)l_tpFileReader->pointer(), l_tpFileReader->length(), NameSpace);
+		FS.r_close(l_tpFileReader);
+
+		if (load_err)
 		{
 			lua_settop(L, start);
 			return false;
@@ -632,9 +640,6 @@ bool LoadKernelScriptToGlobal(lua_State* L, const char* name)
 				return false;
 			}
 		}
-
-
-		FS.r_close(l_tpFileReader);
 	}
 	else
 	{
@@ -656,25 +661,30 @@ static int lua_alife_empty_next(lua_State* L)
 	return 1;
 }
 
-static int lua_alife_next_skip0(lua_State* L)
+static int lua_alife_snapshot_next(lua_State* L)
 {
-	luaL_checktype(L, 1, LUA_TTABLE);
-	lua_settop(L, 2);
-	while (lua_next(L, 1))
+	const int count = (int)lua_tointeger(L, lua_upvalueindex(3));
+	int idx = (int)lua_tointeger(L, lua_upvalueindex(4));
+	while (++idx <= count)
 	{
-		// Skip ID 0 (the actor) when the original legacy loop started at 1
-		if (lua_type(L, -2) == LUA_TNUMBER && lua_tonumber(L, -2) == 0.0)
+		lua_rawgeti(L, lua_upvalueindex(1), idx);
+		lua_pushvalue(L, -1);
+		lua_rawget(L, lua_upvalueindex(2));
+		if (!lua_isnil(L, -1))
 		{
-			lua_pop(L, 1);
-			continue;
+			lua_pushinteger(L, idx);
+			lua_replace(L, lua_upvalueindex(4));
+			return 2;
 		}
-		return 2;
+		lua_pop(L, 2);
 	}
+	lua_pushinteger(L, count);
+	lua_replace(L, lua_upvalueindex(4));
 	lua_pushnil(L);
 	return 1;
 }
 
-static int lua_alife_pairs_skip0(lua_State* L)
+static int lua_alife_pairs_impl(lua_State* L, bool skip0)
 {
 	if (!lua_istable(L, 1))
 	{
@@ -683,16 +693,45 @@ static int lua_alife_pairs_skip0(lua_State* L)
 		lua_pushnil(L);
 		return 3;
 	}
-	lua_pushcfunction(L, lua_alife_next_skip0);
+	lua_createtable(L, 256, 0);
+	const int keys_idx = lua_gettop(L);
+	int count = 0;
+	lua_pushnil(L);
+	while (lua_next(L, 1))
+	{
+		lua_pop(L, 1);
+		if (skip0 && lua_type(L, -1) == LUA_TNUMBER && lua_tonumber(L, -1) == 0.0)
+			continue;
+		lua_pushvalue(L, -1);
+		lua_rawseti(L, keys_idx, ++count);
+	}
+	lua_pushvalue(L, keys_idx);
 	lua_pushvalue(L, 1);
+	lua_pushinteger(L, count);
+	lua_pushinteger(L, 0);
+	lua_pushcclosure(L, lua_alife_snapshot_next, 4);
+	lua_pushnil(L);
 	lua_pushnil(L);
 	return 3;
+}
+
+static int lua_alife_pairs(lua_State* L)
+{
+	return lua_alife_pairs_impl(L, false);
+}
+
+static int lua_alife_pairs_skip0(lua_State* L)
+{
+	return lua_alife_pairs_impl(L, true);
 }
 
 void CScriptStorage::reinit()
 {
 	if (m_virtual_machine)
+	{
 		lua_close(m_virtual_machine);
+		m_virtual_machine = nullptr;
+	}
 
 	// Preload all .script files into RAM on first init, and incrementally refresh modified loose scripts on reload
 	refresh_script_preload_cache();
@@ -752,6 +791,7 @@ void CScriptStorage::reinit()
 	bool isDebugEnabled = lua_debug;
 	luaopen_lua_extensions(lua(), isDebugEnabled);
 	disable_os_funcs(lua());
+	lua_register(lua(), "__alife_pairs", lua_alife_pairs);
 	lua_register(lua(), "__alife_pairs_skip0", lua_alife_pairs_skip0);
 
 	if (isDebugEnabled)
@@ -881,14 +921,21 @@ int CScriptStorage::vscript_log(ScriptStorage::ELuaMessageType tLuaMessageType, 
 	default: NODEFAULT;
 	}
 
+	va_list marker_copy;
+	va_copy(marker_copy, marker);
+
 	xr_strcpy(S2, S);
-	S1 = S2 + xr_strlen(S);
-	int l_iResult = vsprintf(S1, caFormat, marker);
+	size_t prefix_len = xr_strlen(S);
+	S1 = S2 + prefix_len;
+	int l_iResult = vsnprintf_s(S1, sizeof(S2) - prefix_len, _TRUNCATE, caFormat, marker);
 	Msg("%s", S2);
 
 	xr_strcpy(S2, SS);
-	S1 = S2 + xr_strlen(SS);
-	vsprintf(S1, caFormat, marker);
+	prefix_len = xr_strlen(SS);
+	S1 = S2 + prefix_len;
+	size_t avail = (sizeof(S2) > prefix_len + 2) ? (sizeof(S2) - prefix_len - 2) : 1;
+	vsnprintf_s(S1, avail, _TRUNCATE, caFormat, marker_copy);
+	va_end(marker_copy);
 	xr_strcat(S2, "\r\n");
 
 #ifdef LUA_DEBUG_PRINT //DEBUG
@@ -1032,8 +1079,8 @@ bool CScriptStorage::load_buffer(lua_State* L, LPCSTR caBuffer, size_t tSize, LP
 			return (false);
 
 		xr_sprintf(insert, header, caNameSpaceName, a, b);
-		u32 str_len = xr_strlen(insert);
-		u32 const total_size = str_len + tSize;
+		size_t const str_len = xr_strlen(insert);
+		size_t const total_size = str_len + tSize;
 		LPSTR script = 0;
 		bool dynamic_allocation = false;
 
@@ -1063,10 +1110,11 @@ bool CScriptStorage::load_buffer(lua_State* L, LPCSTR caBuffer, size_t tSize, LP
 			dynamic_allocation = true;
 		};
 
-		xr_strcpy(script, total_size, insert);
-		CopyMemory(script + str_len, caBuffer, u32(tSize));
+		CopyMemory(script, insert, str_len);
+		if (tSize > 0)
+			CopyMemory(script + str_len, caBuffer, tSize);
 
-		l_iErrorCode = luaL_loadbuffer(L, script, tSize + str_len, caScriptName);
+		l_iErrorCode = luaL_loadbuffer(L, script, total_size, caScriptName);
 
 		if (dynamic_allocation)
 			xr_free(script);
@@ -1124,72 +1172,223 @@ static bool unlocalRegex(xr_set<xr_string>& unlocals, xr_string& s, const std::r
 	return false;
 };
 
-// Replaces legacy `for <var> = [0|1], 6553[4|5] do` scans with server_objects_registry iteration
-// so Lua scripts automatically visit expanded u32 object IDs (>= 65536) in O(N_alive).
-// Loops starting at 1 use __alife_pairs_skip0 so Actor ID 0 is skipped just like the original loop,
-// and generic loops use __alife_se_obj to avoid shadowing outer `obj` variables.
+// Replaces legacy `for <var> = [0|1], 6553[4|5] do` scans with snapshot-backed server_objects_registry
+// iteration so Lua scripts automatically visit expanded u32 object IDs (>= 65536) in O(N_alive).
+// Skips Lua comments and string literals, preserves exact line count, excludes non-alife `level:object`
+// receivers, and uses snapshot iterators (__alife_pairs / __alife_pairs_skip0) to avoid pairs() rehash UB.
+static size_t lua_match_long_bracket_open(const xr_string& s, size_t pos, size_t& eq_count)
+{
+	if (pos >= s.size() || s[pos] != '[')
+		return 0;
+	size_t j = pos + 1;
+	while (j < s.size() && s[j] == '=')
+		++j;
+	if (j < s.size() && s[j] == '[')
+	{
+		eq_count = j - (pos + 1);
+		return j - pos + 1;
+	}
+	return 0;
+}
+
+static size_t lua_skip_long_bracket(const xr_string& s, size_t pos, size_t eq_count)
+{
+	const size_t n = s.size();
+	while (pos < n)
+	{
+		if (s[pos] == ']')
+		{
+			size_t j = pos + 1;
+			size_t eq = 0;
+			while (j < n && s[j] == '=' && eq < eq_count)
+			{
+				++j;
+				++eq;
+			}
+			if (eq == eq_count && j < n && s[j] == ']')
+				return j + 1;
+		}
+		++pos;
+	}
+	return n;
+}
+
+static bool lua_is_excluded_object_receiver(const std::string& receiver)
+{
+	size_t b = 0;
+	size_t e = receiver.size();
+	while (b < e && (receiver[b] == ' ' || receiver[b] == '\t')) ++b;
+	while (e > b && (receiver[e - 1] == ' ' || receiver[e - 1] == '\t')) --e;
+	std::string trimmed = receiver.substr(b, e - b);
+	if (trimmed == "level" || trimmed.find("level.") != std::string::npos || trimmed.find("db.") == 0)
+		return true;
+	return false;
+}
+
+static bool lua_rewrite_65534_code_segment(std::string& seg)
+{
+	if (seg.find("6553") == std::string::npos)
+		return false;
+
+	static const std::regex loopWithObjectInit(
+		R"((^|[\r\n])([ \t]*)for\s+([_a-zA-Z][_a-zA-Z0-9]*)\s*=\s*([01])\s*,\s*6553[45]\b\s*do([ \t]*[\r\n]+)[ \t]*local\s+([_a-zA-Z][_a-zA-Z0-9]*)\s*=\s*([^\r\n:]+):object\s*\(\s*\3\s*\))"
+	);
+	static const std::regex legacyLoop(
+		R"(\bfor\s+([_a-zA-Z][_a-zA-Z0-9]*)\s*=\s*([01])\s*,\s*6553[45]\b\s*do\b)"
+	);
+
+	bool replaced = false;
+
+	{
+		std::string out;
+		out.reserve(seg.size());
+		size_t last = 0;
+		for (auto it = std::sregex_iterator(seg.begin(), seg.end(), loopWithObjectInit), end = std::sregex_iterator(); it != end; ++it)
+		{
+			const std::smatch& m = *it;
+			if (lua_is_excluded_object_receiver(m[7].str()))
+				continue;
+			out.append(seg, last, (size_t)m.position() - last);
+			const char* helper = (m[4].str() == "0") ? "__alife_pairs" : "__alife_pairs_skip0";
+			out += m[1].str();
+			out += m[2].str();
+			out += "for ";
+			out += m[3].str();
+			out += ", ";
+			out += m[6].str();
+			out += " in ";
+			out += helper;
+			out += "(server_objects_registry) do";
+			out += m[5].str();
+			last = (size_t)m.position() + (size_t)m.length();
+			replaced = true;
+		}
+		if (replaced)
+		{
+			out.append(seg, last, seg.size() - last);
+			seg.swap(out);
+		}
+	}
+
+	if (seg.find("6553") != std::string::npos)
+	{
+		std::string out;
+		out.reserve(seg.size());
+		size_t last = 0;
+		bool local_replaced = false;
+		for (auto it = std::sregex_iterator(seg.begin(), seg.end(), legacyLoop), end = std::sregex_iterator(); it != end; ++it)
+		{
+			const std::smatch& m = *it;
+			out.append(seg, last, (size_t)m.position() - last);
+			const char* helper = (m[2].str() == "0") ? "__alife_pairs" : "__alife_pairs_skip0";
+			out += "for ";
+			out += m[1].str();
+			out += ", __alife_se_obj in ";
+			out += helper;
+			out += "(server_objects_registry) do";
+			last = (size_t)m.position() + (size_t)m.length();
+			local_replaced = true;
+		}
+		if (local_replaced)
+		{
+			out.append(seg, last, seg.size() - last);
+			seg.swap(out);
+			replaced = true;
+		}
+	}
+
+	return replaced;
+}
+
 static bool LuaReplace65534Loop(xr_string& script)
 {
 	if (script.find("6553") == xr_string::npos)
 		return false;
 
-	static const std::regex loopWithObjectInit0(
-		R"((^|[\r\n])([ \t]*)for\s+([_a-zA-Z][_a-zA-Z0-9]*)\s*=\s*0\s*,\s*6553[45]\b\s*do\s*[\r\n]+[ \t]*local\s+([_a-zA-Z][_a-zA-Z0-9]*)\s*=\s*[^\r\n]*:object\s*\(\s*\3\s*\)\s*(--[^\r\n]*)?)"
-	);
-	static const std::regex loopWithObjectInit1(
-		R"((^|[\r\n])([ \t]*)for\s+([_a-zA-Z][_a-zA-Z0-9]*)\s*=\s*1\s*,\s*6553[45]\b\s*do\s*[\r\n]+[ \t]*local\s+([_a-zA-Z][_a-zA-Z0-9]*)\s*=\s*[^\r\n]*:object\s*\(\s*\3\s*\)\s*(--[^\r\n]*)?)"
-	);
+	const size_t n = script.size();
+	xr_string result;
+	result.reserve(n + 64);
 
-	static const std::regex legacyLoop0(
-		R"(\bfor\s+([_a-zA-Z][_a-zA-Z0-9]*)\s*=\s*0\s*,\s*6553[45]\b\s*do\b)"
-	);
-	static const std::regex legacyLoop1(
-		R"(\bfor\s+([_a-zA-Z][_a-zA-Z0-9]*)\s*=\s*1\s*,\s*6553[45]\b\s*do\b)"
-	);
+	bool any_replaced = false;
+	size_t i = 0;
+	size_t code_start = 0;
 
-	bool replaced = false;
-
-	if (std::regex_search(script, loopWithObjectInit0))
+	auto flush_code = [&](size_t code_end)
 	{
-		script = std::regex_replace(
-			script,
-			loopWithObjectInit0,
-			"$1$2for $3, $4 in pairs(server_objects_registry or {}) do$5\n"
-		);
-		replaced = true;
-	}
+		if (code_end <= code_start)
+			return;
+		std::string seg(script.data() + code_start, code_end - code_start);
+		if (lua_rewrite_65534_code_segment(seg))
+			any_replaced = true;
+		result.append(seg.data(), seg.size());
+	};
 
-	if (std::regex_search(script, loopWithObjectInit1))
+	while (i < n)
 	{
-		script = std::regex_replace(
-			script,
-			loopWithObjectInit1,
-			"$1$2for $3, $4 in __alife_pairs_skip0(server_objects_registry) do$5\n"
-		);
-		replaced = true;
+		const char c = script[i];
+		if (c == '-' && i + 1 < n && script[i + 1] == '-')
+		{
+			flush_code(i);
+			size_t comment_start = i;
+			i += 2;
+			size_t eq_count = 0;
+			size_t open_len = lua_match_long_bracket_open(script, i, eq_count);
+			if (open_len > 0)
+			{
+				i = lua_skip_long_bracket(script, i + open_len, eq_count);
+			}
+			else
+			{
+				while (i < n && script[i] != '\n' && script[i] != '\r')
+					++i;
+			}
+			result.append(script.data() + comment_start, i - comment_start);
+			code_start = i;
+			continue;
+		}
+		if (c == '"' || c == '\'')
+		{
+			flush_code(i);
+			size_t str_start = i;
+			char quote = c;
+			++i;
+			while (i < n && script[i] != quote)
+			{
+				if (script[i] == '\\' && i + 1 < n)
+					i += 2;
+				else if (script[i] == '\n')
+					break;
+				else
+					++i;
+			}
+			if (i < n && script[i] == quote)
+				++i;
+			result.append(script.data() + str_start, i - str_start);
+			code_start = i;
+			continue;
+		}
+		if (c == '[')
+		{
+			size_t eq_count = 0;
+			size_t open_len = lua_match_long_bracket_open(script, i, eq_count);
+			if (open_len > 0)
+			{
+				flush_code(i);
+				size_t str_start = i;
+				i = lua_skip_long_bracket(script, i + open_len, eq_count);
+				result.append(script.data() + str_start, i - str_start);
+				code_start = i;
+				continue;
+			}
+		}
+		++i;
 	}
+	flush_code(n);
 
-	if (std::regex_search(script, legacyLoop0))
-	{
-		script = std::regex_replace(
-			script,
-			legacyLoop0,
-			"for $1, __alife_se_obj in pairs(server_objects_registry or {}) do"
-		);
-		replaced = true;
-	}
+	if (any_replaced)
+		script.swap(result);
 
-	if (std::regex_search(script, legacyLoop1))
-	{
-		script = std::regex_replace(
-			script,
-			legacyLoop1,
-			"for $1, __alife_se_obj in __alife_pairs_skip0(server_objects_registry) do"
-		);
-		replaced = true;
-	}
-
-	return replaced;
+	return any_replaced;
 }
 
 BOOL lua_65534_loop_replacement = TRUE;
@@ -1538,12 +1737,35 @@ bool CScriptStorage::object(LPCSTR identifier, int type)
 	lua_pushnil(lua());
 	while (lua_next(lua(), -2))
 	{
-		if ((lua_type(lua(), -1) == type) && !xr_strcmp(identifier, lua_tostring(lua(), -2)))
+		if (lua_type(lua(), -1) == type)
 		{
-			VERIFY(lua_gettop(lua()) >= 3);
-			lua_pop(lua(), 3);
-			VERIFY(lua_gettop(lua()) == start - 1);
-			return (true);
+			const int key_type = lua_type(lua(), -2);
+			if (key_type == LUA_TSTRING)
+			{
+				const char* key_str = lua_tostring(lua(), -2);
+				if (key_str && !xr_strcmp(identifier, key_str))
+				{
+					VERIFY(lua_gettop(lua()) >= 3);
+					lua_pop(lua(), 3);
+					VERIFY(lua_gettop(lua()) == start - 1);
+					return (true);
+				}
+			}
+			else if (key_type == LUA_TNUMBER)
+			{
+				// Copy numeric key before lua_tostring() so lua_next() key is not mutated in-place
+				lua_pushvalue(lua(), -2);
+				const char* key_str = lua_tostring(lua(), -1);
+				const bool matched = key_str && !xr_strcmp(identifier, key_str);
+				lua_pop(lua(), 1);
+				if (matched)
+				{
+					VERIFY(lua_gettop(lua()) >= 3);
+					lua_pop(lua(), 3);
+					VERIFY(lua_gettop(lua()) == start - 1);
+					return (true);
+				}
+			}
 		}
 		lua_pop(lua(), 1);
 	}
@@ -1716,12 +1938,11 @@ int CScriptStorage::error_log(LPCSTR format, ...)
 	va_start(marker, format);
 
 	LPCSTR S = "! [LUA][ERROR] ";
-	LPSTR S1;
 	string4096 S2;
 	xr_strcpy(S2, S);
-	S1 = S2 + xr_strlen(S);
+	size_t const prefix_len = xr_strlen(S);
 
-	int result = vsprintf(S1, format, marker);
+	int result = vsnprintf_s(S2 + prefix_len, sizeof(S2) - prefix_len, _TRUNCATE, format, marker);
 	va_end(marker);
 
 	Msg("%s", S2);

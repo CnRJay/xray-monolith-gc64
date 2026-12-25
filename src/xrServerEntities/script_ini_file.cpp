@@ -279,7 +279,19 @@ void CScriptIniFile::set_readonly(bool b)
 
 void CScriptIniFile::close()
 {
-	inherited::Destroy(this);
+	// Never destroy `this` directly: Lua-created/adopted ini_file objects are owned by Lua GC
+	// (calling Destroy() causes double-free/UAF), and system_ini()/game_ini() are global singletons.
+	if (this == pSettings)
+		return;
+#ifdef XRGAME_EXPORTS
+	if (this == pGameIni)
+		return;
+#endif
+	if (!inherited::m_flags.test(eReadOnly) && inherited::m_flags.test(eSaveAtEnd))
+	{
+		inherited::save_as();
+		inherited::m_flags.set(eSaveAtEnd, FALSE);
+	}
 }
 
 u32 CScriptIniFile::section_count()

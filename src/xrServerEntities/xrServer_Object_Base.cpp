@@ -51,7 +51,8 @@ u16 script_server_object_version()
 		initialized = true;
 		if (!pSettings->section_exist(script_section) || !pSettings->line_exist(script_section, current_version))
 			script_version = 0;
-		script_version = pSettings->r_u16(script_section, current_version);
+		else
+			script_version = pSettings->r_u16(script_section, current_version);
 	}
 	return (script_version);
 }

@@ -39,10 +39,10 @@ ObjectFactory::SERVER_BASE_CLASS* CObjectItemScript::server_object(LPCSTR sectio
 
 	try
 	{
-		::luabind::object* instance = 0;
+		::luabind::object instance;
 		try
 		{
-			instance = xr_new<::luabind::object>((::luabind::object)(m_server_creator(section)));
+			instance = (::luabind::object)(m_server_creator(section));
 		}
 		catch (const std::exception& e)
 		{
@@ -55,8 +55,7 @@ ObjectFactory::SERVER_BASE_CLASS* CObjectItemScript::server_object(LPCSTR sectio
 			return (0);
 		}
 		object = ::luabind::object_cast<ObjectFactory::SERVER_SCRIPT_BASE_CLASS*>(
-			*instance, ::luabind::adopt<::luabind::result>());
-		xr_delete(instance);
+			instance, ::luabind::adopt<::luabind::result>());
 	}
 	catch (const std::exception& e)
 	{

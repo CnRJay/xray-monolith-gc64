@@ -249,13 +249,15 @@ IC bool disk_vs_obb(const Fvector& diskC, const Fvector& diskN, float diskR, con
         return false; // Not touching disk
 
     Fvector closest = b.m_translate;
+    Fvector delta;
+    delta.sub(diskC, b.m_translate);
 
     for (int i = 0; i < 3; ++i)
     {
         const Fvector& axis = (&b.m_rotate.i)[i];
         float h = (&b.m_halfsize.x)[i];
 
-        float t = (closest.sub(diskC, closest).dotproduct(axis));
+        float t = delta.dotproduct(axis);
         t = clampr(t, -h, h);
         closest.mad(axis, t);
     }
@@ -327,7 +329,18 @@ IC bool intersect(const Fcylinder& c, const Fobb& b)
     if (disk_vs_obb(cap0, nAxis, c.m_radius, b)) return true;
     if (disk_vs_obb(cap1, nAxis, c.m_radius, b)) return true;
 
-    return true;
+    // Test cross-section disk at the OBB center's clamped projection along the cylinder axis
+    // so an OBB intersecting the cylinder interior/mantle between caps still returns true,
+    // while an OBB radially outside the cylinder returns false.
+    Fvector rel;
+    rel.sub(b.m_translate, c.m_center);
+    float halfH = 0.5f * c.m_height;
+    float s = clampr(rel.dotproduct(nAxis), -halfH, halfH);
+    Fvector sliceC;
+    sliceC.mad(c.m_center, nAxis, s);
+    if (disk_vs_obb(sliceC, nAxis, c.m_radius, b)) return true;
+
+    return false;
 }
 
 IC bool intersect(const Fobb& b, const Fcylinder& c)

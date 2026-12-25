@@ -220,7 +220,7 @@ void CSpecificCharacter::load_shared(LPCSTR)
 	int classes_num = pXML->GetNodesNum(pXML->GetLocalRoot(), "class");
 	for (int i = 0; i < classes_num; i++)
 	{
-		LPCSTR char_class = pXML->Read("class", 0, "");
+		LPCSTR char_class = pXML->Read("class", i, "");
 		if (char_class)
 		{
 			char* buf_str = xr_strdup(char_class);
