@@ -115,18 +115,24 @@ static class svp_env_binder : public R_constant_setup
 		Fvector sun_dir{ 0.f, -1.f, 0.f };
 		Fvector sun_color{ 0.f, 0.f, 0.f };
 		float rain_density = 0.f;
+		float sky_open = 1.f;
 		if (on_rt && Device.m_rt_env.valid)
 		{
 			sun_dir = Device.m_rt_env.sun_dir;
 			sun_color = Device.m_rt_env.sun_color;
 			rain_density = Device.m_rt_env.rain_density;
+			sky_open = Device.m_rt_env.sky_open;
 		}
-		else if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
+		else if (g_pGamePersistent)
 		{
-			CEnvDescriptor& desc = *g_pGamePersistent->Environment().CurrentEnv;
-			sun_dir = desc.sun_dir;
-			sun_color = desc.sun_color;
-			rain_density = desc.rain_density;
+			sky_open = g_pGamePersistent->Environment().sky_open;
+			if (g_pGamePersistent->Environment().CurrentEnv)
+			{
+				CEnvDescriptor& desc = *g_pGamePersistent->Environment().CurrentEnv;
+				sun_dir = desc.sun_dir;
+				sun_color = desc.sun_color;
+				rain_density = desc.rain_density;
+			}
 		}
 		const Fvector& fwd = Device.m_SecondViewport.svp_fwd;
 		const float svp_fov = on_rt ? Device.m_rt_view.svp_fov : Device.m_SecondViewport.svp_fov;
@@ -156,7 +162,6 @@ static class svp_env_binder : public R_constant_setup
 		extern int ps_r__svp_autoflip;
 		float rain = (ps_r__svp_rain_optic > 0.f) ? rain_density * ps_r__svp_rain_optic : 0.f;
 		// no fresh drops land on the glass under a roof, same 0.1..0.25 cover range the rain scripts use
-		const float sky_open = g_pGamePersistent ? g_pGamePersistent->Environment().sky_open : 1.f;
 		const float open = clampr((sky_open - 0.1f) / 0.15f, 0.f, 1.f);
 		rain *= open * open * (3.f - 2.f * open);
 		// debug forces the droplets in any weather, the value stands in for the density product

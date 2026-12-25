@@ -545,6 +545,7 @@ public:
 		float rain_density = 0.f;
 		Fvector3 rain_color{ 1.f, 1.f, 1.f };
 		float wetness_factor = 0.f;
+		float sky_open = 1.f;
 		float game_time = 0.f;
 		float wind_direction = 0.f;
 		float wind_velocity = 0.f;

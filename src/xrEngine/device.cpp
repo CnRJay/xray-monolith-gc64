@@ -595,6 +595,7 @@ void CRenderDevice::SnapshotRenderFrame()
 			m_rt_env.bloom_sky_intensity = desc.bloom_sky_intensity;
 		}
 		m_rt_env.wetness_factor = env.wetness_factor;
+		m_rt_env.sky_open = env.sky_open;
 		m_rt_env.wind_strength_factor = env.wind_strength_factor;
 		m_rt_env.game_time = env.GetGameTime();
 		m_rt_env.wind_anim = env.wind_anim;
