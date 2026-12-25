@@ -2030,7 +2030,8 @@ void CRender::render_forward()
 		}
 		//	Igor: we don't want to render old lods on next frame.
 		GMBase.r_dsgraph_render_static(1, fwd_clear); // normal level, secondary priority
-		CParticlesAsync::Wait();
+		if (!CRenderThread::IsOnRenderThread())
+			CParticlesAsync::Wait();
 		const bool busFwd = (Target == TargetMain) && GMBase.bus_mask_runs();
 		if (busFwd) GMBase.r_dsgraph_bus_keep_forward();
 		GMBase.r_dsgraph_render_dynamic(1, fwd_clear);

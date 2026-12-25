@@ -4,6 +4,7 @@
 #include "../Include/xrRender/ParticleCustom.h"
 #include "../Include/xrRender/RenderVisual.h"
 #include "../xrEngine/IGame_Persistent.h"
+#include "../xrEngine/RenderThread.h"
 #include <tbb/parallel_for.h>
 #include <tbb/blocked_range.h>
 
@@ -91,6 +92,13 @@ void CParticlesAsync::Start()
 
 void CParticlesAsync::Wait()
 {
+	// In decoupled mode (r__mt_decouple 1), Frame N-1 particles already completed during
+	// ExtractFrame() on the Main Thread; m_async_pending may already be armed by Frame N's
+	// FrameMove() before its PreRenderThread() is launched (waiting here would AB-BA deadlock
+	// against the Main Thread blocked in FlushRenderThread()).
+	if (CRenderThread::IsOnRenderThread())
+		return;
+
 	if (!Instance.m_async_pending.load(std::memory_order_acquire) &&
 		!Instance.IsStarted.load(std::memory_order_acquire))
 		return;
