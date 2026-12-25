@@ -463,7 +463,7 @@ void CPHShellSplitterHolder::PhDataUpdate(dReal step)
 			{
 				CPHElement* element = m_pShell->elements[i->m_element];
 				dBodyID body = element->get_body(); //!element->EnabledStateOnStep()
-				if (!dBodyIsEnabled(body)) return; //
+				if (!body || !dBodyIsEnabled(body)) continue; //
 				i->m_breaked = (element->FracturesHolder()->PhDataUpdate(element)) || i->m_breaked;
 				break;
 			}
