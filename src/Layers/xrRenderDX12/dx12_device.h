@@ -71,7 +71,8 @@ namespace xrDX12
 		uint64_t                   GetPendingAsyncFence() const { return m_pendingAsyncFence; }
 		bool                       HasDirectWaitedFor(uint64_t asyncFence) const { return asyncFence <= m_directWaitedAsyncFence; }
 		uint32_t                   GetLastFrameAsyncDispatches() const { return m_lastFrameAsyncDispatches; }
-		void                       NoteAsyncComputeDispatch() { ++m_asyncDispatchesThisFrame; }
+		void                       NoteAsyncComputeDispatch() { m_asyncDispatchesThisFrame.fetch_add(1, std::memory_order_relaxed); }
+		ID3D12GraphicsCommandList* GetComputeCmdList() const { return m_computeCmdList.Get(); }
 
 		// Non-blocking Copy Queue batch pool (used by CTextureStreamerDX12 for zero-stall DMA uploads)
 		static constexpr uint32_t  kCopyBatchSlots = 4;
@@ -136,6 +137,8 @@ namespace xrDX12
 		uint64_t                   GetGlobalFrameNumber() const { return m_globalFrameNumber; }
 		uint64_t                   GetCurrentFrameFenceTarget() const;
 		uint64_t                   GetSafeReclaimFence() const;
+		uint64_t                   GetFrameSlotFence(uint32_t slot) const { return (slot < kMaxFramesInFlight) ? m_frameFenceValues[slot].load(std::memory_order_acquire) : 0; }
+		uint64_t                   GetFrameSlotTarget(uint32_t slot) const { return (slot < kMaxFramesInFlight) ? m_frameFenceTargets[slot].load(std::memory_order_acquire) : 0; }
 		const SDeviceCapabilities& GetCaps() const { return m_caps; }
 		const DXGI_ADAPTER_DESC3&  GetAdapterDesc() const { return m_adapterDesc; }
 
@@ -230,7 +233,7 @@ namespace xrDX12
 		uint64_t                                            m_pendingAsyncFence = 0;
 		uint64_t                                            m_directWaitedAsyncFence = 0; // newest async fence Direct already waits on
 		bool                                                m_asyncComputeOpen = false;
-		uint32_t                                            m_asyncDispatchesThisFrame = 0;
+		std::atomic<uint32_t>                               m_asyncDispatchesThisFrame{ 0 };
 		uint32_t                                            m_lastFrameAsyncDispatches = 0;
 
 		// Non-blocking Copy Queue DMA batch ring

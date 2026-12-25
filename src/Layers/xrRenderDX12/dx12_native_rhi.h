@@ -45,6 +45,7 @@ namespace xrDX12
 			uint32_t mipLevels, bool allowUav, uint64_t& outAlignment);
 
 		void TransitionTo(ID3D12GraphicsCommandList* cmd, D3D12_RESOURCE_STATES target);
+		void BeginAliasedUse(ID3D12GraphicsCommandList* cmd);
 		void TransitionSubresource(ID3D12GraphicsCommandList* cmd, uint32_t subresource,
 			D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after);
 		void SetTrackedState(D3D12_RESOURCE_STATES state) { m_state = state; }

@@ -899,7 +899,7 @@ void CNativeGraphics::DispatchContactShadows(CDx12RenderTarget* posRt, CDx12Rend
 	// Pass 1: Hi-Z Contact Shadow raymarch
 	{
 		if (m_contactRawTex.IsPlaced())
-			CDx12Device::Instance().QueueAliasingBarrier(CDx12Device::Instance().GetCommandList(), nullptr, m_contactRawTex.GetResource());
+			m_contactRawTex.BeginAliasedUse(CDx12Device::Instance().GetCommandList());
 		SSrvBind srvs[4] = {
 			SSrvBind::FromTex2D(m_hizTex),
 			SSrvBind::FromRT(posRt),
@@ -934,9 +934,12 @@ void CNativeGraphics::DispatchContactShadows(CDx12RenderTarget* posRt, CDx12Rend
 
 void CNativeGraphics::PrepareAsyncGTAO(ID3D12GraphicsCommandList* directCmd)
 {
-	const D3D12_RESOURCE_STATES srvAll = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-	m_hizTex.TransitionTo(directCmd, srvAll);
-	m_gtaoResolvedTex[m_gtaoCurrentIdx].TransitionTo(directCmd, srvAll);
+	// On legacy barrier fallback, PIXEL_SHADER_RESOURCE is invalid on D3D12_COMMAND_LIST_TYPE_COMPUTE queues
+	const D3D12_RESOURCE_STATES srvState = CDx12Device::Instance().IsEnhancedBarriersActive()
+		? (D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+		: D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+	m_hizTex.TransitionTo(directCmd, srvState);
+	m_gtaoResolvedTex[m_gtaoCurrentIdx].TransitionTo(directCmd, srvState);
 	m_gtaoResolvedTex[1u - m_gtaoCurrentIdx].TransitionTo(directCmd, D3D12_RESOURCE_STATE_COMMON);
 	m_gtaoRawTex.TransitionTo(directCmd, D3D12_RESOURCE_STATE_COMMON);
 }
@@ -1224,9 +1227,9 @@ void CNativeGraphics::DispatchSSR(CDx12RenderTarget* posRt, CDx12RenderTarget* d
 	{
 		if (m_ssrRawTex.IsPlaced())
 		{
-			auto& dev = CDx12Device::Instance();
-			dev.QueueAliasingBarrier(dev.GetCommandList(), nullptr, m_ssrRawTex.GetResource());
-			dev.QueueAliasingBarrier(dev.GetCommandList(), nullptr, m_ssrMetaTex.GetResource());
+			ID3D12GraphicsCommandList* cmd = CDx12Device::Instance().GetCommandList();
+			m_ssrRawTex.BeginAliasedUse(cmd);
+			m_ssrMetaTex.BeginAliasedUse(cmd);
 		}
 		const bool hasWgiIbl = (wgiSpecCb.IsValid() && wgiClip0Bind.srv.IsValid() && wgiClip1Bind.srv.IsValid() && !isSVP);
 		SSrvBind srvs[11] = {
@@ -1307,7 +1310,14 @@ void CNativeGraphics::DispatchAndApplyTAA(CDx12RenderTarget* sceneRt, CDx12Rende
 		float jx = 0.0f, jy = 0.0f;
 		if (ps_r4_upscaler == 1)
 			GetNativeTaaJitterPx(f, jx, jy);
-		else
+		else if (ps_r4_upscaler == 3 && RImplementation.o.dx10_msaa == 0 &&
+			CNativeUpscalerManager::Instance().IsHardwareUpscalerActive(ps_r4_upscaler))
+		{
+			const u32 dispW = (RImplementation.TargetMain && RImplementation.TargetMain->DisplayWidth > 0)
+				? RImplementation.TargetMain->DisplayWidth : width;
+			GetFsr3JitterPx(f, width, dispW, jx, jy);
+		}
+		else if (ps_r4_upscaler >= 2)
 			GetUpscalerHalton16Px(f, jx, jy);
 		jitterU = jx / float(_max(width, 1u));
 		jitterV = -jy / float(_max(height, 1u));
@@ -1377,13 +1387,12 @@ void CNativeGraphics::DispatchAndExportBloom(CDx12RenderTarget* sceneRt, CDx12Re
 	// 1. 6-Mip 13-tap Jimenez + Karis Downsample Pyramid (1/2 -> 1/64)
 	if (m_bloomDownTex[0].IsPlaced())
 	{
-		auto& dev = CDx12Device::Instance();
-		ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
+		ID3D12GraphicsCommandList* cmd = CDx12Device::Instance().GetCommandList();
 		for (u32 m = 0; m < BLOOM_MIPS; ++m)
 		{
-			dev.QueueAliasingBarrier(cmd, nullptr, m_bloomDownTex[m].GetResource());
+			m_bloomDownTex[m].BeginAliasedUse(cmd);
 			if (m < BLOOM_MIPS - 1)
-				dev.QueueAliasingBarrier(cmd, nullptr, m_bloomUpTex[m].GetResource());
+				m_bloomUpTex[m].BeginAliasedUse(cmd);
 		}
 	}
 	for (u32 m = 0; m < BLOOM_MIPS; ++m)

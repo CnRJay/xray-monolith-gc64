@@ -15,12 +15,12 @@ namespace xrDX12
 		};
 
 		static SEnhancedMapping MapLegacyStateToEnhanced(
-			D3D12_RESOURCE_STATES state, bool isBuffer, bool isDepth, bool isComputeQueue, bool isBefore)
+			D3D12_RESOURCE_STATES state, bool isBuffer, bool isDepth, bool isComputeQueue, bool /*isBefore*/, bool allowRaytracingSync)
 		{
 			// Exact D3D12 Enhanced Barrier mapping for legacy-created & placed resources.
 			// Key validation invariants:
 			//  - Compute queues must never reference PIXEL_SHADING / RENDER_TARGET / DEPTH_STENCIL / ALL_SHADING.
-			//  - COMMON/PRESENT uses SYNC_NONE + ACCESS_NO_ACCESS when target (Present), or SYNC_ALL + ACCESS_COMMON when source.
+			//  - COMMON/PRESENT uses SYNC_ALL + ACCESS_COMMON so legacy-barrier SDK interop has zero hazards.
 			//  - Buffers ignore layout completely (mapped to D3D12_BUFFER_BARRIER).
 			if (state == D3D12_RESOURCE_STATE_COMMON) // == D3D12_RESOURCE_STATE_PRESENT
 			{
@@ -29,6 +29,43 @@ namespace xrDX12
 				// same command list never triggers D3D12 ID=1417 (access after SYNC_NONE).
 				return { isComputeQueue ? D3D12_BARRIER_SYNC_COMPUTE_SHADING : D3D12_BARRIER_SYNC_ALL,
 						 D3D12_BARRIER_ACCESS_COMMON,
+						 D3D12_BARRIER_LAYOUT_COMMON };
+			}
+
+			// Must precede SRV bitmask check because D3D12_RESOURCE_STATE_GENERIC_READ includes
+			// PIXEL_SHADER_RESOURCE and NON_PIXEL_SHADER_RESOURCE bits.
+			if (state == D3D12_RESOURCE_STATE_GENERIC_READ)
+			{
+				if (isBuffer)
+				{
+					D3D12_BARRIER_SYNC sync = isComputeQueue
+						? (D3D12_BARRIER_SYNC_COMPUTE_SHADING | D3D12_BARRIER_SYNC_EXECUTE_INDIRECT | D3D12_BARRIER_SYNC_COPY)
+						: (D3D12_BARRIER_SYNC_ALL_SHADING | D3D12_BARRIER_SYNC_INDEX_INPUT | D3D12_BARRIER_SYNC_EXECUTE_INDIRECT | D3D12_BARRIER_SYNC_COPY);
+					if (allowRaytracingSync && !isComputeQueue)
+						sync |= D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE;
+					const D3D12_BARRIER_ACCESS acc = isComputeQueue
+						? (D3D12_BARRIER_ACCESS_CONSTANT_BUFFER | D3D12_BARRIER_ACCESS_SHADER_RESOURCE | D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT | D3D12_BARRIER_ACCESS_COPY_SOURCE)
+						: (D3D12_BARRIER_ACCESS_VERTEX_BUFFER | D3D12_BARRIER_ACCESS_CONSTANT_BUFFER | D3D12_BARRIER_ACCESS_INDEX_BUFFER | D3D12_BARRIER_ACCESS_SHADER_RESOURCE | D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT | D3D12_BARRIER_ACCESS_COPY_SOURCE);
+					return { sync, acc, D3D12_BARRIER_LAYOUT_COMMON };
+				}
+				return { isComputeQueue ? (D3D12_BARRIER_SYNC_COMPUTE_SHADING | D3D12_BARRIER_SYNC_COPY)
+										: (D3D12_BARRIER_SYNC_ALL_SHADING | D3D12_BARRIER_SYNC_COPY),
+						 D3D12_BARRIER_ACCESS_SHADER_RESOURCE | D3D12_BARRIER_ACCESS_COPY_SOURCE,
+						 (isDepth && !isComputeQueue) ? D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ : D3D12_BARRIER_LAYOUT_GENERIC_READ };
+			}
+
+			if (state == D3D12_RESOURCE_STATE_INDEX_BUFFER)
+			{
+				return { D3D12_BARRIER_SYNC_INDEX_INPUT,
+						 D3D12_BARRIER_ACCESS_INDEX_BUFFER,
+						 D3D12_BARRIER_LAYOUT_COMMON };
+			}
+
+			if (state == D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER)
+			{
+				return { isComputeQueue ? D3D12_BARRIER_SYNC_COMPUTE_SHADING : D3D12_BARRIER_SYNC_ALL_SHADING,
+						 isComputeQueue ? D3D12_BARRIER_ACCESS_CONSTANT_BUFFER
+										: (D3D12_BARRIER_ACCESS_VERTEX_BUFFER | D3D12_BARRIER_ACCESS_CONSTANT_BUFFER),
 						 D3D12_BARRIER_LAYOUT_COMMON };
 			}
 
@@ -125,6 +162,9 @@ namespace xrDX12
 						sync |= D3D12_BARRIER_SYNC_PIXEL_SHADING;
 					if (state & D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)
 						sync |= D3D12_BARRIER_SYNC_NON_PIXEL_SHADING;
+					// Include BLAS build sync for buffers in NON_PIXEL_SHADER_RESOURCE on DXR-capable devices
+					if (isBuffer && allowRaytracingSync && (state & D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+						sync |= D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE;
 				}
 				// D3D12 Enhanced Barriers spec: SHADER_RESOURCE access requires LAYOUT_SHADER_RESOURCE
 				// (even for depth/stencil textures; LAYOUT_DEPTH_STENCIL_READ is incompatible with ACCESS_SHADER_RESOURCE).
@@ -132,14 +172,6 @@ namespace xrDX12
 					? D3D12_BARRIER_LAYOUT_COMMON
 					: D3D12_BARRIER_LAYOUT_SHADER_RESOURCE;
 				return { sync, D3D12_BARRIER_ACCESS_SHADER_RESOURCE, lay };
-			}
-
-			if (state == D3D12_RESOURCE_STATE_GENERIC_READ)
-			{
-				return { isComputeQueue ? (D3D12_BARRIER_SYNC_COMPUTE_SHADING | D3D12_BARRIER_SYNC_COPY)
-										: D3D12_BARRIER_SYNC_ALL,
-						 D3D12_BARRIER_ACCESS_COMMON,
-						 (isDepth && !isComputeQueue) ? D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ : D3D12_BARRIER_LAYOUT_GENERIC_READ };
 			}
 
 			return { isComputeQueue ? D3D12_BARRIER_SYNC_COMPUTE_SHADING : D3D12_BARRIER_SYNC_ALL,
@@ -244,7 +276,8 @@ namespace xrDX12
 		ID3D12GraphicsCommandList* cmd,
 		ID3D12GraphicsCommandList7* cmd7,
 		bool allowEnhanced,
-		bool isComputeQueue)
+		bool isComputeQueue,
+		bool allowRaytracingSync)
 	{
 		if (!cmd || m_pending.empty())
 		{
@@ -319,26 +352,53 @@ namespace xrDX12
 				hasAliasingGlobal = false;
 			};
 
+			bool aliasingGlobalEmittedForRun = false;
 			for (const auto& p : m_pending)
 			{
 				if (p.kind == EKind::Aliasing)
 				{
-					// Flush any prior barriers, then emit global execution+cache flush for aliased placed resources
-					// without ever falling back to legacy barriers (avoids Enhanced/Legacy layout mixing ID=1350).
-					if (texCount > 0 || bufCount > 0 || hasUavGlobal)
+					// Flush any prior barriers once per contiguous aliasing run, emit global execution+cache flush
+					// for aliased placed resources, then re-initialize each newly activated texture layout via
+					// UNDEFINED -> COMMON with D3D12_TEXTURE_BARRIER_FLAG_DISCARD (per D3D12 Enhanced Barriers spec).
+					if (!aliasingGlobalEmittedForRun)
+					{
+						if (texCount > 0 || bufCount > 0 || hasUavGlobal)
+							flushEnhancedChunk();
+						hasAliasingGlobal = true;
 						flushEnhancedChunk();
-					hasAliasingGlobal = true;
-					flushEnhancedChunk();
+						aliasingGlobalEmittedForRun = true;
+					}
+					if (p.resAfter != nullptr)
+					{
+						if (texCount >= 64)
+							flushEnhancedChunk();
+						D3D12_TEXTURE_BARRIER& tb = texBarriers[texCount++];
+						tb.SyncBefore = D3D12_BARRIER_SYNC_NONE;
+						tb.SyncAfter = isComputeQueue ? D3D12_BARRIER_SYNC_COMPUTE_SHADING : D3D12_BARRIER_SYNC_ALL;
+						tb.AccessBefore = D3D12_BARRIER_ACCESS_NO_ACCESS;
+						tb.AccessAfter = D3D12_BARRIER_ACCESS_COMMON;
+						tb.LayoutBefore = D3D12_BARRIER_LAYOUT_UNDEFINED;
+						tb.LayoutAfter = D3D12_BARRIER_LAYOUT_COMMON;
+						tb.pResource = p.resAfter;
+						tb.Subresources.IndexOrFirstMipLevel = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+						tb.Subresources.NumMipLevels = 0;
+						tb.Subresources.FirstArraySlice = 0;
+						tb.Subresources.NumArraySlices = 0;
+						tb.Subresources.FirstPlane = 0;
+						tb.Subresources.NumPlanes = 0;
+						tb.Flags = D3D12_TEXTURE_BARRIER_FLAG_DISCARD;
+					}
 					continue;
 				}
+				aliasingGlobalEmittedForRun = false;
 				if (p.kind == EKind::Uav)
 				{
 					hasUavGlobal = true;
 					continue;
 				}
 
-				const auto mb = MapLegacyStateToEnhanced(p.before, p.isBuffer, p.isDepth, isComputeQueue, true);
-				const auto ma = MapLegacyStateToEnhanced(p.after, p.isBuffer, p.isDepth, isComputeQueue, false);
+				const auto mb = MapLegacyStateToEnhanced(p.before, p.isBuffer, p.isDepth, isComputeQueue, true, allowRaytracingSync);
+				const auto ma = MapLegacyStateToEnhanced(p.after, p.isBuffer, p.isDepth, isComputeQueue, false, allowRaytracingSync);
 
 				if (p.isBuffer)
 				{

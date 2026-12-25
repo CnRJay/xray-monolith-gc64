@@ -70,7 +70,8 @@ namespace xrDX12
 			ID3D12GraphicsCommandList* cmd,
 			ID3D12GraphicsCommandList7* cmd7 = nullptr,
 			bool allowEnhanced = false,
-			bool isComputeQueue = false);
+			bool isComputeQueue = false,
+			bool allowRaytracingSync = false);
 
 		void DiscardPending() { m_pending.clear(); }
 
