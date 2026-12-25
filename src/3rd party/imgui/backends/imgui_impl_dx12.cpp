@@ -444,15 +444,22 @@ static void ImGui_ImplDX12_CreateFontsTexture()
         fence->Release();
         uploadBuffer->Release();
 
+        // Re-allocate font SRV descriptor if it was freed by InvalidateDeviceObjects()
+        if (font_tex->hFontSrvCpuDescHandle.ptr == 0 && bd->InitInfo.SrvDescriptorAllocFn != nullptr)
+            bd->InitInfo.SrvDescriptorAllocFn(&bd->InitInfo, &font_tex->hFontSrvCpuDescHandle, &font_tex->hFontSrvGpuDescHandle);
+
         // Create texture view
-        D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc;
-        ZeroMemory(&srvDesc, sizeof(srvDesc));
-        srvDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-        srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-        srvDesc.Texture2D.MipLevels = desc.MipLevels;
-        srvDesc.Texture2D.MostDetailedMip = 0;
-        srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-        bd->pd3dDevice->CreateShaderResourceView(pTexture, &srvDesc, font_tex->hFontSrvCpuDescHandle);
+        if (font_tex->hFontSrvCpuDescHandle.ptr != 0)
+        {
+            D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc;
+            ZeroMemory(&srvDesc, sizeof(srvDesc));
+            srvDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            srvDesc.Texture2D.MipLevels = desc.MipLevels;
+            srvDesc.Texture2D.MostDetailedMip = 0;
+            srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            bd->pd3dDevice->CreateShaderResourceView(pTexture, &srvDesc, font_tex->hFontSrvCpuDescHandle);
+        }
         SafeRelease(font_tex->pTextureResource);
         font_tex->pTextureResource = pTexture;
     }
@@ -705,10 +712,15 @@ void    ImGui_ImplDX12_InvalidateDeviceObjects()
     SafeRelease(bd->pRootSignature);
     SafeRelease(bd->pPipelineState);
 
-    // Free SRV descriptor used by texture
+    // Free SRV descriptor used by texture and clear handles so CreateFontsTexture re-allocates cleanly
     ImGuiIO& io = ImGui::GetIO();
     ImGui_ImplDX12_Texture* font_tex = &bd->FontTexture;
-    bd->InitInfo.SrvDescriptorFreeFn(&bd->InitInfo, font_tex->hFontSrvCpuDescHandle, font_tex->hFontSrvGpuDescHandle);
+    if (font_tex->hFontSrvCpuDescHandle.ptr != 0 && bd->InitInfo.SrvDescriptorFreeFn != nullptr)
+    {
+        bd->InitInfo.SrvDescriptorFreeFn(&bd->InitInfo, font_tex->hFontSrvCpuDescHandle, font_tex->hFontSrvGpuDescHandle);
+        font_tex->hFontSrvCpuDescHandle.ptr = 0;
+        font_tex->hFontSrvGpuDescHandle.ptr = 0;
+    }
     SafeRelease(font_tex->pTextureResource);
     io.Fonts->SetTexID(0); // We copied bd->hFontSrvGpuDescHandle to io.Fonts->TexID so let's clear that as well.
 

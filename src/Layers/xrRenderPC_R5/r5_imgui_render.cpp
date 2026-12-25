@@ -63,6 +63,31 @@ void dxImGuiRenderR5::Render(ImDrawData* data)
 	if (!dev.IsFrameActive())
 		return;
 
+	// Rebuild ImGui DX12 PSO & font atlas if live HDR10 toggle changed backbuffer format
+	if (dev.GetBackBufferFormat() != m_rtvFormat)
+	{
+		const ImTextureID oldTexId = ImGui::GetIO().Fonts ? ImGui::GetIO().Fonts->TexID : 0;
+		ImGui_ImplDX12_Shutdown();
+		m_initialized = InitBackend();
+		if (!m_initialized || !ImGui_ImplDX12_CreateDeviceObjects())
+			return;
+		const ImTextureID newTexId = ImGui::GetIO().Fonts ? ImGui::GetIO().Fonts->TexID : 0;
+		if (oldTexId != 0 && newTexId != 0 && oldTexId != newTexId)
+		{
+			for (int i = 0; i < data->CmdListsCount; ++i)
+			{
+				if (ImDrawList* dl = data->CmdLists[i])
+				{
+					for (int c = 0; c < dl->CmdBuffer.Size; ++c)
+					{
+						if (dl->CmdBuffer[c].TextureId == oldTexId)
+							dl->CmdBuffer[c].TextureId = newTexId;
+					}
+				}
+			}
+		}
+	}
+
 	ID3D12GraphicsCommandList* cmd = dev.GetCommandList();
 	if (!cmd)
 		return;
@@ -115,16 +140,11 @@ void dxImGuiRenderR5::RenderCaptured()
 	Render(&m_capturedData);
 }
 
-void dxImGuiRenderR5::OnDeviceCreate(ImGuiContext* context)
+bool dxImGuiRenderR5::InitBackend()
 {
-	ImGui::SetAllocatorFunctions(
-		[](size_t size, void* /*user_data*/) { return xr_malloc(size); },
-		[](void* ptr, void* /*user_data*/) { xr_free(ptr); });
-	ImGui::SetCurrentContext(context);
-
 	auto& dev = xrDX12::CDx12Device::Instance();
 	if (!dev.IsCreated())
-		return;
+		return false;
 
 	ImGui_ImplDX12_InitInfo initInfo{};
 	initInfo.Device = dev.GetDevice();
@@ -136,7 +156,19 @@ void dxImGuiRenderR5::OnDeviceCreate(ImGuiContext* context)
 	initInfo.SrvDescriptorAllocFn = ImGuiSrvAlloc;
 	initInfo.SrvDescriptorFreeFn = ImGuiSrvFree;
 
-	m_initialized = ImGui_ImplDX12_Init(&initInfo);
+	const bool ok = ImGui_ImplDX12_Init(&initInfo);
+	m_rtvFormat = ok ? initInfo.RTVFormat : DXGI_FORMAT_UNKNOWN;
+	return ok;
+}
+
+void dxImGuiRenderR5::OnDeviceCreate(ImGuiContext* context)
+{
+	ImGui::SetAllocatorFunctions(
+		[](size_t size, void* /*user_data*/) { return xr_malloc(size); },
+		[](void* ptr, void* /*user_data*/) { xr_free(ptr); });
+	ImGui::SetCurrentContext(context);
+
+	m_initialized = InitBackend();
 }
 
 void dxImGuiRenderR5::OnDeviceDestroy()
@@ -147,6 +179,7 @@ void dxImGuiRenderR5::OnDeviceDestroy()
 		xrDX12::CDx12Device::Instance().FlushAllQueues();
 		ImGui_ImplDX12_Shutdown();
 		m_initialized = false;
+		m_rtvFormat = DXGI_FORMAT_UNKNOWN;
 	}
 }
 
@@ -162,6 +195,18 @@ void dxImGuiRenderR5::OnDeviceResetBegin()
 
 void dxImGuiRenderR5::OnDeviceResetEnd()
 {
-	if (m_initialized)
+	if (!m_initialized)
+		return;
+	auto& dev = xrDX12::CDx12Device::Instance();
+	if (dev.GetBackBufferFormat() != m_rtvFormat)
+	{
+		ImGui_ImplDX12_Shutdown();
+		m_initialized = InitBackend();
+		if (m_initialized)
+			ImGui_ImplDX12_CreateDeviceObjects();
+	}
+	else
+	{
 		ImGui_ImplDX12_CreateDeviceObjects();
+	}
 }
