@@ -23,6 +23,7 @@
 #include "r4_fsr3.h"
 #include "r4_texture_streamer.h"
 #include "r4_meshlet_culler.h"
+#include "../xrRenderDX10/3DFluid/dx103DFluidManager.h"
 #include "../../xrEngine/shader_bus.h"
 
 // Mirror 3DSS v5+ Shader Bus lanes into legacy C++ s3ds_param_* / markswitch_* globals
@@ -295,7 +296,7 @@ void CRender::EnsureMainRenderScale()
 
 	u32 renderW = dispW;
 	u32 renderH = dispH;
-	if (o.dx10_msaa == 0)
+	if (ps_r4_native_graphics != 0 && o.dx10_msaa == 0)
 	{
 		CNativeUpscalerManager::Instance().ComputeOptimalRenderExtent(
 			ps_r4_upscaler, ps_r4_upscaler_quality, dispW, dispH, renderW, renderH);
@@ -354,11 +355,25 @@ void CRender::EnsureMainRenderScale()
 	Target = TargetMain;
 	TargetMain->SetActive(true);
 	TargetMain->SwitchToDisplayResolution();
+	FluidManager.SetScreenSize(renderW, renderH);
 }
+
+extern void svp_flush_rt_published();
 
 void CRender::ExtractFrame()
 {
 	PROF_EVENT("CRender::ExtractFrame", PROF_CAT(Visibility));
+
+	svp_flush_rt_published();
+	CDSGraphManager::bus_live_bits = ShaderBus::mask_live_bits(&CDSGraphManager::bus_layer_bits, &CDSGraphManager::bus_hidden_bits, &CDSGraphManager::bus_forward_bits);
+	GMBase.bus_mask_on = CDSGraphManager::bus_live_bits && Target && Target->rt_bus_mask && !Device.m_SecondViewport.IsSVPFrame();
+	if (!GMBase.bus_mask_on || !Target || !Target->rt_bus_mask_layer)
+		CDSGraphManager::bus_layer_bits = 0;
+	if (!GMBase.bus_mask_on || !Target || !Target->rt_bus_cover_mask)
+	{
+		CDSGraphManager::bus_hidden_bits = 0;
+		CDSGraphManager::bus_forward_bits = 0;
+	}
 
 	SyncS3DSFromShaderBus();
 	EnsureMainRenderScale();
@@ -546,7 +561,11 @@ void CRender::ExtractFrame()
 	}
 
 	if (svp)
+	{
 		EnsureTargetSVP();
+		if (!TargetSVP)
+			svp = false;
+	}
 	else if (Device.true_pip_on && TargetMain && !TargetMain->m_scope_shaders_ready
 		&& (!GMBase.RGraph.mapScopeHUDSorted.empty() || !GMBase.RGraph.mapReflexHUDSorted.empty() || scope_debug))
 		TargetMain->EnsureScopeShaders();
@@ -656,6 +675,8 @@ void CRender::RenderSubmit()
 		{
 			if (TargetMain && TargetMain->m_native_gfx)
 				TargetMain->m_native_gfx->InvalidateHistory(true);
+			if (TargetMain && TargetMain->m_froxels)
+				TargetMain->m_froxels->InvalidateHistory();
 			if (jumpDistSq > 10000.0f)
 				CTextureStreamer::Instance().NotifyCameraTeleport(Device.m_rt_view.dwFrame);
 		}
@@ -663,8 +684,11 @@ void CRender::RenderSubmit()
 
 	CTextureStreamer::Instance().Update(HW.pContext, Device.m_rt_view.dwFrame);
 
-	const bool svp = m_rt_svp;
+	const bool svp = m_rt_svp && (TargetSVP != nullptr);
 	const BOOL bSUN = m_rt_bSUN;
+
+	if (Target)
+		Target->phase_bus(ShaderBus::stage_frame);
 
 	if (Device.true_pip_on || (TargetMain && TargetMain->IsScaled()))
 		TargetMain->SetActive(false);
@@ -819,6 +843,8 @@ void CRender::Render()
 		{
 			if (TargetMain && TargetMain->m_native_gfx)
 				TargetMain->m_native_gfx->InvalidateHistory(true);
+			if (TargetMain && TargetMain->m_froxels)
+				TargetMain->m_froxels->InvalidateHistory();
 			if (jumpDistSq > 10000.0f)
 				CTextureStreamer::Instance().NotifyCameraTeleport(Device.dwFrame);
 		}
@@ -980,11 +1006,13 @@ void CRender::Render()
 		svp_stats::cpu_begin(svp_stats::CPU_REPLAY);
 		EnsureTargetSVP();
 		svp_stats::cpu_end(svp_stats::CPU_REPLAY);
+		if (!TargetSVP)
+			svp = false;
 	}
 	svp_stats::cpu_begin(svp_stats::CPU_HUD);
 	TargetMain->svp_objective_hud_prepare(svp);
 	svp_stats::cpu_end(svp_stats::CPU_HUD);
-	if (svp)
+	if (svp && TargetSVP)
 	{
 		// pip CPU-side cost probe for the SVP gbuffer, throttled log while r__svp_diag is on
 		CTimer svp_t; svp_t.Start();
@@ -1153,7 +1181,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		GMBase.r_dsgraph_render_static(0, clearGraph);
 		if (meshletDispatched)
 			CMeshletManager::Instance().EndCullPass();
-		const bool busMaskRuns = GMBase.bus_mask_runs();
+		const bool busMaskRuns = (Target == TargetMain) && GMBase.bus_mask_runs();
 		if (busMaskRuns)
 			GMBase.r_dsgraph_bus_keep_xforms();
 		GMBase.r_dsgraph_render_dynamic(0, clearGraph && !busMaskRuns);
@@ -1297,9 +1325,14 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 							vp.objective.radius = vp.dbg_objective_r;
 						}
 					}
-					if (Device.m_SecondViewport.eyepiece.radius > EPS && TargetSVP
-						&& svpCamera())
-						ResetSVPHistory();
+					if (Device.m_SecondViewport.eyepiece.radius > EPS && TargetSVP)
+					{
+						const bool resetSvp = svpCamera();
+						Device.m_rt_view.matrices[1] = Device.matrices[1];
+						Device.m_rt_view.matrices_previous[1] = Device.matrices_previous[1];
+						if (resetSvp)
+							ResetSVPHistory();
+					}
 				}
 				svp_stats::cpu_end(svp_stats::CPU_HUD);
 			}
@@ -1479,8 +1512,6 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		// Legacy screen-space shadows fallback (or extra dynamic light pass)
 		if (RImplementation.o.ssfx_sss && allow_contact_vp)
 		{
-			static bool sss_extended_rendered;
-
 			if (!native_contact_handled)
 			{
 				if (ps_ssfx_sss_quality.z > 0)
@@ -1497,11 +1528,11 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 				// Extra lights (skipped when Native Hi-Z Contact Shadows + Shadowed Dynamic Lights PBR are active)
 				Target->phase_ssfx_sss_ext(RImplementation.LP_normal);
 				Target->m_ssfx_sss_ext_valid = true;
-				sss_extended_rendered = true;
+				Target->m_ssfx_sss_ext_rendered = true;
 			}
-			else if (sss_extended_rendered)
+			else if (Target->m_ssfx_sss_ext_rendered)
 			{
-				sss_extended_rendered = false;
+				Target->m_ssfx_sss_ext_rendered = false;
 				FLOAT ColorRGBA[4] = { 1,1,1,1 };
 				HW.pContext->ClearRenderTargetView(Target->rt_ssfx_sss_tmp->pRT, ColorRGBA);
 			}
@@ -1670,9 +1701,10 @@ void CRender::renderSceneLighting(BOOL bSUN, bool svp, bool preExtracted)
 	{
 		if (use_froxels)
 		{
-			ID3D11ShaderResourceView* windSrv = (TargetMain->m_native_wind && TargetMain->m_native_wind->IsReady())
+			const bool windActive = (ps_r4_native_wind != 0 && TargetMain->m_native_wind && TargetMain->m_native_wind->IsReady());
+			ID3D11ShaderResourceView* windSrv = windActive
 				? TargetMain->m_native_wind->GetWindFieldSrv() : nullptr;
-			const Fvector4 windOrigin = (TargetMain->m_native_wind && TargetMain->m_native_wind->IsReady())
+			const Fvector4 windOrigin = windActive
 				? TargetMain->m_native_wind->GetFieldOriginParams() : Fvector4{ 0.f, 0.f, 128.f, 0.f };
 			TargetMain->m_froxels->DispatchVolumePasses(windSrv, windOrigin);
 		}
@@ -1910,8 +1942,10 @@ void CRender::EndUI3DIconAtlas()
 
 	Device.mProject3DIcons = ui_3d_icon_project_saved;
 	Device.mFullTransform3DIcons = ui_3d_icon_full_transform_saved;
-	Target->u_setrt(Device.dwWidth, Device.dwHeight, HW.pBaseRT, nullptr, nullptr, HW.pBaseZB);
-	Target->set_viewport_size(HW.pContext, float(Device.dwWidth), float(Device.dwHeight));
+	const u32 dispW = (TargetMain && TargetMain->DisplayWidth > 0) ? TargetMain->DisplayWidth : Device.dwWidth;
+	const u32 dispH = (TargetMain && TargetMain->DisplayHeight > 0) ? TargetMain->DisplayHeight : Device.dwHeight;
+	Target->u_setrt(dispW, dispH, HW.secret_pBaseRT, nullptr, nullptr, HW.secret_pBaseZB);
+	Target->set_viewport_size(HW.pContext, float(dispW), float(dispH));
 	RCache.set_Z(FALSE);
 	ui_3d_icon_atlas_active = false;
 }

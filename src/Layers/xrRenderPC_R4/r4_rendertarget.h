@@ -30,8 +30,6 @@ private:
 	u32 dwWidth;
 	u32 dwHeight;
 	u32 dwAccumulatorClearMark;
-	ref_rt* m_remap_generic0_rt = nullptr;
-	ref_rt* m_remap_generic_rt = nullptr;
 public:
 	enum eStencilOptimizeMode
 	{
@@ -547,8 +545,10 @@ private:
 	//	Igor: used for volumetric lights
 	bool m_bHasActiveVolumetric;
 	bool m_bHasActiveVolumetric_spot;
+	ShaderElement* m_accum_volume_smap_se = nullptr;
 public:
 	bool m_ssfx_sss_ext_valid = false;
+	bool m_ssfx_sss_ext_rendered = false;
 private:
 
 public:
