@@ -699,6 +699,8 @@ public:
 	void apply()
 	{
 #if defined(USE_DX10) || defined(USE_DX11) || defined(USE_DX12)
+		if (Device.IsDecoupledRenderBusy())
+			Device.FlushRenderThread();
 		RImplementation.init_cacades();
 #endif
 	}
@@ -716,7 +718,6 @@ public:
 	virtual void Status(TStatus& S)
 	{
 		CCC_Vector3::Status(S);
-		apply();
 	}
 };
 
@@ -777,6 +778,10 @@ public:
 
 class CCC_tf_Aniso : public CCC_Integer
 {
+#if defined(USE_DX10) || defined(USE_DX11)
+	int m_lastApplied = -1;
+	void* m_lastDevice = nullptr;
+#endif
 public:
 	void apply()
 	{
@@ -794,7 +799,14 @@ public:
 		int val = *value;
 		clamp(val, 1, 16);
 #if defined(USE_DX10) || defined(USE_DX11)
-		SSManager.SetMaxAnisotropy(val);
+		if (m_lastApplied != val || m_lastDevice != HW.pDevice)
+		{
+			if (Device.IsDecoupledRenderBusy())
+				Device.FlushRenderThread();
+			SSManager.SetMaxAnisotropy(val);
+			m_lastApplied = val;
+			m_lastDevice = HW.pDevice;
+		}
 #else	//	USE_DX10
 		for (u32 i = 0; i < HW.Caps.raster.dwStages; i++)
 			CHK_DX(HW.pDevice->SetSamplerState( i, D3DSAMP_MAXANISOTROPY, val ));
@@ -821,6 +833,10 @@ public:
 
 class CCC_tf_MipBias : public CCC_Float
 {
+#if defined(USE_DX10) || defined(USE_DX11)
+	float m_lastApplied = -1000.f;
+	void* m_lastDevice = nullptr;
+#endif
 public:
 	void apply()
 	{
@@ -838,7 +854,14 @@ public:
 		//	TODO: DX10: Implement mip bias control
 		//VERIFY(!"apply not implmemented.");
 		//Done. Thanks for reminding me.
-		SSManager.SetMipLODBias(*value);
+		if (fabsf(*value - m_lastApplied) > 1e-4f || m_lastDevice != HW.pDevice)
+		{
+			if (Device.IsDecoupledRenderBusy())
+				Device.FlushRenderThread();
+			SSManager.SetMipLODBias(*value);
+			m_lastApplied = *value;
+			m_lastDevice = HW.pDevice;
+		}
 #else	//	USE_DX10
 		for (u32 i = 0; i < HW.Caps.raster.dwStages; i++)
 			CHK_DX(HW.pDevice->SetSamplerState( i, D3DSAMP_MIPMAPLODBIAS, *((LPDWORD) value)));
@@ -2334,8 +2357,6 @@ void xrRender_initconsole()
 	CMD4(CCC_Vector4Legacy, "shader_param_6", &ps_dev_param_6, tw2_min, tw2_max);
 	CMD4(CCC_Vector4Legacy, "shader_param_7", &ps_dev_param_7, tw2_min, tw2_max);
 	CMD4(CCC_Vector4Legacy, "shader_param_8", &ps_dev_param_8, tw2_min, tw2_max);
-
-	CMD4(CCC_Vector4, "scope_objective_lens_offset", &scope_objective_lens_offset, tw2_min, tw2_max);
 
 	// Mark Switch
 	CMD4(CCC_Integer, "markswitch_current", &ps_markswitch_current, 0, 32);
