@@ -59,7 +59,7 @@ BOOL CPhysicObject::net_Spawn(CSE_Abstract* DC)
 	setVisible(TRUE);
 	setEnabled(TRUE);
 
-	if (!PPhysicsShell()->isBreakable() && !CScriptBinder::object() && !CPHSkeleton::IsRemoving())
+	if ((!PPhysicsShell() || !PPhysicsShell()->isBreakable()) && !CScriptBinder::object() && !CPHSkeleton::IsRemoving())
 		SheduleUnregister();
 
 	//if (PPhysicsShell()->Animated())
@@ -346,10 +346,13 @@ void CPhysicObject::CreateSkeleton(CSE_ALifeObjectPhysic* po)
 	if (m_pPhysicsShell) return;
 	if (!Visual()) return;
 	LPCSTR fixed_bones = *po->fixed_bones;
+	const bool has_fixed_bones = fixed_bones && fixed_bones[0] != '\0';
 	m_pPhysicsShell = P_build_Shell(this, !po->_flags.test(CSE_PHSkeleton::flActive), fixed_bones);
-	ApplySpawnIniToPhysicShell(&po->spawn_ini(), m_pPhysicsShell, fixed_bones[0] != '\0');
-	ApplySpawnIniToPhysicShell(smart_cast<IKinematics*>(Visual())->LL_UserData(), m_pPhysicsShell,
-	                           fixed_bones[0] != '\0');
+	if (m_pPhysicsShell)
+	{
+		ApplySpawnIniToPhysicShell(&po->spawn_ini(), m_pPhysicsShell, has_fixed_bones);
+		ApplySpawnIniToPhysicShell(smart_cast<IKinematics*>(Visual())->LL_UserData(), m_pPhysicsShell, has_fixed_bones);
+	}
 }
 
 void CPhysicObject::Load(LPCSTR section)
@@ -389,7 +392,7 @@ void CPhysicObject::UpdateCL()
 
 	//Если наш физический объект анимированный, то 
 	//двигаем объект за анимацией
-	if (m_pPhysicsShell->PPhysicsShellAnimator())
+	if (m_pPhysicsShell && m_pPhysicsShell->PPhysicsShellAnimator())
 	{
 		m_pPhysicsShell->AnimatorOnFrame(!!Render->ViewBase.testSphere_dirty(SpatialComponent->spatial.sphere.P, SpatialComponent->spatial.sphere.R));
 	}

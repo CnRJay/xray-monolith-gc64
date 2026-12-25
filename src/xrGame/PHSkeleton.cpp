@@ -109,7 +109,7 @@ bool CPHSkeleton::Spawn(CSE_Abstract* D)
 
 		CPHDestroyableNotificate::spawn_notificate(D);
 
-		if (K)
+		if (K && obj->PPhysicsShell())
 		{
 			CInifile* ini = K->LL_UserData();
 			if (ini && ini->section_exist("collide"))
@@ -229,18 +229,25 @@ void CPHSkeleton::LoadNetState(NET_Packet& P)
 	CPhysicsShellHolder* obj = PPhysicsShellHolder();
 	IKinematics* K = smart_cast<IKinematics*>(obj->Visual());
 	P.r_u8(m_flags.flags);
+	const u64 bones_visible = P.r_u64();
+	const u16 bone_root = P.r_u16();
 	if (K)
 	{
-		K->LL_SetBonesVisible(P.r_u64());
-		K->LL_SetBoneRoot(P.r_u16());
+		K->LL_SetBonesVisible(bones_visible);
+		K->LL_SetBoneRoot(bone_root);
 	}
 
-	u16 bones_number = P.r_u16();
+	const u16 bones_number = P.r_u16();
+	const u16 sync_count = obj->PHGetSyncItemsNumber();
 	for (u16 i = 0; i < bones_number; i++)
 	{
 		SPHNetState state;
 		state.net_Load(P);
-		obj->PHGetSyncItem(i)->set_State(state);
+		if (i < sync_count)
+		{
+			if (CPHSynchronize* sync_item = obj->PHGetSyncItem(i))
+				sync_item->set_State(state);
+		}
 	}
 }
 

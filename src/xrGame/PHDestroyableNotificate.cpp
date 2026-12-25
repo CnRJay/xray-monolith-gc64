@@ -13,12 +13,13 @@ void CPHDestroyableNotificate::spawn_notificate(CSE_Abstract* so)
 {
 	CPHDestroyableNotificator* D = NULL;
 	CSE_PHSkeleton* po = smart_cast<CSE_PHSkeleton*>(so);
-	u16 id = u16(-1);
+	ALife::_OBJECT_ID id = ALife::INVALID_OBJECT_ID;
 	if (po)
 		id = po->get_source_id();
-	if (id != u16(-1))
+	if (id != ALife::INVALID_OBJECT_ID)
 		D = smart_cast<CPHDestroyableNotificator*>(Level().Objects.net_Find(id));
 	if (D)
 		D->NotificateDestroy(this);
-	po->source_id = BI_NONE;
+	if (po)
+		po->source_id = ALife::INVALID_OBJECT_ID;
 }

@@ -101,6 +101,8 @@ void CPHCommander::update()
 	xrCriticalSectionGuard guard(&lock);
 	PROF_EVENT("CPHCommander::update", PROF_CAT(Physics));
 	VERIFY(!m_updating);
+	if (m_updating)
+		return;
 
 	m_updating = true;
 	for (u32 i = 0; i < m_calls.size(); ++i)
@@ -233,6 +235,7 @@ PHCALL_I CPHCommander::find_call(CPHReqComparerV* cmp_condition, CPHReqComparerV
 
 bool CPHCommander::has_call(CPHReqComparerV* cmp_condition, CPHReqComparerV* cmp_action)
 {
+	xrCriticalSectionGuard guard(&lock);
 	return find_call(cmp_condition, cmp_action) != m_calls.end();
 }
 
@@ -269,6 +272,7 @@ void CPHCommander::remove_call(CPHReqComparerV* cmp_condition, CPHReqComparerV* 
 bool CPHCommander::add_call_unique(CPHCondition* condition, CPHReqComparerV* cmp_condition, CPHAction* action,
                                    CPHReqComparerV* cmp_action, PHCALL_STORAGE& cs)
 {
+	xrCriticalSectionGuard guard(&lock);
 	if (cs.end() == find_call(cmp_condition, cmp_action, cs))
 	{
 		add_call(condition, action, cs);
@@ -346,7 +350,7 @@ void CPHCommander::add_call_as(CPHCondition* condition, CPHAction* action)
 
 PHCALL_I CPHCommander::find_call_as(CPHReqComparerV* cmp_condition, CPHReqComparerV* cmp_action)
 {
-	return find_call(cmp_condition, cmp_action, m_calls);
+	return find_call(cmp_condition, cmp_action, m_calls_as_add_buffer);
 }
 
 void CPHCommander::remove_call_as(CPHReqComparerV* cmp_condition, CPHReqComparerV* cmp_action)

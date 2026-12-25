@@ -116,8 +116,11 @@ void CPHDestroyable::PhysicallyRemoveSelf()
 	else
 	{
 		//obj->PPhysicsShell()->PureStep();
-		obj->PPhysicsShell()->Disable();
-		obj->PPhysicsShell()->DisableCollision();
+		if (obj->PPhysicsShell())
+		{
+			obj->PPhysicsShell()->Disable();
+			obj->PPhysicsShell()->DisableCollision();
+		}
 	}
 
 	obj->setVisible(FALSE);
@@ -130,8 +133,11 @@ void CPHDestroyable::PhysicallyRemovePart(CPHDestroyableNotificate* dn)
 	CPhysicsShell* s = sh->PPhysicsShell();
 	sh->setVisible(FALSE);
 	sh->setEnabled(FALSE);
-	s->Disable();
-	s->DisableCollision();
+	if (s)
+	{
+		s->Disable();
+		s->DisableCollision();
+	}
 }
 
 void CPHDestroyable::Destroy(u32 source_id/*=ALife::INVALID_OBJECT_ID*/, LPCSTR section/*="ph_skeleton_object"*/)
@@ -219,6 +225,8 @@ void CPHDestroyable::NotificatePart(CPHDestroyableNotificate* dn)
 	IKinematics* own_K = smart_cast<IKinematics*>(PPhysicsShellHolder()->Visual());
 	IKinematics* new_K = smart_cast<IKinematics*>(dn->PPhysicsShellHolder()->Visual());
 	VERIFY(own_K&&new_K&&own_shell&&new_shell) ;
+	if (!own_K || !new_K || !own_shell || !new_shell)
+		return;
 	CInifile* own_ini = own_K->LL_UserData();
 	CInifile* new_ini = new_K->LL_UserData();
 	//////////////////////////////////////////////////////////////////////////////////	
@@ -277,6 +285,8 @@ void CPHDestroyable::NotificatePart(CPHDestroyableNotificate* dn)
 
 	//dBodyID own_body=own_shell->get_Element(ref_bone)->get_body()			;
 	CPhysicsElement* own_element = own_shell->get_Element(ref_bone);
+	if (!own_element)
+		own_element = own_shell->get_ElementByStoreOrder(0);
 	u16 new_el_number = new_shell->get_ElementsNumber();
 
 	for (u16 i = 0; i < new_el_number; ++i)
@@ -296,22 +306,25 @@ void CPHDestroyable::NotificatePart(CPHDestroyableNotificate* dn)
 		Fvector rnd_dir;
 		rnd_dir.random_dir();
 		e->applyImpulse(rnd_dir, random_hit);
-		Fvector mc;
-		mc.set(e->mass_Center());
+		if (own_element)
+		{
+			Fvector mc;
+			mc.set(e->mass_Center());
 
-		//dVector3 res_lvell;
-		//dBodyGetPointVel(own_body,mc.x,mc.y,mc.z,res_lvell);
-		Fvector res_lvell;
-		own_element->GetPointVel(res_lvell, mc);
+			//dVector3 res_lvell;
+			//dBodyGetPointVel(own_body,mc.x,mc.y,mc.z,res_lvell);
+			Fvector res_lvell;
+			own_element->GetPointVel(res_lvell, mc);
 
-		res_lvell.mul(lv_transition_factor);
-		e->set_LinearVel(res_lvell);
+			res_lvell.mul(lv_transition_factor);
+			e->set_LinearVel(res_lvell);
 
-		//Fvector res_avell;res_avell.set(cast_fv(dBodyGetAngularVel(own_body)));
-		Fvector res_avell;
-		own_element->get_AngularVel(res_avell);
-		res_avell.mul(av_transition_factor);
-		e->set_AngularVel(res_avell);
+			//Fvector res_avell;res_avell.set(cast_fv(dBodyGetAngularVel(own_body)));
+			Fvector res_avell;
+			own_element->get_AngularVel(res_avell);
+			res_avell.mul(av_transition_factor);
+			e->set_AngularVel(res_avell);
+		}
 	}
 
 

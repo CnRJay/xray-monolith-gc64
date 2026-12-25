@@ -518,10 +518,12 @@ CPhysicsShellHolder::PHLoadState(IReader& P)
 	//	Flags8 lflags;
 	IKinematics* K = smart_cast<IKinematics*>(Visual());
 	//	P.r_u8 (lflags.flags);
+	const u64 bones_visible = P.r_u64();
+	const u16 bone_root = P.r_u16();
 	if (K)
 	{
-		K->LL_SetBonesVisible(P.r_u64());
-		K->LL_SetBoneRoot(P.r_u16());
+		K->LL_SetBonesVisible(bones_visible);
+		K->LL_SetBoneRoot(bone_root);
 	}
 
 	Fvector min = P.r_vec3();
@@ -529,12 +531,17 @@ CPhysicsShellHolder::PHLoadState(IReader& P)
 
 	VERIFY(!min.similar(max));
 
-	u16 bones_number = P.r_u16();
+	const u16 bones_number = P.r_u16();
+	const u16 sync_count = PHGetSyncItemsNumber();
 	for (u16 i = 0; i < bones_number; i++)
 	{
 		SPHNetState state;
 		state.net_Load(P, min, max);
-		PHGetSyncItem(i)->set_State(state);
+		if (i < sync_count)
+		{
+			if (CPHSynchronize* sync_item = PHGetSyncItem(i))
+				sync_item->set_State(state);
+		}
 	}
 }
 

@@ -733,6 +733,7 @@ void CPHMovementControl::PathDIrPoint(const xr_vector<DetailPathManager::STravel
 		dir.normalize_safe();
 		dir.add(corrected_path_dir);
 		dir.normalize_safe();
+		return;
 	}
 	
 	to_path_point.mul(1.f / mag);
@@ -1058,6 +1059,7 @@ void CPHMovementControl::GetJumpParam(Fvector& velocity, JumpType& type, const F
 	Fvector velosity;
 	velosity.sub(smart_cast<CGameObject*>(m_character->PhysicsRefObject())->Position(), end_point);
 	TransferenceToThrowVel(velosity, time, physics_world()->Gravity());
+	velocity = velosity;
 
 	if (velocity.y < 0.f)
 	{
