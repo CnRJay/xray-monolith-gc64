@@ -164,7 +164,12 @@ void CPHCharacter::get_AngularVel(Fvector& velocity) const
 
 const Fvector& CPHCharacter::mass_Center() const
 {
-	return cast_fv(dBodyGetLinearVel(m_body));
+	if (!m_body)
+	{
+		static const Fvector zero = {0.f, 0.f, 0.f};
+		return zero;
+	}
+	return cast_fv(dBodyGetPosition(m_body));
 }
 
 
