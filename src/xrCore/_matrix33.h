@@ -27,8 +27,8 @@ public:
 		};
 
 		Tvector row[3];
-		float m[3][3];
-		float mm[9];
+		T m[3][3];
+		T mm[9];
 	};
 
 	// Class members
@@ -48,7 +48,7 @@ public:
 
 	IC SelfRef set(SelfCRef a)
 	{
-		CopyMemory(this, &a, 9 * sizeof(float));
+		CopyMemory(this, &a, 9 * sizeof(T));
 		return *this;
 	}
 
@@ -111,7 +111,7 @@ public:
 	IC SelfRef transpose(void) // self transpose - slower
 	{
 		_matrix33 a;
-		CopyMemory(&a, this, 9 * sizeof(float)); // save matrix
+		CopyMemory(&a, this, 9 * sizeof(T)); // save matrix
 		transpose(a);
 		return *this;
 	}
@@ -467,7 +467,6 @@ public:
 	{
 		dest.x = v.x * _11 + v.y * _21;
 		dest.y = v.x * _12 + v.y * _22;
-		dest.z = v.x * _13 + v.y * _23;
 	}
 
 	IC void transform_dir(_vector2<T>& v) const

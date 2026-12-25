@@ -4,36 +4,27 @@
 
 namespace
 {
-    constexpr u32 reflect(u32 ref, int ch) noexcept
-    {
-        u32 value = 0;
-        for (int i = 1; i < (ch + 1); i++)
-        {
-            if (ref & 1)
-                value |= 1 << (ch - i);
-            ref >>= 1;
-        }
-        return value;
-    }
+    // Unified Castagnoli CRC-32C (reflected polynomial 0x82F63B78) across SSE4.2,
+    // software fallback, and path_crc32() so incremental 3-arg chaining and cross-CPU
+    // checksums match bit-for-bit.
+    constexpr u32 ulCrc32cPolyReflected = 0x82F63B78u;
 
-    constexpr u32 ulPolynomial = 0x04c11db7;
-
-    constexpr std::array<u32, 256> generate_crc32_lookup_table() noexcept
+    constexpr std::array<u32, 256> generate_crc32c_lookup_table() noexcept
     {
         std::array<u32, 256> table{};
 
-        for (int i = 0; i <= 0xFF; i++)
+        for (u32 i = 0; i < 256; ++i)
         {
-            table[i] = reflect(i, 8) << 24;
-            for (int j = 0; j < 8; j++)
-                table[i] = (table[i] << 1) ^ ((table[i] & (1u << 31)) ? ulPolynomial : 0);
-            table[i] = reflect(table[i], 32);
+            u32 crc = i;
+            for (int j = 0; j < 8; ++j)
+                crc = (crc & 1u) ? ((crc >> 1) ^ ulCrc32cPolyReflected) : (crc >> 1);
+            table[i] = crc;
         }
 
         return table;
     }
 
-    static constexpr auto crc32_table = generate_crc32_lookup_table();
+    static constexpr auto crc32_table = generate_crc32c_lookup_table();
 
     u32 crc32_sse42(const void* P, u32 len, u32 starting_crc = ~0u) noexcept
     {
@@ -66,7 +57,7 @@ namespace
             crc = _mm_crc32_u8(crc, *buffer);
         }
 
-        return crc;
+        return ~crc;
     }
 }
 

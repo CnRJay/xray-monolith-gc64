@@ -115,32 +115,30 @@ void xrCore::_initialize(LPCSTR _ApplicationName, xrLogger::LogCallback cb, BOOL
 
 		//Load cmd line from file if it exists
 		std::ifstream cmdlineTxt;
-		char path_A[MAX_PATH];
-		strcpy(path_A, Core.ApplicationPath);
-		strcat(path_A, "\\..\\commandline.txt");
+		string_path path_A;
+		strconcat(sizeof(path_A), path_A, Core.ApplicationPath, "\\..\\commandline.txt");
 		cmdlineTxt.open(path_A);
 		
 		if (!cmdlineTxt)
 		{
 			cmdlineTxt.close();
-			strcpy(path_A, Core.WorkingPath);
-			strcat(path_A, "\\commandline.txt");
+			strconcat(sizeof(path_A), path_A, Core.WorkingPath, "\\commandline.txt");
 			cmdlineTxt.open(path_A);
 		}
 
 		if (cmdlineTxt)
 		{
 			Msg("Found commandline file!");
+			xr_string combined(Params ? Params : "");
+			combined.push_back(' ');
 			std::string line;
-			char temp[2048];
-			sprintf(temp, Params);
-			strcat(temp, " ");
 			while (std::getline(cmdlineTxt, line))
 			{
-				strcat(temp, line.c_str());
-				strcat(temp, " ");
+				combined.append(line.c_str(), line.size());
+				combined.push_back(' ');
 			}
-			Params = xr_strdup(temp);
+			xr_free(Params);
+			Params = xr_strdup(combined.c_str());
 		}
 		cmdlineTxt.close();
 
@@ -229,9 +227,8 @@ BOOL DllMainXrCore(HANDLE hinstDLL, DWORD ul_reason_for_call, LPVOID lpvReserved
 		//. LogFile.reserve (256);
 		break;
 	case DLL_THREAD_ATTACH:
-		if (!strstr(GetCommandLine(), "-editor"))
-			CoInitializeEx(NULL, COINIT_MULTITHREADED);
-		timeBeginPeriod(1);
+		// Do not call CoInitializeEx or timeBeginPeriod under the Windows OS loader lock
+		// (timeBeginPeriod(1) is already set once in CPU::Detect()).
 		break;
 	case DLL_THREAD_DETACH:
 		break;

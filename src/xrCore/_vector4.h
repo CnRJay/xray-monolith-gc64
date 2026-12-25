@@ -229,7 +229,7 @@ public:
 		v.x = _abs(_v.x);
 		v.y = _abs(_v.y);
 		v.z = _abs(_v.z);
-		v.z = _abs(_v.w);
+		v.w = _abs(_v.w);
 		::clamp(x, -v.x, v.x);
 		::clamp(y, -v.y, v.y);
 		::clamp(z, -v.z, v.z);

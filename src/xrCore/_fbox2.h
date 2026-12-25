@@ -53,8 +53,8 @@ public:
 	};
 	IC SelfRef identity()
 	{
-		min.set(-0.5, -0.5, -0.5);
-		max.set(0.5, 0.5, 0.5);
+		min.set(T(-0.5), T(-0.5));
+		max.set(T(0.5), T(0.5));
 		return *this;
 	};
 	IC SelfRef invalidate()
@@ -327,13 +327,13 @@ public:
 			result.set(min.x, min.y);
 			break;
 		case 1:
-			result.set(min.x, min.y);
+			result.set(min.x, max.y);
 			break;
 		case 2:
 			result.set(max.x, min.y);
 			break;
 		case 3:
-			result.set(max.x, min.y);
+			result.set(max.x, max.y);
 			break;
 		default:
 			result.set(0.f, 0.f);
@@ -343,9 +343,9 @@ public:
 	IC void getpoints(Tvector* result)
 	{
 		result[0].set(min.x, min.y);
-		result[1].set(min.x, min.y);
+		result[1].set(min.x, max.y);
 		result[2].set(max.x, min.y);
-		result[3].set(max.x, min.y);
+		result[3].set(max.x, max.y);
 	};
 };
 

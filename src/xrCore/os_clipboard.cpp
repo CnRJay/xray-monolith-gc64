@@ -39,15 +39,24 @@ void os_clipboard::paste_from_clipboard(LPSTR buffer, u32 const& buffer_size)
 
 	HGLOBAL hmem = GetClipboardData(CF_TEXT);
 	if (!hmem)
+	{
+		CloseClipboard();
 		return;
+	}
 
 	LPCSTR clipdata = (LPCSTR)GlobalLock(hmem);
+	if (!clipdata)
+	{
+		CloseClipboard();
+		return;
+	}
 	strncpy_s(buffer, buffer_size, clipdata, buffer_size - 1);
 	buffer[buffer_size - 1] = 0;
-	for (u32 i = 0; i < strlen(buffer); ++i)
+	const size_t len = strlen(buffer);
+	for (size_t i = 0; i < len; ++i)
 	{
-		char c = buffer[i];
-		if (((isprint(c) == 0) && (c != char(-1))) || c == '\t' || c == '\n') // "я" = -1
+		unsigned char c = static_cast<unsigned char>(buffer[i]);
+		if (((isprint(c) == 0) && (buffer[i] != char(-1))) || c == '\t' || c == '\n') // "я" = -1
 		{
 			buffer[i] = ' ';
 		}

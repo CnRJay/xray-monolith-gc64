@@ -33,7 +33,7 @@ struct _processor_info
 	unsigned int n_cores; // number of available physical cores
 	unsigned int n_threads; // number of available logical threads
 
-	unsigned int affinity_mask; // recommended affinity mask
+	size_t affinity_mask; // recommended affinity mask
 	// all processors available to process
 	// except 2nd (and upper) logical threads
 	// of the same physical core

@@ -16,9 +16,12 @@ LPSTR _TrimLeft(LPSTR str)
 
 LPSTR _TrimRight(LPSTR str)
 {
+	if (!str || !str[0])
+		return str;
 	LPSTR p = str + xr_strlen(str);
-	while ((p != str) && (u8(*p) <= u8(' '))) p--;
-	*(++p) = 0;
+	while ((p != str) && (u8(*(p - 1)) <= u8(' ')))
+		--p;
+	*p = 0;
 	return str;
 }
 
@@ -385,8 +388,7 @@ void _SequenceToList(SStringVec& lst, LPCSTR in, char separator)
 
 xr_string _ListToSequence(const SStringVec& lst)
 {
-	static xr_string out;
-	out = "";
+	xr_string out;
 	if (lst.size())
 	{
 		out = lst.front();
@@ -408,14 +410,11 @@ xr_string& _TrimLeft(xr_string& str)
 
 xr_string& _TrimRight(xr_string& str)
 {
-	LPCSTR b = str.c_str();
 	size_t l = str.length();
-	if (l)
-	{
-		LPCSTR p = str.c_str() + l - 1;
-		while ((p != b) && (u8(*p) <= u8(' '))) p--;
-		if (p != (str + b)) str.erase(p - b + 1, l - (p - b));
-	}
+	while (l > 0 && u8(str[l - 1]) <= u8(' '))
+		--l;
+	if (l != str.length())
+		str.erase(l);
 	return str;
 }
 

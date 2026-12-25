@@ -168,49 +168,96 @@ void LogStackTrace(LPCSTR header = nullptr, bool printStack = false, const CONTE
 }
 
 #if defined(_M_AMD64)
-static u32 CaptureThreadFramesSafe(HANDLE hThread, DWORD64* outFrames, u32 maxFrames)
+static bool SafeCopyMemorySEH(void* dst, const void* src, size_t len)
 {
-    if (!hThread || !outFrames || maxFrames == 0)
+    __try
+    {
+        CopyMemory(dst, src, len);
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+
+static size_t CopyStackSnapshotSEH(DWORD64 rsp, u8* outBuf, size_t maxBytes)
+{
+    if (!rsp || !outBuf || maxBytes == 0)
         return 0;
+
+    size_t copied = 0;
+    constexpr size_t kPageSize = 4096;
+    while (copied < maxBytes)
+    {
+        const DWORD64 addr = rsp + copied;
+        const size_t pageRem = kPageSize - static_cast<size_t>(addr & (kPageSize - 1));
+        const size_t chunk = (maxBytes - copied < pageRem) ? (maxBytes - copied) : pageRem;
+        if (!SafeCopyMemorySEH(outBuf + copied, reinterpret_cast<const void*>(addr), chunk))
+            break;
+        copied += chunk;
+    }
+    return copied;
+}
+
+// Suspends the target thread ONLY long enough to grab CONTEXT + stack memory snapshot
+// (pure kernel syscalls + memory reads; never calls RtlLookupFunctionEntry/DbgHelp while suspended
+// so ntdll dynamic function-table/loader locks can never deadlock).
+static bool CaptureThreadContextAndStackSafe(HANDLE hThread, CONTEXT& outCtx, u8* stackBuf, size_t maxStackBytes, size_t& outStackLen)
+{
+    outStackLen = 0;
+    if (!hThread)
+        return false;
 
     if (SuspendThread(hThread) == static_cast<DWORD>(-1))
-        return 0;
+        return false;
 
-    u32 count = 0;
-    CONTEXT ctx{};
-    ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
-    if (GetThreadContext(hThread, &ctx))
-    {
-        __try
-        {
-            for (u32 f = 0; f < maxFrames && ctx.Rip != 0; ++f)
-            {
-                outFrames[count++] = ctx.Rip;
-                DWORD64 imageBase = 0;
-                PRUNTIME_FUNCTION rf = RtlLookupFunctionEntry(ctx.Rip, &imageBase, nullptr);
-                if (rf)
-                {
-                    PVOID handlerData = nullptr;
-                    DWORD64 establisherFrame = 0;
-                    RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, ctx.Rip, rf, &ctx, &handlerData, &establisherFrame, nullptr);
-                }
-                else
-                {
-                    if (ctx.Rsp == 0 || (ctx.Rsp & 7) != 0)
-                        break;
-                    ctx.Rip = *reinterpret_cast<DWORD64*>(ctx.Rsp);
-                    ctx.Rsp += 8;
-                }
-            }
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER)
-        {
-            // Stop unwinding cleanly if a stack page is unreadable.
-        }
-    }
+    ZeroMemory(&outCtx, sizeof(outCtx));
+    outCtx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+    const bool gotCtx = (GetThreadContext(hThread, &outCtx) != FALSE);
+    if (gotCtx && outCtx.Rsp != 0)
+        outStackLen = CopyStackSnapshotSEH(outCtx.Rsp, stackBuf, maxStackBytes);
 
     ResumeThread(hThread);
-    return count;
+    return gotCtx;
+}
+
+static SRWLOCK s_dbgHelpLock = SRWLOCK_INIT;
+struct SAutoSRWExclusive
+{
+    SRWLOCK* lock;
+    explicit SAutoSRWExclusive(SRWLOCK* l) : lock(l) { AcquireSRWLockExclusive(lock); }
+    ~SAutoSRWExclusive() { ReleaseSRWLockExclusive(lock); }
+};
+static DWORD64 s_snapStackBase = 0;
+static size_t s_snapStackLen = 0;
+static const u8* s_snapStackData = nullptr;
+
+static BOOL CALLBACK ReadMemFromStackSnapshot(HANDLE /*hProcess*/, DWORD64 lpBaseAddress, PVOID lpBuffer, DWORD nSize, LPDWORD lpNumberOfBytesRead)
+{
+    if (lpNumberOfBytesRead)
+        *lpNumberOfBytesRead = 0;
+    if (!lpBuffer || nSize == 0)
+        return FALSE;
+
+    if (s_snapStackData && s_snapStackLen > 0 &&
+        lpBaseAddress >= s_snapStackBase &&
+        nSize <= s_snapStackLen &&
+        (lpBaseAddress - s_snapStackBase) <= (s_snapStackLen - nSize))
+    {
+        CopyMemory(lpBuffer, s_snapStackData + (lpBaseAddress - s_snapStackBase), nSize);
+        if (lpNumberOfBytesRead)
+            *lpNumberOfBytesRead = nSize;
+        return TRUE;
+    }
+
+    if (SafeCopyMemorySEH(lpBuffer, reinterpret_cast<const void*>(lpBaseAddress), nSize))
+    {
+        if (lpNumberOfBytesRead)
+            *lpNumberOfBytesRead = nSize;
+        return TRUE;
+    }
+    return FALSE;
 }
 #endif
 
@@ -221,6 +268,7 @@ XRCORE_API void LogAllThreadsStackTrace(LPCSTR header, DWORD primaryThreadId)
 
 #if defined(_M_AMD64)
     constexpr u32 kMaxFrames = 24;
+    constexpr size_t kStackSnapBytes = 64 * 1024;
     struct SThreadSnap
     {
         DWORD tid = 0;
@@ -233,6 +281,43 @@ XRCORE_API void LogAllThreadsStackTrace(LPCSTR header, DWORD primaryThreadId)
     static auto pGetThreadDescription = reinterpret_cast<GetThreadDescriptionFn>(
         GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetThreadDescription"));
 
+    using SymSetOptionsFn = DWORD(WINAPI*)(DWORD);
+    using SymInitializeFn = BOOL(WINAPI*)(HANDLE, PCSTR, BOOL);
+    using SymFromAddrFn = BOOL(WINAPI*)(HANDLE, DWORD64, PDWORD64, PSYMBOL_INFO);
+    using SymGetLineFromAddr64Fn = BOOL(WINAPI*)(HANDLE, DWORD64, PDWORD, PIMAGEHLP_LINE64);
+    using StackWalk64Fn = BOOL(WINAPI*)(DWORD, HANDLE, HANDLE, LPSTACKFRAME64, PVOID, PREAD_PROCESS_MEMORY_ROUTINE64,
+        PFUNCTION_TABLE_ACCESS_ROUTINE64, PGET_MODULE_BASE_ROUTINE64, PTRANSLATE_ADDRESS_ROUTINE64);
+    using SymFunctionTableAccess64Fn = PVOID(WINAPI*)(HANDLE, DWORD64);
+    using SymGetModuleBase64Fn = DWORD64(WINAPI*)(HANDLE, DWORD64);
+
+    static HMODULE hDbgHelp = LoadLibraryA("dbghelp.dll");
+    static auto pSymSetOptions = hDbgHelp ? reinterpret_cast<SymSetOptionsFn>(GetProcAddress(hDbgHelp, "SymSetOptions")) : nullptr;
+    static auto pSymInitialize = hDbgHelp ? reinterpret_cast<SymInitializeFn>(GetProcAddress(hDbgHelp, "SymInitialize")) : nullptr;
+    static auto pSymFromAddr = hDbgHelp ? reinterpret_cast<SymFromAddrFn>(GetProcAddress(hDbgHelp, "SymFromAddr")) : nullptr;
+    static auto pSymGetLineFromAddr64 = hDbgHelp ? reinterpret_cast<SymGetLineFromAddr64Fn>(GetProcAddress(hDbgHelp, "SymGetLineFromAddr64")) : nullptr;
+    static auto pStackWalk64 = hDbgHelp ? reinterpret_cast<StackWalk64Fn>(GetProcAddress(hDbgHelp, "StackWalk64")) : nullptr;
+    static auto pSymFunctionTableAccess64 = hDbgHelp ? reinterpret_cast<SymFunctionTableAccess64Fn>(GetProcAddress(hDbgHelp, "SymFunctionTableAccess64")) : nullptr;
+    static auto pSymGetModuleBase64 = hDbgHelp ? reinterpret_cast<SymGetModuleBase64Fn>(GetProcAddress(hDbgHelp, "SymGetModuleBase64")) : nullptr;
+
+    const HANDLE hProc = GetCurrentProcess();
+    static bool s_symInited = false;
+    {
+        SAutoSRWExclusive dbgGuard(&s_dbgHelpLock);
+        if (!s_symInited && pSymInitialize)
+        {
+            if (pSymSetOptions)
+                pSymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
+            char exeDir[MAX_PATH]{};
+            if (GetModuleFileNameA(nullptr, exeDir, MAX_PATH))
+            {
+                if (char* slash = strrchr(exeDir, '\\'))
+                    *slash = 0;
+            }
+            pSymInitialize(hProc, exeDir[0] ? exeDir : nullptr, TRUE);
+            s_symInited = true;
+        }
+    }
+
     const DWORD myPid = GetCurrentProcessId();
     const DWORD myTid = GetCurrentThreadId();
 
@@ -242,6 +327,7 @@ XRCORE_API void LogAllThreadsStackTrace(LPCSTR header, DWORD primaryThreadId)
 
     std::vector<SThreadSnap> snaps;
     snaps.reserve(96);
+    std::vector<u8> stackBuf(kStackSnapBytes);
 
     THREADENTRY32 te{};
     te.dwSize = sizeof(te);
@@ -269,8 +355,49 @@ XRCORE_API void LogAllThreadsStackTrace(LPCSTR header, DWORD primaryThreadId)
                         LocalFree(wdesc);
                     }
                 }
-                snap.frameCount = CaptureThreadFramesSafe(hThread, snap.frames, kMaxFrames);
+
+                CONTEXT ctx{};
+                size_t stackLen = 0;
+                const bool captured = CaptureThreadContextAndStackSafe(hThread, ctx, stackBuf.data(), stackBuf.size(), stackLen);
                 CloseHandle(hThread);
+
+                // Unwind AFTER target thread is resumed so no thread is suspended during DbgHelp/unwind calls.
+                if (captured && ctx.Rip != 0)
+                {
+                    if (pStackWalk64 && pSymFunctionTableAccess64 && pSymGetModuleBase64)
+                    {
+                        SAutoSRWExclusive dbgGuard(&s_dbgHelpLock);
+                        s_snapStackBase = ctx.Rsp;
+                        s_snapStackLen = stackLen;
+                        s_snapStackData = stackBuf.data();
+
+                        STACKFRAME64 sf{};
+                        sf.AddrPC.Offset = ctx.Rip;
+                        sf.AddrPC.Mode = AddrModeFlat;
+                        sf.AddrFrame.Offset = ctx.Rbp;
+                        sf.AddrFrame.Mode = AddrModeFlat;
+                        sf.AddrStack.Offset = ctx.Rsp;
+                        sf.AddrStack.Mode = AddrModeFlat;
+
+                        for (u32 f = 0; f < kMaxFrames; ++f)
+                        {
+                            if (!pStackWalk64(IMAGE_FILE_MACHINE_AMD64, hProc, nullptr, &sf, &ctx,
+                                ReadMemFromStackSnapshot, pSymFunctionTableAccess64, pSymGetModuleBase64, nullptr))
+                                break;
+                            if (sf.AddrPC.Offset == 0)
+                                break;
+                            snap.frames[snap.frameCount++] = sf.AddrPC.Offset;
+                        }
+
+                        s_snapStackData = nullptr;
+                        s_snapStackLen = 0;
+                        s_snapStackBase = 0;
+                    }
+                    else
+                    {
+                        snap.frames[snap.frameCount++] = ctx.Rip;
+                    }
+                }
 
                 if (snap.frameCount > 0)
                     snaps.push_back(snap);
@@ -279,34 +406,6 @@ XRCORE_API void LogAllThreadsStackTrace(LPCSTR header, DWORD primaryThreadId)
         } while (Thread32Next(hSnap, &te));
     }
     CloseHandle(hSnap);
-
-    // Resolve symbols AFTER all threads have been resumed so DbgHelp/logger locks can never deadlock.
-    using SymSetOptionsFn = DWORD(WINAPI*)(DWORD);
-    using SymInitializeFn = BOOL(WINAPI*)(HANDLE, PCSTR, BOOL);
-    using SymFromAddrFn = BOOL(WINAPI*)(HANDLE, DWORD64, PDWORD64, PSYMBOL_INFO);
-    using SymGetLineFromAddr64Fn = BOOL(WINAPI*)(HANDLE, DWORD64, PDWORD, PIMAGEHLP_LINE64);
-
-    static HMODULE hDbgHelp = LoadLibraryA("dbghelp.dll");
-    static auto pSymSetOptions = hDbgHelp ? reinterpret_cast<SymSetOptionsFn>(GetProcAddress(hDbgHelp, "SymSetOptions")) : nullptr;
-    static auto pSymInitialize = hDbgHelp ? reinterpret_cast<SymInitializeFn>(GetProcAddress(hDbgHelp, "SymInitialize")) : nullptr;
-    static auto pSymFromAddr = hDbgHelp ? reinterpret_cast<SymFromAddrFn>(GetProcAddress(hDbgHelp, "SymFromAddr")) : nullptr;
-    static auto pSymGetLineFromAddr64 = hDbgHelp ? reinterpret_cast<SymGetLineFromAddr64Fn>(GetProcAddress(hDbgHelp, "SymGetLineFromAddr64")) : nullptr;
-
-    static bool s_symInited = false;
-    const HANDLE hProc = GetCurrentProcess();
-    if (!s_symInited && pSymInitialize)
-    {
-        if (pSymSetOptions)
-            pSymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
-        char exeDir[MAX_PATH]{};
-        if (GetModuleFileNameA(nullptr, exeDir, MAX_PATH))
-        {
-            if (char* slash = strrchr(exeDir, '\\'))
-                *slash = 0;
-        }
-        pSymInitialize(hProc, exeDir[0] ? exeDir : nullptr, TRUE);
-        s_symInited = true;
-    }
 
     const HMODULE hMainMod = GetModuleHandleA(nullptr);
 
@@ -384,11 +483,16 @@ XRCORE_API void LogAllThreadsStackTrace(LPCSTR header, DWORD primaryThreadId)
             }
 
             DWORD64 disp = 0;
-            bool hasSym = (pSymFromAddr && pSymFromAddr(hProc, addr, &disp, sym));
+            bool hasSym = false;
             IMAGEHLP_LINE64 lineInfo{};
             lineInfo.SizeOfStruct = sizeof(lineInfo);
             DWORD lineDisp = 0;
-            bool hasLine = (hasSym && pSymGetLineFromAddr64 && pSymGetLineFromAddr64(hProc, addr, &lineDisp, &lineInfo) && lineInfo.FileName);
+            bool hasLine = false;
+            {
+                SAutoSRWExclusive dbgGuard(&s_dbgHelpLock);
+                hasSym = (pSymFromAddr && pSymFromAddr(hProc, addr, &disp, sym));
+                hasLine = (hasSym && pSymGetLineFromAddr64 && pSymGetLineFromAddr64(hProc, addr, &lineDisp, &lineInfo) && lineInfo.FileName);
+            }
 
             if (hasSym && hasLine)
                 Msg("  #%02u 0x%016llX %s+0x%llX %s+0x%llX [%s:%u]", f, addr, modName, rva, sym->Name, disp, lineInfo.FileName, lineInfo.LineNumber);
@@ -776,7 +880,7 @@ void __cdecl xrDebug::fatal(const char* file, int line, const char* function, co
 
 	va_list p;
 	va_start(p, F);
-	vsprintf(buffer, F, p);
+	vsnprintf_s(buffer, sizeof(buffer), _TRUNCATE, F, p);
 	va_end(p);
 
 	bool ignore_always = true;
@@ -957,10 +1061,10 @@ void save_mini_dump (_EXCEPTION_POINTERS* pExceptionInfo)
 
     if (GetModuleFileName( NULL, szDbgHelpPath, _MAX_PATH ))
     {
-        char* pSlash = strchr( szDbgHelpPath, '\\' );
+        char* pSlash = strrchr( szDbgHelpPath, '\\' );
         if (pSlash)
         {
-            xr_strcpy (pSlash+1, sizeof(szDbgHelpPath)-(pSlash - szDbgHelpPath), "DBGHELP.DLL" );
+            xr_strcpy (pSlash+1, sizeof(szDbgHelpPath)-(pSlash - szDbgHelpPath) - 1, "DBGHELP.DLL" );
             hDll = ::LoadLibrary( szDbgHelpPath );
         }
     }
@@ -1008,7 +1112,8 @@ void save_mini_dump (_EXCEPTION_POINTERS* pExceptionInfo)
             if (INVALID_HANDLE_VALUE==hFile)
             {
                 // try to place into current directory
-                MoveMemory (szDumpPath,szDumpPath+5,strlen(szDumpPath));
+                if (strncmp(szDumpPath, "logs/", 5) == 0 || strncmp(szDumpPath, "logs\\", 5) == 0)
+                    MoveMemory (szDumpPath, szDumpPath + 5, strlen(szDumpPath + 5) + 1);
                 hFile = ::CreateFile( szDumpPath, GENERIC_WRITE, FILE_SHARE_WRITE, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
             }
             if (hFile!=INVALID_HANDLE_VALUE)
@@ -1389,7 +1494,7 @@ static void invalid_parameter_handler(
 			expression_,
 			sizeof(expression_),
 			expression,
-			(wcslen(expression) + 1) * 2 * sizeof(char)
+			_TRUNCATE
 		);
 	else
 		xr_strcpy(expression_, "");
@@ -1400,7 +1505,7 @@ static void invalid_parameter_handler(
 			function_,
 			sizeof(function_),
 			function,
-			(wcslen(function) + 1) * 2 * sizeof(char)
+			_TRUNCATE
 		);
 	else
 		xr_strcpy(function_, __FUNCTION__);
@@ -1411,7 +1516,7 @@ static void invalid_parameter_handler(
 			file_,
 			sizeof(file_),
 			file,
-			(wcslen(file) + 1) * 2 * sizeof(char)
+			_TRUNCATE
 		);
 	else
 	{
