@@ -2121,7 +2121,7 @@ void DeviceBase::measureLoudness(const uint samplesToDo) noexcept
 {
     auto &meter = mLoudness;
     const size_t numchans{std::min(RealOut.Buffer.size(), size_t{MaxChannels})};
-    if(meter.Frequency != Frequency || meter.Channels != numchans)
+    if(meter.Frequency != Frequency || meter.Channels != numchans || meter.FmtChans != FmtChans)
     {
         const double rate{static_cast<double>(Frequency)};
         double k{std::tan(al::numbers::pi * 1681.974450955533 / rate)};
@@ -2155,6 +2155,7 @@ void DeviceBase::measureLoudness(const uint samplesToDo) noexcept
 
         meter.Frequency = Frequency;
         meter.Channels = numchans;
+        meter.FmtChans = FmtChans;
         meter.BlockSize = maxu(Frequency / 10u, 1u);
         meter.BlockFill = 0u;
         meter.Head = 0u;

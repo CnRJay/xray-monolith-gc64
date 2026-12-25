@@ -295,6 +295,7 @@ struct DeviceBase {
         static constexpr size_t NumBlocks{30}; /* 100 ms blocks, 3 s */
         uint Frequency{0u};
         size_t Channels{0u};
+        DevFmtChannels FmtChans{DevFmtChannelsDefault};
         uint BlockSize{0u};
         uint BlockFill{0u};
         size_t Head{0u};
