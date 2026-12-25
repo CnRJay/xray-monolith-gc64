@@ -155,11 +155,11 @@ void FTreeVisual::Render(float LOD)
 	const bool on_rt = CRenderThread::IsOnRenderThread();
 	const u32 cur_vp = on_rt ? Device.m_rt_view.dwViewport : Device.dwViewport;
 	const bool svp = Device.m_SecondViewport.IsSVPFrame(); // pip this viewport's prev-wind slot
-	static FTreeVisual_setup tvs, prev_tvs[2];
-	if (tvs.dwFrame != cur_vp)
+	static FTreeVisual_setup tvs[2], prev_tvs[2];
+	if (tvs[svp].dwFrame != cur_vp)
 	{
-		prev_tvs[svp] = tvs; // Save previous frame calculations
-		tvs.calculate(cur_vp);
+		prev_tvs[svp] = tvs[svp]; // Save previous frame calculations
+		tvs[svp].calculate(cur_vp);
 	}
 	const bool isSmap = (RImplementation.phase == CRender::PHASE_SMAP);
 	// setup constants
@@ -173,9 +173,9 @@ void FTreeVisual::Render(float LOD)
 #endif
 	float s = ps_r__Tree_SBC;
 	RCache.tree.set_m_xform(xform); // matrix
-	RCache.tree.set_consts(tvs.scale, tvs.scale, 0, 0); // consts/scale
-	RCache.tree.set_wave(tvs.wave); // wave
-	RCache.tree.set_wind(tvs.wind); // wind
+	RCache.tree.set_consts(tvs[svp].scale, tvs[svp].scale, 0, 0); // consts/scale
+	RCache.tree.set_wave(tvs[svp].wave); // wave
+	RCache.tree.set_wind(tvs[svp].wind); // wind
 
 	if (!isSmap)
 	{

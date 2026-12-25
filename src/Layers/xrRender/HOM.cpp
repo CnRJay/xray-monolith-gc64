@@ -13,6 +13,7 @@
 #include "../../xrCore/profiler.h"
 
 #include "dxRenderDeviceRender.h"
+#include <intrin.h>
 #include <tbb/parallel_for.h>
 #include <tbb/blocked_range.h>
 
@@ -580,6 +581,7 @@ void CHOM::Render_DB(CFrustum& base)
 #endif
 
 	// Drop back-facing occluders first, then sort small keys front to back instead of whole query results
+	static thread_local CRandom s_hom_rng(0x51a7c3d1u);
 	m_occluders.clear();
 	for (; it != end; it++)
 	{
@@ -590,7 +592,7 @@ void CHOM::Render_DB(CFrustum& base)
 		{
 			// the skip cadence is the only reader, a masked frame draws no shared random at all
 			if (skip_filter)
-				T.skip = _frame + ::Random.randI(3, 10);
+				T.skip = _frame + s_hom_rng.randI(3, 10);
 			continue;
 		}
 		m_occluders.push_back({ COP.distance_to_sqr(T.center), u32(it->id) });
@@ -601,7 +603,7 @@ void CHOM::Render_DB(CFrustum& base)
 	for (const occluder_key& key : m_occluders)
 	{
 		occTri& T = m_pTris[key.id];
-		const u32 next = skip_filter ? _frame + ::Random.randI(3, 10) : 0;
+		const u32 next = skip_filter ? _frame + s_hom_rng.randI(3, 10) : 0;
 		if (tally)
 			++svp_stats_hom_tris_emitted;
 
@@ -709,13 +711,13 @@ void CHOM::Render(CFrustum& base)
 // shadow compare bookkeeping, legacy answers and the masked result only feeds the divergence tally
 ICF void hom_shadow_note(BOOL primary, BOOL other)
 {
-	++svp_stats_hom_shadow_queries;
+	_InterlockedIncrement(reinterpret_cast<volatile long*>(&svp_stats_hom_shadow_queries));
 	if (!!primary != !!other)
 	{
-		++svp_stats_hom_disagree;
+		_InterlockedIncrement(reinterpret_cast<volatile long*>(&svp_stats_hom_disagree));
 		// legacy culling what the masked engine keeps is the blur artifact direction
 		if (!primary)
-			++svp_stats_hom_dis_keep;
+			_InterlockedIncrement(reinterpret_cast<volatile long*>(&svp_stats_hom_dis_keep));
 	}
 }
 
@@ -726,7 +728,7 @@ BOOL CHOM::query_box(const Fbox& B)
 	if (2 == m_occ_mode)
 		hom_shadow_note(result, m_occ_masked->test_box(B));
 	if (m_occ_time_queries)
-		svp_stats_hom_test_ticks += CPU::QPC() - t0;
+		_InterlockedExchangeAdd64(reinterpret_cast<volatile __int64*>(&svp_stats_hom_test_ticks), static_cast<__int64>(CPU::QPC() - t0));
 	return result;
 }
 
@@ -737,7 +739,7 @@ BOOL CHOM::query_poly(const Fvector* v, u32 n)
 	if (2 == m_occ_mode)
 		hom_shadow_note(result, m_occ_masked->test_poly(v, n));
 	if (m_occ_time_queries)
-		svp_stats_hom_test_ticks += CPU::QPC() - t0;
+		_InterlockedExchangeAdd64(reinterpret_cast<volatile __int64*>(&svp_stats_hom_test_ticks), static_cast<__int64>(CPU::QPC() - t0));
 	return result;
 }
 

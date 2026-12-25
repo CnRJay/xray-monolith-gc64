@@ -408,9 +408,22 @@ RDEVICE.Statistic->TEST0.End		();
 	}
 
 	// Update bounds to more tight and real ones
+	const Fbox prevBox = D.vis.box;
 	D.vis.clear();
-	D.vis.box.set(Bounds);
-	D.vis.box.getsphere(D.vis.sphere.P, D.vis.sphere.R);
+	if (Bounds.is_valid())
+	{
+		D.vis.box.set(Bounds);
+		D.vis.box.getsphere(D.vis.sphere.P, D.vis.sphere.R);
+	}
+	else
+	{
+		D.empty = 1;
+		Fvector center;
+		prevBox.getcenter(center);
+		D.vis.box.set(center, center);
+		D.vis.sphere.P.set(center);
+		D.vis.sphere.R = 0.f;
+	}
 
 #if defined(USE_DX11) || defined(USE_DX12)
 	if (hw_instancing && m_gpu_resident_enabled)

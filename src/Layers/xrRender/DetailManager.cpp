@@ -562,14 +562,24 @@ void CDetailManager::UpdateVisibleM()
 	CFrustum ViewSVP;
 	float svp_ssa_boost = 1.0f;
 #if RENDER == R_R4 || RENDER == R_R5
-	if (RDEVICE.true_pip_on && RDEVICE.m_SecondViewport.IsSVPActive() && RDEVICE.matrices[1].mProject._22 > EPS && RDEVICE.matrices[0].mProject._22 > EPS)
+	if (RDEVICE.true_pip_on && RDEVICE.m_SecondViewport.IsSVPActive() && RDEVICE.mProject_saved._22 > EPS)
 	{
-		Fmatrix mSVP;
-		mSVP.mul(RDEVICE.matrices[1].mProject, RDEVICE.matrices[1].mView);
-		ViewSVP.CreateFromMatrix(mSVP, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
-		const float mag = clampr(RDEVICE.matrices[1].mProject._22 / RDEVICE.matrices[0].mProject._22, 1.0f, 8.0f);
-		svp_ssa_boost = mag * mag;
-		bSVP = true;
+		// When UpdateVisibleM() runs on PreRenderPostTransformsThread concurrently with
+		// ExtractFrame()->svpCamera(), Device.matrices[1] is actively written on Main Thread.
+		// Read our prior-frame cached SVP matrices (snapshotted on Render() before FlushRenderThread())
+		// on the worker thread to avoid torn matrix reads.
+		const bool on_worker = (m_mt_calc_registered && GetCurrentThreadId() != m_mt_calc_registration_tid);
+		const Fmatrix& svp_proj = on_worker ? m_svp_proj_cached : RDEVICE.matrices[1].mProject;
+		const Fmatrix& svp_view = on_worker ? m_svp_view_cached : RDEVICE.matrices[1].mView;
+		if (svp_proj._22 > EPS)
+		{
+			Fmatrix mSVP;
+			mSVP.mul(svp_proj, svp_view);
+			ViewSVP.CreateFromMatrix(mSVP, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
+			const float mag = clampr(svp_proj._22 / RDEVICE.mProject_saved._22, 1.0f, 8.0f);
+			svp_ssa_boost = mag * mag;
+			bSVP = true;
+		}
 	}
 	else if (!RDEVICE.true_pip_on && scope_3D_fake_enabled && g_pGamePersistent && g_pGamePersistent->m_pGShaderConstants &&
 		g_pGamePersistent->m_pGShaderConstants->hud_params.x > 0.5f && ps_shader_scope_params.x > 1.05f)
@@ -1176,6 +1186,10 @@ void CDetailManager::Render()
 		g_pGamePersistent->m_pGShaderConstants->m_blender_mode.w = 0.0f;
 	
 	RDEVICE.Statistic->RenderDUMP_DT_Render.End();
+#if RENDER == R_R4 || RENDER == R_R5
+	m_svp_view_cached = on_rt ? RDEVICE.m_rt_view.matrices[1].mView : RDEVICE.matrices[1].mView;
+	m_svp_proj_cached = on_rt ? RDEVICE.m_rt_view.matrices[1].mProject : RDEVICE.matrices[1].mProject;
+#endif
 	m_frame_rendered.store(on_rt ? RDEVICE.m_rt_view.dwFrame : RDEVICE.dwFrame, std::memory_order_release);
 }
 

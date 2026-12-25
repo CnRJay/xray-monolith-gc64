@@ -137,9 +137,11 @@ void i_scan(int curY, float leftX, float lhx, float rightX, float rhx, float sta
 
 	// interpolate
 	float lenR = endR - startR;
+	if (_abs(lenR) < EPS_S) return;
 	float Zlen = endZ - startZ;
 	float Z = startZ + (minT - startR) / lenR * Zlen; // interpolate Z to the start
 	float Zend = startZ + (maxT - startR) / lenR * Zlen; // interpolate Z to the end
+	if (!_valid(Z) || !_valid(Zend)) return;
 	float dZ = (Zend - Z) / (maxT - minT); // increment in Z / pixel wrt dX
 
 	// Move to far my dz/5 to place the pixel at the center of face that it covers. 

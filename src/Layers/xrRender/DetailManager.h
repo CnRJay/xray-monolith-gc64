@@ -510,6 +510,10 @@ public:
 	xrCriticalSection m_mt_calc_guard;
 	u32 m_mt_calc_registration_tid; // thread that queued MT_CALC, a same-thread calc run means it fell back inline
 	bool m_mt_calc_registered;
+	// Prior-frame SVP matrices captured on Render() before the next frame's FlushRenderThread() barrier
+	// so UpdateVisibleM() running concurrently with ExtractFrame()/svpCamera() never races on Device.matrices[1].
+	Fmatrix m_svp_view_cached = Fidentity;
+	Fmatrix m_svp_proj_cached = { 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0 };
 	bool IsMTCalcRegistered() const { return m_mt_calc_registered; }
 	void __stdcall MT_CALC();
 

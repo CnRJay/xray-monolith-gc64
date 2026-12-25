@@ -306,7 +306,8 @@ void CDetailManager::hw_Load_Geom()
 					pV->z = vP.z;
 					pV->u = QC(D.vertices[v].u);
 					pV->v = QC(D.vertices[v].v);
-					pV->t = QC(vP.y / (D.bv_bb.max.y - D.bv_bb.min.y));
+					const float heightSpan = _max(D.bv_bb.max.y - D.bv_bb.min.y, 0.001f);
+					pV->t = QC(vP.y / heightSpan);
 					pV->mid = short(mid);
 					pV++;
 				}
