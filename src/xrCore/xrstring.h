@@ -89,8 +89,9 @@ namespace std
 	};
 }
 
-// All str_value will persist in str_container, make counter non atomic, change if there will be erase functionality
-struct XRCORE_API str_value: public intrusive_base_impl<DeletionPolicy::Deferred, CounterPolicy::NonAtomic, false>
+// str_value and str_container use atomic refcounts because shared_str is copied/destroyed
+// and docked concurrently across Main, Render, and TBB worker threads.
+struct XRCORE_API str_value: public intrusive_base_impl<DeletionPolicy::Deferred, CounterPolicy::Atomic, false>
 {
 	char* value;
 	size_t hash;
@@ -99,6 +100,8 @@ struct XRCORE_API str_value: public intrusive_base_impl<DeletionPolicy::Deferred
 	str_value() : value(nullptr), hash(0), length(0) {}
 	str_value(char* s) : value(s), hash(xr_hash<std::string_view>()(s)), length(xr_strlen(s)) {};
 	str_value(char* s, size_t hash, u32 length) : value(s), hash(hash), length(length)  {};
+	str_value(const str_value& other) : value(other.value), hash(other.hash), length(other.length) {}
+	str_value(str_value&& other) noexcept : value(other.value), hash(other.hash), length(other.length) {}
 
 	bool operator<(const str_value& other) const
 	{
@@ -127,7 +130,7 @@ struct XRCORE_API str_value_hash
 
 class IWriter;
 
-class XRCORE_API str_container : public intrusive_base_impl<DeletionPolicy::Immediate, CounterPolicy::NonAtomic, false>
+class XRCORE_API str_container : public intrusive_base_impl<DeletionPolicy::Immediate, CounterPolicy::Atomic, false>
 {
 private:
 	struct pool_block {
@@ -208,6 +211,8 @@ public:
 		_set(rhs);
 	}
 
+	shared_str(shared_str&& rhs) noexcept = default;
+
 	// assignment & accessors
 	shared_str& operator=(str_c rhs)
 	{
@@ -220,6 +225,8 @@ public:
 		_set(rhs);
 		return (shared_str&)*this;
 	}
+
+	shared_str& operator=(shared_str&& rhs) noexcept = default;
 
 	str_c operator*() const { return p_ ? p_->value : 0; }
 	bool operator!() const { return p_ == 0; }

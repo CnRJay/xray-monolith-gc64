@@ -130,6 +130,8 @@ void str_container::verify()
 void str_container::dump()
 {
 	FILE* F = fopen("d:\\$str_dump$.txt", "w");
+	if (!F)
+		return;
 	xrSRWLockGuard guard(&rwlock, true);
 	for (const auto& list : buffer)
 	{
@@ -346,7 +348,7 @@ xr_string xr_string::RemoveWhitespaces() const
 
 	for (size_t i = 0; i < Size; ++i)
 	{
-		if (*OrigStr != ' ')
+		if (OrigStr[i] != ' ')
 		{
 			Result.push_back(OrigStr[i]);
 		}
@@ -439,7 +441,7 @@ xr_string xr_string::Join(xrStringVector::iterator beginIter, xrStringVector::it
 		cursorIter++;
 	}
 
-	if (delimeter != '\0')
+	if (delimeter != '\0' && !Result.empty())
 	{
 		Result.erase(Result.end() - 1);
 	}
