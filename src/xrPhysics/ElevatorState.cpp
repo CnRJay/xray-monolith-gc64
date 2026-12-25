@@ -442,6 +442,9 @@ void CElevatorState::NetRelcase(IPhysicsShellHolder* O)
 	if (!O || !m_ladder || O != m_ladder->cast_IPhysicsShellHolder())
 		return;
 
+	if ((m_state == clbClimbingUp || m_state == clbClimbingDown) && m_character && m_character->b_exist && m_character->get_body())
+		dBodySetGravityMode(m_character->get_body(), 1);
+
 	m_state = clbNoLadder;
 	m_ladder = NULL;
 }
