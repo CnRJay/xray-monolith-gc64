@@ -322,7 +322,7 @@ void CSCullGrassResident(uint3 groupID : SV_GroupID, uint3 localID : SV_GroupThr
         float survival = saturate((ssa - vSsaParams.x) / (vSsaParams.z - vSsaParams.x));
         uint bladeHash = blk.slotHash ^ (itemIdx * 0x9E3779B9u);
         float val = float(bladeHash) * (1.0f / 4294967296.0f);
-        if (val > pow(survival, vSsaParams.w))
+        if (val > pow(max(survival, 1e-6f), max(vSsaParams.w, 1e-4f)))
             return;
     }
 

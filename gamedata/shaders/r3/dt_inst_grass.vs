@@ -79,7 +79,9 @@ v2p_bumped main(dt_v_detail v, uint instance_id : SV_InstanceID)
 		rstr.yz *= non_dynamic ? benders_setup.yz : 1.0f;
 
 		float bend = 1.0f - saturate(dist / (rstr.x + 0.001f));
-		float3 bend_dir = normalize(pos.xyz - benders_pos[b].xyz) * bend;
+		float3 bend_vec = pos.xyz - benders_pos[b].xyz;
+		float bend_len = length(bend_vec);
+		float3 bend_dir = (bend_len > 1e-4f) ? (bend_vec * (bend / bend_len)) : float3(0.0f, 0.0f, 0.0f);
 		float3 dir_limit = dir.y >= -1 ? saturate(dot(bend_dir.xyz, dir.xyz) * 5.0f) : 1.0f;
 
 		bend_dir.xz *= dir_limit.xz;
@@ -102,7 +104,9 @@ v2p_bumped main(dt_v_detail v, uint instance_id : SV_InstanceID)
 		rstr.yz *= non_dynamic ? benders_setup.yz : 1.0f;
 
 		float bend = 1.0f - saturate(dist / (rstr.x + 0.001f));
-		float3 bend_dir = normalize(P_prev.xyz - benders_prevpos[p].xyz) * bend;
+		float3 bend_vec = P_prev.xyz - benders_prevpos[p].xyz;
+		float bend_len = length(bend_vec);
+		float3 bend_dir = (bend_len > 1e-4f) ? (bend_vec * (bend / bend_len)) : float3(0.0f, 0.0f, 0.0f);
 		float3 dir_limit = dir.y >= -1 ? saturate(dot(bend_dir.xyz, dir.xyz) * 5.0f) : 1.0f;
 
 		bend_dir.xz *= dir_limit.xz;

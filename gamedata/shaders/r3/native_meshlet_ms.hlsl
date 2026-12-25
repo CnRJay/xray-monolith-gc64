@@ -23,7 +23,9 @@ cbuffer BindlessIndices : register(b0)
     uint g_meshletCount;
     uint g_flags;          // bit0 = coneCull, bit1 = ortho, bit2 = enablePrevHiZ
     uint g_hizSrvIdx;      // prev-frame Hi-Z SRV (R16G16_FLOAT: r=minZ, g=maxZ) when bit2 set
-    uint g_pad[9];
+    float g_jitterX;       // TAA clip-space jitter X (perspective Z-prepass; 0 for ortho shadows)
+    float g_jitterY;       // TAA clip-space jitter Y (perspective Z-prepass; 0 for ortho shadows)
+    uint g_pad[7];
 };
 
 cbuffer MeshPassCB : register(b1)
@@ -35,7 +37,7 @@ cbuffer MeshPassCB : register(b1)
     float4 vCameraPos;
     float4 vLightDir;
     float4 vHiZParams;     // x = width, y = height, z = maxMip, w = enableHiZ
-    float4 vPrevProjScale; // x = abs(prevP11), y = abs(prevP22), zw = 0
+    float4 vPrevProjScale; // x = abs(prevP11), y = abs(prevP22), z = prevProj._31, w = prevProj._32
 };
 
 struct SPayload
@@ -109,10 +111,10 @@ void ASMain(uint gtid : SV_GroupThreadID, uint dtid : SV_DispatchThreadID)
                 float yMin = prevViewPos.y - radius;
                 float yMax = prevViewPos.y + radius;
 
-                float ndcMinX = vPrevProjScale.x * ((xMin < 0.0f) ? (xMin / nearZ) : (xMin / farZ));
-                float ndcMaxX = vPrevProjScale.x * ((xMax > 0.0f) ? (xMax / nearZ) : (xMax / farZ));
-                float ndcMinY = vPrevProjScale.y * ((yMin < 0.0f) ? (yMin / nearZ) : (yMin / farZ));
-                float ndcMaxY = vPrevProjScale.y * ((yMax > 0.0f) ? (yMax / nearZ) : (yMax / farZ));
+                float ndcMinX = vPrevProjScale.x * ((xMin < 0.0f) ? (xMin / nearZ) : (xMin / farZ)) + vPrevProjScale.z;
+                float ndcMaxX = vPrevProjScale.x * ((xMax > 0.0f) ? (xMax / nearZ) : (xMax / farZ)) + vPrevProjScale.z;
+                float ndcMinY = vPrevProjScale.y * ((yMin < 0.0f) ? (yMin / nearZ) : (yMin / farZ)) + vPrevProjScale.w;
+                float ndcMaxY = vPrevProjScale.y * ((yMax > 0.0f) ? (yMax / nearZ) : (yMax / farZ)) + vPrevProjScale.w;
 
                 float2 invHiZRes = 1.0f / max(vHiZParams.xy, float2(1.0f, 1.0f));
                 float2 uvMin = float2(ndcMinX * 0.5f + 0.5f, 0.5f - ndcMaxY * 0.5f) - invHiZRes;
@@ -207,7 +209,7 @@ void MSMain(
         // Match SSS 24 / Native TAA clip-space vertex jitter (O.hpos.xy += ssfx_jitter.xy * O.hpos.w)
         // on perspective G-Buffer Z-prepass so frontmost fragments match ModCompat VS coordinates.
         if ((g_flags & 2u) == 0u)
-            clipPos.xy += vPrevProjScale.zw * clipPos.w;
+            clipPos.xy += float2(g_jitterX, g_jitterY) * clipPos.w;
         verts[gtid].pos = clipPos;
     }
 

@@ -18,7 +18,8 @@ float getparallax(float d)
 
 float2 clampMagnitude(float2 v, float l)
 {
-	return normalize(v) * min(length(v), l);
+	float len = length(v);
+	return (len > 1e-6f) ? (v * (min(len, l) / len)) : float2(0.0f, 0.0f);
 }
 
 float4 main(p_screen I,  float4 pos2d : SV_POSITION) : SV_Target

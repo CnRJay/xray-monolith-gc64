@@ -272,7 +272,7 @@ float3 luma_sharpen(float3 image, float2 uv)
 ///////////////////////////////////////////////////////
 float calc_vignette (float night_vision_generation, float2 tc)
 {
-	float vignette;
+	float vignette = 0.0;
 	float2 corrected_texturecoords = aspect_ratio_correction(tc);
 	
 	if (night_vision_generation == 1)
@@ -355,6 +355,6 @@ float blurred_depth (float2 tc, float fp_start, float fp_end)
 
         }
     }
-	depth_average /= total_weight;
+	depth_average = (total_weight > 0.0) ? (depth_average / total_weight) : center_depth;
     return depth_average;
 }
