@@ -194,10 +194,18 @@ STRING_VALUE CStringTable::ParseLine(LPCSTR str, LPCSTR skey, bool bFirst)
 	{
 		buff[0] = 0;
 		srcbuff[0] = 0;
-		res.append(str + k, b - str - k);
 		const char* e = strstr(b + LEN, "$$");
+		if (!e)
+			break;
 
 		int len = (int)(e - b - LEN);
+		res.append(str + k, b - str - k);
+		if (len < 0 || len >= (int)sizeof(srcbuff))
+		{
+			res.append(b, (e + 2) - b);
+			k = (int)((e + 2) - str);
+			continue;
+		}
 
 		strncpy_s(srcbuff, b + LEN, len);
 		srcbuff[len] = 0;

@@ -538,13 +538,14 @@ int ComplexJtLimit::Singularities(float psi[2]) const
 		break;
 	}
 
-	switch (eq.solve(1.0f - eps, u + m))
+	float* u2 = u + m;
+	switch (eq.solve(1.0f - eps, u2))
 	{
 	case 1:
-		psi[m++] = u[0];
+		psi[m++] = u2[0];
 		break;
 	case 2:
-		psi[m++] = (u[0] + u[1]) / 2.0f;
+		psi[m++] = (u2[0] + u2[1]) / 2.0f;
 		break;
 	default:
 		break;

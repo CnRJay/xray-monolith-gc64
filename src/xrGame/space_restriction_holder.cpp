@@ -66,10 +66,11 @@ shared_str CSpaceRestrictionHolder::normalize_string(shared_str space_restrictor
 		return ("");
 
 	//1. parse the string, copying to temp buffer with leading zeroes, storing pointers in vector
-	LPSTR* strings = (LPSTR*)_alloca(MAX_RESTRICTION_PER_TYPE_COUNT * sizeof(LPSTR));
-	LPSTR* string_current = strings;
+	xr_vector<LPSTR> strings;
+	strings.reserve(16);
 
-	LPSTR temp_string = (LPSTR)_alloca((n + 1) * sizeof(char));
+	xr_vector<char> temp_string_buf(n + 1);
+	LPSTR temp_string = temp_string_buf.data();
 	LPCSTR I = *space_restrictors;
 	LPSTR i = temp_string, j = i;
 	for (; *I; ++I, ++i)
@@ -81,32 +82,27 @@ shared_str CSpaceRestrictionHolder::normalize_string(shared_str space_restrictor
 		}
 
 		*i = 0;
-		VERIFY(u32(string_current - strings) < MAX_RESTRICTION_PER_TYPE_COUNT);
-		*string_current = j;
-		++string_current;
+		strings.push_back(j);
 		j = i + 1;
 	}
-	if (string_current == strings)
+	if (strings.empty())
 		return (space_restrictors);
 
 	*i = 0;
-	VERIFY(u32(string_current - strings) < MAX_RESTRICTION_PER_TYPE_COUNT);
-	*string_current = j;
-	++string_current;
+	strings.push_back(j);
 
-	//2. sort the vector (svector???)
-	std::sort(strings, string_current, pred_str());
+	//2. sort the vector
+	std::sort(strings.begin(), strings.end(), pred_str());
 
 	//3. copy back to another temp string, based on sorted vector
-	LPSTR result_string = (LPSTR)_alloca((n + 1) * sizeof(char));
+	xr_vector<char> result_string_buf(n + 1);
+	LPSTR result_string = result_string_buf.data();
 	LPSTR pointer = result_string;
 	{
-		LPSTR* I = strings;
-		LPSTR* E = string_current;
-		for (; I != E; ++I)
+		for (LPSTR s : strings)
 		{
-			for (LPSTR i = *I; *i; ++i, ++pointer)
-				*pointer = *i;
+			for (LPSTR c = s; *c; ++c, ++pointer)
+				*pointer = *c;
 
 			*pointer = ',';
 			++pointer;

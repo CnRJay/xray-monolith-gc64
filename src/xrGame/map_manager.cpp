@@ -345,7 +345,7 @@ void CMapManager::ReloadSpots()
 	Locations_it it_e = Locations().end();
 
 	for (; it != it_e; ++it)
-		(*it).location->LoadSpot((*it).location->spot_type, false);
+		(*it).location->LoadSpot((*it).location->spot_type, true);
 }
 
 Locations& CMapManager::Locations()

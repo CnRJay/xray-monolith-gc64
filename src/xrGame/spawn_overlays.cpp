@@ -1615,7 +1615,10 @@ namespace
 		if (!separator || strchr(separator + 1, '\\'))
 			return nullptr;
 
-		strncpy_s(level_name, relative, size_t(separator - relative));
+		const size_t len = size_t(separator - relative);
+		if (len >= sizeof(level_name))
+			return nullptr;
+		strncpy_s(level_name, relative, len);
 		const GameGraph::SLevel* level = graph.header().level(level_name, true);
 		if (!level)
 			Msg("- [spawn_overlays] spawns\\%s: level '%s' is not installed, skipped", relative, level_name);

@@ -1319,21 +1319,21 @@ int g_community_goodwill(LPCSTR _community, int _entity_id)
 	CHARACTER_COMMUNITY c;
 	c.set(_community);
 
-	return RELATION_REGISTRY().GetCommunityGoodwill(c.index(), u16(_entity_id));
+	return RELATION_REGISTRY().GetCommunityGoodwill(c.index(), ALife::_OBJECT_ID(_entity_id));
 }
 
 void g_set_community_goodwill(LPCSTR _community, int _entity_id, int val)
 {
 	CHARACTER_COMMUNITY c;
 	c.set(_community);
-	RELATION_REGISTRY().SetCommunityGoodwill(c.index(), u16(_entity_id), val);
+	RELATION_REGISTRY().SetCommunityGoodwill(c.index(), ALife::_OBJECT_ID(_entity_id), val);
 }
 
 void g_change_community_goodwill(LPCSTR _community, int _entity_id, int val)
 {
 	CHARACTER_COMMUNITY c;
 	c.set(_community);
-	RELATION_REGISTRY().ChangeCommunityGoodwill(c.index(), u16(_entity_id), val);
+	RELATION_REGISTRY().ChangeCommunityGoodwill(c.index(), ALife::_OBJECT_ID(_entity_id), val);
 }
 
 int g_get_community_relation(LPCSTR comm_from, LPCSTR comm_to)
@@ -2405,7 +2405,7 @@ const Fvector2 world2ui(Fvector pos, bool hud = false, bool allow_offscreen = fa
 
 // demonized: unproject ui coordinates (ie mouse cursor coordinates) to world coordinates
 // returns position and underlying object id if found. If there is no object, obj_id will be 65535
-void ui2world(Fvector2 pos, bool allow_offscreen, Fvector& res, u16& obj_id)
+void ui2world(Fvector2 pos, bool allow_offscreen, Fvector& res, ALife::_OBJECT_ID& obj_id)
 {
 	res.set(0, 0, 0);
 	if (!allow_offscreen && (pos.x < 0 || pos.x > UI_BASE_WIDTH || pos.y < 0 || pos.y > UI_BASE_HEIGHT)) {
@@ -2490,22 +2490,22 @@ void ui2world(Fvector2 pos, bool allow_offscreen, Fvector& res, u16& obj_id)
 	}
 }
 
-void ui2world(Fvector2 pos, Fvector& res, u16& obj_id)
+void ui2world(Fvector2 pos, Fvector& res, ALife::_OBJECT_ID& obj_id)
 {
 	ui2world(pos, false, res, obj_id);
 }
 
-void ui2world(Fvector& pos, Fvector& res, u16& obj_id)
+void ui2world(Fvector& pos, Fvector& res, ALife::_OBJECT_ID& obj_id)
 {
 	ui2world(Fvector2().set(pos.x, pos.y), res, obj_id);
 }
 
-void ui2world_offscreen(Fvector2 pos, Fvector& res, u16& obj_id)
+void ui2world_offscreen(Fvector2 pos, Fvector& res, ALife::_OBJECT_ID& obj_id)
 {
 	ui2world(pos, true, res, obj_id);
 }
 
-void ui2world_offscreen(Fvector& pos, Fvector& res, u16& obj_id)
+void ui2world_offscreen(Fvector& pos, Fvector& res, ALife::_OBJECT_ID& obj_id)
 {
 	ui2world_offscreen(Fvector2().set(pos.x, pos.y), res, obj_id);
 }
@@ -3829,10 +3829,10 @@ void CLevel::script_register(lua_State* L)
 		def("world2ui_with_depth", world2ui_with_depth),
 		def("world2ui_many", world2ui_many),
 		def("level_names", game_level_names),
-		def("ui2world", (void (*)(Fvector2, Fvector&, u16&))&ui2world, pure_out_value<2>() + pure_out_value<3>()),
-		def("ui2world", (void (*)(Fvector&, Fvector&, u16&))&ui2world, pure_out_value<2>() + pure_out_value<3>()),
-		def("ui2world_offscreen", (void (*)(Fvector2, Fvector&, u16&))& ui2world_offscreen, pure_out_value<2>() + pure_out_value<3>()),
-		def("ui2world_offscreen", (void (*)(Fvector&, Fvector&, u16&))& ui2world_offscreen, pure_out_value<2>() + pure_out_value<3>()),
+		def("ui2world", (void (*)(Fvector2, Fvector&, ALife::_OBJECT_ID&))&ui2world, pure_out_value<2>() + pure_out_value<3>()),
+		def("ui2world", (void (*)(Fvector&, Fvector&, ALife::_OBJECT_ID&))&ui2world, pure_out_value<2>() + pure_out_value<3>()),
+		def("ui2world_offscreen", (void (*)(Fvector2, Fvector&, ALife::_OBJECT_ID&))& ui2world_offscreen, pure_out_value<2>() + pure_out_value<3>()),
+		def("ui2world_offscreen", (void (*)(Fvector&, Fvector&, ALife::_OBJECT_ID&))& ui2world_offscreen, pure_out_value<2>() + pure_out_value<3>()),
 		def("top_input_receiver", TopInputReceiver),
 		// demonized: adjust game news time
 		def("change_game_news_show_time", &change_game_news_show_time),

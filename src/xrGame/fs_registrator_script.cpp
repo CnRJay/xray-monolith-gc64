@@ -24,7 +24,8 @@ LPCSTR update_path_script(CLocatorAPI* fs, LPCSTR initial, LPCSTR src)
 //Alundaio: Set flag to rescan all files in path
 void rescan_path_script(CLocatorAPI* fs, LPCSTR initial)
 {
-	fs->get_path(initial)->m_Flags.set(FS_Path::flNeedRescan, TRUE);
+	if (FS_Path* P = fs->get_path(initial))
+		P->m_Flags.set(FS_Path::flNeedRescan, TRUE);
 }
 
 //-Alundaio
@@ -128,13 +129,15 @@ public:
 	FS_file_list_ex(LPCSTR path, u32 flags, LPCSTR mask);
 
 	u32 Size() { return m_file_items.size(); }
-	FS_item GetAt(u32 idx) { return m_file_items[idx]; }
+	FS_item GetAt(u32 idx) { return (idx < m_file_items.size()) ? m_file_items[idx] : FS_item(); }
 	void Sort(u32 flags);
 };
 
 FS_file_list_ex::FS_file_list_ex(LPCSTR path, u32 flags, LPCSTR mask)
 {
 	FS_Path* P = FS.get_path(path);
+	if (!P)
+		return;
 	P->m_Flags.set(FS_Path::flNeedRescan,TRUE);
 	FS.m_Flags.set(CLocatorAPI::flNeedCheck,TRUE);
 	FS.rescan_pathes();
@@ -283,7 +286,7 @@ void fs_registrator::script_register(lua_State* L)
 		.def("r_close", (void (CLocatorAPI::*)(IReader*&))(&CLocatorAPI::r_close))
 
 		.def("w_open", (IWriter* (CLocatorAPI::*)(LPCSTR, LPCSTR))(&CLocatorAPI::w_open))
-		.def("w_open", (IWriter* (CLocatorAPI::*)(LPCSTR))(&CLocatorAPI::w_close))
+		.def("w_open", (IWriter* (CLocatorAPI::*)(LPCSTR))(&CLocatorAPI::w_open))
 		.def("w_close", &CLocatorAPI::w_close)
 
 		.def("file_list_open", &file_list_open_script)

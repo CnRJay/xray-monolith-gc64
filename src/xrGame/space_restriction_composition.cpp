@@ -90,8 +90,12 @@ void CSpaceRestrictionComposition::initialize()
 	string256 element;
 
 	for (u32 i = 0; i < n; ++i)
-		if (!m_space_restriction_holder->restriction(_GetItem(*m_space_restrictors, i, element))->initialized())
+	{
+		SpaceRestrictionHolder::CBaseRestrictionPtr restriction =
+			m_space_restriction_holder->restriction(_GetItem(*m_space_restrictors, i, element));
+		if (!restriction || !restriction->initialized())
 			return;
+	}
 
 	Fsphere* spheres = (Fsphere*)_alloca(n * sizeof(Fsphere));
 	for (u32 i = 0; i < n; ++i)
@@ -104,6 +108,8 @@ void CSpaceRestrictionComposition::initialize()
 					element
 				)
 			);
+		if (!restriction)
+			return;
 
 		merge(restriction);
 

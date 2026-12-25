@@ -50,8 +50,8 @@ float evaluate(CEF_Storage* ef_storage, LPCSTR function, CScriptGameObject* _0, 
 		return (0.f);
 	}
 
-	ef_storage->non_alife().member_item() = &_2->object();
-	ef_storage->non_alife().enemy_item() = &_3->object();
+	ef_storage->non_alife().member_item() = _2 ? &_2->object() : 0;
+	ef_storage->non_alife().enemy_item() = _3 ? &_3->object() : 0;
 
 	return (f->ffGetValue());
 }
@@ -88,7 +88,7 @@ float evaluate(CEF_Storage* ef_storage, LPCSTR function, CSE_ALifeObject* _0, CS
 	if (_0 && !ef_storage->alife().member())
 	{
 		ai().script_engine().script_log(eLuaMessageTypeError, "object %s is not herited from CSE_ALifeSchedulable!",
-		                                _1->name_replace());
+		                                _0->name_replace());
 		return (0.f);
 	}
 

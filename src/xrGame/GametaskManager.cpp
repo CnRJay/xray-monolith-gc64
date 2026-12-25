@@ -384,9 +384,11 @@ void CGameTaskManager::DumpTasks()
 	for (; it != it_e; ++it)
 	{
 		const CGameTask* gt = (*it).game_task;
+		const u32 st = static_cast<u32>(gt->GetTaskState());
+		const char* st_name = (st < sizeof(sTaskStates) / sizeof(sTaskStates[0])) ? sTaskStates[st] : "unknown";
 		Msg(" ID=[%s] state=[%s] prio=[%d] ",
 		    gt->m_ID.c_str(),
-		    sTaskStates[gt->GetTaskState()],
+		    st_name,
 		    gt->m_priority);
 	}
 }

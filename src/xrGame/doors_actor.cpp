@@ -163,6 +163,7 @@ void actor::process_doors(
 
 	u32 const processed_count = processed_doors.size();
 	processed_doors.insert(processed_doors.end(), new_doors.begin(), new_doors.end());
+	std::sort(processed_doors.begin() + processed_count, processed_doors.end());
 	std::inplace_merge(processed_doors.begin(), processed_doors.begin() + processed_count, processed_doors.end());
 }
 

@@ -157,6 +157,11 @@ void imotion_position::state_start()
 	}
 #endif
 	VERIFY(get_blend.blend);
+	if (!get_blend.blend)
+	{
+		flags.set(fl_switch_dm_toragdoll, TRUE);
+		return;
+	}
 	const CBlend& B = *get_blend.blend;
 
 	blend = get_blend.blend;
@@ -167,7 +172,8 @@ void imotion_position::state_start()
 	);
 #endif
 	time_to_end = B.timeTotal - (SAMPLE_SPF + EPS) - B.timeCurrent;
-	time_to_end /= B.speed;
+	if (!fis_zero(B.speed))
+		time_to_end /= B.speed;
 	shell->add_ObjectContactCallback(get_depth);
 	/*
 	collide();
@@ -539,11 +545,14 @@ float imotion_position::move(float dt, IKinematicsAnimated& KA)
 		iterations = u32(f_iterations);
 	}
 
+	xr_vector<sblend_save> saved_blends_storage;
 	for (u32 i = 0; i < iterations; ++i)
 	{
 		float ad = 0.f;
 		u32 sv_blends_num = blends_num(KA);
-		buffer_vector<sblend_save> saved_blends(_alloca(sv_blends_num * sizeof(sblend_save)), sv_blends_num);
+		if (saved_blends_storage.size() < sv_blends_num)
+			saved_blends_storage.resize(sv_blends_num);
+		buffer_vector<sblend_save> saved_blends(sv_blends_num ? saved_blends_storage.data() : nullptr, sv_blends_num);
 
 		if (!flags.test(fl_switch_dm_toragdoll))
 		{

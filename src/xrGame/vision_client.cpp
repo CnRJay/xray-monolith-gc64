@@ -26,6 +26,7 @@ vision_client::vision_client(CEntity* object, const u32& update_interval) :
 	m_visual = xr_new<CVisualMemoryManager>(this);
 
 	m_state = 0;
+	m_time_stamp = Device.dwTimeGlobal;
 
 	shedule.t_min = update_interval;
 	shedule.t_max = shedule.t_min;
@@ -64,8 +65,7 @@ void vision_client::eye_pp_s2()
 	u32 dwTime = Device.dwTimeGlobal;
 	u32 dwDT = dwTime - m_time_stamp;
 	m_time_stamp = dwTime;
-	static DWORD this_thread_id = 0;
-	this_thread_id = GetCurrentThreadId();
+	const DWORD this_thread_id = GetCurrentThreadId();
 	Device.secondary_tasks.run([=]()
 	{
 		if (this_thread_id != GetCurrentThreadId()) { PROF_THREAD("X-Ray PPL Thread") }
@@ -99,6 +99,7 @@ void vision_client::shedule_Update(u32 dt)
 	case 1:
 		{
 			m_state = 0;
+	m_time_stamp = Device.dwTimeGlobal;
 			eye_pp_s2();
 			break;
 		}

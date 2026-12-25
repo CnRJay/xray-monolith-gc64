@@ -168,8 +168,10 @@ void CMapLocation::LoadSpot(LPCSTR type, bool bReload)
 		LPCSTR str = g_uiSpotXml->ReadAttrib(path, 0, "spot", "");
 		if (xr_strlen(str))
 		{
-			if (!bReload)
+			if (!bReload || !m_level_spot)
 			{
+				if (!bReload)
+					delete_data(m_level_spot);
 				m_level_spot = xr_new<CMapSpot>(this);
 			}
 			m_level_spot->Load(g_uiSpotXml, str);
@@ -185,8 +187,10 @@ void CMapLocation::LoadSpot(LPCSTR type, bool bReload)
 		str = g_uiSpotXml->ReadAttrib(path, 0, "pointer", "");
 		if (xr_strlen(str))
 		{
-			if (!bReload)
+			if (!bReload || !m_level_spot_pointer)
 			{
+				if (!bReload)
+					delete_data(m_level_spot_pointer);
 				m_level_spot_pointer = xr_new<CMapSpotPointer>(this);
 			}
 			m_level_spot_pointer->Load(g_uiSpotXml, str);
@@ -204,8 +208,10 @@ void CMapLocation::LoadSpot(LPCSTR type, bool bReload)
 		LPCSTR str = g_uiSpotXml->ReadAttrib(path, 0, "spot", "");
 		if (xr_strlen(str))
 		{
-			if (!bReload)
+			if (!bReload || !m_minimap_spot)
 			{
+				if (!bReload)
+					delete_data(m_minimap_spot);
 				m_minimap_spot = xr_new<CMiniMapSpot>(this);
 			}
 			m_minimap_spot->Load(g_uiSpotXml, str);
@@ -220,8 +226,10 @@ void CMapLocation::LoadSpot(LPCSTR type, bool bReload)
 		str = g_uiSpotXml->ReadAttrib(path, 0, "pointer", "");
 		if (xr_strlen(str))
 		{
-			if (!bReload)
+			if (!bReload || !m_minimap_spot_pointer)
 			{
+				if (!bReload)
+					delete_data(m_minimap_spot_pointer);
 				m_minimap_spot_pointer = xr_new<CMapSpotPointer>(this);
 			}
 			m_minimap_spot_pointer->Load(g_uiSpotXml, str);
@@ -239,8 +247,10 @@ void CMapLocation::LoadSpot(LPCSTR type, bool bReload)
 		LPCSTR str = g_uiSpotXml->ReadAttrib(path, 0, "spot", "");
 		if (xr_strlen(str))
 		{
-			if (!bReload)
+			if (!bReload || !m_complex_spot)
 			{
+				if (!bReload)
+					delete_data(m_complex_spot);
 				m_complex_spot = xr_new<CComplexMapSpot>(this);
 			}
 			m_complex_spot->Load(g_uiSpotXml, str);
@@ -255,8 +265,10 @@ void CMapLocation::LoadSpot(LPCSTR type, bool bReload)
 		str = g_uiSpotXml->ReadAttrib(path, 0, "pointer", "");
 		if (xr_strlen(str))
 		{
-			if (!bReload)
+			if (!bReload || !m_complex_spot_pointer)
 			{
+				if (!bReload)
+					delete_data(m_complex_spot_pointer);
 				m_complex_spot_pointer = xr_new<CMapSpotPointer>(this);
 			}
 			m_complex_spot_pointer->Load(g_uiSpotXml, str);
@@ -806,16 +818,21 @@ bool CRelationMapLocation::Update()
 			{
 				const CGameObject* pObj = smart_cast<const CGameObject*>(_object_);
 				CActor* pAct = smart_cast<CActor*>(Level().Objects.net_Find(m_pInvOwnerActorID));
-				CHelmet* helm = smart_cast<CHelmet*>(pAct->inventory().ItemFromSlot(HELMET_SLOT));
-				if (helm && helm->m_fShowNearestEnemiesDistance)
+				if (pObj && pAct)
 				{
-					if (pAct->Position().distance_to(pObj->Position()) < helm->m_fShowNearestEnemiesDistance)
-						vis_res = true;
+					CHelmet* helm = smart_cast<CHelmet*>(pAct->inventory().ItemFromSlot(HELMET_SLOT));
+					if (helm && helm->m_fShowNearestEnemiesDistance)
+					{
+						if (pAct->Position().distance_to(pObj->Position()) < helm->m_fShowNearestEnemiesDistance)
+							vis_res = true;
+						else
+							vis_res = pAct->memory().visual().visible_now(pObj);
+					}
 					else
-						vis_res = Actor()->memory().visual().visible_now(pObj);
+						vis_res = pAct->memory().visual().visible_now(pObj);
 				}
 				else
-					vis_res = Actor()->memory().visual().visible_now(pObj);
+					vis_res = false;
 			}
 		}
 		else
@@ -829,8 +846,7 @@ bool CRelationMapLocation::Update()
 		{
 			const CGameObject* pObj = smart_cast<const CGameObject*>(_object_);
 			CActor* pAct = smart_cast<CActor*>(Level().Objects.net_Find(m_pInvOwnerActorID));
-			if (/*pAct->Position().distance_to_sqr(pObj->Position()) < 100.0F && */abs(
-				pObj->Position().y - pAct->Position().y) < 3.0f)
+			if (pObj && pAct && abs(pObj->Position().y - pAct->Position().y) < 3.0f)
 				vis_res = true;
 			else
 				vis_res = false;
@@ -839,7 +855,7 @@ bool CRelationMapLocation::Update()
 			vis_res = false;
 	}
 
-	if (m_b_visible == false && vis_res == true)
+	if (m_b_visible == false && vis_res == true && m_minimap_spot)
 		m_minimap_spot->ResetXformAnimation();
 
 	m_b_visible = vis_res;

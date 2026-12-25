@@ -99,9 +99,12 @@ void CRocketLauncher::LaunchRocket(const Fmatrix& xform,
                                    const Fvector& angular_vel)
 {
 	VERIFY2(_valid(xform), "CRocketLauncher::LaunchRocket. Invalid xform argument!");
-	getCurrentRocket()->SetLaunchParams(xform, vel, angular_vel);
+	CCustomRocket* rocket = getCurrentRocket();
+	if (!rocket)
+		return;
+	rocket->SetLaunchParams(xform, vel, angular_vel);
 
-	m_launched_rockets.push_back(getCurrentRocket());
+	m_launched_rockets.push_back(rocket);
 }
 
 CCustomRocket* CRocketLauncher::getCurrentRocket()
@@ -114,7 +117,8 @@ CCustomRocket* CRocketLauncher::getCurrentRocket()
 
 void CRocketLauncher::dropCurrentRocket()
 {
-	m_rockets.pop_back();
+	if (!m_rockets.empty())
+		m_rockets.pop_back();
 }
 
 u32 CRocketLauncher::getRocketCount()

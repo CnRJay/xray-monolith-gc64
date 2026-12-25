@@ -129,7 +129,9 @@ TEMPLATE_SPECIALIZATION
 IC void CProblemSolverAbstract::remove_operator(const _edge_type& operator_id)
 {
 	OPERATOR_VECTOR::iterator I = std::lower_bound(m_operators.begin(), m_operators.end(), operator_id);
-	THROW(m_operators.end() != I);
+	THROW((m_operators.end() != I) && ((*I).m_operator_id == operator_id));
+	if ((m_operators.end() == I) || ((*I).m_operator_id != operator_id))
+		return;
 	try
 	{
 		delete_data((*I).m_operator);
@@ -392,7 +394,7 @@ TEMPLATE_SPECIALIZATION
 IC typename CProblemSolverAbstract::_operator_ptr CProblemSolverAbstract::get_operator(const _edge_type& operator_id)
 {
 	OPERATOR_VECTOR::iterator I = std::lower_bound(m_operators.begin(), m_operators.end(), operator_id);
-	if (m_operators.end() == I) return 0;
+	if ((m_operators.end() == I) || ((*I).m_operator_id != operator_id)) return 0;
 	THROW(m_operators.end() != I);
 	return ((*I).get_operator());
 }

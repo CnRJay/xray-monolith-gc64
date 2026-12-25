@@ -715,12 +715,12 @@ void Union(const AngleIntList& a,
 		a.Copy(c);
 	else
 	{
-		for (AngleIntListIterator aa(a); ;)
+		AngleIntListIterator aa(a);
+		for (ap = aa.Next(); ap; ap = aa.Next())
 		{
-			ap = aa.Next();
-			for (AngleIntListIterator bb(b); ;)
+			AngleIntListIterator bb(b);
+			for (bp = bb.Next(); bp; bp = bb.Next())
 			{
-				bp = bb.Next();
 				aint_union(*ap, *bp, c);
 			}
 		}
