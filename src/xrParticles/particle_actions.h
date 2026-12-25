@@ -18,6 +18,7 @@ namespace PAPI
 		Flags32 m_Flags;
 		PActionEnum type; // Type field
 		ParticleAction() { m_Flags.zero(); }
+		virtual ~ParticleAction() = default;
 
 		virtual void Execute(ParticleEffect* pe, const float dt, float& m_max) = 0;
 		virtual void Transform(const Fmatrix& m) = 0;
@@ -32,6 +33,7 @@ namespace PAPI
 	{
 		PAVec actions;
 	public:
+		xrCriticalSection m_lock;
 		IC ParticleActions();
 		IC ~ParticleActions();
 

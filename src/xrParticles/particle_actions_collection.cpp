@@ -129,7 +129,7 @@ void PAPI::PAAvoid::Execute(ParticleEffect* effect, const float dt, float& tm_ma
 				pVector foffset((u + v) - offset);
 				pVector fofs = (un * (un * foffset)) - foffset;
 				float fdistSqr = fofs.length2();
-				pVector gofs = (un * (un * foffset)) - foffset;
+				pVector gofs = (vn * (vn * foffset)) - foffset;
 				float gdistSqr = gofs.length2();
 
 				pVector S;
@@ -770,6 +770,9 @@ void PAExplosion::Transform(const Fmatrix& m)
 // Follow the next particle in the list
 void PAFollow::Execute(ParticleEffect* effect, const float dt, float& tm_max)
 {
+	if (effect->p_count < 2)
+		return;
+
 	float magdt = magnitude * dt;
 	float max_radiusSqr = max_radius * max_radius;
 
@@ -1438,6 +1441,7 @@ void PASource::Execute(ParticleEffect* effect, const float dt, float& tm_max)
 			color.Generate(col);
 			float ag = age + NRand(age_sigma);
 
+			posB = pos;
 			effect->Add(pos, posB, siz, rt, vel, color_argb_f(alpha, col.x, col.y, col.z), ag);
 		}
 	}
@@ -1779,10 +1783,12 @@ void PATurbulenceExecuteStream(LPVOID lpvParams)
 		_vmn = _mm_add_ss(_vmn, _tmp); // _vmn = 00 | zz | yy | xx + yy + zz
 		_vmn = _mm_sqrt_ss(_vmn); // _vmn = 00 | zz | yy | vmn
 
-		_vmo = _mm_div_ss(_vmo, _vmn); // _vmo = 00 | zz | yy | scale
-
-		_vmo = _mm_shuffle_ps(_vmo, _vmo, _MM_SHUFFLE(0, 0, 0, 0)); // _vmo = scale | scale | scale | scale
-		_mvel = _mm_mul_ps(_mvel, _vmo);
+		if (_mm_comigt_ss(_vmn, _mm_set_ss(EPS_S)))
+		{
+			_vmo = _mm_div_ss(_vmo, _vmn); // _vmo = 00 | zz | yy | scale
+			_vmo = _mm_shuffle_ps(_vmo, _vmo, _MM_SHUFFLE(0, 0, 0, 0)); // _vmo = scale | scale | scale | scale
+			_mvel = _mm_mul_ps(_mvel, _vmo);
+		}
 
 		_mm_store_fvector(m.vel, _mvel);
 	}
@@ -1848,9 +1854,12 @@ void PATurbulence::Execute(ParticleEffect* effect, const float dt, float& tm_max
 			_vmn = _mm_add_ss(_vmn, _tmp);
 			_vmn = _mm_sqrt_ss(_vmn);
 
-			_vmo = _mm_div_ss(_vmo, _vmn);
-			_vmo = _mm_shuffle_ps(_vmo, _vmo, _MM_SHUFFLE(0, 0, 0, 0));
-			_mvel = _mm_mul_ps(_mvel, _vmo);
+			if (_mm_comigt_ss(_vmn, _mm_set_ss(EPS_S)))
+			{
+				_vmo = _mm_div_ss(_vmo, _vmn);
+				_vmo = _mm_shuffle_ps(_vmo, _vmo, _MM_SHUFFLE(0, 0, 0, 0));
+				_mvel = _mm_mul_ps(_mvel, _vmo);
+			}
 
 			_mm_store_fvector(m.vel, _mvel);
 		}

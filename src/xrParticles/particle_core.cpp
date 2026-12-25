@@ -6,6 +6,26 @@
 
 using namespace PAPI;
 
+namespace
+{
+	CRandom& ThreadParticleRandom()
+	{
+		static std::atomic<u32> s_seed_gen{ 0x13579BDFu };
+		thread_local CRandom tls_rng(static_cast<s32>(s_seed_gen.fetch_add(0x9E3779B9u, std::memory_order_relaxed)));
+		return tls_rng;
+	}
+}
+
+float PAPI::ParticleRandF()
+{
+	return ThreadParticleRandom().randF();
+}
+
+s32 PAPI::ParticleRandI()
+{
+	return ThreadParticleRandom().randI();
+}
+
 // To offset [0 .. 1] vectors to [-.5 .. .5]
 static pVector vHalf(0.5, 0.5, 0.5);
 
@@ -28,7 +48,7 @@ float PAPI::NRand(float sigma)
 	}
 	while (drand48() > expf(-_sqr(y - 1.0f) * 0.5f));
 
-	if (rand() & 0x1)
+	if (PAPI::ParticleRandI() & 0x1)
 		return y * sigma * ONE_OVER_SIGMA_EXP;
 	else
 		return -y * sigma * ONE_OVER_SIGMA_EXP;

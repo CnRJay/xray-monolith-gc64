@@ -50,7 +50,14 @@ void noise3Init()
 	float v[3], s;
 	int rnd;
 
-	srand(1);
+	// Use a local deterministic PRNG instead of calling global srand(1)/rand()
+	// (avoids resetting/racing the CRT RNG when called lazily from TBB particle workers).
+	u32 rng_state = 1;
+	auto local_rand = [&rng_state]() -> int
+	{
+		rng_state = rng_state * 214013u + 2531011u;
+		return static_cast<int>((rng_state >> 16) & 0x7fff);
+	};
 
 	for (i = 0; i < B; i++)
 	{
@@ -58,12 +65,12 @@ void noise3Init()
 		{
 			for (j = 0; j < 3; j++)
 			{
-				rnd = rand();
+				rnd = local_rand();
 				v[j] = float((rnd % (B + B)) - B) / B;
 			}
 			s = DOT(v, v);
 		}
-		while (s > 1.0);
+		while (s > 1.0 || s == 0.0f);
 		s = _sqrt(s);
 		for (j = 0; j < 3; j++)
 			g[i][j] = v[j] / s;
@@ -72,9 +79,9 @@ void noise3Init()
 	for (i = 0; i < B; i++)
 		p[i] = i;
 
-	for (i = B; i > 0; i -= 2)
+	for (i = B - 1; i > 0; --i)
 	{
-		rnd = rand();
+		rnd = local_rand();
 		k = p[i];
 		p[i] = p[(j = rnd % B)];
 		p[j] = k;

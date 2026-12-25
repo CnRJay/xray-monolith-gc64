@@ -17,6 +17,7 @@ namespace PAPI
 		void* owner;
 		u32 param;
 
+		xrCriticalSection m_lock;
 		static xrCriticalSection mParticleRemoveCS;
 	public:
 		ParticleEffect(int mp);

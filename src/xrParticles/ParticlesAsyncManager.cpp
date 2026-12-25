@@ -14,16 +14,27 @@ void CParticlesAsync::Play()
 	if (DevicePtr && !Device.ParticleWorkerCallback)
 		Device.ParticleWorkerCallback.bind(&CParticlesAsync::Start);
 
-	if (!psDeviceFlags.test(mtParticles))
+	if (psDeviceFlags.test(mtParticles))
 	{
-		Instance.Start();
+		// Mark async work pending on the Main Thread BEFORE PreRenderThread is launched so
+		// Wait() cannot return early if it arrives before PreRenderThread enters Start().
+		std::lock_guard<std::mutex> lock(Instance.m_wait_mutex);
+		Instance.m_pending_frame = DevicePtr ? Device.dwFrame : 0;
+		Instance.m_async_pending.store(true, std::memory_order_release);
+	}
+	else
+	{
+		{
+			std::lock_guard<std::mutex> lock(Instance.m_wait_mutex);
+			Instance.m_async_pending.store(false, std::memory_order_release);
+		}
+		Instance.m_wait_cv.notify_all();
+		Instance.ExecuteUpdate();
 	}
 }
 
-void CParticlesAsync::Start()
+void CParticlesAsync::ExecuteUpdate()
 {
-	Instance.IsStarted.store(true, std::memory_order_release);
-
 	auto& active = g_pGamePersistent->ps_active;
 	const size_t count = active.size();
 
@@ -37,7 +48,7 @@ void CParticlesAsync::Start()
 					for (size_t i = r.begin(); i < r.end(); ++i)
 					{
 						if (!active[i]->m_bDead)
-							Instance.UpdateParticle(active[i]);
+							UpdateParticle(active[i]);
 					}
 				});
 		}
@@ -46,7 +57,7 @@ void CParticlesAsync::Start()
 			for (size_t i = 0; i < count; ++i)
 			{
 				if (!active[i]->m_bDead)
-					Instance.UpdateParticle(active[i]);
+					UpdateParticle(active[i]);
 			}
 		}
 	}
@@ -56,27 +67,44 @@ void CParticlesAsync::Start()
 		for (intrusive_ptr<CPS_Instance>& particle : active)
 			particle->Update(Device.dwTimeDelta);
 	}
+}
+
+void CParticlesAsync::Start()
+{
+	// Skip when Play() already ran particles synchronously (mt_particles 0) or nothing is pending.
+	if (!Instance.m_async_pending.load(std::memory_order_acquire))
+		return;
+
+	Instance.IsStarted.store(true, std::memory_order_release);
+	Instance.ExecuteUpdate();
 
 	{
 		std::lock_guard<std::mutex> lock(Instance.m_wait_mutex);
 		Instance.IsStarted.store(false, std::memory_order_release);
+		Instance.m_async_pending.store(false, std::memory_order_release);
 	}
 	Instance.m_wait_cv.notify_all();
 }
 
 void CParticlesAsync::Wait()
 {
-	if (!psDeviceFlags.test(mtParticles))
-		return;
-
-	if (!Instance.IsStarted.load(std::memory_order_acquire))
+	if (!Instance.m_async_pending.load(std::memory_order_acquire) &&
+		!Instance.IsStarted.load(std::memory_order_acquire))
 		return;
 
 	PROF_EVENT("Particles Wait", PROF_CAT(Wait));
 	std::unique_lock<std::mutex> lock(Instance.m_wait_mutex);
+	if (Instance.m_async_pending.load(std::memory_order_acquire) &&
+		!Instance.IsStarted.load(std::memory_order_acquire) &&
+		DevicePtr && Instance.m_pending_frame != Device.dwFrame)
+	{
+		Instance.m_async_pending.store(false, std::memory_order_release);
+		return;
+	}
 	Instance.m_wait_cv.wait(lock, []()
 	{
-		return !Instance.IsStarted.load(std::memory_order_acquire);
+		return !Instance.m_async_pending.load(std::memory_order_acquire) &&
+			   !Instance.IsStarted.load(std::memory_order_acquire);
 	});
 }
 

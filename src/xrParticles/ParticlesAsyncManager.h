@@ -17,6 +17,7 @@ public:
 
 private:
 	void UpdateParticle(intrusive_ptr<CPS_Instance> particle) const;
+	void ExecuteUpdate();
 	static void Start();
 
 public:
@@ -24,6 +25,8 @@ public:
 
 private:
 	std::atomic<bool> IsStarted{ false };
+	std::atomic<bool> m_async_pending{ false };
+	u32 m_pending_frame{ 0 };
 	std::mutex m_wait_mutex;
 	std::condition_variable m_wait_cv;
 };
