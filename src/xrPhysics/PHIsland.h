@@ -53,7 +53,8 @@ public:
 
 	IC void merge(CPHIslandFlags& aflags)
 	{
-		flags.flags |= aflags.flags.flags & mask_static;
+		flags.flags |= u8((aflags.flags.flags & (mask_static << shift_to_variable)) |
+			((aflags.flags.flags & mask_static) << shift_to_variable));
 		aflags.flags.set(stActive << shift_to_variable,FALSE);
 	}
 
@@ -160,7 +161,7 @@ public:
 		VERIFY(!((!(first_island->nj))&&(first_island->firstjoint)));
 		second_island->m_self_active = first_island;
 		//second_island->b_active=false;
-		m_flags.merge(second_island->m_flags);
+		first_island->m_flags.merge(second_island->m_flags);
 	}
 
 	IC void Unmerge()
