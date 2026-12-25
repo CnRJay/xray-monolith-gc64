@@ -1353,10 +1353,43 @@ namespace xrDX12
 		}
 		if (done >= fenceValue)
 			return;
+
 		std::lock_guard<std::mutex> lock(q.waitMutex);
+		if (m_deviceRemoved)
+			return;
+		uint64_t cur = q.fence->GetCompletedValue();
+		if (cur == UINT64_MAX)
+		{
+			MarkDeviceRemoved(m_device ? m_device->GetDeviceRemovedReason() : DXGI_ERROR_DEVICE_REMOVED);
+			return;
+		}
+		if (cur >= fenceValue)
+			return;
+		if (!q.fenceEvent)
+		{
+			MarkDeviceRemoved(E_HANDLE);
+			return;
+		}
+
+		// Clear any stale signal left by an earlier timed-out wait before arming SetEventOnCompletion once.
+		ResetEvent(q.fenceEvent);
+		HRESULT hr = q.fence->SetEventOnCompletion(fenceValue, q.fenceEvent);
+		if (FAILED(hr))
+		{
+			MarkDeviceRemoved(m_device ? m_device->GetDeviceRemovedReason() : hr);
+			return;
+		}
+
 		for (;;)
 		{
-			const uint64_t cur = q.fence->GetCompletedValue();
+			const DWORD waitRes = WaitForSingleObject(q.fenceEvent, 2000);
+			if (waitRes != WAIT_OBJECT_0 && waitRes != WAIT_TIMEOUT)
+			{
+				MarkDeviceRemoved(m_device ? m_device->GetDeviceRemovedReason() : E_FAIL);
+				return;
+			}
+
+			cur = q.fence->GetCompletedValue();
 			if (cur == UINT64_MAX)
 			{
 				MarkDeviceRemoved(m_device ? m_device->GetDeviceRemovedReason() : DXGI_ERROR_DEVICE_REMOVED);
@@ -1364,24 +1397,28 @@ namespace xrDX12
 			}
 			if (cur >= fenceValue)
 				return;
-			if (!q.fenceEvent)
+
+			if (m_device)
 			{
-				MarkDeviceRemoved(E_HANDLE);
-				return;
+				const HRESULT removedReason = m_device->GetDeviceRemovedReason();
+				if (removedReason != S_OK)
+				{
+					MarkDeviceRemoved(removedReason);
+					return;
+				}
 			}
-			const HRESULT hr = q.fence->SetEventOnCompletion(fenceValue, q.fenceEvent);
-			if (FAILED(hr))
-			{
-				MarkDeviceRemoved(m_device ? m_device->GetDeviceRemovedReason() : hr);
-				return;
-			}
-			const DWORD waitRes = WaitForSingleObject(q.fenceEvent, 2000);
+
+			// Re-arm only if the auto-reset event was consumed by a stale earlier signal while cur < fenceValue;
+			// on WAIT_TIMEOUT the existing SetEventOnCompletion(fenceValue, q.fenceEvent) remains armed.
 			if (waitRes == WAIT_OBJECT_0)
-				return;
-			if (waitRes != WAIT_TIMEOUT)
 			{
-				MarkDeviceRemoved(m_device ? m_device->GetDeviceRemovedReason() : E_FAIL);
-				return;
+				ResetEvent(q.fenceEvent);
+				hr = q.fence->SetEventOnCompletion(fenceValue, q.fenceEvent);
+				if (FAILED(hr))
+				{
+					MarkDeviceRemoved(m_device ? m_device->GetDeviceRemovedReason() : hr);
+					return;
+				}
 			}
 		}
 	}
