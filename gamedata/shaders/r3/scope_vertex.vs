@@ -38,6 +38,8 @@ v_out     main (v_in v)
 	o.w_N = mul((float3x3)m_W, unpack_bx2(v.Nh));
 
 	o.v_P = float4(mul(m_WV, v.P).xyz, v.Nh.w );
+	o.v_T = mul((float3x3)m_WV, v.T);
+	o.v_B = mul((float3x3)m_WV, v.B);
 	o.v_N = mul((float3x3)m_WV, unpack_bx2(v.Nh));
 
 	o.ssp_jitter = float2(0,0);
@@ -45,7 +47,8 @@ v_out     main (v_in v)
 	// true pip draws every phase jittered so the main taa resolve treats the lens like any surface
 	if ((scope_phase & SCOPE_PHASE_JITTERFIX) || shader_scope_params.w < -1.5) {
 		// pixel space jitter of this draw, consumers subtract it to read unjittered screen positions
-		o.ssp_jitter = ssfx_jitter.xy * float2(0.5, -0.5) * screen_res.xy;
+		float2 jitter_res = (output_res.x > 0.0) ? output_res.xy : screen_res.xy;
+		o.ssp_jitter = ssfx_jitter.xy * float2(0.5, -0.5) * jitter_res;
 
 		// Jitter the output position to ensure no ring around lens
 		o.hpos.xy = ssfx_taa_jitter(o.hpos);

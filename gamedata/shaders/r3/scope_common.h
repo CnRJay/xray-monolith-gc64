@@ -167,7 +167,7 @@ float2 SCOPECOORD_TO_TEXCOORD(float2 sc) {
 			IMAGE_SIZE = 1.0 + (IMAGE_SIZE - 1.0) * zoomPercent();
 		}
 
-		float2 screen_tc = (scope.hpos.xy - scope.ssp_jitter) * output_res.zw;
+		float2 screen_tc = scope.hpos.xy * output_res.zw;
 		float zoom = lerp(1.0, IMAGE_SIZE, zoomRotateFactor());
 		float shift = lerp(0.0, IMAGE_PROJECT, zoomRotateFactor());
 		float2 scope_tc = (1.0 / zoom) * (screen_tc.xy - 0.5) + 0.5;
