@@ -11,6 +11,9 @@ static CParticlesAsync Instance;
 
 void CParticlesAsync::Play()
 {
+	if (!g_pGamePersistent)
+		return;
+
 	if (DevicePtr && !Device.ParticleWorkerCallback)
 		Device.ParticleWorkerCallback.bind(&CParticlesAsync::Start);
 

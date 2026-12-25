@@ -49,7 +49,7 @@ void XRay::Engine::PreRenderThread()
 		g_pGamePersistent->pEnvironment->eff_Rain->UpdateItems();
 	}
 
-	if (g_pGamePersistent && psDeviceFlags.test(mtParticles) && Device.ParticleWorkerCallback)
+	if (g_pGamePersistent && Device.ParticleWorkerCallback)
 	{
 		PROF_EVENT("Process Particles", PROF_CAT(VFX));
 		Device.ParticleWorkerCallback();
