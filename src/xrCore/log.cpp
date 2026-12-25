@@ -160,15 +160,16 @@ void xrLogger::Msg(LPCSTR Msg, va_list argList)
 
 void xrLogger::PauseLogging()
 {
-	ResetEvent(hLogThread);
+	if (hLogThread)
+		ResetEvent(hLogThread);
 }
 
 void xrLogger::UnpauseLogging()
 {
-    if (bImmediateMode)
-        InternalPrintAllRecords();
-    else
-	    SetEvent(hLogThread);
+	if (bImmediateMode.load(std::memory_order_acquire))
+		InternalPrintAllRecords();
+	else if (hLogThread)
+		SetEvent(hLogThread);
 }
 
 void xrLogger::SimpleMessage(LPCSTR Message, u32 MessageSize /*= 0*/)
@@ -197,13 +198,17 @@ void xrLogger::SimpleMessage(LPCSTR Message, u32 MessageSize /*= 0*/)
 		msgToLog = c + "[" + timeInHMSMMM() + "] " + t;
 	}
 
-	xrCriticalSectionGuard guard(&logDataGuard);
-	if (bIsAlive)
+	bool shouldWake = false;
 	{
-		logData->emplace(LogRecord(msgToLog.c_str(), (u32)msgToLog.size()));
-		UnpauseLogging();
+		xrCriticalSectionGuard guard(&logDataGuard);
+		if (bIsAlive.load(std::memory_order_acquire))
+		{
+			logData->emplace(LogRecord(msgToLog.c_str(), (u32)msgToLog.size()));
+			shouldWake = true;
+		}
 	}
-	
+	if (shouldWake)
+		UnpauseLogging();
 }
 
 void xrLogger::OpenLogFile()
@@ -248,14 +253,13 @@ void xrLogger::InternalFlushLog()
 	PROF_EVENT("Log Flush", PROF_CAT(IO))
 	if (logFile != nullptr)
 	{
-		IWriter* mutableWritter = (IWriter*)logFile;
-		mutableWritter->flush();
+		logFile->flush();
 	}
 }
 
 void xrLogger::FlushLog()
 {
-	theLogger->bFlushRequested = true;
+	theLogger->bFlushRequested.store(true, std::memory_order_release);
 	theLogger->UnpauseLogging();
 }
 
@@ -264,7 +268,7 @@ void xrLogger::SetImmediateMode(bool enable)
 	if (theLogger == nullptr)
 		return;
 
-	theLogger->bImmediateMode = enable;		
+	theLogger->bImmediateMode.store(enable, std::memory_order_release);
 }
 
 void xrLogger::CloseLog()
@@ -289,162 +293,183 @@ void xrLogger::RemoveLogCallback(LogCallback logCb)
 
 void xrLogger::InternalCloseLog()
 {
+	if (!bIsAlive.load(std::memory_order_acquire))
+		return;
+
 	SimpleMessage("[xrLogger] InternalCloseLog called, terminating thread");
-	bIsAlive = false;
+	if (!bIsAlive.exchange(false, std::memory_order_acq_rel))
+		return;
+
+	if (hLogThread)
+		SetEvent(hLogThread);
+
+	// Wait for the background logger thread to finish draining before closing logFile.
+	if (bLogThreadStarted.load(std::memory_order_acquire) && hLogThreadDone && GetCurrentThreadId() != logThreadId)
+	{
+		WaitForSingleObject(hLogThreadDone, 5000);
+	}
 
 	InternalPrintAllRecords();
 	InternalFlushLog();
 
-	IWriter* tempCopy = (IWriter*)logFile;
-	logFile = nullptr;
+	IWriter* tempCopy = nullptr;
+	{
+		xrCriticalSectionGuard g(logFlushGuard);
+		tempCopy = logFile;
+		logFile = nullptr;
+	}
 
 	if (tempCopy != nullptr)
 		FS.w_close(tempCopy);
-
-	UnpauseLogging();
 }
 
 xrLogger::xrLogger()
-	: logFile(nullptr), bFastDebugLog(false), 
+	: logFile(nullptr), bFastDebugLog(false),
 	bIsAlive(true),
+	bLogThreadStarted(false),
+	logThreadId(0),
 	bFlushRequested(false),
 	bImmediateMode(false)
 {
 	hLogThread = CreateEvent(nullptr, TRUE, FALSE, nullptr);
+	hLogThreadDone = CreateEvent(nullptr, TRUE, FALSE, nullptr);
 }
 
 xrLogger::~xrLogger()
 {
 	InternalCloseLog();
+	if (hLogThread)
+	{
+		CloseHandle(hLogThread);
+		hLogThread = nullptr;
+	}
+	if (hLogThreadDone)
+	{
+		CloseHandle(hLogThreadDone);
+		hLogThreadDone = nullptr;
+	}
 }
 
 void xrLogger::InternalOpenLogFile()
 {
-	// IXRay format
-	/*string256 CurrentDate;
-	string256 CurrentTime;
-	Time time;
-	xr_strconcat(CurrentDate, time.GetYearString().c_str(), ".", time.GetMonthString().c_str(), ".", time.GetDayString().c_str());
-	xr_strconcat(CurrentTime, time.GetHoursString().c_str(), ".", time.GetMinutesString().c_str(), ".", time.GetSecondsString().c_str());
-	xr_strconcat(logFileName, Core.ApplicationName, "-", CurrentDate, "-", CurrentTime, "-", Core.UserName, ".log");*/
-
 	// Vanilla
 	xr_strconcat(logFileName, Core.ApplicationName, "_", Core.UserName, ".log");
 
-	//Alun: Backup existing log
-	xr_string backup_logFName = EFS.ChangeFileExt(logFileName, ".bkp");
-	FS.file_rename(logFileName, backup_logFName.c_str(), true);
-	//-Alun
+	// Resolve $logs$ paths BEFORE renaming so previous session .bkp backup actually finds the file.
+	string_path backup_logFName;
+	xr_strcpy(backup_logFName, sizeof(backup_logFName), EFS.ChangeFileExt(logFileName, ".bkp").c_str());
 
 	if (FS.path_exist("$logs$"))
 	{
 		FS.update_path(logFileName, "$logs$", logFileName);
+		FS.update_path(backup_logFName, "$logs$", backup_logFName);
 	}
-	logFile = FS.w_open(logFileName);
-	CHECK_OR_EXIT(logFile, "Can't create log file");
+	FS.file_rename(logFileName, backup_logFName, true);
+
+	IWriter* opened = FS.w_open(logFileName);
+	CHECK_OR_EXIT(opened, "Can't create log file");
+	{
+		xrCriticalSectionGuard g(logFlushGuard);
+		logFile = opened;
+	}
 }
 
-void xrLogger::InternalPrintRecord()
+bool xrLogger::InternalPrintRecord()
 {
 	LogRecord theRecord;
 
 	{
 		xrCriticalSectionGuard g(&logDataGuard);
-		theRecord = logData->front();
+		if (logData->empty())
+			return false;
+		theRecord = std::move(logData->front());
 		logData->pop();
 	}
 
 	xr_vector<xr_string> LogLines = theRecord.Message.Split('\n');
 
-	string256 TimeOfDay = {};
-
 	PROF_EVENT("Log: Apply Messages", PROF_CAT(IO))
-		int TimeOfDaySize = 0;
 	for (const xr_string& line : LogLines)
 	{
-		string4096 finalLine;
-		xr_strconcat(finalLine, TimeOfDay, line.c_str());
-
-		int FinalSize = TimeOfDaySize + (int)line.size();
-		// line is ready, ready up everything
-
 		// Output to MSVC debug output
 		if (IsDebuggerPresent() && !bFastDebugLog)
 		{
-			OutputDebugStringA(finalLine);
+			OutputDebugStringA(line.c_str());
 			OutputDebugStringA("\n");
 		}
 
 		// demonized: add tempLogData in case the logFile initialization takes time
-		if (logFile != nullptr)
 		{
-			IWriter* mutableWritter = (IWriter*)logFile;
-
-			while (!tempLogData.empty())
+			xrCriticalSectionGuard flushGuard(logFlushGuard);
+			if (logFile != nullptr)
 			{
-				auto line = tempLogData.front();
-				tempLogData.pop();
-				mutableWritter->w(line.c_str(), line.size());
-				mutableWritter->w("\r\n", 2);
-			}
+				while (!tempLogData.empty())
+				{
+					xr_string queuedLine = tempLogData.front();
+					tempLogData.pop();
+					logFile->w(queuedLine.c_str(), (u32)queuedLine.size());
+					logFile->w("\r\n", 2);
+				}
 
-			// write to file
-			mutableWritter->w(finalLine, FinalSize);
-			mutableWritter->w("\r\n", 2);
-			if (bImmediateMode)
-                InternalFlushLog();
-		}
-		else
-		{
-			tempLogData.push(finalLine);
+				// Write directly without xr_strconcat into fixed string4096 (avoids fatal overflow on long lines).
+				logFile->w(line.c_str(), (u32)line.size());
+				logFile->w("\r\n", 2);
+				if (bImmediateMode.load(std::memory_order_acquire))
+					logFile->flush();
+			}
+			else
+			{
+				tempLogData.push(line);
+			}
 		}
 
 		xrCriticalSectionGuard guard(&logCallbackGuard);
 		for (const LogCallback& FnCallback : logCallbackList)
 		{
-			FnCallback(finalLine);
+			FnCallback(line.c_str());
 		}
 	}
+
+	return true;
 }
 
 void xrLogger::InternalPrintAllRecords()
 {
-	while (true)
+	while (InternalPrintRecord())
 	{
-		{
-			xrCriticalSectionGuard g(&logDataGuard);
-			if (logData->empty())
-				break;
-		}
-		InternalPrintRecord();
 	}
 }
 
 void xrLogger::LogThreadEntry()
 {
+	logThreadId = GetCurrentThreadId();
+	bLogThreadStarted.store(true, std::memory_order_release);
+
 	auto FlushLogIfRequestedLambda = [this]()
 		{
-			if (bFlushRequested)
+			if (bFlushRequested.exchange(false, std::memory_order_acq_rel))
 			{
 				InternalFlushLog();
-				bFlushRequested = false;
 			}
 		};
 
 	while (true)
 	{
-		if (!bIsAlive)
-		{
-			CloseHandle(hLogThread);
-			return;
-		}
-		
 		WaitForSingleObject(hLogThread, INFINITE);
 		{
 			PROF_EVENT("Log Frame", PROF_CAT(IO));
 			InternalPrintAllRecords();
 			PauseLogging();
 			FlushLogIfRequestedLambda();
+		}
+
+		if (!bIsAlive.load(std::memory_order_acquire))
+		{
+			InternalPrintAllRecords();
+			FlushLogIfRequestedLambda();
+			if (hLogThreadDone)
+				SetEvent(hLogThreadDone);
+			return;
 		}
 	}
 }

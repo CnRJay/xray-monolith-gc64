@@ -47,18 +47,21 @@ public:
 
 private:
 	void InternalCloseLog();
-	volatile bool bIsAlive;
+	std::atomic<bool> bIsAlive;
+	std::atomic<bool> bLogThreadStarted;
+	DWORD logThreadId;
 	ThreadID hLogThread;
+	HANDLE hLogThreadDone;
 
 	void InternalOpenLogFile();
 
-	void InternalPrintRecord();
+	bool InternalPrintRecord();
 	void InternalPrintAllRecords();
 
 	void InternalFlushLog();
 
 	string_path logFileName;
-	volatile IWriter* logFile;
+	IWriter* logFile;
 
 	struct LogRecord
 	{
@@ -74,7 +77,7 @@ private:
 	bool bFastDebugLog;
 
 	std::atomic_bool bFlushRequested;
-	bool bImmediateMode;
+	std::atomic_bool bImmediateMode;
 
 	//LogCallback onLogMsg;
 	xr_list<LogCallback> logCallbackList;
