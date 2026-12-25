@@ -31,7 +31,7 @@ void CPHShell::applyHit(const Fvector& pos, const Fvector& dir, float val, const
 
 void CPHShell::ExplosionHit(const Fvector& pos, const Fvector& dir, float val, const u16 id)
 {
-	if (!isActive()) return;
+	if (!isActive() || elements.empty()) return;
 	EnableObject(0);
 	//Fvector local_pos;local_pos.set(0.f,0.f,0.f);
 	ELEMENT_I i = elements.begin(), e = elements.end();
@@ -44,6 +44,7 @@ void CPHShell::ExplosionHit(const Fvector& pos, const Fvector& dir, float val, c
 		//float	sign=max_area_dir.dotproduct(dir)>0.f ? 1.f : -1.f;
 		//max_area_dir.mul(sign);
 		u16 gn = element->CPHGeometryOwner::numberOfGeoms();
+		if (gn == 0) continue;
 		float g_impulse = impulse / gn;
 		for (u16 j = 0; j < gn; ++j)
 		{

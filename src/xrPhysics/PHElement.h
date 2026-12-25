@@ -129,7 +129,7 @@ private:
 public: //
 	virtual const Fvector& mass_Center() const; //aux
 	virtual void setDensity(float M); //aux
-	virtual float getDensity() { return m_mass.mass / m_volume; } //aux
+	virtual float getDensity() { return (m_volume > EPS_S) ? (m_mass.mass / m_volume) : 0.f; } //aux
 	virtual void setMassMC(float M, const Fvector& mass_center); //aux
 	virtual void setDensityMC(float M, const Fvector& mass_center); //aux
 	virtual void set_local_mass_center(const Fvector& mc);

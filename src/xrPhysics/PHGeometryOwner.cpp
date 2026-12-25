@@ -114,7 +114,8 @@ Fvector CPHGeometryOwner::get_mc_data()
 		m_volume += pv;
 		m_mass_center.add(s);
 	}
-	m_mass_center.mul(1.f / m_volume);
+	if (m_volume > EPS_S)
+		m_mass_center.mul(1.f / m_volume);
 	return m_mass_center;
 }
 
@@ -142,7 +143,8 @@ void CPHGeometryOwner::get_mc_kinematics(IKinematics* K, Fvector& mc, float& mas
 		add.mul(data.get_mass());
 		mc.add(add);
 	}
-	mc.mul(1.f / mass);
+	if (mass > EPS_S)
+		mc.mul(1.f / mass);
 }
 
 void CPHGeometryOwner::calc_volume_data()
