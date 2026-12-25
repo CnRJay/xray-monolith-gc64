@@ -20,7 +20,15 @@ public:
 	virtual void execute();
 	virtual void finalize();
 	virtual void critical_finalize();
-	virtual void remove_links(CObject* object) { inherited::remove_links(object); }
+	virtual void remove_links(CObject* object)
+	{
+		inherited::remove_links(object);
+		if (m_enemy_to_attack == object)
+		{
+			m_enemy_to_attack = nullptr;
+			m_attacking = false;
+		}
+	}
 
 	virtual bool check_completion();
 	virtual bool check_start_conditions();

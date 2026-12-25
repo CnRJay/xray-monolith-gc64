@@ -19,6 +19,23 @@ CStateBurerAttackTele<Object>::CStateBurerAttackTele(Object* obj) : inherited(ob
 }
 
 template <typename Object>
+CStateBurerAttackTele<Object>::~CStateBurerAttackTele()
+{
+	clear_grenade_callbacks();
+}
+
+template <typename Object>
+void CStateBurerAttackTele<Object>::clear_grenade_callbacks()
+{
+	for (CGrenade* grenade : m_registered_grenades)
+	{
+		if (grenade && !grenade->getDestroy())
+			grenade->set_destroy_callback(NULL);
+	}
+	m_registered_grenades.clear();
+}
+
+template <typename Object>
 void CStateBurerAttackTele<Object>::initialize()
 {
 	inherited::initialize();
@@ -106,13 +123,14 @@ template <typename Object>
 void CStateBurerAttackTele<Object>::deactivate()
 {
 	tele_objects.clear();
+	clear_grenade_callbacks();
 	// clear particles on active objects
 	if (object->CTelekinesis::is_active())
 	{
 		for (u32 i = 0; i < object->CTelekinesis::get_objects_total_count(); i++)
 		{
 			CPhysicsShellHolder* cur_object = object->CTelekinesis::get_object_by_index(i).get_object();
-			if (!cur_object || !cur_object->m_pPhysicsShell || !cur_object->m_pPhysicsShell->isActive())
+			if (!cur_object || cur_object->getDestroy())
 			{
 				continue;
 			}
@@ -287,7 +305,7 @@ void CStateBurerAttackTele<Object>::FireAllToEnemy()
 		}
 
 		float const dist_to_enemy = cur_object->Position().distance_to(enemy_pos);
-		float const fire_time = dist_to_enemy / object->m_tele_fly_velocity;
+		float const fire_time = _max(dist_to_enemy / _max(object->m_tele_fly_velocity, EPS), EPS_L);
 
         SCollisionHitCallback* const hit_callback = is_actor ? xr_new<SCollisionHitCallback>(object) : nullptr;
         cur_object->set_collision_hit_callback(hit_callback);
@@ -357,10 +375,15 @@ void CStateBurerAttackTele<Object>::ExecuteTeleFire()
     }
 
     CEntityAlive* const enemy = const_cast<CEntityAlive*>(object->EnemyMan.get_enemy());
+	if (!enemy)
+	{
+		selected_object = nullptr;
+		return;
+	}
 	const Fvector enemy_pos = get_head_position(enemy);
 
 	float const dist_to_enemy = selected_object->Position().distance_to(enemy_pos);
-	float const fire_time = dist_to_enemy / object->m_tele_fly_velocity;
+	float const fire_time = _max(dist_to_enemy / _max(object->m_tele_fly_velocity, EPS), EPS_L);
 
     SCollisionHitCallback* const hit_callback = enemy->cast_actor() ? xr_new<SCollisionHitCallback>(object) : nullptr;
     selected_object->set_collision_hit_callback(hit_callback);
@@ -488,6 +511,9 @@ void CStateBurerAttackTele<Object>::SelectObjects()
 template <typename Object>
 void xr_stdcall CStateBurerAttackTele<Object>::OnGrenadeDestroyed(CGrenade* const grenade)
 {
+	auto it = std::find(m_registered_grenades.begin(), m_registered_grenades.end(), grenade);
+	if (it != m_registered_grenades.end())
+		m_registered_grenades.erase(it);
 	object->CTelekinesis::remove_links(grenade);
 }
 
@@ -498,6 +524,7 @@ void CStateBurerAttackTele<Object>::HandleGrenades()
 	{
 		return;
 	}
+	m_last_grenade_scan = current_time();
 
 	m_nearest.clear_not_free();
 	Level().ObjectSpace.GetNearest(m_nearest, object->Position(), object->m_tele_find_radius, NULL);
@@ -517,6 +544,8 @@ void CStateBurerAttackTele<Object>::HandleGrenades()
 
 		grenade->set_destroy_callback(CGrenade::destroy_callback(this,
 		                                                         &CStateBurerAttackTele<Object>::OnGrenadeDestroyed));
+		if (std::find(m_registered_grenades.begin(), m_registered_grenades.end(), grenade) == m_registered_grenades.end())
+			m_registered_grenades.push_back(grenade);
 
 		float const height = 2.5f;
 		bool const rotate = false;

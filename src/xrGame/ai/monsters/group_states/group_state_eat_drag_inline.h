@@ -143,6 +143,11 @@ void CStateGroupDragAbstract::execute()
 	}
 	else
 	{
+		if (!object->EatedCorpse)
+		{
+			m_failed = true;
+			return;
+		}
 		object->path().set_retreat_from_point(object->EatedCorpse->Position());
 	}
 

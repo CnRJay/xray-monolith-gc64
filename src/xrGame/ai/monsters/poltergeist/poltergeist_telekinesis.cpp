@@ -330,8 +330,11 @@ void CPolterTele::tele_fire_objects()
 			CPhysicsShellHolder* hobj = tele_object.get_object();
 			VERIFY(hobj);
 
+			if (!Actor())
+				return;
+
             const Fvector enemy_pos = get_head_position(Actor());
-            const float fire_time = hobj->Position().distance_to(enemy_pos) / m_pmt_fly_velocity;
+            const float fire_time = _max(hobj->Position().distance_to(enemy_pos) / _max(m_pmt_fly_velocity, EPS), EPS_L);
 			hobj->set_collision_hit_callback(xr_new<SCollisionHitCallback>(m_object, m_pmt_object_collision_damage));
 			m_object->CTelekinesis::fire_t(hobj, enemy_pos, fire_time);
 			return;

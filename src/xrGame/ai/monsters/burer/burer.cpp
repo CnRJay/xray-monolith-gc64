@@ -504,7 +504,9 @@ void CBurer::Die(CObject* who)
 void CBurer::net_Relcase(CObject* O)
 {
 	inherited::net_Relcase(O);
-    CTelekinesis::remove_links(O);
+	if (m_gravi_object.enemy == O)
+		m_gravi_object.deactivate();
+	CTelekinesis::remove_links(O);
 }
 
 #ifdef DEBUG

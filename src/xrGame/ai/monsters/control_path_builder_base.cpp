@@ -170,7 +170,8 @@ void CControlPathBuilderBase::on_path_end()
 
 void CControlPathBuilderBase::travel_point_changed()
 {
-	if (m_man->path_builder().detail().curr_travel_point_index() >= m_man->path_builder().detail().path().size() - 1)
+	if (m_man->path_builder().detail().path().empty() ||
+		m_man->path_builder().detail().curr_travel_point_index() >= m_man->path_builder().detail().path().size() - 1)
 	{
 		on_path_end();
 	}

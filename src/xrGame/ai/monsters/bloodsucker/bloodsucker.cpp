@@ -63,6 +63,7 @@ CAI_Bloodsucker::CAI_Bloodsucker()
 	m_drag_anim_jump = false;
 	m_animated = false;
 	collision_off = false;
+	m_cob = nullptr;
 	m_force_visibility_state = unset;
 	m_runaway_invisible_time = 0;
 
@@ -732,6 +733,13 @@ void CAI_Bloodsucker::set_drag_jump(CEntityAlive* e, LPCSTR s, const Fvector& po
 	m_str_cel = s;
 	m_drag_anim_jump = true;
 	m_animated = true;
+}
+
+void CAI_Bloodsucker::net_Relcase(CObject* O)
+{
+	inherited::net_Relcase(O);
+	if (m_cob == O)
+		m_cob = nullptr;
 }
 
 bool CAI_Bloodsucker::is_drag_anim_jump()

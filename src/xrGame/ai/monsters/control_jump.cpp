@@ -115,9 +115,10 @@ void CControlJump::on_release()
 	m_man->unsubscribe(this, ControlCom::eventAnimationEnd);
 	m_man->unsubscribe(this, ControlCom::eventAnimationStart);
 
-	if (m_data.target_object && m_data.flags.test(SControlJumpData::eUseAutoAim))
+	if (m_data.flags.test(SControlJumpData::eUseAutoAim))
 	{
-		m_object->character_physics_support()->movement()->PHCharacter()->SetAirControlFactor(0.f);
+		if (CPHCharacter* ch = m_object->character_physics_support()->movement()->PHCharacter())
+			ch->SetAirControlFactor(0.f);
 	}
 
 	m_data.flags.set(SControlJumpData::eUseAutoAim, 0);

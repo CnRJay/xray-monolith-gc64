@@ -1,4 +1,5 @@
 #pragma once
+#include "alife_space.h"
 
 class CBaseMonster;
 
@@ -13,12 +14,12 @@ class CAnomalyDetector
 
 	struct SAnomalyInfo
 	{
-		CObject* object;
+		ALife::_OBJECT_ID object_id;
 		u32 time_registered;
 
-		bool operator ==(CObject* obj)
+		bool operator ==(ALife::_OBJECT_ID id) const
 		{
-			return (object == obj);
+			return (object_id == id);
 		}
 	};
 
@@ -48,6 +49,7 @@ public:
 
 	void update_schedule();
 	void on_contact(CObject* obj);
+	void remove_links(CObject* O);
 
 	void activate() { m_active = true; }
 	void deactivate() { m_active = false; }

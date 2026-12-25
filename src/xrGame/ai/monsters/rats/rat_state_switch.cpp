@@ -133,15 +133,14 @@ void CAI_Rat::set_dir()
 	{
 		CMonsterSquad* squad = monster_squad().get_squad(this);
 		Fvector m_enemy_position = memory().enemy().selected()->Position();
-		if (squad && squad->SquadActive())
+		if (squad && squad->SquadActive() && squad->squad_alife_count() > 0 && squad->GetLeader())
 		{
 			float m_delta_Angle = angle_normalize((PI * 2) / squad->squad_alife_count());
 			float m_heading, m_pitch;
 			Fvector m_temp, m_dest_direction;
 			m_temp = squad->GetLeader()->Position();
-			m_dest_direction.x = (m_temp.x - m_enemy_position.x) / m_temp.distance_to(m_enemy_position);
-			m_dest_direction.y = (m_temp.y - m_enemy_position.y) / m_temp.distance_to(m_enemy_position);
-			m_dest_direction.z = (m_temp.z - m_enemy_position.z) / m_temp.distance_to(m_enemy_position);
+			m_dest_direction.sub(m_temp, m_enemy_position);
+			m_dest_direction.normalize_safe();
 			m_dest_direction.getHP(m_heading, m_pitch);
 			m_heading = angle_normalize(m_heading + m_delta_Angle * squad->get_index(this));
 			m_dest_direction.setHP(m_heading, m_pitch);

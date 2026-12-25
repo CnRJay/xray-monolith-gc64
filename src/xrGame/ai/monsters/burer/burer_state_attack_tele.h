@@ -37,6 +37,7 @@ class CStateBurerAttackTele : public CState<Object>
     };
 
 	xr_vector<CPhysicsShellHolder *> tele_objects;
+	xr_vector<CGrenade*> m_registered_grenades;
 	CPhysicsShellHolder* selected_object;
 	xr_vector<CObject*> m_nearest;
 
@@ -53,6 +54,7 @@ class CStateBurerAttackTele : public CState<Object>
 
 public:
 	CStateBurerAttackTele(Object* obj);
+	virtual ~CStateBurerAttackTele();
 
 	virtual void initialize();
 	virtual void execute();
@@ -61,6 +63,16 @@ public:
 	virtual void remove_links(CObject* object)
 	{
 		inherited::remove_links(object);
+
+		if (CGrenade* grenade = smart_cast<CGrenade*>(object))
+		{
+			auto it = std::find(m_registered_grenades.begin(), m_registered_grenades.end(), grenade);
+			if (it != m_registered_grenades.end())
+			{
+				grenade->set_destroy_callback(NULL);
+				m_registered_grenades.erase(it);
+			}
+		}
 
 		if (selected_object == smart_cast<CPhysicsShellHolder*>(object))
 		{
@@ -99,6 +111,7 @@ private:
 	void xr_stdcall OnGrenadeDestroyed(CGrenade* const grenade);
 
 	void FireAllToEnemy();
+	void clear_grenade_callbacks();
 	void deactivate();
 
 private:

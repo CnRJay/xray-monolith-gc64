@@ -182,6 +182,7 @@ public:
 
 	virtual char* get_monster_class_name() { return "bloodsucker"; }
 
+	virtual void net_Relcase(CObject* O);
 	virtual void renderable_Render(IDSGraphManager* DM);
 
 #ifdef DEBUG

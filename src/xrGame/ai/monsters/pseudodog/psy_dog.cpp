@@ -177,6 +177,15 @@ void CPsyDog::net_Destroy()
 	inherited::net_Destroy();
 }
 
+void CPsyDog::net_Relcase(CObject* O)
+{
+	inherited::net_Relcase(O);
+	if (m_aura)
+		m_aura->remove_links(O);
+	if (m_enemy == O)
+		m_enemy = nullptr;
+}
+
 void CPsyDog::Die(CObject* who)
 {
 	inherited::Die(who);
@@ -212,7 +221,7 @@ BOOL CPsyDogPhantom::net_Spawn(CSE_Abstract* dc)
 	CSE_ALifeMonsterBase* se_monster = smart_cast<CSE_ALifeMonsterBase*>(dc);
 	m_parent_id = se_monster->m_spec_object_id;
 	m_parent = 0;
-	VERIFY(m_parent_id != 0xffff);
+	VERIFY(m_parent_id != ALife::INVALID_OBJECT_ID);
 
 	try_to_register_to_parent();
 
@@ -252,7 +261,7 @@ void CPsyDogPhantom::Think()
 	if (!m_parent)
 	{
 		// if there is no parent long period of time - destroy me
-		if (m_time_spawned + pmt_time_wait_parent > time())
+		if (m_time_spawned + pmt_time_wait_parent < time())
 			destroy_me();
 		return;
 	}
@@ -318,7 +327,7 @@ void CPsyDogPhantom::net_Destroy()
 	{
 		m_parent->unregister_phantom(this);
 		m_parent = 0;
-		m_parent_id = 0xffff;
+		m_parent_id = ALife::INVALID_OBJECT_ID;
 	}
 
 	inherited::net_Destroy();
@@ -360,7 +369,7 @@ void CPsyDogPhantom::destroy_me()
 	{
 		m_parent->unregister_phantom(this);
 		m_parent = 0;
-		m_parent_id = 0xffff;
+		m_parent_id = ALife::INVALID_OBJECT_ID;
 	}
 
 	NET_Packet P;
@@ -370,7 +379,7 @@ void CPsyDogPhantom::destroy_me()
 
 void CPsyDogPhantom::destroy_from_parent()
 {
-	m_parent_id = 0xffff;
+	m_parent_id = ALife::INVALID_OBJECT_ID;
 
 	NET_Packet P;
 	u_EventGen(P, GE_DESTROY, ID());

@@ -285,7 +285,7 @@ void squad_grouping_behaviour::set_squad(CMonsterSquad* squad_)
 
 void squad_grouping_behaviour::first_nearest(Fvector& v)
 {
-	if (!squad)
+	if (!squad || squad->get_commands()->empty())
 	{
 		return;
 	}

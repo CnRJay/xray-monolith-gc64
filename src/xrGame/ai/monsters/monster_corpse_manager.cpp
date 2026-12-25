@@ -25,9 +25,10 @@ void CMonsterCorpseManager::update()
 {
 	if (forced)
 	{
-		if (corpse->m_fFood < 1)
+		if (!corpse || corpse->m_fFood < 1)
 		{
 			corpse = 0;
+			forced = false;
 			return;
 		}
 	}
@@ -82,5 +83,6 @@ void CMonsterCorpseManager::remove_links(CObject* O)
 	if (corpse == O)
 	{
 		corpse = NULL;
+		forced = false;
 	}
 }

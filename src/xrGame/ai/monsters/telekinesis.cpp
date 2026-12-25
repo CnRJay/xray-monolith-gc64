@@ -181,11 +181,14 @@ void CTelekinesis::schedule_update()
 	if (!active) return;
 
 	// обновить состояние объектов
-	for (u32 i = 0; i < objects.size(); i++)
+	for (u32 i = 0; i < objects.size();)
 	{
 		CTelekineticObject* cur_obj = objects[i];
 		cur_obj->update_state();
-		if (cur_obj->is_released()) remove_object(objects.begin() + i);
+		if (cur_obj->is_released())
+			remove_object(objects.begin() + i);
+		else
+			++i;
 	}
 }
 
@@ -217,14 +220,26 @@ static bool RemovePred(CTelekineticObject* tele_object)
 void CTelekinesis::clear_notrelevant()
 {
 	//убрать все объеты со старыми параметрами
-	objects.erase(
-		std::remove_if(
-			objects.begin(),
-			objects.end(),
-			&RemovePred
-		),
-		objects.end()
-	);
+	for (u32 i = 0; i < objects.size();)
+	{
+		if (RemovePred(objects[i]))
+		{
+			CPhysicsShellHolder* obj = objects[i]->get_object();
+			if (obj && !obj->getDestroy())
+				obj->set_collision_hit_callback(nullptr);
+			xr_delete(objects[i]);
+			objects.erase_fast(objects.begin() + i);
+		}
+		else
+		{
+			++i;
+		}
+	}
+	if (objects.empty())
+	{
+		CPHUpdateObject::Deactivate();
+		active = false;
+	}
 }
 
 void CTelekinesis::PhTune(float step)

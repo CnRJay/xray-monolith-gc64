@@ -65,7 +65,13 @@ void CStateMonsterDragAbstract::execute()
 	}
 	else
 	{
-		object->path().set_retreat_from_point(object->CorpseMan.get_corpse()->Position());
+		const CEntityAlive* corpse = object->CorpseMan.get_corpse();
+		if (!corpse)
+		{
+			m_failed = true;
+			return;
+		}
+		object->path().set_retreat_from_point(corpse->Position());
 	}
 
 	object->path().set_generic_parameters();

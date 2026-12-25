@@ -414,6 +414,13 @@ void CAI_Rat::net_Import(NET_Packet& P)
 	CEatableItem::net_Import(P);
 }
 
+void CAI_Rat::net_Relcase(CObject* O)
+{
+	inherited::net_Relcase(O);
+	if (m_tLastSound.tpEntity == O)
+		m_tLastSound.tpEntity = nullptr;
+}
+
 void CAI_Rat::CreateSkeleton()
 {
 	if (!Visual())
@@ -502,7 +509,7 @@ void CAI_Rat::UpdateCL()
 		CMonsterSquad* squad = monster_squad().get_squad(this);
 
 		if (squad &&
-			((squad->GetLeader() != this && !squad->GetLeader()->g_Alive()) ||
+			((!squad->GetLeader() || (squad->GetLeader() != this && !squad->GetLeader()->g_Alive())) ||
 				squad->get_index(this) == u32(-1))
 		)
 			squad->SetLeader(this);

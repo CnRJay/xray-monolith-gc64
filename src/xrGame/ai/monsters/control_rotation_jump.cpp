@@ -133,12 +133,22 @@ void CControlRotationJump::build_line_first()
 	// get animation time
 	m_time = m_man->animation().motion_time(m_right_side ? m_data.anim_stop_rs : m_data.anim_stop_ls,
 	                                        m_object->Visual());
+	if (fis_zero(m_time))
+	{
+		m_man->notify(ControlCom::eventRotationJumpEnd, 0);
+		return;
+	}
 	// set acceleration and velocity
 	m_start_velocity = m_man->movement().velocity_current();
 	m_target_velocity = 0.f;
 
 	// acceleration
 	m_accel = (m_target_velocity - m_start_velocity) / m_time;
+	if (fis_zero(m_accel))
+	{
+		m_man->notify(ControlCom::eventRotationJumpEnd, 0);
+		return;
+	}
 
 	// path distance
 	m_dist = (m_target_velocity * m_target_velocity - m_start_velocity * m_start_velocity) / (2 * m_accel);
@@ -206,9 +216,19 @@ void CControlRotationJump::build_line_second()
 
 	// get animation time
 	m_time = m_man->animation().motion_time(m_right_side ? m_data.anim_run_rs : m_data.anim_run_ls, m_object->Visual());
+	if (fis_zero(m_time))
+	{
+		m_man->notify(ControlCom::eventRotationJumpEnd, 0);
+		return;
+	}
 
 	// acceleration
 	m_accel = (m_target_velocity - m_start_velocity) / m_time;
+	if (fis_zero(m_accel))
+	{
+		m_man->notify(ControlCom::eventRotationJumpEnd, 0);
+		return;
+	}
 
 	// path distance
 	m_dist = (m_target_velocity * m_target_velocity - m_start_velocity * m_start_velocity) / (2 * m_accel);

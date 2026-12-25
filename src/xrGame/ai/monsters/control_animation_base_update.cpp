@@ -150,13 +150,13 @@ void CControlAnimationBase::set_override_animation_script(EMotionAnim anim, u32 
 {
 	if (m_override_animation == anim) return;
 
-	if (!m_anim_storage[anim])
+	if (u32(anim) >= m_anim_storage.size() || !m_anim_storage[anim])
 	{
 		Msg("![CControlAnimationBase] wrong animation id.");
 		return;
 	}
 
-	if (m_anim_storage[anim]->count < index)
+	if (m_anim_storage[anim]->count <= index)
 	{
 		Msg("![CControlAnimationBase] wrong animation index.");
 		return;

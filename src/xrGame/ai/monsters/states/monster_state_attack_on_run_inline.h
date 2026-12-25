@@ -183,6 +183,8 @@ TEMPLATE_SIGNATURE
 void ATTACK_ON_RUN_STATE::update_aim_side()
 {
 	CEntityAlive const* const enemy = m_attacking ? m_enemy_to_attack : object->EnemyMan.get_enemy();
+	if (!enemy)
+		return;
 
 	Fvector const self_dir = object->Direction();
 	Fvector const self_to_enemy = enemy->Position() - object->Position();

@@ -65,6 +65,13 @@ void CPsyDogAura::update_schedule()
 	if (!m_object->g_Alive())
 		return;
 
+	if (!m_actor)
+	{
+		m_actor = smart_cast<CActor *>(Level().CurrentEntity());
+		if (!m_actor)
+			return;
+	}
+
 	m_time_phantom_saw_actor = 0;
 
 	// check memory of actor and check memory of phantoms
@@ -116,7 +123,7 @@ void CPsyDogAura::update_schedule()
 	}
 	else
 	{
-		if (need_be_active)
+		if (need_be_active && Actor())
 		{
 			// create effector
 			m_effector = xr_new<CPPEffectorPsyDogAura>(m_state, 5000);

@@ -245,7 +245,14 @@ bool enemy_inaccessible(CBaseMonster* const object)
 		return false;
 
 	Fvector const enemy_pos = enemy->Position();
-	Fvector const enemy_vert_pos = ai().level_graph().vertex_position(enemy->ai_location().level_vertex_id());
+	if (!ai().level_graph().valid_vertex_position(enemy_pos))
+		return true;
+
+	u32 const enemy_vertex_id = enemy->ai_location().level_vertex_id();
+	if (!ai().level_graph().valid_vertex_id(enemy_vertex_id))
+		return true;
+
+	Fvector const enemy_vert_pos = ai().level_graph().vertex_position(enemy_vertex_id);
 
 	float const xz_dist_to_vertex = enemy_vert_pos.distance_to_xz(enemy_pos);
 	float const y_dist_to_vertex = _abs(enemy_vert_pos.y - enemy_pos.y);
@@ -260,12 +267,6 @@ bool enemy_inaccessible(CBaseMonster* const object)
 		return true;
 
 	if (!accessible_epsilon(object, enemy_pos, 1.5f))
-		return true;
-
-	if (!ai().level_graph().valid_vertex_position(enemy_pos))
-		return true;
-
-	if (!ai().level_graph().valid_vertex_id(enemy->ai_location().level_vertex_id()))
 		return true;
 
 	return false;
@@ -818,6 +819,12 @@ DLL_Pure* CBaseMonster::_construct()
 void CBaseMonster::net_Relcase(CObject* O)
 {
 	inherited::net_Relcase(O);
+
+	if (EatedCorpse == O)
+		EatedCorpse = NULL;
+
+	if (m_anomaly_detector)
+		m_anomaly_detector->remove_links(O);
 
 	StateMan->remove_links(O);
 

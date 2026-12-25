@@ -375,6 +375,7 @@ public:
 	virtual BOOL renderable_ShadowGenerate();
 	virtual BOOL net_Spawn(CSE_Abstract* DC);
 	virtual void net_Destroy();
+	virtual void net_Relcase(CObject* O);
 	virtual void net_Export(NET_Packet& P);
 	virtual void net_Import(NET_Packet& P);
 	virtual void HitSignal(float amount, Fvector& vLocalDir, CObject* who, s16 element);

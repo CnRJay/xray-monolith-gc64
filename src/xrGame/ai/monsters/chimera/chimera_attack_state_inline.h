@@ -266,8 +266,8 @@ bool ChimeraAttackState<Object>::select_target_for_jump(enum_action const action
 	m_attack_jump = false;
 
 	VERIFY(self2enemy_mag < m_min_run_distance);
-	VERIFY(get_attack_radius() >= 4);
-	float const attack_radius = 3 + float(rand() % (u32)(get_attack_radius() - 3));
+	int const span = (int)_max(get_attack_radius() - 3.f, 0.f);
+	float const attack_radius = 3.f + (span > 0 ? float(rand() % span) : 0.f);
 
 	Fvector const enemy_dir = normalize(enemy->Direction());
 	Fvector const behind_point = enemy_pos - (enemy_dir * attack_radius);
