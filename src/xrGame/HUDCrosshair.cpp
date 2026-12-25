@@ -156,6 +156,8 @@ void CHUDCrosshair::RenderShaderCrosshair()
 
 	Fmatrix mat = Fmatrix().mul(Device.mFullTransform, transform);
 	Fvector4 pos = Fvector4().set(mat._41, mat._42, mat._43, mat._44);
+	if (pos.w <= EPS)
+		return;
 
 	// Apply perspective divide to aim point and transform into screen space
 	pos.x = ((pos.x / pos.w) + 1.f) * 0.5f * scr_size.x;
@@ -194,6 +196,8 @@ void CHUDCrosshair::RenderWireCrosshair()
 
 	Fmatrix mat = Fmatrix().mul(Device.mFullTransform, transform);
 	Fvector4 pos = Fvector4().set(mat._41, mat._42, mat._43, mat._44);
+	if (pos.w <= EPS)
+		return;
 
 	// Apply perspective divide to aim point and transform into screen space
 	pos.x = ((pos.x / pos.w) + 1.f) * 0.5f * scr_size.x;

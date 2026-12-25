@@ -271,6 +271,9 @@ void CHUDManager::RenderActiveItemUI()
 
 void CHUDManager::RenderCamAttachedUI()
 {
+	if (!g_actor)
+		return;
+
 	for (auto& pair : *g_actor->GetAttachments())
 	{
 		script_attachment* att = pair.second;
@@ -478,18 +481,22 @@ void CHUDManager::Load()
 
 void CHUDManager::OnScreenResolutionChanged()
 {
-	pUIGame->HideShownDialogs();
+	if (pUIGame)
+		pUIGame->HideShownDialogs();
 
 	xr_delete(pWpnScopeXml);
 	xr_delete(g_uiSpotXml);
 
-	pUIGame->UnLoad();
+	if (pUIGame)
+		pUIGame->UnLoad();
 
 	Level().MapManager().ReloadSpots();
 
-	pUIGame->Load();
-
-	pUIGame->OnConnected();
+	if (pUIGame)
+	{
+		pUIGame->Load();
+		pUIGame->OnConnected();
+	}
 
 	::luabind::functor<bool> funct;
 	if (ai().script_engine().functor("_G.CHUDManager_OnScreenResolutionChanged", funct))

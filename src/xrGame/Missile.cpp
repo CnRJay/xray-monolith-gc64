@@ -479,7 +479,7 @@ void CMissile::UpdateXForm()
 		if (parent && parent->use_simplified_visual())
 			return;
 
-		if (parent->attached(this))
+		if (parent && parent->attached(this))
 			return;
 
 		VERIFY(E);
@@ -564,6 +564,8 @@ void CMissile::Throw()
 #ifndef MASTER_GOLD
 	Msg("throw [%d]", Device.dwFrame);
 #endif // #ifndef MASTER_GOLD
+	if (!m_fake_missile)
+		return;
 	VERIFY(smart_cast<CEntity*>(H_Parent()));
 	setup_throw_params();
 
@@ -600,6 +602,8 @@ void CMissile::OnEvent(NET_Packet& P, u16 type)
 		{
 			P.r_object_id(id);
 			CMissile* missile = smart_cast<CMissile*>(Level().Objects.net_Find(id));
+			if (!missile)
+				break;
 			m_fake_missile = missile;
 			missile->H_SetParent(this);
 			missile->Position().set(Position());

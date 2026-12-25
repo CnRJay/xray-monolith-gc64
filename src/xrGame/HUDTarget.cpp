@@ -117,7 +117,9 @@ static bool is_occluded(Fvector pos)
 {
 	Fvector dir = Fvector().sub(pos, Device.vCameraPosition);
 	float dist = dir.magnitude();
-	dir.normalize();
+	if (dist <= EPS_S)
+		return false;
+	dir.div(dist);
 	SPickParam op = SPickParam(CDB::OPT_CULL | CDB::OPT_ONLYFIRST);
 	op.defs.start = Device.vCameraPosition;
 	op.defs.dir = dir;

@@ -223,9 +223,15 @@ void player_legs_controller::copy_bones_from_actor(CActor* actor)
 
 void player_legs_controller::update(CActor* actor, bool isShadowPass)
 {
+    if (!actor)
+    {
+        destroy();
+        return;
+    }
+
     actor->XFORMShadow.set(actor->XFORM());
 
-    if (!g_legs_enabled || showActorBody != 0 || !actor)
+    if (!g_legs_enabled || showActorBody != 0)
     {
         destroy();
         return;

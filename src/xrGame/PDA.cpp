@@ -1097,7 +1097,8 @@ CObject* CPda::GetOwnerObject()
 
 CPda* CPda::GetPdaFromOwner(CObject* owner)
 {
-	return smart_cast<CInventoryOwner*>(owner)->GetPDA();
+	CInventoryOwner* io = smart_cast<CInventoryOwner*>(owner);
+	return io ? io->GetPDA() : nullptr;
 }
 
 void CPda::PlayScriptFunction()

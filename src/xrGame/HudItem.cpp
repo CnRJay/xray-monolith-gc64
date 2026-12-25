@@ -831,7 +831,11 @@ BOOL CHudItem::GetHUDmode()
 
 void CHudItem::PlayBlendAnm(LPCSTR name, float speed, float power, bool stop_old)
 {
-	u8 part = (object().cast_weapon()->IsZoomed() ? 2 : (g_player_hud->attached_item(1) ? 0 : 2));
+	if (!g_player_hud)
+		return;
+
+	CWeapon* wpn = object().cast_weapon();
+	u8 part = (wpn && wpn->IsZoomed()) ? 2 : (g_player_hud->attached_item(1) ? 0 : 2);
 
 	if (stop_old) g_player_hud->StopBlendAnm(name, true);
 	g_player_hud->PlayBlendAnm(name, part, speed, power, false);
@@ -1148,6 +1152,9 @@ void CHudItem::ApplyAimModifiers(Fmatrix& matrix)
 Fmatrix CHudItem::RayTransform()
 {
 	const attachable_hud_item* hi = HudItemData();
+	if (!hi || !hi->m_model)
+		return Fidentity;
+
 	Fmatrix matrix = hi->m_item_transform;
 	matrix.mulB_43(hi->m_model->LL_GetTransform(0));
 
@@ -1210,8 +1217,13 @@ void CHudItem::Ray(SPickParam& pp)
 	{
 		// If we're in third-person with firepos active, use the actor's head bone
 		eye_pos = pActor->XFORM().c;
-		auto model = pActor->Visual()->dcast_PKinematics();
-		eye_pos.add(model->LL_GetTransform(model->LL_BoneID("bip01_head")).c);
+		IKinematics* model = pActor->Visual() ? pActor->Visual()->dcast_PKinematics() : nullptr;
+		if (model)
+		{
+			u16 head_bone = model->LL_BoneID("bip01_head");
+			if (head_bone != BI_NONE)
+				eye_pos.add(model->LL_GetTransform(head_bone).c);
+		}
 	}
 	else
 	{
@@ -1334,7 +1346,8 @@ void VisualCallbackHud(IKinematics* tpKinematics)
 
 void CHudItem::add_visual_callback(hud_visual_callback* callback)
 {
-	if (!HudItemData()->m_model) return;
+	attachable_hud_item* hi = HudItemData();
+	if (!hi || !hi->m_model) return;
 	HUD_CALLBACK_VECTOR_IT I = std::find(visual_callbacks().begin(), visual_callbacks().end(), callback);
 	if (I != visual_callbacks().end()) return;
 	if (m_visual_callback.empty()) SetKinematicsCallback(true);
@@ -1343,7 +1356,8 @@ void CHudItem::add_visual_callback(hud_visual_callback* callback)
 
 void CHudItem::remove_visual_callback(hud_visual_callback* callback)
 {
-	if (!HudItemData()->m_model) return;
+	attachable_hud_item* hi = HudItemData();
+	if (!hi || !hi->m_model) return;
 	HUD_CALLBACK_VECTOR_IT I = std::find(m_visual_callback.begin(), m_visual_callback.end(), callback);
 	if (I == m_visual_callback.end()) return;
 	m_visual_callback.erase(I);
@@ -1352,9 +1366,10 @@ void CHudItem::remove_visual_callback(hud_visual_callback* callback)
 
 void CHudItem::SetKinematicsCallback(bool set)
 {
-	if (!HudItemData()->m_model) return;
+	attachable_hud_item* hi = HudItemData();
+	if (!hi || !hi->m_model) return;
 	if (set)
-		HudItemData()->m_model->Callback(VisualCallbackHud, this);
+		hi->m_model->Callback(VisualCallbackHud, this);
 	else
-		HudItemData()->m_model->Callback(0, 0);
+		hi->m_model->Callback(0, 0);
 }

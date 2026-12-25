@@ -266,23 +266,26 @@ void attachable_hud_item::update(bool bForce)
 	m_attach_offset.translate_over(m_parent->m_adjust_mode ? m_parent->m_adjust_obj[0] : m_measures.m_item_attach[0]);
 
 	if (m_attach_place_idx == SCOPE_ATTACH_IDX) {
-		m_item_transform.set(m_parent->attached_item(0)->m_item_transform);
+		if (attachable_hud_item* base_item = m_parent->attached_item(0))
+		{
+			m_item_transform.set(base_item->m_item_transform);
 
-		Fmatrix hud_rotation;
-		hud_rotation.identity();
-		hud_rotation.rotateX(m_parent->attached_item(0)->attach_mount_offset_rot().x);
+			Fmatrix hud_rotation;
+			hud_rotation.identity();
+			hud_rotation.rotateX(base_item->attach_mount_offset_rot().x);
 
-		Fmatrix hud_rotation_y;
-		hud_rotation_y.identity();
-		hud_rotation_y.rotateY(m_parent->attached_item(0)->attach_mount_offset_rot().y);
-		hud_rotation.mulA_43(hud_rotation_y);
+			Fmatrix hud_rotation_y;
+			hud_rotation_y.identity();
+			hud_rotation_y.rotateY(base_item->attach_mount_offset_rot().y);
+			hud_rotation.mulA_43(hud_rotation_y);
 
-		hud_rotation_y.identity();
-		hud_rotation_y.rotateZ(m_parent->attached_item(0)->attach_mount_offset_rot().z);
-		hud_rotation.mulA_43(hud_rotation_y);
+			hud_rotation_y.identity();
+			hud_rotation_y.rotateZ(base_item->attach_mount_offset_rot().z);
+			hud_rotation.mulA_43(hud_rotation_y);
 
-		hud_rotation.translate_over(m_parent->attached_item(0)->attach_mount_offset_pos());
-		m_item_transform.mulB_43(hud_rotation);
+			hud_rotation.translate_over(base_item->attach_mount_offset_pos());
+			m_item_transform.mulB_43(hud_rotation);
+		}
 	}
 	else {
         m_item_transform_prev = m_item_transform;
@@ -317,23 +320,27 @@ void attachable_hud_item::setup_firedeps(firedeps& fd)
 	// fire point&direction
 	if (m_measures.m_prop_flags.test(hud_item_measures::e_fire_point))
 	{
-		Fmatrix& fire_mat = m_model->LL_GetTransform(m_measures.m_fire_bone);
-		fire_mat.transform_tiny(fd.vLastFP, m_parent->m_adjust_mode ? m_parent->m_adjust_firepoint_shell[0][0] : m_measures.m_fire_point_offset);
-		m_item_transform.transform_tiny(fd.vLastFP);
+		if (m_measures.m_fire_bone != BI_NONE)
+		{
+			Fmatrix& fire_mat = m_model->LL_GetTransform(m_measures.m_fire_bone);
+			fire_mat.transform_tiny(fd.vLastFP, m_parent->m_adjust_mode ? m_parent->m_adjust_firepoint_shell[0][0] : m_measures.m_fire_point_offset);
+			m_item_transform.transform_tiny(fd.vLastFP);
 
-		fd.vLastFD.set(m_parent->m_adjust_mode ? m_parent->m_adjust_firepoint_shell[1][0] : m_measures.m_fire_direction);
-		m_item_transform.transform_dir(fd.vLastFD);
-		VERIFY(_valid(fd.vLastFD));
+			fd.vLastFD.set(m_parent->m_adjust_mode ? m_parent->m_adjust_firepoint_shell[1][0] : m_measures.m_fire_direction);
+			m_item_transform.transform_dir(fd.vLastFD);
+			VERIFY(_valid(fd.vLastFD));
 
-		fd.m_FireParticlesXForm.identity();
-		fd.m_FireParticlesXForm.k.set(fd.vLastFD);
-		Fvector::generate_orthonormal_basis_normalized(fd.m_FireParticlesXForm.k,
-			fd.m_FireParticlesXForm.j,
-			fd.m_FireParticlesXForm.i);
+			fd.m_FireParticlesXForm.identity();
+			fd.m_FireParticlesXForm.k.set(fd.vLastFD);
+			Fvector::generate_orthonormal_basis_normalized(fd.m_FireParticlesXForm.k,
+				fd.m_FireParticlesXForm.j,
+				fd.m_FireParticlesXForm.i);
 
-		VERIFY(_valid(fd.m_FireParticlesXForm));
+			VERIFY(_valid(fd.m_FireParticlesXForm));
+		}
 
 		// demonized: transforms for fire bone/point silencer, they should be identical to above if they dont exist
+		if (m_measures.m_fire_bone_silencer != BI_NONE)
 		{
 			Fmatrix& fire_mat = m_model->LL_GetTransform(m_measures.m_fire_bone_silencer);
 			fire_mat.transform_tiny(fd.vLastFPSilencer, m_parent->m_adjust_mode ? m_parent->m_adjust_firepoint_shell[0][0] : m_measures.m_fire_point_silencer);
@@ -343,7 +350,7 @@ void attachable_hud_item::setup_firedeps(firedeps& fd)
 		}
 	}
 
-	if (m_measures.m_prop_flags.test(hud_item_measures::e_fire_point2))
+	if (m_measures.m_prop_flags.test(hud_item_measures::e_fire_point2) && m_measures.m_fire_bone2 != BI_NONE)
 	{
 		Fmatrix& fire_mat = m_model->LL_GetTransform(m_measures.m_fire_bone2);
 		fire_mat.transform_tiny(fd.vLastFP2, m_parent->m_adjust_mode ? m_parent->m_adjust_firepoint_shell[0][1] : m_measures.m_fire_point2_offset);
@@ -722,7 +729,7 @@ u32 attachable_hud_item::anim_play(const shared_str& anm_name_b, BOOL bMixIn, co
 		CBoneInstance& root_binst = m_model->LL_GetBoneInstance(root_id);
 		root_binst.set_callback_overwrite(TRUE);
 		root_binst.mTransform.identity();
-		if (m_attach_place_idx == SCOPE_ATTACH_IDX) {
+		if (m_attach_place_idx == SCOPE_ATTACH_IDX && m_parent->attached_item(0)) {
 			float s = m_parent->attached_item(0)->attach_scale();
 			root_binst.mTransform.scale(s, s, s);
 		}
@@ -1217,10 +1224,13 @@ bool player_hud::render_item_ui_query()
 
     if (m_attached_items[SCOPE_ATTACH_IDX] && m_attached_items[SCOPE_ATTACH_IDX]->render_item_ui_query()) return true;
 
-    for (auto& pair : *g_actor->GetAttachments())
+    if (g_actor)
     {
-        script_attachment* att = pair.second;
-        if (att->GetType() == eSA_HUD && att->HasUI()) return true;
+        for (auto& pair : *g_actor->GetAttachments())
+        {
+            script_attachment* att = pair.second;
+            if (att->GetType() == eSA_HUD && att->HasUI()) return true;
+        }
     }
 
 	return false;
@@ -1244,11 +1254,14 @@ void player_hud::render_item_ui()
 	UIRender->CacheSetCullMode(IUIRender::cmCCW);
 	UI().m_currentPointType = bk;
 
-	for (auto& pair : *g_actor->GetAttachments())
+	if (g_actor)
 	{
-		script_attachment* att = pair.second;
-		if (att->GetType() == eSA_HUD)
-			att->RenderUI();
+		for (auto& pair : *g_actor->GetAttachments())
+		{
+			script_attachment* att = pair.second;
+			if (att->GetType() == eSA_HUD)
+				att->RenderUI();
+		}
 	}
 }
 
@@ -1573,7 +1586,7 @@ void player_hud::render_hud(IDSGraphManager* DM)
 		DM->add_Dynamic(script_anim_item_model->dcast_RenderVisual(), &m_item_pos);
 	}
 
-	if (g_actor->GetAttachments()->size())
+	if (g_actor && g_actor->GetAttachments()->size())
 	{
 		DM->set_HUD_Role(IDSGraphManager::hud_prop);
 		for (auto& pair : *g_actor->GetAttachments())
@@ -3171,7 +3184,7 @@ u32 player_hud::script_anim_play(u8 hand, LPCSTR section, LPCSTR anm_name, bool 
 		if (!M2.valid())
 			M2 = script_anim_item_model->ID_Cycle_Safe("idle");
 
-		R_ASSERT3(M2.valid(), "model %s has no motion [idle] ", pSettings->r_string(m_sect_name, "item_visual"));
+		R_ASSERT3(M2.valid(), "model %s has no motion [idle] ", READ_IF_EXISTS(pSettings, r_string, section, "item_visual", section));
 
 		u16 root_id = script_anim_item_model->dcast_PKinematics()->LL_GetBoneRoot();
 		CBoneInstance& root_binst = script_anim_item_model->dcast_PKinematics()->LL_GetBoneInstance(root_id);
@@ -3396,6 +3409,7 @@ void player_hud::set_part_cycle_speed(u8 part, float speed)
 	{
 		set_part_cycle_speed(1, speed);
 		set_part_cycle_speed(2, speed);
+		return;
 	}
 	u32 bc = part == 1 ? m_model_2->LL_PartBlendsCount(part) : m_model->LL_PartBlendsCount(part);
 	for (u32 bidx = 0; bidx < bc; ++bidx)
@@ -3430,9 +3444,16 @@ void player_hud::detach_item_idx(u16 idx)
 		{
 			//fix for a rare case where the right hand stays visible on screen after detaching the right hand's attached item
 			player_hud_motion* pm = m_attached_items[1]->m_hand_motions->find_motion("anm_idle");
-			const motion_descr& M = pm->m_animations[0];
-			m_model->PlayCycle(0, M.mid, false);
-			m_model->PlayCycle(2, M.mid, false);
+			if (pm && !pm->m_animations.empty())
+			{
+				const motion_descr& M = pm->m_animations[0];
+				m_model->PlayCycle(0, M.mid, false);
+				m_model->PlayCycle(2, M.mid, false);
+			}
+			else
+			{
+				m_model->PlayCycle("hand_idle_doun");
+			}
 		}
 		else
 		{
@@ -3628,7 +3649,7 @@ void player_hud::OnFrame()
 	// If near-wall is in position mode...
 	if (g_nearwall == NW_POS)
 	{
-		Fmatrix nearwall_0;
+		Fmatrix nearwall_0 = Fmatrix().identity();
 
 		// If we have a main-hand item...
 		if (m_attached_items[0])

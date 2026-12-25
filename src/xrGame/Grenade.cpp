@@ -59,7 +59,8 @@ void CGrenade::Hit(SHit* pHDS)
 	if (ALife::eHitTypeExplosion == pHDS->hit_type && m_grenade_detonation_threshold_hit < pHDS->damage() && CExplosive
 		::Initiator() == u16(-1))
 	{
-		CExplosive::SetCurrentParentID(pHDS->who->ID());
+		if (pHDS->who)
+			CExplosive::SetCurrentParentID(pHDS->who->ID());
 		Destroy();
 	}
 	inherited::Hit(pHDS);
@@ -260,7 +261,7 @@ void CGrenade::PutNextToSlot()
 		if (pNext)
 		{
 			::luabind::functor<CScriptGameObject*> funct;
-			if (ai().script_engine().functor("_g.CMissile__PutNextToSlot", funct))
+			if (ai().script_engine().functor("_G.CMissile__PutNextToSlot", funct))
 			{
 				CScriptGameObject* obj = funct(pNext->lua_game_object());
 				if (!obj || !smart_cast<CGrenade*>(&obj->object())) return;
