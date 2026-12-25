@@ -287,6 +287,12 @@ void CFsr3Manager::ReleaseFfxApiUpscaleContext()
 void CFsr3Manager::ReleaseFfxApiFgContext()
 {
 	DisableFrameGeneration();
+	if (m_fgSwapChainContext && m_fnDispatch)
+	{
+		ffxDispatchDescFrameGenerationSwapChainWaitForPresentsDX12 waitDesc{};
+		waitDesc.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_WAIT_FOR_PRESENTS_DX12;
+		reinterpret_cast<PfnFfxDispatch>(m_fnDispatch)(&m_fgSwapChainContext, &waitDesc.header);
+	}
 	if (m_fgContext && m_fnDestroyContext)
 	{
 		xrDX12::CDx12Device::Instance().FlushAllQueues();
@@ -331,10 +337,15 @@ void CFsr3Manager::ReleaseContext()
 	ReleaseLegacyContext();
 }
 
-void CFsr3Manager::Shutdown()
+void CFsr3Manager::ReleaseDeviceResources()
 {
 	ReleaseFfxApiFgContext();
 	ReleaseContext();
+}
+
+void CFsr3Manager::Shutdown()
+{
+	ReleaseDeviceResources();
 
 	if (m_fgSwapChainContext && m_fnDestroyContext)
 	{
@@ -554,7 +565,8 @@ bool CFsr3Manager::EvaluateFSR3(ID3D12GraphicsCommandList* cmd, const SFsr3Dispa
 		dd.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
 		dd.commandList = cmd;
 		dd.color = ffxApiGetResourceDX12(in.colorInputRes, FFX_API_RESOURCE_STATE_COMMON);
-		dd.depth = ffxApiGetResourceDX12(in.depthRes, FFX_API_RESOURCE_STATE_COMMON);
+		dd.depth = ffxApiGetResourceDX12(in.depthRes, FFX_API_RESOURCE_STATE_COMMON,
+			FFX_API_RESOURCE_USAGE_DEPTHTARGET | FFX_API_RESOURCE_USAGE_STENCILTARGET);
 		dd.motionVectors = ffxApiGetResourceDX12(in.motionVecRes, FFX_API_RESOURCE_STATE_COMMON);
 		dd.reactive = in.reactiveMaskRes
 			? ffxApiGetResourceDX12(in.reactiveMaskRes, FFX_API_RESOURCE_STATE_COMMON)
@@ -761,7 +773,7 @@ void CFsr3Manager::UpdateFrameGeneration(ID3D12GraphicsCommandList* cmd, bool en
 	cfg.frameGenerationEnabled = true;
 	cfg.allowAsyncWorkloads = m_fgAllowAsync;
 	cfg.HUDLessColor = in.hudLessRes
-		? ffxApiGetResourceDX12(in.hudLessRes, FFX_API_RESOURCE_STATE_RENDER_TARGET)
+		? ffxApiGetResourceDX12(in.hudLessRes, FFX_API_RESOURCE_STATE_COMMON)
 		: FfxApiResource{};
 	cfg.flags = 0;
 	cfg.onlyPresentGenerated = false;
@@ -787,8 +799,9 @@ void CFsr3Manager::UpdateFrameGeneration(ID3D12GraphicsCommandList* cmd, bool en
 	prep.cameraFar = _max(in.cameraFar, prep.cameraNear + 1.0f);
 	prep.cameraFovAngleVertical = clampr(in.cameraFovVerticalRad, 0.05f, 3.0f);
 	prep.viewSpaceToMetersFactor = 1.0f;
-	prep.depth = ffxApiGetResourceDX12(in.depthRes, FFX_API_RESOURCE_STATE_COMPUTE_READ);
-	prep.motionVectors = ffxApiGetResourceDX12(in.motionVecRes, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+	prep.depth = ffxApiGetResourceDX12(in.depthRes, FFX_API_RESOURCE_STATE_COMMON,
+		FFX_API_RESOURCE_USAGE_DEPTHTARGET | FFX_API_RESOURCE_USAGE_STENCILTARGET);
+	prep.motionVectors = ffxApiGetResourceDX12(in.motionVecRes, FFX_API_RESOURCE_STATE_COMMON);
 	prep.cameraPosition[0] = in.camPos.x; prep.cameraPosition[1] = in.camPos.y; prep.cameraPosition[2] = in.camPos.z;
 	prep.cameraUp[0] = in.camUp.x; prep.cameraUp[1] = in.camUp.y; prep.cameraUp[2] = in.camUp.z;
 	prep.cameraRight[0] = in.camRight.x; prep.cameraRight[1] = in.camRight.y; prep.cameraRight[2] = in.camRight.z;

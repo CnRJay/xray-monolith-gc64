@@ -503,6 +503,7 @@ CRenderTarget::~CRenderTarget()
 	if (rt_smap_cache._get())
 		RImplementation.smap_cache_invalidate();
 
+	xr_delete(m_fsrHudLessTex);
 	xr_delete(m_native_wind);
 	xr_delete(m_froxels);
 	xr_delete(m_native_world_gi);
@@ -851,20 +852,56 @@ void CRenderTarget::u_compute_texgen_jitter(Fmatrix& dest)
 	scale.scale(float(dwWidth) / float(TEX_jitter), float(dwHeight) / float(TEX_jitter), 1.0f);
 	dest.mul(scale, RCache.xforms.m_wvp);
 }
+void CRenderTarget::SnapshotPostprocess()
+{
+	m_pp_render = m_pp_staged;
+	color_map_manager.SetTextures(m_pp_render.cm_tex0, m_pp_render.cm_tex1);
+}
+
+bool CRenderTarget::EnsureDxrLightsRt()
+{
+	if (rt_dxr_lights && rt_dxr_lights->pSurface && rt_dxr_lights->pSurface->renderTarget)
+		return true;
+	string256 name;
+	xr_sprintf(name, isMain ? "$user$dxr_lights" : "$user$dxr_lights_svp");
+	rt_dxr_lights.create(name, dwWidth, dwHeight, D3DFMT_A16B16G16R16F);
+	return rt_dxr_lights && rt_dxr_lights->pSurface && rt_dxr_lights->pSurface->renderTarget;
+}
+
+xrDX12::CDx12NativeTexture2D* CRenderTarget::EnsureFsrHudLessTex(u32 dispW, u32 dispH, DXGI_FORMAT fmt)
+{
+	if (dispW == 0 || dispH == 0 || fmt == DXGI_FORMAT_UNKNOWN)
+		return nullptr;
+	if (m_fsrHudLessTex && m_fsrHudLessTex->IsValid() &&
+		m_fsrHudLessTex->GetWidth() == dispW && m_fsrHudLessTex->GetHeight() == dispH &&
+		m_fsrHudLessTex->GetFormat() == fmt)
+	{
+		return m_fsrHudLessTex;
+	}
+	if (!m_fsrHudLessTex)
+		m_fsrHudLessTex = xr_new<xrDX12::CDx12NativeTexture2D>();
+	if (!m_fsrHudLessTex->Create("FSR_FG_HUDLessSnapshot", dispW, dispH, fmt, 1, false, false, false))
+	{
+		xr_delete(m_fsrHudLessTex);
+		return nullptr;
+	}
+	return m_fsrHudLessTex;
+}
+
 void CRenderTarget::u_calc_tc_noise(Fvector2& p0, Fvector2& p1)
 {
 	CTexture* T = RCache.get_ActiveTexture(2);
 	const u32 texW = (T && T->get_Width() > 0) ? T->get_Width() : 256u;
 	const u32 texH = (T && T->get_Height() > 0) ? T->get_Height() : 256u;
-	const u32 tw = std::max<u32>(iCeil(float(texW) * param_noise_scale + EPS_S), 1u);
-	const u32 th = std::max<u32>(iCeil(float(texH) * param_noise_scale + EPS_S), 1u);
+	const u32 tw = std::max<u32>(iCeil(float(texW) * m_pp_render.noise_scale + EPS_S), 1u);
+	const u32 th = std::max<u32>(iCeil(float(texH) * m_pp_render.noise_scale + EPS_S), 1u);
 
 	im_noise_time -= Device.m_rt_view.fTimeDelta;
 	if (im_noise_time < 0.0f)
 	{
 		im_noise_shift_w = ::Random.randI(tw);
 		im_noise_shift_h = ::Random.randI(th);
-		const float fps_time = 1.0f / std::max(param_noise_fps, EPS_S);
+		const float fps_time = 1.0f / std::max(m_pp_render.noise_fps, EPS_S);
 		while (im_noise_time < 0.0f) im_noise_time += fps_time;
 	}
 
@@ -880,7 +917,7 @@ void CRenderTarget::u_calc_tc_duality_ss(Fvector2& r0, Fvector2& r1, Fvector2& l
 {
 	const float tw = float(std::max(dwWidth, 1u));
 	const float th = float(std::max(dwHeight, 1u));
-	float blur = param_blur;
+	float blur = m_pp_render.blur;
 	if (dwHeight != Device.m_rt_view.dwHeight) blur = 1.0f;
 	Fvector2 shift, p0, p1;
 	shift.set(0.5f / tw, 0.5f / th);
@@ -888,8 +925,8 @@ void CRenderTarget::u_calc_tc_duality_ss(Fvector2& r0, Fvector2& r1, Fvector2& l
 	p0.set(0.5f / tw, 0.5f / th).add(shift);
 	p1.set((tw + 0.5f) / tw, (th + 0.5f) / th).add(shift);
 
-	const float shift_u = param_duality_h * 0.5f;
-	const float shift_v = param_duality_v * 0.5f;
+	const float shift_u = m_pp_render.duality_h * 0.5f;
+	const float shift_v = m_pp_render.duality_v * 0.5f;
 	r0.set(p0.x, p0.y);
 	r1.set(p1.x - shift_u, p1.y - shift_v);
 	l0.set(p0.x + shift_u, p0.y + shift_v);
@@ -898,22 +935,22 @@ void CRenderTarget::u_calc_tc_duality_ss(Fvector2& r0, Fvector2& r1, Fvector2& l
 
 BOOL CRenderTarget::u_need_PP()
 {
-	const bool _blur = (param_blur > 0.001f);
-	const bool _gray = (param_gray > 0.001f);
-	const bool _noise = (param_noise > 0.001f);
-	const bool _dual = (param_duality_h > 0.001f) || (param_duality_v > 0.001f);
-	const int _rb = _abs(int(color_get_R(param_color_base)) - 0x7f);
-	const int _gb = _abs(int(color_get_G(param_color_base)) - 0x7f);
-	const int _bb = _abs(int(color_get_B(param_color_base)) - 0x7f);
+	const bool _blur = (m_pp_render.blur > 0.001f);
+	const bool _gray = (m_pp_render.gray > 0.001f);
+	const bool _noise = (m_pp_render.noise > 0.001f);
+	const bool _dual = (m_pp_render.duality_h > 0.001f) || (m_pp_render.duality_v > 0.001f);
+	const int _rb = _abs(int(color_get_R(m_pp_render.color_base)) - 0x7f);
+	const int _gb = _abs(int(color_get_G(m_pp_render.color_base)) - 0x7f);
+	const int _bb = _abs(int(color_get_B(m_pp_render.color_base)) - 0x7f);
 	const bool _cbase = (_rb > 2 || _gb > 2 || _bb > 2);
-	const int _ra = _abs(int(param_color_add.x * 255.0f));
-	const int _ga = _abs(int(param_color_add.y * 255.0f));
-	const int _ba = _abs(int(param_color_add.z * 255.0f));
+	const int _ra = _abs(int(m_pp_render.color_add.x * 255.0f));
+	const int _ga = _abs(int(m_pp_render.color_add.y * 255.0f));
+	const int _ba = _abs(int(m_pp_render.color_add.z * 255.0f));
 	const bool _cadd = (_ra > 2 || _ga > 2 || _ba > 2);
 	return _blur || _gray || _noise || _dual || _cbase || _cadd || u_need_CM();
 }
 
-bool CRenderTarget::u_need_CM() { return param_color_map_influence > 0.001f; }
+bool CRenderTarget::u_need_CM() { return m_pp_render.cm_influence > 0.001f; }
 
 ref_rt& CRenderTarget::post_dest_rt()
 {
@@ -948,10 +985,10 @@ void CRenderTarget::phase_pp()
 		return;
 	RCache.set_Element(elem);
 
-	const int gblend = clampr(iFloor((1.0f - param_gray) * 255.0f), 0, 255);
-	const int nblend = clampr(iFloor((1.0f - param_noise) * 255.0f), 0, 255);
-	const u32 p_color = subst_alpha(param_color_base, nblend);
-	const u32 p_gray = subst_alpha(param_color_gray, gblend);
+	const int gblend = clampr(iFloor((1.0f - m_pp_render.gray) * 255.0f), 0, 255);
+	const int nblend = clampr(iFloor((1.0f - m_pp_render.noise) * 255.0f), 0, 255);
+	const u32 p_color = subst_alpha(m_pp_render.color_base, nblend);
+	const u32 p_gray = subst_alpha(m_pp_render.color_gray, gblend);
 
 	struct TL_2c3uv
 	{
@@ -989,8 +1026,8 @@ void CRenderTarget::phase_pp()
 
 	static shared_str s_brightness = "c_brightness";
 	static shared_str s_colormap = "c_colormap";
-	RCache.set_c(s_brightness, param_color_add.x, param_color_add.y, param_color_add.z, 0.0f);
-	RCache.set_c(s_colormap, param_color_map_influence, param_color_map_interpolate, 0.0f, 0.0f);
+	RCache.set_c(s_brightness, m_pp_render.color_add.x, m_pp_render.color_add.y, m_pp_render.color_add.z, 0.0f);
+	RCache.set_c(s_colormap, m_pp_render.cm_influence, m_pp_render.cm_interpolate, 0.0f, 0.0f);
 	RCache.set_Geometry(g_postprocess);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 }

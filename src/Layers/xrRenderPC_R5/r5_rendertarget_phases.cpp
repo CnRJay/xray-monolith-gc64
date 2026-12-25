@@ -2110,9 +2110,11 @@ void CRenderTarget::phase_combine()
 		m_native_gfx->ApplyInteriorDarkness(gen0Rt, posRt, accRt, Width, Height);
 
 	// 2c. Night / underground dominant dynamic-light contact shadow grounding (before pre-SSR snapshot)
+	// Mutually exclusive with DXR dynamic light shadows to prevent double-darkening dynamic lights
 	if (!_menu_pp && !svp_pass && ps_r4_native_graphics && ps_r4_native_contact_shadows &&
 		hasHiZ && gen0Rt && posRt && m_native_gfx->HasContactShadowsThisFrame() &&
-		!m_native_gfx->GetViewContext().sunActive)
+		!m_native_gfx->GetViewContext().sunActive &&
+		!CDxrManagerDX12::Instance().HasDynLightsThisFrame())
 	{
 		m_native_gfx->ApplyNightContactShadowsToScene(gen0Rt, posRt, Width, Height);
 	}
@@ -2125,11 +2127,15 @@ void CRenderTarget::phase_combine()
 	}
 	bool gen0_dirty = false;
 
-	// 2d. Stochastic Hi-Z GGX SSR + World-Space Local Specular IBL Fallback
+	// 2d. DXR Hardware Reflections / Stochastic Hi-Z GGX SSR + World-Space Local Specular IBL Fallback
 	const bool ssr_allowed = ps_r__ssfx_ssr_enable && (!svp_pass || ps_r__svp_skip_ssr < 2);
+	const bool use_dxr_refl = (!svp_pass && !_menu_pp && ps_r4_native_graphics && ps_r5_dxr && ps_r5_dxr_reflections &&
+		hasHiZ && posRt && colRt && genTmp &&
+		CDxrManagerDX12::Instance().IsReady() && m_native_gfx->GetHiZTex() != nullptr &&
+		m_native_gfx->GetSTBNTex() != nullptr && mvRt != nullptr && lum0Rt != nullptr);
 	const bool use_native_ssr = (ps_r4_native_graphics && ps_r4_native_ssr && ssr_allowed && hasHiZ &&
 		posRt && colRt && genTmp && !_menu_pp);
-	if (use_native_ssr)
+	if (use_dxr_refl || use_native_ssr)
 	{
 		CNativeWorldGI* wgiSrc = (RImplementation.TargetMain && RImplementation.TargetMain->m_native_world_gi)
 			? RImplementation.TargetMain->m_native_world_gi : m_native_world_gi;
@@ -2152,9 +2158,6 @@ void CRenderTarget::phase_combine()
 		}
 		const bool dlssRRActive = (ps_r4_upscaler == 2 && ps_r5_dlss_rr > 0 &&
 			CStreamlineManager::Instance().IsDlssRRSupported());
-		const bool use_dxr_refl = (!svp_pass && ps_r5_dxr && ps_r5_dxr_reflections &&
-			CDxrManagerDX12::Instance().IsReady() && m_native_gfx->GetHiZTex() != nullptr &&
-			m_native_gfx->GetSTBNTex() != nullptr && mvRt != nullptr && lum0Rt != nullptr);
 
 		bool dxrReflHandled = false;
 		if (use_dxr_refl)
@@ -2181,7 +2184,7 @@ void CRenderTarget::phase_combine()
 			}
 		}
 
-		if (!dxrReflHandled)
+		if (!dxrReflHandled && use_native_ssr)
 		{
 			m_native_gfx->DispatchSSR(
 				posRt, colRt, genTmp, mvRt,
@@ -2502,11 +2505,11 @@ void CRenderTarget::phase_combine()
 
 	// 4b4. Native Compute 6-Mip Karis Dual-Kawase Bloom (additive onto rt_Generic_0) OR SSS Bloom OR legacy PP Bloom fallback
 	const bool hdr10_bloom_active = (isMain && !_menu_pp && RImplementation.o.dx11_hdr10 && !isScaledMain && ps_r4_hdr10_bloom_on != 0);
-	if (native_bloom_active && !_menu_pp && !nvg_or_hv && !hdr10_bloom_active)
+	if (native_bloom_active)
 	{
 		if (rt_ssfx_bloom1)
 			clear_rt_neutral(rt_ssfx_bloom1, 0.0f, 0.0f, 0.0f, 0.0f);
-		if (!svp_pass || ps_r__svp_bloom)
+		if (!_menu_pp && !nvg_or_hv && !hdr10_bloom_active && (!svp_pass || ps_r__svp_bloom))
 			m_native_gfx->DispatchAndExportBloom(gen0Rt, rtPtr(rt_ssfx_bloom_emissive), mvRt, Width, Height, svp_pass);
 	}
 	else if (hdr10_bloom_active)
@@ -2829,7 +2832,10 @@ void CRenderTarget::phase_combine()
 	RCache.set_CullMode(CULL_NONE);
 	RCache.set_Stencil(FALSE);
 
-	const u32 combine2Elem = (bDistort && s_combine && s_combine->E[4]) ? 4u : 2u;
+	const bool useCombineAA = ps_r2_ls_flags.test(R2FLAG_AA) != 0;
+	u32 combine2Elem = useCombineAA ? (bDistort ? 3u : 1u) : (bDistort ? 4u : 2u);
+	if (s_combine && !s_combine->E[combine2Elem])
+		combine2Elem = (bDistort && s_combine->E[4]) ? 4u : 2u;
 	if (s_combine && s_combine->E[combine2Elem])
 	{
 		PIX_EVENT(combine_2);
@@ -2966,25 +2972,55 @@ void CRenderTarget::phase_combine()
 				ID3D12Resource* depthRes = GetHardwareDepthResource();
 				if (cmd && hudLessRes && depthRes && mvTex && mvTex->IsValid())
 				{
+					// Transition resources to COMMON via Enhanced Barriers for clean legacy-barrier Streamline interop
+					dev.TransitionTexture(cmd, hudLessRes, xrDX12::EResourceState::RenderTarget, xrDX12::EResourceState::Undefined);
 					auto* scaledDepthRt = GetScaledDepthRt();
 					if (scaledDepthRt)
-						scaledDepthRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceCS);
+						scaledDepthRt->TransitionTo(cmd, xrDX12::EResourceState::Undefined);
 					else
-						dev.QueueTransition(cmd, depthRes, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, false, true);
-					mvTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+						dev.QueueTransition(cmd, depthRes, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_COMMON, false, true);
+					mvTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
 					dev.FlushBarriers(cmd);
 
-					slMgr.UpdateFrameGeneration(cmd, ps_r5_dlss_fg,
-						hudLessRes, D3D12_RESOURCE_STATE_RENDER_TARGET,
-						depthRes, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-						mvTex->GetResource(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-						Width, Height, DisplayWidth, DisplayHeight,
-						dev.GetBackBufferFormat(), xrDX12::kMaxFramesInFlight);
+					const auto& RV = Device.m_rt_view;
+					float jx = 0.0f, jy = 0.0f;
+					if (ps_r4_upscaler == 1)
+						GetNativeTaaJitterPx(RV.dwFrame, jx, jy);
+					else if (ps_r4_upscaler == 3 && CNativeUpscalerManager::Instance().IsHardwareUpscalerActive(ps_r4_upscaler))
+						GetFsr3JitterPx(RV.dwFrame, Width, DisplayWidth > 0 ? DisplayWidth : Width, jx, jy);
+					else if (ps_r4_upscaler >= 2)
+						GetUpscalerHalton16Px(RV.dwFrame, jx, jy);
 
+					SStreamlineFrameConsts slConsts{};
+					slConsts.view = RV.mView;
+					slConsts.proj = RV.mProject;
+					slConsts.prevView = RV.mView_prev;
+					slConsts.prevProj = RV.mProject_prev;
+					slConsts.jitterPx.set(jx, jy);
+					slConsts.cameraNear = VIEWPORT_NEAR;
+					slConsts.cameraFar = Device.m_rt_env.valid ? Device.m_rt_env.far_plane :
+						(g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv ? g_pGamePersistent->Environment().CurrentEnv->far_plane : 1000.0f);
+					slConsts.cameraFovRad = deg2rad(RV.fFOV);
+					slConsts.cameraAspect = (RV.fASPECT > 0.001f) ? (1.0f / RV.fASPECT) : (float(DisplayWidth) / float(_max(DisplayHeight, 1u)));
+					slConsts.camPos = RV.vCameraPosition;
+					slConsts.camUp = RV.vCameraTop;
+					slConsts.camRight = RV.vCameraRight;
+					slConsts.camFwd = RV.vCameraDirection;
+					slConsts.resetHistory = m_taa_seed_history || cameraCutThisFrame;
+
+					slMgr.UpdateFrameGeneration(cmd, ps_r5_dlss_fg,
+						hudLessRes, D3D12_RESOURCE_STATE_COMMON,
+						depthRes, D3D12_RESOURCE_STATE_COMMON,
+						mvTex->GetResource(), D3D12_RESOURCE_STATE_COMMON,
+						Width, Height, DisplayWidth, DisplayHeight,
+						dev.GetBackBufferFormat(), xrDX12::kMaxFramesInFlight,
+						&slConsts);
+
+					dev.TransitionTexture(cmd, hudLessRes, xrDX12::EResourceState::Undefined, xrDX12::EResourceState::RenderTarget);
 					if (scaledDepthRt)
 						scaledDepthRt->TransitionTo(cmd, xrDX12::EResourceState::DepthWrite);
 					else
-						dev.QueueTransition(cmd, depthRes, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE, false, true);
+						dev.QueueTransition(cmd, depthRes, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_DEPTH_WRITE, false, true);
 					dev.FlushBarriers(cmd);
 					ID3D12DescriptorHeap* heaps[2] = { dev.GetSrvUavHeap().GetHeap(), dev.GetSamplerHeap().GetHeap() };
 					cmd->SetDescriptorHeaps(2, heaps);
@@ -2995,7 +3031,7 @@ void CRenderTarget::phase_combine()
 			}
 			else if (slMgr.IsDlssGActive())
 			{
-				slMgr.DisableFrameGeneration();
+				slMgr.DisableFrameGeneration(false);
 			}
 		}
 
@@ -3017,29 +3053,39 @@ void CRenderTarget::phase_combine()
 					m_native_gfx->PrepareUpscalerMotionVectors(rt_Position->pSurface->renderTarget, rawMvRt,
 						Width, Height, &mvTex, &dummyReact);
 				}
-				ID3D12Resource* hudLessRes = dev.GetCurrentBackBuffer();
+				ID3D12Resource* backBufRes = dev.GetCurrentBackBuffer();
+				auto* hudLessTex = EnsureFsrHudLessTex(DisplayWidth, DisplayHeight, dev.GetBackBufferFormat());
 				ID3D12Resource* depthRes = GetHardwareDepthResource();
-				if (cmd && hudLessRes && depthRes && mvTex && mvTex->IsValid())
+				if (cmd && backBufRes && hudLessTex && hudLessTex->IsValid() && depthRes && mvTex && mvTex->IsValid())
 				{
+					// Snapshot live backbuffer BEFORE 2D HUD/UI draws so FfxApiFgDispatchCallback reads a clean
+					// HUD-less texture in COMMON state (safe for Enhanced <-> Legacy FFX interop during Present()).
+					dev.TransitionTexture(cmd, backBufRes, xrDX12::EResourceState::RenderTarget, xrDX12::EResourceState::CopySrc);
+					hudLessTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COPY_DEST);
+					dev.FlushBarriers(cmd);
+					cmd->CopyResource(hudLessTex->GetResource(), backBufRes);
+					dev.TransitionTexture(cmd, backBufRes, xrDX12::EResourceState::CopySrc, xrDX12::EResourceState::RenderTarget);
+					hudLessTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
+
 					auto* scaledDepthRt = GetScaledDepthRt();
 					if (scaledDepthRt)
-						scaledDepthRt->TransitionTo(cmd, xrDX12::EResourceState::ShaderResourceCS);
+						scaledDepthRt->TransitionTo(cmd, xrDX12::EResourceState::Undefined);
 					else
-						dev.QueueTransition(cmd, depthRes, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, false, true);
-					mvTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+						dev.QueueTransition(cmd, depthRes, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_COMMON, false, true);
+					mvTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
 					dev.FlushBarriers(cmd);
 
 					const auto& RV = Device.m_rt_view;
 					float jx = 0.0f, jy = 0.0f;
 					if (ps_r4_upscaler == 1)
 						GetNativeTaaJitterPx(RV.dwFrame, jx, jy);
-					else if (ps_r4_upscaler == 3)
+					else if (ps_r4_upscaler == 3 && CNativeUpscalerManager::Instance().IsHardwareUpscalerActive(ps_r4_upscaler))
 						GetFsr3JitterPx(RV.dwFrame, Width, DisplayWidth > 0 ? DisplayWidth : Width, jx, jy);
-					else
+					else if (ps_r4_upscaler >= 2)
 						GetUpscalerHalton16Px(RV.dwFrame, jx, jy);
 
 					SFsrFrameGenInputs fgIn{};
-					fgIn.hudLessRes = hudLessRes;
+					fgIn.hudLessRes = hudLessTex->GetResource();
 					fgIn.depthRes = depthRes;
 					fgIn.motionVecRes = mvTex->GetResource();
 					fgIn.renderWidth = Width;
@@ -3065,7 +3111,7 @@ void CRenderTarget::phase_combine()
 					if (scaledDepthRt)
 						scaledDepthRt->TransitionTo(cmd, xrDX12::EResourceState::DepthWrite);
 					else
-						dev.QueueTransition(cmd, depthRes, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE, false, true);
+						dev.QueueTransition(cmd, depthRes, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_DEPTH_WRITE, false, true);
 					dev.FlushBarriers(cmd);
 					ID3D12DescriptorHeap* heaps[2] = { dev.GetSrvUavHeap().GetHeap(), dev.GetSamplerHeap().GetHeap() };
 					cmd->SetDescriptorHeaps(2, heaps);

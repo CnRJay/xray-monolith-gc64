@@ -17,7 +17,7 @@ class CNativeLighting;
 class CNativeWorldGI;
 class CVolumetricFroxels;
 class CNativeWindField;
-namespace xrDX12 { class CDx12ShaderModule; }
+namespace xrDX12 { class CDx12ShaderModule; class CDx12NativeTexture2D; }
 
 u32 svp_render_extent();
 
@@ -137,6 +137,7 @@ public:
 	ref_rt rt_Generic_1;
 	ref_rt rt_Generic;
 	ref_rt rt_Generic_2;
+	ref_rt rt_dxr_lights; // dedicated unshadowed DXR dynamic-light irradiance RT (avoids rt_Generic_2 volumetric collision)
 	ref_rt rt_Generic_temp;
 	ref_rt rt_Generic_0_r;
 	ref_rt rt_Generic_1_r;
@@ -350,21 +351,28 @@ public:
 	ref_texture t_noise[TEX_jitter_count];
 	ref_texture t_noise_mipped;
 
-	// Post-process & luminance state
+	// Post-process & luminance state (staged on Game Thread, snapshotted for Render Thread)
+	struct SPostprocessState
+	{
+		float      blur = 0.0f;
+		float      gray = 0.0f;
+		float      duality_h = 0.0f;
+		float      duality_v = 0.0f;
+		float      noise = 0.0f;
+		float      noise_scale = 1.0f;
+		float      noise_fps = 1.0f;
+		u32        color_base = color_rgba(127, 127, 127, 0);
+		u32        color_gray = color_rgba(85, 85, 85, 0);
+		Fvector    color_add{ 0.0f, 0.0f, 0.0f };
+		float      cm_influence = 0.0f;
+		float      cm_interpolate = 0.0f;
+		shared_str cm_tex0;
+		shared_str cm_tex1;
+	};
+	SPostprocessState m_pp_staged;
+	SPostprocessState m_pp_render;
+
 	float f_bloom_factor = 0.5f;
-	float param_blur = 0.0f;
-	float param_gray = 0.0f;
-	float param_duality_h = 0.0f;
-	float param_duality_v = 0.0f;
-	float param_noise = 0.0f;
-	float param_noise_scale = 1.0f;
-	float param_noise_fps = 1.0f;
-	u32   param_color_base = color_rgba(127, 127, 127, 0);
-	u32   param_color_gray = color_rgba(85, 85, 85, 0);
-	Fvector param_color_add{ 0, 0, 0 };
-	u32   param_color_map_influence_dummy = 0;
-	float param_color_map_influence = 0.0f;
-	float param_color_map_interpolate = 0.0f;
 	float im_noise_time = 0.0f;
 	u32   im_noise_shift_w = 0;
 	u32   im_noise_shift_h = 0;
@@ -389,6 +397,7 @@ public:
 	CNativeWorldGI*    m_native_world_gi = nullptr;
 	CVolumetricFroxels* m_froxels = nullptr;
 	CNativeWindField*  m_native_wind = nullptr;
+	xrDX12::CDx12NativeTexture2D* m_fsrHudLessTex = nullptr;
 	bool               m_taa_seed_history = false;
 	bool               m_ssfx_il_cleared = false;
 	uint64_t           m_asyncAoGiFence = 0; // async batch holding this frame's AO and GI gather
@@ -409,6 +418,9 @@ public:
 	~CRenderTarget() override;
 
 	void SetActive(bool force = false);
+	void SnapshotPostprocess();
+	bool EnsureDxrLightsRt();
+	xrDX12::CDx12NativeTexture2D* EnsureFsrHudLessTex(u32 dispW, u32 dispH, DXGI_FORMAT fmt);
 	bool IsScaled() const { return DisplayWidth > 0 && DisplayHeight > 0 && (Width != DisplayWidth || Height != DisplayHeight); }
 	bool m_post_display_res = false;
 	ID3D12Resource* GetHardwareDepthResource() const;
@@ -552,22 +564,22 @@ public:
 	void build_textures();
 	void clear_rt_neutral(const ref_rt& rt, float r = 0.0f, float g = 0.0f, float b = 0.0f, float a = 0.0f);
 
-	// IRender_Target overrides
-	void set_blur(float f) override { param_blur = f; }
-	void set_gray(float f) override { param_gray = f; }
-	void set_duality_h(float f) override { param_duality_h = _abs(f); }
-	void set_duality_v(float f) override { param_duality_v = _abs(f); }
-	void set_noise(float f) override { param_noise = f; }
-	void set_noise_scale(float f) override { param_noise_scale = f; }
-	void set_noise_fps(float f) override { param_noise_fps = _abs(f) + EPS_S; }
-	void set_color_base(u32 f) override { param_color_base = f; }
-	void set_color_gray(u32 f) override { param_color_gray = f; }
-	void set_color_add(const Fvector& f) override { param_color_add = f; }
+	// IRender_Target overrides (stage on Game Thread; SnapshotPostprocess() latches to m_pp_render for Render Thread)
+	void set_blur(float f) override { m_pp_staged.blur = f; }
+	void set_gray(float f) override { m_pp_staged.gray = f; }
+	void set_duality_h(float f) override { m_pp_staged.duality_h = _abs(f); }
+	void set_duality_v(float f) override { m_pp_staged.duality_v = _abs(f); }
+	void set_noise(float f) override { m_pp_staged.noise = f; }
+	void set_noise_scale(float f) override { m_pp_staged.noise_scale = f; }
+	void set_noise_fps(float f) override { m_pp_staged.noise_fps = _abs(f) + EPS_S; }
+	void set_color_base(u32 f) override { m_pp_staged.color_base = f; }
+	void set_color_gray(u32 f) override { m_pp_staged.color_gray = f; }
+	void set_color_add(const Fvector& f) override { m_pp_staged.color_add = f; }
 	u32  get_width() override { return dwWidth; }
 	u32  get_height() override { return dwHeight; }
-	void set_cm_imfluence(float f) override { param_color_map_influence = f; }
-	void set_cm_interpolate(float f) override { param_color_map_interpolate = f; }
-	void set_cm_textures(const shared_str& tex0, const shared_str& tex1) override { color_map_manager.SetTextures(tex0, tex1); }
+	void set_cm_imfluence(float f) override { m_pp_staged.cm_influence = f; }
+	void set_cm_interpolate(float f) override { m_pp_staged.cm_interpolate = f; }
+	void set_cm_textures(const shared_str& tex0, const shared_str& tex1) override { m_pp_staged.cm_tex0 = tex0; m_pp_staged.cm_tex1 = tex1; }
 
 #ifdef DEBUG
 	void dbg_addline(Fvector& P0, Fvector& P1, u32 c) { dbg_lines.push_back({ P0, P1, c }); }

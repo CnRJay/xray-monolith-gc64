@@ -70,6 +70,7 @@ public:
 	// Optional swapchain wrap for FSR Frame Generation (called in CDx12Device::Create when Streamline FG is not active)
 	bool AttachSwapChain(ID3D12Device* device, IDXGISwapChain4** ppSwapChain, ID3D12CommandQueue* directQueue);
 	void PreResize();
+	void ReleaseDeviceResources();
 	void Shutdown();
 	void ReleaseContext();
 

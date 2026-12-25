@@ -299,7 +299,9 @@ void dxRenderDeviceRender::OnDeviceDestroy(BOOL bKeepTextures)
 void dxRenderDeviceRender::DestroyHW()
 {
 	xrDX12::CDx12Device::Instance().FlushAllQueues();
-	CFsr3Manager::Instance().Shutdown();
+	// Release FSR GPU contexts while D3D12 device & allocator are alive;
+	// CDx12Device::Destroy() destroys m_fgSwapChainContext and unloads FFX DLL after m_swapChain.Reset().
+	CFsr3Manager::Instance().ReleaseDeviceResources();
 	xr_delete(Resources);
 	HW.DestroyDevice();
 	xrShaderCompiler::ShutdownDXC();
@@ -312,11 +314,12 @@ void dxRenderDeviceRender::DestroyHW()
 
 void dxRenderDeviceRender::Reset(HWND hWnd, u32& dwWidth, u32& dwHeight, float& fWidth_2, float& fHeight_2)
 {
+	xrDX12::CDx12Device::Instance().FlushAllQueues();
 	bus_textures_release();
 	bus_device_reset();
 	CNvReflex::Instance().OnDeviceReset();
-	CFsr3Manager::Instance().ReleaseContext();
-	CStreamlineManager::Instance().DisableFrameGeneration();
+	CFsr3Manager::Instance().PreResize();
+	CStreamlineManager::Instance().DisableFrameGeneration(true);
 	CStreamlineManager::Instance().FreeViewportResources(0);
 	CStreamlineManager::Instance().FreeViewportResources(1);
 
