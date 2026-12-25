@@ -1040,12 +1040,12 @@ void CTextureStreamer::Update(ID3D11DeviceContext* ctx, u32 curFrame)
 			SStreamEntry* e = it->second;
 			e->inFlight = false;
 
-			if (!res.ok || !res.newTex || !res.newSrv)
+			if (!e->tex || !e->tex->IsLoaded() || !res.ok || !res.newTex || !res.newSrv)
 			{
 				_RELEASE(res.newSrv);
 				_RELEASE(res.newTex);
-				// this mip cannot be loaded, do not ask for it again
-				e->minAllowedMip = std::min(res.targetMip + 1u, e->tailMip);
+				if (!res.ok || !res.newTex || !res.newSrv)
+					e->minAllowedMip = std::min(res.targetMip + 1u, e->tailMip);
 				continue;
 			}
 
@@ -1206,7 +1206,7 @@ void CTextureStreamer::Update(ID3D11DeviceContext* ctx, u32 curFrame)
 						break;
 
 					SStreamEntry* e = c.entry;
-					if (!e->tailTex || !e->tailSrv)
+					if (!e->tex || !e->tex->IsLoaded() || !e->tailTex || !e->tailSrv)
 						continue;
 
 					m_totalHiBytes = (m_totalHiBytes >= e->hiBytes) ? (m_totalHiBytes - e->hiBytes) : 0;

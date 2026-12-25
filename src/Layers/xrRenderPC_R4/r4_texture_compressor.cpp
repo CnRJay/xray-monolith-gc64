@@ -205,8 +205,19 @@ ID3D11Texture2D* CTextureCompressor::Load(LPCSTR path, int skipTopMips, bool sta
 	const HANDLE file = CreateFileA(cached, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
 	if (file == INVALID_HANDLE_VALUE)
 		return nullptr;
-	const u32 size = GetFileSize(file, nullptr);
-	const std::unique_ptr<u8[]> data(new u8[size]);
+	const DWORD size = GetFileSize(file, nullptr);
+	constexpr DWORD kMaxReasonableDdsSize = 512u * 1024u * 1024u;
+	if (size == INVALID_FILE_SIZE || size == 0 || size > kMaxReasonableDdsSize)
+	{
+		CloseHandle(file);
+		return nullptr;
+	}
+	const std::unique_ptr<u8[]> data(new (std::nothrow) u8[size]);
+	if (!data)
+	{
+		CloseHandle(file);
+		return nullptr;
+	}
 	DWORD got = 0;
 	const bool ok = ReadFile(file, data.get(), size, &got, nullptr) && got == size;
 	CloseHandle(file);
