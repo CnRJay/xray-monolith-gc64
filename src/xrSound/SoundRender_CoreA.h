@@ -57,8 +57,8 @@ class CSoundRender_CoreA : public CSoundRender_Core
 	LPALEFFECTFV alEffectfv{};
 	LPALGETEFFECTI alGetEffecti{};
 	LPALGETEFFECTIV alGetEffectiv{};
-	LPALGETEFFECTF alGetEffectf;
-	LPALGETEFFECTFV alGetEffectfv;
+	LPALGETEFFECTF alGetEffectf{};
+	LPALGETEFFECTFV alGetEffectfv{};
 	/* Auxiliary Effect Slot object functions */
 	LPALGENAUXILIARYEFFECTSLOTS alGenAuxiliaryEffectSlots{};
 	LPALDELETEAUXILIARYEFFECTSLOTS alDeleteAuxiliaryEffectSlots{};
@@ -77,6 +77,8 @@ public:
 	ALuint effectfv{};
 	ALuint slot{};
 	int m_applied_hrtf = -1;
+	int m_failed_hrtf = -1;
+	float m_hrtf_retry_timer = 0.f;
 
 	virtual void update_listener(const Fvector& P, const Fvector& D, const Fvector& N, float dt);
 

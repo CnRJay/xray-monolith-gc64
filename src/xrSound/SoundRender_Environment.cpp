@@ -18,6 +18,8 @@ CSoundRender_Environment::~CSoundRender_Environment()
 
 void CSoundRender_Environment::set_default()
 {
+	Environment = 0;
+	EnvironmentSize = 7.5f;
 	Room = 0.f; //reverbs->flGain;
 	RoomHF = reverbs->flGainHF;
 	RoomLF = reverbs->flGainLF;
@@ -28,7 +30,9 @@ void CSoundRender_Environment::set_default()
 	DecayLFRatio = reverbs->flDecayLFRatio;
 	Reflections = reverbs->flReflectionsGain;
 	ReflectionsDelay = reverbs->flReflectionsDelay;
-	ReflectionsPan[0] = *reverbs->flReflectionsPan;
+	ReflectionsPan[0] = reverbs->flReflectionsPan[0];
+	ReflectionsPan[1] = reverbs->flReflectionsPan[1];
+	ReflectionsPan[2] = reverbs->flReflectionsPan[2];
 	Reverb = reverbs->flLateReverbGain;
 	ReverbDelay = reverbs->flLateReverbDelay;
 	EnvironmentDiffusion = reverbs->flDiffusion;
@@ -36,7 +40,9 @@ void CSoundRender_Environment::set_default()
 	DecayHFLimit = reverbs->iDecayHFLimit;
 	EchoTime = reverbs->flEchoTime;
 	EchoDepth = reverbs->flEchoDepth;
-	ReverbPan[0] = *reverbs->flLateReverbPan;
+	ReverbPan[0] = reverbs->flLateReverbPan[0];
+	ReverbPan[1] = reverbs->flLateReverbPan[1];
+	ReverbPan[2] = reverbs->flLateReverbPan[2];
 	ModulationTime = reverbs->flModulationTime;
 	ModulationDepth = reverbs->flModulationDepth;
 	HFReference = reverbs->flHFReference;
@@ -202,12 +208,18 @@ void SoundEnvironment_LIB::Load(LPCSTR name)
 {
 	R_ASSERT(library.empty());
 	IReader* F = FS.r_open(name);
+	if (!F)
+	{
+		Msg("! SOUND: Can't open environment library: %s", name);
+		return;
+	}
 	IReader* C;
 	library.reserve(256);
 	for (u32 chunk = 0; 0 != (C = F->open_chunk(chunk)); chunk++)
 	{
 		CSoundRender_Environment* E = xr_new<CSoundRender_Environment>();
 		if (E->load(C)) library.push_back(E);
+		else xr_delete(E);
 		C->close();
 	}
 	FS.r_close(F);
@@ -253,6 +265,8 @@ CSoundRender_Environment* SoundEnvironment_LIB::Get(LPCSTR name)
 
 CSoundRender_Environment* SoundEnvironment_LIB::Get(int id)
 {
+	if (id < 0 || id >= int(library.size()))
+		return nullptr;
 	return library[id];
 }
 
@@ -275,6 +289,8 @@ void SoundEnvironment_LIB::Remove(LPCSTR name)
 
 void SoundEnvironment_LIB::Remove(int id)
 {
+	if (id < 0 || id >= int(library.size()))
+		return;
 	xr_delete(library[id]);
 	library.erase(library.begin() + id);
 }

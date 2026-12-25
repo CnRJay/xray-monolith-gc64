@@ -72,43 +72,70 @@ CSoundRender_CoreA::~CSoundRender_CoreA()
 
 void CSoundRender_CoreA::DestroyEffect()
 {
-	if (m_is_supported)
+	if (pContext && alcGetCurrentContext() == pContext)
 	{
-		alDeleteEffects(1, &effect);
-		if (alIsAuxiliaryEffectSlot(slot))
+		if (slot != 0 && alIsAuxiliaryEffectSlot && alDeleteAuxiliaryEffectSlots && alIsAuxiliaryEffectSlot(slot))
 			alDeleteAuxiliaryEffectSlots(1, &slot);
+		if (effect != 0 && alIsEffect && alDeleteEffects && alIsEffect(effect))
+			alDeleteEffects(1, &effect);
 	}
+	slot = 0;
+	effect = 0;
+	m_is_supported = false;
 }
 
 void CSoundRender_CoreA::LoadEffect()
 {
-	alGenEffects(1, &effect);
+	DestroyEffect();
 
-	load_reverb(effect, &reverbs[0]);
-
-	// Check if an error occured, and clean up if so.
-	ALenum err = alGetError();
-
-	if (psSoundFlags.test(ss_EFX))
-	{
-		if (err == AL_NO_ERROR)
-		{
-			Msg("SOUND: OpenAL: EFX supported");
-			m_is_supported = true;
-			alGenAuxiliaryEffectSlots(1, &slot);
-		}
-		else
-		{
-			Msg("SOUND: OpenAL: Failed to init EFX: %s", alGetString(err));
-			if (alIsEffect(effect))
-				alDeleteEffects(1, &effect);
-		}
-	}
-	else
+	if (!psSoundFlags.test(ss_EFX))
 	{
 		Msg("SOUND: OpenAL: EFX disabled");
-		m_is_supported = false;
+		return;
 	}
+
+	if (!alGenEffects || !alDeleteEffects || !alIsEffect ||
+		!alEffecti || !alEffectf || !alEffectfv ||
+		!alGenAuxiliaryEffectSlots || !alDeleteAuxiliaryEffectSlots || !alIsAuxiliaryEffectSlot ||
+		!alAuxiliaryEffectSlotf || !alAuxiliaryEffectSloti)
+	{
+		Msg("SOUND: OpenAL: EFX entry points unavailable");
+		return;
+	}
+
+	alGetError();
+	alGenEffects(1, &effect);
+	ALenum err = alGetError();
+	if (err != AL_NO_ERROR || effect == 0 || !load_reverb(effect, &reverbs[0]))
+	{
+		if (err == AL_NO_ERROR)
+			err = alGetError();
+		Msg("SOUND: OpenAL: Failed to init EFX: %s", alGetString(err));
+		if (effect != 0 && alIsEffect(effect))
+			alDeleteEffects(1, &effect);
+		effect = 0;
+		m_is_supported = false;
+		return;
+	}
+
+	alGetError();
+	alGenAuxiliaryEffectSlots(1, &slot);
+	err = alGetError();
+	if (err != AL_NO_ERROR || slot == 0)
+	{
+		Msg("SOUND: OpenAL: Failed to init EFX slot: %s", alGetString(err));
+		if (slot != 0 && alIsAuxiliaryEffectSlot(slot))
+			alDeleteAuxiliaryEffectSlots(1, &slot);
+		slot = 0;
+		if (effect != 0 && alIsEffect(effect))
+			alDeleteEffects(1, &effect);
+		effect = 0;
+		m_is_supported = false;
+		return;
+	}
+
+	Msg("SOUND: OpenAL: EFX supported");
+	m_is_supported = true;
 }
 
 ALuint CSoundRender_CoreA::create_lowpass_filter()
@@ -201,22 +228,32 @@ void CSoundRender_CoreA::apply_hrtf_mode()
 	if (!pDevice || m_applied_hrtf == psSoundHrtf)
 		return;
 
-	m_applied_hrtf = psSoundHrtf;
 	const auto resetDevice = FUNCTION_CAST(LPALCRESETDEVICESOFT, alcGetProcAddress(pDevice, "alcResetDeviceSOFT"));
 	if (!resetDevice)
+	{
+		m_hrtf_retry_timer = 1.0f;
 		return;
+	}
 
 	ALCint attribs[7]{};
 	if (resetDevice(pDevice, build_context_attribs(psSoundHrtf, attribs)) == ALC_TRUE)
 	{
+		m_applied_hrtf = psSoundHrtf;
+		m_failed_hrtf = -1;
+		m_hrtf_retry_timer = 0.f;
 		ALCint hrtf_status = ALC_HRTF_DISABLED_SOFT;
 		alcGetIntegerv(pDevice, ALC_HRTF_STATUS_SOFT, 1, &hrtf_status);
 		Msg("SOUND: OpenAL: HRTF mode=%d (%s)", psSoundHrtf, hrtf_status_name(hrtf_status));
 	}
 	else
 	{
-		const ALCenum err = alcGetError(pDevice);
-		Msg("! SOUND: OpenAL: Failed to apply HRTF mode=%d (alcError=0x%04x)", psSoundHrtf, (int)err);
+		if (m_failed_hrtf != psSoundHrtf)
+		{
+			const ALCenum err = alcGetError(pDevice);
+			Msg("! SOUND: OpenAL: Failed to apply HRTF mode=%d (alcError=0x%04x)", psSoundHrtf, (int)err);
+			m_failed_hrtf = psSoundHrtf;
+		}
+		m_hrtf_retry_timer = 0.5f;
 	}
 }
 
@@ -271,6 +308,8 @@ int CSoundRender_CoreA::load_reverb(ALuint effect_, const EFXEAXREVERBPROPERTIES
 
 void CSoundRender_CoreA::commit()
 {
+	if (!m_is_supported || !alAuxiliaryEffectSlotf || !alAuxiliaryEffectSloti || slot == 0 || effect == 0)
+		return;
 	// Tell the effect slot to use the loaded effect object. Note that this
 	// effectively copies the effect properties. You can modify or delete the
 	// effect object afterward without affecting the effect slot.
@@ -281,6 +320,9 @@ void CSoundRender_CoreA::commit()
 
 void CSoundRender_CoreA::set_listener(const CSoundRender_Environment& env)
 {
+    if (!m_is_supported || !alEffectf || !alEffecti || effect == 0)
+        return;
+
     // Reverb overwrite
     if (reverb_overwrite) {
 		A_CHK(alEffectf(effect, AL_EAXREVERB_DENSITY, psReverbDensity));
@@ -319,51 +361,52 @@ void CSoundRender_CoreA::set_listener(const CSoundRender_Environment& env)
         A_CHK(alEffectf(effect, AL_EAXREVERB_AIR_ABSORPTION_GAINHF, env.AirAbsorptionHF));
         A_CHK(alEffectf(effect, AL_EAXREVERB_ROOM_ROLLOFF_FACTOR, env.RoomRolloffFactor));
 
-        if (env.version == sndenv_ver_extended)
-        {
-                A_CHK(alEffectf(effect, AL_EAXREVERB_GAINLF, env.RoomLF));
-                //A_CHK(alEffectf(effect, AL_EAXREVERB_REFLECTIONS_PAN, *env.ReflectionsPan));
-                //A_CHK(alEffectf(effect, AL_EAXREVERB_LATE_REVERB_PAN, *env.ReverbPan));
-                A_CHK(alEffecti(effect, AL_EAXREVERB_DECAY_HFLIMIT, env.DecayHFLimit));
-                A_CHK(alEffectf(effect, AL_EAXREVERB_ECHO_TIME, env.EchoTime));
-                A_CHK(alEffectf(effect, AL_EAXREVERB_ECHO_DEPTH, env.EchoDepth));
-                A_CHK(alEffectf(effect, AL_EAXREVERB_LATE_REVERB_DELAY, env.ReverbDelay));
-                A_CHK(alEffectf(effect, AL_EAXREVERB_DECAY_LFRATIO, env.DecayLFRatio));
-                A_CHK(alEffectf(effect, AL_EAXREVERB_MODULATION_TIME, env.ModulationTime));
-                A_CHK(alEffectf(effect, AL_EAXREVERB_MODULATION_DEPTH, env.ModulationDepth));
-                A_CHK(alEffectf(effect, AL_EAXREVERB_HFREFERENCE, env.HFReference));
-                A_CHK(alEffectf(effect, AL_EAXREVERB_LFREFERENCE, env.LFReference));
-                A_CHK(alEffectf(effect, AL_EAXREVERB_DENSITY, env.Density));
-        }
+        // Always upload extended EFX parameters (CSoundRender_Environment initializes/lerps them to defaults for v4)
+        A_CHK(alEffectf(effect, AL_EAXREVERB_GAINLF, env.RoomLF));
+        A_CHK(alEffecti(effect, AL_EAXREVERB_DECAY_HFLIMIT, env.DecayHFLimit));
+        A_CHK(alEffectf(effect, AL_EAXREVERB_ECHO_TIME, env.EchoTime));
+        A_CHK(alEffectf(effect, AL_EAXREVERB_ECHO_DEPTH, env.EchoDepth));
+        A_CHK(alEffectf(effect, AL_EAXREVERB_LATE_REVERB_DELAY, env.ReverbDelay));
+        A_CHK(alEffectf(effect, AL_EAXREVERB_DECAY_LFRATIO, env.DecayLFRatio));
+        A_CHK(alEffectf(effect, AL_EAXREVERB_MODULATION_TIME, env.ModulationTime));
+        A_CHK(alEffectf(effect, AL_EAXREVERB_MODULATION_DEPTH, env.ModulationDepth));
+        A_CHK(alEffectf(effect, AL_EAXREVERB_HFREFERENCE, env.HFReference));
+        A_CHK(alEffectf(effect, AL_EAXREVERB_LFREFERENCE, env.LFReference));
+        A_CHK(alEffectf(effect, AL_EAXREVERB_DENSITY, env.Density));
     }
 
 }
 
 void CSoundRender_CoreA::get_listener(CSoundRender_Environment& env)
 {
+	if (!m_is_supported || !alGetEffectf || !alGetEffectfv || !alGetEffecti || effect == 0)
+		return;
+
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_DENSITY, &env.Density));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_DIFFUSION, &env.EnvironmentDiffusion));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_GAIN, &env.Room));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_GAINHF, &env.RoomHF));
-	A_CHK(alGetEffectf(effect, AL_EAXREVERB_GAINHF, &env.RoomLF));
+	A_CHK(alGetEffectf(effect, AL_EAXREVERB_GAINLF, &env.RoomLF));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_DECAY_TIME, &env.DecayTime));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_DECAY_HFRATIO, &env.DecayHFRatio));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_DECAY_LFRATIO, &env.DecayLFRatio));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_REFLECTIONS_GAIN, &env.Reflections));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_REFLECTIONS_DELAY, &env.ReflectionsDelay));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_LATE_REVERB_GAIN, &env.Reverb));
-	A_CHK(alGetEffectf(effect, AL_EAXREVERB_REFLECTIONS_PAN, env.ReflectionsPan));
+	A_CHK(alGetEffectfv(effect, AL_EAXREVERB_REFLECTIONS_PAN, env.ReflectionsPan));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_LATE_REVERB_DELAY, &env.ReverbDelay));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_ECHO_TIME, &env.EchoTime));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_ECHO_DEPTH, &env.EchoDepth));
-	A_CHK(alGetEffectf(effect, AL_EAXREVERB_LATE_REVERB_PAN, env.ReverbPan));
+	A_CHK(alGetEffectfv(effect, AL_EAXREVERB_LATE_REVERB_PAN, env.ReverbPan));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_MODULATION_TIME, &env.ModulationTime));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_MODULATION_DEPTH, &env.ModulationDepth));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_AIR_ABSORPTION_GAINHF, &env.AirAbsorptionHF));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_HFREFERENCE, &env.HFReference));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_LFREFERENCE, &env.LFReference));
 	A_CHK(alGetEffectf(effect, AL_EAXREVERB_ROOM_ROLLOFF_FACTOR, &env.RoomRolloffFactor));
-	A_CHK(alEffecti(effect, AL_EAXREVERB_DECAY_HFLIMIT, (ALint)env.DecayHFLimit));
+	ALint decayHFLimit = AL_EAXREVERB_DEFAULT_DECAY_HFLIMIT;
+	A_CHK(alGetEffecti(effect, AL_EAXREVERB_DECAY_HFLIMIT, &decayHFLimit));
+	env.DecayHFLimit = decayHFLimit;
 }
 
 void  CSoundRender_CoreA::_restart()
@@ -395,11 +438,17 @@ void CSoundRender_CoreA::default_device_changed()
     if (!pDeviceList)
         return;
 
+    pDeviceList->Enumerate();
     if (pDeviceList->GetNumDevices() == 0)
         return;
 
     if (_stricmp(snd_device_name.c_str(), pDeviceList->GetDefaultDeviceName()) == 0)
     {
+        const ALCchar* curDevice = pDevice ? alcGetString(pDevice, ALC_ALL_DEVICES_SPECIFIER) : nullptr;
+        const ALCchar* newDefault = alcGetString(nullptr, ALC_DEFAULT_ALL_DEVICES_SPECIFIER);
+        if (curDevice && newDefault && *newDefault != '\0' && _stricmp(curDevice, newDefault) == 0)
+            return;
+
         Msg("SOUND: Default device changed, switching to new default device");
         switch_device(pDeviceList->GetDefaultDeviceName());
     }
@@ -442,6 +491,10 @@ void CSoundRender_CoreA::switch_device(LPCSTR device_name)
 
 	bReady = false;
 	pause_emitters(true);
+	s_targets_defer.clear();
+
+	ALfloat prevMasterGain = 1.f;
+	alGetListenerf(AL_GAIN, &prevMasterGain);
 
 	for (u32 it = 0; it < s_targets.size(); it++)
 	{
@@ -454,21 +507,80 @@ void CSoundRender_CoreA::switch_device(LPCSTR device_name)
 	ALCdevice* oldDevice = pDevice;
 	ALCcontext* oldContext = pContext;
 
+	if (alcMakeContextCurrent(newContext) != ALC_TRUE)
+	{
+		Msg("! SOUND: Failed to activate context for device: %s", deviceDesc.name);
+		alcDestroyContext(newContext);
+		alcCloseDevice(newDevice);
+
+		if (alcMakeContextCurrent(oldContext) == ALC_TRUE)
+		{
+			LoadEffect();
+			for (size_t it = 0; it < s_targets.size(); )
+			{
+				CSoundRender_TargetA* AlTarget = (CSoundRender_TargetA*)s_targets[it];
+				AlTarget->SetSlot(m_is_supported ? slot : u32(-1));
+				AlTarget->priority = -1.f;
+				if (!AlTarget->_initialize())
+				{
+					AlTarget->_destroy();
+					xr_delete(s_targets[it]);
+					s_targets.erase(s_targets.begin() + it);
+				}
+				else
+				{
+					++it;
+				}
+			}
+			restart_emitters();
+			bReady = true;
+		}
+		pause_emitters(false);
+		return;
+	}
+
 	pDevice = newDevice;
 	pContext = newContext;
 	m_applied_hrtf = psSoundHrtf;
+	m_failed_hrtf = -1;
+	m_hrtf_retry_timer = 0.f;
 	snd_device_name = deviceDesc.name;
 
-	alcMakeContextCurrent(pContext);
 	alcDestroyContext(oldContext);
 	alcCloseDevice(oldDevice);
 
+	alGetError();
+	alcGetError(pDevice);
+	A_CHK(alListener3f(AL_POSITION, Listener.position.x, Listener.position.y, -Listener.position.z));
+	A_CHK(alListener3f(AL_VELOCITY, Listener.prevVelocity.x, Listener.prevVelocity.y, -Listener.prevVelocity.z));
+	if (Listener.orientation[0].square_magnitude() > EPS_S && Listener.orientation[1].square_magnitude() > EPS_S)
+	{
+		A_CHK(alListenerfv(AL_ORIENTATION, &Listener.orientation[0].x));
+	}
+	else
+	{
+		Fvector orient[2] = { {0.f, 0.f, 1.f}, {0.f, 1.f, 0.f} };
+		A_CHK(alListenerfv(AL_ORIENTATION, &orient[0].x));
+	}
+	A_CHK(alListenerf(AL_GAIN, prevMasterGain));
+
 	LoadEffect();
 
-	for (u32 it = 0; it < s_targets.size(); it++)
+	for (size_t it = 0; it < s_targets.size(); )
 	{
 		CSoundRender_TargetA* AlTarget = (CSoundRender_TargetA*)s_targets[it];
-		AlTarget->_initialize();
+		AlTarget->SetSlot(m_is_supported ? slot : u32(-1));
+		AlTarget->priority = -1.f;
+		if (!AlTarget->_initialize())
+		{
+			AlTarget->_destroy();
+			xr_delete(s_targets[it]);
+			s_targets.erase(s_targets.begin() + it);
+		}
+		else
+		{
+			++it;
+		}
 	}
 
 	restart_emitters();
@@ -528,6 +640,8 @@ void CSoundRender_CoreA::_initialize(int stage)
 		return;
 	}
 	m_applied_hrtf = psSoundHrtf;
+	m_failed_hrtf = -1;
+	m_hrtf_retry_timer = 0.f;
 	log_device_audio_config(pDevice, psSoundHrtf);
 
 	// clear errors
@@ -572,6 +686,7 @@ void CSoundRender_CoreA::_initialize(int stage)
 	LOAD_PROC(LPALGETEFFECTI, alGetEffecti);
 	LOAD_PROC(LPALGETEFFECTIV, alGetEffectiv);
 	LOAD_PROC(LPALGETEFFECTF, alGetEffectf);
+	LOAD_PROC(LPALGETEFFECTFV, alGetEffectfv);
 
 	// Auxiliary effect slot object functions
 	LOAD_PROC(LPALGENAUXILIARYEFFECTSLOTS, alGenAuxiliaryEffectSlots);
@@ -594,8 +709,8 @@ void CSoundRender_CoreA::_initialize(int stage)
 	Listener.prevVelocity.set(0.0f, 0.0f, 0.0f);
 	Listener.curVelocity.set(0.0f, 0.0f, 0.0f);
 	Listener.accVelocity.set(0.0f, 0.0f, 0.0f);
-	Listener.orientation[0].set(0.0f, 0.0f, 0.0f);
-	Listener.orientation[1].set(0.0f, 0.0f, 0.0f);
+	Listener.orientation[0].set(0.0f, 0.0f, 1.0f);
+	Listener.orientation[1].set(0.0f, 1.0f, 0.0f);
 
 	inherited::_initialize(stage);
 
@@ -659,13 +774,23 @@ void CSoundRender_CoreA::_clear()
 		T->_destroy();
 		xr_delete(T);
 	}
-	// Reset the current context to NULL.
-	alcMakeContextCurrent(NULL);
-	// Release the context and the device.
-	alcDestroyContext(pContext);
-	pContext = nullptr;
-	alcCloseDevice(pDevice);
-	pDevice = nullptr;
+	s_targets.clear();
+	s_targets_defer.clear();
+
+	DestroyEffect();
+
+	// Reset the current context to NULL and release context/device if initialized.
+	if (pContext)
+	{
+		alcMakeContextCurrent(NULL);
+		alcDestroyContext(pContext);
+		pContext = nullptr;
+	}
+	if (pDevice)
+	{
+		alcCloseDevice(pDevice);
+		pDevice = nullptr;
+	}
 	xr_delete(pDeviceList);
 }
 
@@ -675,15 +800,26 @@ void CSoundRender_CoreA::update_listener(const Fvector& P, const Fvector& D, con
 	inherited::update_listener(P, D, N, dt);
 
 	if (m_applied_hrtf != psSoundHrtf)
-		apply_hrtf_mode();
+	{
+		if (m_hrtf_retry_timer > 0.f)
+			m_hrtf_retry_timer -= _max(dt, 0.f);
+		if (m_hrtf_retry_timer <= 0.f || m_failed_hrtf != psSoundHrtf)
+			apply_hrtf_mode();
+	}
 
 	Listener.curVelocity.sub(P, Listener.position);
 
-	float a = soundSmoothingParams::getTimeDeltaSmoothing();
-	int p = soundSmoothingParams::power;
-	Listener.accVelocity.x = soundSmoothingParams::getSmoothedValue(Listener.curVelocity.x * p / dt, Listener.accVelocity.x, a);
-	Listener.accVelocity.y = soundSmoothingParams::getSmoothedValue(Listener.curVelocity.y * p / dt, Listener.accVelocity.y, a);
-	Listener.accVelocity.z = soundSmoothingParams::getSmoothedValue(Listener.curVelocity.z * p / dt, Listener.accVelocity.z, a);
+	if (dt > EPS_S)
+	{
+		const float a = soundSmoothingParams::getTimeDeltaSmoothing();
+		const float p = soundSmoothingParams::power;
+		const float scale = p / dt;
+		Listener.accVelocity.x = soundSmoothingParams::getSmoothedValue(Listener.curVelocity.x * scale, Listener.accVelocity.x, a);
+		Listener.accVelocity.y = soundSmoothingParams::getSmoothedValue(Listener.curVelocity.y * scale, Listener.accVelocity.y, a);
+		Listener.accVelocity.z = soundSmoothingParams::getSmoothedValue(Listener.curVelocity.z * scale, Listener.accVelocity.z, a);
+		if (!_valid(Listener.accVelocity))
+			Listener.accVelocity.set(0.f, 0.f, 0.f);
+	}
 	
 	Listener.prevVelocity.set(Listener.accVelocity);
 

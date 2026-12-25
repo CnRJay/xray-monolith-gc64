@@ -78,17 +78,19 @@ void ALDeviceList::Enumerate()
 	// have a set of vectors storing the device list, selection status, spec version #, and XRAM support status
 	// -- empty all the lists and reserve space for 10 devices
 	m_devices.clear();
+	m_defaultDeviceName[0] = '\0';
 
 	xr_vector<xr_string> DeviceNameList;
 	xr_vector<const char*> DeviceOALNameList;
 	auto list_audio_devices = [&DeviceNameList, &DeviceOALNameList](const ALCchar* devices)
 	{
-		const ALCchar* device = devices, * next = devices + 1;
-		size_t len = 0;
+		if (!devices)
+			return;
 
-		while (device && *device != '\0' && next && *next != '\0')
+		const ALCchar* device = devices;
+		while (*device != '\0')
 		{
-			len = strlen(device);
+			const size_t len = strlen(device);
 			xr_string cDevice = UTF8_to_CP1251(device);
 
 			// Strip "OpenAL Soft on " or similar prefix (e.g. "Generic Software on ")
@@ -100,7 +102,6 @@ void ALDeviceList::Enumerate()
 			DeviceOALNameList.push_back(device);
 
 			device += (len + 1);
-			next += (len + 2);
 		}
 	};
 

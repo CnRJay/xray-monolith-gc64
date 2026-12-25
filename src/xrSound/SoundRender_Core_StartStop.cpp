@@ -24,6 +24,9 @@ void CSoundRender_Core::i_start(CSoundRender_Emitter* E)
 		}
 	}
 
+	if (!T)
+		return;
+
 	// Stop currently playing
 	if (T->get_emitter())
 		T->get_emitter()->cancel();
