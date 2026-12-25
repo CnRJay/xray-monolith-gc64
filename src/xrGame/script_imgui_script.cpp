@@ -224,7 +224,7 @@ void ScriptImGui::script_register(::lua_State* L)
 		def("TableGetRowIndex", &ImGui::TableGetRowIndex),
 		def("TableGetColumnName", (LPCSTR (*)(int))&ImGui::TableGetColumnName),
 		def("TableGetColumnFlags", &ImGui::TableGetColumnFlags),
-		def("TableSetColumnEnabled", &ImGui::TableAngledHeadersRow),
+		def("TableSetColumnEnabled", &ImGui::TableSetColumnEnabled),
 		def("TableGetHoveredColumn", &ImGui::TableGetHoveredColumn),
 		def("TableSetBgColor", &ImGui_TableSetBgColor),
 
@@ -541,7 +541,7 @@ void ScriptImGui::script_register(::lua_State* L)
 			value("NoHeaderLabel", (int)ImGuiTableColumnFlags_NoHeaderLabel),
 			value("NoHeaderWidth", (int)ImGuiTableColumnFlags_NoHeaderWidth),
 			value("PreferSortAscending", (int)ImGuiTableColumnFlags_PreferSortAscending),
-			value("PreferSortDescendin", (int)ImGuiTableColumnFlags_PreferSortDescending),
+			value("PreferSortDescending", (int)ImGuiTableColumnFlags_PreferSortDescending),
 			value("IndentEnable", (int)ImGuiTableColumnFlags_IndentEnable),
 			value("IndentDisable", (int)ImGuiTableColumnFlags_IndentDisable),
 			value("AngledHeader", (int)ImGuiTableColumnFlags_AngledHeader),
@@ -554,15 +554,15 @@ void ScriptImGui::script_register(::lua_State* L)
 		class_<enum_exporter<ImGuiTabBarFlags_>>("ImGuiTabBarFlags")
 		.enum_("ImGuiTabBarFlags")
 		[
-			value("Disabled", (int)ImGuiTabBarFlags_Reorderable),
-			value("DefaultHide", (int)ImGuiTabBarFlags_AutoSelectNewTabs),
-			value("DefaultSort", (int)ImGuiTabBarFlags_TabListPopupButton),
-			value("WidthStretch", (int)ImGuiTabBarFlags_NoCloseWithMiddleMouseButton),
-			value("WidthFixed", (int)ImGuiTabBarFlags_NoTabListScrollingButtons),
-			value("NoResize", (int)ImGuiTabBarFlags_NoTooltip),
-			value("NoReorder", (int)ImGuiTabBarFlags_DrawSelectedOverline),
-			value("NoHide", (int)ImGuiTabBarFlags_FittingPolicyResizeDown),
-			value("NoClip", (int)ImGuiTabBarFlags_FittingPolicyScroll)
+			value("Reorderable", (int)ImGuiTabBarFlags_Reorderable),
+			value("AutoSelectNewTabs", (int)ImGuiTabBarFlags_AutoSelectNewTabs),
+			value("TabListPopupButton", (int)ImGuiTabBarFlags_TabListPopupButton),
+			value("NoCloseWithMiddleMouseButton", (int)ImGuiTabBarFlags_NoCloseWithMiddleMouseButton),
+			value("NoTabListScrollingButtons", (int)ImGuiTabBarFlags_NoTabListScrollingButtons),
+			value("NoTooltip", (int)ImGuiTabBarFlags_NoTooltip),
+			value("DrawSelectedOverline", (int)ImGuiTabBarFlags_DrawSelectedOverline),
+			value("FittingPolicyResizeDown", (int)ImGuiTabBarFlags_FittingPolicyResizeDown),
+			value("FittingPolicyScroll", (int)ImGuiTabBarFlags_FittingPolicyScroll)
 		],
 
 		class_<enum_exporter<ImGuiTabItemFlags_>>("ImGuiTabItemFlags")

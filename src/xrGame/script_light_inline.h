@@ -12,7 +12,7 @@ private:
 
 	float fRange;
 	float fBrightness;
-	LPCSTR texture;
+	shared_str texture;
 	Fcolor color;
 public:
 	ScriptGlow()
@@ -24,6 +24,7 @@ public:
 		Enable(true);
 
 		m_light_anim = nullptr;
+		fBrightness = 1.f;
 		texture = nullptr;
 		g_pGamePersistent->ScriptGlows.push_back(this);
 	}
@@ -51,7 +52,7 @@ public:
 	IC void SetDirection(Fvector dir)		{ m_glow->set_direction(dir); }
 	IC void SetDirection(float x, float y, float z) { m_glow->set_direction(Fvector{ x,y,z }); }
 	IC const Fcolor GetColor() const		{ return color; }
-	IC const LPCSTR GetTexture() const		{ return texture; }
+	IC const LPCSTR GetTexture() const		{ return texture.c_str(); }
 	IC void SetBrightness(float val)		{ fBrightness = val; }
 	IC const float GetBrightness() const	{ return fBrightness; }
 	IC void SetLanim(LPCSTR name) { m_light_anim = LALib.FindItem(name); }
@@ -103,7 +104,7 @@ protected:
 	float fBrightness;
 	float fRange = 0.f;
 	Fcolor color;
-	LPCSTR texture;
+	shared_str texture;
 	int iType;
 
 	// Volumetric light
@@ -181,7 +182,7 @@ public:
 	IC const bool GetShadow() const						{ return bShadow; }
 	IC const float GetRange() const						{ return fRange; }
 	IC const Fcolor GetColor() const					{ return color; }
-	IC const LPCSTR GetTexture() const					{ return texture; }
+	IC const LPCSTR GetTexture() const					{ return texture.c_str(); }
 	IC const int GetType() const						{ return iType; }
 
 	IC void SetShadow(bool state) 

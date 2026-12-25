@@ -127,27 +127,27 @@ IC void ImGui_Dummy(Fvector2& size)
 
 IC void ImGui_TextDisabled(LPCSTR text)
 {
-	ImGui::TextDisabled(text, 0);
+	ImGui::TextDisabled("%s", text ? text : "");
 }
 
 IC void ImGui_TextWrapped(LPCSTR text)
 {
-	ImGui::TextWrapped(text, 0);
+	ImGui::TextWrapped("%s", text ? text : "");
 }
 
 IC void ImGui_TextColored(Fcolor& col, LPCSTR text)
 {
-	ImGui::TextColoredV(ImVec4{ col.r, col.g, col.b, col.a }, text, 0);
+	ImGui::TextColored(ImVec4{ col.r, col.g, col.b, col.a }, "%s", text ? text : "");
 }
 
 IC void ImGui_LabelText(LPCSTR label, LPCSTR text)
 {
-	ImGui::LabelText(label, text, 0);
+	ImGui::LabelText(label ? label : "", "%s", text ? text : "");
 }
 
 IC void ImGui_BulletText(LPCSTR text)
 {
-	ImGui::BulletText(text, 0);
+	ImGui::BulletText("%s", text ? text : "");
 }
 
 IC bool ImGui_Button(LPCSTR label)
@@ -391,12 +391,12 @@ IC bool ImGui_BeginListBox(LPCSTR name, Fvector2 size = Fvector2{ 0,0 })
 
 IC void ImGui_SetTooltip(LPCSTR text)
 {
-	ImGui::SetTooltip(text, 0);
+	ImGui::SetTooltip("%s", text ? text : "");
 }
 
 IC void ImGui_SetItemTooltip(LPCSTR text)
 {
-	ImGui::SetItemTooltip(text, 0);
+	ImGui::SetItemTooltip("%s", text ? text : "");
 }
 
 IC void ImGui_OpenPopup(LPCSTR name)

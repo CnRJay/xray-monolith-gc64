@@ -190,7 +190,7 @@ bool CScriptGameObject::in_smart_cover() const
 	{
 		ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError,
 		                                make_string("CAI_Stalker [%s]: cannot access class member in_smart_cover!", object().cNameSect().c_str()).c_str());
-		return ("");
+		return (false);
 	}
 
 	return (stalker->movement().in_smart_cover());

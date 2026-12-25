@@ -310,7 +310,8 @@ const xr_vector<CNotYetVisibleObject>& CScriptGameObject::not_yet_visible_object
 
 	ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError,
 		                                make_string("CGameObject [%s]: cannot access class member not_yet_visible_objects!", object().cNameSect().c_str()).c_str());
-	NODEFAULT;
+	static const xr_vector<CNotYetVisibleObject> empty;
+	return empty;
 }
 
 float CScriptGameObject::visibility_threshold() const
@@ -323,7 +324,7 @@ float CScriptGameObject::visibility_threshold() const
 
 	ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError,
 		                                make_string("CGameObject [%s]: cannot access class member visibility_threshold!", object().cNameSect().c_str()).c_str());
-	NODEFAULT;
+	return 0.f;
 }
 
 void CScriptGameObject::enable_vision(bool value)
@@ -582,7 +583,7 @@ Fvector CScriptGameObject::GetMovementSpeed() const
 	{
 		ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError,
 		                                "ScriptGameObject : attempt to call GetMovementSpeed method for non-stalker object");
-		NODEFAULT;
+		return Fvector().set(0.f, 0.f, 0.f);
 	}
 	return actor->character_physics_support()->movement()->GetVelocity();
 }
@@ -705,7 +706,7 @@ CCar* CScriptGameObject::get_car()
 	{
 		ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError,
 		                                make_string("CGameObject [%s]: cannot access class member get_car!", object().cNameSect().c_str()).c_str());
-		NODEFAULT;
+		return nullptr;
 	}
 	return car;
 }
@@ -717,7 +718,7 @@ CWeaponStatMgun *CScriptGameObject::get_stmgun()
 	if (!stm)
 	{
 		ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError, "CGameObject : cannot access class member get_stmgun!");
-		NODEFAULT;
+		return nullptr;
 	}
 	return stm;
 }
