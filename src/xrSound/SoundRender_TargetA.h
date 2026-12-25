@@ -23,6 +23,8 @@ public:
 	float cache_rolloff = 0.f;
 	BOOL cache_parameters_valid = FALSE;
 	u32 startup_buffers_queued = 0;
+	ALuint m_queued_format = 0;
+	ALuint m_queued_sample_rate = 0;
 	ALuint Slot;
 	ALuint m_directFilter = 0;
 	BOOL m_directFilterBound = FALSE;
@@ -37,7 +39,7 @@ private:
 	}
 	void prepare_block_storage();
 	void queue_initial_buffer();
-	void fill_block(ALuint BufferID, ALuint block_size);
+	bool fill_block(ALuint BufferID, ALuint block_size);
 public:
 	CSoundRender_TargetA();
 	virtual ~CSoundRender_TargetA();

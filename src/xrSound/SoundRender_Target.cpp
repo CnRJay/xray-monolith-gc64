@@ -10,6 +10,8 @@ CSoundRender_Target::CSoundRender_Target()
 {
 	m_pEmitter = 0;
 	rendering = FALSE;
+	priority = -1.f;
+	ZeroMemory(&ovf, sizeof(ovf));
 	wave = 0;
 }
 
@@ -25,9 +27,9 @@ BOOL CSoundRender_Target::_initialize()
 
 void CSoundRender_Target::_destroy()
 {
+	dettach();
 	m_pEmitter = nullptr;
 	rendering = FALSE;
-	wave = 0;
 }
 
 void CSoundRender_Target::start(CSoundRender_Emitter* E)
@@ -81,9 +83,22 @@ void CSoundRender_Target::attach()
 	VERIFY(m_pEmitter);
 	ov_callbacks ovc = {ov_read_func, ov_seek_func, ov_close_func, ov_tell_func};
 	wave = FS.r_open(m_pEmitter->source()->pname.c_str());
-	R_ASSERT3(wave&&wave->length(), "Can't open wave file:", m_pEmitter->source()->pname.c_str());
-	ov_open_callbacks(wave, &ovf,NULL, 0, ovc);
-	VERIFY(0!=wave);
+	if (!wave || !wave->length())
+	{
+		Msg("! SOUND: Can't open wave file: %s", m_pEmitter->source()->pname.c_str());
+		if (wave)
+			FS.r_close(wave);
+		wave = nullptr;
+		return;
+	}
+	ZeroMemory(&ovf, sizeof(ovf));
+	if (ov_open_callbacks(wave, &ovf, NULL, 0, ovc) < 0)
+	{
+		Msg("! SOUND: Failed to decode wave file: %s", m_pEmitter->source()->pname.c_str());
+		FS.r_close(wave);
+		wave = nullptr;
+		return;
+	}
 }
 
 void CSoundRender_Target::dettach()
@@ -92,5 +107,6 @@ void CSoundRender_Target::dettach()
 	{
 		ov_clear(&ovf);
 		FS.r_close(wave);
+		wave = nullptr;
 	}
 }

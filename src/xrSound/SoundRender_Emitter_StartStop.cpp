@@ -31,6 +31,7 @@ void CSoundRender_Emitter::start(ref_sound* _owner, BOOL _loop, float delay)
 		m_current_state = _loop ? stStartingLoopedDelayed : stStartingDelayed;
 		fTimeToPropagade = SoundRender->Timer.GetElapsed_sec();
 	}
+	bIntro = false;
 	bStopping = FALSE;
 	bRewind = FALSE;
 	m_cached_occ = 1.f;

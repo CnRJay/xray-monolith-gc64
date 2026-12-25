@@ -20,7 +20,7 @@ public:
 	OggVorbis_File* get_data()
 	{
 		if (!wave) attach();
-		return &ovf;
+		return wave ? &ovf : nullptr;
 	}
 
 public:

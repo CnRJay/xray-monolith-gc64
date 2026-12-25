@@ -60,7 +60,7 @@ public:
 	int iPaused;
 	BOOL bMoved;
 	BOOL b2D;
-	bool bIntro;
+	bool bIntro = false;
 	BOOL bStopping;
 	BOOL bRewind;
 	float fTimeStarted; // time of "Start"
@@ -95,7 +95,10 @@ public:
 			p_source.freq *= (1.f + p_source.pitch_variation);
 
 		if (fTimeToStop != 0.f)
-			fTimeToStop = SoundRender->fTimer_Value + ((get_length_sec() - (SoundRender->fTimer_Value - fTimeStarted)) / (scale * psSpeedOfSound));
+		{
+			const float rate = _max(scale * psSpeedOfSound, EPS_S);
+			fTimeToStop = SoundRender->fTimer_Value + ((get_length_sec() - (SoundRender->fTimer_Value - fTimeStarted)) / rate);
+		}
 	}
 
 	virtual void set_range(float min, float max)

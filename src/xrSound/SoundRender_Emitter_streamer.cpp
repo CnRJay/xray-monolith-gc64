@@ -54,7 +54,11 @@ void CSoundRender_Emitter::fill_data(u8* _dest, u32 offset, u32 size)
 		// cache access
 		if (SoundRender->cache.request(source()->CAT, line))
 		{
-			source()->decompress(line, target->get_data());
+			OggVorbis_File* ovf = target->get_data();
+			if (ovf)
+				source()->decompress(line, ovf);
+			else
+				Memory.mem_fill(SoundRender->cache.get_dataptr(source()->CAT, line), 0, line_size);
 		}
 
 		// fill block
@@ -105,12 +109,31 @@ void CSoundRender_Emitter::fill_block(void* ptr, u32 size)
 			break;
 		case stPlayingLooped:
 			{
+				if (dwBytesTotal == 0)
+				{
+					Memory.mem_fill(dest, 0, size);
+					break;
+				}
 				u32 hw_position = 0;
 				do
 				{
-					u32 sz_data = dwBytesTotal - get_cursor(true);
+					u32 cur_abs = get_cursor(true);
+					if (cur_abs >= dwBytesTotal)
+					{
+						set_cursor(cur_abs % dwBytesTotal);
+						cur_abs = get_cursor(true);
+					}
+					u32 bt_handle = ((CSoundRender_Source*)owner_data->handle)->dwBytesTotal;
+					u32 handle_end = m_cur_handle_cursor + bt_handle;
+					u32 limit = (owner_data->fn_attached[0].size() && handle_end < dwBytesTotal) ? handle_end : dwBytesTotal;
+					u32 sz_data = (limit > cur_abs) ? (limit - cur_abs) : 0u;
 					u32 sz_write = _min(size - hw_position, sz_data);
-					fill_data(dest + hw_position, get_cursor(true), sz_write);
+					if (sz_write == 0)
+					{
+						Memory.mem_fill(dest + hw_position, 0, size - hw_position);
+						break;
+					}
+					fill_data(dest + hw_position, get_cursor(false), sz_write);
 					hw_position += sz_write;
 					move_cursor(sz_write);
 					set_cursor(get_cursor(true) % dwBytesTotal);
