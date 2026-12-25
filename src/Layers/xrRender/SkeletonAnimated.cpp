@@ -301,26 +301,30 @@ void CKinematicsAnimated::LL_CloseCycle(u16 part, u8 mask_channel /*= (1<<0)*/)
 
 	// destroy cycle(s)
 	BlendSVecIt I = blend_cycles[part].begin(), E = blend_cycles[part].end();
-	for (; I != E; I++)
+	for (; I != E;)
 	{
 		CBlend& B = *(*I);
 		if (!(mask_channel & (1 << B.channel)))
+		{
+			++I;
 			continue;
+		}
 
 		CPartDef* P = (*m_Partition)[B.bone_or_part];
 		if (nullptr == P)
 		{
 			B.set_free_state();
-			return;
+			blend_cycles[part].erase(I);
+			E = blend_cycles[part].end();
+			continue;
 		}
 		for (u32 i = 0; i < P->bones.size(); i++)
 			Bone_Motion_Stop_IM((*bones)[P->bones[i]], *I);
 		// Free slot only after all bones have dropped references to B
 		B.set_free_state();
 
-		blend_cycles[part].erase(I); // ?
+		blend_cycles[part].erase(I);
 		E = blend_cycles[part].end();
-		I--;
 	}
 	//blend_cycles[part].clear	(); // ?
 }
@@ -943,7 +947,8 @@ void CKinematicsAnimated::Load(const char* N, IReader* data, u32 dwFlags)
 				FS.file_list(fset, "$game_meshes$", FS_ListFiles, nm);
 				FS.file_list(fset, "$level$", FS_ListFiles, nm);
 
-				m_Motions.reserve(fset.size() - 1);
+				if (!fset.empty())
+					m_Motions.reserve(m_Motions.size() + fset.size());
 
 				for (FS_FileSet::iterator it = fset.begin(); it != fset.end(); it++)
 					loadOMF((*it).name.c_str());
@@ -985,7 +990,8 @@ void CKinematicsAnimated::Load(const char* N, IReader* data, u32 dwFlags)
 				FS.file_list(fset, "$game_meshes$", FS_ListFiles, nm);
 				FS.file_list(fset, "$level$", FS_ListFiles, nm);
 
-				m_Motions.reserve(fset.size() - 1);
+				if (!fset.empty())
+					m_Motions.reserve(m_Motions.size() + fset.size());
 
 				for (FS_FileSet::iterator it = fset.begin(); it != fset.end(); it++)
 					loadOMF((*it).name.c_str());
