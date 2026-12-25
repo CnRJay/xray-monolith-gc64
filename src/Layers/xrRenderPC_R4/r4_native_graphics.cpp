@@ -304,6 +304,7 @@ void CNativeGraphics::ReleaseSizeResources()
 	m_hizBuiltThisFrame = false;
 	m_gtaoBuiltThisFrame = false;
 	m_contactBuiltThisFrame = false;
+	m_contactUsedDynamicLight = false;
 	m_ssrBuiltThisFrame = false;
 }
 
@@ -1095,6 +1096,7 @@ void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, ID3D11Sh
 	m_hizBuiltThisFrame = false;
 	m_gtaoBuiltThisFrame = false;
 	m_contactBuiltThisFrame = false;
+	m_contactUsedDynamicLight = false;
 	m_ssrBuiltThisFrame = false;
 
 	if (!ps_r4_native_graphics || !posSrv || !HW.pDevice || !HW.pContext)
@@ -1209,8 +1211,6 @@ void CNativeGraphics::BuildHiZPyramid(ID3D11ShaderResourceView* posSrv, ID3D11Sh
 	m_prevViewProjValid = true;
 	m_frameCounter++;
 	m_hizBuiltThisFrame = true;
-	m_hasDomDynLight = false;
-	m_domDynLightScore = 0.0f;
 }
 
 void CNativeGraphics::ConsiderDynamicLightList(const xr_vector<light*>& list, float weightBoost)
@@ -1250,6 +1250,7 @@ void CNativeGraphics::DispatchContactShadows(ID3D11ShaderResourceView* posSrv, I
 	bool sunEnabled, bool msaa, bool isSVP)
 {
 	m_contactBuiltThisFrame = false;
+	m_contactUsedDynamicLight = false;
 
 	if (!ps_r4_native_graphics || !ps_r4_native_contact_shadows || !m_hizBuiltThisFrame || !posSrv)
 		return;
@@ -1309,6 +1310,7 @@ void CNativeGraphics::DispatchContactShadows(ID3D11ShaderResourceView* posSrv, I
 		? clampr(worldProj11 / hudProj11, 0.15f, 4.0f) : 1.0f;
 
 	const float contactTemporal = (m_contactHistoryValid && !isSVP) ? 0.35f : 0.0f;
+	m_contactUsedDynamicLight = (sunActive > 1.5f);
 	m_cbData.vSunDirView.set(sunDirView.x, sunDirView.y, sunDirView.z, sunActive);
 	m_cbData.vGtaoExtra.z = contactTemporal;
 	m_cbData.vGtaoExtra.w = float(m_frameCounter & 63u);
@@ -1746,6 +1748,13 @@ void CNativeGraphics::DispatchAndApplyTAA(ID3D11ShaderResourceView* sceneSrv, ID
 		float jx = 0.0f, jy = 0.0f;
 		if (ps_r4_upscaler == 1)
 			GetNativeTaaJitterPx(f, jx, jy);
+		else if (ps_r4_upscaler == 3 && RImplementation.o.dx10_msaa == 0 &&
+			CNativeUpscalerManager::Instance().IsHardwareUpscalerActive(ps_r4_upscaler))
+		{
+			const u32 dispW = (RImplementation.TargetMain && RImplementation.TargetMain->DisplayWidth > 0)
+				? RImplementation.TargetMain->DisplayWidth : width;
+			GetFsr3JitterPx(f, width, dispW, jx, jy);
+		}
 		else
 			GetUpscalerHalton16Px(f, jx, jy);
 		jitterU = jx / float(_max(width, 1u));

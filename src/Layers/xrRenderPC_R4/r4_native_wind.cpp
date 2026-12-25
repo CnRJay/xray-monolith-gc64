@@ -42,7 +42,24 @@ void CNativeWindField::Destroy()
 	SafeReleaseWind(m_cb);
 	m_attempted = false;
 	m_ready = false;
+	m_enabled = false;
+	m_hasPrevSnap = false;
 	m_curIdx = 0;
+	for (auto& s : m_shocks)
+		s.active = false;
+}
+
+void CNativeWindField::ResetHistory()
+{
+	m_hasPrevSnap = false;
+	if (HW.pContext)
+	{
+		const FLOAT zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		for (int i = 0; i < 2; ++i)
+			if (m_fieldUav[i])
+				HW.pContext->ClearUnorderedAccessViewFloat(m_fieldUav[i], zero);
+	}
+	std::lock_guard<std::mutex> lock(m_shockMtx);
 	for (auto& s : m_shocks)
 		s.active = false;
 }
@@ -114,9 +131,15 @@ bool CNativeWindField::EnsureResources()
 			return false;
 		if (FAILED(HW.pDevice->CreateUnorderedAccessView(m_fieldTex[i], nullptr, &m_fieldUav[i])))
 			return false;
+		if (HW.pContext)
+		{
+			const FLOAT zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+			HW.pContext->ClearUnorderedAccessViewFloat(m_fieldUav[i], zero);
+		}
 	}
 
 	m_ready = true;
+	m_hasPrevSnap = false;
 	Msg("* [NativeWind] DX11 Compute 256x256 GPU Wind-Field initialized.");
 	return true;
 }
@@ -124,9 +147,18 @@ bool CNativeWindField::EnsureResources()
 void CNativeWindField::Update(CRenderGraph& rg)
 {
 	if (!ps_r4_native_graphics || !ps_r4_native_wind || ps_r4_native_wind_strength <= 0.001f)
+	{
+		if (m_enabled)
+		{
+			ResetHistory();
+			m_liveGustFactor.store(1.0f, std::memory_order_relaxed);
+			m_enabled = false;
+		}
 		return;
+	}
 	if (!EnsureResources())
 		return;
+	m_enabled = true;
 
 	const SRenderViewContext& vc = rg.GetViewContext();
 	if (vc.isSVP)
@@ -139,6 +171,35 @@ void CNativeWindField::Update(CRenderGraph& rg)
 	// Snap field origin to 4-meter grid cells to avoid shimmering as player walks
 	const float snapX = floorf(vc.vCameraPos.x * 0.25f) * 4.0f;
 	const float snapZ = floorf(vc.vCameraPos.z * 0.25f) * 4.0f;
+	if (m_hasPrevSnap && (snapX != m_prevSnapX || snapZ != m_prevSnapZ) && HW.pContext)
+	{
+		// Reproject previous wind/shockwave history by the exact integer texel shift across 4m snaps
+		// worldXZ = origin + (uv - 0.5) * FIELD_WORLD_SIZE, so cellSize = FIELD_WORLD_SIZE / FIELD_RES (0.5m)
+		constexpr float invCellSize = float(FIELD_RES) / FIELD_WORLD_SIZE;
+		const int shiftX = iFloor((snapX - m_prevSnapX) * invCellSize + (snapX >= m_prevSnapX ? 0.5f : -0.5f));
+		const int shiftZ = iFloor((snapZ - m_prevSnapZ) * invCellSize + (snapZ >= m_prevSnapZ ? 0.5f : -0.5f));
+		const u32 shiftedIdx = 1u - m_curIdx;
+		const FLOAT zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		HW.pContext->ClearUnorderedAccessViewFloat(m_fieldUav[shiftedIdx], zero);
+		const int res = int(FIELD_RES);
+		if (abs(shiftX) < res && abs(shiftZ) < res)
+		{
+			D3D11_BOX srcBox{};
+			srcBox.left   = u32(shiftX > 0 ? shiftX : 0);
+			srcBox.top    = u32(shiftZ > 0 ? shiftZ : 0);
+			srcBox.front  = 0;
+			srcBox.right  = u32(shiftX > 0 ? res : (res + shiftX));
+			srcBox.bottom = u32(shiftZ > 0 ? res : (res + shiftZ));
+			srcBox.back   = 1;
+			const UINT dstX = UINT(shiftX < 0 ? -shiftX : 0);
+			const UINT dstY = UINT(shiftZ < 0 ? -shiftZ : 0);
+			HW.pContext->CopySubresourceRegion(m_fieldTex[shiftedIdx], 0, dstX, dstY, 0, m_fieldTex[m_curIdx], 0, &srcBox);
+		}
+		m_curIdx = shiftedIdx;
+	}
+	m_prevSnapX = snapX;
+	m_prevSnapZ = snapZ;
+	m_hasPrevSnap = true;
 	m_originParams.set(snapX, snapZ, FIELD_WORLD_SIZE, 1.0f / float(FIELD_RES));
 
 	SWindCB cb = {};

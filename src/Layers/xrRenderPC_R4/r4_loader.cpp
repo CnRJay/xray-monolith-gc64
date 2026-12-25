@@ -2,6 +2,8 @@
 #include "r4.h"
 #include "r4_native_graphics.h"
 #include "r4_native_world_gi.h"
+#include "r4_volumetric_froxels.h"
+#include "r4_native_wind.h"
 #include "r4_shader_cache.h"
 #include "r4_meshlet_culler.h"
 #include "../xrRender/ResourceManager.h"
@@ -494,6 +496,10 @@ void CRender::level_Unload()
 		TargetMain->m_native_gfx->InvalidateHistory();
 	if (TargetMain && TargetMain->m_native_world_gi)
 		TargetMain->m_native_world_gi->ResetHistory();
+	if (TargetMain && TargetMain->m_froxels)
+		TargetMain->m_froxels->InvalidateHistory();
+	if (TargetMain && TargetMain->m_native_wind)
+		TargetMain->m_native_wind->ResetHistory();
 	if (TargetSVP && TargetSVP->m_native_gfx)
 		TargetSVP->m_native_gfx->InvalidateHistory();
 	UpdateSSFXTerrain_Textures = false;

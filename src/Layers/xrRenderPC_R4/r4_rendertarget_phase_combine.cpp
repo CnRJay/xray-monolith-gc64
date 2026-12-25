@@ -500,9 +500,8 @@ void CRenderTarget::phase_combine()
 	// Apply Night/Underground Contact Shadows BEFORE snapshotting rt_Generic_temp so both SSR
 	// and water refractions see the exact shadowed scene without ever baking terrain SSR puddles
 	// back into rt_Generic_temp ($user$generic_temp / s_rimage).
-	const bool sun_active = (m_native_gfx && m_native_gfx->GetRenderGraph().GetViewContext().bSunActive);
 	const bool want_night_contact = (ps_r4_native_graphics && ps_r4_native_contact_shadows && !svp_pass &&
-		!sun_active && m_native_gfx && m_native_gfx->HasContactShadowsThisFrame() && m_native_gfx->HasHiZThisFrame() && rt_Position);
+		m_native_gfx && m_native_gfx->HasDynamicContactShadowsThisFrame() && m_native_gfx->HasHiZThisFrame() && rt_Position);
 	if (want_night_contact)
 	{
 		ID3D11RenderTargetView* targetRtv = RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT;
@@ -821,8 +820,9 @@ void CRenderTarget::phase_combine()
 		{
 			// Zero-cost True PIP scope volumetric fog & god rays via reprojection into TargetMain's solved 3D froxel volume
 			ID3D11RenderTargetView* targetRtv = RImplementation.o.dx10_msaa ? rt_Generic_0_r->pRT : rt_Generic_0->pRT;
-			Fmatrix svpInvVP;
-			svpInvVP.invert(Device.m_rt_view.mFullTransform);
+			Fmatrix svpInvVP = Fidentity;
+			if (!D3DXMatrixInverse((D3DXMATRIX*)&svpInvVP, nullptr, (const D3DXMATRIX*)&Device.m_rt_view.mFullTransform))
+				svpInvVP = Device.m_rt_view.mInvFullTransform;
 			ID3D11ShaderResourceView* mainTmSrv = RImplementation.TargetMain->rt_LUM_pool[0]
 				? RImplementation.TargetMain->rt_LUM_pool[0]->pTexture->get_SRView()
 				: rt_LUM_pool[0]->pTexture->get_SRView();
@@ -848,11 +848,10 @@ void CRenderTarget::phase_combine()
 
 	if (RImplementation.o.dx10_msaa)
 	{
-		// we need to resolve rt_Generic_1 into rt_Generic_1_r
-		HW.pContext->ResolveSubresource(rt_Generic_1->pTexture->surface_get(), 0,
-		                                rt_Generic_1_r->pTexture->surface_get(), 0, DXGI_FORMAT_R8G8B8A8_UNORM);
-		HW.pContext->ResolveSubresource(rt_Generic_0->pTexture->surface_get(), 0,
-		                                rt_Generic_0_r->pTexture->surface_get(), 0, DXGI_FORMAT_R8G8B8A8_UNORM);
+		// we need to resolve rt_Generic_1_r into rt_Generic_1 and rt_Generic_0_r into rt_Generic_0
+		const DXGI_FORMAT resolveFmt = RImplementation.o.dx11_hdr10 ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
+		HW.pContext->ResolveSubresource(rt_Generic_1->pSurface, 0, rt_Generic_1_r->pSurface, 0, resolveFmt);
+		HW.pContext->ResolveSubresource(rt_Generic_0->pSurface, 0, rt_Generic_0_r->pSurface, 0, resolveFmt);
 	}
 
 	phase_bus(ShaderBus::stage_scene);
@@ -971,7 +970,7 @@ void CRenderTarget::phase_combine()
 
 	const bool isMainTarget = (this == RImplementation.TargetMain);
 	const bool svp_pass_now = Device.true_pip_on && Device.m_SecondViewport.m_render_pass_is_svp;
-	const bool hwUpscalerReady = (isMainTarget && !svp_pass_now && ps_r4_upscaler >= 2 &&
+	const bool hwUpscalerReady = (ps_r4_native_graphics != 0 && isMainTarget && !svp_pass_now && ps_r4_upscaler >= 2 &&
 		CNativeUpscalerManager::Instance().IsHardwareUpscalerActive(ps_r4_upscaler) && !RImplementation.o.dx10_msaa);
 	const bool isScaledMain = (isMainTarget && !svp_pass_now && IsScaled() && rt_scene_aa && rt_scene_final);
 
@@ -1056,14 +1055,14 @@ void CRenderTarget::phase_combine()
 			|| !Device.m_SecondViewport.IsSVPFrame())
 		{
 			tm_beg(svp_stats::SEC_C_BLOOM);
-			const bool hdr10_bloom = (RImplementation.o.dx11_hdr10 && ps_r4_hdr10_bloom_on);
+			const bool hdr10_bloom = (RImplementation.o.dx11_hdr10 && ps_r4_hdr10_bloom_on && !isScaledMain);
 			if (!nvg_or_hv && !hdr10_bloom && !_menu_pp)
 			{
 				// The compute pass reads single-sampled inputs, so MSAA falls back to scene highlights only
 				const bool bloom_inputs = !RImplementation.o.dx10_msaa;
 				m_native_gfx->DispatchAndExportBloom(
 					rt_Generic_0->pTexture->get_SRView(),
-					(bloom_inputs && rt_ssfx_bloom_emissive) ? rt_ssfx_bloom_emissive->pTexture->get_SRView() : nullptr,
+					(!svp_pass && bloom_inputs && rt_ssfx_bloom_emissive) ? rt_ssfx_bloom_emissive->pTexture->get_SRView() : nullptr,
 					(bloom_inputs && rt_ssfx_motion_vectors) ? rt_ssfx_motion_vectors->pTexture->get_SRView() : nullptr,
 					rt_Generic_0->pRT,
 					Device.m_rt_view.dwWidth,

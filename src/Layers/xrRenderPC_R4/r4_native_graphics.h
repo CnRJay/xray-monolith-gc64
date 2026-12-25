@@ -31,6 +31,7 @@ public:
 	bool HasHiZThisFrame() const { return m_hizBuiltThisFrame; }
 	bool HasGtaoThisFrame() const { return m_gtaoBuiltThisFrame; }
 	bool HasContactShadowsThisFrame() const { return m_contactBuiltThisFrame; }
+	bool HasDynamicContactShadowsThisFrame() const { return m_contactBuiltThisFrame && m_contactUsedDynamicLight; }
 	bool HasSsrThisFrame() const { return m_ssrBuiltThisFrame; }
 
 	// Tier 0 shared resources for downstream native compute passes (SSR, World GI, Froxels)
@@ -183,6 +184,7 @@ private:
 	bool m_hizBuiltThisFrame = false;
 	bool m_gtaoBuiltThisFrame = false;
 	bool m_contactBuiltThisFrame = false;
+	bool m_contactUsedDynamicLight = false;
 	bool m_ssrBuiltThisFrame = false;
 	bool m_prevViewProjValid = false;
 	bool m_historyValid = false;

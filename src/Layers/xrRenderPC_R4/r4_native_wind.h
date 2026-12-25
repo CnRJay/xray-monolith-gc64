@@ -22,6 +22,7 @@ public:
 	~CNativeWindField();
 
 	void Destroy();
+	void ResetHistory();
 
 	// Push an expanding shockwave ring (explosions / anomalies) in world space
 	void PushShockwave(const Fvector& worldPos, float maxRadius, float strength);
@@ -32,7 +33,7 @@ public:
 	ID3D11ShaderResourceView* GetWindFieldSrv() const { return m_fieldSrv[m_curIdx]; }
 	Fvector4 GetFieldOriginParams() const { return m_originParams; }
 	float GetLiveGustFactor() const { return m_liveGustFactor.load(std::memory_order_relaxed); }
-	bool IsReady() const { return m_ready && m_fieldSrv[m_curIdx] != nullptr; }
+	bool IsReady() const { return m_ready && m_enabled && m_fieldSrv[m_curIdx] != nullptr; }
 
 private:
 	struct SShockwave
@@ -57,7 +58,11 @@ private:
 
 	bool m_attempted = false;
 	bool m_ready = false;
+	bool m_enabled = false;
+	bool m_hasPrevSnap = false;
 	u32 m_curIdx = 0;
+	float m_prevSnapX = 0.0f;
+	float m_prevSnapZ = 0.0f;
 	Fvector m_prevActorPos = { 0, 0, 0 };
 	Fvector4 m_originParams = { 0, 0, FIELD_WORLD_SIZE, 1.0f / float(FIELD_RES) };
 	std::atomic<float> m_liveGustFactor{ 1.0f };

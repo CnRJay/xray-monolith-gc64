@@ -76,8 +76,10 @@ struct SRenderViewContext
 		ctx.mProj = Device.m_rt_view.mProject;
 		ctx.mViewProj = Device.m_rt_view.mFullTransform;
 		ctx.mInvView.invert(ctx.mView);
-		ctx.mInvProj.invert(ctx.mProj);
-		ctx.mInvViewProj.invert(ctx.mViewProj);
+		if (!D3DXMatrixInverse((D3DXMATRIX*)&ctx.mInvProj, nullptr, (const D3DXMATRIX*)&ctx.mProj))
+			ctx.mInvProj = Fidentity;
+		if (!D3DXMatrixInverse((D3DXMATRIX*)&ctx.mInvViewProj, nullptr, (const D3DXMATRIX*)&ctx.mViewProj))
+			ctx.mInvViewProj = Fidentity;
 		ctx.mPrevViewProj = prevViewProj;
 
 		ctx.vCameraPos = Device.m_rt_view.vCameraPosition;

@@ -355,7 +355,10 @@ void CVolumetricFroxels::BeginFrame(bool sunEnabled)
 	m_collectedLights.clear();
 
 	if (!ps_r4_native_graphics || !ps_r4_volumetric_froxels || !HW.pDevice || !HW.pContext)
+	{
+		m_historyValid = false;
 		return;
+	}
 	if (!EnsureShaders() || !EnsureVolumeResources(ps_r4_volumetric_quality))
 		return;
 
@@ -537,18 +540,20 @@ void CVolumetricFroxels::AccumulateShadowedSpots(const xr_vector<light*>& spots,
 
 	for (light* L : spots)
 	{
-		if (!L || count >= MAX_SHADOW_SPOTS)
+		if (count >= MAX_SHADOW_SPOTS)
 			break;
+		if (!L || L->flags.bHudMode)
+			continue;
 		if (L->flags.type != IRender_Light::SPOT && L->flags.type != IRender_Light::OMNIPART)
 			continue;
 
-		const float dist = camPos.distance_to(L->position);
-		if (dist > maxRange + L->range)
+		const Fvector& lPos = L->rt_position();
+		const float lRange = L->rt_range();
+		const float dist = camPos.distance_to(lPos);
+		if (dist > maxRange + lRange)
 			continue;
 
 		const float volScale = L->flags.bVolumetric ? clampr(L->m_volumetric_intensity * 1.4f, 0.25f, 3.0f) : 0.32f;
-		if (!L || L->flags.bHudMode)
-			continue;
 		const float lod = L->get_LOD();
 		if (lod <= 0.01f)
 			continue;
@@ -568,11 +573,10 @@ void CVolumetricFroxels::AccumulateShadowedSpots(const xr_vector<light*>& spots,
 		Fmatrix xfProject;
 		xfProject.mul(mTexelAdjust, L->rt_s_project());
 
-		const Fvector& lPos = L->rt_position();
 		const Fcolor& lCol = L->rt_color();
 		SFroxelShadowSpotGPU& dst = gpuSpots[count++];
 		dst.mWorldToShadow.mul(xfProject, L->rt_s_view());
-		const float effRange = _max(L->rt_range(), 0.5f);
+		const float effRange = _max(lRange, 0.5f);
 		dst.posRange.set(lPos.x, lPos.y, lPos.z, 1.0f / (effRange * effRange));
 		dst.colorVol.set(lCol.r * volScale * lod, lCol.g * volScale * lod, lCol.b * volScale * lod, effRange);
 		Fvector dir = L->rt_direction();
