@@ -33,9 +33,9 @@ CPhysicsShellAnimator(CPhysicsShell* _pPhysicsShell, CInifile const* ini, LPCSTR
 	if (ini->line_exist(section, "leave_joints") && xr_strcmp(ini->r_string(section, "leave_joints"), "all") == 0)
 		return;
 
-	for (u16 i = 0; i < m_pPhysicsShell->get_JointsNumber(); i++)
+	while (m_pPhysicsShell->get_JointsNumber() > 0)
 	{
-		((CPHShell*)(m_pPhysicsShell))->DeleteJoint(i);
+		((CPHShell*)(m_pPhysicsShell))->DeleteJoint(m_pPhysicsShell->get_JointsNumber() - 1);
 	}
 }
 
@@ -50,6 +50,8 @@ CPhysicsShellAnimator::~CPhysicsShellAnimator()
 
 void CPhysicsShellAnimator::CreateJoints(LPCSTR controled)
 {
+	if (m_pPhysicsShell->Elements().empty() || !m_pPhysicsShell->PKinematics())
+		return;
 	IPhysicsShellHolder* obj = (*(m_pPhysicsShell->Elements().begin()))->PhysicsRefObject();
 	const u16 nb = (u16)_GetItemCount(controled);
 	for (u16 i = 0; nb > i; ++i)
@@ -60,10 +62,14 @@ void CPhysicsShellAnimator::CreateJoints(LPCSTR controled)
 		VERIFY2(bid != BI_NONE,
 		        make_string( "shell_animation - controled bone %s not found! object: %s, model: %s", n, obj->ObjectName(
 		        ), obj->ObjectNameVisual()));
+		if (bid == BI_NONE)
+			continue;
 		CPHElement* e = smart_cast<CPHElement*>(m_pPhysicsShell->get_Element(bid));
 		VERIFY2(
 			e, make_string( "shell_animation - controled bone %s has no physics collision! object: %s, model: %s", n,
 				obj->ObjectName(), obj->ObjectNameVisual() ));
+		if (!e)
+			continue;
 		CreateJoint(e);
 	}
 }
