@@ -474,6 +474,11 @@ bool CSoundRender_TargetA::fill_block(ALuint BufferID, const ALuint block_size)
 		return false;
 	const ALuint format = (cur_src->m_wformat.nChannels == 1) ? AL_FORMAT_MONO16 : AL_FORMAT_STEREO16;
 
+	// If an attached tail switched to a different format/sample rate while old buffers
+	// are still queued on pSource, stop here so update()'s is_format_mismatch() drains first.
+	if (m_queued_format != 0u && (format != m_queued_format || sample_rate != m_queued_sample_rate))
+		return false;
+
 	// Stop at the current source boundary when an attached tail follows so each OpenAL buffer
 	// contains samples from a single source format/rate.
 	ALuint upload_size = _min<ALuint>(block_size, buf_block);
