@@ -106,6 +106,7 @@ public:
 		{
 			VERIFY2(*temp_iter != NULL, "IClient ptr is NULL");
 			functor(*temp_iter);
+			++ret_count;
 			temp_iter = std::find_if(++temp_iter, players_endi, predicate);
 		}
 		now_iterating_in_net_players = false;

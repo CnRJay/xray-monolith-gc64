@@ -19,6 +19,7 @@ class XRCORE_API NET_Packet
 public:
 	void construct(const void* data, unsigned size)
 	{
+		R_ASSERT2(size <= NET_PacketSizeLimit, "NET_Packet::construct overflow: size exceeds 16 KB packet limit");
 		memcpy(B.data, data, size);
 		B.count = size;
 	}

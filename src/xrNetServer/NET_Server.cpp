@@ -55,7 +55,8 @@ void IBannedClient::Load(CInifile& ini, const shared_str& sect)
 {
 	HAddr.set(sect.c_str());
 
-	tm _tm_banned;
+	tm _tm_banned = {};
+	_tm_banned.tm_isdst = -1;
 	const shared_str& time_to = ini.r_string(sect, "time_to");
 	int res_t = sscanf(time_to.c_str(),
 	                   "%02d.%02d.%d_%02d:%02d:%02d",
@@ -66,6 +67,12 @@ void IBannedClient::Load(CInifile& ini, const shared_str& sect)
 	                   &_tm_banned.tm_min,
 	                   &_tm_banned.tm_sec);
 	VERIFY(res_t==6);
+	if (res_t != 6)
+	{
+		BanTime = 0;
+		Msg("! failed to parse banned client %s time_to='%s'", HAddr.to_string().c_str(), time_to.c_str());
+		return;
+	}
 
 	_tm_banned.tm_mon -= 1;
 	_tm_banned.tm_year -= 1900;
@@ -83,8 +90,9 @@ void IBannedClient::Save(CInifile& ini)
 xr_string IBannedClient::BannedTimeTo() const
 {
 	string256 res;
-	tm* _tm_banned;
-	_tm_banned = _localtime64(&BanTime);
+	tm* _tm_banned = _localtime64(&BanTime);
+	if (!_tm_banned)
+		return "invalid";
 	xr_sprintf(res, sizeof(res),
 	           "%02d.%02d.%d_%02d:%02d:%02d",
 	           _tm_banned->tm_mday,
@@ -469,8 +477,12 @@ HRESULT IPureServer::net_Handler(u32 dwMessageType, PVOID pMessage)
 	case DPN_MSGID_ENUM_HOSTS_QUERY:
 		{
 			PDPNMSG_ENUM_HOSTS_QUERY msg = PDPNMSG_ENUM_HOSTS_QUERY(pMessage);
-			if (0 == msg->dwReceivedDataSize) return S_FALSE;
-			if (!stricmp((const char*)msg->pvReceivedData, "ToConnect")) return S_OK;
+			if (0 == msg->dwReceivedDataSize || !msg->pvReceivedData) return S_FALSE;
+			if (msg->dwReceivedDataSize == sizeof("ToConnect") &&
+				static_cast<const char*>(msg->pvReceivedData)[sizeof("ToConnect") - 1] == '\0' &&
+				_strnicmp(static_cast<const char*>(msg->pvReceivedData), "ToConnect", sizeof("ToConnect") - 1) == 0)
+				return S_OK;
+			if (msg->dwReceivedDataSize < sizeof(GUID)) return S_FALSE;
 			if (*((const GUID*)msg->pvReceivedData) != NET_GUID) return S_FALSE;
 			if (!OnCL_QueryHost()) return S_FALSE;
 			return S_OK;
@@ -607,6 +619,8 @@ void IPureServer::SendTo_Buf(ClientID id, void* data, u32 size, u32 dwFlags, u32
 	IClient* tmp_client = net_players.GetFoundClient(
 		ClientIdSearchPredicate(id));
 	VERIFY(tmp_client);
+	if (!tmp_client)
+		return;
 	tmp_client->MultipacketSender::SendPacket(data, size, dwFlags, dwTimeout);
 }
 
@@ -894,8 +908,12 @@ bool IPureServer::GetClientAddress(ClientID ID, ip_address& Address, DWORD* pPor
 {
 	IDirectPlay8Address* pClAddr = NULL;
 	CHK_DX(NET->GetClientAddress (ID.value(), &pClAddr, 0));
+	if (!pClAddr)
+		return false;
 
-	return GetClientAddress(pClAddr, Address, pPort);
+	bool res = GetClientAddress(pClAddr, Address, pPort);
+	_RELEASE(pClAddr);
+	return res;
 };
 
 IBannedClient* IPureServer::GetBannedClient(const ip_address& Address)

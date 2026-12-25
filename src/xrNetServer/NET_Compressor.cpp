@@ -350,7 +350,7 @@ u16 NET_Compressor::Compress(BYTE* dest, const u32& dest_size, BYTE* src, const 
 		*dest = NET_TAG_COMPRESSED;
 
 #if NET_USE_COMPRESSION_CRC
-		u32 crc = crc32(dest + offset, compressed_size);
+		u32 crc = crc32(dest + offset, compressed_size - offset);
 
 		*((u32*)(dest + 1)) = crc;
 #endif // NET_USE_COMPRESSION_CRC
@@ -424,11 +424,19 @@ u16 NET_Compressor::Decompress(BYTE* dest, const u32& dest_size, BYTE* src, cons
 
 #else
 
+	if (count == 0)
+		return (0);
+
 	if (*src != NET_TAG_COMPRESSED)
 	{
-		if (count)
+		if (count - 1 > dest_size)
 		{
-			CopyMemory(dest, src+1, count-1);
+			Msg("! NET_Compressor::Decompress: uncompressed payload %u exceeds dest_size %u", count - 1, dest_size);
+			return (0);
+		}
+		if (count > 1)
+		{
+			CopyMemory(dest, src + 1, count - 1);
 			return (u16(count - 1));
 		}
 
@@ -441,8 +449,14 @@ u16 NET_Compressor::Decompress(BYTE* dest, const u32& dest_size, BYTE* src, cons
 	offset += sizeof(u32);
 #endif // NET_USE_COMPRESSION_CRC
 
+	if (count <= offset)
+	{
+		Msg("! NET_Compressor::Decompress: truncated compressed packet (%u <= %u)", count, offset);
+		return (0);
+	}
+
 #if NET_USE_COMPRESSION_CRC
-	u32 crc = crc32(src + offset, count);
+	u32 crc = crc32(src + offset, count - offset);
 	//	Msg					("decompressed %d -> ? [0x%08x]",count,crc);
 	if (crc != *((u32*)(src + 1)))
 		Msg("!CRC mismatch");

@@ -107,7 +107,7 @@ void INetLog::LogPacket(u32 Time, NET_Packet* pPacket, bool IsIn)
 
 	SLogPacket NewPacket;
 
-	NewPacket.m_u16Type = *((u16*)&pPacket->B.data);
+	NewPacket.m_u16Type = (pPacket->B.count >= sizeof(u16)) ? *((u16*)&pPacket->B.data) : u16(-1);
 	NewPacket.m_u32Size = pPacket->B.count;
 	NewPacket.m_u32Time = Time - m_dwStartTime;
 	NewPacket.m_bIsIn = IsIn;
@@ -126,7 +126,7 @@ void INetLog::LogData(u32 Time, void* data, u32 size, bool IsIn)
 
 	SLogPacket NewPacket;
 
-	NewPacket.m_u16Type = *((u16*)data);
+	NewPacket.m_u16Type = (size >= sizeof(u16)) ? *((u16*)data) : u16(-1);
 	NewPacket.m_u32Size = size;
 	NewPacket.m_u32Time = Time - m_dwStartTime;
 	NewPacket.m_bIsIn = IsIn;

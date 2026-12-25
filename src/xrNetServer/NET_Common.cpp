@@ -92,10 +92,13 @@ MultipacketSender::SendPacket(const void* packet_data, u32 packet_sz, u32 flags,
 		break;
 	}
 
+	R_ASSERT2(packet_sz <= NET_PacketSizeLimit - sizeof(u16), "MultipacketSender::SendPacket: packet exceeds NET_PacketSizeLimit");
+
 	u32 old_flags = (buf->last_flags) & (~DPNSEND_IMMEDIATELLY);
 	u32 new_flags = flags & (~DPNSEND_IMMEDIATELLY);
 
-	if ((buf->buffer.B.count + packet_sz + sizeof(u16) >= NET_PacketSizeLimit)
+	if ((buf->buffer.B.count >= NET_PacketSizeLimit)
+		|| (packet_sz + sizeof(u16) >= NET_PacketSizeLimit - buf->buffer.B.count)
 		|| (old_flags != new_flags)
 		|| (flags & DPNSEND_IMMEDIATELLY)
 	)
@@ -168,18 +171,20 @@ MultipacketSender::_FlushSendBuffer(u32 timeout, Buffer* buf)
 		{
 			static bool first_time = true;
 			FILE* dump = fopen("raw-out-traffic.bins", (first_time) ? "wb" : "ab");
-
-			if (first_time)
+			if (dump)
 			{
-				fwrite("BINS", 4, 1, dump);
-				first_time = false;
+				if (first_time)
+				{
+					fwrite("BINS", 4, 1, dump);
+					first_time = false;
+				}
+
+				u16 sz = u16(buf->buffer.B.count);
+
+				fwrite(&sz, sizeof(u16), 1, dump);
+				fwrite(buf->buffer.B.data, buf->buffer.B.count, 1, dump);
+				fclose(dump);
 			}
-
-			u16 sz = u16(buf->buffer.B.count);
-
-			fwrite(&sz, sizeof(u16), 1, dump);
-			fwrite(buf->buffer.B.data, buf->buffer.B.count, 1, dump);
-			fclose(dump);
 		}
 
 
@@ -196,15 +201,20 @@ MultipacketSender::_FlushSendBuffer(u32 timeout, Buffer* buf)
 void
 MultipacketReciever::RecievePacket(const void* packet_data, u32 packet_sz, u32 param)
 {
+	if (!packet_data || packet_sz <= sizeof(MultipacketHeader))
+		return;
+
 	MultipacketHeader* header = (MultipacketHeader*)packet_data;
 	u8 data[MaxMultipacketSize];
 
 	if (header->tag != NET_TAG_MERGED && header->tag != NET_TAG_NONMERGED)
 		return;
 
-	Compressor.Decompress(data, sizeof(data),
-	                      (u8*)packet_data + sizeof(MultipacketHeader), packet_sz - sizeof(MultipacketHeader)
-	);
+	u32 actual_sz = Compressor.Decompress(data, sizeof(data),
+	                                      (u8*)packet_data + sizeof(MultipacketHeader),
+	                                      packet_sz - sizeof(MultipacketHeader));
+	if (actual_sz == 0 || actual_sz > sizeof(data) || header->unpacked_size > actual_sz)
+		return;
 
 #if NET_LOG_PACKETS
     Msg( "#receive multi-packet %u", packet_sz );
@@ -214,33 +224,46 @@ MultipacketReciever::RecievePacket(const void* packet_data, u32 packet_sz, u32 p
 	{
 		static bool first_time = true;
 		FILE* dump = fopen("raw-in-traffic.bins", (first_time) ? "wb" : "ab");
-
-		if (first_time)
+		if (dump)
 		{
-			fwrite("BINS", 4, 1, dump);
-			first_time = false;
+			if (first_time)
+			{
+				fwrite("BINS", 4, 1, dump);
+				first_time = false;
+			}
+
+			u16 sz = header->unpacked_size;
+
+			fwrite(&sz, sizeof(u16), 1, dump);
+			fwrite(data, header->unpacked_size, 1, dump);
+			fclose(dump);
 		}
-
-		u16 sz = header->unpacked_size;
-
-		fwrite(&sz, sizeof(u16), 1, dump);
-		fwrite(data, header->unpacked_size, 1, dump);
-		fclose(dump);
 	}
 
 
 	bool is_multi_packet = header->tag == NET_TAG_MERGED;
 	u32 processed_sz = 0;
 	u8* dat = data;
+	const u32 total_sz = header->unpacked_size;
 
-	while (processed_sz < header->unpacked_size)
+	while (processed_sz < total_sz)
 	{
-		u32 size = (is_multi_packet)
-			           ? u32(*((u16*)dat))
-			           : header->unpacked_size;
-
+		u32 size = 0;
 		if (is_multi_packet)
+		{
+			if (processed_sz + sizeof(u16) > total_sz)
+				break;
+			size = u32(*((u16*)dat));
 			dat += sizeof(u16);
+			processed_sz += sizeof(u16);
+		}
+		else
+		{
+			size = total_sz - processed_sz;
+		}
+
+		if (size > total_sz - processed_sz)
+			break;
 
 #if NET_LOG_PACKETS
         Msg( "  packet %u", size );
@@ -252,7 +275,7 @@ MultipacketReciever::RecievePacket(const void* packet_data, u32 packet_sz, u32 p
 		_Recieve(dat, size, param);
 
 		dat += size;
-		processed_sz += size + ((is_multi_packet) ? sizeof(u16) : 0);
+		processed_sz += size;
 	}
 }
 

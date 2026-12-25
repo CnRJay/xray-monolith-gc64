@@ -80,7 +80,8 @@ u32 ip_filter::load()
 			(parse_data[1] > 255) ||
 			(parse_data[2] > 255) ||
 			(parse_data[3] > 255) ||
-			(parse_data[4] == 0))
+			(parse_data[4] == 0) ||
+			(parse_data[4] > 32))
 		{
 			VERIFY2(0, make_string("! ERROR: bad subnet: %s", address).c_str());
 			xr_delete(tmp_item);
@@ -88,8 +89,15 @@ u32 ip_filter::load()
 		}
 
 		tmp_item->subnet_ip.data = parse_data[3] | (parse_data[2] << 8) | (parse_data[1] << 16) | (parse_data[0] << 24);
-		unsigned int zero_count = 32 - parse_data[4];
-		tmp_item->subnet_mask = (u32(-1) >> zero_count) << zero_count;
+		if (parse_data[4] == 32)
+		{
+			tmp_item->subnet_mask = u32(-1);
+		}
+		else
+		{
+			unsigned int zero_count = 32 - parse_data[4];
+			tmp_item->subnet_mask = (u32(-1) >> zero_count) << zero_count;
+		}
 		m_all_subnets.push_back(tmp_item);
 	};
 	std::sort(m_all_subnets.begin(), m_all_subnets.end(), subnet_comparator());
@@ -102,8 +110,12 @@ bool ip_filter::is_ip_present(u32 ip_address)
 		return true;
 	subnet_item tmp_fake_item;
 	hton_bo(ip_address, tmp_fake_item);
-	tmp_fake_item.subnet_mask = 0;
-	return std::binary_search(m_all_subnets.begin(), m_all_subnets.end(), &tmp_fake_item, ip_searcher());
+	for (subnet_item const* item : m_all_subnets)
+	{
+		if ((tmp_fake_item.subnet_ip.data & item->subnet_mask) == (item->subnet_ip.data & item->subnet_mask))
+			return true;
+	}
+	return false;
 }
 
 void ip_filter::unload()

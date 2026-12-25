@@ -254,7 +254,7 @@ public:
 		table[write++] = value;
 		if (write == syncQueueSize) write = 0;
 
-		if (count <= syncQueueSize) count++;
+		if (count < syncQueueSize) count++;
 	}
 
 	IC u32* begin() { return table; }
@@ -334,6 +334,11 @@ IPureClient::_Recieve(const void* data, u32 data_size, u32 /*param*/)
 	else if (net_Connected == EnmConnectionCompleted)
 	{
 		// one of the messages - decompress it
+		if (data_size > NET_PacketSizeLimit)
+		{
+			Msg("! IPureClient::_Recieve: dropping oversized packet (%u > %u)", data_size, NET_PacketSizeLimit);
+			return;
+		}
 
 		if (psNET_Flags.test(NETFLAG_LOG_CL_PACKETS))
 		{
@@ -384,38 +389,38 @@ BOOL IPureClient::Connect(LPCSTR options)
 		//
 		string256 server_name = "";
 		//	xr_strcpy							(server_name,options);
-		if (strchr(options, '/'))
-			strncpy_s(server_name, options, strchr(options, '/') - options);
+		if (const char* slash = strchr(options, '/'))
+			strncpy_s(server_name, sizeof(server_name), options, _min<size_t>(slash - options, sizeof(server_name) - 1));
 		if (strchr(server_name, '/')) *strchr(server_name, '/') = 0;
 
 		string64 password_str = "";
 		if (strstr(options, "psw="))
 		{
 			const char* PSW = strstr(options, "psw=") + 4;
-			if (strchr(PSW, '/'))
-				strncpy_s(password_str, PSW, strchr(PSW, '/') - PSW);
+			if (const char* slash = strchr(PSW, '/'))
+				strncpy_s(password_str, sizeof(password_str), PSW, _min<size_t>(slash - PSW, sizeof(password_str) - 1));
 			else
-				xr_strcpy(password_str, PSW);
+				strncpy_s(password_str, sizeof(password_str), PSW, _TRUNCATE);
 		}
 
 		string64 user_name_str = "";
 		if (strstr(options, "name="))
 		{
 			const char* NM = strstr(options, "name=") + 5;
-			if (strchr(NM, '/'))
-				strncpy_s(user_name_str, NM, strchr(NM, '/') - NM);
+			if (const char* slash = strchr(NM, '/'))
+				strncpy_s(user_name_str, sizeof(user_name_str), NM, _min<size_t>(slash - NM, sizeof(user_name_str) - 1));
 			else
-				xr_strcpy(user_name_str, NM);
+				strncpy_s(user_name_str, sizeof(user_name_str), NM, _TRUNCATE);
 		}
 
 		string64 user_pass = "";
 		if (strstr(options, "pass="))
 		{
 			const char* UP = strstr(options, "pass=") + 5;
-			if (strchr(UP, '/'))
-				strncpy_s(user_pass, UP, strchr(UP, '/') - UP);
+			if (const char* slash = strchr(UP, '/'))
+				strncpy_s(user_pass, sizeof(user_pass), UP, _min<size_t>(slash - UP, sizeof(user_pass) - 1));
 			else
-				xr_strcpy(user_pass, UP);
+				strncpy_s(user_pass, sizeof(user_pass), UP, _TRUNCATE);
 		}
 
 		int psSV_Port = START_PORT_LAN_SV;
@@ -598,13 +603,13 @@ BOOL IPureClient::Connect(LPCSTR options)
 			DWORD dpServerDescSize = sizeof(desc);
 			dpServerDesc->dwSize = sizeof(DPN_APPLICATION_DESC);
 			R_CHK(NET->GetApplicationDesc(dpServerDesc,&dpServerDescSize,0));
-			if (!dpServerDesc->dwApplicationReservedDataSize || !dpServerDesc->pvApplicationReservedData)
+			if (dpServerDesc->dwApplicationReservedDataSize != sizeof(m_game_description) || !dpServerDesc->pvApplicationReservedData)
 			{
 				OnInvalidHost();
 				return FALSE;
 			}
 			CopyMemory(&m_game_description, dpServerDesc->pvApplicationReservedData,
-			           dpServerDesc->dwApplicationReservedDataSize);
+			           sizeof(m_game_description));
 			if (dpServerDesc->pwszSessionName)
 			{
 				string4096 dpSessionName;
@@ -911,10 +916,11 @@ HRESULT IPureClient::net_Handler(u32 dwMessageType, PVOID pMessage)
 						DXTRACE_ERR(tmp, pMsg->hResultCode);
 					}					
 #endif
-					if (pMsg->dwApplicationReplyDataSize)
+					if (pMsg->dwApplicationReplyDataSize && pMsg->pvApplicationReplyData)
 					{
 						string256 ResStr = "";
-						strncpy_s(ResStr, (char*)(pMsg->pvApplicationReplyData), pMsg->dwApplicationReplyDataSize);
+						strncpy_s(ResStr, sizeof(ResStr), static_cast<const char*>(pMsg->pvApplicationReplyData),
+							_min<size_t>(pMsg->dwApplicationReplyDataSize, sizeof(ResStr) - 1));
 						Msg("Connection result : %s", ResStr);
 					}
 					else
@@ -1203,7 +1209,8 @@ BOOL IPureClient::net_IsSyncronised()
 
 bool IPureClient::GetServerAddress(ip_address& pAddress, DWORD* pPort)
 {
-	*pPort = 0;
+	if (pPort)
+		*pPort = 0;
 	if (!net_Address_server) return false;
 
 	WCHAR wstrHostname[ 2048 ] = {0};
@@ -1217,10 +1224,17 @@ bool IPureClient::GetServerAddress(ip_address& pAddress, DWORD* pPort)
 	CHK_DX(WideCharToMultiByte(CP_ACP,0,wstrHostname,-1,HostName,sizeof(HostName),0,0));
 
 	hostent* pHostEnt = gethostbyname(HostName);
-	char* localIP;
-	localIP = inet_ntoa(*(struct in_addr *)*pHostEnt->h_addr_list);
-	pHostEnt = gethostbyname(pHostEnt->h_name);
-	localIP = inet_ntoa(*(struct in_addr *)*pHostEnt->h_addr_list);
+	if (!pHostEnt || !pHostEnt->h_addr_list || !*pHostEnt->h_addr_list)
+		return false;
+	char* localIP = inet_ntoa(*(struct in_addr *)*pHostEnt->h_addr_list);
+	if (pHostEnt->h_name)
+	{
+		hostent* pHostEnt2 = gethostbyname(pHostEnt->h_name);
+		if (pHostEnt2 && pHostEnt2->h_addr_list && *pHostEnt2->h_addr_list)
+			localIP = inet_ntoa(*(struct in_addr *)*pHostEnt2->h_addr_list);
+	}
+	if (!localIP)
+		return false;
 	pAddress.set(localIP);
 
 	//.	pAddress[0]				= (char)(*(struct in_addr *)*pHostEnt->h_addr_list).s_net;
@@ -1228,11 +1242,14 @@ bool IPureClient::GetServerAddress(ip_address& pAddress, DWORD* pPort)
 	//.	pAddress[2]				= (char)(*(struct in_addr *)*pHostEnt->h_addr_list).s_lh;
 	//.	pAddress[3]				= (char)(*(struct in_addr *)*pHostEnt->h_addr_list).s_impno;
 
-	DWORD dwPort = 0;
-	DWORD dwPortSize = sizeof(dwPort);
-	DWORD dwPortDataType = DPNA_DATATYPE_DWORD;
-	CHK_DX(net_Address_server->GetComponentByName( DPNA_KEY_PORT, &dwPort, &dwPortSize, &dwPortDataType ));
-	*pPort = dwPort;
+	if (pPort)
+	{
+		DWORD dwPort = 0;
+		DWORD dwPortSize = sizeof(dwPort);
+		DWORD dwPortDataType = DPNA_DATATYPE_DWORD;
+		CHK_DX(net_Address_server->GetComponentByName( DPNA_KEY_PORT, &dwPort, &dwPortSize, &dwPortDataType ));
+		*pPort = dwPort;
+	}
 
 	return true;
 };
