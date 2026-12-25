@@ -373,8 +373,7 @@ void CRender::render_sun_cascades()
 
 bool CRender::prepare_sun_cascade(u32 cascade_ind)
 {
-	Lights.sun_adapted = Lights.sun_cascades[cascade_ind];
-	light* fuckingsun = (light*)Lights.sun_adapted._get();
+	light* fuckingsun = (light*)Lights.sun_cascades[cascade_ind]._get();
 	sun::cascade& cascade = m_sun_cascades[cascade_ind];
 
 	CascadeCache* cache = sun_cascade_cache(cascade_ind);

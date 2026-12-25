@@ -377,9 +377,13 @@ void CROS_impl::calc_sun_value(Fvector& position, CObject* _object)
 #if RENDER==R_R1
 	light* sun = (light*)RImplementation.L_DB->sun_adapted._get();
 #else
-	light* sun = (light*)RImplementation.Lights.sun_adapted._get();
+	// Read stable sun_cascades[0] (identical sun direction across all cascades) to avoid racing
+	// with Render Thread / sun cascade passes updating Lights.sun_adapted.
+	light* sun = (light*)(!RImplementation.Lights.sun_cascades.empty()
+		? RImplementation.Lights.sun_cascades[0]._get()
+		: RImplementation.Lights.sun_adapted._get());
 #endif
-	if (MODE & IRender_ObjectSpecific::TRACE_SUN)
+	if (sun && (MODE & IRender_ObjectSpecific::TRACE_SUN))
 	{
 		if (--result_sun < 0)
 		{
