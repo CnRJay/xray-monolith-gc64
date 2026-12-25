@@ -431,6 +431,60 @@ void CPHElement::PhDataUpdate(dReal step)
 	const dReal* linear_velocity = dBodyGetLinearVel(m_body);
 	const dReal* angular_velocity = dBodyGetAngularVel(m_body);
 
+	auto sanitize_body_state = [&]()
+	{
+		if (!dV_valid(linear_velocity))
+		{
+			dBodySetLinearVel(m_body, 0.f, 0.f, 0.f);
+			linear_velocity = dBodyGetLinearVel(m_body);
+		}
+		if (!dV_valid(angular_velocity))
+		{
+			dBodySetAngularVel(m_body, 0.f, 0.f, 0.f);
+			angular_velocity = dBodyGetAngularVel(m_body);
+		}
+		if (!dV_valid(dBodyGetPosition(m_body)))
+		{
+			Fvector safe_pos;
+			m_body_interpolation.GetPosition(safe_pos, 1);
+			if (!_valid(safe_pos))
+				m_body_interpolation.GetPosition(safe_pos, 0);
+			if (!_valid(safe_pos))
+				safe_pos.set(0.f, 0.f, 0.f);
+			dBodySetPosition(m_body, safe_pos.x, safe_pos.y, safe_pos.z);
+			dBodySetLinearVel(m_body, 0.f, 0.f, 0.f);
+			dBodySetForce(m_body, 0.f, 0.f, 0.f);
+			linear_velocity = dBodyGetLinearVel(m_body);
+		}
+		const dReal* cur_q = dBodyGetQuaternion(m_body);
+		if (!dQ_valid(cur_q) || fis_zero(cur_q[0] * cur_q[0] + cur_q[1] * cur_q[1] + cur_q[2] * cur_q[2] + cur_q[3] * cur_q[3]))
+		{
+			Fquaternion safe_q;
+			m_body_interpolation.GetRotation(safe_q, 1);
+			if (!_valid(safe_q) || fis_zero(safe_q.w * safe_q.w + safe_q.x * safe_q.x + safe_q.y * safe_q.y + safe_q.z * safe_q.z))
+				m_body_interpolation.GetRotation(safe_q, 0);
+			dQuaternion q;
+			if (_valid(safe_q) && !fis_zero(safe_q.w * safe_q.w + safe_q.x * safe_q.x + safe_q.y * safe_q.y + safe_q.z * safe_q.z))
+			{
+				q[0] = -safe_q.w;
+				q[1] = safe_q.x;
+				q[2] = safe_q.y;
+				q[3] = safe_q.z;
+			}
+			else
+			{
+				q[0] = 1.f;
+				q[1] = 0.f;
+				q[2] = 0.f;
+				q[3] = 0.f;
+			}
+			dBodySetQuaternion(m_body, q);
+			dBodySetAngularVel(m_body, 0.f, 0.f, 0.f);
+			dBodySetTorque(m_body, 0.f, 0.f, 0.f);
+			angular_velocity = dBodyGetAngularVel(m_body);
+		}
+	};
+
 
 	/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 	///////////////scale velocity///////////////////////////////////////////////////////////////////////////////////////
@@ -454,20 +508,23 @@ void CPHElement::PhDataUpdate(dReal step)
 		VERIFY2(0,"bad angular velocity");
 	}
 #endif
+	sanitize_body_state();
 	VERIFY(!fis_zero(m_l_scale));
 	VERIFY(!fis_zero(m_w_scale));
-	dBodySetLinearVel(
-		m_body,
-		linear_velocity[0] / m_l_scale,
-		linear_velocity[1] / m_l_scale,
-		linear_velocity[2] / m_l_scale
-	);
-	dBodySetAngularVel(
-		m_body,
-		angular_velocity[0] / m_w_scale,
-		angular_velocity[1] / m_w_scale,
-		angular_velocity[2] / m_w_scale
-	);
+	if (!fis_zero(m_l_scale))
+		dBodySetLinearVel(
+			m_body,
+			linear_velocity[0] / m_l_scale,
+			linear_velocity[1] / m_l_scale,
+			linear_velocity[2] / m_l_scale
+		);
+	if (!fis_zero(m_w_scale))
+		dBodySetAngularVel(
+			m_body,
+			angular_velocity[0] / m_w_scale,
+			angular_velocity[1] / m_w_scale,
+			angular_velocity[2] / m_w_scale
+		);
 
 
 	///////////////////scale changes values directly so get base values after it/////////////////////////
@@ -515,6 +572,9 @@ void CPHElement::PhDataUpdate(dReal step)
 	{
 		VERIFY(dQ_valid(dBodyGetQuaternion(m_body)));
 	}
+	sanitize_body_state();
+	if (!_valid(linear_velocity_mag))
+		linear_velocity_mag = 0.f;
 
 	////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 	/////////////////disable///////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1730,6 +1790,8 @@ void CPHElement::ActivatingPos(const Fmatrix& BoneTransform)
 
 void CPHElement::SetScale(Fvector scale)
 {
+    if (!_valid(scale) || scale.x <= EPS || scale.y <= EPS || scale.z <= EPS) return;
+    if (!_valid(m_fScale) || m_fScale.x <= EPS || m_fScale.y <= EPS || m_fScale.z <= EPS) return;
     if (m_fScale.x == scale.x && m_fScale.y == scale.y && m_fScale.z == scale.z) return;
 
     Fvector prev_scale = m_fScale;
@@ -1776,7 +1838,8 @@ void CPHElement::SetScale(Fvector scale)
         scaled_pos.sub(center);
 
         //geom->clear_motion_history(true);
-        dGeomSetPosition(geom->geom(), scaled_pos.x, scaled_pos.y, scaled_pos.z);
+        if (geom->geom())
+            dGeomSetPosition(geom->geom(), scaled_pos.x, scaled_pos.y, scaled_pos.z);
     }
 }
 

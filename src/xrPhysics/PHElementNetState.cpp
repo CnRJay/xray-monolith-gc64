@@ -26,29 +26,58 @@ void CPHElement::get_State(SPHNetState& state)
 
 void CPHElement::set_State(const SPHNetState& state)
 {
+	auto quat_valid = [](const Fquaternion& q) -> bool
+	{
+		return _valid(q) && !fis_zero(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z);
+	};
+	if (!_valid(state.position) || !quat_valid(state.quaternion))
+		return;
+
+	const Fvector prev_pos = _valid(state.previous_position) ? state.previous_position : state.position;
+	const Fquaternion prev_rot = quat_valid(state.previous_quaternion) ? state.previous_quaternion : state.quaternion;
+	const Fvector zero_vec = Fvector().set(0.f, 0.f, 0.f);
+	const Fvector lin_vel = _valid(state.linear_vel) ? state.linear_vel : zero_vec;
+	const Fvector ang_vel = _valid(state.angular_vel) ? state.angular_vel : zero_vec;
+	const Fvector force = _valid(state.force) ? state.force : zero_vec;
+	const Fvector torque = _valid(state.torque) ? state.torque : zero_vec;
+
 	//bUpdate=true;
 	m_flags.set(flUpdate,TRUE);
 	SetGlobalPositionDynamic(state.position);
 	setQuaternion(state.quaternion);
-	m_body_interpolation.SetPosition(state.previous_position, 0);
-	m_body_interpolation.SetRotation(state.previous_quaternion, 0);
+	m_body_interpolation.SetPosition(prev_pos, 0);
+	m_body_interpolation.SetRotation(prev_rot, 0);
 	m_body_interpolation.SetPosition(state.position, 1);
 	m_body_interpolation.SetRotation(state.quaternion, 1);
-	set_LinearVel(state.linear_vel);
-	set_AngularVel(state.angular_vel);
-	setForce(state.force);
-	setTorque(state.torque);
+	set_LinearVel(lin_vel);
+	set_AngularVel(ang_vel);
+	setForce(force);
+	setTorque(torque);
 	if (!isActive()) return;
 #if 1
 	if (state.enabled && !dBodyIsEnabled(m_body))
 	{
 		dBodyEnable(m_body);
-		m_shell->EnableObject(0);
+		if (m_shell)
+			m_shell->EnableObject(0);
 	}
 	if (!state.enabled && dBodyIsEnabled(m_body))
 	{
-		m_shell->DisableObject();
 		Disable();
+		if (m_shell)
+		{
+			bool any_enabled = false;
+			for (CPHElement* elem : m_shell->Elements())
+			{
+				if (elem && elem->isEnabled())
+				{
+					any_enabled = true;
+					break;
+				}
+			}
+			if (!any_enabled)
+				m_shell->DisableObject();
+		}
 	}
 #endif
 	CPHDisablingFull::Reinit();

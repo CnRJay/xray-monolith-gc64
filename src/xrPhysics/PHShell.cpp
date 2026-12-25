@@ -166,6 +166,7 @@ void CPHShell::setMass(float M)
 	ELEMENT_I i;
 	float volume = 0.f;
 	for (i = elements.begin(); elements.end() != i; ++i) volume += (*i)->get_volume();
+	if (volume <= EPS_S) return;
 
 	for (i = elements.begin(); elements.end() != i; ++i)
 		(*i)->setMass(
@@ -175,6 +176,7 @@ void CPHShell::setMass(float M)
 
 void CPHShell::setMass1(float M)
 {
+	if (elements.empty()) return;
 	ELEMENT_I i;
 
 
@@ -222,7 +224,8 @@ float CPHShell::getVolume()
 
 float CPHShell::getDensity()
 {
-	return getMass() / getVolume();
+	float v = getVolume();
+	return (v > EPS_S) ? (getMass() / v) : 0.f;
 }
 
 
@@ -251,8 +254,16 @@ void CPHShell::PhDataUpdate(dReal step)
     DBG_ClosedCashedDraw( 10000 );
     //dbg_draw_geometry
 #endif
-	if (PhOutOfBoundaries(cast_fv(dBodyGetPosition((*elements.begin())->get_body()))))
-		Disable();
+	if (!elements.empty())
+	{
+		dBodyID root_body = (*elements.begin())->get_body();
+		if (root_body)
+		{
+			const Fvector& root_pos = cast_fv(dBodyGetPosition(root_body));
+			if (!_valid(root_pos) || PhOutOfBoundaries(root_pos))
+				Disable();
+		}
+	}
 }
 
 
@@ -304,8 +315,10 @@ void CPHShell::UnFreezeContent()
 void CPHShell::applyForce(const Fvector& dir, float val)
 {
 	if (!isActive()) return;
+	float mass = getMass();
+	if (mass <= EPS_S) return;
 	ELEMENT_I i = elements.begin(), e = elements.end();
-	val /= getMass();
+	val /= mass;
 	for (; e != i; ++i)
 		(*i)->applyForce(dir, val * (*i)->getMass());
 	EnableObject(0);
@@ -327,8 +340,10 @@ void CPHShell::applyForce(float x, float y, float z)
 void CPHShell::applyTorque(const Fvector& dir, float val)
 {
 	if (!isActive()) return;
+	float mass = getMass();
+	if (mass <= EPS_S) return;
 	ELEMENT_I i = elements.begin(), e = elements.end();
-	val /= getMass();
+	val /= mass;
 	for (; e != i; ++i)
 		(*i)->applyTorque(dir, val * (*i)->getMass());
 	EnableObject(0);
@@ -350,8 +365,10 @@ void CPHShell::applyRelForce(const Fvector &dir, float val)
 {
 	if (!isActive())
 		return;
+	float mass = getMass();
+	if (mass <= EPS_S) return;
 	ELEMENT_I i = elements.begin(), e = elements.end();
-	val /= getMass();
+	val /= mass;
 	for (; e != i; ++i)
 		(*i)->applyRelForce(dir, val * (*i)->getMass());
 	EnableObject(0);
@@ -373,8 +390,10 @@ void CPHShell::applyRelTorque(const Fvector &dir, float val)
 {
 	if (!isActive())
 		return;
+	float mass = getMass();
+	if (mass <= EPS_S) return;
 	ELEMENT_I i = elements.begin(), e = elements.end();
-	val /= getMass();
+	val /= mass;
 	for (; e != i; ++i)
 		(*i)->applyRelTorque(dir, val * (*i)->getMass());
 	EnableObject(0);
@@ -394,14 +413,14 @@ void CPHShell::applyRelTorque(float x, float y, float z)
 
 void CPHShell::applyImpulse(const Fvector& dir, float val)
 {
-	if (!isActive()) return;
+	if (!isActive() || elements.empty()) return;
 	(*elements.begin())->applyImpulse(dir, val);
 	EnableObject(0);
 };
 
 void CPHShell::applyImpulseTrace(const Fvector& pos, const Fvector& dir, float val)
 {
-	if (!isActive()) return;
+	if (!isActive() || elements.empty()) return;
 	(*elements.begin())->applyImpulseTrace(pos, dir, val, 0);
 	EnableObject(0);
 }
@@ -410,6 +429,7 @@ void CPHShell::applyImpulseTrace(const Fvector& pos, const Fvector& dir, float v
 {
 	if (!isActive()) return;
 	VERIFY(m_pKinematics);
+	if (!m_pKinematics || id == BI_NONE || id >= m_pKinematics->LL_BoneCount()) return;
 	CBoneInstance& instance = m_pKinematics->LL_GetBoneInstance(id);
 	if (instance.callback_type() != bctPhysics || !instance.callback_param()) return;
 
@@ -420,6 +440,7 @@ void CPHShell::applyImpulseTrace(const Fvector& pos, const Fvector& dir, float v
 CPhysicsElement* CPHShell::get_Element(const shared_str& bone_name)
 {
 	VERIFY(m_pKinematics);
+	if (!m_pKinematics) return NULL;
 	return get_Element(m_pKinematics->LL_BoneID(bone_name));
 }
 
@@ -462,7 +483,9 @@ CPhysicsElement* CPHShell::get_PhysicsParrentElement(u16 bone_id)
 
 CPhysicsElement* CPHShell::get_Element(u16 bone_id)
 {
-	if (m_pKinematics && isActive())
+	if (bone_id == BI_NONE)
+		return NULL;
+	if (m_pKinematics && isActive() && bone_id < m_pKinematics->LL_BoneCount())
 	{
 		CBoneInstance& instance = m_pKinematics->LL_GetBoneInstance(bone_id);
 		if (instance.callback() == BonesCallback || instance.callback() == StataticRootBonesCallBack)
@@ -1831,6 +1854,8 @@ void CPHShell::AnimatorOnFrame(bool calculate_bones)
 
 void CPHShell::SetScale(Fvector scale)
 {
+    if (!_valid(scale) || scale.x <= EPS || scale.y <= EPS || scale.z <= EPS) return;
+    if (!_valid(m_fScale) || m_fScale.x <= EPS || m_fScale.y <= EPS || m_fScale.z <= EPS) return;
     if (m_fScale.x == scale.x && m_fScale.y == scale.y && m_fScale.z == scale.z) return;
     if (!m_pKinematics) return;
 
@@ -1880,7 +1905,8 @@ void CPHShell::SetScale(Fvector scale)
             scaled_pos.sub(center);
 
             //geom->clear_motion_history(true);
-            dGeomSetPosition(geom->geom(), scaled_pos.x, scaled_pos.y, scaled_pos.z);
+            if (geom->geom())
+                dGeomSetPosition(geom->geom(), scaled_pos.x, scaled_pos.y, scaled_pos.z);
         }
     }
 }
