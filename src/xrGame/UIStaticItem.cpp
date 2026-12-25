@@ -276,8 +276,8 @@ void CUIStaticItem::Render()
 
 	UIRender->SetShader(*hShader);
 
-	// the world space pass clips twice, so a clipped quad can have up to eight vertices
-	u32 budget = 8;
+	// the world space pass clips twice, so a clipped quad can have up to eight vertices (6 triangles = 18 verts)
+	u32 budget = (UI().m_currentPointType == IUIRender::pttLIT) ? 18 : 8;
 	if (UI().HasCustomClip())
 		budget = UI().ActiveClipFrustum().ClipBudget(UI().m_currentPointType == IUIRender::pttLIT ? 8 : 4);
 

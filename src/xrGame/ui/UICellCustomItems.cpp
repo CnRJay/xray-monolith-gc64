@@ -43,35 +43,35 @@ CUIInventoryCellItem::CUIInventoryCellItem(CInventoryItem* itm)
 	inherited::SetStretchTexture(true);
 
 	//Alundaio; Layered icon
-	u8 itrNum = 1;
-	LPCSTR field = "1icon_layer";
-	while (pSettings->line_exist(itm->m_section_id, field))
+	u32 itrNum = 1;
+	string32 fieldBuf;
+	xr_strcpy(fieldBuf, "1icon_layer");
+	while (itrNum < 256 && pSettings->line_exist(itm->m_section_id, fieldBuf))
 	{
 		string32 buf;
 
-		LPCSTR section = pSettings->r_string(itm->m_section_id, field);
-		if (!section)
-			continue;
+		LPCSTR section = pSettings->r_string(itm->m_section_id, fieldBuf);
+		if (section && section[0])
+		{
+			Fvector2 offset;
+			offset.x = pSettings->r_float(itm->m_section_id,
+			                              strconcat(sizeof(buf), buf, std::to_string(itrNum).c_str(), "icon_layer_x"));
+			offset.y = pSettings->r_float(itm->m_section_id,
+			                              strconcat(sizeof(buf), buf, std::to_string(itrNum).c_str(), "icon_layer_y"));
 
-		Fvector2 offset;
-		offset.x = pSettings->r_float(itm->m_section_id,
-		                              strconcat(sizeof(buf), buf, std::to_string(itrNum).c_str(), "icon_layer_x"));
-		offset.y = pSettings->r_float(itm->m_section_id,
-		                              strconcat(sizeof(buf), buf, std::to_string(itrNum).c_str(), "icon_layer_y"));
+			LPCSTR field_scale = strconcat(sizeof(buf), buf, std::to_string(itrNum).c_str(), "icon_layer_scale");
+			float scale = pSettings->line_exist(itm->m_section_id, field_scale)
+				              ? pSettings->r_float(itm->m_section_id, field_scale)
+				              : 1.0f;
 
-		LPCSTR field_scale = strconcat(sizeof(buf), buf, std::to_string(itrNum).c_str(), "icon_layer_scale");
-		float scale = pSettings->line_exist(itm->m_section_id, field_scale)
-			              ? pSettings->r_float(itm->m_section_id, field_scale)
-			              : 1.0f;
+			//LPCSTR field_color = strconcat(sizeof(buf), buf, std::to_string(itrNum).c_str(), "icon_layer_color");
+			//u32 color = pSettings->line_exist(itm->m_section_id, field_color) ? pSettings->r_color(itm->m_section_id, field_color) : 0;
 
-		//LPCSTR field_color = strconcat(sizeof(buf), buf, std::to_string(itrNum).c_str(), "icon_layer_color");
-		//u32 color = pSettings->line_exist(itm->m_section_id, field_color) ? pSettings->r_color(itm->m_section_id, field_color) : 0;
+			CreateLayer(section, offset, scale);
+		}
 
-		CreateLayer(section, offset, scale);
-
-		itrNum++;
-
-		field = strconcat(sizeof(buf), buf, std::to_string(itrNum).c_str(), "icon_layer");
+		++itrNum;
+		strconcat(sizeof(fieldBuf), fieldBuf, std::to_string(itrNum).c_str(), "icon_layer");
 	}
 	//-Alundaio
 
@@ -82,6 +82,13 @@ CUIInventoryCellItem::CUIInventoryCellItem(CInventoryItem* itm)
 		uiXml.Load(CONFIG_PATH, UI_PATH, "actor_menu_item.xml");
 		CUIXmlInit::InitProgressBar(uiXml, condbar, 0, m_pConditionState);
 	}
+}
+
+CUIInventoryCellItem::~CUIInventoryCellItem()
+{
+	for (SIconLayer* layer : m_layers)
+		xr_delete(layer);
+	m_layers.clear();
 }
 
 void CUIInventoryCellItem::OnAfterChild(CUIDragDropListEx* parent_list)
@@ -198,6 +205,7 @@ void CUIInventoryCellItem::RemoveLayer(SIconLayer* layer)
 		if ((*it) == layer)
 		{
 			DetachChild((*it)->m_icon);
+			xr_delete(*it);
 			m_layers.erase(it);
 			return;
 		}
@@ -208,6 +216,7 @@ void CUIInventoryCellItem::CreateLayer(LPCSTR section, Fvector2 offset, float sc
 {
 	SIconLayer* layer = xr_new<SIconLayer>();
 	layer->m_name = section;
+	layer->m_icon = NULL;
 	layer->offset = offset;
 	//layer->m_color = color;
 	layer->m_scale = scale;

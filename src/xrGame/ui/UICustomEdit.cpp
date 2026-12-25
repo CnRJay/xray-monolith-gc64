@@ -234,7 +234,7 @@ void CUICustomEdit::Draw()
 		{
 			string256 passText;
 			shared_str str(istr);
-			int sz = (int)str.size();
+			int sz = _min((int)str.size(), (int)sizeof(passText) - 1);
 			for (int i = 0; i < sz; i++)
 				passText[i] = '*';
 			passText[sz] = 0;

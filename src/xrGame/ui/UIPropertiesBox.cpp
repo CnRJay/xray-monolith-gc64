@@ -199,7 +199,8 @@ void CUIPropertiesBox::RemoveItem(CUIListBoxItem* itm)
 
 void CUIPropertiesBox::RemoveItemByTAG(u32 tag)
 {
-	m_UIListWnd.RemoveWindow(m_UIListWnd.GetItemByTAG(tag));
+	if (CUIListBoxItem* itm = m_UIListWnd.GetItemByTAG(tag))
+		RemoveItem(itm);
 }
 
 void CUIPropertiesBox::RemoveAll()

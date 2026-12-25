@@ -23,8 +23,8 @@ void CUIProgressBar::script_register(lua_State* L)
 		.def("SetColor", &CUIProgressBar::SetColor)
 		.def("UseColor", &CUIProgressBar::UseColor)
 		.def("SetMinColor", &CUIProgressBar::SetMinColor)
-		.def("SetMiddleColor", &CUIProgressBar::SetMinColor)
-		.def("SetMaxColor", &CUIProgressBar::SetMinColor)
+		.def("SetMiddleColor", &CUIProgressBar::SetMiddleColor)
+		.def("SetMaxColor", &CUIProgressBar::SetMaxColor)
 
 		// NLTP_ASHES
 		.def("GetProgressStatic", &CUIProgressBar::GetProgressStatic)

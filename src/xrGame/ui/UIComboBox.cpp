@@ -94,6 +94,11 @@ void CUIComboBox::OnListItemSelect()
 {
 	m_text.SetText(m_list_box.GetSelectedText());
 	CUIListBoxItem* itm = m_list_box.GetSelectedItem();
+	if (!itm)
+	{
+		ShowList(false);
+		return;
+	}
 
 	int bk_itoken_id = m_itoken_id;
 
@@ -206,6 +211,8 @@ void CUIComboBox::SetItemIDX(int idx)
 {
 	m_list_box.SetSelectedIDX(idx);
 	CUIListBoxItem* itm = m_list_box.GetSelectedItem();
+	if (!itm)
+		return;
 	m_itoken_id = (int)(__int64)itm->GetData();
 
 	m_text.SetText(m_list_box.GetSelectedText());
@@ -231,14 +238,16 @@ void CUIComboBox::ShowList(bool bShow)
 		SetHeight(m_text.GetHeight() + m_list_box.GetHeight());
 		m_list_frame.Show(true);
 		m_eState = LIST_EXPANDED;
-		GetParent()->SetCapture(this, true);
+		if (GetParent())
+			GetParent()->SetCapture(this, true);
 	}
 	else
 	{
 		m_list_frame.Show(false);
 		SetHeight(m_frameLine.GetHeight());
 		m_eState = LIST_FONDED;
-		GetParent()->SetCapture(this, false);
+		if (GetParent())
+			GetParent()->SetCapture(this, false);
 	}
 }
 

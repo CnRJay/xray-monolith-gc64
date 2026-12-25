@@ -181,7 +181,7 @@ void CUILines::ParseText(bool force)
 				ptmp_line->AddSubLine(pszSearch, tcolor);
 			}
 			line->Clear();
-			xr_free(line);
+			xr_delete(line);
 			line = ptmp_line;
 		}
 		else
@@ -351,7 +351,7 @@ LPCSTR GetElipsisText(CGameFont* pFont, float width, LPCSTR source_text, LPSTR b
 	float text_len = pFont->SizeOf_(source_text);
 	UI().ClientToScreenScaledWidth(text_len);
 
-	if (text_len < width)
+	if (text_len < width || buff_len <= 0)
 	{
 		return source_text;
 	}
@@ -361,23 +361,26 @@ LPCSTR GetElipsisText(CGameFont* pFont, float width, LPCSTR source_text, LPSTR b
 		float el_len = pFont->SizeOf_("..");
 		UI().ClientToScreenScaledWidth(el_len);
 		float total = 0.0f;
-		u16 pos = 0;
+		int pos = 0;
+		const int max_chars = buff_len - 3;
 
-		while (total + el_len < width)
+		while (total + el_len < width && pos < max_chars && source_text[pos] != '\0')
 		{
-			const char c = *(source_text + pos);
+			const char c = source_text[pos];
 			float ch_len = pFont->SizeOf_(c);
 			UI().ClientToScreenScaledWidth(ch_len);
 
-			if (total + ch_len + el_len < width)
-				buff[pos] = c;
+			if (total + ch_len + el_len >= width)
+				break;
 
+			buff[pos] = c;
 			total += ch_len;
 			++pos;
 			buff[pos] = 0;
 		}
 
-		xr_strcat(buff, buff_len, "..");
+		if (buff_len >= 3)
+			xr_strcat(buff, buff_len, "..");
 		return buff;
 	}
 }
@@ -417,7 +420,7 @@ void CUILines::Draw(float x, float y)
 
 		if (uFlags.test(flPasswordMode))
 		{
-			int sz = (int)m_text.size();
+			int sz = _min((int)m_text.size(), (int)sizeof(passText) - 1);
 			for (int i = 0; i < sz; i++)
 				passText[i] = '*';
 			passText[sz] = 0;
@@ -429,7 +432,7 @@ void CUILines::Draw(float x, float y)
 			m_pFont->SetAligment((CGameFont::EAligment)m_eTextAlign);
 			if (uFlags.test(flEllipsis))
 			{
-				u32 buff_len = sizeof(char) * xr_strlen(m_text.c_str()) + 1;
+				u32 buff_len = sizeof(char) * xr_strlen(m_text.c_str()) + 3;
 
 				char* p = static_cast<char*>(_alloca(buff_len));
 				LPCSTR str = GetElipsisText(m_pFont, m_wndSize.x, m_text.c_str(), p, buff_len);
@@ -640,8 +643,10 @@ void CUILines::CutFirstColoredTextEntry(xr_string& entry, u32& color, xr_string&
 
 float CUILines::GetTextWidth(bool per_line)
 {
+    if (!m_pFont || (per_line && m_lines.empty()))
+        return 0.f;
     float _len = m_pFont->SizeOf_(GetText());
-    float size = per_line ? m_lines.size() : 1.f;
+    float size = per_line ? (float)m_lines.size() : 1.f;
     UI().ClientToScreenScaledWidth(_len);
     float width = 0;
     if (_len)

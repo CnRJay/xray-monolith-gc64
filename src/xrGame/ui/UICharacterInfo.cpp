@@ -24,7 +24,7 @@
 
 using namespace InventoryUtilities;
 
-CSE_ALifeTraderAbstract* ch_info_get_from_id(u16 id)
+CSE_ALifeTraderAbstract* ch_info_get_from_id(ALife::_OBJECT_ID id)
 {
 	if (ai().get_alife() && ai().get_game_graph())
 	{
@@ -37,7 +37,7 @@ CSE_ALifeTraderAbstract* ch_info_get_from_id(u16 id)
 }
 
 CUICharacterInfo::CUICharacterInfo()
-	: m_ownerID(u16(-1)),
+	: m_ownerID(ALife::INVALID_OBJECT_ID),
 	  pUIBio(NULL)
 {
 	ZeroMemory(m_icons, sizeof(m_icons));
@@ -148,11 +148,17 @@ void CUICharacterInfo::InitCharacterInfo(CUIXml* xml_doc, LPCSTR node_str)
 	xml_doc->SetLocalRoot(stored_root);
 }
 
-void CUICharacterInfo::InitCharacter(u16 id)
+void CUICharacterInfo::InitCharacter(ALife::_OBJECT_ID id)
 {
 	m_ownerID = id;
 
 	CSE_ALifeTraderAbstract* T = ch_info_get_from_id(m_ownerID);
+	if (!T)
+	{
+		ClearInfo();
+		m_ownerID = ALife::INVALID_OBJECT_ID;
+		return;
+	}
 
 	CCharacterInfo chInfo;
 	chInfo.Init(T);
@@ -297,7 +303,8 @@ void CUICharacterInfo::UpdateRelation()
 		CSE_ALifeTraderAbstract* T = ch_info_get_from_id(m_ownerID);
 		CSE_ALifeTraderAbstract* TA = ch_info_get_from_id(Actor()->ID());
 
-		SetRelation(RELATION_REGISTRY().GetRelationType(T, TA), RELATION_REGISTRY().GetAttitude(T, TA));
+		if (T && TA)
+			SetRelation(RELATION_REGISTRY().GetRelationType(T, TA), RELATION_REGISTRY().GetAttitude(T, TA));
 	}
 }
 
@@ -320,7 +327,7 @@ void CUICharacterInfo::Update()
 			                             : NULL;
 		if (NULL == T)
 		{
-			m_ownerID = u16(-1);
+			m_ownerID = ALife::INVALID_OBJECT_ID;
 			return;
 		}
 		else

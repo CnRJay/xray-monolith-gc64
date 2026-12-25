@@ -229,6 +229,7 @@ CUISequenceItem* CUISequencer::GetNextItem()
 		if (!call_result)
 		{
 			m_sequencer_items.pop_front();
+			delete_data(result);
 			result = NULL;
 		}
 		else

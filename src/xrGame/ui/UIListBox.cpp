@@ -167,7 +167,7 @@ LPCSTR CUIListBox::GetText(int idx)
 	if (idx == -1) return NULL;
 
 	CUIListBoxItem* item = smart_cast<CUIListBoxItem*>(GetItem(idx));
-	return item->GetText();
+	return item ? item->GetText() : NULL;
 }
 
 void CUIListBox::MoveSelectedUp()
@@ -237,7 +237,7 @@ void CUIListBox::SetSelectedText(LPCSTR txt)
 
 int CUIListBox::GetIdxByTAG(u32 tag_val)
 {
-	int result = -1;
+	int idx = 0;
 
 	xrCriticalSectionGuard guard(m_pad->csUi);
 	for (WINDOW_LIST_it it = m_pad->GetChildWndList().begin(); m_pad->GetChildWndList().end() != it; ++it)
@@ -245,14 +245,12 @@ int CUIListBox::GetIdxByTAG(u32 tag_val)
 		CUIListBoxItem* item = smart_cast<CUIListBoxItem*>(*it);
 		if (item)
 		{
-			if (result == -1) result = 0;
-			else ++result;
-
 			if (item->GetTAG() == tag_val)
-				break;
+				return idx;
+			++idx;
 		}
 	}
-	return result;
+	return -1;
 }
 
 CUIListBoxItem* CUIListBox::GetItemByTAG(u32 tag_val)
