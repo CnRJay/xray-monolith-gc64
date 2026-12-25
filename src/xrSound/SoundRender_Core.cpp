@@ -54,21 +54,27 @@ CSoundRender_Core::CSoundRender_Core()
 	bListenerMoved = FALSE;
 	bReady = FALSE;
 	bLocked = FALSE;
+	m_is_supported = false;
 	fTimer_Value = Timer.GetElapsed_sec();
 	fTimer_Delta = 0.0f;
 	m_iPauseCounter = 1;
-	pSysNotification = xr_new<CNotificationClient>();
+	pSysNotification = new CNotificationClient(this);
 }
 
 CSoundRender_Core::~CSoundRender_Core()
 {
+	if (pSysNotification)
+	{
+		pSysNotification->Detach();
+		pSysNotification->Release();
+		pSysNotification = nullptr;
+	}
 #ifdef _EDITOR
 	ETOOLS::destroy_model		(geom_ENV);
 	ETOOLS::destroy_model		(geom_SOM);
 #else
 	xr_delete(geom_ENV);
 	xr_delete(geom_SOM);
-	xr_delete(pSysNotification);
 #endif
 }
 
@@ -126,8 +132,19 @@ void CSoundRender_Core::stop_emitters()
 void CSoundRender_Core::restart_emitters()
 {
 	for (u32 eit = 0; eit < s_emitters.size(); eit++)
-		if (s_emitters[eit]->target)
-			i_start(s_emitters[eit]);
+	{
+		CSoundRender_Emitter* E = s_emitters[eit];
+		if (E->target)
+		{
+			E->target = nullptr;
+			if (!s_targets.empty())
+				i_start(E);
+			else if (E->m_current_state == CSoundRender_Emitter::stPlaying)
+				E->m_current_state = CSoundRender_Emitter::stSimulating;
+			else if (E->m_current_state == CSoundRender_Emitter::stPlayingLooped)
+				E->m_current_state = CSoundRender_Emitter::stSimulatingLooped;
+		}
+	}
 }
 
 int CSoundRender_Core::pause_emitters(bool val)
@@ -472,7 +489,6 @@ void CSoundRender_Core::_destroy_data(ref_sound_data& S)
 CSoundRender_Environment* CSoundRender_Core::get_environment(const Fvector& P)
 {
 	PROF_EVENT(PROF_CAT(Audio));
-	static CSoundRender_Environment identity;
 
 	if (bUserEnvironment)
 	{
@@ -480,7 +496,7 @@ CSoundRender_Environment* CSoundRender_Core::get_environment(const Fvector& P)
 	}
 	else
 	{
-		if (geom_ENV)
+		if (geom_ENV && s_environment)
 		{
 			Fvector dir = {0, -1, 0};
 #ifdef _EDITOR
@@ -503,24 +519,24 @@ CSoundRender_Environment* CSoundRender_Core::get_environment(const Fvector& P)
 				if (dot < 0)
 				{
 					u16 id_front = (u16)((T->dummy & 0x0000ffff) >> 0); //	front face
-					return s_environment->Get(id_front);
+					CSoundRender_Environment* env = s_environment->Get(id_front);
+					return env ? env : &e_identity;
 				}
 				else
 				{
 					u16 id_back = (u16)((T->dummy & 0xffff0000) >> 16); //	back face
-					return s_environment->Get(id_back);
+					CSoundRender_Environment* env = s_environment->Get(id_back);
+					return env ? env : &e_identity;
 				}
 			}
 			else
 			{
-				identity.set_identity();
-				return &identity;
+				return &e_identity;
 			}
 		}
 		else
 		{
-			identity.set_identity();
-			return &identity;
+			return &e_identity;
 		}
 	}
 }

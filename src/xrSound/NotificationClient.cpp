@@ -1,11 +1,15 @@
 #include "stdafx.h"
 #include "NotificationClient.h"
 
-#include "SoundRender_CoreA.h"
+#include "SoundRender_Core.h"
 
-CNotificationClient::CNotificationClient()
-    : m_bComInitialized(false)
+CNotificationClient::CNotificationClient(CSoundRender_Core* owner)
+    : m_cRef(1)
+    , m_pEnumerator(nullptr)
+    , m_pOwner(owner)
+    , m_bComInitialized(false)
 {
+    InitializeSRWLock(&m_ownerLock);
     Start();
 }
 
@@ -14,7 +18,16 @@ CNotificationClient::~CNotificationClient()
     Close();
 }
 
-inline bool CNotificationClient::Start() 
+void CNotificationClient::Detach()
+{
+    AcquireSRWLockExclusive(&m_ownerLock);
+    m_pOwner = nullptr;
+    ReleaseSRWLockExclusive(&m_ownerLock);
+
+    Close();
+}
+
+bool CNotificationClient::Start() 
 {
     // Initialize the COM library for the current thread
     HRESULT ihr = CoInitialize(NULL);
@@ -24,14 +37,16 @@ inline bool CNotificationClient::Start()
         m_bComInitialized = SUCCEEDED(ihr);
 
         // Create the device enumerator
-        IMMDeviceEnumerator* pEnumerator;
+        IMMDeviceEnumerator* pEnumerator = nullptr;
         HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), NULL, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&pEnumerator);
-        if (SUCCEEDED(hr)) {
+        if (SUCCEEDED(hr) && pEnumerator) {
             // Register for device change notifications
             hr = pEnumerator->RegisterEndpointNotificationCallback(this);
-            m_pEnumerator = pEnumerator;
-
-            return true;
+            if (SUCCEEDED(hr)) {
+                m_pEnumerator = pEnumerator;
+                return true;
+            }
+            pEnumerator->Release();
         }
 
         if (m_bComInitialized) {
@@ -43,12 +58,13 @@ inline bool CNotificationClient::Start()
     return false;
 }
 
-inline void CNotificationClient::Close() 
+void CNotificationClient::Close() 
 {
     // Unregister the device enumerator
     if (m_pEnumerator) {
         m_pEnumerator->UnregisterEndpointNotificationCallback(this);
         m_pEnumerator->Release();
+        m_pEnumerator = nullptr;
     }
 
     if (m_bComInitialized) {
@@ -57,39 +73,51 @@ inline void CNotificationClient::Close()
     }
 }
 
-inline STDMETHODIMP_(HRESULT __stdcall) CNotificationClient::OnDeviceAdded(LPCWSTR pwstrDeviceId) 
+STDMETHODIMP_(HRESULT __stdcall) CNotificationClient::OnDeviceAdded(LPCWSTR pwstrDeviceId) 
 {
     // A new audio device has been added.
     return S_OK;
 }
 
 
-// IMMCNotificationClient methods
+// IMMNotificationClient methods
 
-inline STDMETHODIMP_(HRESULT __stdcall) CNotificationClient::OnDefaultDeviceChanged(EDataFlow flow, ERole role, LPCWSTR pwstrDeviceId)
+STDMETHODIMP_(HRESULT __stdcall) CNotificationClient::OnDefaultDeviceChanged(EDataFlow flow, ERole role, LPCWSTR pwstrDeviceId)
 {
 	// Only handle render (output) devices with console (default) role
     if (flow != eRender || role != eConsole)
         return S_OK;
 
-    SoundRenderA->bPendingDefaultDeviceSwitch = TRUE;
+    AcquireSRWLockShared(&m_ownerLock);
+    if (m_pOwner)
+        m_pOwner->bPendingDefaultDeviceSwitch.store(true, std::memory_order_release);
+    ReleaseSRWLockShared(&m_ownerLock);
     return S_OK;
 }
 
-inline STDMETHODIMP_(HRESULT __stdcall) CNotificationClient::OnDeviceRemoved(LPCWSTR pwstrDeviceId)
+STDMETHODIMP_(HRESULT __stdcall) CNotificationClient::OnDeviceRemoved(LPCWSTR pwstrDeviceId)
 {
-    SoundRenderA->bPendingDeviceListRefresh = TRUE;
+    AcquireSRWLockShared(&m_ownerLock);
+    if (m_pOwner)
+        m_pOwner->bPendingDeviceListRefresh.store(true, std::memory_order_release);
+    ReleaseSRWLockShared(&m_ownerLock);
     return S_OK;
 }
 
-inline STDMETHODIMP_(HRESULT __stdcall) CNotificationClient::OnDeviceStateChanged(LPCWSTR pwstrDeviceId, DWORD dwNewState)
+STDMETHODIMP_(HRESULT __stdcall) CNotificationClient::OnDeviceStateChanged(LPCWSTR pwstrDeviceId, DWORD dwNewState)
 {
-    SoundRenderA->bPendingDeviceListRefresh = TRUE;
+    AcquireSRWLockShared(&m_ownerLock);
+    if (m_pOwner)
+        m_pOwner->bPendingDeviceListRefresh.store(true, std::memory_order_release);
+    ReleaseSRWLockShared(&m_ownerLock);
     return S_OK;
 }
 
-inline STDMETHODIMP_(HRESULT __stdcall) CNotificationClient::OnPropertyValueChanged(LPCWSTR pwstrDeviceId, const PROPERTYKEY key)
+STDMETHODIMP_(HRESULT __stdcall) CNotificationClient::OnPropertyValueChanged(LPCWSTR pwstrDeviceId, const PROPERTYKEY key)
 {
-    SoundRenderA->bPendingDeviceListRefresh = TRUE;
+    AcquireSRWLockShared(&m_ownerLock);
+    if (m_pOwner)
+        m_pOwner->bPendingDeviceListRefresh.store(true, std::memory_order_release);
+    ReleaseSRWLockShared(&m_ownerLock);
     return S_OK;
 }

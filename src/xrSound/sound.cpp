@@ -31,5 +31,6 @@ void CSound_manager_interface::_destroy()
 {
 	Sound->_clear();
 	xr_delete(SoundRender);
+	SoundRenderA = nullptr;
 	Sound = 0;
 }

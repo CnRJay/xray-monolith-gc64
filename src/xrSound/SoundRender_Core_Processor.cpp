@@ -26,14 +26,12 @@ void CSoundRender_Core::update(const Fvector& P, const Fvector& D, const Fvector
 
 	if (0 == bReady) return;
 
-	if (bPendingDeviceListRefresh)
+	if (bPendingDeviceListRefresh.exchange(false, std::memory_order_acq_rel))
 	{
-		bPendingDeviceListRefresh = FALSE;
 		refresh_devices();
 	}
-	if (bPendingDefaultDeviceSwitch)
+	if (bPendingDefaultDeviceSwitch.exchange(false, std::memory_order_acq_rel))
 	{
-		bPendingDefaultDeviceSwitch = FALSE;
 		default_device_changed();
 	}
 
@@ -213,8 +211,7 @@ void CSoundRender_Core::update(const Fvector& P, const Fvector& D, const Fvector
 		for (it = 0; it < s_targets_defer.size(); it++)
 		{
 			CSoundRender_TargetA* Ptr = (CSoundRender_TargetA*)s_targets_defer[it];
-			if (m_is_supported)
-				Ptr->SetSlot(Core->slot);
+			Ptr->SetSlot(m_is_supported ? Core->slot : u32(-1));
 			Ptr->render();
 		}
 	}
@@ -320,6 +317,8 @@ void CSoundRender_Core::update_events()
 	g_saved_event_count = s_events.size();
 	for (u32 it = 0; it < s_events.size(); it++)
 	{
+		if (!Handler)
+			break;
 		event& E = s_events[it];
 		Handler(E.first, E.second);
 	}

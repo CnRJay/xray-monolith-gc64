@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include "SoundRender.h"
 #include "SoundRender_Environment.h"
 #include "SoundRender_Cache.h"
@@ -14,8 +15,8 @@ protected:
 	virtual void _destroy_data(ref_sound_data& S);
 	CNotificationClient* pSysNotification = nullptr;
 public:
-	volatile BOOL bPendingDefaultDeviceSwitch = FALSE;
-	volatile BOOL bPendingDeviceListRefresh = FALSE;
+	std::atomic<bool> bPendingDefaultDeviceSwitch{ false };
+	std::atomic<bool> bPendingDeviceListRefresh{ false };
 protected:
 	BOOL bListenerMoved;
 
