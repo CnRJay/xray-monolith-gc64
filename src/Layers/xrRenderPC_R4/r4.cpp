@@ -191,8 +191,9 @@ static class cl_tree_amplitude_intensity : public R_constant_setup
 {
 	virtual void setup(R_constant* C)
 	{
-		CEnvDescriptor& E = *g_pGamePersistent->Environment().CurrentEnv;
-		float fValue = E.m_fTreeAmplitudeIntensity;
+		const float fValue = Device.m_rt_env.valid
+			? Device.m_rt_env.tree_amplitude_intensity
+			: g_pGamePersistent->Environment().CurrentEnv->m_fTreeAmplitudeIntensity;
 		RCache.set_c(C, fValue, fValue, fValue, 0);
 	}
 } binder_tree_amplitude_intensity;
@@ -529,7 +530,40 @@ void CRender::create()
 	o.ssfx_taa = FS.exist(fn, "$game_shaders$", "r3\\ssfx_taa", ".ps") ? 1 : 0;
 	o.ssfx_fog = FS.exist(fn, "$game_shaders$", "r3\\ssfx_fog_scattering", ".ps") ? 1 : 0;
 	o.ssfx_motionblur = FS.exist(fn, "$game_shaders$", "r3\\ssfx_motion_blur", ".ps") ? 1 : 0;
-	o.ssfx_motionvectors = FS.exist(fn, "$game_shaders$", "r3\\screenspace_mvectors", ".h") ? 1 : 0;
+	o.ssfx_mv_header = FS.exist(fn, "$game_shaders$", "r3\\screenspace_mvectors", ".h") ? 1 : 0;
+	bool iostructs_has_vel_curr = false;
+	bool iostructs_has_sss_extra = false;
+	if (IReader* ioR = FS.r_open("$game_shaders$", "r3\\common_iostructs.h"))
+	{
+		const char* src = static_cast<const char*>(ioR->pointer());
+		const u32 len = ioR->length();
+		xr_string stripped;
+		stripped.reserve(len);
+		bool in_line = false;
+		bool in_block = false;
+		for (u32 i = 0; i < len; ++i)
+		{
+			const char c = src[i];
+			if (in_line)
+			{
+				if (c == '\n') { in_line = false; stripped += c; }
+				continue;
+			}
+			if (in_block)
+			{
+				if (c == '*' && i + 1 < len && src[i + 1] == '/') { in_block = false; ++i; }
+				continue;
+			}
+			if (c == '/' && i + 1 < len && src[i + 1] == '/') { in_line = true; ++i; continue; }
+			if (c == '/' && i + 1 < len && src[i + 1] == '*') { in_block = true; ++i; continue; }
+			stripped += c;
+		}
+		FS.r_close(ioR);
+		iostructs_has_vel_curr = (stripped.find("vel_curr") != xr_string::npos);
+		iostructs_has_sss_extra = (stripped.find("sss_extra") != xr_string::npos);
+	}
+	o.ssfx_motionvectors = (o.ssfx_mv_header && iostructs_has_vel_curr) ? 1 : 0;
+	o.ssfx_sss_extra = iostructs_has_sss_extra ? 1 : 0;
 	o.ssfx_glass = FS.exist(fn, "$game_shaders$", "r3\\ssfx_glass", ".ps") ? 1 : 0;
 	o.ssfx_special_pos = FS.exist(fn, "$game_shaders$", "r3\\ssfx_special_pos", ".ps") ? 1 : 0;
 	o.ssfx_terrain_build = FS.exist(fn, "$game_shaders$", "r3\\ssfx_terrain_build", ".ps") ? 1 : 0;
@@ -613,7 +647,13 @@ void CRender::FlushDeferredROS()
 void CRender::FlushDeferredDeletes()
 {
 	if (Models)
+	{
+		Models->DeleteQueue();
 		Models->DeleteQueuedDeffer();
+	}
+	for (light* L : v_all_lights_dque)
+		xr_delete(L);
+	v_all_lights_dque.clear();
 	FlushDeferredROS();
 }
 
@@ -695,8 +735,20 @@ void CRender::reset_end()
 void CRender::OnFrame()
 {
 	PROF_EVENT("CRender::OnFrame()", PROF_CAT(Rendering));
-	
-	Models->DeleteQueue();
+
+	// Under decoupled rendering (r__mt_decouple 1), OnFrame() runs on the Main Thread during
+	// FrameMove() while the Render Thread still executes Frame N-1. Never delete visuals or lights
+	// while RT is busy; FlushDeferredDeletes() drains both safely at the post-FlushRenderThread sync window.
+	if (!Device.IsDecoupledRenderBusy())
+	{
+		if (Models)
+			Models->DeleteQueue();
+
+		//Lights Delete queue
+		for (light* L : v_all_lights_dque)
+			xr_delete(L);
+		v_all_lights_dque.clear();
+	}
 
 	if (details_reload_pending)
 	{
@@ -707,11 +759,6 @@ void CRender::OnFrame()
 			details_reload(Details);
 		}
 	}
-
-	//Lights Delete queue
-	for (light* L : v_all_lights_dque)
-		xr_delete(L);
-	v_all_lights_dque.clear();
 
 	if (Details)
 		g_pGamePersistent->GrassBendersUpdateAnimations();
@@ -2033,6 +2080,34 @@ HRESULT CRender::shader_compile(
 		++len;
 	}
 
+	if (o.ssfx_mv_header)
+	{
+		defines[def_it].Name = "DT_HAS_MV_HEADER";
+		defines[def_it].Definition = "1";
+		def_it++;
+		sh_name[len] = '1';
+		++len;
+	}
+	else
+	{
+		sh_name[len] = '0';
+		++len;
+	}
+
+	if (o.ssfx_sss_extra)
+	{
+		defines[def_it].Name = "DT_HAS_SSS_EXTRA";
+		defines[def_it].Definition = "1";
+		def_it++;
+		sh_name[len] = '1';
+		++len;
+	}
+	else
+	{
+		sh_name[len] = '0';
+		++len;
+	}
+
 	//Be carefull!!!!! this should be at the end to correctly generate
 	//compiled shader name;
 	// add a #define for DX10_1 MSAA support
@@ -2371,6 +2446,8 @@ HRESULT CRender::shader_compile(
 			else
 				Msg("Can't compile shader hr=0x%08x", _result);
 		}
+		_RELEASE(pShaderBuf);
+		_RELEASE(pErrorBuf);
 	}
 
 	return _result;
@@ -2409,7 +2486,7 @@ u64 CRender::ComputeShaderSettingsSignature() const
 	           (u64(o.ssfx_motionblur) << 15) | (u64(o.ssfx_motionvectors) << 16) | (u64(o.ssfx_glass) << 17) |
 	           (u64(o.ssfx_special_pos) << 18) | (u64(o.ssfx_terrain_build) << 19) |
 	           (u64(o.ssfx_rain_ripples) << 20) | (u64(o.ssfx_water_waves_build) << 21) |
-	           (u64(o.ssfx_ice) << 22));
+	           (u64(o.ssfx_ice) << 22) | (u64(o.ssfx_mv_header) << 23) | (u64(o.ssfx_sss_extra) << 24));
 	return h;
 }
 

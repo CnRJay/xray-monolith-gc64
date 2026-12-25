@@ -4,7 +4,7 @@
 #ifdef DT_HAS_SSS_CORE
 	#include "check_screenspace.h"
 #endif
-#ifdef DT_HAS_SSS_MV
+#if defined(DT_HAS_SSS_MV) || defined(DT_HAS_MV_HEADER)
 	#include "screenspace_mvectors.h"
 #endif
 #include "dt_instance_common.h"
@@ -145,12 +145,23 @@ v2p_bumped main(dt_v_detail v, uint instance_id : SV_InstanceID)
 	O.position  = float4(Pe, hemi);
 
 #ifdef DT_HAS_SSS_MV
-	// Motion vectors & flora variation
+	// Motion vectors
 	O.vel_curr  = O.hpos;
 	O.vel_prev  = mul(m_vp_prev, P_prev);
-
-	O.sss_extra = float4(0, data.w, hash12(floor((P.xz + m0.xx * 2.0f) * ssfx_floravariation.y)), H);
-
+#endif
+#ifdef DT_HAS_SSS_EXTRA
+	// Flora variation
+#ifdef DT_HAS_SSS_CORE
+	float dt_flora_var = hash12(floor((P.xz + m0.xx * 2.0f) * ssfx_floravariation.y));
+#else
+	float2 dt_fp = floor((P.xz + m0.xx * 2.0f) * ssfx_floravariation.y);
+	float3 dt_p3 = frac(float3(dt_fp.xyx) * 0.1031f);
+	dt_p3 += dot(dt_p3, dt_p3.yzx + 33.33f);
+	float dt_flora_var = frac((dt_p3.x + dt_p3.y) * dt_p3.z);
+#endif
+	O.sss_extra = float4(0, data.w, dt_flora_var, H);
+#endif
+#ifdef SSFX_MV_LOADED
 	// TAA Jitter
 	O.hpos.xy = ssfx_taa_jitter(O.hpos);
 #endif

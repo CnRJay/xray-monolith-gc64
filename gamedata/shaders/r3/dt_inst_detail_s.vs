@@ -1,5 +1,5 @@
 #include "common.h"
-#ifdef DT_HAS_SSS_MV
+#if defined(DT_HAS_SSS_MV) || defined(DT_HAS_MV_HEADER)
 	#include "screenspace_mvectors.h"
 #endif
 #include "dt_instance_common.h"
@@ -34,7 +34,8 @@ v2p_flat main(dt_v_detail v, uint instance_id : SV_InstanceID)
 #ifdef DT_HAS_SSS_MV
 	O.vel_curr = O.hpos;
 	O.vel_prev = mul(m_vp_prev, pos);
-
+#endif
+#ifdef SSFX_MV_LOADED
 	// TAA Jitter
 	O.hpos.xy = ssfx_taa_jitter(O.hpos);
 #endif

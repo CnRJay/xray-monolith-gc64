@@ -60,6 +60,8 @@ public:
 		u32 ssfx_motionblur : 1;
 		u32 ssfx_taa : 1;
 		u32 ssfx_motionvectors : 1;
+		u32 ssfx_mv_header : 1;
+		u32 ssfx_sss_extra : 1;
 		u32 ssfx_glass : 1;
 		u32 ssfx_special_pos : 1;
 		u32 ssfx_terrain_build : 1;
