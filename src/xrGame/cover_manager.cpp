@@ -87,27 +87,26 @@ void CCoverManager::compute_static_cover()
 	clear();
 	xr_delete(m_covers);
 	m_covers = xr_new<CPointQuadTree>(ai().level_graph().header().box(), ai().level_graph().header().cell_size() * .5f, 8 * 65536, 4 * 65536);
-	m_temp.resize(ai().level_graph().header().vertex_count());
-
 	const CLevelGraph& Graph = ai().level_graph();
 	const u32 LevelVertexCount = ai().level_graph().header().vertex_count();
+	m_temp.assign(LevelVertexCount, 0);
 
 	xr_parallel_for(0u, LevelVertexCount, [&](u32 range)
 	{
 		const CLevelGraph::CVertex& vertex = *Graph.vertex(range);
 		if (vertex.high_cover(0) + vertex.high_cover(1) + vertex.high_cover(2) + vertex.high_cover(3))
 		{
-			m_temp[range] = edge_vertex(range);
+			m_temp[range] = u8(edge_vertex(range));
 			return;
 		}
 
 		if (vertex.low_cover(0) + vertex.low_cover(1) + vertex.low_cover(2) + vertex.low_cover(3))
 		{
-			m_temp[range] = edge_vertex(range);
+			m_temp[range] = u8(edge_vertex(range));
 			return;
 		}
 
-		m_temp[range] = false;
+		m_temp[range] = 0;
 	});
 
 	for (u32 i = 0; i < LevelVertexCount; ++i)
@@ -272,6 +271,9 @@ CCoverManager::Cover* CCoverManager::smart_cover(shared_str const& cover_id) con
 			cover_id.c_str()
 		)
 	);
+
+	if (found == m_smart_covers.end() || (*found)->id()._get() != cover_id._get())
+		return nullptr;
 
 	return (*found);
 }

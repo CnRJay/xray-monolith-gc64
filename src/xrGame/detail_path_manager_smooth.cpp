@@ -674,6 +674,8 @@ IC CDetailPathManager::STravelPoint CDetailPathManager::compute_better_key_point
 	direction20.normalize();
 	float cos_alpha = direction21.dot(direction20);
 	clamp(cos_alpha, -.99999f, .99999f);
+	if (_abs(cos_alpha) < EPS_S)
+		return (point1);
 	direction20 = direction21;
 	direction20.mul(-1.f);
 	float a = 0.f, b = 1.f, c = 1.f, d = dist12 - dist02 / cos_alpha * .5f;
@@ -781,7 +783,11 @@ void CDetailPathManager::build_path_via_key_points(
 			break;
 
 		s = d;
-		VERIFY(m_path.size() > 1);
+		if (m_path.size() <= 1)
+		{
+			m_path.clear();
+			return;
+		}
 		s.direction.sub(
 			ai().level_graph().v2d(m_path[m_path.size() - 1].position),
 			ai().level_graph().v2d(m_path[m_path.size() - 2].position)
@@ -790,7 +796,11 @@ void CDetailPathManager::build_path_via_key_points(
 		while (fis_zero(s.direction.magnitude()))
 		{
 			m_path.pop_back();
-			VERIFY(m_path.size() > 1);
+			if (m_path.size() <= 1)
+			{
+				m_path.clear();
+				return;
+			}
 			s.direction.sub(
 				ai().level_graph().v2d(m_path[m_path.size() - 1].position),
 				ai().level_graph().v2d(m_path[m_path.size() - 2].position)

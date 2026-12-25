@@ -62,20 +62,21 @@ const Fvector& CPatrolPathParams::point(u32 index) const
 
 u32 CPatrolPathParams::level_vertex_id(u32 index) const
 {
-	VERIFY(m_path->vertex(index));
-	if (!m_path->vertex(index)) return u32(-1);
+	VERIFY(m_path);
+	if (!m_path || !m_path->vertex(index)) return u32(-1);
 	return (m_path->vertex(index)->data().level_vertex_id());
 }
 
 GameGraph::_GRAPH_ID CPatrolPathParams::game_vertex_id(u32 index) const
 {
-	VERIFY(m_path->vertex(index));
-	if (!m_path->vertex(index)) return GameGraph::_GRAPH_ID(-1);
+	VERIFY(m_path);
+	if (!m_path || !m_path->vertex(index)) return GameGraph::_GRAPH_ID(-1);
 	return (m_path->vertex(index)->data().game_vertex_id());
 }
 
 u32 CPatrolPathParams::point(LPCSTR name) const
 {
+	if (!m_path) return u32(-1);
 	if (m_path->point(name))
 		return (m_path->point(name)->vertex_id());
 	return (u32(-1));
@@ -83,34 +84,34 @@ u32 CPatrolPathParams::point(LPCSTR name) const
 
 u32 CPatrolPathParams::point(const Fvector& point) const
 {
-	if (!m_path->point(point)) return u32(-1);
+	if (!m_path || !m_path->point(point)) return u32(-1);
 	return (m_path->point(point)->vertex_id());
 }
 
 bool CPatrolPathParams::flag(u32 index, u8 flag_index) const
 {
-	VERIFY(m_path->vertex(index));
-	if (!m_path->vertex(index)) return false;
+	VERIFY(m_path);
+	if (!m_path || flag_index >= 32 || !m_path->vertex(index)) return false;
 	return (!!(m_path->vertex(index)->data().flags() & (u32(1) << flag_index)));
 }
 
 Flags32 CPatrolPathParams::flags(u32 index) const
 {
-	VERIFY(m_path->vertex(index));
-	if (!m_path->vertex(index)) return Flags32();
+	VERIFY(m_path);
+	if (!m_path || !m_path->vertex(index)) return Flags32();
 	return (Flags32().assign(m_path->vertex(index)->data().flags()));
 }
 
 LPCSTR CPatrolPathParams::name(u32 index) const
 {
-	VERIFY(m_path->vertex(index));
-	if (!m_path->vertex(index)) return "";
+	VERIFY(m_path);
+	if (!m_path || !m_path->vertex(index)) return "";
 	return (*m_path->vertex(index)->data().name());
 }
 
 bool CPatrolPathParams::terminal(u32 index) const
 {
-	VERIFY(m_path->vertex(index));
-	if (!m_path->vertex(index)) return false;
+	VERIFY(m_path);
+	if (!m_path || !m_path->vertex(index)) return false;
 	return (m_path->vertex(index)->edges().size() == 0);
 }

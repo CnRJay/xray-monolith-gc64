@@ -41,7 +41,7 @@ float g_ai_vision_speed_boost = 1.0f;
  //Alundaio
 //-Alundaio
 
-void SetActorVisibility(u16 who, float value);
+void SetActorVisibility(ALife::_OBJECT_ID who, float value);
 
 struct SRemoveOfflinePredicate
 {
@@ -366,13 +366,14 @@ float CVisualMemoryManager::get_object_velocity(const CGameObject* game_object,
 	CObject::SavedPosition pos0 = game_object->ps_Element(game_object->ps_Size() - 2);
 	CObject::SavedPosition pos1 = game_object->ps_Element(game_object->ps_Size() - 1);
 
-	return (
-		pos1.vPosition.distance_to(pos0.vPosition) /
-		(
-			float(pos1.dwTime) / 1000.f -
-			float(pos0.dwTime) / 1000.f
-		)
-	);
+	if (pos1.dwTime <= pos0.dwTime)
+		return (0.f);
+
+	const float dt = float(pos1.dwTime - pos0.dwTime) / 1000.f;
+	if (dt <= EPS_S)
+		return (0.f);
+
+	return (pos1.vPosition.distance_to(pos0.vPosition) / dt);
 }
 
 float CVisualMemoryManager::get_visible_value(const CGameObject* game_object, float distance, float object_distance,

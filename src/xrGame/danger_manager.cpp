@@ -121,7 +121,7 @@ void CDangerManager::reinit()
 	m_object_index.clear();
 	m_ignored.clear();
 	m_time_line = 0;
-	m_selected = 0;
+	m_selected_index = u32(-1);
 }
 
 void CDangerManager::reload(LPCSTR section)
@@ -147,17 +147,15 @@ void CDangerManager::update()
 			rebuild_object_index();
 
 		float result = flt_max;
-		m_selected = 0;
-		OBJECTS::const_iterator I = m_objects.begin();
-		OBJECTS::const_iterator E = m_objects.end();
-		for (; I != E; ++I)
+		m_selected_index = u32(-1);
+		for (u32 idx = 0, count = static_cast<u32>(m_objects.size()); idx < count; ++idx)
 		{
-			//		Msg					("%6d : Danger : [%d][%d]",(*I).time(),(*I).type(),(*I).perceive_type());
-			float value = do_evaluate(*I);
+			//		Msg					("%6d : Danger : [%d][%d]",m_objects[idx].time(),m_objects[idx].type(),m_objects[idx].perceive_type());
+			float value = do_evaluate(m_objects[idx]);
 			if (result > value)
 			{
 				result = value;
-				m_selected = &*I;
+				m_selected_index = idx;
 			}
 		}
 
@@ -166,8 +164,20 @@ void CDangerManager::update()
 
 void CDangerManager::remove_links(const CObject* object)
 {
-	if (m_selected && (m_selected->object() == object))
-		m_selected = 0;
+	bool has_selected_key = false;
+	u64 selected_key = 0;
+	if (m_selected_index < m_objects.size())
+	{
+		if (m_objects[m_selected_index].object() == object)
+		{
+			m_selected_index = u32(-1);
+		}
+		else
+		{
+			selected_key = danger_key(m_objects[m_selected_index]);
+			has_selected_key = true;
+		}
+	}
 
 	const size_t prev_size = m_objects.size();
 	m_objects.erase(
@@ -179,7 +189,18 @@ void CDangerManager::remove_links(const CObject* object)
 		m_objects.end()
 	);
 	if (m_objects.size() != prev_size)
+	{
 		rebuild_object_index();
+		if (has_selected_key)
+		{
+			auto found = m_object_index.find(selected_key);
+			m_selected_index = (found != m_object_index.end()) ? found->second : u32(-1);
+		}
+		else
+		{
+			m_selected_index = u32(-1);
+		}
+	}
 
 	{
 		OBJECTS::iterator I = m_objects.begin();

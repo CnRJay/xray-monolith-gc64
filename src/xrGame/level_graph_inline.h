@@ -589,6 +589,9 @@ IC u32 CLevelGraph::row_length() const
 
 IC bool CLevelGraph::valid_vertex_position(const Fvector& position) const
 {
+	if (!_valid(position))
+		return (false);
+
 	const Fbox* box = &header().box();
 	if ((position.x < box->min.x - header().cell_size() * .5f) || (position.x > box->max.x + header().cell_size() * .5f)
 		|| (position.z < box->min.z - header().cell_size() * .5f) || (position.z > box->max.z + header().cell_size() *

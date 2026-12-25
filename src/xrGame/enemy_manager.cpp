@@ -109,21 +109,25 @@ bool CEnemyManager::useful(const CEntityAlive* entity_alive) const
 	// Cache useful checks to avoid expensive Lua calls; hash (observer, enemy) pair so
 	// squad members do not all expire and re-run Lua for the same target on the same tick.
 	const u32 current_time = Device.dwTimeGlobal;
+	const ALife::_OBJECT_ID target_id = entity_alive->ID();
 	if (m_useful_cache.empty())
 		m_useful_cache.reserve(64);
-	auto& cache = m_useful_cache[entity_alive->ID()];
-	if (current_time < cache.check_time)
-		return cache.result;
+	{
+		auto it = m_useful_cache.find(target_id);
+		if (it != m_useful_cache.end() && current_time < it->second.check_time)
+			return it->second.result;
+	}
 
 	const bool result = m_useful_callback(m_object->lua_game_object(), entity_alive->lua_game_object());
 
-	const bool is_actor = (g_actor && entity_alive->ID() == g_actor->ID());
+	const bool is_actor = (g_actor && target_id == g_actor->ID());
 	const int base_ttl = (result && !is_actor)
 		? _max(enemy_manager_useful_cache_time, 3000)
 		: enemy_manager_useful_cache_time;
-	const u32 pair_hash = (u32(m_object->ID()) * 0x9E3779B1u) ^ (u32(entity_alive->ID()) * 0x85EBCA6Bu);
+	const u32 pair_hash = (u32(m_object->ID()) * 0x9E3779B1u) ^ (u32(target_id) * 0x85EBCA6Bu);
 	const int jitter = int(pair_hash % 193u) - 96;
 	const u32 next_time = current_time + u32(_max(0, base_ttl + jitter));
+	cached_useful& cache = m_useful_cache[target_id];
 	cache.result = result;
 	cache.check_time = next_time;
 
@@ -237,6 +241,7 @@ void CEnemyManager::reload(LPCSTR section)
 	m_last_enemy = 0;
 	m_last_enemy_change = 0;
 	m_useful_callback.clear();
+	m_useful_cache.clear();
 	VERIFY(m_ready_to_save);
 }
 
@@ -252,6 +257,9 @@ void CEnemyManager::set_ready_to_save()
 
 void CEnemyManager::remove_links(CObject* object)
 {
+	if (object)
+		m_useful_cache.erase(object->ID());
+
 	// since we use no members in CEntityAlive during search,
 	// we just use the pinter itself, we can just statically cast object
 	OBJECTS::iterator I = std::find(m_objects.begin(), m_objects.end(), (CEntityAlive*)object);

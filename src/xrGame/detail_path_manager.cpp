@@ -196,6 +196,7 @@ u32 CDetailPathManager::location_on_path(const CGameObject* object, float distan
 			result = (*I).position;
 			return ((*I).vertex_id);
 		}
+		current_distance += next;
 	}
 
 	result = path().back().position;

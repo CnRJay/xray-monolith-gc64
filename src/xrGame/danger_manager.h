@@ -35,7 +35,7 @@ private:
 	DANGERS m_objects;
 	DANGER_INDEX m_object_index;
 	IGNORED m_ignored;
-	const CDangerObject* m_selected;
+	u32 m_selected_index;
 	u32 m_time_line;
 	void rebuild_object_index();
 

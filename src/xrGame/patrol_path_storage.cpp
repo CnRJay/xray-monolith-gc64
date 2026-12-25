@@ -104,6 +104,8 @@ void CPatrolPathStorage::load(IReader& stream)
 	u32 size = chunk->r_u32();
 	chunk->close();
 
+	for (auto& kv : m_registry)
+		xr_delete(kv.second);
 	m_registry.clear();
 	m_compiled.clear();
 
@@ -331,7 +333,7 @@ void CPatrolPathStorage::save(IWriter& stream)
 
 void CPatrolPathStorage::remove_path(shared_str patrol_name)
 {
-	m_registry.erase(patrol_name);
+	erase(patrol_name);
 }
 
 void CPatrolPathStorage::add_path(shared_str patrol_name, CPatrolPath *path)

@@ -166,7 +166,9 @@ bool object::inside(Fvector const& position) const
 		{
 		case 0:
 			{
-				if ((*i).data.sphere.P.distance_to(position) <= (*i).data.sphere.R)
+				Fvector center;
+				XFORM().transform_tiny(center, (*i).data.sphere.P);
+				if (center.distance_to(position) <= (*i).data.sphere.R)
 					return (true);
 
 				continue;
@@ -196,19 +198,19 @@ bool object::inside(Fvector const& position) const
 				matrix.transform_tiny(B[7], A);
 
 				plane.build(B[0], B[3], B[5]);
-				if (plane.classify(position) <= 0.f) return (true);
+				if (plane.classify(position) > 0.f) continue;
 				plane.build(B[1], B[2], B[3]);
-				if (plane.classify(position) <= 0.f) return (true);
+				if (plane.classify(position) > 0.f) continue;
 				plane.build(B[6], B[5], B[4]);
-				if (plane.classify(position) <= 0.f) return (true);
+				if (plane.classify(position) > 0.f) continue;
 				plane.build(B[4], B[2], B[1]);
-				if (plane.classify(position) <= 0.f) return (true);
+				if (plane.classify(position) > 0.f) continue;
 				plane.build(B[3], B[2], B[4]);
-				if (plane.classify(position) <= 0.f) return (true);
+				if (plane.classify(position) > 0.f) continue;
 				plane.build(B[1], B[0], B[6]);
-				if (plane.classify(position) <= 0.f) return (true);
+				if (plane.classify(position) > 0.f) continue;
 
-				continue;
+				return (true);
 			}
 		default: NODEFAULT;
 		}

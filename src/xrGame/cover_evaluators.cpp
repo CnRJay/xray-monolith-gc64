@@ -255,7 +255,7 @@ void CCoverEvaluatorBest::evaluate_smart_cover(smart_cover::cover const* smart_c
 #if 0
 	return;
 #else
-	if (!m_can_use_smart_covers)
+	if (!m_can_use_smart_covers || !m_stalker || fis_zero(weight))
 		return;
 
 	float value;
@@ -400,6 +400,8 @@ void CCoverEvaluatorAmbush::evaluate_cover(const CCoverPoint* cover_point, float
 	float low_cover_from_myself = ai().level_graph().low_cover_in_direction(y, cover_point->level_vertex_id());
 	float cover_from_myself = _min(high_cover_from_myself, low_cover_from_myself);
 
+	if (fis_zero(cover_from_myself))
+		return;
 	float value = cover_from_enemy / cover_from_myself;
 	if (value >= m_best_value)
 		return;
