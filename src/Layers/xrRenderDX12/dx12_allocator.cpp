@@ -409,6 +409,12 @@ namespace xrDX12
 	// ========================================================================
 	// CDx12TransientHeap
 	// ========================================================================
+	CDx12TransientHeap::~CDx12TransientHeap()
+	{
+		auto& dev = CDx12Device::Instance();
+		Destroy(dev.IsCreated() ? dev.GetCurrentFrameFenceTarget() : 0);
+	}
+
 	bool CDx12TransientHeap::Create(const char* name, uint64_t sizeBytes, D3D12_HEAP_FLAGS flags)
 	{
 		auto& dev = CDx12Device::Instance();

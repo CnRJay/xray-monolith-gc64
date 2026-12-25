@@ -24,6 +24,7 @@ namespace xrDX12
 	{
 	public:
 		static constexpr uint32_t kMaxRtvs     = 8;
+		static constexpr uint32_t kMaxVbSlots  = 4;
 		static constexpr uint32_t kMaxCbvs     = 14;
 		static constexpr uint32_t kMaxPsSrvs   = 128;
 		static constexpr uint32_t kMaxStageSrvs = 16;
@@ -147,6 +148,7 @@ namespace xrDX12
 
 		bool PrepareGraphicsDraw(D3D12_PRIMITIVE_TOPOLOGY topo);
 		bool PrepareComputeModCompat(const CDx12ShaderModule* cs);
+		void RebindActiveRenderTargets(ID3D12GraphicsCommandList* cmd);
 		static D3D12_PRIMITIVE_TOPOLOGY_TYPE TopologyToType(D3D12_PRIMITIVE_TOPOLOGY topo);
 
 		// Null descriptors for unbound ModCompat table entries
@@ -197,6 +199,9 @@ namespace xrDX12
 		DXGI_FORMAT                           m_dsvFormat = DXGI_FORMAT_D24_UNORM_S8_UINT;
 		CDx12RenderTarget*                    m_activeRtvs[kMaxRtvs]{};
 		CDx12RenderTarget*                    m_activeDepthRt = nullptr;
+		bool                                  m_activeSwapchainRtv0 = false;
+		bool                                  m_activeSwapchainDsv = false;
+		bool                                  m_rtDirty = false;
 		uint32_t                              m_rtWidth = 1;
 		uint32_t                              m_rtHeight = 1;
 
@@ -233,9 +238,9 @@ namespace xrDX12
 		float          m_blendFactor[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 		bool           m_blendFactorDirty = false;
 
-		D3D12_VERTEX_BUFFER_VIEW m_cachedVbv{};
+		D3D12_VERTEX_BUFFER_VIEW m_cachedVbv[kMaxVbSlots]{};
 		D3D12_INDEX_BUFFER_VIEW  m_cachedIbv{};
-		bool                     m_hasCachedVbv = false;
+		bool                     m_hasCachedVbv[kMaxVbSlots]{};
 		bool                     m_hasCachedIbv = false;
 		bool                     m_iaDirty = false;
 

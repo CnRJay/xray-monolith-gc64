@@ -24,6 +24,7 @@ namespace
 	{
 		u64  fence = 0;
 		u64  frame = 0;
+		u32  frameSlot = 0;
 		u16  gen = 1;
 		bool inUse = false;
 		bool open = false;
@@ -118,30 +119,58 @@ namespace
 
 		void DestroyLocked()
 		{
+			auto& dev = xrDX12::CDx12Device::Instance();
+			const bool deferInFlight = dev.IsCreated() && dev.IsFrameActive();
 			if (readbackBuf && mapped)
 			{
-				auto& dev = xrDX12::CDx12Device::Instance();
-				if (dev.IsCreated() && !dev.IsFrameActive())
+				if (dev.IsCreated() && !deferInFlight)
 					dev.FlushAllQueues();
 				D3D12_RANGE writtenRange{ 0, 0 };
 				readbackBuf->Unmap(0, &writtenRange);
 			}
 			mapped = nullptr;
-			readbackBuf.Reset();
-			queryHeap.Reset();
+			if (deferInFlight)
+			{
+				const uint64_t retireFence = dev.GetCurrentFrameFenceTarget();
+				if (readbackBuf)
+					xrDX12::CDx12Allocator::Instance().DeferReleaseObject(readbackBuf.Detach(), retireFence);
+				if (queryHeap)
+					xrDX12::CDx12Allocator::Instance().DeferReleaseObject(queryHeap.Detach(), retireFence);
+			}
+			else
+			{
+				readbackBuf.Reset();
+				queryHeap.Reset();
+			}
 			capacity = 0;
 			slots.clear();
 			freeList.clear();
 		}
 
-		void ReclaimOrphansLocked(u64 safeFence, u64 curFrame, bool forceAllCompleted)
+		static bool IsSlotCompleted(const SOccqSlot& s, const xrDX12::CDx12Device& dev, u64 safeFence, u64 curFrame, u64& outWaitFence)
+		{
+			outWaitFence = s.fence;
+			if (dev.IsFrameActive() && s.frame == curFrame)
+				return false;
+			if (curFrame >= s.frame && (curFrame - s.frame) < xrDX12::kMaxFramesInFlight)
+			{
+				const u64 slotFence = dev.GetFrameSlotFence(s.frameSlot);
+				if (slotFence > outWaitFence)
+					outWaitFence = slotFence;
+			}
+			return safeFence >= s.fence && dev.GetCompletedFence(xrDX12::EQueueType::Direct) >= outWaitFence;
+		}
+
+		void ReclaimOrphansLocked(const xrDX12::CDx12Device& dev, u64 safeFence, u64 curFrame, bool forceAllCompleted)
 		{
 			for (u32 i = 0; i < capacity; ++i)
 			{
 				SOccqSlot& s = slots[i];
 				if (!s.inUse || s.open)
 					continue;
-				if (safeFence >= s.fence && (forceAllCompleted || (curFrame > s.frame + kOrphanFrameThreshold)))
+				u64 waitFence = 0;
+				if (IsSlotCompleted(s, dev, safeFence, curFrame, waitFence) &&
+					(forceAllCompleted || (curFrame > s.frame + kOrphanFrameThreshold)))
 				{
 					s.inUse = false;
 					s.gen = NextGen(s.gen);
@@ -177,6 +206,12 @@ void R_occlusion::occq_create(u32 limit)
 
 void R_occlusion::occq_destroy()
 {
+	++m_epoch;
+	for (light* L : RImplementation.v_all_lights)
+	{
+		if (L)
+			L->vis.r4_queries.clear();
+	}
 	enabled = FALSE;
 	auto& p = GetOccqPool();
 	std::lock_guard<std::mutex> lock(p.mutex);
@@ -212,9 +247,9 @@ u32 R_occlusion::occq_begin(u32& ID)
 	const u64 curFrame = dev.GetGlobalFrameNumber();
 
 	if (p.freeList.empty())
-		p.ReclaimOrphansLocked(safeFence, curFrame, false);
+		p.ReclaimOrphansLocked(dev, safeFence, curFrame, false);
 	if (p.freeList.empty())
-		p.ReclaimOrphansLocked(safeFence, curFrame, true);
+		p.ReclaimOrphansLocked(dev, safeFence, curFrame, true);
 	if (p.freeList.empty())
 	{
 		if (occq_debug && (Device.dwFrame % 40 == 0))
@@ -229,6 +264,7 @@ u32 R_occlusion::occq_begin(u32& ID)
 	s.inUse = true;
 	s.open = true;
 	s.frame = curFrame;
+	s.frameSlot = dev.GetFrameIndex();
 	s.fence = 0;
 
 	ID = CDx12OccqPool::MakeHandle(s.gen, slotIdx);
@@ -267,6 +303,8 @@ void R_occlusion::occq_end(u32& ID)
 		cmd->ResolveQueryData(p.queryHeap.Get(), D3D12_QUERY_TYPE_OCCLUSION, slotIdx, 1,
 			p.readbackBuf.Get(), UINT64(slotIdx) * sizeof(u64));
 		s.open = false;
+		s.frame = dev.GetGlobalFrameNumber();
+		s.frameSlot = dev.GetFrameIndex();
 		s.fence = dev.GetCurrentFrameFenceTarget();
 	}
 	else
@@ -298,7 +336,9 @@ R_occlusion::occq_try_result R_occlusion::occq_try_get(u32 ID)
 		return { true, 1000 };
 
 	const u64 safeFence = dev.GetSafeReclaimFence();
-	if (safeFence < s.fence)
+	const u64 curFrame = dev.GetGlobalFrameNumber();
+	u64 waitFence = 0;
+	if (!CDx12OccqPool::IsSlotCompleted(s, dev, safeFence, curFrame, waitFence))
 		return { false, 0 };
 
 	const u64 fragments = p.mapped[slotIdx];
@@ -341,8 +381,11 @@ R_occlusion::occq_result R_occlusion::occq_get(u32& ID)
 			ID = iInvalidHandle;
 			return 1000;
 		}
-		targetFence = s.fence;
-		if (dev.GetSafeReclaimFence() >= targetFence)
+		// Never deadlock waiting for the currently open (unsubmitted) frame's fence!
+		const u64 curFrame = dev.GetGlobalFrameNumber();
+		const u64 safeFence = dev.GetSafeReclaimFence();
+		u64 waitFence = s.fence;
+		if (CDx12OccqPool::IsSlotCompleted(s, dev, safeFence, curFrame, waitFence))
 		{
 			const u64 fragments = p.mapped[slotIdx];
 			s.inUse = false;
@@ -353,12 +396,12 @@ R_occlusion::occq_result R_occlusion::occq_get(u32& ID)
 			ID = iInvalidHandle;
 			return fragments;
 		}
-		// Never deadlock waiting for the currently open (unsubmitted) frame's fence!
-		if (dev.IsFrameActive() && targetFence >= dev.GetCurrentFrameFenceTarget())
+		if (dev.IsFrameActive() && s.frame == curFrame)
 		{
 			ID = iInvalidHandle;
 			return 1000;
 		}
+		targetFence = waitFence;
 	}
 
 	dev.WaitForCpu(xrDX12::EQueueType::Direct, targetFence);
@@ -392,7 +435,9 @@ void R_occlusion::occq_close(u32& ID)
 	if (slotIdx < p.capacity)
 	{
 		SOccqSlot& s = p.slots[slotIdx];
-		if (s.inUse && !s.open && s.gen == gen && dev.GetSafeReclaimFence() >= s.fence)
+		u64 waitFence = 0;
+		if (s.inUse && !s.open && s.gen == gen &&
+			CDx12OccqPool::IsSlotCompleted(s, dev, dev.GetSafeReclaimFence(), dev.GetGlobalFrameNumber(), waitFence))
 		{
 			s.inUse = false;
 			s.gen = CDx12OccqPool::NextGen(s.gen);
@@ -409,7 +454,7 @@ void R_occlusion::occq_refresh()
 	auto& dev = xrDX12::CDx12Device::Instance();
 	auto& p = GetOccqPool();
 	std::lock_guard<std::mutex> lock(p.mutex);
-	p.ReclaimOrphansLocked(dev.GetSafeReclaimFence(), dev.GetGlobalFrameNumber(), true);
+	p.ReclaimOrphansLocked(dev, dev.GetSafeReclaimFence(), dev.GetGlobalFrameNumber(), true);
 }
 
 void R_occlusion::occq_stats()

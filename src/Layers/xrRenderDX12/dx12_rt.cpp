@@ -14,7 +14,8 @@ namespace xrDX12
 {
 	CDx12RenderTarget::~CDx12RenderTarget()
 	{
-		Destroy(0);
+		auto& dev = CDx12Device::Instance();
+		Destroy(dev.IsCreated() ? dev.GetCurrentFrameFenceTarget() : 0);
 	}
 
 	uint32_t CDx12RenderTarget::Release()
@@ -93,7 +94,7 @@ namespace xrDX12
 			return false;
 
 		auto& dev = CDx12Device::Instance();
-		Destroy((m_alloc.IsValid() && dev.IsCreated() && dev.IsFrameActive()) ? dev.GetCurrentFrameFenceTarget() : 0);
+		Destroy((m_alloc.IsValid() && dev.IsCreated()) ? dev.GetCurrentFrameFenceTarget() : 0);
 		m_name = name ? name : "RT_Color";
 
 		ID3D12Device* d3d = dev.GetDevice();
@@ -229,7 +230,7 @@ namespace xrDX12
 			return false;
 
 		auto& dev = CDx12Device::Instance();
-		Destroy((m_alloc.IsValid() && dev.IsCreated() && dev.IsFrameActive()) ? dev.GetCurrentFrameFenceTarget() : 0);
+		Destroy((m_alloc.IsValid() && dev.IsCreated()) ? dev.GetCurrentFrameFenceTarget() : 0);
 		m_name = name ? name : "RT_Color3D";
 
 		ID3D12Device* d3d = dev.GetDevice();
@@ -308,7 +309,7 @@ namespace xrDX12
 			return false;
 
 		auto& dev = CDx12Device::Instance();
-		Destroy((m_alloc.IsValid() && dev.IsCreated() && dev.IsFrameActive()) ? dev.GetCurrentFrameFenceTarget() : 0);
+		Destroy((m_alloc.IsValid() && dev.IsCreated()) ? dev.GetCurrentFrameFenceTarget() : 0);
 		m_name = name ? name : "RT_Depth";
 
 		ID3D12Device* d3d = dev.GetDevice();

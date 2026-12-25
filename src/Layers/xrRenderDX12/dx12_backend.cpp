@@ -129,7 +129,9 @@ namespace xrDX12
 		m_psoDirty = true;
 		m_viewportDirty = true;
 		m_scissorDirty = true;
-		m_hasCachedVbv = false;
+		m_blendFactorDirty = true;
+		for (uint32_t i = 0; i < kMaxVbSlots; ++i)
+			m_hasCachedVbv[i] = false;
 		m_hasCachedIbv = false;
 		m_iaDirty = false;
 		for (uint32_t s = 0; s < kNumStages; ++s)
@@ -153,6 +155,8 @@ namespace xrDX12
 		m_psoDirty = true;
 		m_viewportDirty = true;
 		m_scissorDirty = true;
+		m_blendFactorDirty = true;
+		m_rtDirty = true;
 		m_iaDirty = true;
 		m_boundPsSrvCount = m_boundVsSrvCount = m_boundGsSrvCount = m_boundDsSrvCount = 0;
 		for (uint32_t s = 0; s < kNumStages; ++s)
@@ -198,6 +202,8 @@ namespace xrDX12
 			m_activeRtvs[i] = nullptr;
 		}
 		m_activeDepthRt = nullptr;
+		m_activeSwapchainRtv0 = true;
+		m_activeSwapchainDsv = true;
 		m_rtvFormats[0] = dev.GetBackBufferFormat();
 		m_dsvFormat = dev.GetDepthFormat();
 		m_rtWidth = dev.GetWidth();
@@ -209,7 +215,14 @@ namespace xrDX12
 		m_psoDirty = true;
 
 		if (dev.IsFrameActive())
+		{
 			dev.BindBackBuffer();
+			m_rtDirty = false;
+		}
+		else
+		{
+			m_rtDirty = true;
+		}
 	}
 
 	void CDx12Backend::SetRenderTargets(uint32_t count, CDx12RenderTarget* const* colorRts, CDx12RenderTarget* depthRt,
@@ -312,6 +325,9 @@ namespace xrDX12
 		}
 
 		m_numRtvs = validRtvs;
+		m_activeSwapchainRtv0 = (validRtvs > 0 && includeSwapchainBackbufferAtSlot0);
+		m_activeSwapchainDsv = useSwapchainDepth;
+		m_rtDirty = false;
 		m_psoDirty = true;
 
 		dev.FlushBarriers(cmd);
@@ -489,16 +505,46 @@ namespace xrDX12
 		}
 	}
 
+	void CDx12Backend::RebindActiveRenderTargets(ID3D12GraphicsCommandList* cmd)
+	{
+		if (!cmd || !m_rtDirty)
+			return;
+		auto& dev = CDx12Device::Instance();
+		D3D12_CPU_DESCRIPTOR_HANDLE rtvHandles[kMaxRtvs]{};
+		uint32_t validRtvs = 0;
+		for (uint32_t i = 0; i < m_numRtvs && i < kMaxRtvs; ++i)
+		{
+			if (i == 0 && m_activeSwapchainRtv0)
+				rtvHandles[validRtvs++] = dev.GetCurrentBackBufferRtv();
+			else if (m_activeRtvs[i] && m_activeRtvs[i]->IsValid())
+				rtvHandles[validRtvs++] = m_activeRtvs[i]->GetRtvHandle();
+		}
+		D3D12_CPU_DESCRIPTOR_HANDLE dsvHandle{};
+		const D3D12_CPU_DESCRIPTOR_HANDLE* pDsv = nullptr;
+		if (m_activeSwapchainDsv)
+		{
+			dsvHandle = dev.GetDepthDsv();
+			pDsv = &dsvHandle;
+		}
+		else if (m_activeDepthRt && m_activeDepthRt->IsValid())
+		{
+			dsvHandle = m_activeDepthRt->GetDsvHandle();
+			pDsv = &dsvHandle;
+		}
+		cmd->OMSetRenderTargets(validRtvs, validRtvs > 0 ? rtvHandles : nullptr, FALSE, pDsv);
+		m_rtDirty = false;
+	}
+
 	void CDx12Backend::SetVertexBuffer(uint32_t slot, D3D12_GPU_VIRTUAL_ADDRESS gpuAddr, uint32_t sizeBytes, uint32_t strideBytes)
 	{
 		D3D12_VERTEX_BUFFER_VIEW vbv{};
 		vbv.BufferLocation = gpuAddr;
 		vbv.SizeInBytes = sizeBytes;
 		vbv.StrideInBytes = strideBytes;
-		if (slot == 0)
+		if (slot < kMaxVbSlots)
 		{
-			m_cachedVbv = vbv;
-			m_hasCachedVbv = (gpuAddr != 0 && sizeBytes > 0);
+			m_cachedVbv[slot] = vbv;
+			m_hasCachedVbv[slot] = (gpuAddr != 0 && sizeBytes > 0);
 		}
 		ID3D12GraphicsCommandList* cmd = CDx12Device::Instance().GetCommandList();
 		if (!cmd || !CDx12Device::Instance().IsFrameActive())
@@ -754,6 +800,8 @@ namespace xrDX12
 			if (m_activeRtvs[r])
 				m_activeRtvs[r]->TransitionTo(cmd, EResourceState::RenderTarget);
 		}
+		if (m_activeSwapchainDsv)
+			dev.EnsureMainDepthWrite();
 		if (m_activeDepthRt)
 			m_activeDepthRt->TransitionTo(cmd, EResourceState::DepthWrite);
 
@@ -807,8 +855,19 @@ namespace xrDX12
 			const uint32_t gsReqSrv = std::min<uint32_t>(m_gs->GetRequiredSrvSlots(), kMaxStageSrvs);
 			for (uint32_t i = 0; i < gsReqSrv; ++i)
 			{
-				if (m_gsSrvRts[i] && !isActiveTarget(m_gsSrvRts[i]))
-					m_gsSrvRts[i]->TransitionTo(cmd, m_gsSrvRts[i]->IsDepth() ? EResourceState::DepthRead : EResourceState::ShaderResourceAll);
+				if (m_gsSrvRts[i])
+				{
+					if (isActiveTarget(m_gsSrvRts[i]))
+					{
+						m_gsSrvs[i] = {};
+						m_gsSrvRts[i] = nullptr;
+						m_gsSrvDirty = true;
+					}
+					else
+					{
+						m_gsSrvRts[i]->TransitionTo(cmd, m_gsSrvRts[i]->IsDepth() ? EResourceState::DepthRead : EResourceState::ShaderResourceAll);
+					}
+				}
 			}
 		}
 		if (m_ds && m_ds->IsValid())
@@ -816,13 +875,27 @@ namespace xrDX12
 			const uint32_t dsReqSrv = std::min<uint32_t>(m_ds->GetRequiredSrvSlots(), kMaxStageSrvs);
 			for (uint32_t i = 0; i < dsReqSrv; ++i)
 			{
-				if (m_dsSrvRts[i] && !isActiveTarget(m_dsSrvRts[i]))
-					m_dsSrvRts[i]->TransitionTo(cmd, m_dsSrvRts[i]->IsDepth() ? EResourceState::DepthRead : EResourceState::ShaderResourceAll);
+				if (m_dsSrvRts[i])
+				{
+					if (isActiveTarget(m_dsSrvRts[i]))
+					{
+						m_dsSrvs[i] = {};
+						m_dsSrvRts[i] = nullptr;
+						m_dsSrvDirty = true;
+					}
+					else
+					{
+						m_dsSrvRts[i]->TransitionTo(cmd, m_dsSrvRts[i]->IsDepth() ? EResourceState::DepthRead : EResourceState::ShaderResourceAll);
+					}
+				}
 			}
 		}
 
 		// Flush all queued SRV transitions in a single batched/Enhanced barrier call
 		dev.FlushBarriers(cmd);
+
+		// Restore OM render targets after any command-list reset/split
+		RebindActiveRenderTargets(cmd);
 
 		// 2. Bind ModCompat Root Signature if changed
 		if (m_boundRootSig != rs)
@@ -845,8 +918,11 @@ namespace xrDX12
 		// Restore cached IA VB/IB and viewport/scissor if UI/ImGui/Compute touched the command list
 		if (m_iaDirty)
 		{
-			if (m_hasCachedVbv)
-				cmd->IASetVertexBuffers(0, 1, &m_cachedVbv);
+			for (uint32_t slot = 0; slot < kMaxVbSlots; ++slot)
+			{
+				if (m_hasCachedVbv[slot])
+					cmd->IASetVertexBuffers(slot, 1, &m_cachedVbv[slot]);
+			}
 			if (m_hasCachedIbv)
 				cmd->IASetIndexBuffer(&m_cachedIbv);
 			m_iaDirty = false;
@@ -959,16 +1035,16 @@ namespace xrDX12
 		// 4. Per-stage CBVs:
 		//    VS/PS b0 & b1 use direct Root CBVs (0 descriptor heap slots, 0 CreateConstantBufferView calls!).
 		//    Secondary b2..b13 tables are only allocated if the shader actually declares >= 3 CBVs.
-		auto bindHotStageCbvs = [&](EShaderStage stage, UINT rootB0, UINT rootB1, UINT rootHiTable, const CDx12ShaderModule* mod)
+		auto bindHotStageCbvs = [&](EShaderStage stage, UINT rootB0, UINT rootB1, UINT rootHiTable, const CDx12ShaderModule* mod) -> bool
 		{
 			const uint32_t s = static_cast<uint32_t>(stage);
 			if (!mod)
-				return;
+				return true;
 			const uint32_t req = mod->GetRequiredCbvSlots();
 			if (req == 0)
-				return;
+				return true;
 			if (!m_cbvDirty[s] && m_boundCbvCount[s] >= req)
-				return;
+				return true;
 			if (req >= 1)
 			{
 				const D3D12_GPU_VIRTUAL_ADDRESS a0 = (m_cbvs[s][0].addr != 0 && m_cbvs[s][0].size > 0) ? m_cbvs[s][0].addr : nullCbvAddr;
@@ -991,53 +1067,16 @@ namespace xrDX12
 			{
 				const uint32_t hiCount = std::min<uint32_t>(req - 2, kMaxCbvs - 2);
 				SDescriptorSlice slice = srvHeap.AllocateFrameTable(frameSlot, hiCount);
-				if (slice.IsValid())
+				if (!slice.IsValid())
+					return false;
+				for (uint32_t i = 0; i < hiCount; ++i)
 				{
-					for (uint32_t i = 0; i < hiCount; ++i)
-					{
-						const uint32_t slot = i + 2;
-						D3D12_CONSTANT_BUFFER_VIEW_DESC cv{};
-						if (m_cbvs[s][slot].addr != 0 && m_cbvs[s][slot].size > 0)
-						{
-							cv.BufferLocation = m_cbvs[s][slot].addr;
-							cv.SizeInBytes = m_cbvs[s][slot].size;
-						}
-						else
-						{
-							cv.BufferLocation = nullCbvAddr;
-							cv.SizeInBytes = 256;
-						}
-						D3D12_CPU_DESCRIPTOR_HANDLE dst = slice.cpuStart;
-						dst.ptr += SIZE_T(i) * srvInc;
-						d3d->CreateConstantBufferView(&cv, dst);
-					}
-					cmd->SetGraphicsRootDescriptorTable(rootHiTable, slice.gpuStart);
-				}
-			}
-			m_boundCbvCount[s] = req;
-			m_cbvDirty[s] = false;
-		};
-
-		auto bindFullStageCbvTable = [&](EShaderStage stage, UINT rootParamIdx, const CDx12ShaderModule* mod)
-		{
-			const uint32_t s = static_cast<uint32_t>(stage);
-			if (!mod)
-				return;
-			const uint32_t req = std::min<uint32_t>(mod->GetRequiredCbvSlots(), kMaxCbvs);
-			if (req == 0)
-				return;
-			if (!m_cbvDirty[s] && m_boundCbvCount[s] >= req)
-				return;
-			SDescriptorSlice slice = srvHeap.AllocateFrameTable(frameSlot, req);
-			if (slice.IsValid())
-			{
-				for (uint32_t i = 0; i < req; ++i)
-				{
+					const uint32_t slot = i + 2;
 					D3D12_CONSTANT_BUFFER_VIEW_DESC cv{};
-					if (m_cbvs[s][i].addr != 0 && m_cbvs[s][i].size > 0)
+					if (m_cbvs[s][slot].addr != 0 && m_cbvs[s][slot].size > 0)
 					{
-						cv.BufferLocation = m_cbvs[s][i].addr;
-						cv.SizeInBytes = m_cbvs[s][i].size;
+						cv.BufferLocation = m_cbvs[s][slot].addr;
+						cv.SizeInBytes = m_cbvs[s][slot].size;
 					}
 					else
 					{
@@ -1048,54 +1087,93 @@ namespace xrDX12
 					dst.ptr += SIZE_T(i) * srvInc;
 					d3d->CreateConstantBufferView(&cv, dst);
 				}
-				cmd->SetGraphicsRootDescriptorTable(rootParamIdx, slice.gpuStart);
-				m_boundCbvCount[s] = req;
-				m_cbvDirty[s] = false;
+				cmd->SetGraphicsRootDescriptorTable(rootHiTable, slice.gpuStart);
 			}
+			m_boundCbvCount[s] = req;
+			m_cbvDirty[s] = false;
+			return true;
 		};
 
-		bindHotStageCbvs(EShaderStage::Vertex, 0, 1, 2, m_vs);
-		bindHotStageCbvs(EShaderStage::Pixel,  3, 4, 5, hasPs ? m_ps : nullptr);
-		bindFullStageCbvTable(EShaderStage::Geometry, 6, hasGs ? m_gs : nullptr);
-		bindFullStageCbvTable(EShaderStage::Hull,     7, hasHs ? m_hs : nullptr);
-		bindFullStageCbvTable(EShaderStage::Domain,   8, hasDs ? m_ds : nullptr);
+		auto bindFullStageCbvTable = [&](EShaderStage stage, UINT rootParamIdx, const CDx12ShaderModule* mod) -> bool
+		{
+			const uint32_t s = static_cast<uint32_t>(stage);
+			if (!mod)
+				return true;
+			const uint32_t req = std::min<uint32_t>(mod->GetRequiredCbvSlots(), kMaxCbvs);
+			if (req == 0)
+				return true;
+			if (!m_cbvDirty[s] && m_boundCbvCount[s] >= req)
+				return true;
+			SDescriptorSlice slice = srvHeap.AllocateFrameTable(frameSlot, req);
+			if (!slice.IsValid())
+				return false;
+			for (uint32_t i = 0; i < req; ++i)
+			{
+				D3D12_CONSTANT_BUFFER_VIEW_DESC cv{};
+				if (m_cbvs[s][i].addr != 0 && m_cbvs[s][i].size > 0)
+				{
+					cv.BufferLocation = m_cbvs[s][i].addr;
+					cv.SizeInBytes = m_cbvs[s][i].size;
+				}
+				else
+				{
+					cv.BufferLocation = nullCbvAddr;
+					cv.SizeInBytes = 256;
+				}
+				D3D12_CPU_DESCRIPTOR_HANDLE dst = slice.cpuStart;
+				dst.ptr += SIZE_T(i) * srvInc;
+				d3d->CreateConstantBufferView(&cv, dst);
+			}
+			cmd->SetGraphicsRootDescriptorTable(rootParamIdx, slice.gpuStart);
+			m_boundCbvCount[s] = req;
+			m_cbvDirty[s] = false;
+			return true;
+		};
+
+		if (!bindHotStageCbvs(EShaderStage::Vertex, 0, 1, 2, m_vs) ||
+			!bindHotStageCbvs(EShaderStage::Pixel,  3, 4, 5, hasPs ? m_ps : nullptr) ||
+			!bindFullStageCbvTable(EShaderStage::Geometry, 6, hasGs ? m_gs : nullptr) ||
+			!bindFullStageCbvTable(EShaderStage::Hull,     7, hasHs ? m_hs : nullptr) ||
+			!bindFullStageCbvTable(EShaderStage::Domain,   8, hasDs ? m_ds : nullptr))
+			return false;
 
 		// 5. Compact per-stage SRV tables (Root Params 9..12):
 		//    Allocates & copies ONLY the exact register span statically referenced by the shader!
 		auto stageSrvTable = [&](const SDescriptorIndex* srvs, uint32_t maxCap, UINT rootParamIdx,
-			bool& dirty, uint32_t& boundCount, const CDx12ShaderModule* mod)
+			bool& dirty, uint32_t& boundCount, const CDx12ShaderModule* mod) -> bool
 		{
 			if (!mod)
-				return;
+				return true;
 			const uint32_t req = std::min<uint32_t>(mod->GetRequiredSrvSlots(), maxCap);
 			if (req == 0)
-				return;
+				return true;
 			if (!dirty && boundCount >= req)
-				return;
+				return true;
 
 			SDescriptorSlice slice = srvHeap.AllocateFrameTable(frameSlot, req);
-			if (slice.IsValid())
+			if (!slice.IsValid())
+				return false;
+			D3D12_CPU_DESCRIPTOR_HANDLE srcHandles[kMaxPsSrvs];
+			UINT srcSizes[kMaxPsSrvs];
+			for (uint32_t i = 0; i < req; ++i)
 			{
-				D3D12_CPU_DESCRIPTOR_HANDLE srcHandles[kMaxPsSrvs];
-				UINT srcSizes[kMaxPsSrvs];
-				for (uint32_t i = 0; i < req; ++i)
-				{
-					const uint32_t srcIdx = srvs[i].IsValid() ? srvs[i].index : m_nullSrv.index;
-					srcHandles[i] = srvHeap.GetCpuMirrorHandle(srcIdx);
-					srcSizes[i] = 1;
-				}
-				UINT dstSize = req;
-				d3d->CopyDescriptors(1, &slice.cpuStart, &dstSize, req, srcHandles, srcSizes, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-				cmd->SetGraphicsRootDescriptorTable(rootParamIdx, slice.gpuStart);
-				boundCount = req;
-				dirty = false;
+				const uint32_t srcIdx = srvs[i].IsValid() ? srvs[i].index : m_nullSrv.index;
+				srcHandles[i] = srvHeap.GetCpuMirrorHandle(srcIdx);
+				srcSizes[i] = 1;
 			}
+			UINT dstSize = req;
+			d3d->CopyDescriptors(1, &slice.cpuStart, &dstSize, req, srcHandles, srcSizes, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+			cmd->SetGraphicsRootDescriptorTable(rootParamIdx, slice.gpuStart);
+			boundCount = req;
+			dirty = false;
+			return true;
 		};
 
-		stageSrvTable(m_psSrvs, kMaxPsSrvs,    9,  m_psSrvDirty, m_boundPsSrvCount, hasPs ? m_ps : nullptr);
-		stageSrvTable(m_vsSrvs, kMaxStageSrvs, 10, m_vsSrvDirty, m_boundVsSrvCount, m_vs);
-		stageSrvTable(m_gsSrvs, kMaxStageSrvs, 11, m_gsSrvDirty, m_boundGsSrvCount, hasGs ? m_gs : nullptr);
-		stageSrvTable(m_dsSrvs, kMaxStageSrvs, 12, m_dsSrvDirty, m_boundDsSrvCount, hasDs ? m_ds : nullptr);
+		if (!stageSrvTable(m_psSrvs, kMaxPsSrvs,    9,  m_psSrvDirty, m_boundPsSrvCount, hasPs ? m_ps : nullptr) ||
+			!stageSrvTable(m_vsSrvs, kMaxStageSrvs, 10, m_vsSrvDirty, m_boundVsSrvCount, m_vs) ||
+			!stageSrvTable(m_gsSrvs, kMaxStageSrvs, 11, m_gsSrvDirty, m_boundGsSrvCount, hasGs ? m_gs : nullptr) ||
+			!stageSrvTable(m_dsSrvs, kMaxStageSrvs, 12, m_dsSrvDirty, m_boundDsSrvCount, hasDs ? m_ds : nullptr))
+			return false;
 
 		// 6. Persistent hash-cached per-stage Sampler tables (Root Params 13..16)
 		//    Unconfigured sampler slots resolve by reflected HLSL sampler name (matching X-Ray's
@@ -1253,48 +1331,46 @@ namespace xrDX12
 		if (reqCbv > 0)
 		{
 			SDescriptorSlice slice = srvHeap.AllocateFrameTable(frameSlot, reqCbv);
-			if (slice.IsValid())
+			if (!slice.IsValid())
+				return false;
+			const uint32_t csIdx = static_cast<uint32_t>(EShaderStage::Compute);
+			for (uint32_t i = 0; i < reqCbv; ++i)
 			{
-				const uint32_t csIdx = static_cast<uint32_t>(EShaderStage::Compute);
-				for (uint32_t i = 0; i < reqCbv; ++i)
+				D3D12_CONSTANT_BUFFER_VIEW_DESC cv{};
+				if (m_cbvs[csIdx][i].addr != 0 && m_cbvs[csIdx][i].size > 0)
 				{
-					D3D12_CONSTANT_BUFFER_VIEW_DESC cv{};
-					if (m_cbvs[csIdx][i].addr != 0 && m_cbvs[csIdx][i].size > 0)
-					{
-						cv.BufferLocation = m_cbvs[csIdx][i].addr;
-						cv.SizeInBytes = m_cbvs[csIdx][i].size;
-					}
-					else
-					{
-						cv.BufferLocation = m_nullCbv.GetGpuAddress();
-						cv.SizeInBytes = 256;
-					}
-					D3D12_CPU_DESCRIPTOR_HANDLE dst = slice.cpuStart;
-					dst.ptr += SIZE_T(i) * srvInc;
-					d3d->CreateConstantBufferView(&cv, dst);
+					cv.BufferLocation = m_cbvs[csIdx][i].addr;
+					cv.SizeInBytes = m_cbvs[csIdx][i].size;
 				}
-				cmd->SetComputeRootDescriptorTable(0, slice.gpuStart);
+				else
+				{
+					cv.BufferLocation = m_nullCbv.GetGpuAddress();
+					cv.SizeInBytes = 256;
+				}
+				D3D12_CPU_DESCRIPTOR_HANDLE dst = slice.cpuStart;
+				dst.ptr += SIZE_T(i) * srvInc;
+				d3d->CreateConstantBufferView(&cv, dst);
 			}
+			cmd->SetComputeRootDescriptorTable(0, slice.gpuStart);
 		}
 
 		// Param 1: Compact SRV table with single batched CopyDescriptors
 		if (reqSrv > 0)
 		{
 			SDescriptorSlice slice = srvHeap.AllocateFrameTable(frameSlot, reqSrv);
-			if (slice.IsValid())
+			if (!slice.IsValid())
+				return false;
+			D3D12_CPU_DESCRIPTOR_HANDLE srcHandles[kMaxPsSrvs];
+			UINT srcSizes[kMaxPsSrvs];
+			for (uint32_t i = 0; i < reqSrv; ++i)
 			{
-				D3D12_CPU_DESCRIPTOR_HANDLE srcHandles[kMaxPsSrvs];
-				UINT srcSizes[kMaxPsSrvs];
-				for (uint32_t i = 0; i < reqSrv; ++i)
-				{
-					const uint32_t srcIdx = m_csSrvs[i].IsValid() ? m_csSrvs[i].index : m_nullSrv.index;
-					srcHandles[i] = srvHeap.GetCpuMirrorHandle(srcIdx);
-					srcSizes[i] = 1;
-				}
-				UINT dstSize = reqSrv;
-				d3d->CopyDescriptors(1, &slice.cpuStart, &dstSize, reqSrv, srcHandles, srcSizes, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-				cmd->SetComputeRootDescriptorTable(1, slice.gpuStart);
+				const uint32_t srcIdx = m_csSrvs[i].IsValid() ? m_csSrvs[i].index : m_nullSrv.index;
+				srcHandles[i] = srvHeap.GetCpuMirrorHandle(srcIdx);
+				srcSizes[i] = 1;
 			}
+			UINT dstSize = reqSrv;
+			d3d->CopyDescriptors(1, &slice.cpuStart, &dstSize, reqSrv, srcHandles, srcSizes, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+			cmd->SetComputeRootDescriptorTable(1, slice.gpuStart);
 		}
 
 		// Param 2: Hash-cached Sampler table (only when CS reflects samplers)
@@ -1328,20 +1404,19 @@ namespace xrDX12
 		if (reqUav > 0)
 		{
 			SDescriptorSlice slice = srvHeap.AllocateFrameTable(frameSlot, reqUav);
-			if (slice.IsValid())
+			if (!slice.IsValid())
+				return false;
+			D3D12_CPU_DESCRIPTOR_HANDLE srcHandles[kMaxUavs];
+			UINT srcSizes[kMaxUavs];
+			for (uint32_t i = 0; i < reqUav; ++i)
 			{
-				D3D12_CPU_DESCRIPTOR_HANDLE srcHandles[kMaxUavs];
-				UINT srcSizes[kMaxUavs];
-				for (uint32_t i = 0; i < reqUav; ++i)
-				{
-					const uint32_t srcIdx = m_uavs[i].IsValid() ? m_uavs[i].index : m_nullUav.index;
-					srcHandles[i] = srvHeap.GetCpuMirrorHandle(srcIdx);
-					srcSizes[i] = 1;
-				}
-				UINT dstSize = reqUav;
-				d3d->CopyDescriptors(1, &slice.cpuStart, &dstSize, reqUav, srcHandles, srcSizes, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-				cmd->SetComputeRootDescriptorTable(3, slice.gpuStart);
+				const uint32_t srcIdx = m_uavs[i].IsValid() ? m_uavs[i].index : m_nullUav.index;
+				srcHandles[i] = srvHeap.GetCpuMirrorHandle(srcIdx);
+				srcSizes[i] = 1;
 			}
+			UINT dstSize = reqUav;
+			d3d->CopyDescriptors(1, &slice.cpuStart, &dstSize, reqUav, srcHandles, srcSizes, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+			cmd->SetComputeRootDescriptorTable(3, slice.gpuStart);
 		}
 
 		return true;
@@ -1434,6 +1509,7 @@ namespace xrDX12
 			return;
 
 		dev.FlushBarriers(cmd7);
+		RebindActiveRenderTargets(cmd7);
 
 		if (m_viewportDirty)
 		{

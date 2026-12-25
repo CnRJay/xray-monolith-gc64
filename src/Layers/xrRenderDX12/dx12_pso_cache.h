@@ -176,6 +176,7 @@ namespace xrDX12
 		std::string                                  m_cachePath;
 
 		std::mutex m_mutex;
+		std::mutex m_pipelineLibMutex;
 		std::unordered_map<SGraphicsPsoKey, Microsoft::WRL::ComPtr<ID3D12PipelineState>, SGraphicsKeyHash> m_graphicsPsos;
 		std::unordered_map<SComputePsoKey, Microsoft::WRL::ComPtr<ID3D12PipelineState>, SComputeKeyHash>   m_computePsos;
 		std::unordered_map<SMeshShaderPsoKey, Microsoft::WRL::ComPtr<ID3D12PipelineState>, SMeshKeyHash>   m_meshPsos;

@@ -123,7 +123,7 @@ namespace xrDX12
 	{
 	public:
 		CDx12TransientHeap() = default;
-		~CDx12TransientHeap() { Destroy(0); }
+		~CDx12TransientHeap();
 
 		CDx12TransientHeap(const CDx12TransientHeap&) = delete;
 		CDx12TransientHeap& operator=(const CDx12TransientHeap&) = delete;

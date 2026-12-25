@@ -148,6 +148,7 @@ namespace
 
 		bool needsRemap = false;
 		std::array<bool, kMaxRegs> usedTargetReg{};
+		std::array<uint32_t, kMaxRegs> psInSemIdx{};
 		std::vector<uint32_t> unmatchedPsRegs;
 		for (UINT i = 0; i < psSd.InputParameters; ++i)
 		{
@@ -156,6 +157,7 @@ namespace
 				continue;
 			if (pd.Register >= kMaxRegs)
 				continue;
+			psInSemIdx[pd.Register] = pd.SemanticIndex;
 			// Skip pixel-stage system-generated values not emitted by upstream stage
 			if (pd.SystemValueType == D3D_NAME_IS_FRONT_FACE ||
 				pd.SystemValueType == D3D_NAME_SAMPLE_INDEX ||
@@ -189,16 +191,18 @@ namespace
 		// update their ISGN SemanticIndex so D3D12 VS->PS signature linkage matches cleanly.
 		for (uint32_t psReg : unmatchedPsRegs)
 		{
-			bool foundInUp = false;
+			bool foundCompatibleUp = false;
+			uint32_t upSemIdx = 0;
 			for (const auto& uo : upOuts)
 			{
-				if (uo.Register == psReg)
+				if (uo.Register == psReg && uo.SystemValueType == D3D_NAME_UNDEFINED)
 				{
-					foundInUp = true;
+					foundCompatibleUp = true;
+					upSemIdx = uo.SemanticIndex;
 					break;
 				}
 			}
-			if (usedTargetReg[psReg] || !foundInUp)
+			if (usedTargetReg[psReg] || !foundCompatibleUp)
 			{
 				uint32_t fallbackReg = UINT32_MAX;
 				int32_t fallbackSemIdx = -1;
@@ -236,6 +240,11 @@ namespace
 			else
 			{
 				usedTargetReg[psReg] = true;
+				if (upSemIdx != psInSemIdx[psReg])
+				{
+					semIdxOverride[psReg] = static_cast<int32_t>(upSemIdx);
+					needsRemap = true;
+				}
 			}
 		}
 
@@ -830,29 +839,40 @@ namespace xrDX12
 
 	void CDx12PsoCache::SaveLibraryToDisk()
 	{
-		std::lock_guard<std::mutex> lock(m_mutex);
-		SaveRecipes();
-		if (!m_pipelineLib || !m_libDirty || m_cachePath.empty())
-			return;
+		std::vector<uint8_t> blob;
+		std::string cachePath;
+		{
+			std::lock_guard<std::mutex> lock(m_mutex);
+			SaveRecipes();
+			if (!m_libDirty || m_cachePath.empty())
+				return;
+			cachePath = m_cachePath;
+		}
 
-		const SIZE_T sz = m_pipelineLib->GetSerializedSize();
-		if (sz == 0)
-			return;
+		{
+			std::lock_guard<std::mutex> libLock(m_pipelineLibMutex);
+			if (!m_pipelineLib || !m_libDirty)
+				return;
 
-		std::vector<uint8_t> blob(sz);
-		if (FAILED(m_pipelineLib->Serialize(blob.data(), blob.size())))
-			return;
+			const SIZE_T sz = m_pipelineLib->GetSerializedSize();
+			if (sz == 0)
+				return;
+
+			blob.resize(sz);
+			if (FAILED(m_pipelineLib->Serialize(blob.data(), blob.size())))
+				return;
+		}
 
 		// Ensure parent directory exists
-		const size_t slash = m_cachePath.find_last_of("\\/");
+		const size_t slash = cachePath.find_last_of("\\/");
 		if (slash != std::string::npos)
 		{
-			std::string dir = m_cachePath.substr(0, slash);
+			std::string dir = cachePath.substr(0, slash);
 			CreateDirectoryA(dir.c_str(), nullptr);
 		}
 
 		FILE* f = nullptr;
-		if (fopen_s(&f, m_cachePath.c_str(), "wb") == 0 && f)
+		if (fopen_s(&f, cachePath.c_str(), "wb") == 0 && f)
 		{
 			fwrite(blob.data(), 1, blob.size(), f);
 			fclose(f);
@@ -867,6 +887,7 @@ namespace xrDX12
 		SaveLibraryToDisk();
 
 		std::lock_guard<std::mutex> lock(m_mutex);
+		std::lock_guard<std::mutex> libLock(m_pipelineLibMutex);
 		m_graphicsPsos.clear();
 		m_computePsos.clear();
 		m_meshPsos.clear();
@@ -1091,7 +1112,11 @@ namespace xrDX12
 		swprintf_s(libName, L"G_%016llX", static_cast<unsigned long long>(SGraphicsKeyHash{}(key)));
 
 		if (m_pipelineLib)
-			m_pipelineLib->LoadGraphicsPipeline(libName, &desc, IID_PPV_ARGS(&pso));
+		{
+			std::lock_guard<std::mutex> libLock(m_pipelineLibMutex);
+			if (m_pipelineLib)
+				m_pipelineLib->LoadGraphicsPipeline(libName, &desc, IID_PPV_ARGS(&pso));
+		}
 
 		if (!pso)
 		{
@@ -1250,8 +1275,12 @@ namespace xrDX12
 				}
 				return nullptr;
 			}
-			if (m_pipelineLib && SUCCEEDED(m_pipelineLib->StorePipeline(libName, pso.Get())))
-				m_libDirty = true;
+			if (m_pipelineLib)
+			{
+				std::lock_guard<std::mutex> libLock(m_pipelineLibMutex);
+				if (m_pipelineLib && SUCCEEDED(m_pipelineLib->StorePipeline(libName, pso.Get())))
+					m_libDirty = true;
+			}
 		}
 
 		std::lock_guard<std::mutex> lock(m_mutex);
@@ -1278,7 +1307,11 @@ namespace xrDX12
 		swprintf_s(libName, L"C_%016llX", static_cast<unsigned long long>(SComputeKeyHash{}(key)));
 
 		if (m_pipelineLib)
-			m_pipelineLib->LoadComputePipeline(libName, &desc, IID_PPV_ARGS(&pso));
+		{
+			std::lock_guard<std::mutex> libLock(m_pipelineLibMutex);
+			if (m_pipelineLib)
+				m_pipelineLib->LoadComputePipeline(libName, &desc, IID_PPV_ARGS(&pso));
+		}
 
 		if (!pso)
 		{
@@ -1290,8 +1323,12 @@ namespace xrDX12
 				Msg("! [DX12] CreateComputePipelineState failed: hr=0x%08X", hr);
 				return nullptr;
 			}
-			if (m_pipelineLib && SUCCEEDED(m_pipelineLib->StorePipeline(libName, pso.Get())))
-				m_libDirty = true;
+			if (m_pipelineLib)
+			{
+				std::lock_guard<std::mutex> libLock(m_pipelineLibMutex);
+				if (m_pipelineLib && SUCCEEDED(m_pipelineLib->StorePipeline(libName, pso.Get())))
+					m_libDirty = true;
+			}
 		}
 
 		std::lock_guard<std::mutex> lock(m_mutex);

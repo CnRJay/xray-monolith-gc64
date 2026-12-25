@@ -77,7 +77,10 @@ void dx10ConstantBuffer::Flush()
 	const xrDX12::SUploadSlice slice = xrDX12::CDx12Allocator::Instance().AllocateUpload(
 		dev.GetFrameIndex(), m_alignedSize, 256);
 	if (!slice.IsValid())
+	{
+		m_gpuAddr = 0;
 		return;
+	}
 
 	memcpy(slice.cpuPtr, m_pBufferData, m_alignedSize);
 	m_gpuAddr = slice.gpuAddr;

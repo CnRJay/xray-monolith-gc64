@@ -39,8 +39,19 @@ namespace xrDX12
 		bool InitFromUploadedResource(SGpuAllocation& alloc, uint32_t width, uint32_t height, uint32_t mipLevels, DXGI_FORMAT fmt);
 
 		// Zero-churn async streaming override: redirects GetActiveSrvIndex() / GetResource() to promoted hi-res texture
-		void SetStreamedOverride(const std::shared_ptr<CDx12Texture>& target) { m_streamOverride = target; }
-		const std::shared_ptr<CDx12Texture>& GetStreamedOverride() const { return m_streamOverride; }
+		void SetStreamedOverride(const std::shared_ptr<CDx12Texture>& target)
+		{
+			while (m_streamOverrideLock.test_and_set(std::memory_order_acquire)) {}
+			m_streamOverride = target;
+			m_streamOverrideLock.clear(std::memory_order_release);
+		}
+		std::shared_ptr<CDx12Texture> GetStreamedOverride() const
+		{
+			while (m_streamOverrideLock.test_and_set(std::memory_order_acquire)) {}
+			std::shared_ptr<CDx12Texture> copy = m_streamOverride;
+			m_streamOverrideLock.clear(std::memory_order_release);
+			return copy;
+		}
 
 		void Destroy(uint64_t retireFenceValue = 0);
 
@@ -62,14 +73,14 @@ namespace xrDX12
 		void VideoPlay(bool looped, uint32_t timeMs = 0xFFFFFFFFu);
 		void VideoStop();
 
-		uint32_t         GetWidth() const { return m_streamOverride ? m_streamOverride->m_width : m_width; }
-		uint32_t         GetHeight() const { return m_streamOverride ? m_streamOverride->m_height : m_height; }
-		uint32_t         GetMipLevels() const { return m_streamOverride ? m_streamOverride->m_mipLevels : m_mipLevels; }
-		DXGI_FORMAT      GetFormat() const { return m_streamOverride ? m_streamOverride->m_format : m_format; }
-		uint64_t         GetGpuAllocBytes() const { return m_streamOverride ? m_streamOverride->m_gpuAlloc.sizeBytes : m_gpuAlloc.sizeBytes; }
+		uint32_t         GetWidth() const { auto ov = GetStreamedOverride(); return ov ? ov->m_width : m_width; }
+		uint32_t         GetHeight() const { auto ov = GetStreamedOverride(); return ov ? ov->m_height : m_height; }
+		uint32_t         GetMipLevels() const { auto ov = GetStreamedOverride(); return ov ? ov->m_mipLevels : m_mipLevels; }
+		DXGI_FORMAT      GetFormat() const { auto ov = GetStreamedOverride(); return ov ? ov->m_format : m_format; }
+		uint64_t         GetGpuAllocBytes() const { auto ov = GetStreamedOverride(); return ov ? ov->m_gpuAlloc.sizeBytes : m_gpuAlloc.sizeBytes; }
 		SDescriptorIndex GetActiveSrvIndex() const;
 		SDescriptorIndex GetBaseSrvIndex() const { return m_srvIndex; }
-		ID3D12Resource*  GetResource() const { UseOnDemand(); return m_streamOverride ? m_streamOverride->m_gpuAlloc.resource : m_gpuAlloc.resource; }
+		ID3D12Resource*  GetResource() const;
 		ID3D12Resource*  GetBaseResource() const { return m_gpuAlloc.resource; }
 		bool             IsValid() const { return GetActiveSrvIndex().IsValid(); }
 
@@ -86,11 +97,12 @@ namespace xrDX12
 
 		static std::atomic<uint32_t>            s_onDemandTick;
 		std::string                             m_onDemandPath;
-		std::mutex                              m_onDemandMutex;
+		mutable std::mutex                      m_onDemandMutex;
 		std::atomic<bool>                       m_onDemandLoaded{ false };
 		std::atomic<bool>                       m_onDemandRequested{ false };
 		mutable std::atomic<uint32_t>           m_onDemandLastUse{ 0 };
 
+		mutable std::atomic_flag                m_streamOverrideLock = ATOMIC_FLAG_INIT;
 		std::shared_ptr<CDx12Texture>           m_streamOverride;
 		SGpuAllocation                          m_gpuAlloc;
 		SDescriptorIndex                        m_srvIndex;

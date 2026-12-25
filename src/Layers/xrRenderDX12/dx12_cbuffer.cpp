@@ -40,7 +40,10 @@ namespace xrDX12
 		{
 			SUploadSlice slice = CDx12Allocator::Instance().AllocateUpload(frameSlot, m_cpuData.size(), 256);
 			if (!slice.IsValid())
-				return m_lastGpuAddr;
+			{
+				m_lastGpuAddr = 0;
+				return 0;
+			}
 
 			memcpy(slice.cpuPtr, m_cpuData.data(), m_cpuData.size());
 			m_lastGpuAddr = slice.gpuAddr;

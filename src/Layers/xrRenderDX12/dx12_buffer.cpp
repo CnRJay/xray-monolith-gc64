@@ -11,7 +11,8 @@ namespace xrDX12
 {
 	CDx12Buffer::~CDx12Buffer()
 	{
-		Destroy(0);
+		auto& dev = CDx12Device::Instance();
+		Destroy(dev.IsCreated() ? dev.GetCurrentFrameFenceTarget() : 0);
 	}
 
 	uint32_t CDx12Buffer::Release()
@@ -70,9 +71,8 @@ namespace xrDX12
 		if (sizeBytes == 0)
 			return false;
 
-		Destroy(0);
-
 		auto& dev = CDx12Device::Instance();
+		Destroy((m_alloc.IsValid() && dev.IsCreated()) ? dev.GetCurrentFrameFenceTarget() : 0);
 		auto& alloc = CDx12Allocator::Instance();
 		if (!dev.IsCreated())
 			return false;
@@ -128,7 +128,8 @@ namespace xrDX12
 		if (sizeBytes == 0)
 			return false;
 
-		Destroy(0);
+		auto& dev = CDx12Device::Instance();
+		Destroy((m_alloc.IsValid() && dev.IsCreated()) ? dev.GetCurrentFrameFenceTarget() : 0);
 
 		D3D12_RESOURCE_DESC desc{};
 		desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
@@ -209,10 +210,9 @@ namespace xrDX12
 		if (elemCount == 0 || elemStride == 0)
 			return false;
 
-		Destroy(0);
-
 		const uint64_t totalBytes = uint64_t(elemCount) * elemStride;
 		auto& dev = CDx12Device::Instance();
+		Destroy((m_alloc.IsValid() && dev.IsCreated()) ? dev.GetCurrentFrameFenceTarget() : 0);
 		auto& alloc = CDx12Allocator::Instance();
 		ID3D12Device* d3d = dev.GetDevice();
 		if (!d3d)
@@ -301,7 +301,7 @@ namespace xrDX12
 			return false;
 
 		auto& dev = CDx12Device::Instance();
-		Destroy((m_alloc.IsValid() && dev.IsCreated() && dev.IsFrameActive()) ? dev.GetCurrentFrameFenceTarget() : 0);
+		Destroy((m_alloc.IsValid() && dev.IsCreated()) ? dev.GetCurrentFrameFenceTarget() : 0);
 
 		ID3D12Device* d3d = dev.GetDevice();
 		if (!d3d)

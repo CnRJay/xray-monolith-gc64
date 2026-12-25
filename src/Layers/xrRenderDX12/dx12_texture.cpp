@@ -380,11 +380,29 @@ namespace xrDX12
 		m_height = h;
 	}
 
+	ID3D12Resource* CDx12Texture::GetResource() const
+	{
+		if (auto ov = GetStreamedOverride())
+			return ov->m_gpuAlloc.resource;
+		if (!m_onDemandPath.empty())
+		{
+			UseOnDemand();
+			std::lock_guard<std::mutex> lock(m_onDemandMutex);
+			return m_onDemandLoaded.load(std::memory_order_acquire) ? m_gpuAlloc.resource : nullptr;
+		}
+		return m_gpuAlloc.resource;
+	}
+
 	SDescriptorIndex CDx12Texture::GetActiveSrvIndex() const
 	{
-		UseOnDemand();
-		if (m_streamOverride)
-			return m_streamOverride->GetActiveSrvIndex();
+		if (auto ov = GetStreamedOverride())
+			return ov->GetActiveSrvIndex();
+		if (!m_onDemandPath.empty())
+		{
+			UseOnDemand();
+			std::lock_guard<std::mutex> lock(m_onDemandMutex);
+			return m_onDemandLoaded.load(std::memory_order_acquire) ? m_srvIndex : SDescriptorIndex{};
+		}
 		if (!m_seqFrames.empty())
 		{
 			if (!m_gifDelaysMs.empty() && m_gifDelaysMs.size() == m_seqFrames.size())
@@ -475,10 +493,20 @@ namespace xrDX12
 		memcpy(static_cast<uint8_t*>(mapped) + fp.Offset, data, copyBytes);
 		staging.resource->Unmap(0, nullptr);
 
+		m_srvIndex = dev.GetSrvUavHeap().Allocate();
+		if (!m_srvIndex.IsValid())
+		{
+			staging.Reset();
+			m_gpuAlloc.Reset();
+			return false;
+		}
+
 		bool inlineOnFrame = false;
 		ID3D12GraphicsCommandList* cmd = dev.BeginUploadCommands(inlineOnFrame);
 		if (!cmd)
 		{
+			dev.GetSrvUavHeap().FreeDeferred(m_srvIndex, 0);
+			m_srvIndex = {};
 			staging.Reset();
 			m_gpuAlloc.Reset();
 			return false;
@@ -500,13 +528,6 @@ namespace xrDX12
 		dev.TransitionTexture(cmd, m_gpuAlloc.resource, EResourceState::CopyDst, EResourceState::ShaderResourceAll);
 		dev.FlushBarriers(cmd);
 		dev.EndUploadCommands(inlineOnFrame, staging, totalBytes);
-
-		m_srvIndex = dev.GetSrvUavHeap().Allocate();
-		if (!m_srvIndex.IsValid())
-		{
-			m_gpuAlloc.Reset();
-			return false;
-		}
 
 		D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
 		srv.Format = fmt;
@@ -570,10 +591,20 @@ namespace xrDX12
 			memcpy(dst + size_t(y) * fp.Footprint.RowPitch, src + size_t(y) * rowPitch, copyBytes);
 		staging.resource->Unmap(0, nullptr);
 
+		m_srvIndex = dev.GetSrvUavHeap().Allocate();
+		if (!m_srvIndex.IsValid())
+		{
+			staging.Reset();
+			m_gpuAlloc.Reset();
+			return false;
+		}
+
 		bool inlineOnFrame = false;
 		ID3D12GraphicsCommandList* cmd = dev.BeginUploadCommands(inlineOnFrame);
 		if (!cmd)
 		{
+			dev.GetSrvUavHeap().FreeDeferred(m_srvIndex, 0);
+			m_srvIndex = {};
 			staging.Reset();
 			m_gpuAlloc.Reset();
 			return false;
@@ -594,13 +625,6 @@ namespace xrDX12
 		dev.TransitionTexture(cmd, m_gpuAlloc.resource, EResourceState::CopyDst, EResourceState::ShaderResourceAll);
 		dev.FlushBarriers(cmd);
 		dev.EndUploadCommands(inlineOnFrame, staging, totalBytes);
-
-		m_srvIndex = dev.GetSrvUavHeap().Allocate();
-		if (!m_srvIndex.IsValid())
-		{
-			m_gpuAlloc.Reset();
-			return false;
-		}
 
 		D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
 		srv.Format = fmt;
@@ -670,10 +694,20 @@ namespace xrDX12
 		}
 		staging.resource->Unmap(0, nullptr);
 
+		m_srvIndex = dev.GetSrvUavHeap().Allocate();
+		if (!m_srvIndex.IsValid())
+		{
+			staging.Reset();
+			m_gpuAlloc.Reset();
+			return false;
+		}
+
 		bool inlineOnFrame = false;
 		ID3D12GraphicsCommandList* cmd = dev.BeginUploadCommands(inlineOnFrame);
 		if (!cmd)
 		{
+			dev.GetSrvUavHeap().FreeDeferred(m_srvIndex, 0);
+			m_srvIndex = {};
 			staging.Reset();
 			m_gpuAlloc.Reset();
 			return false;
@@ -694,13 +728,6 @@ namespace xrDX12
 		dev.TransitionTexture(cmd, m_gpuAlloc.resource, EResourceState::CopyDst, EResourceState::ShaderResourceAll);
 		dev.FlushBarriers(cmd);
 		dev.EndUploadCommands(inlineOnFrame, staging, totalBytes);
-
-		m_srvIndex = dev.GetSrvUavHeap().Allocate();
-		if (!m_srvIndex.IsValid())
-		{
-			m_gpuAlloc.Reset();
-			return false;
-		}
 
 		D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
 		srv.Format = fmt;
@@ -1059,10 +1086,20 @@ namespace xrDX12
 			return false;
 		}
 
+		m_srvIndex = dev.GetSrvUavHeap().Allocate();
+		if (!m_srvIndex.IsValid())
+		{
+			staging.Reset();
+			m_gpuAlloc.Reset();
+			return false;
+		}
+
 		bool inlineOnFrame = false;
 		ID3D12GraphicsCommandList* cmd = dev.BeginUploadCommands(inlineOnFrame);
 		if (!cmd)
 		{
+			dev.GetSrvUavHeap().FreeDeferred(m_srvIndex, 0);
+			m_srvIndex = {};
 			staging.Reset();
 			m_gpuAlloc.Reset();
 			return false;
@@ -1086,13 +1123,6 @@ namespace xrDX12
 		dev.TransitionTexture(cmd, m_gpuAlloc.resource, EResourceState::CopyDst, EResourceState::ShaderResourceAll);
 		dev.FlushBarriers(cmd);
 		dev.EndUploadCommands(inlineOnFrame, staging, totalBytes);
-
-		m_srvIndex = dev.GetSrvUavHeap().Allocate();
-		if (!m_srvIndex.IsValid())
-		{
-			m_gpuAlloc.Reset();
-			return false;
-		}
 
 		D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
 		srvDesc.Format = fmt;
