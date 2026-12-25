@@ -70,7 +70,8 @@ private:
 	FFVec rec_files;
 	xr_map<xr_string, size_t> m_init_scanned; // FS init only: recursively scanned folder -> archive count when its scan began
 
-	int m_iLockRescan;
+	xr_atomic_s32 m_iLockRescan;
+	xrCriticalSection m_rescan_lock;
 	void check_pathes();
 
 	files_set m_files;

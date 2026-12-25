@@ -489,31 +489,71 @@ void IReader::r_string(xr_string& dest)
 
 void IReader::r_stringZ(char* dest, u32 tgt_sz)
 {
-	char* src = (char*)data;
-	u32 sz = xr_strlen(src);
+	R_ASSERT2(dest && tgt_sz > 0, "Invalid destination buffer.");
+	if (eof())
+	{
+		dest[0] = 0;
+		return;
+	}
+	const char* src = (const char*)data + Pos;
+	const size_t remaining = (Pos < Size) ? size_t(Size - Pos) : 0;
+	const size_t sz = strnlen(src, remaining);
 	R_ASSERT2(sz < tgt_sz, "Dest string less than needed.");
-	while ((src[Pos] != 0) && (!eof())) *dest++ = src[Pos++];
-	*dest = 0;
-	Pos++;
+	const size_t copy_len = (sz < tgt_sz) ? sz : size_t(tgt_sz - 1);
+	if (copy_len)
+		CopyMemory(dest, src, copy_len);
+	dest[copy_len] = 0;
+	Pos += int(sz);
+	if (Pos < Size)
+		Pos++;
 }
 
 void IReader::r_stringZ(shared_str& dest)
 {
-	dest = (char*)(data + Pos);
-	Pos += (dest.size() + 1);
+	if (eof())
+	{
+		dest = "";
+		return;
+	}
+	const char* src = (const char*)data + Pos;
+	const size_t remaining = size_t(Size - Pos);
+	const size_t sz = strnlen(src, remaining);
+	if (sz == remaining)
+	{
+		xr_string tmp(src, sz);
+		dest = tmp.c_str();
+		Pos = Size;
+	}
+	else
+	{
+		dest = src;
+		Pos += int(sz + 1);
+	}
 }
 
 void IReader::r_stringZ(xr_string& dest)
 {
-	dest = (char*)(data + Pos);
-	Pos += int(dest.size() + 1);
+	if (eof())
+	{
+		dest.clear();
+		return;
+	}
+	const char* src = (const char*)data + Pos;
+	const size_t remaining = size_t(Size - Pos);
+	const size_t sz = strnlen(src, remaining);
+	dest.assign(src, sz);
+	Pos += int(sz);
+	if (Pos < Size)
+		Pos++;
 };
 
 void IReader::skip_stringZ()
 {
-	char* src = (char*)data;
-	while ((src[Pos] != 0) && (!eof())) Pos++;
-	Pos++;
+	const char* src = (const char*)data;
+	while (!eof() && (src[Pos] != 0))
+		Pos++;
+	if (!eof())
+		Pos++;
 };
 
 //---------------------------------------------------

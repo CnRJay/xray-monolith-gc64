@@ -137,40 +137,46 @@ u32 CStreamReader::find_chunk(u32 ID, BOOL* bCompressed)
 
 void CStreamReader::r_stringZ(shared_str& dest)
 {
-	char* dest_str = NULL;
-	u32 current_str_size = 0;
-	u8* end_str = NULL;
-	do
+	if (elapsed() == 0)
 	{
-		u8* end_ptr = m_start_pointer + m_current_window_size;
-		end_str = m_current_pointer;
-		while (end_str < end_ptr)
-		{
-			if ((*end_str == 0) && (!dest_str))
-			{
-				dest = reinterpret_cast<char*>(m_current_pointer);
-				m_current_pointer = ++end_str;
-				return;
-			}
-			else if (*end_str == 0)
-			{
-				++end_str; //copying with ending zero
-				break;
-			}
-			++end_str;
-		}
-		if (!dest_str) //first iteration
-			dest_str = static_cast<char*>(_alloca(4096));
-
-		u32 current_chunk_size = static_cast<u32>(end_ptr - m_current_pointer);
-		R_ASSERT(current_str_size + current_chunk_size <= 4096);
-
-		CopyMemory(dest_str, m_current_pointer, current_chunk_size);
-		current_str_size += current_chunk_size;
-		remap(m_current_offset_from_start + current_chunk_size);
-		VERIFY(m_current_pointer == m_start_pointer);
+		dest = "";
+		return;
 	}
-	while (*(end_str - 1) == 0);
-	dest = dest_str;
-	m_current_pointer = end_str;
+
+	const u32 rem_file = elapsed();
+	const u32 rem_window = m_current_window_size - u32(m_current_pointer - m_start_pointer);
+	const u32 avail = _min(rem_file, rem_window);
+	const u8* nul = static_cast<const u8*>(memchr(m_current_pointer, 0, avail));
+	if (nul)
+	{
+		dest = reinterpret_cast<const char*>(m_current_pointer);
+		const u32 advance_bytes = u32(nul - m_current_pointer) + 1;
+		advance(int(advance_bytes));
+		return;
+	}
+
+	xr_string buffer;
+	while (elapsed() > 0)
+	{
+		const u32 file_left = elapsed();
+		const u32 win_left = m_current_window_size - u32(m_current_pointer - m_start_pointer);
+		const u32 chunk_avail = _min(file_left, win_left);
+		if (chunk_avail == 0)
+			break;
+
+		const u8* found = static_cast<const u8*>(memchr(m_current_pointer, 0, chunk_avail));
+		if (found)
+		{
+			const u32 part_len = u32(found - m_current_pointer);
+			buffer.append(reinterpret_cast<const char*>(m_current_pointer), part_len);
+			advance(int(part_len + 1));
+			dest = buffer.c_str();
+			return;
+		}
+
+		buffer.append(reinterpret_cast<const char*>(m_current_pointer), chunk_avail);
+		advance(int(chunk_avail));
+	}
+
+	dest = buffer.c_str();
 }

@@ -24,10 +24,22 @@ public:
 		VerifyPath(fName.c_str());
 		if (exclusive)
 		{
-			int handle = _sopen(fName.c_str(),_O_WRONLY | _O_TRUNC | _O_CREAT | _O_BINARY,SH_DENYWR);
-            if (handle==-1)
-                Msg("!Can't create file: '%s'. Error: '%s'.", fName.c_str(), _sys_errlist[errno]);
-			hf = _fdopen(handle, "wb");
+			int handle = -1;
+			errno_t err = _sopen_s(&handle, fName.c_str(), _O_WRONLY | _O_TRUNC | _O_CREAT | _O_BINARY, _SH_DENYWR, _S_IREAD | _S_IWRITE);
+			if (err != 0 || handle == -1)
+			{
+				Msg("!Can't create file: '%s'. Error: '%s'.", fName.c_str(), _sys_errlist[errno]);
+				hf = nullptr;
+			}
+			else
+			{
+				hf = _fdopen(handle, "wb");
+				if (!hf)
+				{
+					_close(handle);
+					Msg("!Can't create file stream: '%s'. Error: '%s'.", fName.c_str(), _sys_errlist[errno]);
+				}
+			}
 		}
 		else
 		{

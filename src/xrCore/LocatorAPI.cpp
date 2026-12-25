@@ -225,7 +225,7 @@ CLocatorAPI::~CLocatorAPI()
 
 void CLocatorAPI::RegisterNoLock(LPCSTR name, u32 vfs, u32 crc, u32 ptr, u32 size_real, u32 size_compressed, u32 modif)
 {
-	string256 temp_file_name;
+	string_path temp_file_name;
 	xr_strcpy(temp_file_name, sizeof(temp_file_name), name);
 	xr_strlwr(temp_file_name);
 
@@ -385,7 +385,15 @@ void CLocatorAPI::LoadArchiveFromToc(archive& A, IReader* hdr, LPCSTR entrypoint
 				FS_Path* root = P->second;
 				xr_strcpy(fs_entry_point, sizeof(fs_entry_point), root->m_Path);
 			}
-			xr_strcat(fs_entry_point, sizeof(fs_entry_point), read_path.c_str() + xr_strlen(alias_name) + 1);
+			const size_t alias_len = xr_strlen(alias_name);
+			if (read_path.size() > alias_len)
+			{
+				const char* suffix = read_path.c_str() + alias_len;
+				if (*suffix == '\\' || *suffix == '/')
+					++suffix;
+				if (*suffix)
+					xr_strcat(fs_entry_point, sizeof(fs_entry_point), suffix);
+			}
 		}
 	}
 	else
@@ -1403,7 +1411,7 @@ int CLocatorAPI::file_list(FS_FileSet& dest, LPCSTR path, u32 flags, LPCSTR mask
 			LPCSTR entry_begin = entry.name + base_len;
 
 			if ((flags & FS_RootOnly) && (strstr(entry_begin, "\\") != end_symbol)) continue; // folder in folder
-			u32 fl = FS_File::flSubDir | (entry.vfs ? FS_File::flVFS : 0);
+			u32 fl = FS_File::flSubDir | (entry.vfs != 0xffffffff ? FS_File::flVFS : 0);
 			dest.insert(FS_File(entry_begin, entry.size_real, entry.modif, fl));
 		}
 	}
@@ -1804,8 +1812,8 @@ void CLocatorAPI::w_close(IWriter*& S)
 		if (bReg)
 		{
 			struct _stat st;
-			_stat(fname, &st);
-			Register(fname, 0xffffffff, 0, 0, st.st_size, st.st_size, (u32)st.st_mtime);
+			if (_stat(fname, &st) == 0)
+				Register(fname, 0xffffffff, 0, 0, st.st_size, st.st_size, (u32)st.st_mtime);
 		}
 	}
 }
@@ -1851,7 +1859,9 @@ BOOL CLocatorAPI::dir_delete(LPCSTR path, LPCSTR nm, BOOL remove_files)
 				// const char* entry_begin = entry.name+base_len;
 				if (!remove_files) return FALSE;
 				unlink(entry.name);
+				LPSTR name_to_free = LPSTR(cur_item->name);
 				m_files.erase(cur_item);
+				xr_free(name_to_free);
 			}
 			else
 			{
@@ -1859,7 +1869,9 @@ BOOL CLocatorAPI::dir_delete(LPCSTR path, LPCSTR nm, BOOL remove_files)
 			}
 		}
 	}
-	// remove folders
+	// remove folders (collect freed pointers and free after folders set is cleared)
+	xr_vector<LPSTR> folder_names_to_free;
+	folder_names_to_free.reserve(folders.size());
 	files_set::reverse_iterator r_it = folders.rbegin();
 	for (; r_it != folders.rend(); r_it++)
 	{
@@ -1867,9 +1879,17 @@ BOOL CLocatorAPI::dir_delete(LPCSTR path, LPCSTR nm, BOOL remove_files)
 		if ((*end_symbol) == '\\')
 		{
 			_rmdir(r_it->name);
-			m_files.erase(*r_it);
+			files_it fit = m_files.find(*r_it);
+			if (fit != m_files.end())
+			{
+				folder_names_to_free.push_back(LPSTR(fit->name));
+				m_files.erase(fit);
+			}
 		}
 	}
+	folders.clear();
+	for (LPSTR name_to_free : folder_names_to_free)
+		xr_free(name_to_free);
 	return TRUE;
 }
 
@@ -2076,24 +2096,32 @@ void CLocatorAPI::rescan_pathes()
 
 void CLocatorAPI::lock_rescan()
 {
-	m_iLockRescan++;
+	m_iLockRescan.fetch_add(1, std::memory_order_acq_rel);
 }
 
 void CLocatorAPI::unlock_rescan()
 {
-	m_iLockRescan--;
-	VERIFY(m_iLockRescan >= 0);
-	if ((0 == m_iLockRescan) && m_Flags.is(flNeedRescan))
-		rescan_pathes();
+	s32 prev = m_iLockRescan.fetch_sub(1, std::memory_order_acq_rel);
+	VERIFY(prev > 0);
+	if (prev == 1 && m_Flags.is(flNeedRescan))
+	{
+		xrCriticalSectionGuard g(m_rescan_lock);
+		if (m_iLockRescan.load(std::memory_order_acquire) == 0 && m_Flags.is(flNeedRescan))
+			rescan_pathes();
+	}
 }
 
 void CLocatorAPI::check_pathes()
 {
-	if (m_Flags.is(flNeedRescan) && (0 == m_iLockRescan))
+	if (m_Flags.is(flNeedRescan) && (0 == m_iLockRescan.load(std::memory_order_acquire)))
 	{
-		lock_rescan();
-		rescan_pathes();
-		unlock_rescan();
+		xrCriticalSectionGuard g(m_rescan_lock);
+		if (m_Flags.is(flNeedRescan) && (0 == m_iLockRescan.load(std::memory_order_acquire)))
+		{
+			lock_rescan();
+			rescan_pathes();
+			unlock_rescan();
+		}
 	}
 }
 
