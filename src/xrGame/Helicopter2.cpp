@@ -50,7 +50,7 @@ void CHelicopter::TurnEngineSound(bool bOn)
 void CHelicopter::StartFlame()
 {
 	if (m_pParticle)return;
-	m_pParticle = Particles::Details::Create(*m_smoke_particle,FALSE).get();
+	m_pParticle = Particles::Details::Create(*m_smoke_particle, FALSE);
 
 	Fvector zero_vector;
 	zero_vector.set(0.f, 0.f, 0.f);
@@ -68,10 +68,16 @@ void CHelicopter::UpdateHeliParticles()
 	if (m_pParticle)
 	{
 		Fvector vel;
-
-		Fvector last_pos = PositionStack.back().vPosition;
-		vel.sub(Position(), last_pos);
-		vel.mul(5.0f);
+		if (!PositionStack.empty())
+		{
+			Fvector last_pos = PositionStack.back().vPosition;
+			vel.sub(Position(), last_pos);
+			vel.mul(5.0f);
+		}
+		else
+		{
+			vel.set(0.f, 0.f, 0.f);
+		}
 
 		m_pParticle->UpdateParent(m_particleXFORM, vel);
 	}
@@ -315,12 +321,18 @@ void CHelicopter::DieHelicopter()
 		PPhysicsShell()->set_ContactCallback(ContactShotMark);
 	}
 	Fvector lin_vel;
+	if (!PositionStack.empty())
+	{
+		Fvector prev_pos = PositionStack.front().vPosition;
+		lin_vel.sub(XFORM().c, prev_pos);
 
-	Fvector prev_pos = PositionStack.front().vPosition;
-	lin_vel.sub(XFORM().c, prev_pos);
-
-	if (Device.dwTimeGlobal != PositionStack.front().dwTime)
-		lin_vel.div((Device.dwTimeGlobal - PositionStack.front().dwTime) / 1000.0f);
+		if (Device.dwTimeGlobal != PositionStack.front().dwTime)
+			lin_vel.div((Device.dwTimeGlobal - PositionStack.front().dwTime) / 1000.0f);
+	}
+	else
+	{
+		lin_vel.set(0.f, 0.f, 0.f);
+	}
 
 	lin_vel.mul(m_death_lin_vel_k);
 	PPhysicsShell()->set_LinearVel(lin_vel);

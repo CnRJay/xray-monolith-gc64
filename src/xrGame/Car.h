@@ -772,7 +772,7 @@ public:
     CCarDrone
 ----------------------------------------------------------------------------------------------------*/
 private:
-    CCarDrone* m_car_drone;
+    CCarDrone* m_car_drone = nullptr;
     void CCarDrone_OnKeyboardPress(int dik);
     void CCarDrone_OnKeyboardRelease(int dik);
     void CCarDrone_OnKeyboardHold(int dik);

@@ -13,6 +13,7 @@
 #include "patrol_path.h"
 #include "PHDestroyable.h"
 #include "Explosive.h"
+#include "ParticlesObject.h"
 
 class CScriptGameObject;
 class CLAItem;
@@ -239,7 +240,7 @@ protected:
 	float m_light_range, m_light_brightness;
 	Fcolor m_light_color;
 	shared_str m_smoke_particle;
-	CParticlesObject* m_pParticle;
+	intrusive_ptr<CParticlesObject> m_pParticle;
 	Fmatrix m_particleXFORM;
 
 	void StartFlame();

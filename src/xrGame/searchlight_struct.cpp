@@ -32,7 +32,7 @@ SProjectorLight::~SProjectorLight()
 
 bool SProjectorLight::IsSection(LPCSTR sec)
 {
-	return sec && strcmp(sec, m_sec.c_str());
+	return sec && (strcmp(sec, m_sec.c_str()) == 0);
 }
 
 void SProjectorLight::Load(const CInifile *ini, LPCSTR sec)
@@ -192,7 +192,7 @@ SProjectorControl::~SProjectorControl()
 
 bool SProjectorControl::IsSection(LPCSTR sec)
 {
-	return sec && strcmp(sec, m_sec.c_str());
+	return sec && (strcmp(sec, m_sec.c_str()) == 0);
 }
 
 void SProjectorControl::Load(const CInifile *ini, LPCSTR sec)
@@ -233,7 +233,7 @@ void SProjectorControl::UpdateCL()
 		{
 			XFi.transform_dir(dep, m_desire_dir);
 		}
-		m_i_bind_y_xform.transform_dir(dep);
+		m_i_bind_x_xform.transform_dir(dep);
 		dep.normalize();
 		m_tgt_x_rot = angle_normalize_signed(m_bind_x_rot - dep.getP());
 		clamp(m_tgt_x_rot, -m_lim_x_rot.y, -m_lim_x_rot.x);
@@ -265,7 +265,7 @@ void SProjectorControl::SetBoneCallbacks(bool enable)
 		CBoneInstance &biY = smart_cast<IKinematics *>(O->Visual())->LL_GetBoneInstance(m_rotate_y_bone);
 		biY.set_callback(bctCustom, BoneCallbackY, this);
 	}
-	else
+	else if (O->PPhysicsShell())
 	{
 		CBoneInstance &biX = smart_cast<IKinematics *>(O->Visual())->LL_GetBoneInstance(m_rotate_x_bone);
 		biX.set_callback(bctPhysics, O->PPhysicsShell()->GetBonesCallback(), O->PPhysicsShell()->get_Element(m_rotate_x_bone));

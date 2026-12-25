@@ -464,11 +464,12 @@ void CHangingLamp::TurnOff()
 void CHangingLamp::Hit(SHit* pHDS)
 {
 	SHit HDS = *pHDS;
+	const CGameObject* who = smart_cast<const CGameObject*>(HDS.who);
 	callback(GameObject::eHit)(
 		lua_game_object(),
 		HDS.power,
 		HDS.dir,
-		smart_cast<const CGameObject*>(HDS.who)->lua_game_object(),
+		who ? who->lua_game_object() : 0,
 		HDS.bone()
 	);
 	BOOL bWasAlive = Alive();
@@ -535,7 +536,7 @@ void CHangingLamp::CreateBody(CSE_ALifeObjectHangingLamp* lamp)
 	SAllDDOParams disable_params;
 	disable_params.Load(smart_cast<IKinematics*>(Visual())->LL_UserData());
 	m_pPhysicsShell->set_DisableParams(disable_params);
-	ApplySpawnIniToPhysicShell(&lamp->spawn_ini(), m_pPhysicsShell, fixed_bones[0] != '\0');
+	ApplySpawnIniToPhysicShell(&lamp->spawn_ini(), m_pPhysicsShell, fixed_bones && fixed_bones[0] != '\0');
 }
 
 void CHangingLamp::net_Export(NET_Packet& P)

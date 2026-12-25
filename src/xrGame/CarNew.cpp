@@ -221,7 +221,7 @@ void CCar::SVisualCamera::OnMouseMove(int dx, int dy)
         m_desire_ang.y -= d;
         clamp(m_desire_ang.y, m_lim_y_rot.x, m_lim_y_rot.y);
     }
-    if (dx)
+    if (dy)
     {
         float d = float(dy) * scale * (psMouseInvert.test(1) ? -1 : 1) * psMouseSensVerticalK * 0.75F;
         m_desire_ang.x -= d;

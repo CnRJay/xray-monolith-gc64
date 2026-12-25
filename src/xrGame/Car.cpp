@@ -119,6 +119,7 @@ CCar::CCar()
 	m_on_before_hit_callback = NULL;
 	m_on_before_use_callback = NULL;
 	m_on_before_engine_callback = NULL;
+	m_car_drone = nullptr;
 #endif
 }
 
@@ -295,6 +296,7 @@ BOOL CCar::net_Spawn(CSE_Abstract* DC)
 
     if (ini->section_exist("drone_definition"))
     {
+        xr_delete(m_car_drone);
         m_car_drone = xr_new<CCarDrone>(this);
     }
 
@@ -360,6 +362,7 @@ void CCar::net_Destroy()
 	m_driving_wheels.clear();
 	m_exhausts.clear();
 	m_breaking_wheels.clear();
+	m_doors_update.clear();
 	m_doors.clear();
 	m_gear_ratious.clear();
 	m_car_sound->Destroy();
@@ -424,13 +427,14 @@ void CCar::RestoreNetState(CSE_PHSkeleton* po)
 	CPHSkeleton::RestoreNetState(po);
 
 	CSE_ALifeCar* co = smart_cast<CSE_ALifeCar*>(po);
+	if (!co) return;
 
 	{
 		xr_map<u16, SDoor>::iterator i, e;
 		xr_vector<CSE_ALifeCar::SDoorState>::iterator ii = co->door_states.begin();
 		i = m_doors.begin();
 		e = m_doors.end();
-		for (; i != e; ++i, ++ii)
+		for (; i != e && ii != co->door_states.end(); ++i, ++ii)
 		{
 			i->second.RestoreNetState(*ii);
 		}
@@ -440,7 +444,7 @@ void CCar::RestoreNetState(CSE_PHSkeleton* po)
 		xr_vector<CSE_ALifeCar::SWheelState>::iterator ii = co->wheel_states.begin();
 		i = m_wheels_map.begin();
 		e = m_wheels_map.end();
-		for (; i != e; ++i, ++ii)
+		for (; i != e && ii != co->wheel_states.end(); ++i, ++ii)
 		{
 			i->second.RestoreNetState(*ii);
 		}
@@ -1835,6 +1839,7 @@ float CCar::EnginePower()
 
 float CCar::DriveWheelsMeanAngleRate()
 {
+	if (m_driving_wheels.empty()) return 0.f;
 	xr_vector<SWheelDrive>::iterator i, e;
 	i = m_driving_wheels.begin();
 	e = m_driving_wheels.end();
@@ -1928,14 +1933,16 @@ void CCar::OnEvent(NET_Packet& P, u16 type)
 		{
 			P.r_object_id(id);
 			CObject* O = Level().Objects.net_Find(id);
-			if (GetInventory()->CanTakeItem(smart_cast<CInventoryItem*>(O)))
+			if (!O) break;
+			CInventoryItem* item = smart_cast<CInventoryItem*>(O);
+			if (item && GetInventory()->CanTakeItem(item))
 			{
 				O->H_SetParent(this);
 				GetInventory()->Take(smart_cast<CGameObject*>(O), false, false);
 			}
 			else
 			{
-				if (!O || !O->H_Parent() || (this != O->H_Parent())) return;
+				if (!O->H_Parent() || (this != O->H_Parent())) return;
 				NET_Packet P;
 				u_EventGen(P, GE_OWNERSHIP_REJECT, ID());
 				P.w_object_id(O->ID());
@@ -1947,6 +1954,7 @@ void CCar::OnEvent(NET_Packet& P, u16 type)
 		{
 			P.r_object_id(id);
 			CObject* O = Level().Objects.net_Find(id);
+			if (!O) break;
 
 			bool just_before_destroy = !P.r_eof() && P.r_u8();
 			O->SetTmpPreDestroy(just_before_destroy);
@@ -2009,7 +2017,8 @@ void CCar::PhDataUpdate(float step)
 		}
 	}
 
-	m_steer_angle = m_steering_wheels.begin()->GetSteerAngle() * 0.1f + m_steer_angle * 0.9f;
+	if (!m_steering_wheels.empty())
+		m_steer_angle = m_steering_wheels.begin()->GetSteerAngle() * 0.1f + m_steer_angle * 0.9f;
 	VERIFY(_valid(m_steer_angle));
 }
 
@@ -2254,6 +2263,7 @@ void CCar::SetThrottle(float k)
 
 float CCar::EngineCurTorque()
 {
+	if (fis_zero(m_current_rpm)) return 0.f;
 	return m_current_engine_power / m_current_rpm;
 }
 
