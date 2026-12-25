@@ -515,6 +515,8 @@ void CDetailManager::hw_Render(light* L)
 }
 
 #ifdef USE_DX11
+static u32 s_hw_runs_filled_frame = u32(-1);
+
 void CDetailManager::hw_Fill_Instances()
 {
 	// pack every visible instance into the buffer with one map and record the per object ranges
@@ -528,8 +530,12 @@ void CDetailManager::hw_Fill_Instances()
 	const bool on_rt = CRenderThread::IsOnRenderThread();
 	const float r_value = on_rt ? Device.m_rt_view.fTimeDelta : Device.fTimeDelta;
 	const bool runs = (ps_r__sun_grass_runs || ps_r__sun_grass_cull || ps_r__svp_grass_cull);
-	if (runs)
-		hw_run_slots.clear();
+	hw_run_slots.clear();
+	if (!runs)
+	{
+		std::fill(hw_run_base.begin(), hw_run_base.end(), 0u);
+		std::fill(hw_run_count.begin(), hw_run_count.end(), 0u);
+	}
 	for (u32 vid = 0; vid < 3; vid++)
 	{
 		vis_list& list = m_visibles[vid];
@@ -614,6 +620,7 @@ void CDetailManager::hw_Fill_Instances()
 	}
 
 	hw_frame_filled = on_rt ? Device.m_rt_view.dwFrame : Device.dwFrame;
+	s_hw_runs_filled_frame = runs ? hw_frame_filled : u32(-1);
 }
 
 void CDetailManager::hw_Run_Begin(const CFrustum* F, u32 cascade)
@@ -755,8 +762,9 @@ void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave
 		const bool sun_site = hw_run_frustum && hw_run_site == hw_run_site_sun && var_id != 0;
 		const bool svp_site = hw_run_frustum && hw_run_site == hw_run_site_svp;
 		const bool gpuCullActive = CGpuGrassCuller::Instance().IsActive();
-		const bool cull = !gpuCullActive && ((sun_site && ps_r__sun_grass_cull) || (svp_site && ps_r__svp_grass_cull));
-		if (cull || (!gpuCullActive && sun_site && ps_r__sun_grass_runs))
+		const bool runs_valid = (s_hw_runs_filled_frame == hw_frame_filled);
+		const bool cull = !gpuCullActive && runs_valid && ((sun_site && ps_r__sun_grass_cull) || (svp_site && ps_r__svp_grass_cull));
+		if (cull || (!gpuCullActive && runs_valid && sun_site && ps_r__sun_grass_runs))
 		{
 			for (u32 O = 0; O < nObj; O++)
 			{
@@ -852,7 +860,7 @@ void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave
 							Fvector4* c_grass;
 							{
 								void* GrassData;
-								RCache.get_ConstantDirect(strPos, BendersQty * sizeof(Fvector4) * 2, &GrassData, 0, 0);
+								RCache.get_ConstantDirect(strPos, (16 + BendersQty) * sizeof(Fvector4), &GrassData, 0, 0);
 								c_grass = (Fvector4*)GrassData;
 							}
 							if (c_grass)
@@ -878,7 +886,7 @@ void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave
 							Fvector4* c_prev_grass;
 							{
 								void* prev_GrassData;
-								RCache.get_ConstantDirect(strPrevPos, BendersQty * sizeof(Fvector4) * 2, &prev_GrassData, 0, 0);
+								RCache.get_ConstantDirect(strPrevPos, (16 + BendersQty) * sizeof(Fvector4), &prev_GrassData, 0, 0);
 								c_prev_grass = (Fvector4*)prev_GrassData;
 							}
 							if (c_prev_grass)
@@ -1046,7 +1054,7 @@ void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave
 					Fvector4* c_grass;
 					{
 						void* GrassData;
-						RCache.get_ConstantDirect(strPos, BendersQty * sizeof(Fvector4) * 2, &GrassData, 0, 0);
+						RCache.get_ConstantDirect(strPos, (16 + BendersQty) * sizeof(Fvector4), &GrassData, 0, 0);
 						c_grass = (Fvector4*)GrassData;
 					}
 					VERIFY(c_grass);
@@ -1074,7 +1082,7 @@ void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave
 					Fvector4* c_prev_grass;
 					{
 						void* prev_GrassData;
-						RCache.get_ConstantDirect(strPrevPos, BendersQty * sizeof(Fvector4) * 2, &prev_GrassData, 0, 0);
+						RCache.get_ConstantDirect(strPrevPos, (16 + BendersQty) * sizeof(Fvector4), &prev_GrassData, 0, 0);
 						c_prev_grass = (Fvector4*)prev_GrassData;
 					}
 					VERIFY(c_prev_grass);

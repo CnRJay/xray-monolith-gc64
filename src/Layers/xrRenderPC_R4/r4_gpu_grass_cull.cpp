@@ -308,8 +308,8 @@ bool CGpuGrassCuller::Dispatch(
 	ctx->Unmap(m_cb, 0);
 
 	// Unbind VS SRV slot 3 (DETAIL_INSTANCE_SRV_SLOT) before binding m_culledUav for compute write
-	ID3D11ShaderResourceView* nullVsSrv = nullptr;
-	ctx->VSSetShaderResources(3, 1, &nullVsSrv);
+	SRVSManager.SetVSResource(3, nullptr);
+	SRVSManager.Apply();
 
 	ID3D11ShaderResourceView* csSrvs[3] = { srcInstanceSrv, m_bucketMetaSrv, useHiZ ? prevHiZSrv : nullptr };
 	ID3D11UnorderedAccessView* csUavs[2] = { m_culledUav, m_indirectArgsUav };
@@ -696,8 +696,8 @@ bool CGpuGrassCuller::DispatchResident(
 	std::memcpy(mapped.pData, &cb, sizeof(cb));
 	ctx->Unmap(m_cb, 0);
 
-	ID3D11ShaderResourceView* nullVsSrv = nullptr;
-	ctx->VSSetShaderResources(3, 1, &nullVsSrv);
+	SRVSManager.SetVSResource(3, nullptr);
+	SRVSManager.Apply();
 
 	ID3D11ShaderResourceView* csSrvs[8] = {
 		nullptr,
