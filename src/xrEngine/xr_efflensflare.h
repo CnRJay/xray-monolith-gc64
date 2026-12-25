@@ -121,6 +121,7 @@ public:
 protected:
 	LFState m_State;
 	float m_StateBlend;
+	xrCriticalSection m_render_cs;
 
 public:
 	CLensFlare();
@@ -133,7 +134,11 @@ public:
 
 	shared_str AppendDef(CEnvironment& environment, CInifile* pIni, LPCSTR sect);
 
-	void Invalidate() { m_State = lfsNone; }
+	void Invalidate()
+	{
+		xrCriticalSectionGuard guard(&m_render_cs);
+		m_State = lfsNone;
+	}
 };
 
 #endif // xr_efflensflareH

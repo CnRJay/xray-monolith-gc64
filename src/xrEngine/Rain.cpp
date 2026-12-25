@@ -286,7 +286,7 @@ void CEffect_Rain::UpdateItems()
 #if defined(USE_DX11)
 	if (RImplementation.o.ssfx_rain)
 	{
-		_drop_speed = ps_ssfx_rain_1.z;
+		_drop_speed = _max(ps_ssfx_rain_1.z, 0.05f);
 		rain_max_particles = ps_ssfx_rain_drops_setup.x;
 		rain_radius = ps_ssfx_rain_drops_setup.y;
 	}
@@ -330,7 +330,8 @@ void CEffect_Rain::UpdateItems()
 	auto renewFast = [nowMs, deltaMs](Item& dest, float height, BOOL bHit, CRandom& rng)
 	{
 		dest.uv_set = rng.randI(2);
-		const int lifeMs = iFloor(1000.f * height / dest.fSpeed);
+		const float speed = _max(dest.fSpeed, 0.05f);
+		const int lifeMs = iFloor(1000.f * height / speed);
 		if (bHit)
 		{
 			dest.dwTime_Life = nowMs + lifeMs - deltaMs;

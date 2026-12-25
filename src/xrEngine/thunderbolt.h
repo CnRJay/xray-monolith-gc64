@@ -92,6 +92,7 @@ protected:
 private:
 	Fmatrix current_xform;
 	Fvector3 current_direction;
+	xrCriticalSection m_render_cs;
 
 	FactoryPtr<IThunderboltRender> m_pRender;
 

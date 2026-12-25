@@ -207,12 +207,15 @@ static inline void undo_flash_value(Fvector3& value, const Fvector3& written, co
 void CEffect_Thunderbolt::Bolt(shared_str id, float period, float lt)
 {
 	VERIFY(id.size());
-	state = stWorking;
-	life_time = lt + Random.randF(-lt * 0.5f, lt * 0.5f);
-	current_time = 0.f;
+	if (lt <= EPS_S)
+		return;
 
-	current = g_pGamePersistent->Environment().thunderbolt_collection(collection, id)->GetRandomDesc();
-	VERIFY(current);
+	SThunderboltDesc* next_desc = g_pGamePersistent->Environment().thunderbolt_collection(collection, id)->GetRandomDesc();
+	VERIFY(next_desc);
+	if (!next_desc)
+		return;
+
+	const float next_life_time = _max(lt + Random.randF(-lt * 0.5f, lt * 0.5f), EPS_S);
 
 	Fmatrix XF, S;
 	Fvector pos, dev;
@@ -222,8 +225,9 @@ void CEffect_Thunderbolt::Bolt(shared_str id, float period, float lt)
 	float alt = environment.p_var_alt; //Random.randF(environment.p_var_alt.x,environment.p_var_alt.y);
 	float lng = Random.randF(sun_h - environment.p_var_long + PI, sun_h + environment.p_var_long + PI);
 	float dist = Random.randF(FAR_DIST * environment.p_min_dist, FAR_DIST * .95f);
-	current_direction.setHP(lng, alt);
-	pos.mad(Device.vCameraPosition, current_direction, dist);
+	Fvector next_dir;
+	next_dir.setHP(lng, alt);
+	pos.mad(Device.vCameraPosition, next_dir, dist);
 	dev.x = Random.randF(-environment.p_tilt, environment.p_tilt);
 	dev.y = Random.randF(0, PI_MUL_2);
 	dev.z = Random.randF(-environment.p_tilt, environment.p_tilt);
@@ -231,14 +235,31 @@ void CEffect_Thunderbolt::Bolt(shared_str id, float period, float lt)
 
 	Fvector light_dir = {0.f, -1.f, 0.f};
 	XF.transform_dir(light_dir);
-	lightning_size = FAR_DIST * 2.f;
-	RayPick(pos, light_dir, lightning_size);
+	float next_size = FAR_DIST * 2.f;
+	RayPick(pos, light_dir, next_size);
 
-	lightning_center.mad(pos, light_dir, lightning_size * 0.5f);
+	Fvector next_center;
+	next_center.mad(pos, light_dir, next_size * 0.5f);
 
-	S.scale(lightning_size, lightning_size, lightning_size);
+	S.scale(next_size, next_size, next_size);
 	XF.translate_over(pos);
-	current_xform.mul_43(XF, S);
+	Fmatrix next_xform;
+	next_xform.mul_43(XF, S);
+
+	next_dir.invert(); // for env-sun
+
+	{
+		xrCriticalSectionGuard guard(&m_render_cs);
+		current = next_desc;
+		life_time = next_life_time;
+		current_time = 0.f;
+		lightning_phase = 0.f;
+		lightning_size = next_size;
+		lightning_center = next_center;
+		current_xform = next_xform;
+		current_direction = next_dir;
+		state = stWorking;
+	}
 
 	float next_v = Random.randF();
 
@@ -252,15 +273,12 @@ void CEffect_Thunderbolt::Bolt(shared_str id, float period, float lt)
 
 		// clap volume gate through the game layer (no script-engine reach from xrEngine). 0 skips the clap.
 		float clap_volume_mult = g_pGamePersistent
-			? g_pGamePersistent->OnThunderboltSound(current->snd._handle() ? current->snd._handle()->file_name() : "", dist)
+			? g_pGamePersistent->OnThunderboltSound(next_desc->snd._handle() ? next_desc->snd._handle()->file_name() : "", dist)
 			: 1.0f;
 		if (clap_volume_mult > EPS_S)
-			current->snd.play_no_feedback(0, 0, dist / 300.f, &pos, (clap_volume_mult < 1.0f) ? &clap_volume_mult : 0, 0,
+			next_desc->snd.play_no_feedback(0, 0, dist / 300.f, &pos, (clap_volume_mult < 1.0f) ? &clap_volume_mult : 0, 0,
 			                              &Fvector2().set(dist / 2, dist * 2.f));
 	}
-
-
-	current_direction.invert(); // for env-sun
 }
 
 void CEffect_Thunderbolt::OnFrame(shared_str id, float period, float duration)
@@ -291,53 +309,65 @@ void CEffect_Thunderbolt::OnFrame(shared_str id, float period, float duration)
 	}
 	if (state == stWorking)
 	{
-		if (current_time > life_time) state = stIdle;
 		current_time += Device.fTimeDelta;
-		Fvector fClr;
-		int frame;
-		u32 uClr = current->color_anim->CalculateRGB(current_time / life_time, frame);
-		fClr.set(
-			clampr(float(color_get_R(uClr) / 255.f), 0.f, 1.f),
-			clampr(float(color_get_G(uClr) / 255.f), 0.f, 1.f),
-			clampr(float(color_get_B(uClr) / 255.f), 0.f, 1.f)
-		);
-
-		lightning_phase = 1.5f * (current_time / life_time);
-		clamp(lightning_phase, 0.f, 1.f);
-
-		base_sky_color = environment.CurrentEnv->sky_color;
-		base_sun_color = environment.CurrentEnv->sun_color;
-		base_fog_color = environment.CurrentEnv->fog_color;
-		base_sun_dir = environment.CurrentEnv->sun_dir;
-
-		Fvector& sky_color = environment.CurrentEnv->sky_color;
-		sky_color.mad(fClr, environment.p_sky_color);
-		clamp(sky_color.x, 0.f, 1.f);
-		clamp(sky_color.y, 0.f, 1.f);
-		clamp(sky_color.z, 0.f, 1.f);
-
-		environment.CurrentEnv->sun_color.mad(fClr, environment.p_sun_color);
-		environment.CurrentEnv->fog_color.mad(fClr, environment.p_fog_color);
-
-		if (::Render->get_generation() == IRender_interface::GENERATION_R2)
+		if (current_time > life_time || life_time <= EPS_S || !current)
 		{
-			R_ASSERT(_valid(current_direction));
-			g_pGamePersistent->Environment().CurrentEnv->sun_dir = current_direction;
-			VERIFY2(g_pGamePersistent->Environment().CurrentEnv->sun_dir.y < 0,
-			        "Invalid sun direction settings while CEffect_Thunderbolt");
+			xrCriticalSectionGuard guard(&m_render_cs);
+			state = stIdle;
 		}
+		else
+		{
+			Fvector fClr;
+			int frame;
+			const float norm_t = clampr(current_time / life_time, 0.f, 1.f);
+			u32 uClr = current->color_anim ? current->color_anim->CalculateRGB(norm_t, frame) : 0xffffffffu;
+			fClr.set(
+				clampr(float(color_get_R(uClr) / 255.f), 0.f, 1.f),
+				clampr(float(color_get_G(uClr) / 255.f), 0.f, 1.f),
+				clampr(float(color_get_B(uClr) / 255.f), 0.f, 1.f)
+			);
 
-		flash_sky_color = environment.CurrentEnv->sky_color;
-		flash_sun_color = environment.CurrentEnv->sun_color;
-		flash_fog_color = environment.CurrentEnv->fog_color;
-		flash_sun_dir = environment.CurrentEnv->sun_dir;
-		flash_applied = true;
+			{
+				xrCriticalSectionGuard guard(&m_render_cs);
+				lightning_phase = 1.5f * norm_t;
+				clamp(lightning_phase, 0.f, 1.f);
+			}
+
+			base_sky_color = environment.CurrentEnv->sky_color;
+			base_sun_color = environment.CurrentEnv->sun_color;
+			base_fog_color = environment.CurrentEnv->fog_color;
+			base_sun_dir = environment.CurrentEnv->sun_dir;
+
+			Fvector& sky_color = environment.CurrentEnv->sky_color;
+			sky_color.mad(fClr, environment.p_sky_color);
+			clamp(sky_color.x, 0.f, 1.f);
+			clamp(sky_color.y, 0.f, 1.f);
+			clamp(sky_color.z, 0.f, 1.f);
+
+			environment.CurrentEnv->sun_color.mad(fClr, environment.p_sun_color);
+			environment.CurrentEnv->fog_color.mad(fClr, environment.p_fog_color);
+
+			if (::Render->get_generation() == IRender_interface::GENERATION_R2)
+			{
+				R_ASSERT(_valid(current_direction));
+				g_pGamePersistent->Environment().CurrentEnv->sun_dir = current_direction;
+				VERIFY2(g_pGamePersistent->Environment().CurrentEnv->sun_dir.y < 0,
+				        "Invalid sun direction settings while CEffect_Thunderbolt");
+			}
+
+			flash_sky_color = environment.CurrentEnv->sky_color;
+			flash_sun_color = environment.CurrentEnv->sun_color;
+			flash_fog_color = environment.CurrentEnv->fog_color;
+			flash_sun_dir = environment.CurrentEnv->sun_dir;
+			flash_applied = true;
+		}
 	}
 }
 
 void CEffect_Thunderbolt::Render()
 {
-	if (state == stWorking)
+	xrCriticalSectionGuard guard(&m_render_cs);
+	if (state == stWorking && current)
 	{
 		m_pRender->Render(*this);
 

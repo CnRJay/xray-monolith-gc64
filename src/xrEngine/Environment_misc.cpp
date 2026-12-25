@@ -952,6 +952,18 @@ void CEnvironment::unload()
 
 void CEnvironment::Reload()
 {
+	Device.FlushRenderThread();
+
+	const shared_str prevCycle = CurrentCycleName;
+
+	bWFX = false;
+	wfx_time = 0.f;
+	CurrentWeather = nullptr;
+	CurrentWeatherName = nullptr;
+	WFX_end_desc[0] = nullptr;
+	WFX_end_desc[1] = nullptr;
+	Invalidate();
+
 	EnvsMapIt _I, _E;
 	// clear weathers
 	_I = WeatherCycles.begin();
@@ -964,5 +976,13 @@ void CEnvironment::Reload()
 
 	WeatherCycles.clear();
 	load_weathers();
+
+	if (!WeatherCycles.empty())
+	{
+		if (prevCycle.size() && WeatherCycles.find(prevCycle) != WeatherCycles.end())
+			SetWeather(prevCycle, true);
+		else
+			SetWeather(WeatherCycles.begin()->first, true);
+	}
 	Log("Info : Weather Environment has been reloaded");
 }

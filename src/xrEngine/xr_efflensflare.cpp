@@ -274,6 +274,7 @@ void CLensFlare::OnFrame(shared_str id)
 #ifndef _EDITOR
 	if (!g_pGameLevel) return;
 #endif
+	xrCriticalSectionGuard guard(&m_render_cs);
 	dwFrame = Device.dwFrame;
 
 	R_ASSERT(_valid(g_pGamePersistent->Environment().CurrentEnv->sun_dir));
@@ -515,6 +516,7 @@ void CLensFlare::OnFrame(shared_str id)
 
 void CLensFlare::Render(BOOL bSun, BOOL bFlares, BOOL bGradient)
 {
+	xrCriticalSectionGuard guard(&m_render_cs);
 	if (!bRender) return;
 	if (!m_Current) return;
 	VERIFY(m_Current);

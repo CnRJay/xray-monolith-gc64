@@ -312,9 +312,11 @@ void CEnvironment::SetGameTime(float game_time, float time_factor)
 
 float CEnvironment::NormalizeTime(float tm)
 {
-	if (tm < 0.f) return tm + DAY_LENGTH;
-	else if (tm > DAY_LENGTH) return tm - DAY_LENGTH;
-	else return tm;
+	if (!_valid(tm)) return 0.f;
+	tm = fmodf(tm, DAY_LENGTH);
+	if (tm < 0.f) tm += DAY_LENGTH;
+	if (tm >= DAY_LENGTH) tm = 0.f;
+	return tm;
 }
 
 void CEnvironment::SetWeather(shared_str name, bool forced)
@@ -358,6 +360,8 @@ bool CEnvironment::SetWeatherFX(shared_str name)
 	{
 		EnvsMapIt it = WeatherFXs.find(name);
 		R_ASSERT3(it != WeatherFXs.end(), "Invalid weather effect name.", *name);
+		if (!Current[0] || !Current[1] || it->second.size() < 3)
+			return false;
 		EnvVec* PrevWeather = CurrentWeather;
 		VERIFY(PrevWeather);
 		CurrentWeather = &it->second;
@@ -373,12 +377,12 @@ bool CEnvironment::SetWeatherFX(shared_str name)
 				          ? fGameTime - Current[0]->exec_time
 				          : (DAY_LENGTH - Current[0]->exec_time) + fGameTime;
 			current_length = (DAY_LENGTH - Current[0]->exec_time) + Current[1]->exec_time;
-			current_weight = x / current_length;
+			current_weight = (current_length > EPS_S) ? (x / current_length) : 0.f;
 		}
 		else
 		{
 			current_length = Current[1]->exec_time - Current[0]->exec_time;
-			current_weight = (fGameTime - Current[0]->exec_time) / current_length;
+			current_weight = (current_length > EPS_S) ? ((fGameTime - Current[0]->exec_time) / current_length) : 0.f;
 		}
 		clamp(current_weight, 0.f, 1.f);
 
@@ -388,12 +392,18 @@ bool CEnvironment::SetWeatherFX(shared_str name)
 		CEnvDescriptor* CE = CurrentWeather->at(CurrentWeather->size() - 2);
 		CEnvDescriptor* CT = CurrentWeather->at(CurrentWeather->size() - 1);
 		C0->copy(*Current[0]);
-		C0->exec_time = NormalizeTime(
-			fGameTime - ((rewind_tm / (Current[1]->exec_time - fGameTime)) * current_length - rewind_tm));
+		const float rem_tm = TimeDiff(fGameTime, Current[1]->exec_time);
+		if (rem_tm > EPS_S && current_length > EPS_S)
+			C0->exec_time = NormalizeTime(fGameTime - ((rewind_tm / rem_tm) * current_length - rewind_tm));
+		else
+			C0->exec_time = NormalizeTime(fGameTime - rewind_tm);
 		C1->copy(*Current[1]);
 		C1->exec_time = NormalizeTime(start_tm);
-		for (EnvIt t_it = CurrentWeather->begin() + 2; t_it != CurrentWeather->end() - 1; t_it++)
-			(*t_it)->exec_time = NormalizeTime(start_tm + (*t_it)->exec_time_loaded);
+		if (CurrentWeather->size() > 3)
+		{
+			for (EnvIt t_it = CurrentWeather->begin() + 2; t_it != CurrentWeather->end() - 1; t_it++)
+				(*t_it)->exec_time = NormalizeTime(start_tm + (*t_it)->exec_time_loaded);
+		}
 		SelectEnv(PrevWeather, WFX_end_desc[0], CE->exec_time);
 		SelectEnv(PrevWeather, WFX_end_desc[1], WFX_end_desc[0]->exec_time + 0.5f);
 		CT->copy(*WFX_end_desc[0]);
@@ -721,9 +731,11 @@ void CEnvironment::OnFrame()
 
 void CEnvironment::calculate_config_sun_dir()
 {
-	float current_time = fGameTime / (DAY_LENGTH / 24);
-	int weather_time = floor(current_time);
-	float s_weight = current_time - weather_time;
+	const float norm_time = NormalizeTime(fGameTime);
+	float current_time = norm_time / (DAY_LENGTH / 24.f);
+	int weather_time = static_cast<int>(floorf(current_time));
+	float s_weight = current_time - static_cast<float>(weather_time);
+	weather_time = ((weather_time % 24) + 24) % 24;
 
 	float real_sun_alt, real_sun_long;
 	float s_alt = sun_hp[weather_time].x;

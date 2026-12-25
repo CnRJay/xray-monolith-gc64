@@ -150,7 +150,10 @@ void CEnvironment::RenderClouds()
 	if (0 == g_pGameLevel) return;
 #endif
 	// draw clouds
-	if (fis_zero(CurrentEnv->clouds_color.w, EPS_L)) return;
+	const float clouds_alpha = (CRenderThread::IsOnRenderThread() && Device.m_rt_env.valid)
+		? Device.m_rt_env.clouds_color.w
+		: CurrentEnv->clouds_color.w;
+	if (fis_zero(clouds_alpha, EPS_L)) return;
 
 	m_pRender->RenderClouds(*this);
 	/*
