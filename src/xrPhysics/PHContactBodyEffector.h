@@ -13,5 +13,6 @@ public:
 	void Init(dBodyID body, const dContact& contact, SGameMtl* material);
 	void Merge(const dContact& contact, SGameMtl* material);
 	void Apply();
+	void ClearBodyData();
 };
 #endif	//PH_CONTACT_BODY_EFFECTOR_H

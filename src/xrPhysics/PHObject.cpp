@@ -179,7 +179,7 @@ void CPHObject::reinit_single()
 	result.clear_not_free();
 	dJointGroupEmpty(ContactGroup);
 	ContactFeedBacks.empty();
-	ContactEffectors.empty();
+	ClearContactEffectors();
 }
 
 void CPHObject::step_prediction(float time)

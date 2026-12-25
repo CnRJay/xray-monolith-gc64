@@ -66,9 +66,9 @@ public:
 	template <typename _Predicate>
 	IC void for_each(const _Predicate& pred)
 	{
-		if (! current_block) return;
+		if (!current_block || block_count == 0) return;
 		xr_vector<T*>::iterator i = blocks.begin();
-		xr_vector<T*>::iterator e = blocks.begin() + block_count;
+		xr_vector<T*>::iterator e = blocks.begin() + (block_count - 1);
 		u32 j;
 		for (; i != e; ++i)
 		{

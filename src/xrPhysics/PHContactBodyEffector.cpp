@@ -61,4 +61,15 @@ void CPHContactBodyEffector::Apply()
 		);
 	}
 	dBodySetData(m_body,NULL);
+	m_body = NULL;
+}
+
+void CPHContactBodyEffector::ClearBodyData()
+{
+	if (m_body)
+	{
+		if (dBodyGetData(m_body) == static_cast<void*>(this))
+			dBodySetData(m_body, NULL);
+		m_body = NULL;
+	}
 }

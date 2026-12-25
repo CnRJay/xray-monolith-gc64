@@ -84,6 +84,20 @@ public:
 	}
 };
 
+struct SClearBodyEffectorPred
+{
+	void operator ()(CPHContactBodyEffector* pointer) const
+	{
+		pointer->ClearBodyData();
+	}
+};
+
+void ClearContactEffectors()
+{
+	ContactEffectors.for_each(SClearBodyEffectorPred());
+	ContactEffectors.empty();
+}
+
 /////////////////////////////////////////////////////////////////////////////
 IC void add_contact_body_effector(dBodyID body, const dContact& c, SGameMtl* material)
 {
