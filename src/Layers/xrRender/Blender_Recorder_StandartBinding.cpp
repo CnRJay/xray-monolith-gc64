@@ -19,6 +19,11 @@
 #include "dxRenderDeviceRender.h"
 
 #include "svp_constants.h"
+#if defined(USE_DX11)
+#include "../xrRenderPC_R4/r4_upscaler.h"
+#elif defined(USE_DX12)
+#include "../xrRenderPC_R5/r5_upscaler.h"
+#endif
 
 // matrices
 #define	BIND_DECLARE(xf)	\
@@ -1316,7 +1321,8 @@ static class ssfx_jitter : public R_constant_setup
 				// ffxFsr3UpscalerGetJitterPhaseCount(renderW, displayW) Halton phases; DLSS uses 16-phase Halton.
 				if (ps_r4_upscaler == 1)
 					GetNativeTaaJitterPx(f, jx, jy);
-				else if (ps_r4_upscaler == 3)
+				else if (ps_r4_upscaler == 3 && RImplementation.o.dx10_msaa == 0 &&
+					CNativeUpscalerManager::Instance().IsHardwareUpscalerActive(ps_r4_upscaler))
 				{
 					const u32 dispW = (RImplementation.TargetMain && RImplementation.TargetMain->DisplayWidth > 0)
 						? RImplementation.TargetMain->DisplayWidth : w;

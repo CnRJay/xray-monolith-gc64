@@ -445,47 +445,84 @@ void CRender::ScreenshotImpl(ScreenshotMode mode, LPCSTR name, CMemoryWriter* me
 		VERIFY(name);
 		strconcat(sizeof(buf), buf, name, ".tga");
 
-		// TODO: this won't work due to texture format incompat
-		ID3DTexture2D* pTex = Target->t_ss_async;
-		HW.pContext->CopyResource(pTex, pSrcTexture);
-
-		D3D_MAPPED_TEXTURE2D MappedData;
 #ifdef USE_DX11
-		HW.pContext->Map(pTex, 0, D3D_MAP_READ, 0, &MappedData);
-#else
-		pTex->Map(0, D3D_MAP_READ, 0, &MappedData);
-#endif
-		// Swap r and b, but don't kill alpha
+		u32 srcW = 0, srcH = 0;
+		std::vector<u8> fullRGBA;
+		if (xrImageIO::ReadbackTextureToRGBA8(HW.pDevice, HW.pContext, pSrcTexture, srcW, srcH, fullRGBA) && srcW > 0 && srcH > 0)
 		{
-			u32* pPixel = (u32*)MappedData.pData;
-			u32* pEnd = pPixel + (Device.dwWidth * Device.dwHeight);
-
-			for (; pPixel != pEnd; pPixel++)
+			// Swap R and B for imf_Process / TGAdesc (BGRA/ARGB layout), preserving alpha
+			u32* pPixel = reinterpret_cast<u32*>(fullRGBA.data());
+			const size_t pixelCount = static_cast<size_t>(srcW) * srcH;
+			for (size_t i = 0; i < pixelCount; ++i)
 			{
-				u32 p = *pPixel;
-				*pPixel = color_argb(color_get_A(p), color_get_B(p), color_get_G(p), color_get_R(p));
+				const u32 p = pPixel[i];
+				pPixel[i] = color_argb(color_get_A(p), color_get_B(p), color_get_G(p), color_get_R(p));
+			}
+
+			u32* data = (u32*)xr_malloc(srcH * srcH * 4);
+			imf_Process(data, srcH, srcH, pPixel, srcW, srcH, imf_lanczos3);
+
+			IWriter* fs = FS.w_open("$screenshots$", buf);
+			R_ASSERT(fs);
+
+			TGAdesc p;
+			p.format = IMG_24B;
+			p.scanlenght = srcH * 4;
+			p.width = srcH;
+			p.height = srcH;
+			p.data = data;
+			p.maketga(*fs);
+			xr_free(data);
+			FS.w_close(fs);
+		}
+#else
+		ID3DTexture2D* pTex = Target->t_ss_async;
+		D3D_TEXTURE2D_DESC srcDesc{}, dstDesc{};
+		pSrcTexture->GetDesc(&srcDesc);
+		pTex->GetDesc(&dstDesc);
+		if (srcDesc.Width == dstDesc.Width && srcDesc.Height == dstDesc.Height && srcDesc.Format == dstDesc.Format)
+		{
+			HW.pContext->CopyResource(pTex, pSrcTexture);
+
+			D3D_MAPPED_TEXTURE2D MappedData{};
+			HRESULT hrMap = pTex->Map(0, D3D_MAP_READ, 0, &MappedData);
+			if (SUCCEEDED(hrMap) && MappedData.pData)
+			{
+				const u32 w = dstDesc.Width;
+				const u32 h = dstDesc.Height;
+				u32* packed = (u32*)xr_malloc(w * h * 4);
+				const u8* srcRows = static_cast<const u8*>(MappedData.pData);
+				for (u32 y = 0; y < h; ++y)
+				{
+					const u32* srcRow = reinterpret_cast<const u32*>(srcRows + static_cast<size_t>(y) * MappedData.RowPitch);
+					u32* dstRow = packed + static_cast<size_t>(y) * w;
+					for (u32 x = 0; x < w; ++x)
+					{
+						const u32 p = srcRow[x];
+						dstRow[x] = color_argb(color_get_A(p), color_get_B(p), color_get_G(p), color_get_R(p));
+					}
+				}
+				pTex->Unmap(0);
+
+				u32* data = (u32*)xr_malloc(h * h * 4);
+				imf_Process(data, h, h, packed, w, h, imf_lanczos3);
+				xr_free(packed);
+
+				IWriter* fs = FS.w_open("$screenshots$", buf);
+				R_ASSERT(fs);
+
+				TGAdesc p;
+				p.format = IMG_24B;
+				p.scanlenght = h * 4;
+				p.width = h;
+				p.height = h;
+				p.data = data;
+				p.maketga(*fs);
+				xr_free(data);
+				FS.w_close(fs);
 			}
 		}
-
-		u32* data = (u32*)xr_malloc(Device.dwHeight * Device.dwHeight * 4);
-		imf_Process(data, Device.dwHeight, Device.dwHeight, (u32*)MappedData.pData, Device.dwWidth, Device.dwHeight, imf_lanczos3);
-#ifdef USE_DX11
-		HW.pContext->Unmap(pTex, 0);
-#else
-		pTex->Unmap(0);
 #endif
-		IWriter* fs = FS.w_open("$screenshots$", buf);
-		R_ASSERT(fs);
-
-		TGAdesc p;
-		p.format = IMG_24B;
-		p.scanlenght = Device.dwHeight * 4;
-		p.width = Device.dwHeight;
-		p.height = Device.dwHeight;
-		p.data = data;
-		p.maketga(*fs);
-		xr_free(data);
-		FS.w_close(fs);
 		}
 		break;
 	}

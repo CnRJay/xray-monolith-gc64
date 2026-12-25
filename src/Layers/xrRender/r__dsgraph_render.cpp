@@ -1780,7 +1780,7 @@ static void render_ui_3d_graphs(
                 RCache.set_xform_world(*item.pMatrix);
                 RImplementation.apply_object(item.pObject);
                 RImplementation.apply_lmaterial();
-                visual->Render(calcLOD(item.sortKey, visual->vis.sphere.R));
+                visual->Render(calcLOD(item.ssa, visual->vis.sphere.R));
                 continue;
             }
             R_ASSERT(visual->skinning >= -1 && visual->skinning <= 4);
