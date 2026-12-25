@@ -271,7 +271,7 @@ public:
 				if (compTex)
 					compTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
 				outTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
-				auto* expTex = in.isHDR ? nativeGfx->GetExposureTex() : nullptr;
+				auto* expTex = (in.isHDR && ps_r4_native_graphics && ps_r4_native_exposure) ? nativeGfx->GetExposureTex() : nullptr;
 				if (expTex)
 					expTex->TransitionTo(cmd, D3D12_RESOURCE_STATE_COMMON);
 

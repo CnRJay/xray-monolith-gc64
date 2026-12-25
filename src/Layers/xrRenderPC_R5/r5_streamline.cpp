@@ -680,8 +680,10 @@ bool CStreamlineManager::EvaluateDLSS(ID3D12GraphicsCommandList* cmd, const SStr
 	if (slot == 0)
 		m_dlssRRActive.store(false, std::memory_order_release);
 
+	const bool hasExposure = (in.exposureRes != nullptr);
 	if (!cache.configured || cache.isRR || cache.mode != in.qualityMode || cache.preset != in.preset ||
-		cache.outW != in.displayWidth || cache.outH != in.displayHeight || cache.hdr != in.isHDR)
+		cache.outW != in.displayWidth || cache.outH != in.displayHeight || cache.hdr != in.isHDR ||
+		cache.hasExposure != hasExposure)
 	{
 		sl::DLSSOptions opts{};
 		opts.mode = MapQualityToDlssModeDX12(in.qualityMode);
@@ -737,14 +739,15 @@ bool CStreamlineManager::EvaluateDLSS(ID3D12GraphicsCommandList* cmd, const SStr
 			return false;
 		}
 
-		Msg("* [SL DX12] DLSS configured: quality=%d preset_mode=%d (%ux%u, hdr=%d).",
-			in.qualityMode, in.preset, in.displayWidth, in.displayHeight, in.isHDR ? 1 : 0);
+		Msg("* [SL DX12] DLSS configured: quality=%d preset_mode=%d (%ux%u, hdr=%d, exposure=%d).",
+			in.qualityMode, in.preset, in.displayWidth, in.displayHeight, in.isHDR ? 1 : 0, hasExposure ? 1 : 0);
 
 		cache.mode = in.qualityMode;
 		cache.preset = in.preset;
 		cache.outW = in.displayWidth;
 		cache.outH = in.displayHeight;
 		cache.hdr = in.isHDR;
+		cache.hasExposure = hasExposure;
 		cache.isRR = false;
 		cache.configured = true;
 	}
@@ -927,16 +930,19 @@ bool CStreamlineManager::EvaluateDLSSRR(ID3D12GraphicsCommandList* cmd, const SS
 			return false;
 		}
 
+		const bool rrHasExposure = (in.exposureRes != nullptr);
 		if (!cache.configured || !cache.isRR || cache.mode != in.qualityMode ||
-			cache.outW != in.displayWidth || cache.outH != in.displayHeight || cache.hdr != rrUseHdr)
+			cache.outW != in.displayWidth || cache.outH != in.displayHeight || cache.hdr != rrUseHdr ||
+			cache.hasExposure != rrHasExposure)
 		{
-			Msg("* [SL DX12] DLSS Ray Reconstruction (Transformer Preset F) active: quality=%d (%ux%u -> %ux%u, hdr=%d).",
-				in.qualityMode, in.renderWidth, in.renderHeight, in.displayWidth, in.displayHeight, rrUseHdr ? 1 : 0);
+			Msg("* [SL DX12] DLSS Ray Reconstruction (Transformer Preset F) active: quality=%d (%ux%u -> %ux%u, hdr=%d, exposure=%d).",
+				in.qualityMode, in.renderWidth, in.renderHeight, in.displayWidth, in.displayHeight, rrUseHdr ? 1 : 0, rrHasExposure ? 1 : 0);
 			cache.mode = in.qualityMode;
 			cache.preset = in.preset;
 			cache.outW = in.displayWidth;
 			cache.outH = in.displayHeight;
 			cache.hdr = rrUseHdr;
+			cache.hasExposure = rrHasExposure;
 			cache.isRR = true;
 			cache.configured = true;
 		}

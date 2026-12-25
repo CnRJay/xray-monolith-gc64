@@ -173,6 +173,7 @@ private:
 		u32 outW = 0;
 		u32 outH = 0;
 		bool hdr = false;
+		bool hasExposure = false;
 		bool isRR = false;
 		bool configured = false;
 	};
