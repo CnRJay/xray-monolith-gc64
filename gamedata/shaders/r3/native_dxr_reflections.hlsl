@@ -442,6 +442,7 @@ void CSMain(uint3 id : SV_DispatchThreadID)
                 hitInst = q.CommittedInstanceID();
                 hitPrim = q.CommittedPrimitiveIndex();
                 hitBary = q.CommittedTriangleBarycentrics();
+                hitWorldToObj = (float3x3)q.CommittedWorldToObject3x4();
                 rtDist = q.CommittedRayT();
             }
         }

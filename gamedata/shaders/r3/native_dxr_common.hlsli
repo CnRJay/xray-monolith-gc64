@@ -322,7 +322,7 @@ void DxrSharcBuildKey(float3 worldPos, float3 worldN, uint lod, out uint keyLo, 
     uint h0 = DxrHashU32(asuint(cell.x) * 73856093u ^ asuint(cell.y) * 19349663u ^ asuint(cell.z) * 83492791u ^ (lod * 2654435761u));
     uint h1 = DxrHashU32((h0 ^ (nCode * 1664525u + 1013904223u)) + asuint(cell.z) * 374761393u);
     keyLo = max(h0, 1u); // 0 reserved for empty bucket
-    keyHi16 = (h1 & 0xFFFFu);
+    keyHi16 = max(h1 & 0xFFFFu, 1u); // 0 reserved for uninitialized .y during atomic insertion
     slotBase = (h0 ^ (h1 >> 3u)) & DXR_SHARC_MASK;
 }
 

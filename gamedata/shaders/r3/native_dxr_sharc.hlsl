@@ -99,30 +99,27 @@ void SharcDeposit(
         uint prevLo = 0u;
         InterlockedCompareExchange(sharcHash[idx].x, 0u, keyLo, prevLo);
 
-        bool matched = false;
-        if (prevLo == 0u)
+        if (prevLo == 0u || prevLo == keyLo)
         {
-            sharcHash[idx].y = packedHi;
-            matched = true;
-        }
-        else if (prevLo == keyLo)
-        {
-            uint curHi = sharcHash[idx].y;
-            if ((curHi & 0xFFFFu) == keyHi16)
+            // Claim or match the high 16-bit tag atomically (keyHi16 >= 1u guarantees
+            // .y == 0u only while an initial claim is in flight, preventing duplicate slots).
+            uint prevHi = 0u;
+            InterlockedCompareExchange(sharcHash[idx].y, 0u, packedHi, prevHi);
+            if (prevHi == 0u || (prevHi & 0xFFFFu) == keyHi16)
             {
-                sharcHash[idx].y = packedHi;
-                matched = true;
-            }
-        }
+                if (prevHi != 0u && prevHi != packedHi)
+                {
+                    uint ignored = 0u;
+                    InterlockedCompareExchange(sharcHash[idx].y, prevHi, packedHi, ignored);
+                }
 
-        if (matched)
-        {
-            uint3 qRad = uint3(radiance * 512.0f + 0.5f);
-            InterlockedAdd(sharcAccum[idx].x, qRad.x);
-            InterlockedAdd(sharcAccum[idx].y, qRad.y);
-            InterlockedAdd(sharcAccum[idx].z, qRad.z);
-            InterlockedAdd(sharcAccum[idx].w, 1u);
-            return;
+                uint3 qRad = uint3(radiance * 512.0f + 0.5f);
+                InterlockedAdd(sharcAccum[idx].x, qRad.x);
+                InterlockedAdd(sharcAccum[idx].y, qRad.y);
+                InterlockedAdd(sharcAccum[idx].z, qRad.z);
+                InterlockedAdd(sharcAccum[idx].w, 1u);
+                return;
+            }
         }
     }
 }
