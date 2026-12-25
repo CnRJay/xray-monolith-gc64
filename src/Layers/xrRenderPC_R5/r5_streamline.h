@@ -4,6 +4,26 @@
 
 #include <d3d12.h>
 #include <dxgi1_6.h>
+#include <atomic>
+#include <mutex>
+
+struct SStreamlineFrameConsts
+{
+	Fmatrix view;
+	Fmatrix proj;
+	Fmatrix prevView;
+	Fmatrix prevProj;
+	Fvector2 jitterPx;
+	float cameraNear = 0.2f;
+	float cameraFar = 1000.0f;
+	float cameraFovRad = 1.0f;
+	float cameraAspect = 1.777f;
+	Fvector camPos;
+	Fvector camUp;
+	Fvector camRight;
+	Fvector camFwd;
+	bool resetHistory = false;
+};
 
 struct SStreamlineDlssInputs
 {
@@ -80,9 +100,9 @@ public:
 	bool IsInterposerLoaded() const { return m_slInited; }
 	bool IsDlssSupported() const { return m_dlssSupported; }
 	bool IsDlssRRSupported() const { return m_dlssRRSupported; }
-	bool IsDlssRRActive() const { return m_initialized && m_dlssRRSupported && m_dlssRRActive; }
+	bool IsDlssRRActive() const { return m_initialized && m_dlssRRSupported && m_dlssRRActive.load(std::memory_order_acquire); }
 	bool IsDlssGSupported() const { return m_dlssGSupported; }
-	bool IsDlssGActive() const { return m_initialized && m_dlssGSupported && m_dlssGAppliedMode > 0; }
+	bool IsDlssGActive() const { return m_initialized && m_dlssGSupported && m_dlssGAppliedMode.load(std::memory_order_acquire) > 0; }
 	bool IsReflexSupported() const { return m_reflexSupported; }
 
 	bool GetOptimalSettings(u32 displayW, u32 displayH, int qualityMode, u32& outRenderW, u32& outRenderH);
@@ -93,8 +113,8 @@ public:
 	void OnRenderSubmitBegin();
 	void OnPrePresent();
 	void OnPostPresent();
-	bool IsReflexActive() const { return m_initialized && m_reflexSupported && m_appliedReflexMode > 0; }
-	bool IsReflexFrameLimitActive() const { return IsReflexActive() && m_appliedReflexLimitUs > 0; }
+	bool IsReflexActive() const { return m_initialized && m_reflexSupported && m_appliedReflexMode.load(std::memory_order_acquire) > 0; }
+	bool IsReflexFrameLimitActive() const { return IsReflexActive() && m_appliedReflexLimitUs.load(std::memory_order_acquire) > 0; }
 
 	// Evaluate DLSS Super Resolution / DLAA on DX12 command list
 	bool EvaluateDLSS(ID3D12GraphicsCommandList* cmd, const SStreamlineDlssInputs& in);
@@ -107,8 +127,9 @@ public:
 		ID3D12Resource* depthRes, D3D12_RESOURCE_STATES depthState,
 		ID3D12Resource* mvRes, D3D12_RESOURCE_STATES mvState,
 		u32 renderW, u32 renderH, u32 displayW, u32 displayH,
-		DXGI_FORMAT backbufferFmt, u32 numBackBuffers);
-	void DisableFrameGeneration();
+		DXGI_FORMAT backbufferFmt, u32 numBackBuffers,
+		const SStreamlineFrameConsts* frameConsts = nullptr);
+	void DisableFrameGeneration(bool freeResources = false);
 
 	void FreeViewportResources(u32 viewportId);
 
@@ -116,28 +137,33 @@ private:
 	CStreamlineManager() = default;
 	~CStreamlineManager() = default;
 
+	bool SubmitFrameConstants(const SStreamlineFrameConsts& fc, u32 viewportId);
+
 	HMODULE m_hInterposer = nullptr;
 	bool m_initAttempted = false;
 	bool m_slInited = false;
 	bool m_initialized = false;
 	bool m_dlssSupported = false;
 	bool m_dlssRRSupported = false;
-	bool m_dlssRRActive = false;
+	std::atomic<bool> m_dlssRRActive{ false };
 	bool m_dlssGSupported = false;
 	bool m_reflexSupported = false;
 	bool m_pclSupported = false;
 	u32  m_dlssGMaxFrames = 1;
 
-	int m_appliedReflexMode = -1;
-	u32 m_appliedReflexLimitUs = 0;
-	int m_dlssGAppliedMode = 0;
+	std::mutex m_slMutex;
+	std::atomic<int> m_appliedReflexMode{ -1 };
+	std::atomic<u32> m_appliedReflexLimitUs{ 0 };
+	std::atomic<int> m_dlssGAppliedMode{ 0 };
 	u32 m_dlssGAppliedW = 0;
 	u32 m_dlssGAppliedH = 0;
 
-	u32 m_simFrameIndex = 0;
-	u32 m_renderFrameIndex = 0;
+	std::atomic<u32> m_simFrameIndex{ 0 };
+	std::atomic<u32> m_renderFrameIndex{ 0 };
 	void* m_simFrameToken = nullptr;
+	void* m_pendingRenderFrameToken = nullptr;
 	void* m_renderFrameToken = nullptr;
+	void* m_constantsSubmittedToken = nullptr;
 	bool m_renderTokenFresh = false;
 
 	struct SVpCache

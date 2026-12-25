@@ -3,6 +3,8 @@
 #if defined(USE_DX12)
 
 #include <d3d12.h>
+#include <atomic>
+#include <mutex>
 #include "r5_streamline.h"
 
 // Native DX12 NVIDIA Reflex Low Latency integration.
@@ -19,8 +21,9 @@ public:
 
 	void OnDeviceReset()
 	{
-		m_appliedMode = -1;
-		m_appliedLimitUs = 0;
+		std::lock_guard<std::mutex> lock(m_nvMutex);
+		m_appliedMode.store(-1, std::memory_order_release);
+		m_appliedLimitUs.store(0, std::memory_order_release);
 	}
 
 	bool OnSimulationBegin(ID3D12Device* device, u32 frameIndex, int requestedMode, u32 frameLimitUs, u32 vendorId)
@@ -28,34 +31,41 @@ public:
 		if (!device || vendorId != 0x10DEu)
 			return false;
 
-		m_simFrameId = frameIndex ? u64(frameIndex) : (m_simFrameId + 1u);
+		const u64 prevId = m_simFrameId.load(std::memory_order_relaxed);
+		const u64 curId = frameIndex ? u64(frameIndex) : (prevId + 1u);
+		m_simFrameId.store(curId, std::memory_order_release);
 		if (CStreamlineManager::Instance().IsInitialized())
 		{
-			CStreamlineManager::Instance().BeginSimulationFrame(u32(m_simFrameId), requestedMode, frameLimitUs);
+			CStreamlineManager::Instance().BeginSimulationFrame(u32(curId), requestedMode, frameLimitUs);
 			return CStreamlineManager::Instance().IsReflexActive();
 		}
 
-		if (!EnsureLoaded())
-			return false;
-
-		const int mode = clampr(requestedMode, 0, 2);
-		const u32 targetLimitUs = (mode > 0) ? frameLimitUs : 0u;
-		if (mode != m_appliedMode || targetLimitUs != m_appliedLimitUs)
+		int appliedMode = 0;
 		{
-			ApplySleepMode(device, mode, targetLimitUs);
-			m_appliedMode = mode;
-			m_appliedLimitUs = targetLimitUs;
+			std::lock_guard<std::mutex> lock(m_nvMutex);
+			if (!EnsureLoaded())
+				return false;
+
+			const int mode = clampr(requestedMode, 0, 2);
+			const u32 targetLimitUs = (mode > 0) ? frameLimitUs : 0u;
+			if (mode != m_appliedMode.load(std::memory_order_relaxed) || targetLimitUs != m_appliedLimitUs.load(std::memory_order_relaxed))
+			{
+				ApplySleepMode(device, mode, targetLimitUs);
+				m_appliedMode.store(mode, std::memory_order_release);
+				m_appliedLimitUs.store(targetLimitUs, std::memory_order_release);
+			}
+			appliedMode = m_appliedMode.load(std::memory_order_acquire);
 		}
 
-		if (m_appliedMode > 0 && m_fnSleep)
+		if (appliedMode > 0 && m_fnSleep)
 			m_fnSleep(device);
 
-		if (m_appliedMode > 0 && m_fnSetLatencyMarker)
+		if (appliedMode > 0 && m_fnSetLatencyMarker)
 		{
-			SetMarker(device, m_simFrameId, MARKER_SIMULATION_START);
-			SetMarker(device, m_simFrameId, MARKER_INPUT_SAMPLE);
+			SetMarker(device, curId, MARKER_SIMULATION_START);
+			SetMarker(device, curId, MARKER_INPUT_SAMPLE);
 		}
-		return m_appliedMode > 0;
+		return appliedMode > 0;
 	}
 
 	void OnSimulationEnd(ID3D12Device* device)
@@ -67,9 +77,10 @@ public:
 			CStreamlineManager::Instance().OnSimulationEnd();
 			return;
 		}
-		if (m_available && m_appliedMode > 0 && m_fnSetLatencyMarker)
-			SetMarker(device, m_simFrameId, MARKER_SIMULATION_END);
-		m_renderFrameId = m_simFrameId;
+		const u64 simId = m_simFrameId.load(std::memory_order_acquire);
+		if (m_available.load(std::memory_order_acquire) && m_appliedMode.load(std::memory_order_acquire) > 0 && m_fnSetLatencyMarker)
+			SetMarker(device, simId, MARKER_SIMULATION_END);
+		m_pendingRenderFrameId.store(simId, std::memory_order_release);
 	}
 
 	void OnRenderSubmitBegin(ID3D12Device* device)
@@ -81,11 +92,13 @@ public:
 			CStreamlineManager::Instance().OnRenderSubmitBegin();
 			return;
 		}
-		if (!m_available || m_appliedMode <= 0 || !m_fnSetLatencyMarker)
+		if (!m_available.load(std::memory_order_acquire) || m_appliedMode.load(std::memory_order_acquire) <= 0 || !m_fnSetLatencyMarker)
 			return;
-		if (m_renderFrameId == 0)
-			m_renderFrameId = ++m_simFrameId;
-		SetMarker(device, m_renderFrameId, MARKER_RENDERSUBMIT_START);
+		u64 rid = m_pendingRenderFrameId.load(std::memory_order_acquire);
+		if (rid == 0)
+			rid = m_simFrameId.fetch_add(1u, std::memory_order_acq_rel) + 1u;
+		m_renderFrameId.store(rid, std::memory_order_release);
+		SetMarker(device, rid, MARKER_RENDERSUBMIT_START);
 	}
 
 	void OnPrePresent(ID3D12Device* device)
@@ -97,10 +110,11 @@ public:
 			CStreamlineManager::Instance().OnPrePresent();
 			return;
 		}
-		if (!m_available || m_appliedMode <= 0 || !m_fnSetLatencyMarker)
+		if (!m_available.load(std::memory_order_acquire) || m_appliedMode.load(std::memory_order_acquire) <= 0 || !m_fnSetLatencyMarker)
 			return;
-		SetMarker(device, m_renderFrameId, MARKER_RENDERSUBMIT_END);
-		SetMarker(device, m_renderFrameId, MARKER_PRESENT_START);
+		const u64 rid = m_renderFrameId.load(std::memory_order_acquire);
+		SetMarker(device, rid, MARKER_RENDERSUBMIT_END);
+		SetMarker(device, rid, MARKER_PRESENT_START);
 	}
 
 	void OnPostPresent(ID3D12Device* device)
@@ -112,23 +126,23 @@ public:
 			CStreamlineManager::Instance().OnPostPresent();
 			return;
 		}
-		if (!m_available || m_appliedMode <= 0 || !m_fnSetLatencyMarker)
+		if (!m_available.load(std::memory_order_acquire) || m_appliedMode.load(std::memory_order_acquire) <= 0 || !m_fnSetLatencyMarker)
 			return;
-		SetMarker(device, m_renderFrameId, MARKER_PRESENT_END);
+		SetMarker(device, m_renderFrameId.load(std::memory_order_acquire), MARKER_PRESENT_END);
 	}
 
-	bool IsAvailable() const { return m_available || CStreamlineManager::Instance().IsReflexSupported(); }
+	bool IsAvailable() const { return m_available.load(std::memory_order_acquire) || CStreamlineManager::Instance().IsReflexSupported(); }
 	bool IsReflexActive() const
 	{
 		if (CStreamlineManager::Instance().IsInitialized())
 			return CStreamlineManager::Instance().IsReflexActive();
-		return m_available && m_appliedMode > 0;
+		return m_available.load(std::memory_order_acquire) && m_appliedMode.load(std::memory_order_acquire) > 0;
 	}
 	bool IsReflexFrameLimitActive() const
 	{
 		if (CStreamlineManager::Instance().IsInitialized())
 			return CStreamlineManager::Instance().IsReflexFrameLimitActive();
-		return m_available && m_appliedMode > 0 && m_appliedLimitUs > 0;
+		return m_available.load(std::memory_order_acquire) && m_appliedMode.load(std::memory_order_acquire) > 0 && m_appliedLimitUs.load(std::memory_order_acquire) > 0;
 	}
 
 private:
@@ -198,7 +212,7 @@ private:
 		if (!m_fnSetSleepMode || !m_fnSleep)
 			return false;
 
-		m_available = true;
+		m_available.store(true, std::memory_order_release);
 		Msg("* [REFLEX DX12] NVIDIA Reflex Low Latency DX12 interface loaded.");
 		return true;
 	}
@@ -217,7 +231,7 @@ private:
 
 		const int status = m_fnSetSleepMode(device, &params);
 		static const char* kNames[3] = { "Off", "On", "On + Boost" };
-		if (mode != m_appliedMode)
+		if (mode != m_appliedMode.load(std::memory_order_relaxed))
 		{
 			if (status == 0)
 				Msg("* [REFLEX DX12] NVIDIA Reflex set to %s.", kNames[clampr(mode, 0, 2)]);
@@ -235,12 +249,14 @@ private:
 		m_fnSetLatencyMarker(device, &params);
 	}
 
+	std::mutex m_nvMutex;
 	bool m_initAttempted = false;
-	bool m_available = false;
-	int  m_appliedMode = -1;
-	u32  m_appliedLimitUs = 0;
-	u64  m_simFrameId = 0;
-	u64  m_renderFrameId = 0;
+	std::atomic<bool> m_available{ false };
+	std::atomic<int>  m_appliedMode{ -1 };
+	std::atomic<u32>  m_appliedLimitUs{ 0 };
+	std::atomic<u64>  m_simFrameId{ 0 };
+	std::atomic<u64>  m_pendingRenderFrameId{ 0 };
+	std::atomic<u64>  m_renderFrameId{ 0 };
 
 	PFN_NvAPI_D3D_SetSleepMode m_fnSetSleepMode = nullptr;
 	PFN_NvAPI_D3D_Sleep m_fnSleep = nullptr;
