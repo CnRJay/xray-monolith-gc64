@@ -180,13 +180,13 @@ float3 HDR10_ApplyColorspaceTransform(float3 color, float3x3 xform)
 
 float3 HDR10_sRGBToLinear(float3 color)
 {
-	color = pow(color, 2.2);
+	color = pow(max(color, 0.0), 2.2);
 	return color;
 }
 
 float3 HDR10_LinearTosRGB(float3 color)
 {
-	color = pow(color, 1.0 / 2.2);
+	color = pow(max(color, 0.0), 1.0 / 2.2);
 	return color;
 }
 
@@ -199,7 +199,7 @@ float3 HDR10_ApplyST2084_PQ(float3 color_norm)
     static const float c1 = 3424.0 / 4096.0;
     static const float c2 = 2413.0 / 4096.0 * 32;
     static const float c3 = 2392.0 / 4096.0 * 32;
-    float3             cp = pow(color_norm, m1);
+    float3             cp = pow(max(color_norm, 0.0), m1);
 
     return pow((c1 + c2 * cp) / (1 + c3 * cp), m2);
 }
@@ -353,7 +353,7 @@ float3 HDR10_Tonemap_Uchimura(float3 x, float P, float a, float m, float l, floa
     float3 w2 = step(m + l0, x);
     float3 w1 = 1.0 - w0 - w2;
 
-    float3 T = m * pow(x / m, c) + b;
+    float3 T = m * pow(max(x / m, 0.0), c) + b;
     float3 S = P - (P - S1) * exp(CP * (x - S0));
     float3 L = m + a * (x - m);
 
@@ -460,7 +460,7 @@ float3 HDR10_Tonemap_AgX_Look(float3 color, float3 slope, float3 power, float sa
 	float luma = HDR10_Luminance(color);
 
 	// ASC CDL
-	color = pow(color * slope, power);
+	color = pow(max(color * slope, 0.0), power);
 	color = lerp(luma, color, saturation);
 
 	return color;
@@ -598,7 +598,7 @@ float3 HDR10_TransformColorspace_ToDisplay(float3 color)
 float3 HDR10_ApplyColorGrading_Rec709(float3 color)
 {
 	// brightness (lift)
-	color += HDR10_BRIGHTNESS;
+	color = max(color + HDR10_BRIGHTNESS, 0.0);
 
 	// gamma
 	color = pow(color, HDR10_GAMMA_RCP);

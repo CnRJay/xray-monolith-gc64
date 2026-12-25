@@ -22,14 +22,15 @@ float4 main(p_screen I) : SV_TARGET
 
     // ghosts generation
     float2 ghost_dir      = (tc_center - tc) * HDR10_FLARE_GHOST_DISPERSAL;
-    float2 norm_ghost_dir = normalize(ghost_dir);
+    float  ghost_len      = length(ghost_dir);
+    float2 norm_ghost_dir = (ghost_len > 1e-6) ? (ghost_dir / ghost_len) : float2(0.0, 0.0);
 
     const int nghosts = HDR10_FLARE_GHOSTS;
     for (int ii = 0; ii < nghosts; ii++) {
         float2 tc_offset = frac(tc + ghost_dir * (ii + 1));
 
         float weight = length(tc_center - tc_offset) / length(tc_center);
-        weight = pow(1.0 - weight, 10.0 * HDR10_FLARE_CENTER_FALLOFF);
+        weight = pow(saturate(1.0 - weight), 10.0 * HDR10_FLARE_CENTER_FALLOFF);
 
         color += weight * HDR10_SampleChromatic(tc_offset, norm_ghost_dir, rgb_distortion * HDR10_FLARE_GHOST_CA);
     }
@@ -38,12 +39,12 @@ float4 main(p_screen I) : SV_TARGET
     // halo generation
     float2 halo_dir = norm_ghost_dir * HDR10_FLARE_HALO_SCALE;
     float weight = length(tc_center - frac(tc + halo_dir)) / length(tc_center);
-    weight = pow(1.0 - weight, 5.0 * HDR10_FLARE_CENTER_FALLOFF);
+    weight = pow(saturate(1.0 - weight), 5.0 * HDR10_FLARE_CENTER_FALLOFF);
     color += HDR10_FLARE_HALO_INTENSITY * weight * HDR10_SampleChromatic(tc + halo_dir, norm_ghost_dir, rgb_distortion * HDR10_FLARE_HALO_CA);
 
     // tint by lens color with increasing radial distance
     float blend = length(tc_center - tc) / length(tc_center);
-    color *= lerp(float3(1,1,1), HDR10_FLARE_LENS_COLOR, pow(blend, 0.4));
+    color *= lerp(float3(1,1,1), HDR10_FLARE_LENS_COLOR, pow(max(blend, 0.0), 0.4));
 
     return float4(color, 1.0);
 }
