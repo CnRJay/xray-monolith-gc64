@@ -52,6 +52,13 @@ void CRenderTarget::phase_disco_polo()
 
 	//Resolve RT
 #if defined(USE_DX10) || defined(USE_DX11)
-	HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), dest_rt->pTexture->surface_get());
+	{
+		ID3DBaseTexture* dst_s = rt_Generic_0->pTexture->surface_get();
+		ID3DBaseTexture* src_s = dest_rt->pTexture->surface_get();
+		if (dst_s && src_s)
+			HW.pContext->CopyResource(dst_s, src_s);
+		_RELEASE(dst_s);
+		_RELEASE(src_s);
+	}
 #endif
 };

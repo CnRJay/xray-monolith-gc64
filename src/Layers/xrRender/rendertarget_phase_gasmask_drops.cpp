@@ -57,6 +57,13 @@ void CRenderTarget::phase_gasmask_drops()
 #if defined(USE_DX11) || defined(USE_DX12)
 	post_commit(dest_rt);
 #elif defined(USE_DX10)
-	HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), dest_rt->pTexture->surface_get());
+	{
+		ID3DBaseTexture* dst_s = rt_Generic_0->pTexture->surface_get();
+		ID3DBaseTexture* src_s = dest_rt->pTexture->surface_get();
+		if (dst_s && src_s)
+			HW.pContext->CopyResource(dst_s, src_s);
+		_RELEASE(dst_s);
+		_RELEASE(src_s);
+	}
 #endif
 };

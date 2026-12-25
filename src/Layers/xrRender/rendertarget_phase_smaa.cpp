@@ -101,7 +101,14 @@ void CRenderTarget::phase_smaa()
 #if defined(USE_DX11)
 	post_commit(dest_rt);
 #elif defined(USE_DX10)
-	HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), dest_rt->pTexture->surface_get());
+	{
+		ID3DBaseTexture* dst_s = rt_Generic_0->pTexture->surface_get();
+		ID3DBaseTexture* src_s = dest_rt->pTexture->surface_get();
+		if (dst_s && src_s)
+			HW.pContext->CopyResource(dst_s, src_s);
+		_RELEASE(dst_s);
+		_RELEASE(src_s);
+	}
 #endif
 }
 
@@ -222,7 +229,14 @@ void CRenderTarget::phase_ssfx_taa()
 	{
 		m_taa_seed_history = false;
 		svp_copy_begin(SVP_CP_HIST, rt_copy_bytes(rt_ssfx_prev_frame));
-		HW.pContext->CopyResource(rt_ssfx_prev_frame->pTexture->surface_get(), rt_Generic_0->pTexture->surface_get());
+		{
+			ID3DBaseTexture* dst_s = rt_ssfx_prev_frame->pTexture->surface_get();
+			ID3DBaseTexture* src_s = rt_Generic_0->pTexture->surface_get();
+			if (dst_s && src_s)
+				HW.pContext->CopyResource(dst_s, src_s);
+			_RELEASE(dst_s);
+			_RELEASE(src_s);
+		}
 		svp_copy_end(SVP_CP_HIST);
 	}
 
@@ -257,7 +271,14 @@ void CRenderTarget::phase_ssfx_taa()
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 	
 	svp_copy_begin(SVP_CP_HIST, rt_copy_bytes(rt_ssfx_taa));
-	HW.pContext->CopyResource(rt_ssfx_taa->pTexture->surface_get(), rt_ssfx_accum->pTexture->surface_get());
+	{
+		ID3DBaseTexture* dst_s = rt_ssfx_taa->pTexture->surface_get();
+		ID3DBaseTexture* src_s = rt_ssfx_accum->pTexture->surface_get();
+		if (dst_s && src_s)
+			HW.pContext->CopyResource(dst_s, src_s);
+		_RELEASE(dst_s);
+		_RELEASE(src_s);
+	}
 	svp_copy_end(SVP_CP_HIST);
 
 	// stamp the raw TAA skip mask over the lens after prepare
@@ -318,7 +339,14 @@ void CRenderTarget::phase_ssfx_taa()
 
 	// Accumulate
 	svp_copy_begin(SVP_CP_HIST, rt_copy_bytes(rt_ssfx_prev_frame));
-	HW.pContext->CopyResource(rt_ssfx_prev_frame->pTexture->surface_get(), dest_rt->pTexture->surface_get());
+	{
+		ID3DBaseTexture* dst_s = rt_ssfx_prev_frame->pTexture->surface_get();
+		ID3DBaseTexture* src_s = dest_rt->pTexture->surface_get();
+		if (dst_s && src_s)
+			HW.pContext->CopyResource(dst_s, src_s);
+		_RELEASE(dst_s);
+		_RELEASE(src_s);
+	}
 	svp_copy_end(SVP_CP_HIST);
 
 	// Sharpening phase

@@ -202,6 +202,13 @@ void CRenderTarget::phase_sunshafts()
 #if defined(USE_DX11) || defined(USE_DX12)
 	post_commit(rt_Generic);
 #elif defined(USE_DX10)
-	HW.pContext->CopyResource(rt_Generic_0->pTexture->surface_get(), rt_Generic->pTexture->surface_get());
+	{
+		ID3DBaseTexture* dst_s = rt_Generic_0->pTexture->surface_get();
+		ID3DBaseTexture* src_s = rt_Generic->pTexture->surface_get();
+		if (dst_s && src_s)
+			HW.pContext->CopyResource(dst_s, src_s);
+		_RELEASE(dst_s);
+		_RELEASE(src_s);
+	}
 #endif
 };

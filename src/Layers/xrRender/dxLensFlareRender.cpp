@@ -4,7 +4,15 @@
 #include "../../xrEngine/iGame_persistent.h"
 #define MAX_Flares	24
 
-#define FAR_DIST g_pGamePersistent->Environment().CurrentEnv->far_plane
+static inline float get_lens_flare_far_dist()
+{
+	if (CRenderThread::IsOnRenderThread() && Device.m_rt_env.valid)
+		return Device.m_rt_env.far_plane;
+	if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
+		return g_pGamePersistent->Environment().CurrentEnv->far_plane;
+	return 350.f;
+}
+#define FAR_DIST get_lens_flare_far_dist()
 
 void dxFlareRender::Copy(IFlareRender& _in)
 {

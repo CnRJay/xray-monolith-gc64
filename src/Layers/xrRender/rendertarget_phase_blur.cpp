@@ -202,7 +202,18 @@ void CRenderTarget::phase_blur()
 #define SSFX_COPY_BEGIN(kind, bytes) ((void)0)
 #define SSFX_COPY_END(kind) ((void)0)
 #else
-#define SSFX_COPY_RT(dst, src) HW.pContext->CopyResource((dst)->pTexture->surface_get(), (src)->pTexture->surface_get())
+static inline void ssfx_copy_rt_dx11(const ref_rt& dst, const ref_rt& src)
+{
+	if (!dst || !src || !dst->pTexture || !src->pTexture)
+		return;
+	ID3DBaseTexture* dst_s = dst->pTexture->surface_get();
+	ID3DBaseTexture* src_s = src->pTexture->surface_get();
+	if (dst_s && src_s)
+		HW.pContext->CopyResource(dst_s, src_s);
+	_RELEASE(dst_s);
+	_RELEASE(src_s);
+}
+#define SSFX_COPY_RT(dst, src) ssfx_copy_rt_dx11((dst), (src))
 #define SSFX_CLEAR_RT(rt, rgba) HW.pContext->ClearRenderTargetView((rt)->pRT, (rgba))
 #define SSFX_GEN_MIPS(rt) do { \
 	if ((rt) && (rt)->pTexture && (rt)->pTexture->get_SRView()) \
@@ -547,6 +558,19 @@ void CRenderTarget::phase_ssfx_water_waves()
 	p0.set(0.0f, 0.0f);
 	p1.set(1.0f, 1.0f);
 
+	float wind_anim_w = 0.0f;
+	float wind_velocity = 0.0f;
+	if (CRenderThread::IsOnRenderThread() && Device.m_rt_env.valid)
+	{
+		wind_anim_w = Device.m_rt_env.wind_anim.w;
+		wind_velocity = Device.m_rt_env.wind_velocity;
+	}
+	else if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
+	{
+		wind_anim_w = g_pGamePersistent->Environment().wind_anim.w;
+		wind_velocity = g_pGamePersistent->Environment().CurrentEnv->wind_velocity;
+	}
+
 #if defined(USE_DX11) || defined(USE_DX12)
 	if (RImplementation.o.ssfx_water_waves_build && rt_ssfx_water_waves_tmp && rt_ssfx_water_waves)
 	{
@@ -565,7 +589,7 @@ void CRenderTarget::phase_ssfx_water_waves()
 		RCache.Vertex.Unlock(4, g_combine->vb_stride);
 
 		RCache.set_Element(s_ssfx_water_blur->E[5]);
-		RCache.set_c("wind_setup", g_pGamePersistent->Environment().wind_anim.w, g_pGamePersistent->Environment().CurrentEnv->wind_velocity, 0, 0);
+		RCache.set_c("wind_setup", wind_anim_w, wind_velocity, 0, 0);
 		RCache.set_Geometry(g_combine);
 		RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
@@ -582,7 +606,7 @@ void CRenderTarget::phase_ssfx_water_waves()
 		RCache.Vertex.Unlock(4, g_combine->vb_stride);
 
 		RCache.set_Element(s_ssfx_water_blur->E[4]);
-		RCache.set_c("wind_setup", g_pGamePersistent->Environment().wind_anim.w, g_pGamePersistent->Environment().CurrentEnv->wind_velocity, 0, 0);
+		RCache.set_c("wind_setup", wind_anim_w, wind_velocity, 0, 0);
 		RCache.set_Geometry(g_combine);
 		RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
@@ -614,7 +638,7 @@ void CRenderTarget::phase_ssfx_water_waves()
 
 	// Draw COLOR
 	RCache.set_Element(s_ssfx_water_blur->E[5]);
-	RCache.set_c("wind_setup", g_pGamePersistent->Environment().wind_anim.w, g_pGamePersistent->Environment().CurrentEnv->wind_velocity, 0, 0);
+	RCache.set_c("wind_setup", wind_anim_w, wind_velocity, 0, 0);
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
@@ -708,8 +732,12 @@ bool CRenderTarget::phase_ssfx_build_terrain()
 
 void CRenderTarget::phase_ssfx_rain_ripples()
 {
-	if (!g_pGamePersistent || !g_pGamePersistent->Environment().CurrentEnv ||
-		g_pGamePersistent->Environment().CurrentEnv->rain_density < EPS_L)
+	const float rain_density = (CRenderThread::IsOnRenderThread() && Device.m_rt_env.valid)
+		? Device.m_rt_env.rain_density
+		: ((g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
+			? g_pGamePersistent->Environment().CurrentEnv->rain_density
+			: 0.0f);
+	if (rain_density < EPS_L)
 		return;
 	if (!s_ssfx_rain || !rt_ssfx_rain_ripples || !rt_ssfx_rain_ripples_prev)
 		return;
@@ -762,6 +790,10 @@ void CRenderTarget::phase_ssfx_rain_ripples()
 	RCache.set_Geometry(g_combine);
 	RCache.Render(D3DPT_TRIANGLELIST, Offset, 0, 4, 0, 2);
 
+#if !defined(USE_DX12)
+	RCache.set_RT(nullptr, 0);
+	RCache.set_ZB(nullptr);
+#endif
 	SSFX_GEN_MIPS(rt_ssfx_rain_ripples);
 
 	set_viewport_size(HW.pContext, w, h);
@@ -867,11 +899,13 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 {
 	PIX_EVENT(SSFX_SSS_EXT);
 	static shared_str strLights("lights_data");
+	static xrCriticalSection s_sss_light_slot_cs;
 	static light* LightSlot[8];
 	static u32 sss_currentframe;
 
     static auto OnLightDestroy = [](light* l)
     {
+        xrCriticalSectionGuard guard(s_sss_light_slot_cs);
         for (int i = 0; i < 8; i++)
         {
             if (LightSlot[i] == l)
@@ -928,6 +962,7 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 
 	if (Lights_Array)
 	{
+		xrCriticalSectionGuard slot_guard(s_sss_light_slot_cs);
 		for (int slot = 0; slot < 8; slot++)
 			Lights_Array[slot].set(0, 0, 0, 0);
 
@@ -951,18 +986,19 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 			{
 				light* L = source[it];
                 light* parent = L->omipart_parent;
+				const float l_range = L->rt_range();
 
-				if ((L->omnipart_num == 0 || (parent && omni_parents.find(parent) == omni_parents.end())) && L->range > 1.5f)
+				if ((L->omnipart_num == 0 || (parent && omni_parents.find(parent) == omni_parents.end())) && l_range > 1.5f)
 				{
                     light* to_insert = L->omnipart_num == 0 ? L : parent;
                     if (to_insert)
                         omni_parents.insert(to_insert);
 
-					if (L->distance < 800 && L->flags.bActive)
+					if (L->rt_distance() < 800 && L->rt_active())
 					{
-						L->distance_lpos = Device.m_rt_view.vCameraPosition.distance_to(L->position);
+						L->distance_lpos = Device.m_rt_view.vCameraPosition.distance_to(L->rt_position());
 
-						if (L->distance_lpos <= L->range)
+						if (L->distance_lpos <= l_range)
 							L->sss_priority = 0;
 						else
 							L->sss_priority = 1;
@@ -1055,6 +1091,12 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 		{
 			if (LightSlot[slot])
 			{
+				light* SL = LightSlot[slot];
+				const Fvector sl_pos = SL->rt_position();
+				const float sl_range = SL->rt_range();
+				const bool sl_active = SL->rt_active();
+				const float sl_dist = SL->rt_distance();
+
 				// Check if the light still exist on the sorted Light Package
 				bool Remove = true;
 
@@ -1064,49 +1106,49 @@ void CRenderTarget::phase_ssfx_sss_ext(light_Package& LP)
 					{
 						light* L = LightsSort[x];
 
-						if (L == LightSlot[slot])
+						if (L == SL)
 							Remove = false;
 					}
 				}
 				else
 				{
 					// The distance calc was skipped, check here instead
-					LightSlot[slot]->distance_lpos = Device.m_rt_view.vCameraPosition.distance_to(LightSlot[slot]->position);
+					SL->distance_lpos = Device.m_rt_view.vCameraPosition.distance_to(sl_pos);
 					Remove = false;
 				}
 
-				float Dist = LightSlot[slot]->distance_lpos;
+				float Dist = SL->distance_lpos;
 
-				if (Dist > (LightSlot[slot]->range * 2.0f))
+				if (Dist > (sl_range * 2.0f))
 					Remove = true;
 
 				// Remove Light
-				if (!LightSlot[slot]->flags.bActive || Remove)
+				if (!sl_active || Remove)
 				{
                     // demonized: keep the light pointer for some frames to eliminate flicker, but also check if its actually been disabled
-                    LightSlot[slot]->sss_remove_latency++;
-                    if (!LightSlot[slot]->flags.bActive || LightSlot[slot]->sss_remove_latency > 5)
+                    SL->sss_remove_latency++;
+                    if (!sl_active || SL->sss_remove_latency > 5)
                     {
-                        if (LightSlot[slot]->flags.type == IRender_Light::OMNIPART)
-                            LightSlot[slot]->sss_refresh = true;
+                        if (SL->flags.type == IRender_Light::OMNIPART)
+                            SL->sss_refresh = true;
 
-                        LightSlot[slot]->sss_id = -1;
-                        LightSlot[slot]->sss_on_light_destroy.clear();
+                        SL->sss_id = -1;
+                        SL->sss_on_light_destroy.clear();
                         LightSlot[slot] = NULL;
                     }
 				}
 				else
 				{
-                    LightSlot[slot]->sss_remove_latency = 0;                  
+                    SL->sss_remove_latency = 0;                  
 
 					// Update Light
 					Fvector L_pos;
 
-					Device.m_rt_view.mView.transform_tiny(L_pos, LightSlot[slot]->position);
+					Device.m_rt_view.mView.transform_tiny(L_pos, sl_pos);
 
 					// Distance Atte ( Use MaxAtte if the light range is bigger than the max sort range )
-					float MaxAtte = 1.0f - (clampr((LightSlot[slot]->distance - 780) / -100, 0.f, 1.f));
-					float Atte = 1.0f - (clampr((Dist - LightSlot[slot]->range * 1.9f) / -(LightSlot[slot]->range / 2.0f), 0.f, 1.f));
+					float MaxAtte = 1.0f - (clampr((sl_dist - 780) / -100, 0.f, 1.f));
+					float Atte = 1.0f - (clampr((Dist - sl_range * 1.9f) / -(sl_range / 2.0f), 0.f, 1.f));
 
 					// ( Reminder ) The value is inverted ( 1.0 = Fadeout ~ 0.0 = Full Visible )
 					Lights_Array[slot].set(L_pos.x, L_pos.y, L_pos.z, std::max(MaxAtte, Atte));

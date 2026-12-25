@@ -111,11 +111,28 @@ static class svp_env_binder : public R_constant_setup
 			RCache.set_c(C, 0.f, 0.f, 0.f, 0.f);
 			return;
 		}
-		CEnvDescriptor& desc = *g_pGamePersistent->Environment().CurrentEnv;
+		const bool on_rt = CRenderThread::IsOnRenderThread();
+		Fvector sun_dir{ 0.f, -1.f, 0.f };
+		Fvector sun_color{ 0.f, 0.f, 0.f };
+		float rain_density = 0.f;
+		if (on_rt && Device.m_rt_env.valid)
+		{
+			sun_dir = Device.m_rt_env.sun_dir;
+			sun_color = Device.m_rt_env.sun_color;
+			rain_density = Device.m_rt_env.rain_density;
+		}
+		else if (g_pGamePersistent && g_pGamePersistent->Environment().CurrentEnv)
+		{
+			CEnvDescriptor& desc = *g_pGamePersistent->Environment().CurrentEnv;
+			sun_dir = desc.sun_dir;
+			sun_color = desc.sun_color;
+			rain_density = desc.rain_density;
+		}
 		const Fvector& fwd = Device.m_SecondViewport.svp_fwd;
+		const float svp_fov = on_rt ? Device.m_rt_view.svp_fov : Device.m_SecondViewport.svp_fov;
 		// sun_dir points FROM the sun, so -dot is how much the scope points TOWARD it
-		float align = -desc.sun_dir.dotproduct(fwd);
-		float sun_luma = 0.299f * desc.sun_color.x + 0.587f * desc.sun_color.y + 0.114f * desc.sun_color.z;
+		float align = -sun_dir.dotproduct(fwd);
+		float sun_luma = 0.299f * sun_color.x + 0.587f * sun_color.y + 0.114f * sun_color.z;
 		float glare = 0.f;
 		if (align > 0.f && ps_r__svp_veiling_glare > 0.f)
 		{
@@ -125,7 +142,7 @@ static class svp_env_binder : public R_constant_setup
 			{
 				// Stiles-Holladay disability glare, veil falls as 1/theta^2 off axis, the floor is
 				// the scope's own half fov where the sun enters the image and stops being veil
-				const float t0 = _max(rad2deg(Device.m_SecondViewport.svp_fov) * 0.5f, 2.f);
+				const float t0 = _max(rad2deg(svp_fov) * 0.5f, 2.f);
 				const float th = _max(rad2deg(acosf(_min(align, 1.f))), t0);
 				fall = (t0 / th) * (t0 / th);
 			}
@@ -137,9 +154,10 @@ static class svp_env_binder : public R_constant_setup
 		extern float ps_r__svp_rain_debug;
 		extern int ps_r__svp_uv_debug;
 		extern int ps_r__svp_autoflip;
-		float rain = (ps_r__svp_rain_optic > 0.f) ? desc.rain_density * ps_r__svp_rain_optic : 0.f;
+		float rain = (ps_r__svp_rain_optic > 0.f) ? rain_density * ps_r__svp_rain_optic : 0.f;
 		// no fresh drops land on the glass under a roof, same 0.1..0.25 cover range the rain scripts use
-		const float open = clampr((g_pGamePersistent->Environment().sky_open - 0.1f) / 0.15f, 0.f, 1.f);
+		const float sky_open = g_pGamePersistent ? g_pGamePersistent->Environment().sky_open : 1.f;
+		const float open = clampr((sky_open - 0.1f) / 0.15f, 0.f, 1.f);
 		rain *= open * open * (3.f - 2.f * open);
 		// debug forces the droplets in any weather, the value stands in for the density product
 		if (ps_r__svp_rain_debug > 0.f)
