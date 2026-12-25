@@ -34,12 +34,12 @@ IC bool CAI_Stalker::CTradeItem::operator<(const CTradeItem& trade_item) const
 	return (m_item->object().ID() < trade_item.m_item->object().ID());
 }
 
-IC bool CAI_Stalker::CTradeItem::operator==(u16 id) const
+IC bool CAI_Stalker::CTradeItem::operator==(ALife::_OBJECT_ID id) const
 {
 	return (m_item->object().ID() == id);
 }
 
-bool CAI_Stalker::tradable_item(CInventoryItem* inventory_item, const u16& current_owner_id)
+bool CAI_Stalker::tradable_item(CInventoryItem* inventory_item, const ALife::_OBJECT_ID& current_owner_id)
 {
 	if (!inventory_item->useful_for_NPC())
 		return (false);
@@ -296,6 +296,8 @@ bool CAI_Stalker::can_sell(CInventoryItem* item)
 	update_sell_info();
 	xr_vector<CTradeItem>::const_iterator I = std::find(m_temp_items.begin(), m_temp_items.end(), item->object().ID());
 	VERIFY(I != m_temp_items.end());
+	if (I == m_temp_items.end())
+		return (false);
 	return ((*I).m_new_owner_id != ID());
 }
 

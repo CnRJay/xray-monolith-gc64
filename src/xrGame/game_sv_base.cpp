@@ -87,16 +87,16 @@ u32 game_sv_GameState::get_players_count()
 	return m_server->GetClientsCount();
 }
 
-u16 game_sv_GameState::get_id_2_eid(ClientID id)
+ALife::_OBJECT_ID game_sv_GameState::get_id_2_eid(ClientID id)
 {
 	xrClientData* C = (xrClientData*)m_server->ID_to_client(id);
-	if (0 == C) return 0xffff;
+	if (0 == C) return ALife::INVALID_OBJECT_ID;
 	CSE_Abstract* E = C->owner;
-	if (0 == E) return 0xffff;
+	if (0 == E) return ALife::INVALID_OBJECT_ID;
 	return E->ID;
 }
 
-game_PlayerState* game_sv_GameState::get_eid(u16 id) //if exist
+game_PlayerState* game_sv_GameState::get_eid(ALife::_OBJECT_ID id) //if exist
 {
 	CSE_Abstract* entity = get_entity_from_eid(id);
 
@@ -106,11 +106,13 @@ game_PlayerState* game_sv_GameState::get_eid(u16 id) //if exist
 		{
 			if (entity->owner->ps)
 			{
-				if (entity->owner->ps->GameID == id)
+				if (static_cast<ALife::_OBJECT_ID>(entity->owner->ps->GameID) == id)
 					return entity->owner->ps;
 			}
 		}
 	}
+	if (id > 0xffff)
+		return NULL;
 	//-------------------------------------------------
 	struct id_searcher
 	{
@@ -125,7 +127,7 @@ game_PlayerState* game_sv_GameState::get_eid(u16 id) //if exist
 		}
 	};
 	id_searcher tmp_predicate;
-	tmp_predicate.id_to_search = id;
+	tmp_predicate.id_to_search = static_cast<u16>(id);
 	xrClientData* tmp_client = static_cast<xrClientData*>(
 		m_server->FindClient(tmp_predicate));
 	if (tmp_client)
@@ -133,11 +135,13 @@ game_PlayerState* game_sv_GameState::get_eid(u16 id) //if exist
 	return NULL;
 }
 
-void* game_sv_GameState::get_client(u16 id) //if exist
+void* game_sv_GameState::get_client(ALife::_OBJECT_ID id) //if exist
 {
 	CSE_Abstract* entity = get_entity_from_eid(id);
-	if (entity && entity->owner && entity->owner->ps && entity->owner->ps->GameID == id)
+	if (entity && entity->owner && entity->owner->ps && static_cast<ALife::_OBJECT_ID>(entity->owner->ps->GameID) == id)
 		return entity->owner;
+	if (id > 0xffff)
+		return NULL;
 	struct client_searcher
 	{
 		u16 binded_id;
@@ -151,7 +155,7 @@ void* game_sv_GameState::get_client(u16 id) //if exist
 		}
 	};
 	client_searcher searcher_predicate;
-	searcher_predicate.binded_id = id;
+	searcher_predicate.binded_id = static_cast<u16>(id);
 	return m_server->FindClient(searcher_predicate);
 }
 
@@ -955,7 +959,7 @@ public:
 		case GAME_EVENT_PLAYER_HITTED:
 			{
 				u32 tmp_pos = ge->P.r_tell();
-				ALife::_OBJECT_ID id_entity_for = ge->P.r_object_id();
+				u16 id_entity_for = ge->P.r_u16();
 				if (id_entity_for == id_entity_victim)
 					ret_val = true;
 				ge->P.r_seek(tmp_pos);

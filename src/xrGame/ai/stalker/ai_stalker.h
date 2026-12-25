@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <atomic>
 #include "../../CustomMonster.h"
 #include "../../object_handler.h"
 #include "../../AI_PhraseDialogManager.h"
@@ -127,10 +128,16 @@ private:
 private:
 	float m_power_fx_factor;
 
-    // LookAtActor feature
+    // LookAtActor feature (cached on GameThread, read lock-free on CalculateBonesThread)
     Fvector savedOrientation;
     u32 dTimeFSeen;
     u32 dTimeNfSeen;
+    std::atomic<bool> m_look_at_actor_visible{false};
+    std::atomic<bool> m_look_at_actor_active{false};
+    std::atomic<float> m_look_at_actor_pos_x{0.f};
+    std::atomic<float> m_look_at_actor_pos_y{0.f};
+    std::atomic<float> m_look_at_actor_pos_z{0.f};
+    void update_look_at_actor_cache(bool update_lua_and_visibility);
 
     // Procedural bullet hit flinch spring (local pitch/yaw/roll radians)
     Fvector m_flinch_angles;
@@ -247,7 +254,7 @@ public:
 
 	void AdjustHeadOrientation(float targetPitch, float targetYaw, float targetRoll);
 	void LookAtActorSoftReset(CBoneInstance* headBone);
-	bool LookAtActorLuaResult = true;
+	std::atomic<bool> LookAtActorLuaResult{true};
 
 #ifdef DEBUG
 	virtual void						OnHUDDraw							(CCustomHUD* hud, IDSGraphManager* DM);
@@ -311,6 +318,7 @@ public:
 	virtual bool unlimited_ammo();
 	virtual void spawn_supplies();
 	IC CAgentManager& agent_manager() const;
+	CAgentManager* get_agent_manager() const;
 
 	virtual bool human_being() const
 	{
@@ -374,7 +382,7 @@ private:
 		}
 
 		IC bool operator<(const CTradeItem& trade_item) const;
-		IC bool operator==(u16 id) const;
+		IC bool operator==(ALife::_OBJECT_ID id) const;
 	};
 
 private:
@@ -404,7 +412,7 @@ protected:
 	void transfer_item(CInventoryItem* item, CGameObject* old_owner, CGameObject* new_owner);
 
 	void update_sell_info();
-	bool tradable_item(CInventoryItem* inventory_item, const u16& current_owner_id);
+	bool tradable_item(CInventoryItem* inventory_item, const ALife::_OBJECT_ID& current_owner_id);
 	bool can_sell(CInventoryItem* item);
 
 	bool non_conflicted(const CInventoryItem* item, const CWeapon* new_weapon) const;
@@ -802,6 +810,7 @@ private:
 	void on_enemy_wounded_or_killed(const CAI_Stalker* wounded_or_killed);
 	void notify_on_wounded_or_killed(CObject* object);
 	void notify_on_wounded_or_killed();
+public:
 	void xr_stdcall remove_critical_hit();
 	//////////////////////////////////////////////////////////////////////////
 private:

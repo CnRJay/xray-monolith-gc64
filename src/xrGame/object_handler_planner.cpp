@@ -231,7 +231,7 @@ void CObjectHandlerPlanner::remove_evaluators(CObject* object)
 	for (;;)
 	{
 		EVALUATORS::iterator I = m_evaluators.lower_bound(uid(object->ID(), 0));
-		if (!object_action((*I).first, object))
+		if (I == m_evaluators.end() || !object_action((*I).first, object))
 			break;
 		remove_evaluator((*I).first);
 	}
@@ -243,7 +243,7 @@ void CObjectHandlerPlanner::remove_operators(CObject* object)
 	for (;;)
 	{
 		OPERATOR_VECTOR::iterator I = std::lower_bound(m_operators.begin(), m_operators.end(), uid(object->ID(), 0));
-		if (!object_action((*I).m_operator_id, object))
+		if (I == m_operators.end() || !object_action((*I).m_operator_id, object))
 			break;
 		remove_operator((*I).m_operator_id);
 	}
@@ -330,6 +330,8 @@ void CObjectHandlerPlanner::update()
 
 CObjectHandlerPlanner::_condition_type CObjectHandlerPlanner::uid(const u32 id0, const u32 id1) const
 {
-	VERIFY(!((id0 << 16) & id1));
-	return ((id0 << 16) | id1);
+	VERIFY(id0 <= 0xffffffu);
+	VERIFY(id1 <= 0xffu);
+	VERIFY(!((id0 << 8) & id1));
+	return ((id0 << 8) | id1);
 }
