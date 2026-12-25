@@ -96,5 +96,5 @@ void CObjectHandlerPlanner::add_operators(CMissile* missile)
 	add_effect(action, id, eWorldPropertyFiring1, true);
 	add_operator(uid(id, eWorldOperatorThreaten), action);
 
-	this->action(uid(id, eWorldOperatorThrowIdle)).set_inertia_time(2000);
+	this->action(uid(id, eWorldOperatorThrow)).set_inertia_time(2000);
 }
