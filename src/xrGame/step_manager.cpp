@@ -174,7 +174,10 @@ void CStepManager::update(bool b_hud_view)
 		u32 cur_time = Device.dwTimeGlobal;
 
 		// время одного цикла анимации
-		float cycle_anim_time = get_blend_time() / step.cycles;
+		float blend_time = get_blend_time();
+		if (blend_time <= EPS_S || step.cycles == 0)
+			return;
+		float cycle_anim_time = blend_time / step.cycles;
 
 		// пройти по всем ногам и проверить время
 		SGameMtlPair* mtl_pair = 0;
@@ -256,11 +259,14 @@ void CStepManager::update(bool b_hud_view)
 		}
 
 		// определить текущий цикл
-		if (m_step_info.cur_cycle < step.cycles)
-			m_step_info.cur_cycle = 1 + u8(float(cur_time - m_time_anim_started) / (1000.f * cycle_anim_time));
+		if (cycle_anim_time > EPS_S && m_step_info.cur_cycle < step.cycles)
+		{
+			u32 next_cycle = 1 + u32(float(cur_time - m_time_anim_started) / (1000.f * cycle_anim_time));
+			m_step_info.cur_cycle = u8(_min<u32>(next_cycle, step.cycles));
+		}
 
 		// если анимация циклическая...
-		u32 time_anim_end = m_time_anim_started + u32(get_blend_time() * 1000); // время завершения работы анимации
+		u32 time_anim_end = m_time_anim_started + u32(blend_time * 1000); // время завершения работы анимации
 		if (!m_blend->stop_at_end && (time_anim_end < cur_time))
 		{
 			m_time_anim_started = time_anim_end;
@@ -331,7 +337,9 @@ void CStepManager::reload_foot_bones()
 
 float CStepManager::get_blend_time()
 {
-	return (m_blend->timeTotal / m_blend->speed);
+	if (!m_blend || fis_zero(m_blend->speed))
+		return 0.f;
+	return (m_blend->timeTotal / _abs(m_blend->speed));
 }
 
 void CStepManager::material_sound::play_next(SGameMtlPair* mtl_pair, CEntityAlive* object, float volume,

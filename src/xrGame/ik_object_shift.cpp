@@ -79,6 +79,13 @@ float object_shift::delta_shift(float delta_time) const
 
 bool square_equation(float a, float b, float c, float& x0, float& x1) // returns true if has real roots
 {
+	if (fis_zero(a))
+	{
+		if (fis_zero(b))
+			return false;
+		x0 = x1 = -c / b;
+		return true;
+	}
 	float d = b * b - 4.f * a * c;
 	if (d < 0.f)
 		return false;

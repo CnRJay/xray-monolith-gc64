@@ -18,14 +18,14 @@
 
 #include "Actor.h"
 
-CIKLimbsController::CIKLimbsController(): m_object(0), m_legs_blend(0)
+CIKLimbsController::CIKLimbsController(): m_object(0), m_legs_blend(nullptr)
 {
 }
 
 void CIKLimbsController::Create(CGameObject* O)
 {
 	VERIFY(O);
-	m_legs_blend = 0;
+	m_legs_blend.store(nullptr, std::memory_order_release);
 
 	IKinematics* K = smart_cast<IKinematics*>(O->Visual());
 	m_object = O;
@@ -33,11 +33,15 @@ void CIKLimbsController::Create(CGameObject* O)
 	u16 sz = 2;
 	if (K->LL_UserData() && K->LL_UserData()->section_exist("ik"))
 		sz = K->LL_UserData()->r_u16("ik", "num_limbs");
-	VERIFY(sz <= max_size);
+	if (sz > max_size)
+	{
+		Msg("! [CIKLimbsController] clamping num_limbs from %u to %u on visual [%s]", sz, max_size, O->cNameVisual().c_str());
+		sz = max_size;
+	}
 
 	_bone_chains.reserve(sz);
 	for (u16 i = 0; sz > i; ++i)
-		LimbSetup();
+		LimbSetup(i);
 
 	bool already_has_callbacks = !O->visual_callbacks().empty();
 	O->add_visual_callback(IKVisualCallback);
@@ -47,35 +51,40 @@ void CIKLimbsController::Create(CGameObject* O)
 }
 
 
-void CIKLimbsController::LimbSetup()
+void CIKLimbsController::LimbSetup(u16 limb_id)
 {
 	_bone_chains.push_back(CIKLimb());
 
 	IKinematicsAnimated* skeleton_animated = m_object->Visual()->dcast_PKinematicsAnimated();
 
-	_bone_chains.back().Create((u16)_bone_chains.size() - 1, skeleton_animated, true);
+	_bone_chains.back().Create(limb_id, skeleton_animated, true);
+	if (_bone_chains.back().get_id() == u16(-1))
+		_bone_chains.pop_back();
 }
 
-void CIKLimbsController::LimbCalculate(SCalculateData& cd)
+void CIKLimbsController::LimbCalculate(SCalculateData& cd, const CBlend* legs_blend)
 {
-	CMotionDef* md = m_legs_blend ? cd.m_limb->KinematicsAnimated()->LL_GetMotionDef(m_legs_blend->motionID) : nullptr;
+	CMotionDef* md = legs_blend ? cd.m_limb->KinematicsAnimated()->LL_GetMotionDef(legs_blend->motionID) : nullptr;
 	cd.do_collide = md && !md->marks.empty(); //m_legs_blend->;
 	cd.m_limb->ApplyState(cd);
 }
 
-bool CIKLimbsController::LimbUpdate(CIKLimb& L, ik_anim_error& error)
+bool CIKLimbsController::LimbUpdate(CIKLimb& L, const CBlend* legs_blend, ik_anim_error& error)
 {
 	IKinematicsAnimated* skeleton_animated = m_object->Visual()->dcast_PKinematicsAnimated();
 	VERIFY(skeleton_animated);
-	return L.Update(m_object, m_legs_blend, _pose_extrapolation, error);
+	return L.Update(m_object, legs_blend, _pose_extrapolation, error);
 }
 
-void CIKLimbsController::SkipAnimation(const ik_anim_error& error)
+void CIKLimbsController::SkipAnimation(const ik_anim_error& error, CBlend* legs_blend)
 {
 	// Keep the animated pose. No IK transforms or object shift have been applied yet.
 	// Retry owned blends next update; discard a pointer that cannot be read safely.
-	if (!error.blend_in_pool)
-		m_legs_blend = nullptr;
+	if (!error.blend_in_pool && legs_blend)
+	{
+		CBlend* expected = legs_blend;
+		m_legs_blend.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel);
+	}
 	for (CIKLimb& limb : _bone_chains)
 		limb.ResetAnimation();
 	_object_shift = object_shift();
@@ -278,7 +287,7 @@ void CIKLimbsController::ShiftObject(const SCalculateData cd[max_size])
 
 int ik_shift_object = 1;
 
-void CIKLimbsController::Calculate()
+void CIKLimbsController::Calculate(const CBlend* legs_blend)
 {
 	Fmatrix& obj = m_object->XFORM();
 #ifdef	DEBUG
@@ -287,13 +296,11 @@ void CIKLimbsController::Calculate()
 #endif
 
 	SCalculateData cd[max_size];
-
-
-	xr_vector<CIKLimb>::iterator i, b = _bone_chains.begin(), e = _bone_chains.end();
-	for (i = b; e != i; ++i)
+	const u16 sz = _min((u16)_bone_chains.size(), max_size);
+	for (u16 j = 0; j < sz; ++j)
 	{
-		cd[i - b] = SCalculateData(*i, obj);
-		LimbCalculate(cd[i - b]);
+		cd[j] = SCalculateData(_bone_chains[j], obj);
+		LimbCalculate(cd[j], legs_blend);
 	}
 
 	IKinematics* K = m_object->Visual()->dcast_PKinematics();
@@ -311,7 +318,6 @@ void CIKLimbsController::Calculate()
 		ShiftObject(cd);
 	}
 
-	const u16 sz = (u16)_bone_chains.size();
 	for (u16 j = 0; sz > j; ++j)
 		cd[j].m_limb->SetGoal(cd[j]);
 
@@ -389,21 +395,26 @@ void _stdcall CIKLimbsController::IKVisualCallback(IKinematics* K)
                             ik->_pose_extrapolation.update(O->XFORM());
                             // A completed blend is normal; clear it without reporting an error.
                             IKinematicsAnimated* animated = O->Visual()->dcast_PKinematicsAnimated();
-                            if (animated && ik->m_legs_blend && animated->LL_IsBlendInPool(ik->m_legs_blend) &&
-                                ik->m_legs_blend->blend_state() == CBlend::eFREE_SLOT)
-                                ik->m_legs_blend = nullptr;
+                            CBlend* legs_blend = ik->m_legs_blend.load(std::memory_order_acquire);
+                            if (animated && legs_blend && animated->LL_IsBlendInPool(legs_blend) &&
+                                legs_blend->blend_state() == CBlend::eFREE_SLOT)
+                            {
+                                CBlend* expected = legs_blend;
+                                ik->m_legs_blend.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel);
+                                legs_blend = nullptr;
+                            }
 
                             ik_anim_error error;
                             for (CIKLimb& limb : ik->_bone_chains)
                             {
-                                if (!ik->LimbUpdate(limb, error))
+                                if (!ik->LimbUpdate(limb, legs_blend, error))
                                 {
-                                    ik->SkipAnimation(error);
+                                    ik->SkipAnimation(error, legs_blend);
                                     return;
                                 }
                             }
 
-                            ik->Calculate();
+                            ik->Calculate(legs_blend);
                         }
 					    
 				    }
@@ -415,7 +426,7 @@ void _stdcall CIKLimbsController::IKVisualCallback(IKinematics* K)
 
 void CIKLimbsController::PlayLegs(CBlend* b)
 {
-	m_legs_blend = b;
+	m_legs_blend.store(b, std::memory_order_release);
 #ifdef DEBUG
 	IKinematicsAnimated *skeleton_animated = m_object->Visual( )->dcast_PKinematicsAnimated( );
 	VERIFY( skeleton_animated );

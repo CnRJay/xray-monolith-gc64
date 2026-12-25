@@ -250,8 +250,8 @@ ik_goal_matrix::e_collide_state CIKFoot::CollideFoot(float angle, float& out_ang
 	if (dfoot_toe < dfoot_tri)
 		return ik_goal_matrix::cl_free;
 
-	float ang_nc = acosf(dfoot_toe / dtoe_ax);
-	float ang_c = acosf(dfoot_tri / dtoe_ax);
+	float ang_nc = acosf(clampr(dfoot_toe / dtoe_ax, -1.f, 1.f));
+	float ang_c = acosf(clampr(dfoot_tri / dtoe_ax, -1.f, 1.f));
 	out_angle = -(ang_c - ang_nc);
 	return ik_goal_matrix::cl_rotational;
 }

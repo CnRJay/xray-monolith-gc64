@@ -1,6 +1,6 @@
 #pragma once
 
-
+#include <atomic>
 #include "IK/IKLimb.h"
 #include "pose_extrapolation.h"
 #include "ik_object_shift.h"
@@ -24,22 +24,22 @@ public:
 	void Update();
 	float Shift() { return _object_shift.shift(); }
 private:
-	void Calculate();
-	void LimbCalculate(SCalculateData& cd);
+	void Calculate(const CBlend* legs_blend);
+	void LimbCalculate(SCalculateData& cd, const CBlend* legs_blend);
 	void ShiftObject(const SCalculateData cd[max_size]);
 	float StaticObjectShift(const SCalculateData cd[max_size]);
 	float LegLengthShiftLimit(float current_shift, const SCalculateData cd[max_size]);
 	bool PredictObjectShift(const SCalculateData cd[max_size]);
 	void ObjectShift(float static_shift, const SCalculateData cd[max_size]);
-	bool LimbUpdate(CIKLimb& L, ik_anim_error& error);
-	void SkipAnimation(const ik_anim_error& error);
-	void LimbSetup();
+	bool LimbUpdate(CIKLimb& L, const CBlend* legs_blend, ik_anim_error& error);
+	void SkipAnimation(const ik_anim_error& error, CBlend* legs_blend);
+	void LimbSetup(u16 limb_id);
 
 private:
 	static void __stdcall IKVisualCallback(IKinematics* K);
 
 private:
-	CBlend* m_legs_blend;
+	std::atomic<CBlend*> m_legs_blend;
 	CGameObject* m_object;
 	xr_vector<CIKLimb> _bone_chains;
 	object_shift _object_shift;

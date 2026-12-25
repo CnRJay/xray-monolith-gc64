@@ -364,28 +364,58 @@ bool has_ik_settings(IKinematics* K)
 void CIKLimb::Create(u16 id, IKinematicsAnimated* K, bool collide_)
 {
 	VERIFY(K);
+	if (!K || id >= 4)
+	{
+		Invalidate();
+		return;
+	}
 	m_id = id;
 	m_K = K;
 
 	IKinematics* CK = smart_cast<IKinematics*>(K);
+	if (!CK)
+	{
+		Invalidate();
+		return;
+	}
 	parse_bones_string(CK, ik_bones[get_id()], m_bones);
+
+	xr_vector<Fmatrix> binds;
+	CK->LL_GetBindTransform(binds);
 
 	if (has_ik_settings(CK))
 	{
 		string32 section;
 		string32 buff;
 		strconcat(sizeof(section), section, "ik_limb", itoa(id, buff, 10));
-		parse_bones_string(CK, CK->LL_UserData()->r_string(section, "bones"), m_bones);
-		m_foot.Create(CK, section, m_bones);
+		if (CK->LL_UserData()->section_exist(section) && CK->LL_UserData()->line_exist(section, "bones"))
+			parse_bones_string(CK, CK->LL_UserData()->r_string(section, "bones"), m_bones);
+		for (u16 i = 0; i < 4; ++i)
+		{
+			if (m_bones[i] == BI_NONE || m_bones[i] >= binds.size())
+			{
+				Invalidate();
+				return;
+			}
+		}
+		m_foot.Create(CK, CK->LL_UserData()->section_exist(section) ? section : 0, m_bones);
 	}
 	else
+	{
+		for (u16 i = 0; i < 4; ++i)
+		{
+			if (m_bones[i] == BI_NONE || m_bones[i] >= binds.size())
+			{
+				Invalidate();
+				return;
+			}
+		}
 		m_foot.Create(CK, 0, m_bones);
+	}
 	////////////////////////////////////////////////////////////////////
 	sv_state.set_limb(this);
 	m_collide = collide_;
 	//////////////////////////////////////////////////////////////////////
-	xr_vector<Fmatrix> binds;
-	CK->LL_GetBindTransform(binds);
 	Fmatrix XT, XS;
 	XT.set(binds[m_bones[0]]);
 	XT.invert();
@@ -1055,7 +1085,8 @@ float CIKLimb::ObjShiftDown(float current_shift, const SCalculateData& cd) const
 	Fvector g;
 	g.sub(m_foot.ref_bone_to_foot(m, cd.state.goal.get()).c, hip);
 	float l = m_limb.Length();
-	return -g.y - _sqrt(l * l - g.x * g.x - g.z * g.z);
+	float rad = l * l - g.x * g.x - g.z * g.z;
+	return -g.y - _sqrt(_max(0.f, rad));
 }
 
 float CIKLimb::get_time_to_step_begin(const CBlend& B) const
@@ -1091,52 +1122,21 @@ struct ssaved_callback :
 	CBoneInstance& _bi;
 };
 
-static void _BCL get_matrix(CBoneInstance* P)
+u16 CIKLimb::foot_matrix_predict(Fmatrix& foot, Fmatrix& toe, float /*time*/, IKinematicsAnimated* /*K*/) const
 {
-	VERIFY(_valid( P->mTransform ));
-	*((Fmatrix*)P->callback_param()) = P->mTransform;
-}
-
-u16 CIKLimb::foot_matrix_predict(Fmatrix& foot, Fmatrix& toe, float time, IKinematicsAnimated* K) const
-{
-	//CBlend *control = 0;
-	u32 blends_count = K->LL_PartBlendsCount(0);
-	buffer_vector<CBlend> saved_blends(_alloca(blends_count * sizeof(CBlend)), blends_count);
-
-
-	for (u32 i = 0; i < blends_count; ++i)
+	// Read animated foot/toe transforms without mutating shared CBlend instances
+	// or installing stack-frame CBoneInstance callbacks while CalculateBonesThread
+	// runs concurrently with GameThread.
+	IKinematics* CK = Kinematics();
+	Fmatrix m_b2 = Fidentity, m_b3 = Fidentity;
+	if (CK && m_bones[2] < CK->LL_BoneCount() && m_bones[3] < CK->LL_BoneCount())
 	{
-		CBlend B = *K->LL_PartBlend(0, i);
-		saved_blends.push_back(B);
+		CK->Bone_GetAnimPos(m_b2, m_bones[2], u8(-1), false);
+		CK->Bone_GetAnimPos(m_b3, m_bones[3], u8(-1), false);
 	}
-
-	for (u32 i = 0; i < blends_count; ++i)
-	{
-		CBlend& B = *K->LL_PartBlend(0, i);
-		if (B.update(time, 0))
-			B.blendAmount = 0;
-	}
-
-	CBoneInstance& bi2 = Kinematics()->LL_GetBoneInstance(m_bones[2]);
-	CBoneInstance& bi3 = Kinematics()->LL_GetBoneInstance(m_bones[3]);
-	ssaved_callback cb2(bi2);
-	ssaved_callback cb3(bi3);
-	Fmatrix m_b2, m_b3;
-	bi2.set_callback(bctCustom, get_matrix, &m_b2, FALSE);
-	bi3.set_callback(bctCustom, get_matrix, &m_b3, FALSE);
-
-	Kinematics()->Bone_GetAnimPos(foot, m_bones[3], u8(-1), false);
 	u16 ref_b = m_foot.get_ref_bone(m_b2, m_b3);
 	foot = m_b2;
 	toe = m_b3;
-
-
-	cb2.restore();
-	cb3.restore();
-
-	for (u32 i = 0; i < blends_count; ++i)
-		*K->LL_PartBlend(0, i) = saved_blends[i];
-
 	return ref_b;
 }
 
