@@ -41,6 +41,8 @@ inline bool circleIntersection(const dReal* n1, const dReal* cp1, dReal r1, cons
 	dReal _cos = dDOT44(n1, n2);
 	dReal cos_2 = _cos * _cos;
 	dReal sin_2 = 1.f - cos_2;
+	if (sin_2 < EPS)
+		return false;
 	dReal p1 = (c1 - c2 * _cos) / sin_2;
 	dReal p2 = (c2 - c1 * _cos) / sin_2;
 	dVector3 lp = {p1 * n1[0] + p2 * n2[0], p1 * n1[4] + p2 * n2[4], p1 * n1[8] + p2 * n2[8]};
@@ -51,6 +53,8 @@ inline bool circleIntersection(const dReal* n1, const dReal* cp1, dReal r1, cons
 	dReal A, B, C, B_A, B_A_2, D;
 	dReal t1, t2, t3, t4;
 	A = dDOT(n, n);
+	if (A < EPS)
+		return false;
 	B = dDOT(LC1, n);
 	C = dDOT(LC1, LC1) - r1 * r1;
 	B_A = B / A;
@@ -414,9 +418,9 @@ extern "C" int dCylBox(const dVector3 p1, const dMatrix3 R1,
 	//same thing with the third axis of the box
 	proj = dDOT14(p1, R2 + 2) - dDOT14(p2, R2 + 2);
 
-	Ax[0] = -p1[0] + p2[0] + R2[2] * proj;
-	Ax[1] = -p1[1] + p2[1] + R2[6] * proj;
-	Ax[2] = -p1[2] + p2[2] + R2[10] * proj;
+	tAx[0] = -p1[0] + p2[0] + R2[2] * proj;
+	tAx[1] = -p1[1] + p2[1] + R2[6] * proj;
+	tAx[2] = -p1[2] + p2[2] + R2[10] * proj;
 	dNormalize3(tAx);
 
 	_cos = dDOT14(tAx, R1 + 0);
@@ -509,8 +513,16 @@ extern "C" int dCylBox(const dVector3 p1, const dMatrix3 R1,
 		cos3 = dDOT14(normal, R1 + 2);
 		factor = dSqrt(cos1*cos1+cos3*cos3);
 
-		cos1 /= factor;
-		cos3 /= factor;
+		if (factor > EPS)
+		{
+			cos1 /= factor;
+			cos3 /= factor;
+		}
+		else
+		{
+			cos1 = 0.f;
+			cos3 = 0.f;
+		}
 
 		for (i = 0; i < 3; ++i) pa[i] += cos1 * radius * R1[i * 4];
 
@@ -728,8 +740,16 @@ extern "C" int dCylCyl(const dVector3 p1, const dMatrix3 R1,
 		cos1 = dDOT14(tAx, R2 + 0);
 		cos3 = dDOT14(tAx, R2 + 2);
 		factor = dSqrt(cos1*cos1+cos3*cos3);
-		cos1 /= factor;
-		cos3 /= factor;
+		if (factor > EPS)
+		{
+			cos1 /= factor;
+			cos3 /= factor;
+		}
+		else
+		{
+			cos1 = 0.f;
+			cos3 = 0.f;
+		}
 		for (i = 0; i < 3; ++i) pb[i] -= cos1 * radius2 * R2[i * 4];
 
 		sign = (dDOT14(tAx, R2 + 1) > 0) ? REAL(1.0) : REAL(-1.0);
@@ -773,8 +793,16 @@ extern "C" int dCylCyl(const dVector3 p1, const dMatrix3 R1,
 		cos1 = dDOT14(tAx, R1 + 0);
 		cos3 = dDOT14(tAx, R1 + 2);
 		factor = dSqrt(cos1*cos1+cos3*cos3);
-		cos1 /= factor;
-		cos3 /= factor;
+		if (factor > EPS)
+		{
+			cos1 /= factor;
+			cos3 /= factor;
+		}
+		else
+		{
+			cos1 = 0.f;
+			cos3 = 0.f;
+		}
 
 		//find deepest point pa of cyl2 on direction of tAx
 		for (i = 0; i < 3; ++i) pa[i] += cos1 * radius1 * R1[i * 4];
@@ -824,48 +852,49 @@ extern "C" int dCylCyl(const dVector3 p1, const dMatrix3 R1,
 		for (i = 0; i < 3; ++i) cb[i] -= sign * hlz2 * R2[i * 4 + 1];
 
 		dVector3 tAx, tAx1;
-		circleIntersection(R1 + 1, ca, radius1, R2 + 1, cb, radius2, point);
+		if (circleIntersection(R1 + 1, ca, radius1, R2 + 1, cb, radius2, point))
+		{
+			Ax[0] = point[0] - ca[0];
+			Ax[1] = point[1] - ca[1];
+			Ax[2] = point[2] - ca[2];
 
-		Ax[0] = point[0] - ca[0];
-		Ax[1] = point[1] - ca[1];
-		Ax[2] = point[2] - ca[2];
+			cos1 = dDOT14(Ax, R1 + 0);
+			cos3 = dDOT14(Ax, R1 + 2);
 
-		cos1 = dDOT14(Ax, R1 + 0);
-		cos3 = dDOT14(Ax, R1 + 2);
+			tAx[0] = cos3 * R1[0] - cos1 * R1[2];
+			tAx[1] = cos3 * R1[4] - cos1 * R1[6];
+			tAx[2] = cos3 * R1[8] - cos1 * R1[10];
 
-		tAx[0] = cos3 * R1[0] - cos1 * R1[2];
-		tAx[1] = cos3 * R1[4] - cos1 * R1[6];
-		tAx[2] = cos3 * R1[8] - cos1 * R1[10];
-
-		Ax[0] = point[0] - cb[0];
-		Ax[1] = point[1] - cb[1];
-		Ax[2] = point[2] - cb[2];
-
-
-		cos1 = dDOT14(Ax, R2 + 0);
-		cos3 = dDOT14(Ax, R2 + 2);
-
-		tAx1[0] = cos3 * R2[0] - cos1 * R2[2];
-		tAx1[1] = cos3 * R2[4] - cos1 * R2[6];
-		tAx1[2] = cos3 * R2[8] - cos1 * R2[10];
-		dCROSS(Ax, =, tAx, tAx1);
+			Ax[0] = point[0] - cb[0];
+			Ax[1] = point[1] - cb[1];
+			Ax[2] = point[2] - cb[2];
 
 
-		dNormalize3(Ax);
-		dReal cyl1Pr, cyl2Pr;
+			cos1 = dDOT14(Ax, R2 + 0);
+			cos3 = dDOT14(Ax, R2 + 2);
 
-		_cos = dFabs(dDOT14(Ax,R1+1));
-		cos1 = dDOT14(Ax, R1 + 0);
-		cos3 = dDOT14(Ax, R1 + 2);
-		_sin = dSqrt(cos1*cos1+cos3*cos3);
-		cyl1Pr = _cos * hlz1 + _sin * radius1;
+			tAx1[0] = cos3 * R2[0] - cos1 * R2[2];
+			tAx1[1] = cos3 * R2[4] - cos1 * R2[6];
+			tAx1[2] = cos3 * R2[8] - cos1 * R2[10];
+			dCROSS(Ax, =, tAx, tAx1);
 
-		_cos = dFabs(dDOT14(Ax,R2+1));
-		cos1 = dDOT14(Ax, R2 + 0);
-		cos3 = dDOT14(Ax, R2 + 2);
-		_sin = dSqrt(cos1*cos1+cos3*cos3);
-		cyl2Pr = _cos * hlz2 + _sin * radius2;
-		TEST(p[0]*Ax[0]+p[1]*Ax[1]+p[2]*Ax[2], cyl1Pr+cyl2Pr, Ax[0], Ax[1], Ax[2], 5);
+
+			dNormalize3(Ax);
+			dReal cyl1Pr, cyl2Pr;
+
+			_cos = dFabs(dDOT14(Ax,R1+1));
+			cos1 = dDOT14(Ax, R1 + 0);
+			cos3 = dDOT14(Ax, R1 + 2);
+			_sin = dSqrt(cos1*cos1+cos3*cos3);
+			cyl1Pr = _cos * hlz1 + _sin * radius1;
+
+			_cos = dFabs(dDOT14(Ax,R2+1));
+			cos1 = dDOT14(Ax, R2 + 0);
+			cos3 = dDOT14(Ax, R2 + 2);
+			_sin = dSqrt(cos1*cos1+cos3*cos3);
+			cyl2Pr = _cos * hlz2 + _sin * radius2;
+			TEST(p[0]*Ax[0]+p[1]*Ax[1]+p[2]*Ax[2], cyl1Pr+cyl2Pr, Ax[0], Ax[1], Ax[2], 5);
+		}
 	}
 
 
@@ -1056,8 +1085,8 @@ extern "C" int dCylCyl(const dVector3 p1, const dMatrix3 R1,
 
 		dReal A1, A3, centerDepth, Q1, Q3;
 		centerDepth = *depth - radius1 * (factor);
-		Q1 = (dDOT(R2 + 1, R1 + 0));
-		Q3 = (dDOT(R2 + 1, R1 + 2));
+		Q1 = (dDOT44(R2 + 1, R1 + 0));
+		Q3 = (dDOT44(R2 + 1, R1 + 2));
 
 
 		A1 = (-cos1 * M_COS_PI_3 - cos3 * M_SIN_PI_3) * radius1;
@@ -1170,8 +1199,16 @@ int dCollideCylS(dxGeom* o1, dxGeom* o2, int flags,
 	cos1 = dDOT14(Ax, R + 0);
 	cos3 = dDOT14(Ax, R + 2);
 	factor = dSqrt(cos1*cos1+cos3*cos3);
-	cos1 /= factor;
-	cos3 /= factor;
+	if (factor > EPS)
+	{
+		cos1 /= factor;
+		cos3 /= factor;
+	}
+	else
+	{
+		cos1 = 0.f;
+		cos3 = 0.f;
+	}
 	for (i = 0; i < 3; ++i) pa[i] += cos1 * cylRadius * R[i * 4];
 	sign = (dDOT14(Ax, R + 1) > 0) ? REAL(1.0) : REAL(-1.0);
 	for (i = 0; i < 3; ++i) pa[i] += sign * hl * R[i * 4 + 1];
