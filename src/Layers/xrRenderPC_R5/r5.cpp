@@ -6,6 +6,7 @@
 #include "r5_texture_streamer.h"
 #include "r5_meshlet_culler.h"
 #include "r5_upscaler.h"
+#include "r5_dxr.h"
 #include "../xrRenderPC_R4/r4_shader_cache.h"
 #include "../xrRenderPC_R4/svp_stats.h"
 #include "../xrRenderDX12/dx12_device.h"
@@ -255,7 +256,44 @@ void CRender::create()
 	o.ssfx_taa               = shaderExists("ssfx_taa.ps");
 	o.ssfx_fog               = shaderExists("ssfx_fog_scattering.ps");
 	o.ssfx_motionblur        = shaderExists("ssfx_motion_blur.ps");
-	o.ssfx_motionvectors     = shaderExists("screenspace_mvectors.h");
+	o.ssfx_mv_header         = shaderExists("screenspace_mvectors.h");
+	bool iostructs_has_vel_curr = false;
+	bool iostructs_has_sss_extra = false;
+	{
+		string_path ioPath;
+		strconcat(sizeof(ioPath), ioPath, ::Render->getShaderPath(), "common_iostructs.h");
+		if (IReader* ioR = FS.r_open("$game_shaders$", ioPath))
+		{
+			const char* src = static_cast<const char*>(ioR->pointer());
+			const u32 len = ioR->length();
+			xr_string stripped;
+			stripped.reserve(len);
+			bool in_line = false;
+			bool in_block = false;
+			for (u32 i = 0; i < len; ++i)
+			{
+				const char c = src[i];
+				if (in_line)
+				{
+					if (c == '\n') { in_line = false; stripped += c; }
+					continue;
+				}
+				if (in_block)
+				{
+					if (c == '*' && i + 1 < len && src[i + 1] == '/') { in_block = false; ++i; }
+					continue;
+				}
+				if (c == '/' && i + 1 < len && src[i + 1] == '/') { in_line = true; ++i; continue; }
+				if (c == '/' && i + 1 < len && src[i + 1] == '*') { in_block = true; ++i; continue; }
+				stripped += c;
+			}
+			FS.r_close(ioR);
+			iostructs_has_vel_curr = (stripped.find("vel_curr") != xr_string::npos);
+			iostructs_has_sss_extra = (stripped.find("sss_extra") != xr_string::npos);
+		}
+	}
+	o.ssfx_motionvectors     = (o.ssfx_mv_header && iostructs_has_vel_curr) ? 1u : 0u;
+	o.ssfx_sss_extra         = iostructs_has_sss_extra ? 1u : 0u;
 	o.ssfx_glass             = shaderExists("ssfx_glass.ps");
 	o.ssfx_special_pos       = shaderExists("ssfx_special_pos.ps");
 	o.ssfx_terrain_build     = shaderExists("ssfx_terrain_build.ps");
@@ -380,6 +418,7 @@ void CRender::deleteTargets()
 void CRender::reset_begin()
 {
 	xrDX12::CDx12Device::Instance().FlushAllQueues();
+	CDxrManagerDX12::Instance().OnDeviceResetBegin();
 	smap_cache_invalidate();
 	svp_stats::release();
 	CDX11ShaderCache::Instance().OnDeviceReset();
@@ -438,8 +477,6 @@ void CRender::blender_destroy(IBlender*& B)
 
 void CRender::OnFrame()
 {
-	if (Models)
-		Models->DeleteQueue();
 	if (details_reload_pending)
 	{
 		details_reload_pending = false;
@@ -451,6 +488,8 @@ void CRender::OnFrame()
 	}
 	if (!Device.IsDecoupledRenderBusy())
 	{
+		if (Models)
+			Models->DeleteQueue();
 		for (IRenderVisual* v : m_deferredDeletes)
 		{
 			if (Models && v)

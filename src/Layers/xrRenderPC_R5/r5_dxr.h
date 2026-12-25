@@ -149,7 +149,11 @@ public:
 	void EnsureLevelAS();
 
 	void UnloadLevel();
+	void OnDeviceResetBegin();
+	void ReleaseSizeResources();
+	void ReleaseGuideResources();
 	void Destroy();
+	void CheckCameraCut(const Fvector& camPos);
 
 	void InvalidateHistory()
 	{
@@ -351,7 +355,7 @@ private:
 
 	bool EnsureShaders();
 	bool EnsureGuideShader();
-	bool EnsureSizeResources(u32 width, u32 height);
+	bool EnsureSizeResources(u32 width, u32 height, bool allowAllocate = true);
 	bool EnsureGuideResources(u32 width, u32 height);
 	bool EnsureSharcResources();
 	bool EnsureDynamicTlasResources();
@@ -383,9 +387,6 @@ private:
 		std::vector<SDxrSkin*>& outSkins);
 	void RefreshMaterialTable(ID3D12GraphicsCommandList* cmd, u32 frameSlot, u32 frameIndex);
 	SDxrSceneCB BuildSceneCB(const SR5ViewContext& vc, const CNativeWorldGI::SWgiSpecFallbackCB* wgiCb) const;
-	void ReleaseSizeResources();
-	void ReleaseGuideResources();
-	void CheckCameraCut(const Fvector& camPos);
 
 	bool m_shadersAttempted = false;
 	bool m_shadersReady = false;

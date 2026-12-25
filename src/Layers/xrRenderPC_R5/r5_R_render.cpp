@@ -17,6 +17,7 @@
 #include "../xrRenderDX12/dx12_gpu_timeline.h"
 #include "../xrRenderDX12/dx12_allocator.h"
 #include "../xrRenderDX12/dx12_backend.h"
+#include "../xrRenderDX10/3DFluid/dx103DFluidManager.h"
 #include "../xrRender/dxRenderDeviceRender.h"
 #include "../xrRender/dxEnvironmentRender.h"
 #include "../xrRender/CHudInitializer.h"
@@ -449,10 +450,10 @@ void CRender::EnsureMainRenderScale()
 
 	RCache.clear_TextureOverrides();
 	RCache.Invalidate();
-	CStreamlineManager::Instance().DisableFrameGeneration();
+	CStreamlineManager::Instance().DisableFrameGeneration(true);
 	CStreamlineManager::Instance().FreeViewportResources(0);
 	CStreamlineManager::Instance().FreeViewportResources(1);
-	CFsr3Manager::Instance().ReleaseContext();
+	CFsr3Manager::Instance().PreResize();
 	CDxrManagerDX12::Instance().InvalidateHistory();
 
 	if (hdr10Changed && TargetSVP)
@@ -465,9 +466,12 @@ void CRender::EnsureMainRenderScale()
 		Target = nullptr;
 	xr_delete(TargetMain);
 	TargetMain = xr_new<CRenderTarget>(renderW, renderH, true);
+	if (TargetSVP)
+		TargetSVP->rt_smap_depth = TargetMain->rt_smap_depth;
 	Target = TargetMain;
 	TargetMain->SetActive(true);
 	TargetMain->SwitchToDisplayResolution();
+	FluidManager.SetScreenSize(renderW, renderH);
 }
 
 void CRender::ExtractFrame()
@@ -476,6 +480,17 @@ void CRender::ExtractFrame()
 
 	EnsureMainRenderScale();
 	CDxrManagerDX12::Instance().EnsureLevelAS(); // r5_dxr can be switched on mid-level
+	if (!ps_r4_native_graphics || !ps_r5_dxr)
+		CDxrManagerDX12::Instance().ReleaseSizeResources();
+	if (!ps_r4_native_graphics || !ps_r5_dlss_rr)
+		CDxrManagerDX12::Instance().ReleaseGuideResources();
+
+	if (TargetMain)
+		TargetMain->SnapshotPostprocess();
+	else if (Target)
+		Target->SnapshotPostprocess();
+	if (TargetSVP)
+		TargetSVP->SnapshotPostprocess();
 
 	m_rt_extracted = false;
 	m_rt_skip_scene = false;
@@ -532,6 +547,8 @@ void CRender::ExtractFrame()
 	Calculate();
 
 	// Lock optic config for this frame
+	extern void svp_flush_rt_published();
+	svp_flush_rt_published();
 	Device.m_SecondViewport.LatchOpticConfig(Device.dwFrame, Device.m_SecondViewport.GetSVPSession());
 
 	o.distortion = FALSE;
@@ -778,6 +795,7 @@ void CRender::Render()
 
 	ExtractFrame();
 	RenderSubmit();
+	EndDecoupledFrame();
 }
 
 void CRender::RenderSubmit()
@@ -1022,12 +1040,14 @@ void CRender::RenderSubmit()
 			const bool prevValid = TargetMain->m_native_gfx->HasPrevHiZ();
 			auto shadowLights = [&](CRenderTarget* T, const SR5ViewContext& view)
 			{
+				if (!T || !T->rt_dxr_lights || !T->rt_dxr_lights->pSurface || !T->rt_dxr_lights->pSurface->renderTarget)
+					return;
 				CDxrManagerDX12::Instance().DispatchRayTracedDynamicLights(
-					T->rt_Position->pSurface->renderTarget, T->rt_Generic_2->pSurface->renderTarget,
+					T->rt_Position->pSurface->renderTarget, T->rt_dxr_lights->pSurface->renderTarget,
 					T->rt_ssfx_motion_vectors->pSurface->renderTarget, T->rt_Accumulator->pSurface->renderTarget, stbnTex,
 					s_frameDxrRtLights.data(), static_cast<u32>(s_frameDxrRtLights.size()),
 					view, prevVP, prevValid, dlssRRActive, T->Width, T->Height);
-				T->clear_rt_neutral(T->rt_Generic_2, 0.0f, 0.0f, 0.0f, 0.0f);
+				T->clear_rt_neutral(T->rt_dxr_lights, 0.0f, 0.0f, 0.0f, 0.0f);
 			};
 			shadowLights(TargetMain, vc);
 			if (Device.m_SecondViewport.dual_accum)
@@ -1104,7 +1124,9 @@ void CRender::RenderSubmit()
 			Device.m_SecondViewport.svp_reflex_capture_ok = TargetSVP->draw_hybrid_reflex();
 			if (Device.m_SecondViewport.svp_reflex_capture_ok)
 			{
-				Device.m_SecondViewport.svp_reflex_capture_epoch = Device.m_SecondViewport.svp_optic_epoch;
+				const bool on_rt = CRenderThread::IsOnRenderThread();
+				Device.m_SecondViewport.svp_reflex_capture_epoch = on_rt
+					? Device.m_rt_view.svp_optic_epoch : Device.m_SecondViewport.svp_optic_epoch;
 				Device.m_SecondViewport.svp_reflex_capture_session = Device.GetRenderSVPSession();
 			}
 		}
@@ -1352,6 +1374,19 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 	phase = PHASE_NORMAL;
 	Target->phase_scene_prepare();
 
+	// Clear motion vectors and render sky rotational motion vectors (100% parity with R4)
+	if (RImplementation.o.ssfx_motionvectors && Target->rt_ssfx_motion_vectors)
+	{
+		Target->u_setrt(Target->Width, Target->Height, nullptr, nullptr, Target->rt_ssfx_motion_vectors->pRT, nullptr);
+		Target->clear_rt_neutral(Target->rt_ssfx_motion_vectors, 0.0f, 0.0f, 0.0f, 0.0f);
+		RCache.set_Stencil(FALSE);
+		if (g_pGamePersistent)
+			g_pGamePersistent->Environment().RenderSky(true);
+		RCache.Index.Flush();
+		RCache.Vertex.Flush();
+		RCache.set_xform_world(Fidentity);
+	}
+
 	{
 		PIX_EVENT(DEFER_PART0_SPLIT);
 		// Part 0: Opaque static + dynamic level geometry (priority 0 only; priority 1 is forward alpha/particles!)
@@ -1452,8 +1487,9 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		}
 	}
 
-	const bool nativeGtaoHere = (ps_r4_native_graphics && ps_r4_native_gtao && Target->m_native_gfx);
-	const bool nativeContactHere = (ps_r4_native_graphics && ps_r4_native_contact_shadows && Target->m_native_gfx);
+	const bool dxrReadyHere = (!svp_pass && ps_r4_native_graphics && ps_r5_dxr && CDxrManagerDX12::Instance().IsReady());
+	const bool nativeGtaoHere = (ps_r4_native_graphics && ps_r4_native_gtao && Target->m_native_gfx) || (dxrReadyHere && ps_r5_dxr_ao);
+	const bool nativeContactHere = (ps_r4_native_graphics && ps_r4_native_contact_shadows && Target->m_native_gfx) || (dxrReadyHere && ps_r5_dxr_shadows);
 	const bool need_ssfx_special_pos = (o.ssfx_special_pos && Target->s_ssfx_special_pos && Target->rt_ssfx_pos_special)
 		&& ((!nativeGtaoHere && o.ssfx_ao && ps_ssfx_ao.y > 0.0f)
 			|| (!nativeContactHere && o.ssfx_sss && (ps_ssfx_sss_quality.z > 0.0f || ps_ssfx_sss_quality.w > 0.0f)));
@@ -1657,9 +1693,16 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 			ID3D12GraphicsCommandList* directCmd = dxDev.GetCommandList();
 			const auto& vc = Target->m_native_gfx->GetViewContext();
 			const bool asyncWind = Target->m_native_wind && Target->m_native_wind->IsReady();
-			posRt->TransitionTo(directCmd, xrDX12::EResourceState::ShaderResourceAll);
-			mvRt->TransitionTo(directCmd, xrDX12::EResourceState::ShaderResourceAll);
-			stbnTex->TransitionTo(directCmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+			const bool enhancedBarriers = dxDev.IsEnhancedBarriersActive();
+			const xrDX12::EResourceState rtSrvState = enhancedBarriers
+				? xrDX12::EResourceState::ShaderResourceAll
+				: xrDX12::EResourceState::ShaderResourceCS;
+			const D3D12_RESOURCE_STATES texSrvState = enhancedBarriers
+				? (D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+				: D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+			posRt->TransitionTo(directCmd, rtSrvState);
+			mvRt->TransitionTo(directCmd, rtSrvState);
+			stbnTex->TransitionTo(directCmd, texSrvState);
 			Target->m_native_gfx->PrepareAsyncGTAO(directCmd);
 			if (asyncWind)
 				Target->m_native_wind->TransitionToCommon(directCmd);
@@ -1685,13 +1728,20 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 		const bool sunActive = ps_r2_ls_flags.test(R2FLAG_SUN) && Lights.sun_adapted != nullptr;
 		const bool anyDxrWanted = (!svp_pass && ps_r5_dxr && Target->m_native_gfx->HasHiZThisFrame() &&
 			CDxrManagerDX12::Instance().IsReady());
+		bool dxrPrepared = false;
 		if (anyDxrWanted)
 		{
-			CDxrManagerDX12::Instance().PrepareFrame(Target->Width, Target->Height, Device.m_rt_view.dwFrame);
-			CDxrManagerDX12::Instance().UpdateDynamicTLAS(s_frameDxrDynInsts, Device.m_rt_view.dwFrame);
+			dxrPrepared = CDxrManagerDX12::Instance().PrepareFrame(Target->Width, Target->Height, Device.m_rt_view.dwFrame);
+			if (dxrPrepared)
+			{
+				CDxrManagerDX12::Instance().CheckCameraCut(Target->m_native_gfx->GetViewContext().vCameraPos);
+				CDxrManagerDX12::Instance().UpdateDynamicTLAS(s_frameDxrDynInsts, Device.m_rt_view.dwFrame);
+			}
 		}
-		const bool wantDxrShadows = (anyDxrWanted && allow_contact_vp && sunActive && ps_r5_dxr_shadows);
-		const bool wantDxrAo = (anyDxrWanted && ps_r5_dxr_ao);
+		const bool wantDxrShadows = (dxrPrepared && allow_contact_vp && sunActive && ps_r5_dxr_shadows);
+		const bool wantDxrAo = (dxrPrepared && ps_r5_dxr_ao);
+		// Skip night screen-space contact shadows when DXR dynamic light shadows handle dynamic lights
+		const bool skipNightContactForDxr = (!sunActive && dxrPrepared && ps_r5_dxr_dyn_lights);
 		const Fmatrix prevVP = Target->m_native_gfx->GetPrevViewProj();
 		const bool prevValid = Target->m_native_gfx->HasPrevHiZ();
 		const bool dlssRRActive = (ps_r4_upscaler == 2 && ps_r5_dlss_rr > 0 &&
@@ -1747,7 +1797,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 					native_contact_handled = true;
 				}
 			}
-			else if (ps_r4_native_contact_shadows && allow_contact_vp && Target->m_native_gfx->HasHiZThisFrame())
+			else if (!skipNightContactForDxr && ps_r4_native_contact_shadows && allow_contact_vp && Target->m_native_gfx->HasHiZThisFrame())
 			{
 				Target->m_native_gfx->DispatchContactShadows(posRt, mvRt, sunActive, svp_pass);
 				if (Target->m_native_gfx->HasContactShadowsThisFrame())
@@ -1783,7 +1833,7 @@ void CRender::renderGBuffer(bool clearGraph, bool preExtracted)
 					native_contact_handled = true;
 				}
 			}
-			else if (ps_r4_native_contact_shadows && allow_contact_vp && Target->m_native_gfx->HasHiZThisFrame())
+			else if (!skipNightContactForDxr && ps_r4_native_contact_shadows && allow_contact_vp && Target->m_native_gfx->HasHiZThisFrame())
 			{
 				Target->m_native_gfx->DispatchContactShadows(posRt, mvRt, sunActive, svp_pass);
 				if (Target->m_native_gfx->HasContactShadowsThisFrame())
@@ -2043,6 +2093,7 @@ void CRender::extract_sun_cascades_static()
 	light* fuckingsun = static_cast<light*>(Lights.sun_adapted._get());
 	const u32 cascadeCount = static_cast<u32>(m_sun_cascades.size());
 	m_rt_sun_needs_render.assign(cascadeCount, 0);
+	m_rt_sun_skipped_cascades.assign(cascadeCount, 0);
 	if (!fuckingsun || !TargetMain || !TargetMain->rt_smap_depth)
 		return;
 
@@ -2051,8 +2102,9 @@ void CRender::extract_sun_cascades_static()
 
 	// Phase 2 Real-RT Sun: when hardware RT Sun replaces near/mid shadow cascades on Main View,
 	// skip CPU static+dynamic culling of cascades 0 & 1 and keep only the cached far cascade for Froxel shafts.
+	const bool svpActiveNow = Device.true_pip_on && Device.m_SecondViewport.IsSVPActive();
 	const bool rtSunOnlyFar = (ps_r4_native_graphics && ps_r5_dxr && ps_r5_dxr_shadows && ps_r5_dxr_sun_replace &&
-		o.ssfx_sss && CDxrManagerDX12::Instance().IsReady() && !Device.m_SecondViewport.IsSVPActive());
+		o.ssfx_sss && CDxrManagerDX12::Instance().IsReady() && !svpActiveNow);
 	const bool needFarForFroxels = (ps_r4_native_graphics && ps_r4_volumetric_froxels && TargetMain->m_froxels != nullptr);
 
 	// 1. Sequential chained FixedConvexVolume cascade setup (cascade[i+1].rays depends on cascade[i])
@@ -2063,6 +2115,12 @@ void CRender::extract_sun_cascades_static()
 			if (rtSunOnlyFar && (i + 1u < cascadeCount || !needFarForFroxels))
 			{
 				m_sun_cascades[i].GMCascade.clear();
+				m_rt_sun_skipped_cascades[i] = 1;
+				if (CascadeCache* cache = sun_cascade_cache(i))
+				{
+					cache->valid = false;
+					cache->reused = false;
+				}
 				continue;
 			}
 			m_rt_sun_needs_render[i] = 1;
@@ -2130,9 +2188,9 @@ bool CRender::prepare_sun_cascade(u32 cascade_ind)
 	if (cascade_ind >= m_sun_cascades.size())
 		return false;
 
-	if (cascade_ind < Lights.sun_cascades.size())
-		Lights.sun_adapted = Lights.sun_cascades[cascade_ind];
-	light* fuckingsun = static_cast<light*>(Lights.sun_adapted._get());
+	// Use local pointer instead of mutating shared Lights.sun_adapted during parallel extraction
+	light* fuckingsun = static_cast<light*>((cascade_ind < Lights.sun_cascades.size()
+		? Lights.sun_cascades[cascade_ind] : Lights.sun_adapted)._get());
 	if (!fuckingsun)
 		return false;
 
@@ -2466,8 +2524,22 @@ void CRender::render_sun_cascades()
 	}
 	else
 	{
+		// If extract_sun_cascades_static() skipped a cascade anticipating RT sun, but RT sun fell back
+		// on this frame (e.g. DispatchRayTracedShadows failed), populate its static casters synchronously
+		// so rasterized sun shadows never silently vanish for the frame.
+		CSector* rootSec = pOutdoorSector ? pOutdoorSector : pLastSector;
 		for (u32 i = 0; i < m_sun_cascades.size(); ++i)
+		{
+			if (i < m_rt_sun_skipped_cascades.size() && m_rt_sun_skipped_cascades[i] && rootSec)
+			{
+				sun::cascade& c = m_sun_cascades[i];
+				c.GMCascade.clear();
+				c.GMCascade.traverse(rootSec, c.cull_frustum, c.cull_COP, c.cull_xform);
+				c.GMCascade.r_dsgraph_capture_static();
+				m_rt_sun_skipped_cascades[i] = 0;
+			}
 			render_sun_cascade(i);
+		}
 	}
 
 	// Advance light stencil marker so dynamic lights don't collide with sun stencil mask
@@ -2994,13 +3066,15 @@ void CRender::render_lights(light_Package& LP)
 		for (light* L : LP.v_shadowed) if (L && L->vis.visible) s_frameClusterShadowed.push_back(L);
 	}
 
-	// 0. Lights with ray traced shadows skip their shadow map. They are shaded into rt_Generic_2 below,
-	// then DispatchRayTracedDynamicLights shadows them and adds them to the accumulator
+	// 0. Lights with ray traced shadows skip their shadow map. They are shaded into dedicated rt_dxr_lights
+	// (avoiding rt_Generic_2 collision with legacy volumetric cones), then DispatchRayTracedDynamicLights
+	// shadows them and adds them to the accumulator.
 	static xr_vector<light*> rtLights;
 	rtLights.clear();
 	if (!LP.v_shadowed.empty() && ps_r4_native_graphics && ps_r5_dxr && ps_r5_dxr_dyn_lights &&
 		TargetMain && TargetMain->m_native_gfx &&
-		TargetMain->m_native_gfx->HasHiZThisFrame() && CDxrManagerDX12::Instance().IsReady())
+		TargetMain->m_native_gfx->HasHiZThisFrame() && CDxrManagerDX12::Instance().IsReady() &&
+		TargetMain->EnsureDxrLightsRt() && (!Device.m_SecondViewport.dual_accum || (TargetSVP && TargetSVP->EnsureDxrLightsRt())))
 	{
 		static xr_vector<const void*> rtHandledParents;
 		static xr_vector<light*> froxelRtPts, froxelRtSpots;
@@ -3008,12 +3082,7 @@ void CRender::render_lights(light_Package& LP)
 		froxelRtPts.clear();
 		froxelRtSpots.clear();
 
-		if (s_frameDxrRtLights.empty())
-		{
-			TargetMain->clear_rt_neutral(TargetMain->rt_Generic_2, 0.0f, 0.0f, 0.0f, 0.0f);
-			if (Device.m_SecondViewport.dual_accum)
-				TargetSVP->clear_rt_neutral(TargetSVP->rt_Generic_2, 0.0f, 0.0f, 0.0f, 0.0f);
-		}
+		const bool wasEmptyBeforeFilter = s_frameDxrRtLights.empty();
 
 		std::copy_if(LP.v_shadowed.begin(), LP.v_shadowed.end(), std::back_inserter(rtLights),
 			[](light* L) -> bool
@@ -3042,6 +3111,13 @@ void CRender::render_lights(light_Package& LP)
 				}
 				return false;
 			});
+
+		if (wasEmptyBeforeFilter && !rtLights.empty())
+		{
+			TargetMain->clear_rt_neutral(TargetMain->rt_dxr_lights, 0.0f, 0.0f, 0.0f, 0.0f);
+			if (Device.m_SecondViewport.dual_accum && TargetSVP && TargetSVP->rt_dxr_lights)
+				TargetSVP->clear_rt_neutral(TargetSVP->rt_dxr_lights, 0.0f, 0.0f, 0.0f, 0.0f);
+		}
 
 		if (ps_r4_volumetric_froxels && TargetMain->m_froxels && (!froxelRtPts.empty() || !froxelRtSpots.empty()))
 			TargetMain->m_froxels->CollectDynamicLights(froxelRtPts, froxelRtSpots);
@@ -3146,9 +3222,11 @@ void CRender::render_lights(light_Package& LP)
 			{
 				auto doLight = [&]()
 				{
-					std::swap(Target->rt_Accumulator, Target->rt_Generic_2);
+					if (!Target->rt_dxr_lights)
+						return;
+					std::swap(Target->rt_Accumulator, Target->rt_dxr_lights);
 					Target->accum_spot(L);
-					std::swap(Target->rt_Accumulator, Target->rt_Generic_2);
+					std::swap(Target->rt_Accumulator, Target->rt_dxr_lights);
 				};
 				TargetMain->SetActive();
 				doLight();
