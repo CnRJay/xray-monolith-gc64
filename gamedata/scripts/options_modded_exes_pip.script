@@ -124,6 +124,9 @@ local function ensure_live_refresh_hook()
 		UI.OnButton_Default = function(self, ...)
 			if self.last_path == PAGE_PATH then
 				_pending_pip_mode = 2
+				if self.last_curr_tree then
+					self._pip_need_refresh = true
+				end
 			end
 			return orig_default(self, ...)
 		end

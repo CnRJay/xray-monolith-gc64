@@ -75,7 +75,9 @@ local function ensure_preset_hook()
 	local orig_cb_list = UI.Callback_List
 	UI.Callback_List = function(self, ctrl, path, opt, v)
 		if path == PAGE_PATH and opt == "r4_native_preset" then
-			local tier = tonumber(self:GetContent(path, opt, v)[ctrl:CurrentID()][1])
+			local i = ctrl and ctrl:CurrentID()
+			local content = i and self:GetContent(path, opt, v)
+			local tier = content and content[i] and tonumber(content[i][1])
 			if tier and tier > 0 then
 				for id, values in pairs(TIERS) do
 					local target = values[tier]

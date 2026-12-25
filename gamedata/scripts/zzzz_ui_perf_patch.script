@@ -77,7 +77,12 @@ local function patch_uicellcontainer_find_similar()
 
 	if UCC.FindSimilar then
 		local base_FindSimilar = UCC.FindSimilar
-		local cand = {}
+		local scratch_cand = {}
+		local scratch_in_use = false
+
+		local function pack_pcall(ok, ...)
+			return ok, select("#", ...), { ... }
+		end
 
 		function UCC:FindSimilar(obj, sec, ...)
 			if not (obj or sec) then
@@ -105,6 +110,8 @@ local function patch_uicellcontainer_find_similar()
 
 			-- Restrict linear self.cell scan inside vanilla utils_ui / rax_stacking_control to only cells of sec_key
 			local orig_cell = self.cell
+			local use_scratch = not scratch_in_use
+			local cand = use_scratch and scratch_cand or {}
 			local has_any = false
 			for _, idx in pairs(indxes) do
 				local ci = orig_cell[idx]
@@ -115,22 +122,33 @@ local function patch_uicellcontainer_find_similar()
 			end
 
 			if not has_any then
+				if use_scratch then
+					for k in pairs(cand) do
+						cand[k] = nil
+					end
+				end
 				return false
 			end
 
+			if use_scratch then
+				scratch_in_use = true
+			end
 			self.cell = cand
-			local ok, res = pcall(base_FindSimilar, self, obj, sec, ...)
+			local ok, nret, rets = pack_pcall(pcall(base_FindSimilar, self, obj, sec, ...))
 			self.cell = orig_cell
 
 			-- Clear reusable scratch table without allocating garbage
-			for k in pairs(cand) do
-				cand[k] = nil
+			if use_scratch then
+				for k in pairs(cand) do
+					cand[k] = nil
+				end
+				scratch_in_use = false
 			end
 
 			if not ok then
-				error(res)
+				error(rets[1])
 			end
-			return res
+			return unpack(rets, 1, nret)
 		end
 	end
 end

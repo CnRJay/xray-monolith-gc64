@@ -171,7 +171,10 @@ end
 function curr_vector(id, n)
 	local curr = get_console_cmd(nil, id)
 	curr = tostring(curr)
-	local x,y,z,w = string.match(curr,"([+-]?%d*%.?%d+), ([+-]?%d*%.?%d+), ([+-]?%d*%.?%d+), ([+-]?%d*%.?%d+)")
+	local x,y,z,w = string.match(curr,"([+-]?%d*%.?%d+),%s*([+-]?%d*%.?%d+),%s*([+-]?%d*%.?%d+),%s*([+-]?%d*%.?%d+)")
+	if not x then
+		x,y,z = string.match(curr,"([+-]?%d*%.?%d+),%s*([+-]?%d*%.?%d+),%s*([+-]?%d*%.?%d+)")
+	end
 	if n == "x" then
 		return tonumber(x)
 	elseif n == "y" then
@@ -192,8 +195,14 @@ function func_vector(id, n, path)
 
 	local curr = get_console_cmd(nil, id)
 	curr = tostring(curr)
-	local x,y,z,w = string.match(curr,"([+-]?%d*%.?%d+), ([+-]?%d*%.?%d+), ([+-]?%d*%.?%d+), ([+-]?%d*%.?%d+)")
-	local has_w = w
+	local x,y,z,w = string.match(curr,"([+-]?%d*%.?%d+),%s*([+-]?%d*%.?%d+),%s*([+-]?%d*%.?%d+),%s*([+-]?%d*%.?%d+)")
+	if not x then
+		x,y,z = string.match(curr,"([+-]?%d*%.?%d+),%s*([+-]?%d*%.?%d+),%s*([+-]?%d*%.?%d+)")
+	end
+	if not x then
+		return
+	end
+	local has_w = (w ~= nil)
 	if n == "x" then
 		x = val
 	elseif n == "y" then
@@ -331,7 +340,9 @@ function page(args)
 	assert(is_table(args), "Page argument is not a table")
 	local head = table.remove(args, 1)
 	assert(is_table(head), "Page header is not a table")
-	head.sh = head.sh or true
+	if head.sh == nil then
+		head.sh = true
+	end
 	head.gr = args
 	table.insert(head.gr, 1, slide { id = head.id })
 	return head

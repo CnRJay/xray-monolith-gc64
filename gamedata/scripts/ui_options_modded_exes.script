@@ -56,13 +56,15 @@ function on_xml_read()
 		end
 	end
 
-	ui_options_base = ui_options.init_opt_base
-	ui_options.init_opt_base = function()
-		ui_options_base()
-		patch_r5_renderer_options(ui_options.options)
-		table.insert(ui_options.options, options_modded_exes.GROUP)
+	if not ui_options._modded_exes_init_patched then
+		ui_options._modded_exes_init_patched = true
+		local ui_options_base = ui_options.init_opt_base
+		ui_options.init_opt_base = function()
+			ui_options_base()
+			patch_r5_renderer_options(ui_options.options)
+			table.insert(ui_options.options, options_modded_exes.GROUP)
 
-		function cont_sound_device()
+			local function cont_sound_device()
 			local cont = {}
 			local devices = get_console():get_token_list("snd_device")
 			if devices then
@@ -140,7 +142,7 @@ function on_xml_read()
 		end
 
 		-- Monitor selection
-		function cont_vid_monitor()
+		local function cont_vid_monitor()
 			local cont = {}
 			local monitors = get_console():get_token_list("vid_monitor")
 			if monitors then
@@ -227,6 +229,7 @@ function on_xml_read()
 		if need_init_opt_coder and ui_options.init_opt_coder then
 			ui_options.init_opt_coder()
 		end
+	end
 	end
 	ui_options.init_opt_base()
 end
