@@ -72,10 +72,12 @@ void dxImGuiRender::Render(ImDrawData* data)
     // The timeline window shows its own draw cost through this scope
     const u32 scope = ps_r__gpu_timeline ? gpu_timeline::scope_begin(L"imgui") : gpu_timeline::no_scope;
     ImGui_ImplDX11_RenderDrawData(data);
+    RCache.Invalidate(false);
     if (scope != gpu_timeline::no_scope)
         gpu_timeline::scope_end(scope);
 #elif defined(USE_DX10)
     ImGui_ImplDX10_RenderDrawData(data);
+    RCache.Invalidate(false);
 #else
     ImGui_ImplDX9_RenderDrawData(data);
 #endif
