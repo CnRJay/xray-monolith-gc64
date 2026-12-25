@@ -24,6 +24,7 @@
 #include "Text_Console.h"
 #include <process.h>
 #include <locale.h>
+#include <atomic>
 
 #include <unicode\unistr.h>
 #include <unicode\ucnv.h>
@@ -267,9 +268,12 @@ PROTECT_API void InitConsole()
 	xr_strcpy(Console->ConfigFile, "user.ltx");
 	if (Core.ParamsData.test(ECoreParams::ltx))
 	{
-		string64 c_name;
-		sscanf(strstr(Core.Params, "-ltx ") + 5, "%[^ ] ", c_name);
-		xr_strcpy(Console->ConfigFile, c_name);
+		if (LPCSTR pLtx = strstr(Core.Params, "-ltx "))
+		{
+			string64 c_name = {};
+			if (1 == sscanf(pLtx + 5, "%63[^ ]", c_name) && c_name[0])
+				xr_strcpy(Console->ConfigFile, c_name);
+		}
 	}
 
 	////SECUROM_MARKER_SECURITY_OFF(5)
@@ -331,7 +335,9 @@ void destroyEngine()
 }
 
 extern int psEngineCfgVer;
+extern int psEngineCfgVerR5;
 static constexpr int CURRENT_ENGINE_CFG_VER = 18;
+static constexpr int CURRENT_ENGINE_CFG_VER_R5 = 1;
 
 static void migrateCvar(LPCSTR name, LPCSTR value)
 {
@@ -344,145 +350,163 @@ static void migrateCvar(LPCSTR name, LPCSTR value)
 
 static void migrateUserConfig()
 {
-	if (!Console || psEngineCfgVer >= CURRENT_ENGINE_CFG_VER)
+	if (!Console)
 		return;
 
-	const int oldVer = psEngineCfgVer;
-
-	if (psEngineCfgVer < 1)
+	if (psEngineCfgVer < CURRENT_ENGINE_CFG_VER)
 	{
-		// v1: LuaJIT GC64 hysteresis + time-budgeted parallel GC defaults.
-		migrateCvar("lua_parallel_gc_trigger_mb", "16");
-		migrateCvar("lua_parallel_gc_budget_us", "1500");
-		psEngineCfgVer = 1;
-	}
+		const int oldVer = psEngineCfgVer;
 
-	if (psEngineCfgVer < 2)
-	{
-		// v2: Raise 64-bit GC64 hysteresis window to 96 MB to reduce GCSatomic pause frequency
-		// in heavily modded installs.
-		migrateCvar("lua_parallel_gc_trigger_mb", "96");
-		psEngineCfgVer = 2;
-	}
-
-	if (psEngineCfgVer < 3)
-	{
-		// v3: Keep grass visible inside True PIP scopes by default (fixes old PIP menu default of 1).
-		migrateCvar("r__svp_skip_grass", "0");
-		psEngineCfgVer = 3;
-	}
-
-	if (psEngineCfgVer < 4)
-	{
-		// v4: Lower XeGTAO default intensity from 1.20 to 0.65 (never clobber user/modpack r2_sun_lumscale).
-		migrateCvar("r4_native_gtao_intensity", "0.65");
-		psEngineCfgVer = 4;
-	}
-
-	if (psEngineCfgVer < 5)
-	{
-		// v5: Restore grounded XeGTAO foliage/world contrast (1.0).
-		migrateCvar("r4_native_gtao_intensity", "1.0");
-		psEngineCfgVer = 5;
-	}
-
-	if (psEngineCfgVer < 6)
-	{
-		psEngineCfgVer = 6;
-	}
-
-	if (psEngineCfgVer < 7)
-	{
-		// v7: Raise enemy usefulness Lua cache window from 200ms to 1000ms (with 3000ms NPC-vs-NPC TTL)
-		// to cut combat Lua callback overhead.
-		migrateCvar("g_enemy_manager_useful_cache_time", "1000");
-		psEngineCfgVer = 7;
-	}
-
-	if (psEngineCfgVer < 10)
-	{
-		psEngineCfgVer = 10;
-	}
-
-	if (psEngineCfgVer < 11)
-	{
-		// v11: Recover users on Enhanced Shaders / Atmospherics / G.A.M.M.A. whose r2_sun_lumscale
-		// was inadvertently forced down to 1.0 by the legacy v4 migration.
-		if (oldVer >= 4 && Console->Commands.find("r2_sun_lumscale") != Console->Commands.end() &&
-			Console->Commands.find("r2_tonemap_middlegray") != Console->Commands.end())
+		if (psEngineCfgVer < 1)
 		{
-			float mn = 0.f, mx = 0.f;
-			const float curLum = Console->GetFloat("r2_sun_lumscale", mn, mx);
-			const float curMg  = Console->GetFloat("r2_tonemap_middlegray", mn, mx);
-			if (fabsf(curLum - 1.0f) < 0.01f && curMg >= 1.5f)
-			{
-				migrateCvar("r2_sun_lumscale", "2.4");
-				Msg("* [ConfigMigration] Restored r2_sun_lumscale -> 2.4 for shader-pack lighting (middlegray=%.2f).", curMg);
-			}
+			// v1: LuaJIT GC64 hysteresis + time-budgeted parallel GC defaults.
+			migrateCvar("lua_parallel_gc_trigger_mb", "16");
+			migrateCvar("lua_parallel_gc_budget_us", "1500");
+			psEngineCfgVer = 1;
 		}
-		psEngineCfgVer = 11;
-	}
-	if (psEngineCfgVer < 12)
-	{
-		// v12: Legacy DX12 migration slot (r5_mesh_zprepass removed).
-		psEngineCfgVer = 12;
-	}
 
-	if (psEngineCfgVer < 13)
-	{
-		// v13: Legacy DX12 migration slot.
-		psEngineCfgVer = 13;
-	}
+		if (psEngineCfgVer < 2)
+		{
+			// v2: Raise 64-bit GC64 hysteresis window to 96 MB to reduce GCSatomic pause frequency
+			// in heavily modded installs.
+			migrateCvar("lua_parallel_gc_trigger_mb", "96");
+			psEngineCfgVer = 2;
+		}
 
-	if (psEngineCfgVer < 14)
-	{
-		// v14: Scope image keeps the same brightness at every zoom (12 and 13 are used by the DX12 build).
-		migrateCvar("r__svp_twilight", "0");
-		psEngineCfgVer = 14;
-	}
+		if (psEngineCfgVer < 3)
+		{
+			// v3: Keep grass visible inside True PIP scopes by default (fixes old PIP menu default of 1).
+			migrateCvar("r__svp_skip_grass", "0");
+			psEngineCfgVer = 3;
+		}
 
-	if (psEngineCfgVer < 15)
-	{
-		// v15: Puddles barely showed at the old default of 1.0. Keep any other value the user picked.
-		float mn = 0.f, mx = 0.f;
-		if (Console->Commands.find("r4_puddle_level_scale") != Console->Commands.end() &&
-			fsimilar(Console->GetFloat("r4_puddle_level_scale", mn, mx), 1.0f))
-			migrateCvar("r4_puddle_level_scale", "1.2");
-		psEngineCfgVer = 15;
-	}
+		if (psEngineCfgVer < 4)
+		{
+			// v4: Lower XeGTAO default intensity from 1.20 to 0.65 (never clobber user/modpack r2_sun_lumscale).
+			migrateCvar("r4_native_gtao_intensity", "0.65");
+			psEngineCfgVer = 4;
+		}
 
-	if (psEngineCfgVer < 16)
-	{
-		// v16: Contact shadow length values > 1.5 (such as old 3.0) caused over-extended shadows and HUD artifacts.
-		float mn = 0.f, mx = 0.f;
-		if (Console->Commands.find("r4_native_contact_shadows_len") != Console->Commands.end() &&
-			Console->GetFloat("r4_native_contact_shadows_len", mn, mx) > 1.5f)
-			migrateCvar("r4_native_contact_shadows_len", "1.0");
-		psEngineCfgVer = 16;
-	}
+		if (psEngineCfgVer < 5)
+		{
+			// v5: Restore grounded XeGTAO foliage/world contrast (1.0).
+			migrateCvar("r4_native_gtao_intensity", "1.0");
+			psEngineCfgVer = 5;
+		}
 
-	if (psEngineCfgVer < 17)
-	{
-		// v17: Enable Phase 3 temporally stabilized dynamic light RT + dynamic TLAS defaults on DX12.
-		migrateCvar("r5_dxr_dyn_lights", "1");
-		migrateCvar("r5_dxr_dynamic_tlas", "1");
-		psEngineCfgVer = 17;
-	}
+		if (psEngineCfgVer < 6)
+		{
+			psEngineCfgVer = 6;
+		}
 
-	if (psEngineCfgVer < 18)
-	{
-		// v18: Enable stalkers running to cover under fire and fixed dynamic-object blood decals;
-		// recover g_enemy_manager_useful_cache_time from 200ms if legacy script migration reverted it.
-		migrateCvar("ai_move_to_cover_run", "1");
-		migrateCvar("r__blood_decals_on_objects", "1");
-		int mn = 0, mx = 0;
-		if (Console->Commands.find("g_enemy_manager_useful_cache_time") != Console->Commands.end() &&
-			Console->GetInteger("g_enemy_manager_useful_cache_time", mn, mx) == 200)
+		if (psEngineCfgVer < 7)
+		{
+			// v7: Raise enemy usefulness Lua cache window from 200ms to 1000ms (with 3000ms NPC-vs-NPC TTL)
+			// to cut combat Lua callback overhead.
 			migrateCvar("g_enemy_manager_useful_cache_time", "1000");
-		psEngineCfgVer = 18;
+			psEngineCfgVer = 7;
+		}
+
+		if (psEngineCfgVer < 10)
+		{
+			psEngineCfgVer = 10;
+		}
+
+		if (psEngineCfgVer < 11)
+		{
+			// v11: Recover users on Enhanced Shaders / Atmospherics / G.A.M.M.A. whose r2_sun_lumscale
+			// was inadvertently forced down to 1.0 by the legacy v4 migration.
+			if (oldVer >= 4 && Console->Commands.find("r2_sun_lumscale") != Console->Commands.end() &&
+				Console->Commands.find("r2_tonemap_middlegray") != Console->Commands.end())
+			{
+				float mn = 0.f, mx = 0.f;
+				const float curLum = Console->GetFloat("r2_sun_lumscale", mn, mx);
+				const float curMg  = Console->GetFloat("r2_tonemap_middlegray", mn, mx);
+				if (fabsf(curLum - 1.0f) < 0.01f && curMg >= 1.5f)
+				{
+					migrateCvar("r2_sun_lumscale", "2.4");
+					Msg("* [ConfigMigration] Restored r2_sun_lumscale -> 2.4 for shader-pack lighting (middlegray=%.2f).", curMg);
+				}
+			}
+			psEngineCfgVer = 11;
+		}
+		if (psEngineCfgVer < 12)
+		{
+			// v12: Legacy DX12 migration slot (r5_mesh_zprepass removed).
+			psEngineCfgVer = 12;
+		}
+
+		if (psEngineCfgVer < 13)
+		{
+			// v13: Legacy DX12 migration slot.
+			psEngineCfgVer = 13;
+		}
+
+		if (psEngineCfgVer < 14)
+		{
+			// v14: Scope image keeps the same brightness at every zoom (12 and 13 are used by the DX12 build).
+			migrateCvar("r__svp_twilight", "0");
+			psEngineCfgVer = 14;
+		}
+
+		if (psEngineCfgVer < 15)
+		{
+			// v15: Puddles barely showed at the old default of 1.0. Keep any other value the user picked.
+			float mn = 0.f, mx = 0.f;
+			if (Console->Commands.find("r4_puddle_level_scale") != Console->Commands.end() &&
+				fsimilar(Console->GetFloat("r4_puddle_level_scale", mn, mx), 1.0f))
+				migrateCvar("r4_puddle_level_scale", "1.2");
+			psEngineCfgVer = 15;
+		}
+
+		if (psEngineCfgVer < 16)
+		{
+			// v16: Contact shadow length values > 1.5 (such as old 3.0) caused over-extended shadows and HUD artifacts.
+			float mn = 0.f, mx = 0.f;
+			if (Console->Commands.find("r4_native_contact_shadows_len") != Console->Commands.end() &&
+				Console->GetFloat("r4_native_contact_shadows_len", mn, mx) > 1.5f)
+				migrateCvar("r4_native_contact_shadows_len", "1.0");
+			psEngineCfgVer = 16;
+		}
+
+		if (psEngineCfgVer < 17)
+		{
+			// v17: DX12-specific migrations moved to engine_cfg_ver_r5 so DX11 launches never skip DX12 migrations.
+			psEngineCfgVer = 17;
+		}
+
+		if (psEngineCfgVer < 18)
+		{
+			// v18: Enable stalkers running to cover under fire and fixed dynamic-object blood decals;
+			// recover g_enemy_manager_useful_cache_time from 200ms if legacy script migration reverted it.
+			migrateCvar("ai_move_to_cover_run", "1");
+			migrateCvar("r__blood_decals_on_objects", "1");
+			int mn = 0, mx = 0;
+			if (Console->Commands.find("g_enemy_manager_useful_cache_time") != Console->Commands.end() &&
+				Console->GetInteger("g_enemy_manager_useful_cache_time", mn, mx) == 200)
+				migrateCvar("g_enemy_manager_useful_cache_time", "1000");
+			psEngineCfgVer = 18;
+		}
+
+		Msg("* [ConfigMigration] Migrated %s config v%d -> v%d", Console->ConfigFile, oldVer, psEngineCfgVer);
 	}
 
-	Msg("* [ConfigMigration] Migrated %s config v%d -> v%d", Console->ConfigFile, oldVer, psEngineCfgVer);
+	// Renderer-specific DX12 migration tracked separately via engine_cfg_ver_r5 so sharing user.ltx
+	// between DX11 and DX12 never advances past DX12 migrations while running DX11.
+	if (psEngineCfgVerR5 < CURRENT_ENGINE_CFG_VER_R5 &&
+		Console->Commands.find("r5_dxr_dyn_lights") != Console->Commands.end() &&
+		Console->Commands.find("r5_dxr_dynamic_tlas") != Console->Commands.end())
+	{
+		const int oldR5Ver = psEngineCfgVerR5;
+		if (psEngineCfgVerR5 < 1)
+		{
+			// r5 v1: Enable Phase 3 temporally stabilized dynamic light RT + dynamic TLAS defaults on DX12.
+			migrateCvar("r5_dxr_dyn_lights", "1");
+			migrateCvar("r5_dxr_dynamic_tlas", "1");
+			psEngineCfgVerR5 = 1;
+		}
+		Msg("* [ConfigMigration] Migrated %s DX12 config v%d -> v%d", Console->ConfigFile, oldR5Ver, psEngineCfgVerR5);
+	}
 }
 
 void execUserScript()
@@ -528,42 +552,151 @@ void CheckPrivilegySlowdown()
 
 LPCSTR xr_ToUTF8(LPCSTR input, int max_length)
 {
-	UErrorCode errorCode = U_ZERO_ERROR;
-	UConverter *conv_from = ucnv_open("cp1251", &errorCode);
-	R_ASSERT3(conv_from, "[Discord RPC] Error creating UConverter!\n", std::to_string(errorCode).c_str());
+	if (!input || !input[0] || max_length <= 0)
+		return "";
 
-	xr_vector<UChar> converted(strlen(input) * 2);
-	int32_t conv_len = ucnv_toUChars(conv_from, &converted[0], converted.size(), input, strlen(input), &errorCode);
-	if (errorCode != U_ZERO_ERROR)
+	const size_t in_len = strlen(input);
+	UErrorCode errorCode = U_ZERO_ERROR;
+	UConverter* conv_from = ucnv_open("cp1251", &errorCode);
+	if (U_FAILURE(errorCode) || !conv_from)
 	{
-		Msg("[Discord RPC] Failed to convert string! (%s)", std::to_string(errorCode).c_str());
+		if (conv_from)
+			ucnv_close(conv_from);
+		Msg("[Discord RPC] Error creating cp1251 UConverter! (%d)", static_cast<int>(errorCode));
 		return input;
 	}
 
-	converted.resize(conv_len);
+	xr_vector<UChar> converted(in_len * 2 + 1);
+	int32_t conv_len = ucnv_toUChars(conv_from, converted.data(), static_cast<int32_t>(converted.size()), input, static_cast<int32_t>(in_len), &errorCode);
 	ucnv_close(conv_from);
+	if (U_FAILURE(errorCode) || conv_len <= 0)
+	{
+		Msg("[Discord RPC] Failed to convert string to UChars! (%d)", static_cast<int>(errorCode));
+		return input;
+	}
+
+	converted.resize(static_cast<size_t>(conv_len));
 
 	// needs to be static so the data buffer is still valid after this function returns
 	static xr_string g;
 	g.clear();
+	g.resize(converted.size() * 4 + 1);
 
-	g.resize(converted.size() * 4);
-
-	UConverter *conv_u8 = ucnv_open("UTF-8", &errorCode);
-	int32_t u8_len = ucnv_fromUChars(conv_u8, &g[0], g.size(), &converted[0], converted.size(), &errorCode);
-	if (errorCode != U_ZERO_ERROR)
+	errorCode = U_ZERO_ERROR;
+	UConverter* conv_u8 = ucnv_open("UTF-8", &errorCode);
+	if (U_FAILURE(errorCode) || !conv_u8)
 	{
-		Msg("[Discord RPC] Failed to convert string! (%s)", std::to_string(errorCode).c_str());
+		if (conv_u8)
+			ucnv_close(conv_u8);
+		Msg("[Discord RPC] Error creating UTF-8 UConverter! (%d)", static_cast<int>(errorCode));
 		return input;
 	}
 
-	g.resize(_min(u8_len, max_length));
+	int32_t u8_len = ucnv_fromUChars(conv_u8, &g[0], static_cast<int32_t>(g.size()), converted.data(), static_cast<int32_t>(converted.size()), &errorCode);
 	ucnv_close(conv_u8);
+	if (U_FAILURE(errorCode) || u8_len < 0)
+	{
+		Msg("[Discord RPC] Failed to convert string to UTF-8! (%d)", static_cast<int>(errorCode));
+		return input;
+	}
 
-	return g.data();
+	int32_t cut = _min(u8_len, static_cast<int32_t>(max_length));
+	// Never slice mid-UTF-8 multibyte sequence: back up over trailing continuation bytes (10xxxxxx).
+	if (cut < u8_len)
+	{
+		while (cut > 0 && (static_cast<unsigned char>(g[cut]) & 0xC0u) == 0x80u)
+			--cut;
+	}
+	g.resize(static_cast<size_t>(cut));
+
+	return g.c_str();
 }
 
 //Discord Rich Presence - Rezy ------------------------------------------------
+
+struct SDiscordSnapshot
+{
+	bool mainmenu = false;
+	bool loadscreen = false;
+	bool ingame = false;
+	bool ironman = false;
+	bool godmode = false;
+	int possessed_lives = 0;
+	int health = 0;
+	int lives_left = 0;
+	int level_icon_index = 0;
+	char task_name[128] = {};
+	char faction_name[128] = {};
+	char rank_name[128] = {};
+	char reputation[128] = {};
+	char level_name[128] = {};
+	char gamemode[128] = {};
+	char currenttime[128] = {};
+	char faction[128] = {};
+	char level[128] = {};
+	bool has_currenttime = false;
+	bool has_faction = false;
+	bool has_level = false;
+	rpc_strings strings = {};
+};
+
+static xrCriticalSection g_discord_snapshot_cs;
+static SDiscordSnapshot g_discord_snapshot;
+static std::atomic<bool> g_discord_request_ex_update{ false };
+
+static void copy_cstr_safe(char* dst, size_t dstSize, LPCSTR src)
+{
+	if (src)
+		strncpy_s(dst, dstSize, src, _TRUNCATE);
+	else
+		dst[0] = '\0';
+}
+
+void SnapshotDiscordState(bool force)
+{
+	if (g_discord_request_ex_update.exchange(false, std::memory_order_acq_rel))
+		discord_gameinfo.ex_update = true;
+
+	if (!force && (!use_discord || !psDeviceFlags2.test(rsDiscord)))
+		return;
+
+	SDiscordSnapshot next;
+	next.mainmenu = discord_gameinfo.mainmenu;
+	next.loadscreen = discord_gameinfo.loadscreen;
+	next.ingame = discord_gameinfo.ingame;
+	next.ironman = discord_gameinfo.ironman;
+	next.godmode = discord_gameinfo.godmode;
+	next.possessed_lives = discord_gameinfo.possessed_lives;
+	next.health = discord_gameinfo.health;
+	next.lives_left = discord_gameinfo.lives_left;
+	next.level_icon_index = discord_gameinfo.level_icon_index;
+	copy_cstr_safe(next.task_name, sizeof(next.task_name), discord_gameinfo.task_name);
+	copy_cstr_safe(next.faction_name, sizeof(next.faction_name), discord_gameinfo.faction_name);
+	copy_cstr_safe(next.rank_name, sizeof(next.rank_name), discord_gameinfo.rank_name);
+	copy_cstr_safe(next.reputation, sizeof(next.reputation), discord_gameinfo.reputation);
+	copy_cstr_safe(next.level_name, sizeof(next.level_name), discord_gameinfo.level_name);
+	copy_cstr_safe(next.gamemode, sizeof(next.gamemode), discord_gameinfo.gamemode);
+	next.has_currenttime = (discord_gameinfo.currenttime != nullptr);
+	next.has_faction = (discord_gameinfo.faction != nullptr);
+	next.has_level = (discord_gameinfo.level != nullptr);
+	copy_cstr_safe(next.currenttime, sizeof(next.currenttime), discord_gameinfo.currenttime);
+	copy_cstr_safe(next.faction, sizeof(next.faction), discord_gameinfo.faction);
+	copy_cstr_safe(next.level, sizeof(next.level), discord_gameinfo.level);
+	CopyMemory(&next.strings, &discord_strings, sizeof(next.strings));
+	next.strings.loading[sizeof(next.strings.loading) - 1] = '\0';
+	next.strings.mainmenu[sizeof(next.strings.mainmenu) - 1] = '\0';
+	next.strings.paused[sizeof(next.strings.paused) - 1] = '\0';
+	next.strings.health[sizeof(next.strings.health) - 1] = '\0';
+	next.strings.livesleft[sizeof(next.strings.livesleft) - 1] = '\0';
+	next.strings.dead[sizeof(next.strings.dead) - 1] = '\0';
+	next.strings.livesleftsingle[sizeof(next.strings.livesleftsingle) - 1] = '\0';
+	next.strings.livespossessed[sizeof(next.strings.livespossessed) - 1] = '\0';
+	next.strings.livespossessedsingle[sizeof(next.strings.livespossessedsingle) - 1] = '\0';
+	next.strings.godmode[sizeof(next.strings.godmode) - 1] = '\0';
+
+	xrCriticalSectionGuard guard(&g_discord_snapshot_cs);
+	g_discord_snapshot = next;
+}
 
 void DiscordLog(discord::LogLevel level, std::string message)
 {
@@ -574,152 +707,158 @@ void updateDiscordPresence()
 {
 	PROF_EVENT(PROF_CAT(Network));
 
-	if (!use_discord)
+	if (!use_discord || !discord_core)
 		return;
 
-	static char details_buffer[128];
-	static char state_buffer[128];
+	SDiscordSnapshot snap;
+	{
+		xrCriticalSectionGuard guard(&g_discord_snapshot_cs);
+		snap = g_discord_snapshot;
+	}
+
+	char details_buffer[128] = {};
+	char state_buffer[128] = {};
 
 	// Main Menu
-	if (discord_gameinfo.mainmenu)
+	if (snap.mainmenu)
 	{
-		snprintf(state_buffer, 128, discord_strings.mainmenu);
+		snprintf(state_buffer, sizeof(state_buffer), "%s", snap.strings.mainmenu);
 		discordPresence.GetAssets().SetLargeImage("gamelogo");
 		discordPresence.GetAssets().SetLargeText("");
 		discordPresence.GetAssets().SetSmallImage("");
 		discordPresence.GetAssets().SetSmallText("");
 			
 		// Pause Menu
-		if (discord_gameinfo.ingame)
-			snprintf(state_buffer, 128, discord_strings.paused);
+		if (snap.ingame)
+			snprintf(state_buffer, sizeof(state_buffer), "%s", snap.strings.paused);
 		else
 			discordPresence.SetDetails("");
 	}	
 
 	// Loading
-	else if (discord_gameinfo.loadscreen)
+	else if (snap.loadscreen)
 	{
-		snprintf(state_buffer, 128, discord_strings.loading);
+		snprintf(state_buffer, sizeof(state_buffer), "%s", snap.strings.loading);
 		discordPresence.SetDetails("");
 		discordPresence.GetAssets().SetLargeImage("gamelogo");
 		discordPresence.GetAssets().SetLargeText("");
 		discordPresence.GetAssets().SetSmallImage("");
 		discordPresence.GetAssets().SetSmallText("");
-		discord_gameinfo.ex_update = true;
+		g_discord_request_ex_update.store(true, std::memory_order_release);
 	}
 
 	// In Game
-	else if (discord_gameinfo.ingame)
+	else if (snap.ingame)
 	{
 		// Time + Level Name
-		char levelname_time[128];
-		if (discord_gameinfo.level_name && discord_gameinfo.currenttime)
+		char levelname_time[128] = {};
+		if (snap.level_name[0] && snap.has_currenttime)
 		{
-			snprintf(levelname_time, 128, "%s | %s", discord_gameinfo.level_name, discord_gameinfo.currenttime);
+			snprintf(levelname_time, sizeof(levelname_time), "%s | %s", snap.level_name, snap.currenttime);
 			discordPresence.GetAssets().SetLargeText(levelname_time);
 		}
-		else if (discord_gameinfo.level_name)
+		else if (snap.level_name[0])
 		{
-			snprintf(levelname_time, 128, discord_gameinfo.level_name);
+			snprintf(levelname_time, sizeof(levelname_time), "%s", snap.level_name);
 			discordPresence.GetAssets().SetLargeText(levelname_time);
 		}
 		else
-			discord_gameinfo.ex_update = true;
+			g_discord_request_ex_update.store(true, std::memory_order_release);
 
 		//Faction, Rank, Rep
-		if (discord_gameinfo.faction && discord_gameinfo.faction_name)
+		if (snap.has_faction && snap.faction_name[0])
 		{
-			discordPresence.GetAssets().SetSmallImage(discord_gameinfo.faction);
-			char rank_faction_rep[128];
-			if (discord_gameinfo.rank_name && discord_gameinfo.reputation)
-				snprintf(rank_faction_rep, 128, "%s | %s", discord_gameinfo.rank_name, discord_gameinfo.reputation);
+			discordPresence.GetAssets().SetSmallImage(snap.faction);
+			char rank_faction_rep[128] = {};
+			if (snap.rank_name[0] && snap.reputation[0])
+				snprintf(rank_faction_rep, sizeof(rank_faction_rep), "%s | %s", snap.rank_name, snap.reputation);
 			else
-				snprintf(rank_faction_rep, 128, discord_gameinfo.faction_name);
+				snprintf(rank_faction_rep, sizeof(rank_faction_rep), "%s", snap.faction_name);
 			discordPresence.GetAssets().SetSmallText(rank_faction_rep);
 		}
 
 		// GameMode + Active Task
-		if (discord_gameinfo.gamemode)
+		if (snap.gamemode[0])
 		{
-			if (discord_gameinfo.task_name && 0 != xr_strcmp(discord_gameinfo.task_name, ""))
-				snprintf(details_buffer, 128, "%s | %s", discord_gameinfo.gamemode, discord_gameinfo.task_name);
+			if (snap.task_name[0])
+				snprintf(details_buffer, sizeof(details_buffer), "%s | %s", snap.gamemode, snap.task_name);
 			else
-				snprintf(details_buffer, 128, discord_gameinfo.gamemode);
+				snprintf(details_buffer, sizeof(details_buffer), "%s", snap.gamemode);
 			discordPresence.SetDetails(details_buffer);
 		}
 
 		// God Mode
-		if (discord_gameinfo.godmode)
-			snprintf(state_buffer, 128, discord_strings.godmode);
+		if (snap.godmode)
+			snprintf(state_buffer, sizeof(state_buffer), "%s", snap.strings.godmode);
 
 		// Health
-		else if (discord_gameinfo.health)
+		else if (snap.health)
 		{
 			// Iron Man
-			if (discord_gameinfo.ironman && discord_gameinfo.lives_left)
+			if (snap.ironman && snap.lives_left)
 			{
-				if (discord_gameinfo.lives_left == 0 || discord_gameinfo.lives_left > 1)
-					snprintf(state_buffer, 128, "%s: %i | %i %s", discord_strings.health, discord_gameinfo.health,
-					        discord_gameinfo.lives_left, discord_strings.livesleft);
+				if (snap.lives_left == 0 || snap.lives_left > 1)
+					snprintf(state_buffer, sizeof(state_buffer), "%s: %i | %i %s", snap.strings.health, snap.health,
+					        snap.lives_left, snap.strings.livesleft);
 				else
-					snprintf(state_buffer, 128, "%s: %i | %i %s", discord_strings.health, discord_gameinfo.health,
-					        discord_gameinfo.lives_left, discord_strings.livesleftsingle);
+					snprintf(state_buffer, sizeof(state_buffer), "%s: %i | %i %s", snap.strings.health, snap.health,
+					        snap.lives_left, snap.strings.livesleftsingle);
 			}
 
 			// Azazel
-			else if (discord_gameinfo.possessed_lives)
+			else if (snap.possessed_lives)
 			{
-				if (discord_gameinfo.possessed_lives == 0 || discord_gameinfo.possessed_lives > 1)
-					snprintf(state_buffer, 128, "%s: %i | %i %s", discord_strings.health, discord_gameinfo.health,
-					        discord_gameinfo.possessed_lives, discord_strings.livespossessed);
+				if (snap.possessed_lives == 0 || snap.possessed_lives > 1)
+					snprintf(state_buffer, sizeof(state_buffer), "%s: %i | %i %s", snap.strings.health, snap.health,
+					        snap.possessed_lives, snap.strings.livespossessed);
 				else
-					snprintf(state_buffer, 128, "%s: %i | %i %s", discord_strings.health, discord_gameinfo.health,
-					        discord_gameinfo.possessed_lives, discord_strings.livespossessedsingle);
+					snprintf(state_buffer, sizeof(state_buffer), "%s: %i | %i %s", snap.strings.health, snap.health,
+					        snap.possessed_lives, snap.strings.livespossessedsingle);
 			}
 
 			// No Iron Man or Azazel
 			else
-				snprintf(state_buffer, 128, "%s: %i", discord_strings.health, discord_gameinfo.health);
+				snprintf(state_buffer, sizeof(state_buffer), "%s: %i", snap.strings.health, snap.health);
 
 			discordPresence.SetState(state_buffer);
 		}
 		else
 		{
 			// Iron Man
-			if (discord_gameinfo.ironman && discord_gameinfo.lives_left)
+			if (snap.ironman && snap.lives_left)
 			{
-				int real_lives = discord_gameinfo.lives_left - 1;
+				int real_lives = snap.lives_left - 1;
 				if (real_lives == 0 || real_lives > 1)
-					snprintf(state_buffer, 128, "%s | %i %s", discord_strings.dead, real_lives, discord_strings.livesleft);
+					snprintf(state_buffer, sizeof(state_buffer), "%s | %i %s", snap.strings.dead, real_lives, snap.strings.livesleft);
 				else
-					snprintf(state_buffer, 128, "%s | %i %s", discord_strings.dead, real_lives,
-						discord_strings.livesleftsingle);
+					snprintf(state_buffer, sizeof(state_buffer), "%s | %i %s", snap.strings.dead, real_lives,
+						snap.strings.livesleftsingle);
 			}
 
 
 			// Azazel
-			else if (discord_gameinfo.possessed_lives)
+			else if (snap.possessed_lives)
 			{
-				if (discord_gameinfo.possessed_lives == 0 || discord_gameinfo.possessed_lives > 1)
-					snprintf(state_buffer, 128, "%s | %i %s", discord_strings.dead, discord_gameinfo.possessed_lives,
-						discord_strings.livespossessed);
+				if (snap.possessed_lives == 0 || snap.possessed_lives > 1)
+					snprintf(state_buffer, sizeof(state_buffer), "%s | %i %s", snap.strings.dead, snap.possessed_lives,
+						snap.strings.livespossessed);
 				else
-					snprintf(state_buffer, 128, "%s | %i %s", discord_strings.dead, discord_gameinfo.possessed_lives,
-						discord_strings.livespossessedsingle);
+					snprintf(state_buffer, sizeof(state_buffer), "%s | %i %s", snap.strings.dead, snap.possessed_lives,
+						snap.strings.livespossessedsingle);
 			}
 
 			// No Iron Man or Azazel
 			else
-				snprintf(state_buffer, 128, "%s", discord_strings.dead);
+				snprintf(state_buffer, sizeof(state_buffer), "%s", snap.strings.dead);
 
 			discordPresence.SetState(state_buffer);
 		}
 
 		// Level Icon
-		if (discord_gameinfo.level && discord_gameinfo.level_icon_index)
+		if (snap.has_level && snap.level_icon_index)
 		{
 			char icon_buffer[32];
-			snprintf(icon_buffer, 32, "%s_%i", discord_gameinfo.level, discord_gameinfo.level_icon_index);
+			snprintf(icon_buffer, sizeof(icon_buffer), "%s_%i", snap.level, snap.level_icon_index);
 			discordPresence.GetAssets().SetLargeImage(icon_buffer);
 		}
 	}
@@ -807,11 +946,11 @@ void Startup()
 	// ...command line for auto start
 	{
 		LPCSTR pStartup = strstr(Core.Params, "-start ");
-		if (Core.ParamsData.test(ECoreParams::start)) Console->Execute(pStartup + 1);
+		if (pStartup && Core.ParamsData.test(ECoreParams::start)) Console->Execute(pStartup + 1);
 	}
 	{
 		LPCSTR pStartup = strstr(Core.Params, "-load ");
-		if (Core.ParamsData.test(ECoreParams::load)) Console->Execute(pStartup + 1);
+		if (pStartup && Core.ParamsData.test(ECoreParams::load)) Console->Execute(pStartup + 1);
 	}
 
 	// Initialize APP
@@ -1233,7 +1372,7 @@ int APIENTRY WinMain_impl(HINSTANCE hInstance,
 	int y = monY + (screenH - splashH) / 2;
 
     // verdatim: set the size of the splash window to be zero when the flag "-nosplashwindow" is given
-    if (strstr(xr_strdup(GetCommandLine()), "-nosplashwindow")) {
+    if (strstr(GetCommandLine(), "-nosplashwindow")) {
         splashW = int(0);
         splashH = int(0);
     }
@@ -1264,10 +1403,10 @@ int APIENTRY WinMain_impl(HINSTANCE hInstance,
 	LPCSTR fsgame_ltx_name = "-fsltx ";
 	string_path fsgame = "";
 	//MessageBox(0, lpCmdLine, "my cmd string", MB_OK);
-	if (strstr(lpCmdLine, fsgame_ltx_name))
+	if (LPCSTR pFs = strstr(lpCmdLine, fsgame_ltx_name))
 	{
 		int sz = xr_strlen(fsgame_ltx_name);
-		sscanf(strstr(lpCmdLine, fsgame_ltx_name) + sz, "%[^ ] ", fsgame);
+		sscanf(pFs + sz, "%519[^ ]", fsgame);
 		//MessageBox(0, fsgame, "using fsltx", MB_OK);
 	}
 
@@ -1353,13 +1492,16 @@ int APIENTRY WinMain_impl(HINSTANCE hInstance,
 		Engine.External.CreateRendererList();
 
 		LPCSTR benchName = "-batch_benchmark ";
-		if (strstr(lpCmdLine, benchName))
+		if (LPCSTR pBench = strstr(Core.Params, benchName))
 		{
 			int sz = xr_strlen(benchName);
-			string64 b_name;
-			sscanf(strstr(Core.Params, benchName) + sz, "%[^ ] ", b_name);
-			doBenchmark(b_name);
-			return 0;
+			string64 b_name = {};
+			if (1 == sscanf(pBench + sz, "%63[^ ]", b_name) && b_name[0])
+			{
+				doBenchmark(b_name);
+				Core._destroy();
+				return 0;
+			}
 		}
 
 		extern bool ignore_verify;
@@ -1373,15 +1515,17 @@ int APIENTRY WinMain_impl(HINSTANCE hInstance,
 		}*/
 
 		LPCSTR sashName = "-openautomate ";
-		if (strstr(lpCmdLine, sashName))
+		if (LPCSTR pSash = strstr(Core.Params, sashName))
 		{
 			int sz = xr_strlen(sashName);
-			string512 sash_arg;
-			sscanf(strstr(Core.Params, sashName) + sz, "%[^ ] ", sash_arg);
-			//doBenchmark (sash_arg);
-			g_SASH.Init(sash_arg);
-			g_SASH.MainLoop();
-			return 0;
+			string512 sash_arg = {};
+			if (1 == sscanf(pSash + sz, "%511[^ ]", sash_arg) && sash_arg[0])
+			{
+				//doBenchmark (sash_arg);
+				g_SASH.Init(sash_arg);
+				g_SASH.MainLoop();
+				return 0;
+			}
 		}
 
 		if (strstr(lpCmdLine, "-launcher"))
@@ -1622,6 +1766,7 @@ void CApplication::OnEvent(EVENT E, u64 P1, u64 P2)
 			xr_free(Levels[i].folder);
 			xr_free(Levels[i].name);
 		}
+		Levels.clear();
 	}
 	else if (E == eStart)
 	{
@@ -2160,25 +2305,30 @@ void doBenchmark(LPCSTR name)
 		Core.Params = (char*)xr_realloc(Core.Params, cmdSize);
 		xr_strcpy(Core.Params, cmdSize, test_command.c_str());
 		xr_strlwr(Core.Params);
+		Core.ParamsData.reset();
+		xrParams::LoadParams();
 
+		if (pInput)
+			destroyInput();
 		InitInput();
 		if (i)
 		{
-			//ZeroMemory(&HW,sizeof(CHW));
-			// TODO: KILL HW here!
-			// pApp->m_pRender->KillHW();
 			InitEngine();
+			if (Console && Console->Commands.empty())
+				Console->Initialize();
 		}
-
 
 		Engine.External.Initialize();
 
 		xr_strcpy(Console->ConfigFile, "user.ltx");
 		if (Core.ParamsData.test(ECoreParams::ltx))
 		{
-			string64 c_name;
-			sscanf(strstr(Core.Params, "-ltx ") + 5, "%[^ ] ", c_name);
-			xr_strcpy(Console->ConfigFile, c_name);
+			if (LPCSTR pLtx = strstr(Core.Params, "-ltx "))
+			{
+				string64 c_name = {};
+				if (1 == sscanf(pLtx + 5, "%63[^ ]", c_name) && c_name[0])
+					xr_strcpy(Console->ConfigFile, c_name);
+			}
 		}
 
 		Startup();

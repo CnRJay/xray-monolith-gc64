@@ -222,6 +222,11 @@ public:
 	virtual void Execute(LPCSTR args)
 	{
 		xr_token* tok = tokens;
+		if (!tok)
+		{
+			InvalidSyntax();
+			return;
+		}
 		while (tok->name)
 		{
 			if (stricmp(tok->name, args) == 0)
@@ -240,6 +245,7 @@ public:
 
 		if (tok == nullptr)
 		{
+			S[0] = 0;
 			Msg("!Error: %s is missing a default value", cName);
 			return;
 		}
@@ -261,6 +267,8 @@ public:
 	{
 		I[0] = 0;
 		xr_token* tok = tokens;
+		if (!tok)
+			return;
 		for (int Iter = 0;; Iter++)
 		{
 			if (tok[Iter].name == nullptr)
@@ -278,6 +286,8 @@ public:
 		TStatus str;
 		bool res = false;
 		xr_token* tok = GetToken();
+		if (!tok)
+			return;
 		while (tok->name && !res)
 		{
 			if (tok->id == (int)(*value))
@@ -544,6 +554,21 @@ class CCC_IVector4 : public IConsole_Command
 protected:
 	Ivector4* value;
 	Ivector4 min, max;
+
+	bool parse(LPCSTR args, Ivector4& v) const
+	{
+		if (4 != sscanf(args, "%i,%i,%i,%i", &v.x, &v.y, &v.z, &v.w))
+		{
+			if (4 != sscanf(args, "(%i,%i,%i,%i)", &v.x, &v.y, &v.z, &v.w))
+				return false;
+		}
+		if (v.x < min.x || v.y < min.y || v.z < min.z || v.w < min.w)
+			return false;
+		if (v.x > max.x || v.y > max.y || v.z > max.z || v.w > max.w)
+			return false;
+		return true;
+	}
+
 	public
 		:
 			CCC_IVector4(LPCSTR N, Ivector4* V, const Ivector4 _min, const Ivector4 _max) :
@@ -559,21 +584,7 @@ protected:
 			virtual void Execute(LPCSTR args)
 			{
 				Ivector4 v;
-				if (4 != sscanf(args, "%i,%i,%i,%i", &v.x, &v.y, &v.z, &v.w))
-				{
-					if (4 != sscanf(args, "(%i,%i,%i,%i)", &v.x, &v.y, &v.z, &v.w))
-					{
-						InvalidSyntax();
-						return;
-					}
-				}
-
-				if (v.x < min.x || v.y < min.y || v.z < min.z || v.w < min.w)
-				{
-					InvalidSyntax();
-					return;
-				}
-				if (v.x > max.x || v.y > max.y || v.z > max.z || v.w > max.w)
+				if (!parse(args, v))
 				{
 					InvalidSyntax();
 					return;
@@ -607,6 +618,16 @@ private:
 	Ivector4 temp;
 	u32* color;
 
+	void sync_from_color()
+	{
+		temp.set(
+			color_get_R(*color),
+			color_get_G(*color),
+			color_get_B(*color),
+			color_get_A(*color)
+		);
+	}
+
 public:
 	CCC_Color(LPCSTR N, u32* v) :
 		temp(Ivector4().set(
@@ -622,8 +643,26 @@ public:
 
 	virtual void Execute(LPCSTR args)
 	{
-		CCC_IVector4::Execute(args);
-		*color = D3DCOLOR_RGBA(value->x, value->y, value->z, value->w);
+		Ivector4 v;
+		if (!parse(args, v))
+		{
+			InvalidSyntax();
+			return;
+		}
+		temp.set(v);
+		*color = D3DCOLOR_RGBA(temp.x, temp.y, temp.z, temp.w);
+	}
+
+	virtual void Status(TStatus& S)
+	{
+		sync_from_color();
+		CCC_IVector4::Status(S);
+	}
+
+	virtual void fill_tips(vecTips& tips, u32 mode)
+	{
+		sync_from_color();
+		CCC_IVector4::fill_tips(tips, mode);
 	}
 };
 

@@ -299,7 +299,7 @@ public:
 		char Event[128], Param[128];
 		Event[0] = 0;
 		Param[0] = 0;
-		sscanf(args, "%[^,],%s", Event, Param);
+		sscanf(args, "%127[^,],%127s", Event, Param);
 		Engine.Event.Signal(Event, (u64)Param);
 	}
 };
@@ -436,6 +436,11 @@ public:
 			}
 
 			IWriter* F = FS.w_open(cfg_full_name);
+			if (!F)
+			{
+				Msg("!Cannot store config file [%s]", cfg_full_name);
+				return;
+			}
 			CConsole::vecCMD_IT it;
 			for (it = Console->Commands.begin(); it != Console->Commands.end(); it++)
 				it->second->Save(F);
@@ -509,8 +514,8 @@ class CCC_Start : public IConsole_Command
 	void parse(LPSTR dest, LPCSTR args, LPCSTR name)
 	{
 		dest[0] = 0;
-		if (strstr(args, name))
-			sscanf(strstr(args, name) + xr_strlen(name), "(%[^)])", dest);
+		if (LPCSTR p = strstr(args, name))
+			sscanf(p + xr_strlen(name), "(%4095[^)])", dest);
 	}
 
 	void protect_Name_strlwr(LPSTR str)
@@ -646,13 +651,15 @@ public:
 
 	virtual void Execute(LPCSTR args)
 	{
-		u32 _w, _h;
+		int _w = 0, _h = 0;
 		int cnt = sscanf(args, "%dx%d", &_w, &_h);
-		if (cnt == 2)
+		if (cnt == 2 && _w >= 320 && _h >= 200 && _w <= 16384 && _h <= 16384)
 		{
-			const bool changed = (psCurrentVidMode[0] != _w) || (psCurrentVidMode[1] != _h);
-			psCurrentVidMode[0] = _w;
-			psCurrentVidMode[1] = _h;
+			const u32 w = static_cast<u32>(_w);
+			const u32 h = static_cast<u32>(_h);
+			const bool changed = (psCurrentVidMode[0] != w) || (psCurrentVidMode[1] != h);
+			psCurrentVidMode[0] = w;
+			psCurrentVidMode[1] = h;
 			if (changed && Device.b_is_Ready)
 				Device.Reset();
 		}
@@ -682,6 +689,8 @@ public:
 
 		bool res = false;
 		xr_token* tok = GetToken();
+		if (!tok)
+			return;
 		while (tok->name && !res)
 		{
 			if (!xr_strcmp(tok->name, cur))
@@ -920,7 +929,15 @@ public:
 		tokens = vid_quality_token;
 
 		if (tokens == nullptr)
+		{
 			Engine.External.CreateRendererList();
+			tokens = vid_quality_token;
+		}
+		if (tokens == nullptr)
+		{
+			xr_strcpy(S, "?");
+			return;
+		}
 
 		while (tokens->name)
 		{
@@ -1214,6 +1231,7 @@ Fvector3 ssfx_wetness_multiplier = Fvector3().set(1.0f, 0.3f, 0.0f);
 
 BOOL dump_cvar_enable = TRUE;
 int psEngineCfgVer = 0;
+int psEngineCfgVerR5 = 0;
 
 void CCC_Register()
 {
@@ -1230,6 +1248,7 @@ void CCC_Register()
 	CMD1(CCC_DumpCVars, "dump_cvar");
 	CMD4(CCC_Integer, "dump_cvar_enable", &dump_cvar_enable, 0, 1);
 	CMD4(CCC_Integer, "engine_cfg_ver", &psEngineCfgVer, 0, 10000);
+	CMD4(CCC_Integer, "engine_cfg_ver_r5", &psEngineCfgVerR5, 0, 10000);
 	CMD1(CCC_RenderDocCapture, "rdoc_capture");
 	CMD1(CCC_RenderDocOpen, "rdoc_open");
 	CMD1(CCC_RenderDocOverlay, "rdoc_overlay");
