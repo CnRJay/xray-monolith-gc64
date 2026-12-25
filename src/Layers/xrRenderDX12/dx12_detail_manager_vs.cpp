@@ -34,6 +34,7 @@ namespace
 	static bool s_gpuGrassForceLod1 = false;
 
 	static u32 s_prevGrassFrame = u32(-1);
+	static u32 s_hw_runs_filled_frame = u32(-1);
 	static float s_prevGrassTime = 0.0f;
 	static Fvector4 s_prevGrassDir1{ 0, 0, 0, 0 };
 	static Fvector4 s_prevGrassDir2{ 0, 0, 0, 0 };
@@ -461,6 +462,7 @@ void CDetailManager::hw_Unload()
 	hw_run_site = hw_run_site_none;
 	hw_instance_cap = 0;
 	hw_frame_filled = u32(-1);
+	s_hw_runs_filled_frame = u32(-1);
 	s_stagingInstances.clear();
 }
 
@@ -478,8 +480,12 @@ void CDetailManager::hw_Fill_Instances()
 	const bool on_rt = CRenderThread::IsOnRenderThread();
 	const float r_value = on_rt ? Device.m_rt_view.fTimeDelta : Device.fTimeDelta;
 	const bool runs = (ps_r__sun_grass_runs || ps_r__sun_grass_cull || ps_r__svp_grass_cull);
-	if (runs)
-		hw_run_slots.clear();
+	hw_run_slots.clear();
+	if (!runs)
+	{
+		std::fill(hw_run_base.begin(), hw_run_base.end(), 0u);
+		std::fill(hw_run_count.begin(), hw_run_count.end(), 0u);
+	}
 
 	for (u32 vid = 0; vid < 3; ++vid)
 	{
@@ -572,6 +578,7 @@ void CDetailManager::hw_Fill_Instances()
 	}
 
 	hw_frame_filled = on_rt ? Device.m_rt_view.dwFrame : Device.dwFrame;
+	s_hw_runs_filled_frame = runs ? hw_frame_filled : u32(-1);
 }
 
 void CDetailManager::hw_Run_Begin(const CFrustum* F, u32 cascade)
@@ -1100,8 +1107,9 @@ void CDetailManager::hw_Render_dump(const Fvector4& consts, const Fvector4& wave
 		const bool sun_site = hw_run_frustum && hw_run_site == hw_run_site_sun && var_id != 0;
 		const bool svp_site = hw_run_frustum && hw_run_site == hw_run_site_svp;
 		const bool gpuCullActive = CGpuGrassCuller::Instance().IsActive();
-		const bool cull = !gpuCullActive && ((sun_site && ps_r__sun_grass_cull) || (svp_site && ps_r__svp_grass_cull));
-		if (cull || (!gpuCullActive && sun_site && ps_r__sun_grass_runs))
+		const bool runs_valid = (hw_frame_filled != u32(-1)) && (s_hw_runs_filled_frame == hw_frame_filled);
+		const bool cull = !gpuCullActive && runs_valid && ((sun_site && ps_r__sun_grass_cull) || (svp_site && ps_r__svp_grass_cull));
+		if (cull || (!gpuCullActive && runs_valid && sun_site && ps_r__sun_grass_runs))
 		{
 			for (u32 O = 0; O < nObj; ++O)
 			{
