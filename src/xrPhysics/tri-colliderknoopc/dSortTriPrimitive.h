@@ -215,13 +215,13 @@ IC int dcTriListCollider::dSortTriPrimitiveCollide(
 		const bool avx_batch = false;
 		const u32 aabb_mask = 0xFFu;
 #endif
-		for (int batch_lane = 0; batch_lane < batch_count; ++batch_lane)
+		for (int batch_lane = 0; batch_lane < batch_count; ++batch_lane, ++I)
 		{
 #ifdef DEBUG
 			debug_output().dbg_saved_tries_for_active_objects()++;
 #endif
 			//if(ignored_tries[I-B])continue;
-			CDB::TRI* T = T_array + *(I + batch_lane);
+			CDB::TRI* T = T_array + *I;
 			if (avx_batch && !(aabb_mask & (1u << batch_lane)))
 				continue;
 
@@ -367,7 +367,6 @@ IC int dcTriListCollider::dSortTriPrimitiveCollide(
 				pos_tries.push_back(tri);
 		}
 		}
-		I += batch_count;
 	}
 
 	//if(intersect) ret=0;
