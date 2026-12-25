@@ -245,6 +245,7 @@ script_attachment::script_attachment(LPCSTR name, LPCSTR model_name)
     m_motion_end_cb = nullptr;
 	m_ph_contact_callback_func = nullptr;
 	m_script_ui = nullptr;
+	m_script_ui_ref = nullptr;
 	m_script_ui_func = nullptr;
 	m_script_ui_mat = Fidentity;
 	m_script_ui_offset[0].set(0, 0, 0);
@@ -598,7 +599,9 @@ void script_attachment::UpdateXFORM(IKinematics* model, Fmatrix* mat)
         return;
     }
 
-    if (!model || (m_bone_callbacks[0] && m_bone_callbacks[0]->m_bone_id != BI_NONE))
+    auto root_cb_it = m_bone_callbacks.find(0);
+    const bool has_root_cb = (root_cb_it != m_bone_callbacks.end() && root_cb_it->second && root_cb_it->second->m_bone_id != BI_NONE);
+    if (!model || has_root_cb)
         renderable.xform = *mat;
     else
         renderable.xform.mul_43(*mat, BoneTransform(model));
@@ -659,44 +662,59 @@ void script_attachment::ForceUpdateXFORM(bool recursive)
 		switch (GetType())
 		{
 		case eSA_HUD:
-			if (actor)
+			if (actor && g_player_hud)
 			{
 				// Left arm
 				if (GetParentBone() < 21)
 				{
-					model = g_player_hud->m_model_2->dcast_PKinematics();
+					model = g_player_hud->m_model_2 ? g_player_hud->m_model_2->dcast_PKinematics() : nullptr;
 					matrix = &g_player_hud->m_transform_2;
 				}
 				// Right arm
 				else
 				{
-					model = g_player_hud->m_model->dcast_PKinematics();
+					model = g_player_hud->m_model ? g_player_hud->m_model->dcast_PKinematics() : nullptr;
 					matrix = &g_player_hud->m_transform;
 				}
 			}
 			else if (itm)
 			{
-				model = itm->HudItemData()->m_model;
-				matrix = itm->m_instance_holder_hud ? &itm->m_instance_holder_hud->GetTransform() : &itm->HudItemData()->m_item_transform;
+				if (attachable_hud_item* hi = itm->HudItemData())
+				{
+					model = hi->m_model;
+					matrix = itm->m_instance_holder_hud ? &itm->m_instance_holder_hud->GetTransform() : &hi->m_item_transform;
+				}
+				else
+				{
+					matrix = itm->m_instance_holder_hud ? &itm->m_instance_holder_hud->GetTransform() : &Fidentity;
+				}
 			}
 			else
 			{
 				matrix = &Fidentity;
 			}
 
-			if (!model || (m_bone_callbacks[0] && m_bone_callbacks[0]->m_bone_id != BI_NONE))
-				renderable.xform = *matrix;
-			else
-				renderable.xform.mul_43(*matrix, BoneTransform(model));
+			{
+				auto root_cb_it = m_bone_callbacks.find(0);
+				const bool has_root_cb = (root_cb_it != m_bone_callbacks.end() && root_cb_it->second && root_cb_it->second->m_bone_id != BI_NONE);
+				if (!model || has_root_cb)
+					renderable.xform = *matrix;
+				else
+					renderable.xform.mul_43(*matrix, BoneTransform(model));
+			}
 			break;
 		case eSA_World:
 			model = m_parent_object->Visual() ? m_parent_object->Visual()->dcast_PKinematics() : nullptr;
 			matrix = m_parent_object->m_instance_holder ? &m_parent_object->m_instance_holder->GetTransform() : & m_parent_object->XFORM();
 
-			if (!model || (m_bone_callbacks[0] && m_bone_callbacks[0]->m_bone_id != BI_NONE))
-				renderable.xform = *matrix;
-			else
-				renderable.xform.mul_43(*matrix, BoneTransform(model));
+			{
+				auto root_cb_it = m_bone_callbacks.find(0);
+				const bool has_root_cb = (root_cb_it != m_bone_callbacks.end() && root_cb_it->second && root_cb_it->second->m_bone_id != BI_NONE);
+				if (!model || has_root_cb)
+					renderable.xform = *matrix;
+				else
+					renderable.xform.mul_43(*matrix, BoneTransform(model));
+			}
 			break;
 		case eSA_CamAttached:
 			if (actor) actor->Cameras().camera_Matrix(renderable.xform);
@@ -766,10 +784,11 @@ void script_attachment::UpdateBoneCallbacks()
 					CHudItem* itm = smart_cast<CHudItem*>(m_parent_object);
 					if (itm)
 					{
-						if (bone >= itm->HudItemData()->m_model->LL_BoneCount())
+						attachable_hud_item* hi = itm->HudItemData();
+						if (!hi || !hi->m_model || bone >= hi->m_model->LL_BoneCount())
 							target = Fidentity;
 						else
-							target = itm->HudItemData()->m_model->LL_GetTransform(bone);
+							target = hi->m_model->LL_GetTransform(bone);
 
 						continue;
 					}
@@ -777,32 +796,34 @@ void script_attachment::UpdateBoneCallbacks()
 					CActor* act = smart_cast<CActor*>(m_parent_object);
 					if (act)
 					{
-						if (bone >= g_player_hud->m_model->dcast_PKinematics()->LL_BoneCount())
+						IKinematicsAnimated* hand_model = g_player_hud ? ((bone < 21) ? g_player_hud->m_model_2 : g_player_hud->m_model) : nullptr;
+						IKinematics* hand_k = hand_model ? hand_model->dcast_PKinematics() : nullptr;
+						if (!hand_k || bone >= hand_k->LL_BoneCount())
 							target = Fidentity;
 						else
-							target = (bone < 21) ?
-							g_player_hud->m_model_2->dcast_PKinematics()->LL_GetTransform(bone) :
-							g_player_hud->m_model->dcast_PKinematics()->LL_GetTransform(bone);
+							target = hand_k->LL_GetTransform(bone);
 
 						continue;
 					}
 				}
 
-				if (bone >= m_parent_object->Visual()->dcast_PKinematics()->LL_BoneCount())
+				IKinematics* parent_k = m_parent_object->Visual() ? m_parent_object->Visual()->dcast_PKinematics() : nullptr;
+				if (!parent_k || bone >= parent_k->LL_BoneCount())
 					target = Fidentity;
 				else
-					target = m_parent_object->Visual()->dcast_PKinematics()->LL_GetTransform(bone);
+					target = parent_k->LL_GetTransform(bone);
 
 				continue;
 			}
 
 			if (m_parent_attachment)
 			{
-			if (bone >= m_parent_attachment->Kinematics()->LL_BoneCount())
+				IKinematics* att_k = m_parent_attachment->Kinematics();
+				if (!att_k || bone >= att_k->LL_BoneCount())
 					target = Fidentity;
 				else
-				target = m_parent_attachment->Kinematics()->LL_GetTransform(bone);
-		}
+					target = att_k->LL_GetTransform(bone);
+			}
 	}
 }
 
@@ -930,8 +951,17 @@ void script_attachment::SetOrigin(float x, float y, float z)
 
 void script_attachment::SetParent(script_attachment* att)
 {
-	if (!att)
+	if (!att || att == this)
 		return;
+
+	for (script_attachment* p = att; p; p = p->m_parent_attachment)
+	{
+		if (p == this)
+		{
+			Msg("![Script Attachment]: Cyclic parent rejected for [%s]", GetName());
+			return;
+		}
+	}
 
 	if (m_parent_attachment)
 	{
@@ -965,18 +995,16 @@ void script_attachment::SetParent(CGameObject* obj)
 	if (!obj)
 		return;
 
+	if (m_parent_object == obj)
+		return;
+
 	if (m_toplevel_parent) OnParentDestroyPhysicsShell();
 
 	if (m_parent_attachment)
 		m_parent_attachment->RemoveChild(GetName());
 
 	if (m_parent_object)
-	{
-		if (m_parent_object == obj)
-			return;
-
 		m_parent_object->remove_child(GetName());
-	}
 
 	if (m_parent_level)
 	{
@@ -1756,6 +1784,7 @@ void script_attachment::LoadModel(LPCSTR model_name, bool keep_bc)
 	{
 		for (auto& pair : m_bone_callbacks)
 		{
+			if (!pair.second) continue;
 			renderable.visual->dcast_PKinematics()->LL_GetBoneInstance(pair.first).set_callback(bctCustom, ScriptAttachmentBoneCallback, pair.second, pair.second->m_overwrite);
 		}
 
@@ -1780,8 +1809,13 @@ void script_attachment::SetModelInstanceMultirender(bool val)
     if (m_bInstanceMultirender == val) return;
 
     m_bInstanceMultirender = val;
-    if (m_model_instance_owner) set_skip_marker(m_model_instance_owner->Visual(), m_bInstanceMultirender);
-    if (m_model_instance_owner_hud) set_skip_marker(m_model_instance_owner_hud->HudItemData()->m_model->dcast_RenderVisual(), m_bInstanceMultirender);
+    if (m_model_instance_owner && m_model_instance_owner->Visual())
+        set_skip_marker(m_model_instance_owner->Visual(), m_bInstanceMultirender);
+    if (m_model_instance_owner_hud)
+    {
+        if (attachable_hud_item* hi = m_model_instance_owner_hud->HudItemData(); hi && hi->m_model)
+            set_skip_marker(hi->m_model->dcast_RenderVisual(), m_bInstanceMultirender);
+    }
 }
 
 void script_attachment::ModelInstance(CScriptGameObject* obj, bool bHud)
@@ -1803,7 +1837,8 @@ void script_attachment::ModelInstance(CScriptGameObject* obj, bool bHud)
 
 		itm->m_instance_holder_hud = this;
 		m_model_instance_owner_hud = itm;
-        set_skip_marker(m_model_instance_owner_hud->HudItemData()->m_model->dcast_RenderVisual(), m_bInstanceMultirender);
+		if (attachable_hud_item* hi = m_model_instance_owner_hud->HudItemData(); hi && hi->m_model)
+			set_skip_marker(hi->m_model->dcast_RenderVisual(), m_bInstanceMultirender);
 		return;
 	}
 
@@ -1813,7 +1848,8 @@ void script_attachment::ModelInstance(CScriptGameObject* obj, bool bHud)
 
 	go->m_instance_holder = this;
 	m_model_instance_owner = go;
-    set_skip_marker(m_model_instance_owner->Visual(), m_bInstanceMultirender);
+	if (m_model_instance_owner->Visual())
+		set_skip_marker(m_model_instance_owner->Visual(), m_bInstanceMultirender);
 
 	if (m_physics_shell) CreatePhysicsShell();
 }
@@ -1844,7 +1880,8 @@ void script_attachment::ModelInstance(::luabind::object obj, bool bHud)
 
 		itm->m_instance_holder_hud = this;
 		m_model_instance_owner_hud = itm;
-        set_skip_marker(m_model_instance_owner_hud->HudItemData()->m_model->dcast_RenderVisual(), m_bInstanceMultirender);
+		if (attachable_hud_item* hi = m_model_instance_owner_hud->HudItemData(); hi && hi->m_model)
+			set_skip_marker(hi->m_model->dcast_RenderVisual(), m_bInstanceMultirender);
 		return;
 	}
 
@@ -1854,7 +1891,8 @@ void script_attachment::ModelInstance(::luabind::object obj, bool bHud)
 
 	go->m_instance_holder = this;
 	m_model_instance_owner = go;
-    set_skip_marker(m_model_instance_owner->Visual(), m_bInstanceMultirender);
+	if (m_model_instance_owner->Visual())
+		set_skip_marker(m_model_instance_owner->Visual(), m_bInstanceMultirender);
 
 	if (m_physics_shell) CreatePhysicsShell();
 }
@@ -1865,13 +1903,15 @@ void script_attachment::ClearModelInstance()
 
     if (m_model_instance_owner)
     {
-        set_skip_marker(m_model_instance_owner->Visual(), false);
+        if (m_model_instance_owner->Visual())
+            set_skip_marker(m_model_instance_owner->Visual(), false);
         m_model_instance_owner->m_instance_holder = nullptr;
     }
 
     if (m_model_instance_owner_hud)
     {
-        set_skip_marker(m_model_instance_owner_hud->HudItemData()->m_model->dcast_RenderVisual(), false);
+        if (attachable_hud_item* hi = m_model_instance_owner_hud->HudItemData(); hi && hi->m_model)
+            set_skip_marker(hi->m_model->dcast_RenderVisual(), false);
         m_model_instance_owner_hud->m_instance_holder_hud = nullptr;
     }
 
@@ -1978,21 +2018,26 @@ void script_attachment::SetScriptUI(LPCSTR ui_func)
 	{
 		m_script_ui_func = nullptr;
 		m_script_ui = nullptr;
+		xr_delete(m_script_ui_ref);
 		return;
 	}
 
 	if (m_script_ui_func.size() && 0 == xr_strcmp(m_script_ui_func.c_str(), ui_func)) return;
 
-	::luabind::functor<CUIDialogWndEx*> funct;
+	::luabind::functor<::luabind::object> funct;
 
 	if (ai().script_engine().functor(ui_func, funct))
 	{
-		CUIDialogWndEx* ret = funct();
-		CUIWindow* pScriptWnd = ret ? smart_cast<CUIWindow*>(ret) : (0);
+		::luabind::object ret_obj = funct();
+		const std::optional<CUIDialogWndEx*> ret = ret_obj ? ::luabind::object_cast_nothrow<CUIDialogWndEx*>(ret_obj) : std::nullopt;
+		CUIWindow* pScriptWnd = (ret && *ret) ? smart_cast<CUIWindow*>(*ret) : nullptr;
 		if (pScriptWnd)
 		{
 			m_script_ui_func = ui_func;
 			m_script_ui = pScriptWnd;
+			if (!m_script_ui_ref)
+				m_script_ui_ref = xr_new<::luabind::object>();
+			*m_script_ui_ref = ret_obj;
 		}
 		else
 			Msg("![Script Attachment]: Failed to load script UI [%s]!", ui_func);
@@ -2093,48 +2138,66 @@ void script_attachment::SetBoneCallback(LPCSTR bone, LPCSTR parent_bone, bool ov
 
 void script_attachment::SetBoneCallback(u16 bone_id, u16 parent_bone, bool overwrite)
 {
-	if (bone_id >= Kinematics()->LL_BoneCount())
+	if (!Kinematics() || bone_id >= Kinematics()->LL_BoneCount())
 	{
 		Msg("![SetBoneCallback]: Attachment has no bone with id %i", bone_id);
 		return;
 	}
 
-	if (m_bone_callbacks[bone_id])
+	auto it = m_bone_callbacks.find(bone_id);
+	if (it != m_bone_callbacks.end())
 	{
-		Kinematics()->LL_GetBoneInstance(bone_id).reset_callback();
-		m_bone_callbacks.erase(bone_id);
+		if (it->second)
+		{
+			Kinematics()->LL_GetBoneInstance(bone_id).reset_callback();
+			xr_delete(it->second);
+		}
+		m_bone_callbacks.erase(it);
 	}
 
-	m_bone_callbacks[bone_id] = xr_new<script_attachment_bone_cb>(parent_bone, this, bone_id, overwrite);
-	Kinematics()->LL_GetBoneInstance(bone_id).set_callback(bctCustom, ScriptAttachmentBoneCallback, m_bone_callbacks[bone_id], overwrite);
+	script_attachment_bone_cb* cb = xr_new<script_attachment_bone_cb>(parent_bone, this, bone_id, overwrite);
+	m_bone_callbacks[bone_id] = cb;
+	Kinematics()->LL_GetBoneInstance(bone_id).set_callback(bctCustom, ScriptAttachmentBoneCallback, cb, overwrite);
 }
 
 void script_attachment::SetBoneCallback(u16 bone_id, const ::luabind::functor<Fmatrix>& func, bool overwrite)
 {
-	if (bone_id >= Kinematics()->LL_BoneCount())
+	if (!Kinematics() || bone_id >= Kinematics()->LL_BoneCount())
 	{
 		Msg("![SetBoneCallback]: Attachment has no bone with id %i", bone_id);
 		return;
 	}
 
-	if (m_bone_callbacks[bone_id])
+	auto it = m_bone_callbacks.find(bone_id);
+	if (it != m_bone_callbacks.end())
 	{
-		Kinematics()->LL_GetBoneInstance(bone_id).reset_callback();
-		m_bone_callbacks.erase(bone_id);
+		if (it->second)
+		{
+			Kinematics()->LL_GetBoneInstance(bone_id).reset_callback();
+			xr_delete(it->second);
+		}
+		m_bone_callbacks.erase(it);
 	}
 
-	m_bone_callbacks[bone_id] = xr_new<script_attachment_bone_cb>(func, this, bone_id, overwrite);
+	script_attachment_bone_cb* cb = xr_new<script_attachment_bone_cb>(func, this, bone_id, overwrite);
+	m_bone_callbacks[bone_id] = cb;
 	CBoneInstance& bInst = Kinematics()->LL_GetBoneInstance(bone_id);
-	bInst.set_callback(bctCustom, ScriptAttachmentBoneCallback, m_bone_callbacks[bone_id], overwrite);
-	(m_bone_callbacks[bone_id]->m_mat).set(GetBoneVisible(bone_id) ? bInst.mTransformHidden : bInst.mTransform);
+	bInst.set_callback(bctCustom, ScriptAttachmentBoneCallback, cb, overwrite);
+	cb->m_mat.set(GetBoneVisible(bone_id) ? bInst.mTransform : bInst.mTransformHidden);
 }
 
 void script_attachment::RemoveBoneCallback(u16 bone_id)
 {
-	if (m_bone_callbacks[bone_id])
+	auto it = m_bone_callbacks.find(bone_id);
+	if (it != m_bone_callbacks.end())
 	{
-		Kinematics()->LL_GetBoneInstance(bone_id).reset_callback();
-		m_bone_callbacks.erase(bone_id);
+		if (it->second)
+		{
+			if (Kinematics() && bone_id < Kinematics()->LL_BoneCount())
+				Kinematics()->LL_GetBoneInstance(bone_id).reset_callback();
+			xr_delete(it->second);
+		}
+		m_bone_callbacks.erase(it);
 	}
 }
 
@@ -2144,14 +2207,18 @@ IRenderVisual* script_attachment::Visual() const
 		return renderable.visual;
 
 	if (m_model_instance_owner_hud)
-		return m_model_instance_owner_hud->HudItemData()->m_model->dcast_RenderVisual();
+	{
+		attachable_hud_item* hi = m_model_instance_owner_hud->HudItemData();
+		return (hi && hi->m_model) ? hi->m_model->dcast_RenderVisual() : renderable.visual;
+	}
 
-	return m_model_instance_owner->Visual();
+	return m_model_instance_owner->Visual() ? m_model_instance_owner->Visual() : renderable.visual;
 }
 
 IKinematics* script_attachment::Kinematics() const
 {
-	return Visual()->dcast_PKinematics();
+	IRenderVisual* vis = Visual();
+	return vis ? vis->dcast_PKinematics() : nullptr;
 }
 
 const Fbox& script_attachment::Box()
@@ -2220,15 +2287,15 @@ bool script_attachment::has_shapes()
                 CActor* act = smart_cast<CActor*>(m_toplevel_parent);
                 CHudItem* itm = smart_cast<CHudItem*>(m_toplevel_parent);
 
-                if (act)
+                if (act && g_player_hud)
                     obj_xform = (toplevel_parent_attachment ? toplevel_parent_attachment->GetParentBone() < 21 : GetParentBone() < 21) ? &g_player_hud->m_transform_2 : &g_player_hud->m_transform;
                 if (itm)
                 {
                     script_attachment* instance_holder = itm->m_instance_holder_hud;
                     if (instance_holder)
                         obj_xform = &instance_holder->GetTransform();
-                    else
-                        obj_xform = &itm->HudItemData()->m_item_transform;
+                    else if (attachable_hud_item* hi = itm->HudItemData())
+                        obj_xform = &hi->m_item_transform;
                 }
             }
 

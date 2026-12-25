@@ -103,6 +103,7 @@ private:
 
 	shared_str m_script_ui_func;
 	CUIWindow* m_script_ui;
+	::luabind::object* m_script_ui_ref;
 	Fmatrix m_script_ui_mat;
 	Fvector m_script_ui_offset[4];
 	Fvector2 m_script_ui_scale;
@@ -160,6 +161,7 @@ public:
 		delete_data(m_children);
 		delete_data(m_bone_callbacks);
 		xr_delete(m_userdata);
+		xr_delete(m_script_ui_ref);
 		xr_delete(m_ph_contact_callback_func);
         xr_delete(m_motion_end_cb);
 	}
