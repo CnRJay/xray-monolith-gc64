@@ -709,29 +709,32 @@ function xml_object_methods:insertFromXMLString(xml_string, where, pos, useRootN
 	return first_pos
 end
 
+local function strip_path_from_error(status, p)
+	if not status then
+		return "nil"
+	end
+	local escaped = p:gsub("([%^%$%(%)%%%.%[%]%*%+%-%?])", "%%%1")
+	return status:gsub(escaped, "")
+end
+
 function xml_object_methods:insertFromXMLFile(path, where, pos, useRootNode)
 	local p = getFS():update_path('$game_config$', '') .. path
 	local f, status, code = io.open(p, "r")
-	assert(f, ("\n\nDXML ERROR: insertFromXMLFile\nCan't read file by path %s %s"):format(p, status and status:gsub(p, "") or "nil"))
+	assert(f, ("\n\nDXML ERROR: insertFromXMLFile\nCan't read file by path %s %s"):format(p, strip_path_from_error(status, p)))
 	local contents = f:read('*all')
 	f:close()
 	return self:insertFromXMLString(contents, where, pos, useRootNode)
 end
 
 function xml_object_methods:mergeFromXMLString(xml_string)
-	local override_xml_obj = self:parseXMLString(xml_string)
-	local current_root = self:getRoot()
-	local override_root = override_xml_obj:getRoot()
-	if not override_root.kids or #override_root.kids == 0 then
-		return
-	end
+	print_parser_error(self._xml_file_name, "mergeFromXMLString is not implemented")
 	return
 end
 
 function xml_object_methods:mergeFromXMLFile(path)
 	local p = getFS():update_path('$game_config$', '') .. path
 	local f, status, code = io.open(p, "r")
-	assert(f, ("\n\nDXML ERROR: mergeFromXMLFile\nCan't read file by path %s %s"):format(p, status and status:gsub(p, "") or "nil"))
+	assert(f, ("\n\nDXML ERROR: mergeFromXMLFile\nCan't read file by path %s %s"):format(p, strip_path_from_error(status, p)))
 	local contents = f:read('*all')
 	f:close()
 	return self:mergeFromXMLString(contents)
@@ -849,11 +852,10 @@ function xml_object_methods:query(query, where)
 					name = v.value,
 					attr = v.attr
 				}, el)
-				if is_empty(res) then
-					break
-				end
-				for j, rv in ipairs(res) do
-					table_insert(new_stack, rv)
+				if is_not_empty(res) then
+					for j, rv in ipairs(res) do
+						table_insert(new_stack, rv)
+					end
 				end
 			end
 			stack = new_stack
@@ -881,6 +883,9 @@ function xml_object_methods:insertActorDialog(character_id, dialog_line, pos)
 	end
 	local el = self:query(string_format("specific_character[id=%s]", character_id))
 	el = el[1]
+	if not el then
+		return
+	end
 	if xml_string_debug_enabled then print_parser_msg(xml_file_name, "found specific_character by id %s", character_id) end
 	local already_has_dialog
 	local actor_break_dialog_pos

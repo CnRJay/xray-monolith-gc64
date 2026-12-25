@@ -648,7 +648,7 @@ function callback_set(name, func_or_userdata, before_funcs, after_funcs, priorit
 		intercepts[name][func_or_userdata] = old_priority
 		callback_sorted[name] = nil
 
-		printf("![axr_main callback_set] rejected callback for %s: %s", tostring(func_or_userdata), name, reorder_error)
+		printf("![axr_main callback_set] rejected callback %s for %s: %s", tostring(func_or_userdata), name, tostring(reorder_error))
 		callstack()
 	end
 end
