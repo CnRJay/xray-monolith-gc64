@@ -136,10 +136,13 @@ void CCharacterPhysicsSupport::SetRemoved()
 	m_eState = esRemoved;
 	if (m_flags.test(fl_skeleton_in_shell))
 	{
-		if (m_pPhysicsShell->isEnabled())
-			m_EntityAlife.processing_deactivate();
 		if (m_pPhysicsShell)
+		{
+			if (m_pPhysicsShell->isEnabled())
+				m_EntityAlife.processing_deactivate();
 			m_pPhysicsShell->Deactivate();
+		}
+		ClearActiveWeaponCollisionState();
 		xr_delete(m_pPhysicsShell);
 	}
 	else
@@ -358,6 +361,7 @@ void CCharacterPhysicsSupport::in_NetDestroy()
 		m_pPhysicsShell->Deactivate();
 		xr_delete(m_pPhysicsShell);
 	}
+	ClearActiveWeaponCollisionState();
 
 	m_flags.set(fl_skeleton_in_shell, FALSE);
 	CPHSkeleton::RespawnInit();
@@ -479,6 +483,8 @@ void CCharacterPhysicsSupport::KillHit(SHit& H)
 	Fvector death_position;
 
 	CreateShell(H.who, death_position, velocity);
+	if (!m_pPhysicsShell)
+		return;
 	//ActivateShell( H.who );
 
 	//	if(Type() == etStalker && xr_strcmp(dbg_stalker_death_anim, "none") != 0)
@@ -900,6 +906,8 @@ void CCharacterPhysicsSupport::ActivateShell(CObject* who)
 	Fvector velocity;
 	Fvector death_position;
 	CreateShell(who, death_position, velocity);
+	if (!m_pPhysicsShell)
+		return;
 	EndActivateFreeShell(who, start, death_position, velocity);
 	VERIFY(m_pPhysicsShell);
 	m_pPhysicsShell->Enable();
@@ -938,17 +946,38 @@ void CCharacterPhysicsSupport::on_child_shell_activate(CPhysicsShellHolder* obj)
 	//DBG_ClosedCashedDraw( 50000 );
 }
 
+void CCharacterPhysicsSupport::ClearActiveWeaponCollisionState()
+{
+	m_weapon_geoms.clear();
+	m_weapon_attach_bone = 0;
+	m_active_item_obj = 0;
+	bone_fix_clear();
+}
+
 void CCharacterPhysicsSupport::RemoveActiveWeaponCollision()
 {
-	VERIFY(m_pPhysicsShell);
-	VERIFY(m_weapon_attach_bone);
-	VERIFY(!m_weapon_geoms.empty());
+	if (!m_pPhysicsShell || !m_weapon_attach_bone || m_weapon_geoms.empty() || !m_active_item_obj || !m_active_item_obj->PPhysicsShell())
+	{
+		ClearActiveWeaponCollisionState();
+		return;
+	}
 	xr_vector<CODEGeom*>::iterator ii = m_weapon_geoms.begin(), ee = m_weapon_geoms.end();
 	Fmatrix m0;
 	(*ii)->get_xform(m0);
 	CPhysicsElement* root = m_active_item_obj->PPhysicsShell()->get_ElementByStoreOrder(0);
-	CODEGeom* rg = root->geometry(0);
-	VERIFY(rg);
+	CODEGeom* rg = root ? root->geometry(0) : nullptr;
+	if (!root || !rg)
+	{
+		for (; ii != ee; ++ii)
+		{
+			CODEGeom* g = (*ii);
+			m_weapon_attach_bone->remove_geom(g);
+			g->destroy();
+			xr_delete(g);
+		}
+		ClearActiveWeaponCollisionState();
+		return;
+	}
 	Fmatrix m1;
 	rg->get_xform(m1);
 
@@ -1008,7 +1037,7 @@ void CCharacterPhysicsSupport::bone_chain_disable(u16 bone, u16 r_bone, IKinemat
 	u16 bid = bone;
 	//K.LL_GetBoneInstance( bid ).set_callback( bctCustom, 0, 0, TRUE );
 
-	while (bid != r_bone && bid != K.LL_GetBoneRoot())
+	while (bid != BI_NONE && bid != r_bone && bid != K.LL_GetBoneRoot())
 	{
 		CBoneData& bd = K.LL_GetData(bid);
 		if (K.LL_GetBoneInstance(bid).callback() != anim_bone_fix::callback)
@@ -1045,25 +1074,36 @@ void CCharacterPhysicsSupport::AddActiveWeaponCollision()
 	active_weapon_item->UpdateXForm();
 
 	CPhysicsShell* weapon_shell = P_build_Shell(&active_weapon_item->object(), true, (BONE_P_MAP*)(0), true);
+	if (!weapon_shell)
+		return;
 
-	VERIFY(m_pPhysicsShell);
+	if (!m_pPhysicsShell)
+	{
+		destroy_physics_shell(weapon_shell);
+		return;
+	}
 	CPhysicsElement* weapon_attach_bone = m_pPhysicsShell->get_PhysicsParrentElement((u16)br);
+	CPhysicsElement* weapon_element = weapon_shell->get_ElementByStoreOrder(0);
+	IKinematics* shell_K = m_pPhysicsShell->PKinematics();
+	if (!weapon_attach_bone || !weapon_element || !shell_K)
+	{
+		destroy_physics_shell(weapon_shell);
+		return;
+	}
 
-	bone_chain_disable((u16)br, weapon_attach_bone->m_SelfID, *m_pPhysicsShell->PKinematics());
+	bone_chain_disable((u16)br, weapon_attach_bone->m_SelfID, *shell_K);
 	if (bl != br && bl != -1)
 	{
 		CPhysicsElement* p = m_pPhysicsShell->get_PhysicsParrentElement((u16)bl);
-		VERIFY(p);
-		bone_chain_disable((u16)bl, p->m_SelfID, *m_pPhysicsShell->PKinematics());
+		if (p)
+			bone_chain_disable((u16)bl, p->m_SelfID, *shell_K);
 	}
 	if (br2 != bl && br2 != br && br2 != -1)
 	{
 		CPhysicsElement* p = m_pPhysicsShell->get_PhysicsParrentElement((u16)br2);
-		VERIFY(p);
-		bone_chain_disable((u16)br2, weapon_attach_bone->m_SelfID, *m_pPhysicsShell->PKinematics());
+		if (p)
+			bone_chain_disable((u16)br2, weapon_attach_bone->m_SelfID, *shell_K);
 	}
-
-	CPhysicsElement* weapon_element = weapon_shell->get_ElementByStoreOrder(0);
 
 	u16 geom_num = weapon_element->numberOfGeoms();
 	for (u16 i = 0; i < geom_num; ++i)
@@ -1154,8 +1194,12 @@ void CCharacterPhysicsSupport::CreateShell(CObject* who, Fvector& dp, Fvector& v
 	{
 		CActor* A = smart_cast<CActor*>(&m_EntityAlife);
 		R_ASSERT2(A, "not an actor has actor type");
-		if (A->Holder()) return;
-		if (m_eState == esRemoved)return;
+		if (A->Holder() || m_eState == esRemoved)
+		{
+			if (m_eType != etBitting)
+				K->LL_SetBoneRoot(anim_root);
+			return;
+		}
 	}
 
 
@@ -1232,7 +1276,8 @@ void CCharacterPhysicsSupport::CreateShell(CObject* who, Fvector& dp, Fvector& v
 void CCharacterPhysicsSupport::EndActivateFreeShell(CObject* who, const Fvector& inital_entity_position,
                                                     const Fvector& dp, const Fvector& velocity)
 {
-	VERIFY(m_pPhysicsShell);
+	if (!m_pPhysicsShell)
+		return;
 	VERIFY(m_eState==esDead);
 #ifdef	DEBUG
 if( dbg_draw_ragdoll_spawn )
@@ -1343,6 +1388,7 @@ void CCharacterPhysicsSupport::RecreateSkeleton()
 			CreateSkeleton(m_physics_skeleton);
 		if (m_pPhysicsShell)
 			m_pPhysicsShell->Deactivate();
+		ClearActiveWeaponCollisionState();
 		xr_delete(m_pPhysicsShell);
 		if (m_EntityAlife.Visual())
 			ActivateShell(NULL);
@@ -1373,6 +1419,7 @@ void CCharacterPhysicsSupport::PHGetLinearVell(Fvector& velocity)
 
 void CCharacterPhysicsSupport::CreateIKController()
 {
+	xrCriticalSectionGuard bonesDestroyGuard(&Device.m_bones_destroy_cs);
 	VERIFY(!m_ik_controller);
 	m_ik_controller = xr_new<CIKLimbsController>();
 	m_ik_controller->Create(&m_EntityAlife);
@@ -1380,6 +1427,7 @@ void CCharacterPhysicsSupport::CreateIKController()
 
 void CCharacterPhysicsSupport::DestroyIKController()
 {
+	xrCriticalSectionGuard bonesDestroyGuard(&Device.m_bones_destroy_cs);
 	if (!m_ik_controller)return;
 	m_ik_controller->Destroy(&m_EntityAlife);
 	xr_delete(m_ik_controller);
@@ -1388,6 +1436,9 @@ void CCharacterPhysicsSupport::DestroyIKController()
 void CCharacterPhysicsSupport::in_NetRelcase(CObject* O)
 {
 	m_PhysicMovementControl->NetRelcase(O);
+
+	if (m_active_item_obj == O)
+		ClearActiveWeaponCollisionState();
 
 	if (m_sv_hit.is_valide() && m_sv_hit.initiator() == O)
 		m_sv_hit = SHit();
