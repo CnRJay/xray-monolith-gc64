@@ -558,8 +558,16 @@ void CSMotion::SortBonesBySkeleton(BoneVec& bones)
 
 void SAnimParams::Set(float start_frame, float end_frame, float fps)
 {
-	min_t = start_frame / fps;
-	max_t = end_frame / fps;
+	if (fis_zero(fps))
+	{
+		min_t = 0.f;
+		max_t = 0.f;
+	}
+	else
+	{
+		min_t = start_frame / fps;
+		max_t = end_frame / fps;
+	}
 }
 
 void SAnimParams::Set(CCustomMotion* M)
@@ -584,8 +592,13 @@ void SAnimParams::Update(float dt, float speed, bool loop)
 		if (loop)
 		{
 			float len = max_t - min_t;
-			float k = float(iFloor((t_current - min_t) / len));
-			t_current = t_current - k * len;
+			if (len > EPS_S)
+			{
+				float k = float(iFloor((t_current - min_t) / len));
+				t_current = t_current - k * len;
+			}
+			else
+				t_current = min_t;
 		}
 		else
 			t_current = max_t;

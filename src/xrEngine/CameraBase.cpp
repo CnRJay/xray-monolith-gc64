@@ -58,7 +58,10 @@ void CCameraBase::Load(LPCSTR section)
 
 IC float AClamp(Fvector2& l, float v)
 {
-	return (2 * v - l[0] - l[1]) / (l[1] - l[0]);
+	const float span = l[1] - l[0];
+	if (fis_zero(span))
+		return 0.f;
+	return (2 * v - l[0] - l[1]) / span;
 }
 
 float CCameraBase::CheckLimYaw()
@@ -73,7 +76,7 @@ float CCameraBase::CheckLimYaw()
 
 float CCameraBase::CheckLimPitch()
 {
-	if (bClampYaw)
+	if (bClampPitch)
 	{
 		return AClamp(lim_pitch, pitch);
 	}
@@ -83,7 +86,7 @@ float CCameraBase::CheckLimPitch()
 
 float CCameraBase::CheckLimRoll()
 {
-	if (bClampYaw)
+	if (bClampRoll)
 	{
 		return AClamp(lim_roll, roll);
 	}

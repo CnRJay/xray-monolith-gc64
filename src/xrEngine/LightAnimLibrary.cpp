@@ -111,6 +111,9 @@ void CLAItem::Resize(int new_len)
 
 u32 CLAItem::InterpolateRGB(int frame)
 {
+	if (Keys.empty())
+		return 0;
+
 	R_ASSERT(frame <= iFrameCount);
 
 	KeyPairIt A = Keys.find(frame);
@@ -127,6 +130,8 @@ u32 CLAItem::InterpolateRGB(int frame)
 			B--;
 			return B->second;
 		}
+		if (B == Keys.begin())
+			return B->second;
 		A = B; // иначе в A занесем предыдущий ключ
 		A--;
 	}
@@ -151,25 +156,39 @@ u32 CLAItem::InterpolateBGR(int frame)
 
 u32 CLAItem::CalculateRGB(float T, int& frame)
 {
-	frame = iFloor(fmodf(T, float(iFrameCount) / fFPS) * fFPS);
+	if (!_valid(T) || T < 0.f || iFrameCount <= 0 || fFPS <= EPS_S)
+	{
+		frame = 0;
+		return InterpolateRGB(0);
+	}
+	frame = clampr(iFloor(fmodf(T, float(iFrameCount) / fFPS) * fFPS), 0, iFrameCount);
 	return InterpolateRGB(frame);
 }
 
 u32 CLAItem::CalculateBGR(float T, int& frame)
 {
-	frame = iFloor(fmodf(T, float(iFrameCount) / fFPS) * fFPS);
+	if (!_valid(T) || T < 0.f || iFrameCount <= 0 || fFPS <= EPS_S)
+	{
+		frame = 0;
+		return InterpolateBGR(0);
+	}
+	frame = clampr(iFloor(fmodf(T, float(iFrameCount) / fFPS) * fFPS), 0, iFrameCount);
 	return InterpolateBGR(frame);
 }
 
 int CLAItem::PrevKeyFrame(int frame)
 {
+	if (Keys.empty())
+		return 0;
+
 	KeyPairIt A = Keys.lower_bound(frame);
 	if (A != Keys.end())
 	{
+		if (A == Keys.begin())
+			return A->first;
 		KeyPairIt B = A;
 		B--;
-		if (B != Keys.end()) return B->first;
-		return A->first;
+		return B->first;
 	}
 	else
 	{
@@ -179,6 +198,9 @@ int CLAItem::PrevKeyFrame(int frame)
 
 int CLAItem::NextKeyFrame(int frame)
 {
+	if (Keys.empty())
+		return 0;
+
 	KeyPairIt A = Keys.upper_bound(frame);
 	if (A != Keys.end())
 	{

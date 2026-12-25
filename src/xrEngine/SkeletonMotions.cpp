@@ -125,7 +125,18 @@ BOOL motions_value::load(LPCSTR N, IReader* data, vecBones* bones)
 		for (u16 part_i = 0; part_i < part_count; part_i++)
 		{
 			CPartDef* PART = m_partition[part_i];
-			while (!PART) PART = m_partition.create();
+			while (!PART)
+			{
+				PART = m_partition.create();
+				if (!PART)
+					break;
+			}
+			if (!PART)
+			{
+				Msg("! [MODEL-FATAL] motion partition count %u exceeds MAX_PARTS (%u) in '%s'", u32(part_count), u32(MAX_PARTS), N);
+				MP->close();
+				return false;
+			}
 			MP->r_stringZ(buf, sizeof(buf));
 			PART->Name = _strlwr(buf);
 			PART->bones.resize(MP->r_u16());
@@ -431,7 +442,7 @@ void CMotionDef::Load(IReader* MP, u32 fl, u16 version)
 	accrue = Quantize(MP->r_float());
 	falloff = Quantize(MP->r_float());
 	flags = (u16)fl;
-	if (!(flags & esmFX) && (falloff >= accrue)) falloff = u16(accrue - 1);
+	if (!(flags & esmFX) && (falloff >= accrue)) falloff = (accrue > 0) ? u16(accrue - 1) : 0;
 
 	if (version >= 4)
 	{

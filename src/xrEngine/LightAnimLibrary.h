@@ -37,8 +37,8 @@ public:
 	bool IsKey(int frame) { return (Keys.end() != Keys.find(frame)); }
 	int PrevKeyFrame(int frame);
 	int NextKeyFrame(int frame);
-	int FirstKeyFrame() { return Keys.rend()->first; }
-	int LastKeyFrame() { return Keys.rbegin()->first; }
+	int FirstKeyFrame() { return Keys.empty() ? 0 : Keys.begin()->first; }
+	int LastKeyFrame() { return Keys.empty() ? 0 : Keys.rbegin()->first; }
 
 	u32* GetKey(int frame)
 	{

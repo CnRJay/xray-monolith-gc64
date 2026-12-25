@@ -200,7 +200,7 @@ void CEnvelope::SaveA(IWriter&)
 
 void CEnvelope::LoadA(IReader& F)
 {
-	Clear();
+	ClearAndFree();
 	string512 buf;
 	float f[9];
 	F.r_string(buf, sizeof(buf));

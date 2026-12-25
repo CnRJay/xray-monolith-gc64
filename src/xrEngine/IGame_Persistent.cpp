@@ -41,6 +41,7 @@ IGame_Persistent::IGame_Persistent()
 	m_pGShaderConstants = new ShadersExternalData(); //--#SM+#--
 
 	m_pMainMenu = NULL;
+	m_textures_prefetch_config = nullptr;
 
 	PerlinNoise1D = xr_new<CPerlinNoise1D>(Random.randI(0, 0xFFFF));
 	PerlinNoise1D->SetOctaves(2);
@@ -71,9 +72,14 @@ IGame_Persistent::~IGame_Persistent()
 #endif
 	xr_delete(m_pGShaderConstants); //--#SM+#--
 
-	VERIFY(m_textures_prefetch_config);
-	CInifile::Destroy(m_textures_prefetch_config);
-	m_textures_prefetch_config = 0;
+	extern xr_task_group prefetch_task;
+	prefetch_task.wait();
+
+	if (m_textures_prefetch_config)
+	{
+		CInifile::Destroy(m_textures_prefetch_config);
+		m_textures_prefetch_config = nullptr;
+	}
 }
 
 void IGame_Persistent::OnAppActivate()
@@ -320,6 +326,7 @@ void IGame_Persistent::destroy_particles(bool all_particles)
 	if (all_particles)
 	{
 		ps_active.clear();
+		ps_active_deffer.clear();
 	}
 	else
 	{
@@ -329,9 +336,10 @@ void IGame_Persistent::destroy_particles(bool all_particles)
 		};
 
 		ps_active.erase(std::remove_if(ps_active.begin(), ps_active.end(), eraseFunc), ps_active.end());
+		ps_active_deffer.erase(std::remove_if(ps_active_deffer.begin(), ps_active_deffer.end(), eraseFunc), ps_active_deffer.end());
 	}
 
-	VERIFY(ps_needtoplay.empty() && (!all_particles || ps_active.empty()));
+	VERIFY(ps_needtoplay.empty() && (!all_particles || (ps_active.empty() && ps_active_deffer.empty())));
 #endif
 }
 

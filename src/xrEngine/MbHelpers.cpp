@@ -27,14 +27,28 @@ unsigned short int mbhMulti2WideDumb(wide_char* WideStr, wide_char* WidePos,
 
 	VERIFY(MultiStr);
 
-	if (!MultiStr[0])
+	if (!MultiStr || !MultiStr[0])
 		return 0;
 
 	if (WideStr || WidePos)
-		VERIFY2(((WideStrSize > 0) && (WideStrSize < 0xFFFF)), make_string("'WideStrSize'=%hu", WideStrSize));
-
-	while ((b1 = MultiStr[spos++]) != 0x00)
 	{
+		VERIFY2(((WideStrSize > 0) && (WideStrSize < 0xFFFF)), make_string("'WideStrSize'=%hu", WideStrSize));
+		if (WideStrSize < 2)
+		{
+			if (WideStr && WideStrSize == 1)
+				WideStr[0] = 0;
+			return 0;
+		}
+	}
+
+	const unsigned short int max_chars = (WideStr || WidePos) ? static_cast<unsigned short int>(WideStrSize - 2) : 0xFFFEu;
+
+	while ((b1 = MultiStr[spos]) != 0x00)
+	{
+		if (dpos >= max_chars)
+			break;
+
+		spos++;
 		if (WidePos)
 			WidePos[dpos] = spos;
 
@@ -44,7 +58,6 @@ unsigned short int mbhMulti2WideDumb(wide_char* WideStr, wide_char* WidePos,
 
 		if (WideStr)
 		{
-			VERIFY2((dpos < WideStrSize), make_string("S1: '%s',%hu<%hu", MultiStr, dpos, WideStrSize));
 			WideStr[dpos] = wc;
 		}
 	}
@@ -54,12 +67,9 @@ unsigned short int mbhMulti2WideDumb(wide_char* WideStr, wide_char* WidePos,
 
 	if (WideStr)
 	{
-		VERIFY2((dpos < WideStrSize), make_string("S2: '%s',%hu<%hu", MultiStr, dpos, WideStrSize));
 		WideStr[dpos + 1] = 0x0000;
-	}
-
-	if (WideStr)
 		WideStr[0] = dpos;
+	}
 
 	return dpos;
 }
@@ -76,14 +86,27 @@ ENGINE_API unsigned short int mbhMulti2Wide
 
 	VERIFY(MultiStr);
 
-	if (!MultiStr[0])
+	if (!MultiStr || !MultiStr[0])
 		return 0;
 
 	if (WideStr || WidePos)
+	{
 		VERIFY2(((WideStrSize > 0) && (WideStrSize < 0xFFFF)), make_string("'WideStrSize'=%hu", WideStrSize));
+		if (WideStrSize < 2)
+		{
+			if (WideStr && WideStrSize == 1)
+				WideStr[0] = 0;
+			return 0;
+		}
+	}
+
+	const unsigned short int max_chars = (WideStr || WidePos) ? static_cast<unsigned short int>(WideStrSize - 2) : 0xFFFEu;
 
 	while ((b1 = MultiStr[spos]) != 0x00)
 	{
+		if (dpos >= max_chars)
+			break;
+
 		if (WidePos)
 			WidePos[dpos] = spos;
 
@@ -138,7 +161,6 @@ ENGINE_API unsigned short int mbhMulti2Wide
 
 		if (WideStr)
 		{
-			VERIFY2((dpos < WideStrSize), make_string("S1: '%s',%hu<%hu", MultiStr, dpos, WideStrSize));
 			WideStr[dpos] = wc;
 		}
 	}
@@ -148,12 +170,9 @@ ENGINE_API unsigned short int mbhMulti2Wide
 
 	if (WideStr)
 	{
-		VERIFY2((dpos < WideStrSize), make_string("S2: '%s',%hu<%hu", MultiStr, dpos, WideStrSize));
 		WideStr[dpos + 1] = 0x0000;
-	}
-
-	if (WideStr)
 		WideStr[0] = dpos;
+	}
 
 	return dpos;
 }

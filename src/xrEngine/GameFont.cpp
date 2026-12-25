@@ -354,6 +354,8 @@ u16 CGameFont::GetCutLengthPos(float fTargetWidth, const char* pszText)
 	float fCurWidth = 0.0f, fDelta = 0.0f;
 
 	u16 len = mbhMulti2Wide(wsStr, wsPos, MAX_MB_CHARS, pszText);
+	if (len == 0)
+		return 0;
 	u16 i = 1;
 
 	for (; i <= len; i++)
@@ -423,19 +425,20 @@ void CGameFont::MasterOut(
 	rs.height = fCurrentHeight;
 	rs.align = eCurrentAlignment;
 #ifndef _EDITOR
-	int vs_sz = vsprintf_s(rs.string, fmt, p);
+	rs.string[0] = 0;
+	int vs_sz = _vsnprintf_s(rs.string, sizeof(rs.string), _TRUNCATE, fmt, p);
 #else
     int vs_sz = vsprintf(rs.string, fmt, p);
 #endif
 	//VERIFY( ( vs_sz != -1 ) && ( rs.string[ vs_sz ] == '\0' ) );
 
 	rs.string[sizeof(rs.string) - 1] = 0;
-	if (vs_sz == -1)
+	if (vs_sz == -1 && rs.string[0] == 0)
 	{
 		return;
 	}
 
-	if (vs_sz)
+	if (vs_sz != 0)
 		strings.push_back(rs);
 
 	if (bUseSkip)

@@ -97,18 +97,23 @@ int __cdecl Lua::LuaOut(Lua::ELuaMessageType tLuaMessageType, LPCSTR caFormat, .
 		NODEFAULT;
 	}
 
-	va_list l_tMarker;
+	va_list l_tMarker, l_tMarker2;
 
 	va_start(l_tMarker, caFormat);
+	va_copy(l_tMarker2, l_tMarker);
 
 	xr_strcpy(S2, S);
-	S1 = S2 + xr_strlen(S);
-	int l_iResult = vsprintf(S1, caFormat, l_tMarker);
+	const size_t prefix1 = xr_strlen(S);
+	S1 = S2 + prefix1;
+	int l_iResult = _vsnprintf_s(S1, sizeof(S2) - prefix1, _TRUNCATE, caFormat, l_tMarker);
+	S2[sizeof(S2) - 1] = '\0';
 	Msg("%s", S2);
 
 	xr_strcpy(S2, SS);
-	S1 = S2 + xr_strlen(SS);
-	vsprintf(S1, caFormat, l_tMarker);
+	const size_t prefix2 = xr_strlen(SS);
+	S1 = S2 + prefix2;
+	_vsnprintf_s(S1, sizeof(S2) - prefix2, _TRUNCATE, caFormat, l_tMarker2);
+	S2[sizeof(S2) - 1] = '\0';
 
 #ifdef ENGINE_BUILD
 	// Msg("[LUA Output] : %s",S2);
@@ -116,6 +121,7 @@ int __cdecl Lua::LuaOut(Lua::ELuaMessageType tLuaMessageType, LPCSTR caFormat, .
     ai().lua_output().w_string(S2);
 #endif
 
+	va_end(l_tMarker2);
 	va_end(l_tMarker);
 
 	return (l_iResult);
@@ -258,11 +264,14 @@ bool Script::bfLoadBuffer(CLuaVirtualMachine* tpLuaVM, LPCSTR caBuffer, size_t t
 	{
 		string256 insert;
 		xr_sprintf(insert, sizeof(insert), "local this = %s\n", caNameSpaceName);
-		size_t str_len = xr_strlen(insert);
-		LPSTR script = xr_alloc<char>(u32(str_len + tSize));
-		xr_strcpy(script, str_len + tSize, insert);
-		CopyMemory(script + str_len, caBuffer, u32(tSize));
-		l_iErrorCode = luaL_loadbuffer(tpLuaVM, script, tSize + str_len, caScriptName);
+		const size_t str_len = xr_strlen(insert);
+		const size_t total_len = str_len + tSize;
+		LPSTR script = xr_alloc<char>(total_len + 1);
+		CopyMemory(script, insert, str_len);
+		if (tSize > 0 && caBuffer)
+			CopyMemory(script + str_len, caBuffer, tSize);
+		script[total_len] = '\0';
+		l_iErrorCode = luaL_loadbuffer(tpLuaVM, script, total_len, caScriptName);
 		xr_free(script);
 	}
 	else

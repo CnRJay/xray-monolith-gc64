@@ -142,7 +142,7 @@ BOOL CTheoraStream::ParseHeaders()
 	// init decode
 	theora_decode_init(&t_state, &t_info);
 	// calculate frame per ms
-	fpms = ((float)t_info.fps_numerator / (float)t_info.fps_denominator) / 1000.f;
+	fpms = (t_info.fps_denominator != 0) ? (((float)t_info.fps_numerator / (float)t_info.fps_denominator) / 1000.f) : 0.f;
 
 	//. XXX hack (maybe slow)
 	// calculate frame count & total length in ms & key rate
@@ -167,7 +167,7 @@ BOOL CTheoraStream::ParseHeaders()
 		while (ogg_sync_pageout(&o_sync_state, &o_page) > 0)
 			ogg_stream_pagein(&o_stream_state, &o_page);
 	}
-	tm_total = iFloor(frame_count / fpms);
+	tm_total = (fpms > EPS_S) ? iFloor(frame_count / fpms) : 0;
 
 	// seek to 0
 	Reset();
@@ -180,7 +180,7 @@ BOOL CTheoraStream::Decode(u32 in_tm_play)
 	VERIFY(in_tm_play < tm_total);
 	ogg_int64_t t_frame;
 	t_frame = iFloor(in_tm_play * fpms);
-	ogg_int64_t k_frame = t_frame - t_frame % key_rate;
+	ogg_int64_t k_frame = (key_rate > 0) ? (t_frame - t_frame % key_rate) : 0;
 
 	if (d_frame < t_frame)
 	{
@@ -215,14 +215,19 @@ BOOL CTheoraStream::Decode(u32 in_tm_play)
 				else break;
 			}
 			// check eof
-			VERIFY(!(FALSE == result&&source->eof()));
 			if (FALSE == result)
 			{
+				if (source->eof())
+					return FALSE;
 				// no data yet for somebody. Grab another page
 				if (ReadData())
 				{
 					while (ogg_sync_pageout(&o_sync_state, &o_page) > 0)
 						ogg_stream_pagein(&o_stream_state, &o_page);
+				}
+				else
+				{
+					return FALSE;
 				}
 			}
 		}

@@ -41,7 +41,8 @@ SPPInfo& SPPInfo::add(const SPPInfo& ppi)
 		if (cm_tex1.size())
 		{
 			cm_tex2 = ppi.cm_tex1;
-			cm_interpolate = 1.0f - cm_influence / (cm_influence + ppi.cm_influence);
+			const float total = cm_influence + ppi.cm_influence;
+			cm_interpolate = (total > EPS_S) ? (1.0f - cm_influence / total) : 0.0f;
 		}
 		else
 		{
@@ -177,6 +178,9 @@ CCameraManager::~CCameraManager()
 {
 	for (EffectorCamIt it = m_EffectorsCam.begin(); it != m_EffectorsCam.end(); it++)
 		xr_delete(*it);
+	for (EffectorCamIt it = m_EffectorsCam_added_deffered.begin(); it != m_EffectorsCam_added_deffered.end(); it++)
+		xr_delete(*it);
+	m_EffectorsCam_added_deffered.clear();
 	for (EffectorPPIt it = m_EffectorsPP.begin(); it != m_EffectorsPP.end(); it++)
 		xr_delete(*it);
 }
@@ -300,9 +304,20 @@ CEffectorPP* CCameraManager::GetPPEffector(EEffectorPPType type)
 
 ECamEffectorType CCameraManager::RequestCamEffectorId()
 {
+	auto is_id_used = [this](ECamEffectorType id) -> bool
+	{
+		if (GetCamEffector(id))
+			return true;
+		for (EffectorCamIt it = m_EffectorsCam_added_deffered.begin(); it != m_EffectorsCam_added_deffered.end(); ++it)
+		{
+			if ((*it)->eType == id)
+				return true;
+		}
+		return false;
+	};
 	ECamEffectorType index;
 	for (index = (ECamEffectorType)effCustomEffectorStartID;
-	     GetCamEffector(index);
+	     is_id_used(index);
 	     index = (ECamEffectorType)(index + 1))
 	{
 		;
@@ -493,7 +508,11 @@ void CCameraManager::UpdatePPEffectors()
 				}
 			}
 			else
+			{
 				RemovePPEffector(eff->Type());
+				if (i > static_cast<int>(m_EffectorsPP.size()))
+					i = static_cast<int>(m_EffectorsPP.size());
+			}
 		}
 		if (0 == _count)
 			pp_affected = pp_identity;

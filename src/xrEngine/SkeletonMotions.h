@@ -200,7 +200,14 @@ public:
 		return P.back();
 	}
 	u16 part_id(const shared_str& name) const;
-	u32 mem_usage() { return P[0]->mem_usage() * P.size(); }
+	u32 mem_usage()
+	{
+		if (P.empty()) return 0;
+		u32 sz = 0;
+		for (auto* p : P)
+			if (p) sz += p->mem_usage();
+		return sz;
+	}
 	void load(IKinematics* V, LPCSTR model_name);
 
 	u8 count() const { return P.size(); };

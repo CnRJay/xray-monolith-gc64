@@ -52,7 +52,8 @@ BOOL CAviPlayerCustom::Load(char* fname)
 	if (FS.exist(aname))
 	{
 		alpha = xr_new<CAviPlayerCustom>();
-		alpha->Load(aname);
+		if (!alpha->Load(aname))
+			xr_delete(alpha);
 	}
 
 	// Открыть через mmioOpen( ) AVI файл
@@ -102,7 +103,8 @@ BOOL CAviPlayerCustom::Load(char* fname)
 
 	AVIStreamHeaderCustom strh;
 	ZeroMemory(&strh, sizeof(strh));
-	if (mmckinfoParent.cksize != (DWORD)mmioRead(hmmioFile, (HPSTR)&strh, mmckinfoParent.cksize))
+	const DWORD strhRead = _min<DWORD>(mmckinfoParent.cksize, sizeof(strh));
+	if (strhRead != (DWORD)mmioRead(hmmioFile, (HPSTR)&strh, strhRead))
 	{
 		mmioClose(hmmioFile, 0);
 		return FALSE;
@@ -111,23 +113,39 @@ BOOL CAviPlayerCustom::Load(char* fname)
 
 	AVIFileInit();
 	PAVIFILE aviFile = 0;
-	if (AVIERR_OK != AVIFileOpen(&aviFile, fname, OF_READ, 0)) return FALSE;
+	if (AVIERR_OK != AVIFileOpen(&aviFile, fname, OF_READ, 0))
+	{
+		AVIFileExit();
+		mmioClose(hmmioFile, 0);
+		return FALSE;
+	}
 
 	AVIFILEINFO aviInfo;
 	ZeroMemory(&aviInfo, sizeof(aviInfo));
 	if (AVIERR_OK != AVIFileInfo(aviFile, &aviInfo, sizeof(aviInfo)))
 	{
 		AVIFileRelease(aviFile);
+		AVIFileExit();
+		mmioClose(hmmioFile, 0);
 		return FALSE;
 	}
 
 	m_dwFrameTotal = aviInfo.dwLength;
+	if (aviInfo.dwScale == 0 || aviInfo.dwWidth == 0 || aviInfo.dwHeight == 0)
+	{
+		AVIFileRelease(aviFile);
+		AVIFileExit();
+		mmioClose(hmmioFile, 0);
+		return FALSE;
+	}
 	m_fCurrentRate = (float)aviInfo.dwRate / (float)aviInfo.dwScale;
+	m_fRate = m_fCurrentRate;
 
 	m_dwWidth = aviInfo.dwWidth;
 	m_dwHeight = aviInfo.dwHeight;
 
 	AVIFileRelease(aviFile);
+	AVIFileExit();
 
 	R_ASSERT(m_dwWidth && m_dwHeight);
 
@@ -143,7 +161,9 @@ BOOL CAviPlayerCustom::Load(char* fname)
 	}
 
 	// получаем входной формат декомпрессора в BITMAPINFOHEADER
-	if (mmckinfoParent.cksize != (DWORD)mmioRead(hmmioFile, (HPSTR)&m_biInFormat, mmckinfoParent.cksize))
+	ZeroMemory(&m_biInFormat, sizeof(m_biInFormat));
+	const DWORD strfRead = _min<DWORD>(mmckinfoParent.cksize, sizeof(m_biInFormat));
+	if (strfRead != (DWORD)mmioRead(hmmioFile, (HPSTR)&m_biInFormat, strfRead))
 	{
 		mmioClose(hmmioFile, 0);
 		return FALSE;
@@ -165,12 +185,16 @@ BOOL CAviPlayerCustom::Load(char* fname)
 	);
 	if (m_aviIC == 0)
 	{
+		mmioClose(hmmioFile, 0);
 		return FALSE;
 	}
 
 	// Проинитить декомпрессор
 	if (ICERR_OK != ICDecompressBegin(m_aviIC, &m_biInFormat, &m_biOutFormat))
 	{
+		ICClose(m_aviIC);
+		m_aviIC = nullptr;
+		mmioClose(hmmioFile, 0);
 		return FALSE;
 	}
 
@@ -457,6 +481,9 @@ VOID CAviPlayerCustom::GetSize(DWORD* dwWidth, DWORD* dwHeight)
 
 INT CAviPlayerCustom::SetSpeed(INT nPercent)
 {
+	if (m_fRate <= 0.f)
+		return 100;
+
 	INT res = INT(m_fCurrentRate / m_fRate * 100);
 
 	m_fCurrentRate = m_fRate * FLOAT(nPercent / 100.0f);
@@ -466,6 +493,9 @@ INT CAviPlayerCustom::SetSpeed(INT nPercent)
 
 DWORD CAviPlayerCustom::CalcFrame()
 {
+	if (m_dwFrameTotal == 0)
+		return 0;
+
 	if (0 == m_dwFirstFrameOffset)
 		m_dwFirstFrameOffset = RDEVICE.dwTimeContinual - 1;
 

@@ -137,7 +137,7 @@ static bool decode_gif(GifFileType* gif, u8* tempImage, u8* tempLine,
 
                 while (ext)
                 {
-                    if (code == GRAPHICS_EXT_FUNC_CODE)
+                    if (code == GRAPHICS_EXT_FUNC_CODE && ext[0] >= 4)
                     {
                         DGifExtensionToGCB(ext[0], &ext[1], &tempGCB);
                         lastDelay = static_cast<u32>(tempGCB.DelayTime) * 10;
@@ -208,9 +208,14 @@ static bool decode_gif(GifFileType* gif, u8* tempImage, u8* tempLine,
                 width = gif->Image.Width;
                 height = gif->Image.Height;
                 ColorMapObject* const colorMap = gif->Image.ColorMap ? gif->Image.ColorMap : gif->SColorMap;
-                VERIFY(colorMap);
-                VERIFY((left + width) <= gif->SWidth);
-                VERIFY((top + height) <= gif->SHeight);
+                if (!colorMap || !colorMap->Colors ||
+                    left < 0 || top < 0 || width <= 0 || height <= 0 ||
+                    (left + width) > gif->SWidth || (top + height) > gif->SHeight)
+                {
+                    Msg("! [ERROR]: Invalid GIF frame bounds/colormap in '%s'", fname);
+                    done = true;
+                    break;
+                }
 
                 if (gif->Image.Interlace)
                 {
@@ -234,7 +239,8 @@ static bool decode_gif(GifFileType* gif, u8* tempImage, u8* tempLine,
                                 const u32 offset = static_cast<u32>((canY * gif->SWidth + canX) * 4);
                                 const int idx = tempLine[x];
 
-                                VERIFY(idx < colorMap->ColorCount);
+                                if (idx < 0 || idx >= colorMap->ColorCount)
+                                    continue;
 
                                 if (transparentIdx == NO_TRANSPARENT_COLOR || idx != transparentIdx)
                                 {
@@ -263,7 +269,8 @@ static bool decode_gif(GifFileType* gif, u8* tempImage, u8* tempLine,
                             const int idx = tempLine[x];
                             const u32 offset = static_cast<u32>((canY * gif->SWidth + canX) * 4);
 
-                            VERIFY(idx < colorMap->ColorCount);
+                            if (idx < 0 || idx >= colorMap->ColorCount)
+                                continue;
 
                             if (transparentIdx == NO_TRANSPARENT_COLOR || idx != transparentIdx)
                             {
@@ -322,7 +329,11 @@ bool CGIFResource::Load(const char* fname)
     VERIFY(m_Images.empty());
 
     CStreamReader* reader = FS.rs_open(nullptr, fname);
-    VERIFY(reader);
+    if (!reader)
+    {
+        Msg("! Can't open gif '%s'", fname ? fname : "<null>");
+        return false;
+    }
 
     int err = 0;
     GifFileType* const gif = DGifOpen(reader, &Read_GIF_Fn, &err);
@@ -336,11 +347,30 @@ bool CGIFResource::Load(const char* fname)
         return false;
     }
 
-    m_Width = static_cast<u32>(gif->SWidth);
-    m_Height = static_cast<u32>(gif->SHeight);
-    m_ImageSize = m_Width * m_Height * 4;
+    if (gif->SWidth <= 0 || gif->SHeight <= 0 || gif->SWidth > 16384 || gif->SHeight > 16384)
+    {
+        Msg("! Invalid gif dimensions (%dx%d) in '%s'", gif->SWidth, gif->SHeight, fname);
+        DGifCloseFile(gif, nullptr);
+        FS.r_close(reader);
+        return false;
+    }
 
-    const u32 tempMemSize = m_Width + m_ImageSize;
+    const size_t w = static_cast<size_t>(gif->SWidth);
+    const size_t h = static_cast<size_t>(gif->SHeight);
+    constexpr size_t kMaxGifImageBytes = static_cast<size_t>(u32(-1)) - 65536u;
+    if (w > (kMaxGifImageBytes / 4u) / h)
+    {
+        Msg("! GIF image size overflow (%zux%zu) in '%s'", w, h, fname);
+        DGifCloseFile(gif, nullptr);
+        FS.r_close(reader);
+        return false;
+    }
+
+    m_Width = static_cast<u32>(w);
+    m_Height = static_cast<u32>(h);
+    m_ImageSize = static_cast<u32>(w * h * 4u);
+
+    const size_t tempMemSize = static_cast<size_t>(m_ImageSize) + w;
     void* const tempMem = Memory.mem_alloc(tempMemSize);
     u8* const tempImage = static_cast<u8*>(tempMem);
     u8* const tempLine = static_cast<u8*>(tempMem) + m_ImageSize;

@@ -19,6 +19,7 @@
 
 ENGINE_API IGame_Level* g_pGameLevel = NULL;
 extern BOOL g_bLoaded;
+static u32 s_sndOccCacheEpoch = 1u;
 
 IGame_Level::IGame_Level()
 {
@@ -75,6 +76,9 @@ void IGame_Level::net_Stop()
 	Objects.Unload();
 	IR_Release();
 
+	++s_sndOccCacheEpoch;
+	if (s_sndOccCacheEpoch == 0u)
+		s_sndOccCacheEpoch = 1u;
 	bReady = false;
 }
 
@@ -153,6 +157,9 @@ bool IGame_Level::Load(u32 dwNum)
 
 	// Done
 	FS.r_close(LL_Stream);
+	++s_sndOccCacheEpoch;
+	if (s_sndOccCacheEpoch == 0u)
+		s_sndOccCacheEpoch = 1u;
 	bReady = true;
 	if (!g_dedicated_server) IR_Capture();
 #ifndef DEDICATED_SERVER
@@ -347,7 +354,9 @@ void IGame_Level::SoundEvent_Register(ref_sound_data_ptr S, float range)
 			// Short-TTL per-(source, listener) occlusion cache cuts redundant CDB raycasts during large firefights
 			struct SSndOccCacheEntry
 			{
-				u32 key = 0;
+				u32 src_id = 0;
+				u32 dst_id = 0;
+				u32 epoch = 0;
 				u32 time_ms = 0;
 				Fvector src_pos = { 0.f, 0.f, 0.f };
 				Fvector dst_pos = { 0.f, 0.f, 0.f };
@@ -357,15 +366,16 @@ void IGame_Level::SoundEvent_Register(ref_sound_data_ptr S, float range)
 			static SSndOccCacheEntry s_occCache[kOccCacheSize];
 
 			const Fvector& listener_pos = (*it)->spatial.sphere.P;
-			const u32 src_id = S->g_object ? u32(S->g_object->ID()) : 0xFFFFu;
+			const u32 src_id = S->g_object ? u32(S->g_object->ID()) : u32(-1);
 			const u32 dst_id = u32(CO->ID());
-			const u32 pair_key = (src_id << 16u) | (dst_id & 0xFFFFu);
-			const u32 slot = ((pair_key * 2654435761u) >> 24u) & (kOccCacheSize - 1u);
+			const u32 hash = (src_id * 2654435761u) ^ (dst_id * 2246822519u);
+			const u32 slot = (hash >> 24u) & (kOccCacheSize - 1u);
 			const u32 now_ms = Device.dwTimeGlobal;
 
 			float occ = 1.f;
 			SSndOccCacheEntry& entry = s_occCache[slot];
-			if (S->g_object && entry.key == pair_key &&
+			if (S->g_object && entry.epoch == s_sndOccCacheEpoch &&
+				entry.src_id == src_id && entry.dst_id == dst_id &&
 				now_ms >= entry.time_ms && (now_ms - entry.time_ms) <= 200u &&
 				entry.src_pos.distance_to_sqr(snd_position) <= 2.25f &&
 				entry.dst_pos.distance_to_sqr(listener_pos) <= 2.25f)
@@ -377,7 +387,9 @@ void IGame_Level::SoundEvent_Register(ref_sound_data_ptr S, float range)
 				occ = Sound->get_occlusion_to(listener_pos, snd_position);
 				if (S->g_object)
 				{
-					entry.key = pair_key;
+					entry.src_id = src_id;
+					entry.dst_id = dst_id;
+					entry.epoch = s_sndOccCacheEpoch;
 					entry.time_ms = now_ms;
 					entry.src_pos = snd_position;
 					entry.dst_pos = listener_pos;

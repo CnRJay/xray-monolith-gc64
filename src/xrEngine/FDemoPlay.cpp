@@ -26,6 +26,9 @@ CDemoPlay::CDemoPlay(const char* name, float ms, u32 cycles, float life_time) : 
 
 	fSpeed = ms;
 	dwCyclesLeft = cycles ? cycles : 1;
+	stat_started = FALSE;
+	m_count = 0;
+	fStartTime = 0.f;
 
 	m_pMotion = 0;
 	m_MParam = 0;
@@ -47,15 +50,20 @@ CDemoPlay::CDemoPlay(const char* name, float ms, u32 cycles, float life_time) : 
 	{
 		if (!FS.exist(name))
 		{
-			g_pGameLevel->Cameras().RemoveCamEffector(cefDemo);
+			fLifeTime = -1.f;
 			return;
 		}
 		IReader* fs = FS.r_open(name);
+		if (!fs)
+		{
+			fLifeTime = -1.f;
+			return;
+		}
 		u32 sz = fs->length();
-		if (sz % sizeof(Fmatrix) != 0)
+		if (sz == 0 || sz % sizeof(Fmatrix) != 0)
 		{
 			FS.r_close(fs);
-			g_pGameLevel->Cameras().RemoveCamEffector(cefDemo);
+			fLifeTime = -1.f;
 			return;
 		}
 
@@ -65,7 +73,6 @@ CDemoPlay::CDemoPlay(const char* name, float ms, u32 cycles, float life_time) : 
 		FS.r_close(fs);
 		Log("~ Total key-frames: ", m_count);
 	}
-	stat_started = FALSE;
 	Device.PreCache(50, true, false);
 }
 
@@ -254,8 +261,7 @@ BOOL CDemoPlay::ProcessCam(SCamEffectorInfo& info)
 	{
 		if (seq.empty())
 		{
-			g_pGameLevel->Cameras().RemoveCamEffector(cefDemo);
-			return TRUE;
+			return FALSE;
 		}
 
 		fStartTime += Device.fTimeDelta;

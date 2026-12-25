@@ -89,20 +89,21 @@ static float bezier(float x0, float x1, float x2, float x3, float t)
 //======================================================================
 static float bez2_time(float x0, float x1, float x2, float x3, float time, float* t0, float* t1)
 {
-	float v, t;
+	float v = 0.f;
+	float t = *t0;
 
-	t = *t0 + (*t1 - *t0) * 0.5f;
-	v = bezier(x0, x1, x2, x3, t);
-	if (_abs(time - v) > .0001f)
+	for (int iter = 0; iter < 64; ++iter)
 	{
+		t = *t0 + (*t1 - *t0) * 0.5f;
+		v = bezier(x0, x1, x2, x3, t);
+		if (!_valid(v) || _abs(time - v) <= .0001f)
+			break;
 		if (v > time)
 			*t1 = t;
 		else
 			*t0 = t;
-		return bez2_time(x0, x1, x2, x3, time, t0, t1);
 	}
-	else
-		return t;
+	return t;
 }
 
 
