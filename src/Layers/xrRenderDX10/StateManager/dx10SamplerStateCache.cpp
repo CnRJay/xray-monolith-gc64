@@ -222,6 +222,8 @@ void dx10SamplerStateCache::SetMipLODBias(float uiMipLODBias)
     for (u32 i = 0; i < m_StateArray.size(); ++i)
     {
         StateRecord& rec = m_StateArray[i];
+        if (!rec.m_pState)
+            continue;
         StateDecs desc;
 
         rec.m_pState->GetDesc(&desc);

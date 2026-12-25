@@ -122,6 +122,9 @@ void dx103DFluidRenderer::Destroy()
 {
 	if (!m_bInited) return;
 
+	for (int i = 0; i < RRT_NumRT; ++i)
+		RT[i] = nullptr;
+
 	//createJitterTexture();
 	m_JitterTexture = nullptr;
 	m_HHGGTexture = nullptr;
@@ -136,6 +139,7 @@ void dx103DFluidRenderer::Destroy()
 	_RELEASE(m_pGridBoxIndexBuffer);
 
 	DestroyShaders();
+	m_bInited = false;
 }
 
 void dx103DFluidRenderer::InitShaders()
@@ -515,7 +519,9 @@ void dx103DFluidRenderer::Draw(const dx103DFluidData& FluidData)
 	RImplementation.rmNormal();
 
 
-    PrepareCBuffer(FluidData, Device.dwWidth, Device.dwHeight, true);
+    const u32 targetW = pTarget->Width > 0 ? pTarget->Width : Device.m_rt_view.dwWidth;
+    const u32 targetH = pTarget->Height > 0 ? pTarget->Height : Device.m_rt_view.dwHeight;
+    PrepareCBuffer(FluidData, targetW, targetH, true);
 
 	RCache.set_c(strDiffuseLight, LightData.m_vLightIntencity.x, LightData.m_vLightIntencity.y,
 	             LightData.m_vLightIntencity.z, 1.0f);
@@ -528,6 +534,8 @@ void dx103DFluidRenderer::ComputeRayData(const dx103DFluidData &FluidData)
 	// Clear the color buffer to 0
     FLOAT ColorRGBA[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 	CRenderTarget* pTarget = RImplementation.Target;
+	const u32 rayDataW = (RT[RRT_RayDataTex] && RT[RRT_RayDataTex]->dwWidth > 0) ? RT[RRT_RayDataTex]->dwWidth : (pTarget->Width > 0 ? pTarget->Width : Device.m_rt_view.dwWidth);
+	const u32 rayDataH = (RT[RRT_RayDataTex] && RT[RRT_RayDataTex]->dwHeight > 0) ? RT[RRT_RayDataTex]->dwHeight : (pTarget->Height > 0 ? pTarget->Height : Device.m_rt_view.dwHeight);
 #if defined(USE_DX12)
     pTarget->clear_rt_neutral(RT[RRT_RayDataTex], 0.0f, 0.0f, 0.0f, 0.0f);
 #else
@@ -536,7 +544,7 @@ void dx103DFluidRenderer::ComputeRayData(const dx103DFluidData &FluidData)
 	pTarget->u_setrt(RT[RRT_RayDataTex], nullptr, nullptr, nullptr); // LDR RT
 	RCache.set_Element(m_RendererTechnique[RS_CompRayData_Back]);
 
-    PrepareCBuffer(FluidData, Device.dwWidth, Device.dwHeight, false);
+    PrepareCBuffer(FluidData, rayDataW, rayDataH, false);
 
 	// Render volume back faces
 	// We output xyz=(0,-1,0) and w=min(sceneDepth, boxDepth)
@@ -551,7 +559,7 @@ void dx103DFluidRenderer::ComputeRayData(const dx103DFluidData &FluidData)
 	
 	RCache.set_Element(m_RendererTechnique[RS_CompRayData_Front]);
 
-    PrepareCBuffer(FluidData, Device.dwWidth, Device.dwHeight, true);
+    PrepareCBuffer(FluidData, rayDataW, rayDataH, true);
 
 	DrawBox();
 }

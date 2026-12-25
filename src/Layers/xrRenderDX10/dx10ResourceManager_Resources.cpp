@@ -320,19 +320,24 @@ void CResourceManager::_DeleteVS(const SVS* vs)
 	if (I != m_vs.end())
 	{
 		m_vs.erase(I);
-		xr_vector<SDeclaration*>::iterator iDecl;
-		for (iDecl = v_declarations.begin(); iDecl != v_declarations.end(); ++iDecl)
+		if (vs->signature && vs->signature->signature)
 		{
-			xr_map<ID3DBlob*, ID3DInputLayout*>::iterator iLayout;
-			iLayout = (*iDecl)->vs_to_layout.find(vs->signature->signature);
-			if (iLayout != (*iDecl)->vs_to_layout.end())
+			xrCriticalSectionGuard layout_guard(dx10_vs_layout_lock());
+			xr_vector<SDeclaration*>::iterator iDecl;
+			for (iDecl = v_declarations.begin(); iDecl != v_declarations.end(); ++iDecl)
 			{
-				//	Release vertex layout
-				_RELEASE(iLayout->second);
-				(*iDecl)->vs_to_layout.erase(iLayout);
+				xr_map<ID3DBlob*, ID3DInputLayout*>::iterator iLayout;
+				iLayout = (*iDecl)->vs_to_layout.find(vs->signature->signature);
+				if (iLayout != (*iDecl)->vs_to_layout.end())
+				{
+					//	Release vertex layout
+					_RELEASE(iLayout->second);
+					(*iDecl)->vs_to_layout.erase(iLayout);
+				}
 			}
+			RCache.m_pInputLayout = nullptr;
+			RCache.invalidate_layout_memo(); // a released layout must not survive as a memo hit
 		}
-		RCache.invalidate_layout_memo(); // a released layout must not survive as a memo hit
 		return;
 	}
 	Msg("! ERROR: Failed to find compiled vertex-shader '%s'", *vs->cName);

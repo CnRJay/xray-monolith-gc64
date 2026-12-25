@@ -225,8 +225,16 @@ namespace
 	xr_vector<u32> stack;
 	DWORD thread = 0;
 
+	xrCriticalSection data_lock;
 	xr_vector<xr_string> names;
+	xr_vector<xr_string> ui_names;
 	xr_map<LPCWSTR, u32> name_ids;
+
+	const xr_string& ui_name(u32 id)
+	{
+		static const xr_string empty;
+		return id < ui_names.size() ? ui_names[id] : empty;
+	}
 
 	resolved_frame latest;
 	xr_vector<frame_acc> acc;
@@ -646,6 +654,7 @@ namespace
 
 	void publish(const frame_slot& s, const UINT64* stamps, const UINT64* bracket, const D3D11_QUERY_DATA_PIPELINE_STATISTICS* pipes, double freq)
 	{
+		xrCriticalSectionGuard data_guard(data_lock);
 		if (names.empty())
 		{
 			add_name("GPU frame");
@@ -1057,6 +1066,7 @@ namespace
 
 	void write_log()
 	{
+		xrCriticalSectionGuard data_guard(data_lock);
 		xr_vector<u32> order;
 		xr_vector<float> median(names.size(), 0.f), p95(names.size(), 0.f), self(names.size(), 0.f), cpu(names.size(), 0.f);
 		float unused;
@@ -1297,59 +1307,68 @@ namespace
 		table.clear();
 		top_cpu.clear();
 		top_gpu.clear();
-		const u32 from = window_start();
-		summarise(hub, from);
-		for (u32 id = 0; id < names.size(); ++id)
+		bool latest_changed = false;
 		{
-			const history& h = hist[id];
-			win_gpu.clear();
-			win_self.clear();
-			win_cpu.clear();
-			win_cpu_self.clear();
-			for (xr_vector<float>& w : win_counts)
-				w.clear();
-			for (const sample& v : h.samples)
+			xrCriticalSectionGuard data_guard(data_lock);
+			ui_names = names;
+			const u32 from = window_start();
+			summarise(hub, from);
+			for (u32 id = 0; id < names.size(); ++id)
 			{
-				if (v.frame < from)
+				const history& h = hist[id];
+				win_gpu.clear();
+				win_self.clear();
+				win_cpu.clear();
+				win_cpu_self.clear();
+				for (xr_vector<float>& w : win_counts)
+					w.clear();
+				for (const sample& v : h.samples)
+				{
+					if (v.frame < from)
+						continue;
+					win_gpu.push_back(v.gpu);
+					win_self.push_back(v.self);
+					win_cpu.push_back(v.cpu);
+					win_cpu_self.push_back(v.cpu_self);
+					for (u32 k = 0; k < (v.piped ? count_fields : pipe_first); ++k)
+						win_counts[k].push_back(v.counts[k]);
+				}
+				if (win_gpu.empty())
 					continue;
-				win_gpu.push_back(v.gpu);
-				win_self.push_back(v.self);
-				win_cpu.push_back(v.cpu);
-				win_cpu_self.push_back(v.cpu_self);
-				for (u32 k = 0; k < (v.piped ? count_fields : pipe_first); ++k)
-					win_counts[k].push_back(v.counts[k]);
+				table_row r = {id};
+				float unused;
+				spread(win_gpu, r.median, r.p95);
+				spread(win_self, r.self, unused);
+				spread(win_cpu, r.cpu, unused);
+				spread(win_cpu_self, r.cpu_self, unused);
+				for (u32 k = 0; k < count_fields; ++k)
+					if (!win_counts[k].empty())
+						spread(win_counts[k], r.counts[k], unused);
+				r.piped = !win_counts[pipe_first].empty();
+				r.max = win_gpu.back();
+				r.calls = h.samples[(h.next + h.samples.size() - 1) % h.samples.size()].calls;
+				table.push_back(r);
+				if (id >= bracket_rows)
+				{
+					top_cpu.push_back({id, r.cpu_self});
+					top_gpu.push_back({id, r.self});
+				}
 			}
-			if (win_gpu.empty())
-				continue;
-			table_row r = {id};
-			float unused;
-			spread(win_gpu, r.median, r.p95);
-			spread(win_self, r.self, unused);
-			spread(win_cpu, r.cpu, unused);
-			spread(win_cpu_self, r.cpu_self, unused);
-			for (u32 k = 0; k < count_fields; ++k)
-				if (!win_counts[k].empty())
-					spread(win_counts[k], r.counts[k], unused);
-			r.piped = !win_counts[pipe_first].empty();
-			r.max = win_gpu.back();
-			r.calls = h.samples[(h.next + h.samples.size() - 1) % h.samples.size()].calls;
-			table.push_back(r);
-			if (id >= bracket_rows)
+			// Own time keeps nested scopes from counting twice, so the top lists do not overlap
+			for (xr_vector<cost>* list : {&top_cpu, &top_gpu})
 			{
-				top_cpu.push_back({id, r.cpu_self});
-				top_gpu.push_back({id, r.self});
+				std::sort(list->begin(), list->end(), [](const cost& a, const cost& b) { return a.ms > b.ms; });
+				if (list->size() > top_rows)
+					list->resize(top_rows);
+			}
+			if (latest.frame != shown.frame || shown.events.empty())
+			{
+				shown = latest;
+				latest_changed = true;
 			}
 		}
-		// Own time keeps nested scopes from counting twice, so the top lists do not overlap
-		for (xr_vector<cost>* list : {&top_cpu, &top_gpu})
-		{
-			std::sort(list->begin(), list->end(), [](const cost& a, const cost& b) { return a.ms > b.ms; });
-			if (list->size() > top_rows)
-				list->resize(top_rows);
-		}
-		if (latest.frame == shown.frame && !shown.events.empty())
+		if (!latest_changed)
 			return;
-		shown = latest;
 
 		bars.clear();
 		rows_used = 0;
@@ -1392,19 +1411,19 @@ namespace
 			rows[i] = row;
 			row_ends[row] = e.end;
 			rows_used = _max(rows_used, row + 1);
-			bars.push_back({i, row, bar_color(names[e.name])});
+			bars.push_back({i, row, bar_color(ui_name(e.name))});
 		}
 	}
 
 	void draw_tooltip(const timeline_bar& bar)
 	{
 		const event& e = shown.events[bar.event];
-		xr_string path = names[e.name];
+		xr_string path = ui_name(e.name);
 		for (u32 p = e.parent; p != no_scope; p = shown.events[p].parent)
-			path = names[shown.events[p].name] + " > " + path;
+			path = ui_name(shown.events[p].name) + " > " + path;
 
 		ImGui::BeginTooltip();
-		ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(bar.color), "%s", names[e.name].c_str());
+		ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(bar.color), "%s", ui_name(e.name).c_str());
 		ImGui::Text("Duration %.4fms  |  Self %.4fms  |  CPU %.4fms", e.end - e.start, e.self, e.cpu);
 		ImGui::Text("Start %.4fms  |  End %.4fms (from frame start)", e.start, e.end);
 		const double* c = e.counts;
@@ -1440,7 +1459,7 @@ namespace
 		{
 			double self = 0.0;
 			for (const event& e : shown.events)
-				if (filter.PassFilter(names[e.name].c_str()))
+				if (filter.PassFilter(ui_name(e.name).c_str()))
 					self += e.self;
 			ImGui::SameLine();
 			ImGui::Text(" |  matches %.3fms self", self);
@@ -1525,7 +1544,7 @@ namespace
 			bar_rect(bars[i], a, b);
 			const event& e = shown.events[bars[i].event];
 			const bool selected = int(i) == hovered;
-			const bool match = !filtering || filter.PassFilter(names[e.name].c_str());
+			const bool match = !filtering || filter.PassFilter(ui_name(e.name).c_str());
 			ImVec4 c = ImGui::ColorConvertU32ToFloat4(bars[i].color);
 			if (selected)
 				c = ImVec4(c.x + (1.f - c.x) * 0.25f, c.y + (1.f - c.y) * 0.25f, c.z + (1.f - c.z) * 0.25f, 1.f);
@@ -1539,7 +1558,7 @@ namespace
 			if (b.x - a.x >= 48.f)
 			{
 				string128 label;
-				xr_sprintf(label, "%s  %.3fms", names[e.name].c_str(), e.end - e.start);
+				xr_sprintf(label, "%s  %.3fms", ui_name(e.name).c_str(), e.end - e.start);
 				dl->PushClipRect(ImVec2(a.x + 5.f, a.y), ImVec2(b.x - 5.f, b.y), true);
 				dl->AddText(ImVec2(a.x + 5.f, a.y + (b.y - a.y - ImGui::GetFontSize()) * 0.5f),
 					match ? IM_COL32(0, 0, 0, 255) : IM_COL32(0, 0, 0, 90), label);
@@ -1601,7 +1620,7 @@ namespace
 			};
 			std::stable_sort(table.begin(), table.end(), [&](const table_row& a, const table_row& b) {
 				if (s.ColumnUserID == 0)
-					return up ? names[a.name] < names[b.name] : names[b.name] < names[a.name];
+					return up ? ui_name(a.name) < ui_name(b.name) : ui_name(b.name) < ui_name(a.name);
 				return up ? key(a) < key(b) : key(b) < key(a);
 			});
 		}
@@ -1609,11 +1628,11 @@ namespace
 		const bool filtering = filter.IsActive();
 		for (const table_row& r : table)
 		{
-			if (filtering && !filter.PassFilter(names[r.name].c_str()))
+			if (filtering && !filter.PassFilter(ui_name(r.name).c_str()))
 				continue;
 			ImGui::TableNextRow();
 			ImGui::TableNextColumn();
-			ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(bar_color(names[r.name])), "%s", names[r.name].c_str());
+			ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(bar_color(ui_name(r.name))), "%s", ui_name(r.name).c_str());
 			ImGui::TableNextColumn();
 			ImGui::Text("%.3f", r.median);
 			ImGui::TableNextColumn();
@@ -1711,7 +1730,7 @@ namespace
 		{
 			ImGui::TableNextRow();
 			ImGui::TableNextColumn();
-			ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(bar_color(names[c.name])), "%s", names[c.name].c_str());
+			ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(bar_color(ui_name(c.name))), "%s", ui_name(c.name).c_str());
 			ImGui::TableNextColumn();
 			ImGui::Text("%.3f", c.ms);
 		}
@@ -1908,6 +1927,7 @@ namespace
 		const u32 frame = Device.dwFrame - 1;
 		if (on && record_valid && record_read == frame && r.frame == frame)
 		{
+			xrCriticalSectionGuard data_guard(data_lock);
 			const double ms = 1000.0 / double(CPU::qpc_freq);
 			auto span = [ms](const u64* s) { return s[1] > s[0] ? float(double(s[1] - s[0]) * ms) : 0.f; };
 			perf_frame& p = perf[frame % perf_cap];
@@ -2248,7 +2268,11 @@ void destroy()
 	cur = nullptr;
 	stack.clear();
 	thread = 0;
-	latest = resolved_frame();
+	{
+		xrCriticalSectionGuard data_guard(data_lock);
+		latest = resolved_frame();
+		ui_names.clear();
+	}
 	shown = resolved_frame();
 	bars.clear();
 }

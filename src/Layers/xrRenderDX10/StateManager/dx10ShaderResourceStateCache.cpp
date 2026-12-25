@@ -222,7 +222,7 @@ void dx10ShaderResourceStateCache::SetHSResource(u32 uiSlot, ID3DShaderResourceV
 
 void dx10ShaderResourceStateCache::SetDSResource(u32 uiSlot, ID3DShaderResourceView* pRes)
 {
-	VERIFY(uiSlot<CBackend::mtMaxHullShaderTextures);
+	VERIFY(uiSlot<CBackend::mtMaxDomainShaderTextures);
 
 	if (m_DSViews[uiSlot] != pRes)
 	{

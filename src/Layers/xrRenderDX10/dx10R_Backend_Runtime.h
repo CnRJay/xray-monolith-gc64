@@ -606,6 +606,12 @@ ICF void CBackend::set_CullMode(u32 _mode)
 	//if (cull_mode		!= _mode)		{ cull_mode = _mode;			CHK_DX(HW.pDevice->SetRenderState	( D3DRS_CULLMODE,			_mode				)); }
 }
 
+inline xrCriticalSection& dx10_vs_layout_lock()
+{
+	static xrCriticalSection s_lock;
+	return s_lock;
+}
+
 IC void CBackend::ApplyVertexLayout()
 {
 	VERIFY(vs);
@@ -627,29 +633,32 @@ IC void CBackend::ApplyVertexLayout()
 	if (memo_hit && ps_r__dx11_layout_memo)
 		return;
 
-	xr_map<ID3DBlob*, ID3DInputLayout*>::iterator it;
-
-	it = decl->vs_to_layout.find(m_pInputSignature);
-
-	if (it == decl->vs_to_layout.end())
+	ID3DInputLayout* pTargetLayout = nullptr;
 	{
-		ID3DInputLayout* pLayout;
+		xrCriticalSectionGuard layout_guard(dx10_vs_layout_lock());
+		xr_map<ID3DBlob*, ID3DInputLayout*>::iterator it = decl->vs_to_layout.find(m_pInputSignature);
 
-		CHK_DX(HW.pDevice->CreateInputLayout(
-			&decl->dx10_dcl_code[0],
-			decl->dx10_dcl_code.size()-1,
-			m_pInputSignature->GetBufferPointer(),
-			m_pInputSignature->GetBufferSize(),
-			&pLayout
-		));
+		if (it == decl->vs_to_layout.end())
+		{
+			ID3DInputLayout* pLayout = nullptr;
 
-		it = decl->vs_to_layout.insert(
-			std::pair<ID3DBlob*, ID3DInputLayout*>(m_pInputSignature, pLayout)).first;
+			CHK_DX(HW.pDevice->CreateInputLayout(
+				&decl->dx10_dcl_code[0],
+				decl->dx10_dcl_code.size()-1,
+				m_pInputSignature->GetBufferPointer(),
+				m_pInputSignature->GetBufferSize(),
+				&pLayout
+			));
+
+			it = decl->vs_to_layout.insert(
+				std::pair<ID3DBlob*, ID3DInputLayout*>(m_pInputSignature, pLayout)).first;
+		}
+		pTargetLayout = it->second;
 	}
 
-	if (m_pInputLayout != it->second)
+	if (!m_layout_cached || m_pInputLayout != pTargetLayout)
 	{
-		m_pInputLayout = it->second;
+		m_pInputLayout = pTargetLayout;
 		HW.pContext->IASetInputLayout(m_pInputLayout);
 	}
 
@@ -711,15 +720,15 @@ IC void CBackend::set_Constants(R_constant_table* C)
 	PGO(Msg("PGO:c-table"));
 
 
-	//	Setup constant tables
+	//	Setup constant tables (stack-local snapshots so no COM refs survive past DestroyDevice)
 	{
-		static ref_cbuffer aPixelConstants[MaxCBuffers];
-		static ref_cbuffer aVertexConstants[MaxCBuffers];
-		static ref_cbuffer aGeometryConstants[MaxCBuffers];
+		ref_cbuffer aPixelConstants[MaxCBuffers];
+		ref_cbuffer aVertexConstants[MaxCBuffers];
+		ref_cbuffer aGeometryConstants[MaxCBuffers];
 #ifdef USE_DX11
-		static ref_cbuffer aHullConstants[MaxCBuffers];
-		static ref_cbuffer aDomainConstants[MaxCBuffers];
-		static ref_cbuffer aComputeConstants[MaxCBuffers];
+		ref_cbuffer aHullConstants[MaxCBuffers];
+		ref_cbuffer aDomainConstants[MaxCBuffers];
+		ref_cbuffer aComputeConstants[MaxCBuffers];
 #endif
 
 		for (int i = 0; i < MaxCBuffers; ++i)

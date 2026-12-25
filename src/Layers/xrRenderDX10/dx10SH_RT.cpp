@@ -242,7 +242,14 @@ void CRT::reset_begin()
 
 void CRT::reset_end()
 {
-	create(*cName, dwWidth, dwHeight, fmt);
+	const u32 sampleCount = CachedDesc.SampleDesc.Count > 0 ? CachedDesc.SampleDesc.Count : 1;
+	const bool mips = (CachedDesc.MiscFlags & D3D_RESOURCE_MISC_GENERATE_MIPS) != 0 || (CachedDesc.MipLevels > 1);
+#ifdef USE_DX11
+	const bool useUAV = (CachedDesc.BindFlags & D3D11_BIND_UNORDERED_ACCESS) != 0;
+	create(*cName, dwWidth, dwHeight, fmt, sampleCount, useUAV, mips);
+#else
+	create(*cName, dwWidth, dwHeight, fmt, sampleCount, mips);
+#endif
 }
 
 #ifdef USE_DX11

@@ -10,9 +10,9 @@ namespace dx10StateUtils
 		switch (Mode)
 		{
 		case D3DFILL_WIREFRAME:
-			return D3D_FILL_SOLID;
-		case D3DFILL_SOLID:
 			return D3D_FILL_WIREFRAME;
+		case D3DFILL_SOLID:
+			return D3D_FILL_SOLID;
 		default:
 			VERIFY(!"Unexpected fill mode!");
 			return D3D_FILL_SOLID;
@@ -345,7 +345,7 @@ namespace dx10StateUtils
 		if (desc1.AlphaToCoverageEnable != desc2.AlphaToCoverageEnable) return false;
 		if (desc1.IndependentBlendEnable != desc2.IndependentBlendEnable) return false;
 
-		for (int i = 0; i < 4/*8*//*It's quick fix for dx11 port because of mispatch of desc*/; ++i)
+		for (int i = 0; i < 8; ++i)
 		{
 			if (desc1.RenderTarget[i].SrcBlend != desc2.RenderTarget[i].SrcBlend) return false;
 			if (desc1.RenderTarget[i].DestBlend != desc2.RenderTarget[i].DestBlend) return false;

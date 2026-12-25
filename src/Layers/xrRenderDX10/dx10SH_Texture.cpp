@@ -240,6 +240,15 @@ ID3DBaseTexture* CTexture::surface_get()
 #if defined(USE_DX11)
 void CTexture::SwapStreamedSurface(ID3DBaseTexture* newSurf, ID3D11ShaderResourceView* newSrv, u32 newMemBytes)
 {
+	// Never revert a concurrent CTexture::Unload() (2 -> 0) back to Loaded (2).
+	u8 expected = 2;
+	if (!m_load_state.compare_exchange_strong(expected, 2, std::memory_order_acq_rel, std::memory_order_acquire))
+	{
+		_RELEASE(newSrv);
+		_RELEASE(newSurf);
+		return;
+	}
+
 	if (!unsafe_set)
 	{
 		_RELEASE(pSurface);
@@ -261,7 +270,6 @@ void CTexture::SwapStreamedSurface(ID3DBaseTexture* newSurf, ID3D11ShaderResourc
 	flags.bLoaded = TRUE;
 	flags.bLoading = FALSE;
 	m_loaded_as_staging.store(false, std::memory_order_release);
-	m_load_state.store(2, std::memory_order_release);
 }
 #endif
 
@@ -381,9 +389,6 @@ void CTexture::ProcessStaging()
 	*/
 
 
-	flags.bLoadedAsStaging = FALSE;
-	m_loaded_as_staging.store(false, std::memory_order_release);
-
 	//	Check if texture was not copied _before_ it was converted.
 	ULONG RefCnt = pSurface->Release();
 	pSurface = 0;
@@ -393,6 +398,10 @@ void CTexture::ProcessStaging()
 	surface_set(pTargetSurface);
 
 	_RELEASE(pTargetSurface);
+
+	// Publish non-staging state only AFTER pSurface and m_pSRView point to the finalized default texture.
+	flags.bLoadedAsStaging = FALSE;
+	m_loaded_as_staging.store(false, std::memory_order_release);
 }
 
 void CTexture::Apply(u32 dwStage)
@@ -735,7 +744,12 @@ void CTexture::LoadClaimed()
 			flags.seqCycles = TRUE;
 			_fs->r_string(buffer, sizeof(buffer));
 		}
-		u32 fps = atoi(buffer);
+		u32 fps = (u32)_max(atoi(buffer), 0);
+		if (fps == 0)
+		{
+			Msg("! [CTexture] Invalid 0 FPS in .seq texture '%s'; clamping to 1 FPS.", *cName);
+			fps = 1;
+		}
 		seqMSPF = 1000 / fps;
 
 		// Resolved name of each seqDATA entry. A frame file that repeats is loaded once:

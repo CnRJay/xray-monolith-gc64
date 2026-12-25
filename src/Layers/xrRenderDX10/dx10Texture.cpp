@@ -390,6 +390,11 @@ ID3DBaseTexture* CRender::texture_load(LPCSTR fRName, u32& ret_msize, bool bStag
 				S = FS.r_open(fn);
 				R_ASSERT2(S, fn);
 				img_size = S->length();
+#ifdef USE_DX11
+				R_CHK2(D3DX11GetImageInfoFromMemory(S->pointer(), S->length(), 0, &IMG, 0), fn);
+#else
+				R_CHK2(D3DX10GetImageInfoFromMemory(S->pointer(), S->length(), 0, &IMG, 0), fn);
+#endif
 				goto _DDS_2D;
 			}
 
@@ -399,6 +404,11 @@ ID3DBaseTexture* CRender::texture_load(LPCSTR fRName, u32& ret_msize, bool bStag
 			R_ASSERT2(S, fn);
 
 			img_size = S->length();
+#ifdef USE_DX11
+			R_CHK2(D3DX11GetImageInfoFromMemory(S->pointer(), S->length(), 0, &IMG, 0), fn);
+#else
+			R_CHK2(D3DX10GetImageInfoFromMemory(S->pointer(), S->length(), 0, &IMG, 0), fn);
+#endif
 			goto _DDS_2D;
 		}
 		else if (Core.ParamsData.test(ECoreParams::no_bump_mode1) && strstr(fname, "_bump#"))
@@ -407,6 +417,11 @@ ID3DBaseTexture* CRender::texture_load(LPCSTR fRName, u32& ret_msize, bool bStag
 			S = FS.r_open(fn);
 			R_ASSERT2(S, fn);
 			img_size = S->length();
+#ifdef USE_DX11
+			R_CHK2(D3DX11GetImageInfoFromMemory(S->pointer(), S->length(), 0, &IMG, 0), fn);
+#else
+			R_CHK2(D3DX10GetImageInfoFromMemory(S->pointer(), S->length(), 0, &IMG, 0), fn);
+#endif
 			goto _DDS_2D;
 		}
 	}
@@ -637,6 +652,11 @@ _BUMP_from_base:
 			S = FS.r_open(fn);
 			R_ASSERT2(S, fn);
 			img_size = S->length();
+#ifdef USE_DX11
+			R_CHK2(D3DX11GetImageInfoFromMemory(S->pointer(), S->length(), 0, &IMG, 0), fn);
+#else
+			R_CHK2(D3DX10GetImageInfoFromMemory(S->pointer(), S->length(), 0, &IMG, 0), fn);
+#endif
 			goto _DDS_2D;
 		}
 		if (strstr(fname, "_bump"))
@@ -647,6 +667,11 @@ _BUMP_from_base:
 			R_ASSERT2(S, fn);
 
 			img_size = S->length();
+#ifdef USE_DX11
+			R_CHK2(D3DX11GetImageInfoFromMemory(S->pointer(), S->length(), 0, &IMG, 0), fn);
+#else
+			R_CHK2(D3DX10GetImageInfoFromMemory(S->pointer(), S->length(), 0, &IMG, 0), fn);
+#endif
 			goto _DDS_2D;
 		}
 		//////////////////
