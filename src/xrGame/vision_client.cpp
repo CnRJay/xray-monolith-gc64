@@ -99,7 +99,6 @@ void vision_client::shedule_Update(u32 dt)
 	case 1:
 		{
 			m_state = 0;
-	m_time_stamp = Device.dwTimeGlobal;
 			eye_pp_s2();
 			break;
 		}
