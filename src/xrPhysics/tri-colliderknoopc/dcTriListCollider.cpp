@@ -75,10 +75,14 @@ int dcTriListCollider::CollideCylinder(dxGeom* Cylinder, int Flags, dContactGeom
 
 	AABB.z = REAL(0.5) * dFabs(R[9] * CylinderLength) + (_sqrt(R[8] * R[8] + R[10] * R[10]) * CylinderRadius);
 
-	const dReal* velocity = dBodyGetLinearVel(dGeomGetBody(Cylinder));
-	AABB.x += dFabs(velocity[0]) * 0.04f;
-	AABB.y += dFabs(velocity[1]) * 0.04f;
-	AABB.z += dFabs(velocity[2]) * 0.04f;
+	dBodyID cylinder_body = dGeomGetBody(Cylinder);
+	if (cylinder_body)
+	{
+		const dReal* velocity = dBodyGetLinearVel(cylinder_body);
+		AABB.x += dFabs(velocity[0]) * 0.04f;
+		AABB.y += dFabs(velocity[1]) * 0.04f;
+		AABB.z += dFabs(velocity[2]) * 0.04f;
+	}
 
 	CylTri ct(*this);
 	return dSortTriPrimitiveCollide
@@ -108,10 +112,14 @@ int dcTriListCollider::CollideSphere(dxGeom* Sphere, int Flags, dContactGeom* Co
 	AABB.y = SphereRadius;
 	AABB.z = SphereRadius;
 
-	const dReal* velocity = dBodyGetLinearVel(dGeomGetBody(Sphere));
-	AABB.x += dFabs(velocity[0]) * 0.04f;
-	AABB.y += dFabs(velocity[1]) * 0.04f;
-	AABB.z += dFabs(velocity[2]) * 0.04f;
+	dBodyID sphere_body = dGeomGetBody(Sphere);
+	if (sphere_body)
+	{
+		const dReal* velocity = dBodyGetLinearVel(sphere_body);
+		AABB.x += dFabs(velocity[0]) * 0.04f;
+		AABB.y += dFabs(velocity[1]) * 0.04f;
+		AABB.z += dFabs(velocity[2]) * 0.04f;
+	}
 	SphereTri st(*this);
 	return dSortTriPrimitiveCollide(st, Sphere, Geometry, Flags, Contacts, Stride,
 	                                AABB);

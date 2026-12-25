@@ -406,7 +406,7 @@ int dcTriListCollider::dTriCyl(
 			{
 				outDepth = depth2;
 				signum = isPdist2 ? 1.f : -1.f;
-				code = 2;
+				code = 3;
 			}
 		}
 		else
@@ -547,9 +547,9 @@ depth##ox=radius-dFabs(dist##ox);\
 #define TEST(ax,nx,ox,c)	\
 {\
 posProj=dDOT(p,triSideAx##ax)-dDOT(v##ax,triSideAx##ax);\
-axis[0]=p[0]-v0[0]-triSideAx##ax[0]*posProj;\
-axis[1]=p[1]-v0[1]-triSideAx##ax[1]*posProj;\
-axis[2]=p[2]-v0[2]-triSideAx##ax[2]*posProj;\
+axis[0]=p[0]-v##ax[0]-triSideAx##ax[0]*posProj;\
+axis[1]=p[1]-v##ax[1]-triSideAx##ax[1]*posProj;\
+axis[2]=p[2]-v##ax[2]-triSideAx##ax[2]*posProj;\
 	\
 sign=dDOT14(axis,R+1)>0.f ? 1.f :-1.f;\
 cen[0]=p[0]-sign*R[1]*hlz;\
