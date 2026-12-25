@@ -188,20 +188,31 @@ PS::CParticleGroup::SItem::~SItem()
 		return;
 
 	auto Callback = xr_make_delegate(this, &PS::CParticleGroup::SItem::DelayDeleteChilds);
-	xrCriticalSectionGuard guard(&Device.seqParallelBeforRenderCS);
-	auto Iter = std::find(Device.seqParallelBeforRender.begin(), Device.seqParallelBeforRender.end(), Callback);
-	if (Iter != Device.seqParallelBeforRender.end())
 	{
-		// Cancel in place rather than erasing. This destructor can run from
-		// inside the main thread's drain loop in CRenderDevice::on_idle, when
-		// an invoked callback destroys an object owning this particle group
-		// (CObjectList::ProcessDestroyQueue is registered in the same vector).
-		// Erasing there would invalidate the loop's iteration; clearing the
-		// entry leaves the size untouched. The drain skips cleared entries and
-		// clear()s the whole vector once it finishes, so the callback is never
-		// invoked on a destroyed SItem either way.
-		Iter->clear();
+		xrCriticalSectionGuard guard(&Device.seqParallelBeforRenderCS);
+		auto Iter = std::find(Device.seqParallelBeforRender.begin(), Device.seqParallelBeforRender.end(), Callback);
+		if (Iter != Device.seqParallelBeforRender.end())
+		{
+			// Cancel in place rather than erasing. This destructor can run from
+			// inside the main thread's drain loop in CRenderDevice::on_idle, when
+			// an invoked callback destroys an object owning this particle group
+			// (CObjectList::ProcessDestroyQueue is registered in the same vector).
+			// Erasing there would invalidate the loop's iteration; clearing the
+			// entry leaves the size untouched. The drain skips cleared entries and
+			// clear()s the whole vector once it finishes, so the callback is never
+			// invoked on a destroyed SItem either way.
+			Iter->clear();
+		}
 	}
+
+	for (dxRender_Visual* Vis : _children_destroy)
+	{
+		if (!Vis)
+			continue;
+		IRenderVisual* pVisual = smart_cast<IRenderVisual*>(Vis);
+		::Render->model_Delete_Deffered(pVisual);
+	}
+	_children_destroy.clear();
 }
 
 //------------------------------------------------------------------------------
@@ -214,6 +225,15 @@ void CParticleGroup::SItem::Set(dxRender_Visual* e)
 
 void CParticleGroup::SItem::Clear()
 {
+	if (!_children_destroy.empty())
+	{
+		auto Callback = xr_make_delegate(this, &PS::CParticleGroup::SItem::DelayDeleteChilds);
+		xrCriticalSectionGuard guard(&Device.seqParallelBeforRenderCS);
+		auto Iter = std::find(Device.seqParallelBeforRender.begin(), Device.seqParallelBeforRender.end(), Callback);
+		if (Iter != Device.seqParallelBeforRender.end())
+			Iter->clear();
+	}
+
 	VisualVec visuals;
 	GetVisuals(visuals);
 	for (VisualVecIt it = visuals.begin(); it != visuals.end(); it++)
@@ -232,6 +252,15 @@ void CParticleGroup::SItem::Clear()
 #endif
 		*it = 0;
 	}
+
+	for (dxRender_Visual* Vis : _children_destroy)
+	{
+		if (!Vis)
+			continue;
+		IRenderVisual* pVisual = smart_cast<IRenderVisual*>(Vis);
+		::Render->model_Delete_Deffered(pVisual);
+	}
+	_children_destroy.clear();
 
 	//	Igor: zero all pointers! Previous code didn't zero _source_ pointers,
 	//	just temporary ones.
@@ -338,6 +367,16 @@ void CParticleGroup::SItem::Stop(BOOL def_stop)
 		if (!def_stop)
 		{
 			_children_destroy.insert(ChildPart);
+		}
+	}
+
+	if (!def_stop && !_children_destroy.empty())
+	{
+		auto Callback = xr_make_delegate(this, &PS::CParticleGroup::SItem::DelayDeleteChilds);
+		xrCriticalSectionGuard guard(&Device.seqParallelBeforRenderCS);
+		if (std::find(Device.seqParallelBeforRender.begin(), Device.seqParallelBeforRender.end(), Callback) == Device.seqParallelBeforRender.end())
+		{
+			Device.seqParallelBeforRender.emplace_back(std::move(Callback));
 		}
 	}
 }

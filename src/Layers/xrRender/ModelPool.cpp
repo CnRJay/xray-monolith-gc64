@@ -98,8 +98,8 @@ dxRender_Visual* CModelPool::Instance_Duplicate(dxRender_Visual* V)
 	N->Copy(V);
 	N->Spawn();
 	{
-		// inc ref counter
-		xrSRWLockGuard g(ModelsLock, true);
+		// inc ref counter (exclusive lock required for non-atomic refs++)
+		xrSRWLockGuard g(ModelsLock);
 		auto it = std::lower_bound(Models.begin(), Models.end(), V, std::less<>{});
 		if (it != Models.end() && it->model == V)
 		{
@@ -323,7 +323,12 @@ dxRender_Visual* CModelPool::Create(const char* name, IReader* data, bool assert
 		if (0 == Base)
 		{
 			// 2. If not found
-			t_allow_children_duplicate = FALSE;
+			struct SAllowDupGuard
+			{
+				BOOL prev;
+				SAllowDupGuard() : prev(t_allow_children_duplicate) { t_allow_children_duplicate = FALSE; }
+				~SAllowDupGuard() { t_allow_children_duplicate = prev; }
+			} dup_guard;
 			if (data) Base = Instance_Load(low_name, data, TRUE);
 			else Base = Instance_Load(low_name, TRUE, assert);
 			if (!Base)
@@ -331,7 +336,6 @@ dxRender_Visual* CModelPool::Create(const char* name, IReader* data, bool assert
 				// If not found and assert is false, return nullptr
 				return nullptr;
 			}
-			t_allow_children_duplicate = TRUE;
 #ifdef _EDITOR
 			if (!Base)		return 0;
 #endif
@@ -641,32 +645,37 @@ void CModelPool::dump()
 	Log("--- model pool --- begin:");
 	u32 sz = 0;
 	u32 k = 0;
-	xrSRWLockGuard g(ModelsLock, true);
-	for (xr_vector<ModelDef>::iterator I = Models.begin(); I != Models.end(); I++)
 	{
-		CKinematics* K = PCKinematics(I->model);
-		if (K)
+		xrSRWLockGuard g(ModelsLock, true);
+		for (xr_vector<ModelDef>::iterator I = Models.begin(); I != Models.end(); I++)
 		{
-			u32 cur = K->mem_usage(false);
-			sz += cur;
-			Msg("#%3d: [%3d/%5d Kb] - %s", k++, I->refs, cur / 1024, I->name.c_str());
+			CKinematics* K = PCKinematics(I->model);
+			if (K)
+			{
+				u32 cur = K->mem_usage(false);
+				sz += cur;
+				Msg("#%3d: [%3d/%5d Kb] - %s", k++, I->refs, cur / 1024, I->name.c_str());
+			}
 		}
 	}
 	Msg("--- models: %d, mem usage: %d Kb ", k, sz / 1024);
 	sz = 0;
 	k = 0;
 	int free_cnt = 0;
-	for (REGISTRY_IT it = Registry.begin(); it != Registry.end(); it++)
 	{
-		CKinematics* K = PCKinematics((dxRender_Visual*)it->first);
-		VERIFY(K);
-		if (K)
+		xrCriticalSectionGuard pool_guard(&PoolLock);
+		for (REGISTRY_IT it = Registry.begin(); it != Registry.end(); it++)
 		{
-			u32 cur = K->mem_usage(true);
-			sz += cur;
-			bool b_free = (Pool.find(it->second) != Pool.end());
-			if (b_free) ++free_cnt;
-			Msg("#%3d: [%s] [%5d Kb] - %s", k++, (b_free) ? "free" : "used", cur / 1024, it->second.c_str());
+			CKinematics* K = PCKinematics((dxRender_Visual*)it->first);
+			VERIFY(K);
+			if (K)
+			{
+				u32 cur = K->mem_usage(true);
+				sz += cur;
+				bool b_free = (Pool.find(it->second) != Pool.end());
+				if (b_free) ++free_cnt;
+				Msg("#%3d: [%s] [%5d Kb] - %s", k++, (b_free) ? "free" : "used", cur / 1024, it->second.c_str());
+			}
 		}
 	}
 	Msg("--- instances: %d, free %d, mem usage: %d Kb ", k, free_cnt, sz / 1024);
