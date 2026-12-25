@@ -22,6 +22,8 @@
 
 #pragma once
 
+#include <cstddef>
+#include <type_traits>
 #include <luabind/config.hpp>
 #include <luabind/detail/policy.hpp>
 
@@ -54,7 +56,7 @@ namespace luabind { namespace detail
         static constexpr int value = sizeof(indirect_sizeof_test(LUABIND_DECORATE_TYPE(T)));
 	};
 
-	template<size_t Size>
+	template<size_t Size, size_t Align = alignof(std::max_align_t)>
 	struct out_value_converter
 	{
 		template<typename T>
@@ -109,7 +111,7 @@ namespace luabind { namespace detail
 			reinterpret_cast<T*>(m_storage)->~T();
 		}
 
-		char m_storage[Size];
+		alignas(Align) char m_storage[Size];
 	};
 
 	template<size_t N>
@@ -124,11 +126,12 @@ namespace luabind { namespace detail
 		template<typename T, Direction Dir>
 		struct generate_converter
 		{
+            using base_t = std::remove_pointer_t<std::remove_reference_t<T>>;
             using type = std::conditional_t<
                 Dir == Direction::lua_to_cpp,
                 std::conditional_t<
                     is_nonconst_reference<T>::value || is_nonconst_pointer<T>::value,
-                    out_value_converter<indirect_sizeof<T>::value>,
+                    out_value_converter<indirect_sizeof<T>::value, alignof(base_t)>,
                     only_accepts_nonconst_references_or_pointers
                 >,
                 can_only_convert_from_lua_to_cpp
@@ -136,7 +139,7 @@ namespace luabind { namespace detail
 		};
 	};
 
-	template<size_t Size>
+	template<size_t Size, size_t Align = alignof(std::max_align_t)>
 	struct pure_out_value_converter
 	{
 		template<typename T>
@@ -184,7 +187,7 @@ namespace luabind { namespace detail
 		}
 
 
-		char m_storage[Size];
+		alignas(Align) char m_storage[Size];
 	};
 
 	template<size_t N>
@@ -199,11 +202,12 @@ namespace luabind { namespace detail
 		template<typename T, Direction Dir>
 		struct generate_converter
 		{
+            using base_t = std::remove_pointer_t<std::remove_reference_t<T>>;
             using type = std::conditional_t<
                 Dir == Direction::lua_to_cpp,
                 std::conditional_t<
                     is_nonconst_reference<T>::value || is_nonconst_pointer<T>::value,
-                    pure_out_value_converter<indirect_sizeof<T>::value>,
+                    pure_out_value_converter<indirect_sizeof<T>::value, alignof(base_t)>,
                     only_accepts_nonconst_references_or_pointers
                 >,
                 can_only_convert_from_lua_to_cpp

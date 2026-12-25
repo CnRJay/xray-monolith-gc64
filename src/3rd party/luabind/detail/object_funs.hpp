@@ -21,7 +21,9 @@
 // OR OTHER DEALINGS IN THE SOFTWARE.
 
 #pragma once
+#include <cstdlib>
 #include <optional>
+#include <type_traits>
 #include <luabind/config.hpp>
 #include <luabind/detail/policy.hpp>
 #include <luabind/error.hpp>
@@ -47,7 +49,10 @@ namespace luabind
 				if (e) e(L, LUABIND_TYPEID(T));
 
 				assert(0 && "object_cast failed. If you want to handle this error use luabind::set_error_callback()");
-				
+				if constexpr (std::is_default_constructible_v<T>)
+					return T();
+				else
+					std::abort();
 #endif
 			}
 
@@ -70,7 +75,10 @@ namespace luabind
 				if (e) e(L, LUABIND_TYPEID(T));
 
 				assert(0 && "object_cast failed. If you want to handle this error use luabind::set_error_callback()");
-				
+				if constexpr (std::is_default_constructible_v<T>)
+					return T();
+				else
+					std::abort();
 #endif
 			}
 #endif

@@ -97,10 +97,6 @@ namespace luabind { namespace detail {
             lua_pushcclosure(L, detail::object_rep::garbage_collector, 0);
             lua_rawset(L, -3);
 
-            lua_pushstring(L, "__gettable");
-            lua_pushcclosure(L, &class_rep::static_class_gettable, 0);
-            lua_rawset(L, -3);
-
             for (int i = 0; i < number_of_operators; ++i) 
                 add_operator_to_metatable(L, i);
 

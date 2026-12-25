@@ -28,13 +28,19 @@ struct luabind_new_detail {
 
 template <>
 struct luabind_new_detail<true> {
-    template <typename T, typename... Args>
-    static T* initialize(T *result, Args&&...)
+    template <typename T>
+    static T* initialize(T *result)
     {
         // Zero-initialize default-constructed POD types (vector(), vector2(), matrix(), Frect(), etc.)
         // so recycled LuaJIT GC64 userdata memory never leaks stale NaN-boxed TValue bytes into C++.
         std::memset(result, 0, sizeof(T));
         return	(result);
+    }
+
+    template <typename T, typename... Args>
+    static T* initialize(T *result, Args&&... args)
+    {
+        return	(new (result) T(std::forward<Args>(args)...));
     }
 };
 

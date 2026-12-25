@@ -241,7 +241,10 @@ LUABIND_RAW_PROXY_ASSIGNMENT_OPERATOR(proxy_array_object)
 	{
 		if (this == &o)
 			return const_cast<luabind::object&>(*this);
-		m_state = o.lua_state();
+		lua_State* new_state = o.lua_state();
+		if (m_state != new_state || m_ref.state() != new_state)
+			m_ref.reset();
+		m_state = new_state;
 		if (!m_state || !o.is_valid())
 		{
 			m_ref.reset();
@@ -255,7 +258,10 @@ LUABIND_RAW_PROXY_ASSIGNMENT_OPERATOR(proxy_array_object)
 #define LUABIND_ASSIGNMENT_OPERATOR(rhs)\
 	object& object::operator=(const rhs& o) const \
 	{ \
-		m_state = o.lua_state(); \
+		lua_State* new_state = o.lua_state(); \
+		if (m_state != new_state || m_ref.state() != new_state) \
+			m_ref.reset(); \
+		m_state = new_state; \
 		o.pushvalue(); \
 		set(); \
 		return const_cast<luabind::object&>(*this); \

@@ -27,7 +27,9 @@
 #include <luabind/detail/convert_to_lua.hpp>
 #include <luabind/detail/pcall.hpp>
 
+#include <cstdlib>
 #include <tuple>
+#include <type_traits>
 
 namespace luabind
 {
@@ -130,7 +132,11 @@ namespace luabind
 	
 						assert(0 && "the lua function threw an error and exceptions are disabled."
 								" If you want to handle the error you can use luabind::set_error_callback()");
-						
+						lua_settop(L, top - m_params);
+						if constexpr (std::is_default_constructible_v<Ret>)
+							return Ret();
+						else
+							std::abort();
 #endif
 					}
 
@@ -149,7 +155,10 @@ namespace luabind
 
 						assert(0 && "the lua function's return value could not be converted."
 									" If you want to handle the error you can use luabind::set_error_callback()");
-						
+						if constexpr (std::is_default_constructible_v<Ret>)
+							return Ret();
+						else
+							std::abort();
 #endif
 					}
 #endif
@@ -179,7 +188,11 @@ namespace luabind
 	
 						assert(0 && "the lua function threw an error and exceptions are disabled."
 								" If you want to handle the error you can use luabind::set_error_callback()");
-						
+						lua_settop(L, top - m_params);
+						if constexpr (std::is_default_constructible_v<Ret>)
+							return Ret();
+						else
+							std::abort();
 #endif
 					}
 
@@ -198,7 +211,10 @@ namespace luabind
 
 						assert(0 && "the lua function's return value could not be converted."
 									" If you want to handle the error you can use luabind::set_error_callback()");
-						
+						if constexpr (std::is_default_constructible_v<Ret>)
+							return Ret();
+						else
+							std::abort();
 #endif
 					}
 #endif

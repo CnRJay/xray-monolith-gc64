@@ -37,7 +37,7 @@ namespace luabind { namespace detail
 	class LUABIND_API object_rep
 	{
 	public:
-		enum: unsigned { constant = 1, owner = 2, lua_class = 4, call_super = 8 };
+		enum: unsigned { constant = 1, owner = 2, lua_class = 4, call_super = 8, nofinalize = 16, has_weak_table = 32 };
 
 		// dest is a function that is called to delete the c++ object this struct holds
 		object_rep(void* obj, class_rep* crep, int flags, void(*dest)(void*));
@@ -58,6 +58,7 @@ namespace luabind { namespace detail
 
 		detail::lua_reference& get_lua_table() { return m_lua_table_ref; }
 		detail::lua_reference const& get_lua_table() const { return m_lua_table_ref; }
+		bool push_weak_lua_table(lua_State* L, int obj_index, bool create);
 
 		void remove_ownership();
 		void set_destructor(void(*ptr)(void*));
@@ -65,6 +66,7 @@ namespace luabind { namespace detail
 		void set_object(void* p) { m_object = p; }
 
 		void add_dependency(lua_State* L, int index);
+		void add_dependency(lua_State* L, int nurse_index, int patient_index);
 
 		static int garbage_collector(lua_State* L);
 

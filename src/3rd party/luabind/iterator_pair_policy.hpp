@@ -26,6 +26,31 @@ namespace luabind::detail
 			return 2;
 		}
 
+		static int gc(lua_State* L)
+		{
+			auto* state = static_cast<iterator_pair_state*>(lua_touserdata(L, 1));
+			if (state)
+				state->~iterator_pair_state();
+			return 0;
+		}
+
+		static void push_metatable(lua_State* L)
+		{
+			static char mt_key = 0;
+			lua_pushlightuserdata(L, &mt_key);
+			lua_rawget(L, LUA_REGISTRYINDEX);
+			if (!lua_istable(L, -1))
+			{
+				lua_pop(L, 1);
+				lua_newtable(L);
+				lua_pushcfunction(L, &iterator_pair_state::gc);
+				lua_setfield(L, -2, "__gc");
+				lua_pushlightuserdata(L, &mt_key);
+				lua_pushvalue(L, -2);
+				lua_rawset(L, LUA_REGISTRYINDEX);
+			}
+		}
+
 		std::shared_ptr<Container> container;
 		Iter start, end;
 	};
@@ -37,7 +62,9 @@ namespace luabind::detail
 		{
 			auto container_ptr = std::make_shared<T>(c);
 			void* udata = lua_newuserdata(L, sizeof(iterator_pair_state<T>));
-			new (udata) iterator_pair_state<T>(container_ptr);
+			new (udata) iterator_pair_state<T>(std::move(container_ptr));
+			iterator_pair_state<T>::push_metatable(L);
+			lua_setmetatable(L, -2);
 			lua_pushcclosure(L, iterator_pair_state<T>::step, 1);
 		}
 
@@ -46,7 +73,9 @@ namespace luabind::detail
 		{
 			auto container_ptr = std::make_shared<T>(c);
 			void* udata = lua_newuserdata(L, sizeof(iterator_pair_state<T>));
-			new (udata) iterator_pair_state<T>(container_ptr);
+			new (udata) iterator_pair_state<T>(std::move(container_ptr));
+			iterator_pair_state<T>::push_metatable(L);
+			lua_setmetatable(L, -2);
 			lua_pushcclosure(L, iterator_pair_state<T>::step, 1);
 		}
 	};

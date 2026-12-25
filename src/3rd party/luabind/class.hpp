@@ -1203,7 +1203,7 @@ namespace luabind
 			detail::construct_rep::overload_t o;
 
 			o.set_constructor(&detail::construct_wrapped_class<T, WrappedType, Policies...>::template apply<Ts...>);
-			o.set_match_fun(&detail::constructor_match<2, Ts...>::template apply<Ts...>);
+			o.set_match_fun(&detail::constructor_match<2, Ts...>::template apply<Policies...>);
 
 #ifndef LUABIND_NO_ERROR_CHECKING
 			o.set_sig_fun(&detail::get_signature<Ts...>::apply);

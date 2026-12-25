@@ -23,6 +23,7 @@
 #include <luabind/lua_include.hpp>
 #include <luabind/detail/stack_utils.hpp>
 #include <luabind/luabind.hpp>
+#include <cstdio>
 #include <utility>
 #include <luabind/detail/find_best_match.hpp>
 
@@ -209,6 +210,32 @@ void luabind::detail::class_rep::adopt(bool const_obj, void* obj)
 	}
 }
 
+namespace
+{
+	void append_lua_traceback(lua_State* L, string_class& msg)
+	{
+		const int top = lua_gettop(L);
+		lua_getglobal(L, "debug");
+		if (lua_istable(L, -1))
+		{
+			lua_getfield(L, -1, "traceback");
+			if (lua_isfunction(L, -1))
+			{
+				if (lua_pcall(L, 0, 1, 0) == 0)
+				{
+					const char* tb = lua_tostring(L, -1);
+					if (tb)
+					{
+						msg += "\n traceback: \n";
+						msg += tb;
+					}
+				}
+			}
+		}
+		lua_settop(L, top);
+	}
+}
+
 // lua stack: userdata, key
 int luabind::detail::class_rep::gettable(lua_State* L)
 {
@@ -253,18 +280,35 @@ int luabind::detail::class_rep::gettable(lua_State* L)
 	}
 
 // First, look in the instance's table
-	detail::lua_reference const& tbl = obj->get_lua_table();
-	if (tbl.is_valid())
+	if (obj->flags() & object_rep::nofinalize)
 	{
-		tbl.get(L);
-		lua_pushvalue(L, 2);
-		lua_gettable(L, -2);
-		if (!lua_isnil(L, -1)) 
+		if (obj->push_weak_lua_table(L, 1, false))
 		{
-			lua_remove(L, -2); // more table
-			return 1;
+			lua_pushvalue(L, 2);
+			lua_gettable(L, -2);
+			if (!lua_isnil(L, -1))
+			{
+				lua_remove(L, -2); // remove table
+				return 1;
+			}
+			lua_pop(L, 2);
 		}
-		lua_pop(L, 2);
+	}
+	else
+	{
+		detail::lua_reference const& tbl = obj->get_lua_table();
+		if (tbl.is_valid())
+		{
+			tbl.get(L);
+			lua_pushvalue(L, 2);
+			lua_gettable(L, -2);
+			if (!lua_isnil(L, -1)) 
+			{
+				lua_remove(L, -2); // more table
+				return 1;
+			}
+			lua_pop(L, 2);
+		}
 	}
 
 // Then look in the class' table for this member
@@ -323,11 +367,7 @@ bool luabind::detail::class_rep::settable(lua_State* L)
 				msg += ")";
 
 				// log the callstack
-				luabind::object debug_space = luabind::get_globals(L)["debug"];
-				luabind::object traceback = debug_space["traceback"];
-				string_class tracebackstr = luabind::call_function<string_class>(traceback);
-				msg += "\n traceback: \n";
-				msg += tracebackstr;
+				append_lua_traceback(L, msg);
 
 				lua_pushstring(L, msg.c_str());
 				return false;
@@ -349,11 +389,7 @@ bool luabind::detail::class_rep::settable(lua_State* L)
 			msg += "' is read only";
 
 			// log the callstack
-			luabind::object debug_space = luabind::get_globals(L)["debug"];
-			luabind::object traceback = debug_space["traceback"];
-			string_class tracebackstr = luabind::call_function<string_class>(traceback);
-			msg += "\n traceback: \n";
-			msg += tracebackstr;
+			append_lua_traceback(L, msg);
 
 			lua_pushstring(L, msg.c_str());
 			return false;
@@ -362,6 +398,15 @@ bool luabind::detail::class_rep::settable(lua_State* L)
 
 	// set the attribute to the object's table
 	object_rep* obj = static_cast<object_rep*>(lua_touserdata(L, 1));
+	if (obj->flags() & object_rep::nofinalize)
+	{
+		obj->push_weak_lua_table(L, 1, true);
+		lua_pushvalue(L, 2);
+		lua_pushvalue(L, 3);
+		lua_settable(L, -3);
+		lua_pop(L, 1);
+		return true;
+	}
 	detail::lua_reference& tbl = obj->get_lua_table();
 	if (!tbl.is_valid())
 	{
@@ -443,19 +488,23 @@ int luabind::detail::class_rep::operator_dispatcher(lua_State* L)
 		}
 	}
 
-	object_rep* obj = static_cast<object_rep*>(lua_touserdata(L, 1));
-	class_rep* crep = obj->crep();
-	auto ptr = lua_tostring(L, lua_upvalueindex(1));
-	if (ptr && std::strcmp(ptr, "__tostring") == 0)
+	object_rep* obj = is_class_object(L, 1);
+	if (!obj && lua_gettop(L) >= 2)
+		obj = is_class_object(L, 2);
+	class_rep* crep = obj ? obj->crep() : nullptr;
+	const char* ptr = lua_tostring(L, lua_upvalueindex(1));
+	const char* op_name = ptr ? ptr : "<null>";
+	const char* class_name = (crep && crep->name()) ? crep->name() : "<unknown>";
+	if (ptr && std::strcmp(ptr, "__tostring") == 0 && crep)
 	{
 		lua_pop(L, lua_gettop(L));
-		lua_pushstring(L, crep->name());
+		lua_pushstring(L, class_name);
 		return 1;
 	}
 	lua_pop(L, lua_gettop(L));
 
 	char err_str[512];
-	sprintf(err_str, "! No such operator [%s] defined in class [%s]", ptr, crep->name());
+	std::snprintf(err_str, sizeof(err_str), "! No such operator [%s] defined in class [%s]", op_name, class_name);
 	lua_pushstring(L, err_str);
 
 	lua_error(L);
@@ -505,11 +554,7 @@ int luabind::detail::class_rep::constructor_dispatcher(lua_State* L)
 			msg += get_overload_signatures(L, rep->overloads.begin(), rep->overloads.end(), crep->name());
 
 			// log the callstack
-			luabind::object debug_space = luabind::get_globals(L)["debug"];
-			luabind::object traceback = debug_space["traceback"];
-			string_class tracebackstr = luabind::call_function<string_class>(traceback);
-			msg += "\n traceback: \n";
-			msg += tracebackstr;
+			append_lua_traceback(L, msg);
 
 			lua_pushstring(L, msg.c_str());
 		}
@@ -529,11 +574,7 @@ int luabind::detail::class_rep::constructor_dispatcher(lua_State* L)
 			msg += get_overload_signatures_candidates(L, candidates.begin(), candidates.end(), crep->name());
 
 			// log the callstack
-			luabind::object debug_space = luabind::get_globals(L)["debug"];
-			luabind::object traceback = debug_space["traceback"];
-			string_class tracebackstr = luabind::call_function<string_class>(traceback);
-			msg += "\n traceback: \n";
-			msg += tracebackstr;
+			append_lua_traceback(L, msg);
 
 			lua_pushstring(L, msg.c_str());
 		}
@@ -555,7 +596,7 @@ int luabind::detail::class_rep::constructor_dispatcher(lua_State* L)
 			const size_t offset = (sizeof(object_rep) + align - 1) & ~(align - 1);
 			char* mem = static_cast<char*>(lua_newuserdata_nofinalize(L, offset + ov.get_inplace_size()));
 			void* object_ptr = ov.construct_inplace(L, mem + offset);
-			new(mem) object_rep(object_ptr, crep, 0, nullptr);
+			new(mem) object_rep(object_ptr, crep, object_rep::nofinalize, nullptr);
 			detail::getref(L, crep->m_instance_metatable);
 			lua_setmetatable(L, -2);
 			return 1;
@@ -689,11 +730,7 @@ int luabind::detail::class_rep::function_dispatcher(lua_State* L)
 			msg += get_overload_signatures(L, rep->overloads().begin(), rep->overloads().end(), function_name);
 
 			// log the callstack
-			luabind::object debug_space = luabind::get_globals(L)["debug"];
-			luabind::object traceback = debug_space["traceback"];
-			string_class tracebackstr = luabind::call_function<string_class>(traceback);
-			msg += "\n traceback: \n";
-			msg += tracebackstr;
+			append_lua_traceback(L, msg);
 
 			lua_pushstring(L, msg.c_str());
 		}
@@ -721,11 +758,7 @@ int luabind::detail::class_rep::function_dispatcher(lua_State* L)
 			msg += get_overload_signatures_candidates(L, candidates.begin(), candidates.end(), function_name);
 
 			// log the callstack
-			luabind::object debug_space = luabind::get_globals(L)["debug"];
-			luabind::object traceback = debug_space["traceback"];
-			string_class tracebackstr = luabind::call_function<string_class>(traceback);
-			msg += "\n traceback: \n";
-			msg += tracebackstr;
+			append_lua_traceback(L, msg);
 
 			lua_pushstring(L, msg.c_str());
 		}
@@ -747,77 +780,57 @@ int luabind::detail::class_rep::function_dispatcher(lua_State* L)
 		lua_error(L);
 	}
 
-#ifndef LUABIND_NO_EXCEPTIONS
-
 	try
 	{
+		const overload_rep& o = rep->overloads()[match_index];
 
-#else
-        bool success = true;
-        try
-        {
-
-            const overload_rep& o = rep->overloads()[match_index];
-
-            if (force_static_call && !o.has_static())
-            {
-                lua_pushstring(L, "pure virtual function called");
-            }
-            else
-            {
-                return o.call(L, force_static_call != 0);
-            }
-        }
-        catch (...)
-        {
-            auto cb = get_error_callback_not_crash();
-            if (cb)
-            {
-                cb(L);
-            }
-            success = false;
-        }
-
-        if (!success)
-        {
-            // Execute it any way to not crash in game
-            const overload_rep& o = rep->overloads()[match_index];
-
-            if (force_static_call && !o.has_static())
-            {
-                lua_pushstring(L, "pure virtual function called");
-            }
-            else
-            {
-                return o.call(L, force_static_call != 0);
-            }
-        }
-        
-#endif
-#ifndef LUABIND_NO_EXCEPTIONS
-
+		if (force_static_call && !o.has_static())
+		{
+			lua_pushstring(L, "pure virtual function called");
+		}
+		else
+		{
+			return o.call(L, force_static_call != 0);
+		}
 	}
-    catch(const error&)
-    {
-    }
-    catch(const std::exception& e)
+#ifndef LUABIND_NO_EXCEPTIONS
+	catch (const error&)
 	{
+	}
+#endif
+	catch (const std::exception& e)
+	{
+#ifdef LUABIND_NO_EXCEPTIONS
+		auto cb = get_error_callback_not_crash();
+		if (cb)
+			cb(L);
+#endif
 		lua_pushstring(L, e.what());
 	}
 	catch (const char* s)
 	{
-		lua_pushstring(L, s);
-	}
-	catch(...)
-	{
-		string_class msg = rep->crep->name();
-		msg += ":";
-		msg += rep->name;
-		msg += "() threw an exception";
-		lua_pushstring(L, msg.c_str());
-	}
-
+#ifdef LUABIND_NO_EXCEPTIONS
+		auto cb = get_error_callback_not_crash();
+		if (cb)
+			cb(L);
 #endif
+		lua_pushstring(L, s ? s : "exception");
+	}
+	catch (...)
+	{
+#ifdef LUABIND_NO_EXCEPTIONS
+		auto cb = get_error_callback_not_crash();
+		if (cb)
+			cb(L);
+#endif
+		{
+			string_class msg = rep->crep->name();
+			msg += ":";
+			msg += rep->name;
+			msg += "() threw an exception";
+			lua_pushstring(L, msg.c_str());
+		}
+	}
 
 	// we can only reach this line if an error occured
 	lua_error(L);
@@ -1460,6 +1473,11 @@ void luabind::detail::class_rep::prepare_static_lookup(lua_State* L)
 
 int luabind::detail::class_rep::static_class_gettable(lua_State* L)
 {
+	if (!is_class_rep(L, 1))
+	{
+		lua_pushnil(L);
+		return 1;
+	}
 	class_rep* crep = static_cast<class_rep*>(lua_touserdata(L, 1));
 	crep->prepare_static_lookup(L);
 
@@ -1472,7 +1490,7 @@ int luabind::detail::class_rep::static_class_gettable(lua_State* L)
 
 	const char* key = lua_tostring(L, 2);
 
-	if (std::strlen(key) != lua_strlen(L, 2))
+	if (!key || std::strlen(key) != lua_strlen(L, 2))
 	{
 		lua_pushnil(L);
 		return 1;
@@ -1496,11 +1514,7 @@ int luabind::detail::class_rep::static_class_gettable(lua_State* L)
 		msg += "'";
 
 		// log the callstack
-		luabind::object debug_space = luabind::get_globals(L)["debug"];
-		luabind::object traceback = debug_space["traceback"];
-		string_class tracebackstr = luabind::call_function<string_class>(traceback);
-		msg += "\n traceback: \n";
-		msg += tracebackstr;
+		append_lua_traceback(L, msg);
 
 		lua_pushstring(L, msg.c_str());
 	}

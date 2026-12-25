@@ -61,7 +61,7 @@ namespace luabind { namespace detail
 
 		void operator=(lua_reference const& r)
 		{
-			// TODO: self assignment problems
+			if (this == &r) return;
 			reset();
 			if (!r.is_valid()) return;
 			r.get(r.state());

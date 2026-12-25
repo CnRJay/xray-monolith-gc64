@@ -22,6 +22,8 @@
 
 #pragma once
 
+#include <cstdlib>
+#include <type_traits>
 #include <luabind/prefix.hpp>
 #include <luabind/config.hpp>
 #include <luabind/detail/policy.hpp>
@@ -66,6 +68,7 @@ namespace luabind
 
 		const functor<Ret>& operator=(const functor<Ret>& rhs)
 		{
+			if (this == &rhs) return *this;
 			L_ = rhs.L_;
 			ref_ = rhs.ref_;
 			return *this;
@@ -164,6 +167,19 @@ namespace luabind
 
 					m_called = true;
 					lua_State* L = m_func->lua_state();
+					if (L == nullptr)
+					{
+#ifndef LUABIND_NO_EXCEPTIONS
+						throw error(L);
+#else
+						error_callback_fun e = get_error_callback();
+						if (e) e(L);
+
+						assert(0 && "tried to call uninitialized functor object."
+							"if you want to handle this error use luabind::set_error_callback()");
+						return;
+#endif
+					}
 
 					// get the function
 					m_func->pushvalue();
@@ -179,7 +195,7 @@ namespace luabind
 	
 						assert(0 && "the lua function threw an error and exceptions are disabled."
 							"if you want to handle this error use luabind::set_error_callback()");
-						
+						return;
 #endif
 					}
 				}
@@ -190,7 +206,6 @@ namespace luabind
 
 					m_called = true;
 					lua_State* L = m_func->lua_state();
-#ifndef LUABIND_NO_ERROR_CHECKING
 					if (L == nullptr)
 					{
 	#ifndef LUABIND_NO_EXCEPTIONS
@@ -201,10 +216,12 @@ namespace luabind
 	
 						assert(0 && "tried to call uninitialized functor object."
 							"if you want to handle this error use luabind::set_error_callback()");
-						
+						if constexpr (std::is_default_constructible_v<Ret>)
+							return Ret();
+						else
+							std::abort();
 	#endif
 					}
-#endif
 
 					detail::stack_pop p(L, 1); // pop the return value
 
@@ -222,7 +239,10 @@ namespace luabind
 	
 						assert(0 && "the lua function threw an error and exceptions are disabled."
 							"if you want to handle this error use luabind::set_error_callback()");
-						
+						if constexpr (std::is_default_constructible_v<Ret>)
+							return Ret();
+						else
+							std::abort();
 #endif
 					}
 
@@ -238,7 +258,10 @@ namespace luabind
 
 						assert(0 && "the lua function's return value could not be converted."
 								"if you want to handle this error use luabind::set_error_callback()");
-						
+						if constexpr (std::is_default_constructible_v<Ret>)
+							return Ret();
+						else
+							std::abort();
 #endif
 					}
 #endif
@@ -253,7 +276,6 @@ namespace luabind
 
 					m_called = true;
 					lua_State* L = m_func->lua_state();
-#ifndef LUABIND_NO_ERROR_CHECKING
 					if (L == nullptr)
 					{
 	#ifndef LUABIND_NO_EXCEPTIONS
@@ -264,10 +286,12 @@ namespace luabind
 	
 						assert(0 && "tried to call uninitialized functor object."
 							"if you want to handle this error use luabind::set_error_callback()");
-						
+						if constexpr (std::is_default_constructible_v<Ret>)
+							return Ret();
+						else
+							std::abort();
 	#endif
 					}
-#endif
 
 					detail::stack_pop popper(L, 1); // pop the return value
 
@@ -285,7 +309,10 @@ namespace luabind
 	
 						assert(0 && "the lua function threw an error and exceptions are disabled."
 							"if you want to handle this error use luabind::set_error_callback()");
-						
+						if constexpr (std::is_default_constructible_v<Ret>)
+							return Ret();
+						else
+							std::abort();
 #endif
 					}
 
@@ -301,7 +328,10 @@ namespace luabind
 
 						assert(0 && "the lua function's return value could not be converted."
 							"if you want to handle this error use luabind::set_error_callback()");
-						
+						if constexpr (std::is_default_constructible_v<Ret>)
+							return Ret();
+						else
+							std::abort();
 #endif
 					}
 #endif
@@ -358,7 +388,6 @@ namespace luabind
 
 					m_called = true;
 					lua_State* L = m_func->lua_state();
-#ifndef LUABIND_NO_ERROR_CHECKING
 					if (L == nullptr)
 					{
 	#ifndef LUABIND_NO_EXCEPTIONS
@@ -369,10 +398,9 @@ namespace luabind
 	
 						assert(0 && "tried to call uninitialized functor object."
 							"if you want to handle this error use luabind::set_error_callback()");
-						
+						return;
 	#endif
 					}
-#endif
 					// get the function
 					m_func->pushvalue();
 
@@ -387,7 +415,7 @@ namespace luabind
 	
 						assert(0 && "the lua function threw an error and exceptions are disabled."
 							"if you want to handle this error use luabind::set_error_callback()");
-						
+						return;
 #endif
 					}
 				}
@@ -397,7 +425,6 @@ namespace luabind
 				{
 					m_called = true;
 					lua_State* L = m_func->lua_state();
-#ifndef LUABIND_NO_ERROR_CHECKING
 					if (L == nullptr)
 					{
 	#ifndef LUABIND_NO_EXCEPTIONS
@@ -408,10 +435,9 @@ namespace luabind
 	
 						assert(0 && "tried to call uninitialized functor object."
 							"if you want to handle this error use luabind::set_error_callback()");
-						
+						return;
 	#endif
 					}
-#endif
 					// get the function
 					m_func->pushvalue();
 
@@ -426,7 +452,7 @@ namespace luabind
 	
 						assert(0 && "the lua function threw an error and exceptions are disabled."
 							"if you want to handle this error use luabind::set_error_callback()");
-						
+						return;
 #endif
 					}
 				}

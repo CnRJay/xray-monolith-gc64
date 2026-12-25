@@ -24,6 +24,7 @@
 
 #include <luabind/config.hpp>
 
+#include <cstddef>
 #include <typeinfo>
 
 #include <luabind/detail/class_rep.hpp>
@@ -670,11 +671,12 @@ namespace luabind { namespace detail
 
 			// create the struct to hold the object
 			// Non-owning cpp_class pointers have no destructor and no Lua __finalize: skip __gc list.
-			void* obj = (crep->get_class_type() == class_rep::cpp_class)
+			const bool no_fin = (crep->get_class_type() == class_rep::cpp_class);
+			void* obj = no_fin
 				? lua_newuserdata_nofinalize(L, sizeof(object_rep))
 				: lua_newuserdata(L, sizeof(object_rep));
 			//new(obj) object_rep(ptr, crep, object_rep::owner, destructor_s<T>::apply);
-			new(obj) object_rep(ptr, crep, 0, nullptr);
+			new(obj) object_rep(ptr, crep, no_fin ? object_rep::nofinalize : 0, nullptr);
 
 			// set the meta table
 			detail::getref(L, crep->metatable_ref());
@@ -688,8 +690,8 @@ namespace luabind { namespace detail
 	template<>
 	struct pointer_converter<Direction::lua_to_cpp>
 	{
-		// TODO: does the pointer converter need this?!
-		char target[32];
+		// Aligned scratch storage for holder conversions
+		alignas(std::max_align_t) char target[64];
 		void (*destructor)(void *);
 
 		pointer_converter(): destructor(nullptr) {}
@@ -708,10 +710,11 @@ namespace luabind { namespace detail
 			assert((obj != nullptr) && "internal error, please report"); // internal error
 			const class_rep* crep = obj->crep();
 
-			T* ptr = reinterpret_cast<T*>(crep->convert_to(LUABIND_TYPEID(T), obj, target));
+			void* storage = (sizeof(T) <= sizeof(target) && alignof(T) <= alignof(std::max_align_t)) ? target : nullptr;
+			T* ptr = reinterpret_cast<T*>(crep->convert_to(LUABIND_TYPEID(T), obj, storage));
 
 			if ((void*)ptr == (char*)target) destructor = detail::destruct_only_s<T>::apply;
-			assert(!destructor || sizeof(T) <= 32);
+			assert(!destructor || sizeof(T) <= sizeof(target));
 
 			return ptr;
 		}
@@ -773,7 +776,7 @@ namespace luabind { namespace detail
 					constexpr size_t kOffset = (sizeof(object_rep) + kAlign - 1) & ~(kAlign - 1);
 					char* mem = static_cast<char*>(lua_newuserdata_nofinalize(L, kOffset + sizeof(T)));
 					void* object_ptr = new(mem + kOffset) T(ref);
-					new(mem) object_rep(object_ptr, crep, 0, nullptr);
+					new(mem) object_rep(object_ptr, crep, object_rep::nofinalize, nullptr);
 					detail::getref(L, crep->metatable_ref());
 					lua_setmetatable(L, -2);
 					return;
@@ -861,8 +864,7 @@ namespace luabind { namespace detail
 			}
 			assert(crep);
 
-			// TODO: align!
-			char target[sizeof(T)];
+			alignas(T) char target[sizeof(T)];
 			T* ptr = reinterpret_cast<T*>(crep->convert_to(LUABIND_TYPEID(T), obj, target));
 
 			if ((void*)ptr != (void*)target)
@@ -931,12 +933,13 @@ namespace luabind { namespace detail
 			assert(crep && "you are trying to use an unregistered type");
 
 			// create the struct to hold the object
-			void* obj = (crep->get_class_type() == class_rep::cpp_class)
+			const bool no_fin = (crep->get_class_type() == class_rep::cpp_class);
+			void* obj = no_fin
 				? lua_newuserdata_nofinalize(L, sizeof(object_rep))
 				: lua_newuserdata(L, sizeof(object_rep));
 			assert(obj && "internal error, please report");
 			// we send 0 as destructor since we know it will never be called
-			new(obj) object_rep(const_cast<T*>(ptr), crep, object_rep::constant, nullptr);
+			new(obj) object_rep(const_cast<T*>(ptr), crep, object_rep::constant | (no_fin ? object_rep::nofinalize : 0), nullptr);
 
 			// set the meta table
 			detail::getref(L, crep->metatable_ref());
@@ -1002,11 +1005,12 @@ namespace luabind { namespace detail
 			T* ptr = &ref;
 
 			// create the struct to hold the object
-			void* obj = (crep->get_class_type() == class_rep::cpp_class)
+			const bool no_fin = (crep->get_class_type() == class_rep::cpp_class);
+			void* obj = no_fin
 				? lua_newuserdata_nofinalize(L, sizeof(object_rep))
 				: lua_newuserdata(L, sizeof(object_rep));
 			assert(obj && "internal error, please report");
-			new(obj) object_rep(ptr, crep, 0, 0);
+			new(obj) object_rep(ptr, crep, no_fin ? object_rep::nofinalize : 0, 0);
 
 			// set the meta table
 			detail::getref(L, crep->metatable_ref());
@@ -1057,11 +1061,12 @@ namespace luabind { namespace detail
 			T const* ptr = &ref;
 
 			// create the struct to hold the object
-			void* obj = (crep->get_class_type() == class_rep::cpp_class)
+			const bool no_fin = (crep->get_class_type() == class_rep::cpp_class);
+			void* obj = no_fin
 				? lua_newuserdata_nofinalize(L, sizeof(object_rep))
 				: lua_newuserdata(L, sizeof(object_rep));
 			assert(obj && "internal error, please report");
-			new(obj) object_rep(const_cast<T*>(ptr), crep, object_rep::constant, nullptr);
+			new(obj) object_rep(const_cast<T*>(ptr), crep, object_rep::constant | (no_fin ? object_rep::nofinalize : 0), nullptr);
 
 			// set the meta table
 			detail::getref(L, crep->metatable_ref());
@@ -1072,8 +1077,7 @@ namespace luabind { namespace detail
 	template<>
 	struct const_ref_converter<Direction::lua_to_cpp>
 	{
-		// TODO: align!
-		char target[32];
+		alignas(std::max_align_t) char target[64];
 		void (*destructor)(void*);
 
 		const_ref_converter(): destructor(nullptr) {}
@@ -1098,11 +1102,12 @@ namespace luabind { namespace detail
 			}
 			assert(crep);
 
-			T* ptr = reinterpret_cast<T*>(crep->convert_to(LUABIND_TYPEID(T), obj, target));
+			void* storage = (sizeof(T) <= sizeof(target) && alignof(T) <= alignof(std::max_align_t)) ? target : nullptr;
+			T* ptr = reinterpret_cast<T*>(crep->convert_to(LUABIND_TYPEID(T), obj, storage));
 			// if the pointer returned points into the converter storage,
 			// we need to destruct it once the converter destructs
 			if ((void*)ptr == (void*)target) destructor = detail::destruct_only_s<T>::apply;
-			assert(!destructor || sizeof(T) <= 32);
+			assert(!destructor || sizeof(T) <= sizeof(target));
 
 			return *ptr;
 		}

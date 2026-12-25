@@ -109,6 +109,65 @@ namespace luabind { namespace detail
 		m_destructor = ptr;
 	}
 
+	namespace
+	{
+		char s_weak_instance_tables_key = 0;
+		char s_weak_dependency_tables_key = 0;
+
+		void push_weak_key_registry_table(lua_State* L, void* key)
+		{
+			lua_pushlightuserdata(L, key);
+			lua_rawget(L, LUA_REGISTRYINDEX);
+			if (!lua_istable(L, -1))
+			{
+				lua_pop(L, 1);
+				lua_newtable(L);
+				lua_newtable(L);
+				lua_pushliteral(L, "__mode");
+				lua_pushliteral(L, "k");
+				lua_rawset(L, -3);
+				lua_setmetatable(L, -2);
+				lua_pushlightuserdata(L, key);
+				lua_pushvalue(L, -2);
+				lua_rawset(L, LUA_REGISTRYINDEX);
+			}
+		}
+
+		int abs_stack_index(lua_State* L, int idx)
+		{
+			return (idx < 0 && idx > LUA_REGISTRYINDEX) ? (lua_gettop(L) + idx + 1) : idx;
+		}
+	}
+
+	bool object_rep::push_weak_lua_table(lua_State* L, int obj_index, bool create)
+	{
+		if (!create && !(m_flags & has_weak_table))
+			return false;
+
+		const int abs_obj = abs_stack_index(L, obj_index);
+		push_weak_key_registry_table(L, &s_weak_instance_tables_key);
+		lua_pushvalue(L, abs_obj);
+		lua_rawget(L, -2);
+		if (lua_istable(L, -1))
+		{
+			lua_remove(L, -2); // remove weak registry table
+			return true;
+		}
+		lua_pop(L, 1); // pop nil
+		if (!create)
+		{
+			lua_pop(L, 1); // remove weak registry table
+			return false;
+		}
+		lua_newtable(L);
+		lua_pushvalue(L, abs_obj);
+		lua_pushvalue(L, -2);
+		lua_rawset(L, -4); // weak_tbl[obj] = new_tbl
+		lua_remove(L, -2); // remove weak registry table
+		m_flags |= has_weak_table;
+		return true;
+	}
+
 	void object_rep::add_dependency(lua_State* L, int index)
 	{
 		if (!m_dependency_ref.is_valid())
@@ -121,6 +180,34 @@ namespace luabind { namespace detail
 		lua_pushvalue(L, index);
 		lua_rawseti(L, -2, m_dependency_cnt);
 		lua_pop(L, 1);
+		++m_dependency_cnt;
+	}
+
+	void object_rep::add_dependency(lua_State* L, int nurse_index, int patient_index)
+	{
+		if (!(m_flags & nofinalize))
+		{
+			add_dependency(L, patient_index);
+			return;
+		}
+
+		const int abs_nurse = abs_stack_index(L, nurse_index);
+		const int abs_patient = abs_stack_index(L, patient_index);
+
+		push_weak_key_registry_table(L, &s_weak_dependency_tables_key);
+		lua_pushvalue(L, abs_nurse);
+		lua_rawget(L, -2);
+		if (!lua_istable(L, -1))
+		{
+			lua_pop(L, 1);
+			lua_newtable(L);
+			lua_pushvalue(L, abs_nurse);
+			lua_pushvalue(L, -2);
+			lua_rawset(L, -4);
+		}
+		lua_pushvalue(L, abs_patient);
+		lua_rawseti(L, -2, m_dependency_cnt);
+		lua_pop(L, 2); // pop dep_tbl and weak_dep_tbl
 		++m_dependency_cnt;
 	}
 

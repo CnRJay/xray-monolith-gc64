@@ -56,7 +56,7 @@ namespace luabind { namespace detail {
 					constexpr size_t kOffset = (sizeof(object_rep) + kAlign - 1) & ~(kAlign - 1);
 					char* mem = static_cast<char*>(lua_newuserdata_nofinalize(L, kOffset + sizeof(T)));
 					void* copied_obj = new(mem + kOffset) T(*ptr);
-					new(mem) object_rep(copied_obj, crep, 0, nullptr);
+					new(mem) object_rep(copied_obj, crep, object_rep::nofinalize, nullptr);
 					detail::getref(L, crep->metatable_ref());
 					lua_setmetatable(L, -2);
 					return;
@@ -96,7 +96,7 @@ namespace luabind { namespace detail {
 					constexpr size_t kOffset = (sizeof(object_rep) + kAlign - 1) & ~(kAlign - 1);
 					char* mem = static_cast<char*>(lua_newuserdata_nofinalize(L, kOffset + sizeof(T)));
 					void* copied_obj = new(mem + kOffset) T(ref);
-					new(mem) object_rep(copied_obj, crep, 0, nullptr);
+					new(mem) object_rep(copied_obj, crep, object_rep::nofinalize, nullptr);
 					detail::getref(L, crep->metatable_ref());
 					lua_setmetatable(L, -2);
 					return;

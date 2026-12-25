@@ -254,7 +254,7 @@ namespace luabind
 				lua_State* L = GetFuckingLuaStateByObject(&m_obj);
 				detail::getref(L, m_key.get_ref());
 				detail::convert_to_lua_p(L, val, p);
-				lua_settable(L, -3);
+				lua_rawset(L, -3);
 				// pop table
 				lua_pop(L, 1);
 			}

@@ -51,7 +51,7 @@ namespace luabind
 		for (map_type::const_iterator i = obj->crep()->properties().begin();
 				i != obj->crep()->properties().end(); ++i)
 		{
-			ciResult.attributes[index] = i->first;
+			ciResult.attributes[index++] = i->first;
 		}
 
 		return ciResult;
