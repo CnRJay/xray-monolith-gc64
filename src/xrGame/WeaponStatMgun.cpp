@@ -160,20 +160,26 @@ void CWeaponStatMgun::ResetBoneCallbacks()
 {
 	CBoneInstance& biX = smart_cast<IKinematics*>(Visual())->LL_GetBoneInstance(m_rotate_x_bone);
 #ifdef STATIONARYMGUN_NEW
-	biX.set_callback(bctPhysics, PPhysicsShell()->GetBonesCallback(), PPhysicsShell()->get_Element(m_rotate_x_bone));
+	if (PPhysicsShell())
+		biX.set_callback(bctPhysics, PPhysicsShell()->GetBonesCallback(), PPhysicsShell()->get_Element(m_rotate_x_bone));
+	else
+		biX.reset_callback();
 #else
 	biX.reset_callback();
 #endif
 
 	CBoneInstance& biY = smart_cast<IKinematics*>(Visual())->LL_GetBoneInstance(m_rotate_y_bone);
 #ifdef STATIONARYMGUN_NEW
-	biY.set_callback(bctPhysics, PPhysicsShell()->GetBonesCallback(), PPhysicsShell()->get_Element(m_rotate_y_bone));
+	if (PPhysicsShell())
+		biY.set_callback(bctPhysics, PPhysicsShell()->GetBonesCallback(), PPhysicsShell()->get_Element(m_rotate_y_bone));
+	else
+		biY.reset_callback();
 #else
 	biY.reset_callback();
 #endif
 
 #ifdef STATIONARYMGUN_NEW
-	biX.mTransform.mulB_43(Fmatrix().rotateY(-m_cur_x_rot));
+	biX.mTransform.mulB_43(Fmatrix().rotateX(-m_cur_x_rot));
 	biY.mTransform.mulB_43(Fmatrix().rotateY(-m_cur_y_rot));
 #endif
 	//m_pPhysicsShell->EnabledCallbacks(TRUE);

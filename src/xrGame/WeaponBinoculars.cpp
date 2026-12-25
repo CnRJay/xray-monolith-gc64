@@ -13,12 +13,12 @@
 BOOL binoculars_dynamic_zoom_check = FALSE;
 BOOL useNewZoomDeltaAlgorithm = FALSE;
 extern float n_zoom_step_count;
-float czoom;
 
 CWeaponBinoculars::CWeaponBinoculars()
 {
 	m_binoc_vision = NULL;
 	m_bVision = false;
+	m_fSavedZoomFactor = 0.f;
 }
 
 CWeaponBinoculars::~CWeaponBinoculars()
@@ -34,6 +34,7 @@ void CWeaponBinoculars::Load(LPCSTR section)
 	m_sounds.LoadSound(section, "snd_zoomin", "sndZoomIn", false, SOUND_TYPE_ITEM_USING);
 	m_sounds.LoadSound(section, "snd_zoomout", "sndZoomOut", false, SOUND_TYPE_ITEM_USING);
 	m_bVision = !!pSettings->r_bool(section, "vision_present");
+	m_fSavedZoomFactor = m_zoom_params.m_fScopeZoomFactor;
 }
 
 bool CWeaponBinoculars::NeedBlendAnm()
@@ -79,7 +80,7 @@ void CWeaponBinoculars::OnZoomIn()
 		}
 	}
 	inherited::OnZoomIn();
-    SetZoomFactor(czoom);
+    SetZoomFactor(m_fSavedZoomFactor > 0.f ? m_fSavedZoomFactor : m_zoom_params.m_fScopeZoomFactor);
 }
 
 void CWeaponBinoculars::OnZoomOut()
@@ -99,7 +100,7 @@ void CWeaponBinoculars::OnZoomOut()
 
 BOOL CWeaponBinoculars::net_Spawn(CSE_Abstract* DC)
 {
-    czoom = CWeaponBinoculars::m_zoom_params.m_fScopeZoomFactor;
+    m_fSavedZoomFactor = CWeaponBinoculars::m_zoom_params.m_fScopeZoomFactor;
 	return inherited::net_Spawn(DC);
 }
 
@@ -187,7 +188,7 @@ void CWeaponBinoculars::ZoomInc()
 
 	float delta, min_zoom_factor;
 	if (zoomFlags.test(NEW_ZOOM)) {
-		newGetZoomData(m_zoom_params.m_fScopeZoomFactor, m_zoom_params.m_fZoomStepCount, delta, min_zoom_factor, czoom);
+		newGetZoomData(m_zoom_params.m_fScopeZoomFactor, m_zoom_params.m_fZoomStepCount, delta, min_zoom_factor, m_fSavedZoomFactor);
 	} else {
 		GetZoomData(m_zoom_params.m_fScopeZoomFactor, m_zoom_params.m_fZoomStepCount, m_zoom_params.m_fMinBaseZoomFactor, delta, min_zoom_factor);
 	}
@@ -202,7 +203,7 @@ void CWeaponBinoculars::ZoomInc()
 		m_zoom_params.m_fZoomTargetFactor = f; // UpdateCL eases the current factor toward it
 	else
 		SetZoomFactor(f);
-	czoom = f;
+	m_fSavedZoomFactor = f;
 }
 
 void CWeaponBinoculars::ZoomDec()
@@ -214,7 +215,7 @@ void CWeaponBinoculars::ZoomDec()
 
 	float delta, min_zoom_factor;
 	if (zoomFlags.test(NEW_ZOOM)) {
-		newGetZoomData(m_zoom_params.m_fScopeZoomFactor, m_zoom_params.m_fZoomStepCount, delta, min_zoom_factor, czoom);
+		newGetZoomData(m_zoom_params.m_fScopeZoomFactor, m_zoom_params.m_fZoomStepCount, delta, min_zoom_factor, m_fSavedZoomFactor);
 	} else {
 		GetZoomData(m_zoom_params.m_fScopeZoomFactor, m_zoom_params.m_fZoomStepCount, m_zoom_params.m_fMinBaseZoomFactor, delta, min_zoom_factor);
 	}
@@ -229,7 +230,7 @@ void CWeaponBinoculars::ZoomDec()
 		m_zoom_params.m_fZoomTargetFactor = f;
 	else
 		SetZoomFactor(f);
-	czoom = f;
+	m_fSavedZoomFactor = f;
 }
 
 void CWeaponBinoculars::save(NET_Packet& output_packet)

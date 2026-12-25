@@ -280,6 +280,9 @@ float CWeaponAmmo::Weight() const
 
 u32 CWeaponAmmo::Cost() const
 {
+	if (m_boxSize == 0)
+		return 0;
+
 	u32 res = inherited::Cost();
 
 	res = iFloor(res * (float)m_boxCurr / (float)m_boxSize + 0.5f);

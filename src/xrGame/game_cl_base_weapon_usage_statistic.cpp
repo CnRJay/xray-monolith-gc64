@@ -301,7 +301,8 @@ void bone_table::net_load(NET_Packet* P)
 		s16 tmp_bone_id;
 		P->r_stringZ(tmp_string);
 		P->r_s16(tmp_bone_id);
-		m_data.push_back(std::make_pair(tmp_string, tmp_bone_id));
+		if (m_data.size() < m_data.capacity())
+			m_data.push_back(std::make_pair(tmp_string, tmp_bone_id));
 	}
 }
 
@@ -858,6 +859,8 @@ void WeaponUsageStatistic::OnExplosionKill(game_PlayerState* ps, const SHit& hit
 	Player_Statistic& PlayerStatKiller = *(FindPlayer(killerPS->getName()));
 
 	CObject* weapon_object = Level().Objects.net_Find(hit.weaponID);
+	if (!weapon_object)
+		return;
 	WEAPON_STATS_it WeaponIt = PlayerStatKiller.FindPlayersWeapon(weapon_object->cNameSect().c_str());
 	++WeaponIt->m_dwHitsScored;
 	++WeaponIt->m_dwKillsScored;

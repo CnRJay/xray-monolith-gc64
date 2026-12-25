@@ -296,7 +296,7 @@ SStmBarrel *CWeaponStatMgun::Barrel(LPCSTR name)
 {
     if (name == nullptr)
         return nullptr;
-    for (auto i : m_barrels)
+    for (auto& i : m_barrels)
     {
         if (strcmp(i.Name(), name) == 0)
         {
@@ -309,6 +309,6 @@ SStmBarrel *CWeaponStatMgun::Barrel(LPCSTR name)
 float CWeaponStatMgun::BarrelRPM(LPCSTR name)
 {
     SStmBarrel *brl = Barrel(name);
-    return (brl) ? brl->fOneShotTime * 60.0F : 0.0F;
+    return (brl && brl->fOneShotTime > EPS) ? (60.0F / brl->fOneShotTime) : 0.0F;
 }
 #endif

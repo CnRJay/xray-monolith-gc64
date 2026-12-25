@@ -86,7 +86,13 @@ BOOL CWeaponMagazinedWGrenade::net_Spawn(CSE_Abstract* DC)
 	iAmmoElapsed2 = weapon->a_elapsed_grenades.grenades_count;
 	m_ammoType2 = weapon->a_elapsed_grenades.grenades_type;
 
-	m_DefaultCartridge2.Load(m_ammoTypes2[m_ammoType2].c_str(), m_ammoType2);
+	if (!m_ammoTypes2.empty())
+	{
+		if (m_ammoType2 >= m_ammoTypes2.size() || !m_ammoTypes2[m_ammoType2].c_str())
+			m_ammoType2 = 0;
+		if (m_ammoTypes2[m_ammoType2].c_str())
+			m_DefaultCartridge2.Load(m_ammoTypes2[m_ammoType2].c_str(), m_ammoType2);
+	}
 
 	if (!IsGameTypeSingle())
 	{
@@ -240,7 +246,7 @@ void CWeaponMagazinedWGrenade::PerformSwitchGL()
 	m_magazine.swap(m_magazine2);
 	iAmmoElapsed = (int)m_magazine.size();
 
-	if (m_bGrenadeMode && !getRocketCount())
+	if (m_bGrenadeMode && IsGrenadeLauncherAttached() && iAmmoElapsed > 0 && !getRocketCount() && m_ammoType < m_ammoTypes.size())
 	{
 		shared_str fake_grenade_name = pSettings->r_string(m_ammoTypes[m_ammoType].c_str(), "fake_grenade_name");
 
@@ -252,7 +258,8 @@ void CWeaponMagazinedWGrenade::PerformSwitchGL()
 
 void CWeaponMagazinedWGrenade::SetAmmoElapsed2(int ammo_count)
 {
-	iAmmoElapsed2 = ammo_count;
+	clamp(ammo_count, 0, 255);
+	iAmmoElapsed2 = u8(ammo_count);
 
 	u32 uAmmo = u32(iAmmoElapsed2);
 
@@ -260,10 +267,17 @@ void CWeaponMagazinedWGrenade::SetAmmoElapsed2(int ammo_count)
 	{
 		if (uAmmo > m_magazine2.size())
 		{
-			CCartridge l_cartridge;
-			l_cartridge.Load(m_ammoTypes2[m_ammoType2].c_str(), m_ammoType2, m_APk);
-			while (uAmmo > m_magazine2.size())
-				m_magazine2.push_back(l_cartridge);
+			if (m_ammoType2 < m_ammoTypes2.size() && m_ammoTypes2[m_ammoType2].c_str())
+			{
+				CCartridge l_cartridge;
+				l_cartridge.Load(m_ammoTypes2[m_ammoType2].c_str(), m_ammoType2, m_APk);
+				while (uAmmo > m_magazine2.size())
+					m_magazine2.push_back(l_cartridge);
+			}
+			else
+			{
+				iAmmoElapsed2 = u8(std::min<size_t>(m_magazine2.size(), 255));
+			}
 		}
 		else
 		{
@@ -408,7 +422,7 @@ void CWeaponMagazinedWGrenade::LaunchGrenade()
 		if (E)
 		{
 			CInventoryOwner* io = smart_cast<CInventoryOwner*>(H_Parent());
-			if (NULL == io->inventory().ActiveItem())
+			if (!io || NULL == io->inventory().ActiveItem())
 			{
 				Log("current_state", GetState());
 				Log("next_state", GetNextState());
@@ -1039,17 +1053,25 @@ void CWeaponMagazinedWGrenade::load(IReader& input_packet)
 	u32 sz;
 	load_data(sz, input_packet);
 
-	CCartridge l_cartridge;
-	l_cartridge.Load(m_ammoTypes2[m_ammoType2].c_str(), m_ammoType2);
+	if (sz > 0xffff)
+	{
+		Msg("![%s] ERROR: CWeaponMagazinedWGrenade::load: current magazine size %zu for underbarrel is too big, truncate to 1", Name(), sz);
+		sz = 1;
+	}
 
-    if (sz > 0xffff)
-    {
-        Msg("![%s] ERROR: CWeaponMagazinedWGrenade::load: current magazine size %zu for underbarrel is too big, truncate to 1", Name(), sz);
-        sz = 1;
-    }
+	if (!m_ammoTypes2.empty())
+	{
+		if (m_ammoType2 >= m_ammoTypes2.size() || !m_ammoTypes2[m_ammoType2].c_str())
+			m_ammoType2 = 0;
+		if (m_ammoTypes2[m_ammoType2].c_str())
+		{
+			CCartridge l_cartridge;
+			l_cartridge.Load(m_ammoTypes2[m_ammoType2].c_str(), m_ammoType2);
 
-	while (sz > m_magazine2.size())
-		m_magazine2.push_back(l_cartridge);
+			while (sz > m_magazine2.size())
+				m_magazine2.push_back(l_cartridge);
+		}
+	}
 }
 
 void CWeaponMagazinedWGrenade::net_Export(NET_Packet& P)
@@ -1128,7 +1150,7 @@ bool CWeaponMagazinedWGrenade::install_upgrade_ammo_class(LPCSTR section, bool t
 	}
 	result |= result2;
 
-	return result2;
+	return result;
 }
 
 bool CWeaponMagazinedWGrenade::install_upgrade_impl(LPCSTR section, bool test)
@@ -1268,17 +1290,27 @@ bool CWeaponMagazinedWGrenade::GetBriefInfo(II_BriefInfo& info)
 		//-Alundaio
 	}
 
-	if (ae != 0 && m_magazine.size() != 0)
+	if (m_ammoTypes.empty())
+	{
+		info.name._set("");
+		info.icon._set("");
+	}
+	else if (ae != 0 && m_magazine.size() != 0 && m_magazine.back().m_LocalAmmoType < m_ammoTypes.size())
 	{
 		LPCSTR ammo_type = m_ammoTypes[m_magazine.back().m_LocalAmmoType].c_str();
 		info.name._set(CStringTable().translate(pSettings->r_string(ammo_type, "inv_name_short")));
 		info.icon._set(ammo_type);
 	}
-	else
+	else if (m_ammoType < m_ammoTypes.size())
 	{
 		LPCSTR ammo_type = m_ammoTypes[m_ammoType].c_str();
 		info.name._set(CStringTable().translate(pSettings->r_string(ammo_type, "inv_name_short")));
 		info.icon._set(ammo_type);
+	}
+	else
+	{
+		info.name._set("");
+		info.icon._set("");
 	}
 
 	if (!IsGrenadeLauncherAttached())

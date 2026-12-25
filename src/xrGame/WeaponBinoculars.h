@@ -47,6 +47,7 @@ public:
 	virtual bool GetBriefInfo(II_BriefInfo& info);
 protected:
 	CUIBinocularsVision* m_binoc_vision;
+	float m_fSavedZoomFactor;
 
 DECLARE_SCRIPT_REGISTER_FUNCTION
 };

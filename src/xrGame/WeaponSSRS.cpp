@@ -90,9 +90,12 @@ void CWeaponSSRS::OnEvent(NET_Packet& P, u16 type)
 		{
 			P.r_object_id(id);
 			inheritedRL::AttachRocket(id, this);
-			xr_vector<shared_str>::iterator it = std::find(m_pendingRockets.begin(), m_pendingRockets.end(), getCurrentRocket()->cNameSect());
-			if (it != m_pendingRockets.end())
-				m_pendingRockets.erase(it);
+			if (CCustomRocket* rocket = getCurrentRocket())
+			{
+				xr_vector<shared_str>::iterator it = std::find(m_pendingRockets.begin(), m_pendingRockets.end(), rocket->cNameSect());
+				if (it != m_pendingRockets.end())
+					m_pendingRockets.erase(it);
+			}
 		}
 		break;
 	case GE_OWNERSHIP_REJECT:
@@ -486,7 +489,7 @@ void CWeaponSSRS::state_Fire(float dt)
 		}
 
 		CInventoryOwner* io = smart_cast<CInventoryOwner*>(H_Parent());
-		if (NULL == io->inventory().ActiveItem())
+		if (!io || NULL == io->inventory().ActiveItem())
 		{
 			Log("current_state", GetState());
 			Log("next_state", GetNextState());
@@ -543,7 +546,7 @@ void CWeaponSSRS::state_Fire(float dt)
 			if (E)
 			{
 				CInventoryOwner* io = smart_cast<CInventoryOwner*>(H_Parent());
-				if (NULL == io->inventory().ActiveItem())
+				if (!io || NULL == io->inventory().ActiveItem())
 				{
 					Log("current_state", GetState());
 					Log("next_state", GetNextState());

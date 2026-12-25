@@ -70,7 +70,7 @@ void CWeaponRG6::FireStart()
 		if (E)
 		{
 			CInventoryOwner* io = smart_cast<CInventoryOwner*>(H_Parent());
-			if (NULL == io->inventory().ActiveItem())
+			if (!io || NULL == io->inventory().ActiveItem())
 			{
 				Log("current_state", GetState());
 				Log("next_state", GetNextState());
@@ -154,13 +154,17 @@ void CWeaponRG6::FireStart()
 
 u8 CWeaponRG6::AddCartridge(u8 cnt)
 {
+	const int before = iAmmoElapsed;
 	u8 t = inheritedSG::AddCartridge(cnt);
-	u8 k = cnt - t;
-	shared_str fake_grenade_name = pSettings->r_string(m_ammoTypes[m_ammoType].c_str(), "fake_grenade_name");
-	while (k)
+	int added = iAmmoElapsed - before;
+	if (added > 0 && m_ammoType < m_ammoTypes.size())
 	{
-		--k;
-		inheritedRL::SpawnRocket(*fake_grenade_name, this);
+		shared_str fake_grenade_name = pSettings->r_string(m_ammoTypes[m_ammoType].c_str(), "fake_grenade_name");
+		while (added > 0)
+		{
+			--added;
+			inheritedRL::SpawnRocket(*fake_grenade_name, this);
+		}
 	}
 	return t;
 }

@@ -394,9 +394,9 @@ float CWeaponStatMgun::GetFireDispersion(float cartridge_k, bool for_crosshair)
 	{
 		fire_disp += (OwnerActor()->GetWeaponAccuracyStm() * fireDispersionOwnerScale);
 	}
-	else if (Owner())
+	else if (CAI_Stalker* stalker = Owner() ? Owner()->cast_stalker() : nullptr)
 	{
-		fire_disp += (Owner()->cast_stalker()->GetWeaponAccuracy() * fireDispersionOwnerScale);
+		fire_disp += (stalker->GetWeaponAccuracy() * fireDispersionOwnerScale);
 	}
 	return fire_disp;
 }
@@ -638,13 +638,20 @@ void CWeaponStatMgun::ReloadMagazine()
 			BarrelAmmoElapsedCorrecting();
 			return;
 		}
-		m_pCurrentAmmo = smart_cast<CWeaponAmmo *>(GetInventory()->GetAny(tmp_sect_name));
+		CInventory* inv = GetInventory();
+		if (!inv)
+		{
+			UpdateBulletVisibility(iAmmoElapsed);
+			BarrelAmmoElapsedCorrecting();
+			return;
+		}
+		m_pCurrentAmmo = smart_cast<CWeaponAmmo *>(inv->GetAny(tmp_sect_name));
 		if (!m_pCurrentAmmo && !m_bLockType && iAmmoElapsed == 0)
 		{
 			/* Try to switch to another ammo type if current ammo is out. */
 			for (u8 i = 0; i < u8(m_ammoTypes.size()); ++i)
 			{
-				m_pCurrentAmmo = smart_cast<CWeaponAmmo *>(GetInventory()->GetAny(m_ammoTypes[i].c_str()));
+				m_pCurrentAmmo = smart_cast<CWeaponAmmo *>(inv->GetAny(m_ammoTypes[i].c_str()));
 				if (m_pCurrentAmmo)
 				{
 					m_ammoType = i;
@@ -752,9 +759,12 @@ void CWeaponStatMgun::UnloadMagazine(bool spawn_ammo)
 
 u16 CWeaponStatMgun::AddCartridge(u16 cnt)
 {
-	if (iAmmoElapsed >= iMagazineSize)
+	if (iAmmoElapsed >= iMagazineSize || m_ammoTypes.empty() || m_ammoType >= m_ammoTypes.size())
 		return 0;
-	m_pCurrentAmmo = smart_cast<CWeaponAmmo *>(GetInventory()->GetAny(m_ammoTypes[m_ammoType].c_str()));
+	CInventory* inv = GetInventory();
+	if (IsReloadConsume() && !inv)
+		return cnt;
+	m_pCurrentAmmo = inv ? smart_cast<CWeaponAmmo *>(inv->GetAny(m_ammoTypes[m_ammoType].c_str())) : nullptr;
 	if (m_DefaultCartridge.m_LocalAmmoType != m_ammoType)
 	{
 		m_DefaultCartridge.Load(m_ammoTypes[m_ammoType].c_str(), m_ammoType);
@@ -762,7 +772,7 @@ u16 CWeaponStatMgun::AddCartridge(u16 cnt)
 	CCartridge l_cartridge = m_DefaultCartridge;
 	while (cnt)
 	{
-		if (IsReloadConsume() && !m_pCurrentAmmo->Get(l_cartridge))
+		if (IsReloadConsume() && (!m_pCurrentAmmo || !m_pCurrentAmmo->Get(l_cartridge)))
 		{
 			break;
 		}
@@ -920,7 +930,7 @@ bool CWeaponStatMgun::GetBriefInfo(II_BriefInfo &info)
 
 void CWeaponStatMgun::SetNextAmmoTypeOnReload(u8 ammo_type)
 {
-	if (ammo_type == SStmNextAmmoTypeOnReload::undefined)
+	if (ammo_type == SStmNextAmmoTypeOnReload::undefined || m_ammoTypes.empty())
 	{
 		m_next_ammoType_on_reload.reset();
 		return;
