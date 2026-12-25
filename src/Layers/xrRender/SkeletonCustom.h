@@ -27,6 +27,8 @@ class CSkeletonWallmark : public intrusive_base // 4+4+4+12+4+16+16 = 60 + 4 = 6
 	Fvector3 m_ContactPoint; // 12		model space
 	float m_fTimeStart; // 4
 	float m_fTimeEnd; // 4
+	Fmatrix m_rt_xform = Fidentity;
+	bool m_rt_xform_valid = false;
 public:
 #ifdef DEBUG
 	u32					used_in_render;	
@@ -48,6 +50,11 @@ public:
 	CSkeletonWallmark(CKinematics* p, const Fmatrix* m, ref_shader s, const Fvector& cp, float ts, float te):
 		m_Parent(p), m_XForm(m), m_Shader(s), m_fTimeStart(ts), m_ContactPoint(cp), m_fTimeEnd(te)
 	{
+		if (m)
+		{
+			m_rt_xform = *m;
+			m_rt_xform_valid = true;
+		}
 #ifdef DEBUG
 						used_in_render = u32(-1);
 #endif
@@ -71,6 +78,18 @@ public:
 	IC float TimeStart() { return m_fTimeStart; }
 	IC float TimeEnd() { return m_fTimeEnd; }
 	IC const Fmatrix* XFORM() { return m_XForm; }
+	IC void SnapshotXFormForRT()
+	{
+		if (m_XForm)
+		{
+			m_rt_xform = *m_XForm;
+			m_rt_xform_valid = true;
+		}
+	}
+	IC const Fmatrix& RenderXForm() const
+	{
+		return (CRenderThread::IsOnRenderThread() && m_rt_xform_valid) ? m_rt_xform : *m_XForm;
+	}
 	IC const Fvector3& ContactPoint() { return m_ContactPoint; }
 	IC ref_shader Shader() { return m_Shader; }
 };

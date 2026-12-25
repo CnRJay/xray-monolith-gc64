@@ -146,7 +146,6 @@ void CKinematics::CalculateBones(BOOL bForceExact)
 	// Run track updates outside UCalc_Mutex so animation callbacks never execute while holding it.
 	OnCalculateBones();
 
-	UpdateCallback update_cb = nullptr;
 	{
 		xrCriticalSectionGuard g(UCalc_Mutex);
 		if (RDEVICE.dwTimeGlobal == UCalc_Time) return; // another thread finished it while we waited
@@ -202,11 +201,16 @@ void CKinematics::CalculateBones(BOOL bForceExact)
 		else
 			UCalc_ThisFrame = false;
 
+		// Keep UCalc_Mutex held and UCalc_Busy set across Update_Callback (e.g., IKVisualCallback)
+		// so concurrent threads never observe half-mutated bone transforms or stack-local bone
+		// callbacks. Same-thread re-entry succeeds via recursive CRITICAL_SECTION, and s_calc_depth
+		// prevents cross-skeleton AB-BA waits.
+		if (Update_Callback)
+			Update_Callback(this);
+
 		UCalc_Busy = false;
 		--s_calc_depth;
-		update_cb = Update_Callback;
 	}
-	if (update_cb) update_cb(this);
 }
 
 #ifdef DEBUG

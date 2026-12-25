@@ -456,6 +456,14 @@ void CWallmarksEngine::UpdateWallmarks()
             ),
             slot->skeleton_items.end()
         );
+        for (intrusive_ptr<CSkeletonWallmark>& wm : slot->skeleton_items)
+        {
+            if (!wm)
+                continue;
+            wm->SnapshotXFormForRT();
+            if (g_rt_bone_arena.active && wm->Parent())
+                wm->Parent()->SnapshotBonesForRT();
+        }
     }
 }
 
