@@ -40,6 +40,7 @@ extern BOOL g_ai_move_to_cover_run;
 #include "stalker_animation_manager.h"
 #include "hit_memory_manager.h"
 #include "level_path_manager.h"
+#include "restricted_object.h"
 
 #define DISABLE_COVER_BEFORE_DETOUR
 
@@ -147,11 +148,21 @@ void CStalkerActionMakeItemKilling::initialize()
 	object().sight().add_action(eSightActionTypeWatchItem,
 	                            xr_new<CSightControlAction>(
 		                            1.f, 3000, CSightAction(SightManager::eSightTypePathDirection)));
-	object().sight().add_action(eSightActionTypeWatchEnemy,
-	                            xr_new<CSightControlAction>(
-		                            1.f, 3000, CSightAction(SightManager::eSightTypePosition,
-		                                                    object().known_enemy_position(
-			                                                    object().memory().enemy().selected()), false)));
+	const CEntityAlive* enemy = object().memory().enemy().selected();
+	if (enemy)
+	{
+		object().sight().add_action(eSightActionTypeWatchEnemy,
+		                            xr_new<CSightControlAction>(
+			                            1.f, 3000, CSightAction(SightManager::eSightTypePosition,
+			                                                    object().known_enemy_position(enemy), false)));
+	}
+	else
+	{
+		object().sight().add_action(eSightActionTypeWatchEnemy,
+		                            xr_new<CSightControlAction>(
+			                            1.f, 3000, CSightAction(SightManager::eSightTypePosition,
+			                                                    object().Position(), false)));
+	}
 
 	object().movement().set_mental_state(eMentalStateDanger);
 }
@@ -193,8 +204,8 @@ void CStalkerActionMakeItemKilling::execute()
 	object().movement().set_body_state(eBodyStateStand);
 #endif
 	object().movement().set_movement_type(eMovementTypeWalk);
-	object().sight().action(eSightActionTypeWatchEnemy).set_vector3d(
-		object().known_enemy_position(object().memory().enemy().selected()));
+	if (const CEntityAlive* enemy = object().memory().enemy().selected())
+		object().sight().action(eSightActionTypeWatchEnemy).set_vector3d(object().known_enemy_position(enemy));
 	object().set_goal(eObjectActionIdle);
 }
 
@@ -626,7 +637,10 @@ void CStalkerActionTakeCover::execute()
 					stack_pos.mad(teammate_pos, teammate_dir, -1.2f);
 					
 					u32 target_vertex_id = ai().level_graph().vertex_id(stack_pos);
-					if (ai().level_graph().valid_vertex_id(target_vertex_id) && ai().level_graph().is_accessible(target_vertex_id)) {
+					if (ai().level_graph().valid_vertex_id(target_vertex_id) &&
+					    ai().level_graph().is_accessible(target_vertex_id) &&
+					    object().movement().restrictions().accessible(target_vertex_id) &&
+					    object().movement().restrictions().accessible(stack_pos)) {
 						object().movement().set_level_dest_vertex(target_vertex_id);
 						object().movement().set_desired_position(&stack_pos);
 						teammate_cover_found = true;
@@ -1202,14 +1216,16 @@ void CStalkerActionHideFromGrenade::execute()
 		}
 	}
 
-#ifdef COMBAT_BODY_STATE_OVERRIDE
-	EWorldOperators wo = eWorldOperatorHideFromGrenade;
-	EBodyState body_state = eBodyStateCrouch;
-	object().movement().set_body_state(object().movement().body_state_combat_override(wo, body_state));
-#else
 	if (object().movement().path_completed())
+	{
+#ifdef COMBAT_BODY_STATE_OVERRIDE
+		EWorldOperators wo = eWorldOperatorHideFromGrenade;
+		EBodyState body_state = eBodyStateCrouch;
+		object().movement().set_body_state(object().movement().body_state_combat_override(wo, body_state));
+#else
 		object().movement().set_body_state(eBodyStateCrouch);
 #endif
+	}
 }
 
 void CStalkerActionHideFromGrenade::finalize()
@@ -1591,7 +1607,7 @@ void CStalkerCombatActionThrowGrenade::execute()
 	Fvector const enemy_direction = Fvector().sub(enemy_position, object().Position()).normalize_safe();
 	Fvector const head_direction = Fvector().setHP(-object().movement().m_head.current.yaw,
 	                                               -object().movement().m_head.current.pitch);
-	float const cos_alpha = head_direction.dotproduct(enemy_direction);
+	float const cos_alpha = clampr(head_direction.dotproduct(enemy_direction), -1.f, 1.f);
 
 	if (_abs(acosf(cos_alpha)) >= PI_DIV_8)
 		return;

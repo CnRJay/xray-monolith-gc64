@@ -203,6 +203,11 @@ void stalker_movement_manager_smart_cover::reach_enter_location(u32 const& time_
 	m_target.cover()->object().XFORM().transform_tiny(position, current_transition().animation().position());
 
 	u32 level_vertex_id = ai().level_graph().vertex(u32(-1), position);
+	if (!ai().level_graph().valid_vertex_id(level_vertex_id))
+	{
+		set_nearest_accessible_position();
+		return;
+	}
 	if (!accessible(level_vertex_id) || !accessible(position))
 	{
 		if (!ai().level_graph().inside(level_vertex_id, position))
@@ -213,6 +218,11 @@ void stalker_movement_manager_smart_cover::reach_enter_location(u32 const& time_
 		if (!restrictions().accessible(position))
 		{
 			level_vertex_id = restrictions().accessible_nearest(Fvector().set(position), position);
+			if (!ai().level_graph().valid_vertex_id(level_vertex_id))
+			{
+				set_nearest_accessible_position();
+				return;
+			}
 			VERIFY(restrictions().accessible(level_vertex_id));
 			VERIFY(restrictions().accessible(position));
 		}
@@ -222,6 +232,11 @@ void stalker_movement_manager_smart_cover::reach_enter_location(u32 const& time_
 			{
 				level_vertex_id = restrictions().accessible_nearest(ai().level_graph().vertex_position(level_vertex_id),
 				                                                    position);
+				if (!ai().level_graph().valid_vertex_id(level_vertex_id))
+				{
+					set_nearest_accessible_position();
+					return;
+				}
 				VERIFY(restrictions().accessible(level_vertex_id));
 				VERIFY(restrictions().accessible(position));
 			}

@@ -163,11 +163,13 @@ void stalker_movement_manager_obstacles::move_along_path_impl(CPHMovementControl
 	const bool static_due = (m_last_static_obstacle_update_time == 0) ||
 		(now - m_last_static_obstacle_update_time >= 150u) ||
 		(cur_pos.distance_to_sqr(m_last_static_obstacle_pos) >= 0.25f);
+	bool static_rebuild = false;
 	if (static_due)
 	{
 		m_last_static_obstacle_update_time = now;
 		m_last_static_obstacle_pos = cur_pos;
 		m_static_obstacles.update();
+		static_rebuild = m_static_obstacles.need_path_to_rebuild();
 	}
 
 	if (
@@ -176,7 +178,7 @@ void stalker_movement_manager_obstacles::move_along_path_impl(CPHMovementControl
 			m_dynamic_obstacles.need_path_to_rebuild()
 		) ||
 #endif // MASTER_GOLD
-		m_static_obstacles.need_path_to_rebuild())
+		static_rebuild)
 		rebuild_path();
 
 	inherited::move_along_path(movement_control, dest_position, time_delta);

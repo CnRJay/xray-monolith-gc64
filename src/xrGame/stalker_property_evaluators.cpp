@@ -411,6 +411,9 @@ CStalkerPropertyEvaluatorPlayerOnThePath::CStalkerPropertyEvaluatorPlayerOnThePa
 
 _value_type CStalkerPropertyEvaluatorPlayerOnThePath::evaluate()
 {
+	if (!Actor())
+		return (false);
+
 	const CEntityAlive* enemy = object().memory().enemy().selected();
 	if (!enemy)
 		return (false);

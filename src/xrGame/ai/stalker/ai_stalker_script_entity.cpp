@@ -210,7 +210,7 @@ bool CAI_Stalker::bfAssignObject(CScriptEntityAction* tpEntityAction)
 			CObjectHandler::set_goal(eObjectActionFire2, l_tpInventoryItem);
 			//			if (!l_tpWeapon)
 			//				return	((l_tObjectAction.m_bCompleted = true) == false);
-			if (inventory().ActiveItem())
+			if (inventory().ActiveItem() && l_tpWeapon)
 			{
 				if (l_tpWeapon->GetAmmoElapsed())
 				{

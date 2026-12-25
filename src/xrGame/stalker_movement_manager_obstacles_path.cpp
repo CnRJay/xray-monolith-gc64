@@ -169,11 +169,15 @@ void stalker_movement_manager_obstacles::build_level_path(bool separate_compute)
 #ifndef MASTER_GOLD
 				Msg					("! level_path().failed() during navigation");
 #endif // #ifndef MASTER_GOLD
+				m_static_obstacles.on_before_query();
 				break;
 			}
 		}
 		if (++obstacle_iterations >= kMaxObstacleIterations)
+		{
+			m_static_obstacles.on_before_query();
 			break;
+		}
 	}
 	while (!simulate_path_navigation());
 

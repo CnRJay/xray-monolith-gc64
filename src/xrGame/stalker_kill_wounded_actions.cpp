@@ -325,14 +325,24 @@ void CStalkerActionKillWounded::execute()
 	// when it plays animation inside another object
 	// therefore we should use this ugly workaround
 	// and hit enemy virtually
+	CInventoryItem* wpn = weapon_to_kill(&object());
+	if (!wpn)
+		wpn = object().inventory().ActiveItem();
+	if (!wpn)
+		return;
+
+	IKinematics* enemy_kinematics = (const_cast<CEntityAlive*>(enemy))->Visual()
+		? smart_cast<IKinematics*>((const_cast<CEntityAlive*>(enemy))->Visual())
+		: nullptr;
+
 	NET_Packet P;
 	SHit HS;
 	HS.GenHeader(GE_HIT, enemy->ID());
 	HS.whoID = object().ID();
-	HS.weaponID = weapon_to_kill(&object())->object().ID();
+	HS.weaponID = wpn->object().ID();
 	HS.dir = Fvector().set(0.f, 0.f, 1.f);
 	HS.power = 1.f;
-	HS.boneID = smart_cast<IKinematics*>((const_cast<CEntityAlive*>(enemy))->Visual())->LL_GetBoneRoot();
+	HS.boneID = enemy_kinematics ? enemy_kinematics->LL_GetBoneRoot() : BI_NONE;
 	HS.p_in_bone_space = Fvector().set(0.f, 0.f, 0.f);
 	HS.impulse = 1.f;
 	HS.hit_type = ALife::eHitTypeWound;

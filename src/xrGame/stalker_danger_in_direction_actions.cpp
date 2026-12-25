@@ -343,6 +343,12 @@ void CStalkerActionDangerInDirectionDetour::execute()
 void CStalkerActionDangerInDirectionDetour::finalize()
 {
 	inherited::finalize();
+
+	if (object().g_Alive())
+	{
+		if (CAgentManager* mgr = object().get_agent_manager())
+			mgr->member().member(&object()).detour(false);
+	}
 }
 
 //////////////////////////////////////////////////////////////////////////

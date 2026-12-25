@@ -185,6 +185,10 @@ stalker_movement_manager_smart_cover::transition_action const& stalker_movement_
 
 	transition_action const* result = 0;
 	float min_distance_sqr = flt_max;
+	transition_action const* fallback_result = 0;
+	Fvector fallback_position = position;
+	u32 fallback_vertex_id = u32(-1);
+	float fallback_distance_sqr = flt_max;
 
 	EBodyState result_body_state = eBodyStateDummy;
 	Fmatrix const& transform = cover.object().XFORM();
@@ -203,6 +207,15 @@ stalker_movement_manager_smart_cover::transition_action const& stalker_movement_
 			Fvector action_position;
 			transform.transform_tiny(action_position, (*I)->position());
 			float const distance_sqr = action_position.distance_to_sqr(position);
+			if (distance_sqr < fallback_distance_sqr)
+			{
+				fallback_distance_sqr = distance_sqr;
+				fallback_result = *i;
+				fallback_position = action_position;
+				fallback_vertex_id = ai().level_graph().valid_vertex_position(action_position)
+					? ai().level_graph().vertex_id(action_position)
+					: u32(-1);
+			}
 			if (distance_sqr > min_distance_sqr)
 				continue;
 
@@ -233,6 +246,27 @@ stalker_movement_manager_smart_cover::transition_action const& stalker_movement_
 			result = *i;
 			result_position = action_position;
 			result_vertex_id = vertex_id;
+		}
+	}
+
+	if (!result)
+	{
+		if (fallback_result)
+		{
+			result = fallback_result;
+			result_position = fallback_position;
+			result_vertex_id = fallback_vertex_id;
+		}
+		else if (!actions.empty())
+		{
+			result = actions.front();
+			if (!result->animations().empty())
+			{
+				transform.transform_tiny(result_position, result->animations().front()->position());
+				result_vertex_id = ai().level_graph().valid_vertex_position(result_position)
+					? ai().level_graph().vertex_id(result_position)
+					: u32(-1);
+			}
 		}
 	}
 

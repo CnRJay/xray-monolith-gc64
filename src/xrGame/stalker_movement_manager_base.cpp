@@ -844,7 +844,7 @@ IC float distance_to_line(const Fvector& p0, const Fvector& p1, const Fvector& p
 	if (p1p2.dotproduct(p1p0) < 0.f)
 		return (p1p2.magnitude());
 
-	float sin_alpha = _sqrt(1.f - _sqr(cos_alpha));
+	float sin_alpha = _sqrt(_max(0.f, 1.f - _sqr(clampr(cos_alpha, -1.f, 1.f))));
 	return (p0p2_magnitude * sin_alpha);
 }
 
@@ -930,7 +930,7 @@ void stalker_movement_manager_base::check_for_bad_path(stalker_movement_params& 
 			continue;
 
 		next_direction.normalize();
-		float cos_angle = current_direction.dotproduct(next_direction);
+		float cos_angle = clampr(current_direction.dotproduct(next_direction), -1.f, 1.f);
 		float angle = acosf(cos_angle);
 		if (angle > BAD_PATH_ANGLE)
 		{
