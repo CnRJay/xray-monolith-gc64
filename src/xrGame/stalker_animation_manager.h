@@ -103,6 +103,7 @@ public:
 		CBlend const* const* m_blend;
 		float m_flinch_weight;
 		bool m_forward;
+		bool m_is_head;
 
 		callback_params()
 		{
@@ -116,6 +117,7 @@ public:
 			m_blend = 0;
 			m_flinch_weight = 0.f;
 			m_forward = false;
+			m_is_head = false;
 		}
 	}; // struct callback_params
 

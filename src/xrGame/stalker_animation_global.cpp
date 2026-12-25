@@ -14,6 +14,7 @@
 #include "property_storage.h"
 #include "stalker_movement_manager_smart_cover.h"
 #include "ai/stalker/ai_stalker_space.h"
+#include "stalker_animation_names.h"
 #include "stalker_animation_data.h"
 #include "weapon.h"
 #include "missile.h"
@@ -48,27 +49,31 @@ MotionID CStalkerAnimationManager::global_critical_hit()
 		return (global().animation());
 
 	CWeapon* weapon = smart_cast<CWeapon*>(object().inventory().ActiveItem());
-	VERIFY2(
-		weapon,
-		make_string(
-			"current active item: %s",
-			object().inventory().ActiveItem() ?
-			*object().inventory().ActiveItem()->object().cName() :
-			"no active item"
-		)
-	);
+	if (!weapon)
+	{
+		object().remove_critical_hit();
+		return (MotionID());
+	}
 
-	u32 animation_slot = weapon->animation_slot();
-	VERIFY(animation_slot >= 1);
-	VERIFY(animation_slot <= 3);
+	const u32 animation_slot = weapon->animation_slot();
+	const u32 wound_type = object().critical_wound_type();
+	const auto& global_anims = m_data_storage->m_part_animations.A[eBodyStateStand].m_global.A;
+	if (animation_slot < 1 || animation_slot > 3 || wound_type == critical_wound_type_dummy)
+	{
+		object().remove_critical_hit();
+		return (MotionID());
+	}
+
+	const u32 idx = wound_type + 6 * (animation_slot - 1);
+	if (idx >= global_anims.size())
+	{
+		object().remove_critical_hit();
+		return (MotionID());
+	}
 
 	return (
 		global().select(
-			m_data_storage->m_part_animations.A[
-				eBodyStateStand
-			].m_global.A[
-				object().critical_wound_type() + 6 * (animation_slot - 1)
-			].A,
+			global_anims[idx].A,
 			&object().critical_wound_weights()
 		)
 	);

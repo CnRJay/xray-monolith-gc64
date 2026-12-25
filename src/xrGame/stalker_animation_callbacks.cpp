@@ -39,77 +39,91 @@ static IC void apply_bone_hit_flinch(CBoneInstance* bone, const callback_params*
 
 static void _BCL callback_rotation(CBoneInstance* bone)
 {
-	if (!_valid( bone->mTransform )) return;
-	R_ASSERT(_valid( bone->mTransform ));
-	callback_params* parameter = static_cast<callback_params*>(bone->callback_param());
-	VERIFY(parameter);
-	VERIFY(parameter->m_rotation);
-	VERIFY(parameter->m_object);
-
-	if (!parameter || !_valid(*parameter->m_rotation))
-	{
+	if (!_valid(bone->mTransform))
 		return;
-	}
+	callback_params* parameter = static_cast<callback_params*>(bone->callback_param());
+	if (!parameter)
+		return;
 
-	CAI_Stalker const* object = parameter->m_object;
+	Fmatrix const* const rot_ptr = parameter->m_rotation;
+	CAI_Stalker const* const object = parameter->m_object;
+	if (!rot_ptr || !object)
+		return;
+
+	const Fmatrix rot = *rot_ptr;
+	if (!_valid(rot))
+		return;
+
 	if (!object->sight().enabled())
 		return;
 
 	Fvector position = bone->mTransform.c;
-	R_ASSERT(_valid( *parameter->m_rotation ));
-	bone->mTransform.mulA_43(*parameter->m_rotation);
+	bone->mTransform.mulA_43(rot);
 	apply_bone_hit_flinch(bone, parameter);
 	CWeaponShotEffector& effector = object->weapon_shot_effector();
-	if (!effector.IsActive())
+	if (effector.IsActive())
 	{
-		bone->mTransform.c = position;
-		R_ASSERT(_valid( bone->mTransform ));
-		return;
+		Fvector angles;
+		effector.GetDeltaAngle(angles);
+		angles.x = angle_normalize_signed(angles.x);
+		angles.y = angle_normalize_signed(angles.y);
+		angles.z = angle_normalize_signed(angles.z);
+
+		if (object->movement().current_params().cover())
+			angles.mul(0.f);
+		else
+			angles.mul(.1f);
+
+		Fmatrix effector_transform;
+		effector_transform.setXYZ(angles);
+		if (_valid(effector_transform))
+			bone->mTransform.mulA_43(effector_transform);
 	}
-
-	Fvector angles;
-	effector.GetDeltaAngle(angles);
-	angles.x = angle_normalize_signed(angles.x);
-	angles.y = angle_normalize_signed(angles.y);
-	angles.z = angle_normalize_signed(angles.z);
-
-	if (object->movement().current_params().cover())
-		angles.mul(0.f);
-	else
-		angles.mul(.1f);
-
-	Fmatrix effector_transform;
-	effector_transform.setXYZ(angles);
-	R_ASSERT(_valid( effector_transform ));
-	bone->mTransform.mulA_43(effector_transform);
 	bone->mTransform.c = position;
-	R_ASSERT(_valid( bone->mTransform ));
+
+	if (parameter->m_is_head)
+		const_cast<CAI_Stalker*>(object)->LookAtActor(bone);
 }
 
 static void _BCL callback_rotation_blend(CBoneInstance* const bone)
 {
-	R_ASSERT(_valid( bone->mTransform ));
+	if (!_valid(bone->mTransform))
+		return;
 
 	callback_params* parameter = static_cast<callback_params*>(bone->callback_param());
-	VERIFY(parameter);
-	VERIFY(parameter->m_rotation);
-	VERIFY(parameter->m_object);
-	VERIFY(parameter->m_blend);
-	//	VERIFY2							( *parameter->m_blend, make_string( "%d %s[%s]", Device.dwTimeGlobal, parameter->m_object->cName().c_str(), parameter->m_object->g_Alive() ? "+" : "-") );
+	if (!parameter)
+		return;
+
+	Fmatrix const* const rot_ptr = parameter->m_rotation;
+	CAI_Stalker const* const object = parameter->m_object;
+	CBlend const* const* const blend_pp = parameter->m_blend;
+	const bool forward = parameter->m_forward;
+	if (!rot_ptr || !object)
+		return;
+
+	const Fmatrix rot_src = *rot_ptr;
+	if (!_valid(rot_src))
+		return;
 
 	float multiplier = 1.f;
-	if (*parameter->m_blend)
+	if (blend_pp)
 	{
-		CBlend const& blend = **parameter->m_blend;
-		multiplier = blend.timeCurrent / blend.timeTotal;
+		// Single load of the blend pointer to avoid TOCTOU null dereference if GameThread clears it
+		CBlend const* const blend_ptr = *reinterpret_cast<CBlend const* volatile const*>(blend_pp);
+		if (blend_ptr)
+		{
+			const float time_total = blend_ptr->timeTotal;
+			const float time_current = blend_ptr->timeCurrent;
+			if (_valid(time_total) && _valid(time_current) && time_total > EPS_S)
+				multiplier = clampr(time_current / time_total, 0.f, 1.f);
+		}
 	}
 
-	VERIFY(multiplier >= 0.f);
-	VERIFY(multiplier <= 1.f);
-	multiplier = parameter->m_forward ? multiplier : (1.f - multiplier);
+	multiplier = forward ? multiplier : (1.f - multiplier);
+	clamp(multiplier, 0.f, 1.f);
 
 #if 0
-	Fmatrix rotation				= *parameter->m_rotation;
+	Fmatrix rotation				= rot_src;
 	Fvector							angles;
 	rotation.getXYZ					(angles);
 	angles.mul						(multiplier);
@@ -119,7 +133,7 @@ static void _BCL callback_rotation_blend(CBoneInstance* const bone)
 	left.set(Fidentity);
 
 	Fquaternion right;
-	right.set(*parameter->m_rotation);
+	right.set(rot_src);
 
 	Fquaternion result;
 	result.slerp(left, right, multiplier);
@@ -128,24 +142,21 @@ static void _BCL callback_rotation_blend(CBoneInstance* const bone)
 	rotation.rotation(result);
 #endif // #if 0
 
+	if (!_valid(rotation))
+		return;
+
 	Fvector position = bone->mTransform.c;
-	R_ASSERT(_valid( rotation ));
 	bone->mTransform.mulA_43(rotation);
 	apply_bone_hit_flinch(bone, parameter);
 	bone->mTransform.c = position;
-	R_ASSERT(_valid( bone->mTransform ));
 }
 
 void CStalkerAnimationManager::assign_bone_callbacks()
 {
 	IKinematics* kinematics = smart_cast<IKinematics*>(m_visual);
 	VERIFY(kinematics);
-
-#ifdef DEBUG
-	m_head_params.invalidate		();
-	m_shoulder_params.invalidate	();
-	m_spine_params.invalidate		();
-#endif // #ifdef DEBUG
+	if (!kinematics)
+		return;
 
 	LPCSTR section = *object().cNameSect();
 
@@ -154,27 +165,33 @@ void CStalkerAnimationManager::assign_bone_callbacks()
 	m_head_params.m_blend = 0;
 	m_head_params.m_flinch_weight = 0.50f;
 	m_head_params.m_forward = true;
+	m_head_params.m_is_head = true;
 
 	int head_bone = kinematics->LL_BoneID(pSettings->r_string(section, "bone_head"));
-	kinematics->LL_GetBoneInstance(u16(head_bone)).set_callback(bctCustom, &callback_rotation, &m_head_params);
+	if (head_bone != BI_NONE)
+		kinematics->LL_GetBoneInstance(u16(head_bone)).set_callback(bctCustom, &callback_rotation, &m_head_params);
 
 	m_shoulder_params.m_rotation = &object().sight().current_shoulder_rotation();
 	m_shoulder_params.m_object = &object();
 	m_shoulder_params.m_blend = 0;
 	m_shoulder_params.m_flinch_weight = 0.45f;
 	m_shoulder_params.m_forward = true;
+	m_shoulder_params.m_is_head = false;
 
 	int shoulder_bone = kinematics->LL_BoneID(pSettings->r_string(section, "bone_shoulder"));
-	kinematics->LL_GetBoneInstance(u16(shoulder_bone)).set_callback(bctCustom, &callback_rotation, &m_shoulder_params);
+	if (shoulder_bone != BI_NONE)
+		kinematics->LL_GetBoneInstance(u16(shoulder_bone)).set_callback(bctCustom, &callback_rotation, &m_shoulder_params);
 
 	m_spine_params.m_rotation = &object().sight().current_spine_rotation();
 	m_spine_params.m_object = &object();
 	m_spine_params.m_blend = 0;
 	m_spine_params.m_flinch_weight = 0.30f;
 	m_spine_params.m_forward = true;
+	m_spine_params.m_is_head = false;
 
 	int spine_bone = kinematics->LL_BoneID(pSettings->r_string(section, "bone_spin"));
-	kinematics->LL_GetBoneInstance(u16(spine_bone)).set_callback(bctCustom, &callback_rotation, &m_spine_params);
+	if (spine_bone != BI_NONE)
+		kinematics->LL_GetBoneInstance(u16(spine_bone)).set_callback(bctCustom, &callback_rotation, &m_spine_params);
 
 	//	remove_bone_callbacks	();
 }
@@ -183,12 +200,8 @@ void CStalkerAnimationManager::assign_bone_blend_callbacks(bool const& forward_d
 {
 	IKinematics* kinematics = smart_cast<IKinematics*>(m_visual);
 	VERIFY(kinematics);
-
-#ifdef DEBUG
-	m_head_params.invalidate		();
-	m_shoulder_params.invalidate	();
-	m_spine_params.invalidate		();
-#endif // #ifdef DEBUG
+	if (!kinematics)
+		return;
 
 	LPCSTR section = *object().cNameSect();
 
@@ -197,28 +210,34 @@ void CStalkerAnimationManager::assign_bone_blend_callbacks(bool const& forward_d
 	m_head_params.m_blend = &global().blend();
 	m_head_params.m_flinch_weight = 0.50f;
 	m_head_params.m_forward = forward_direction;
+	m_head_params.m_is_head = true;
 
 	int head_bone = kinematics->LL_BoneID(pSettings->r_string(section, "bone_head"));
-	kinematics->LL_GetBoneInstance(u16(head_bone)).set_callback(bctCustom, &callback_rotation_blend, &m_head_params);
+	if (head_bone != BI_NONE)
+		kinematics->LL_GetBoneInstance(u16(head_bone)).set_callback(bctCustom, &callback_rotation_blend, &m_head_params);
 
 	m_shoulder_params.m_rotation = &object().sight().current_shoulder_rotation();
 	m_shoulder_params.m_object = &object();
 	m_shoulder_params.m_blend = &global().blend();
 	m_shoulder_params.m_flinch_weight = 0.45f;
 	m_shoulder_params.m_forward = forward_direction;
+	m_shoulder_params.m_is_head = false;
 
 	int shoulder_bone = kinematics->LL_BoneID(pSettings->r_string(section, "bone_shoulder"));
-	kinematics->LL_GetBoneInstance(u16(shoulder_bone)).set_callback(bctCustom, &callback_rotation_blend,
-	                                                                &m_shoulder_params);
+	if (shoulder_bone != BI_NONE)
+		kinematics->LL_GetBoneInstance(u16(shoulder_bone)).set_callback(bctCustom, &callback_rotation_blend,
+		                                                                &m_shoulder_params);
 
 	m_spine_params.m_rotation = &object().sight().current_spine_rotation();
 	m_spine_params.m_object = &object();
 	m_spine_params.m_blend = &global().blend();
 	m_spine_params.m_flinch_weight = 0.30f;
 	m_spine_params.m_forward = forward_direction;
+	m_spine_params.m_is_head = false;
 
 	int spine_bone = kinematics->LL_BoneID(pSettings->r_string(section, "bone_spin"));
-	kinematics->LL_GetBoneInstance(u16(spine_bone)).set_callback(bctCustom, &callback_rotation_blend, &m_spine_params);
+	if (spine_bone != BI_NONE)
+		kinematics->LL_GetBoneInstance(u16(spine_bone)).set_callback(bctCustom, &callback_rotation_blend, &m_spine_params);
 
 	//	remove_bone_callbacks	();
 }
@@ -227,23 +246,28 @@ void CStalkerAnimationManager::remove_bone_callbacks()
 {
 	IKinematics* kinematics = smart_cast<IKinematics*>(m_visual);
 	VERIFY(kinematics);
+	if (!kinematics)
+		return;
+
+	LPCSTR section = *object().cNameSect();
+
+	int head_bone = kinematics->LL_BoneID(pSettings->r_string(section, "bone_head"));
+	if (head_bone != BI_NONE)
+		kinematics->LL_GetBoneInstance(u16(head_bone)).set_callback(bctCustom, 0, 0);
+
+	int shoulder_bone = kinematics->LL_BoneID(pSettings->r_string(section, "bone_shoulder"));
+	if (shoulder_bone != BI_NONE)
+		kinematics->LL_GetBoneInstance(u16(shoulder_bone)).set_callback(bctCustom, 0, 0);
+
+	int spin_bone = kinematics->LL_BoneID(pSettings->r_string(section, "bone_spin"));
+	if (spin_bone != BI_NONE)
+		kinematics->LL_GetBoneInstance(u16(spin_bone)).set_callback(bctCustom, 0, 0);
 
 #ifdef DEBUG
 	m_head_params.invalidate		();
 	m_shoulder_params.invalidate	();
 	m_spine_params.invalidate		();
 #endif // #ifdef DEBUG
-
-	LPCSTR section = *object().cNameSect();
-
-	int head_bone = kinematics->LL_BoneID(pSettings->r_string(section, "bone_head"));
-	kinematics->LL_GetBoneInstance(u16(head_bone)).set_callback(bctCustom, 0, 0);
-
-	int shoulder_bone = kinematics->LL_BoneID(pSettings->r_string(section, "bone_shoulder"));
-	kinematics->LL_GetBoneInstance(u16(shoulder_bone)).set_callback(bctCustom, 0, 0);
-
-	int spin_bone = kinematics->LL_BoneID(pSettings->r_string(section, "bone_spin"));
-	kinematics->LL_GetBoneInstance(u16(spin_bone)).set_callback(bctCustom, 0, 0);
 }
 
 bool CStalkerAnimationManager::forward_blend_callbacks() const

@@ -609,6 +609,8 @@ void CAI_Stalker::Die(CObject* who)
 	m_flinch_angles.set(0.f, 0.f, 0.f);
 	m_flinch_vel.set(0.f, 0.f, 0.f);
 	m_flinch_last_time = 0;
+	m_look_at_actor_visible.store(false, std::memory_order_relaxed);
+	m_look_at_actor_active.store(false, std::memory_order_release);
 
 	movement().on_death();
 
@@ -823,16 +825,14 @@ BOOL CAI_Stalker::net_Spawn(CSE_Abstract* DC)
 	m_flinch_vel.set(0.f, 0.f, 0.f);
 	m_flinch_last_time = Device.dwTimeGlobal;
 
-	// LookAtActor feature
+	// Reset cached LookAtActor state (head tracking runs inside CStalkerAnimationManager's callback_rotation)
+	savedOrientation.set(0.f, 0.f, 0.f);
+	LookAtActorLuaResult.store(true, std::memory_order_relaxed);
+	m_look_at_actor_visible.store(false, std::memory_order_relaxed);
+	m_look_at_actor_active.store(false, std::memory_order_release);
+
 	if (g_Alive())
 	{
-		IKinematics* k = smart_cast<IKinematics*>(Visual());
-		if (k)
-		{
-			CBoneInstance* bone_head = &k->LL_GetBoneInstance(k->LL_BoneID("bip01_head"));
-			bone_head->set_callback(bctCustom, BoneCallback, this);
-		}
-
 		// Re-seed recent tactical/combat memory when switching back online
 		if (const CALifeSimulator* sim = ai().get_alife())
 		{
@@ -1065,6 +1065,7 @@ void CAI_Stalker::UpdateCL()
 			if (g_Alive())
 			{
 				update_hit_flinch();
+				update_look_at_actor_cache(false);
 
 				if (CObjectHandler::planner().initialized())
 				{
@@ -1184,18 +1185,9 @@ void CAI_Stalker::shedule_Update(u32 DT)
 			{
 				animation().play_delayed_callbacks();
 
-				::luabind::functor<bool> funct;
-				// a stalker can update before the actor is spawned
-				float distance = Actor() ? Actor()->Position().distance_to(Position()) : flt_max;
-				auto luaObject = lua_game_object();
-				if (luaObject && distance < NPCsLookAtActorMinDistance && ai().script_engine().functor("_G.CNPCBeforeLookAtActor", funct))
-				{
-					LookAtActorLuaResult = funct(luaObject, distance);
-				}
-
 #ifndef USE_SCHEDULER_IN_AGENT_MANAGER
 				// group may have no agent manager if this stalker is not registered in it (e.g. revived corpse)
-				if (CAgentManager* manager = Level().seniority_holder().team(g_Team()).squad(g_Squad()).group(g_Group()).get_agent_manager())
+				if (CAgentManager* manager = get_agent_manager())
 					manager->update();
 #endif // USE_SCHEDULER_IN_AGENT_MANAGER
 
@@ -1217,6 +1209,8 @@ void CAI_Stalker::shedule_Update(u32 DT)
 					STOP_PROFILE
 
 				STOP_PROFILE
+
+				update_look_at_actor_cache(true);
 			}
 
 			START_PROFILE("stalker/schedule_update/inherited", PROF_CAT(AI))
@@ -1385,6 +1379,11 @@ const MonsterSpace::SBoneRotation& CAI_Stalker::head_orientation() const
 	return (movement().head_orientation());
 }
 
+CAgentManager* CAI_Stalker::get_agent_manager() const
+{
+	return Level().seniority_holder().team(g_Team()).squad(g_Squad()).group(g_Group()).get_agent_manager();
+}
+
 void CAI_Stalker::net_Relcase(CObject* O)
 {
 	inherited::net_Relcase(O);
@@ -1392,17 +1391,39 @@ void CAI_Stalker::net_Relcase(CObject* O)
 	sight().remove_links(O);
 	movement().remove_links(O);
 
-    if (O == m_throw_ignore_object)
-        m_throw_ignore_object = nullptr;
+	if (O == m_throw_ignore_object)
+		m_throw_ignore_object = nullptr;
 
-    if (m_best_item_to_kill && m_best_item_to_kill->object_id() == O->ID())
-        m_best_item_to_kill = nullptr;
+	const ALife::_OBJECT_ID oid = O->ID();
+	if (m_best_item_to_kill && m_best_item_to_kill->object_id() == oid)
+	{
+		m_best_item_to_kill = nullptr;
+		m_item_actuality = false;
+	}
+	if (m_best_ammo && m_best_ammo->object_id() == oid)
+	{
+		m_best_ammo = nullptr;
+		m_item_actuality = false;
+	}
+	if (m_best_found_item_to_kill && m_best_found_item_to_kill->object_id() == oid)
+	{
+		m_best_found_item_to_kill = nullptr;
+		m_item_actuality = false;
+	}
+	if (m_best_found_ammo && m_best_found_ammo->object_id() == oid)
+	{
+		m_best_found_ammo = nullptr;
+		m_item_actuality = false;
+	}
+
+	if (m_pPhysics_support)
+		m_pPhysics_support->in_NetRelcase(O);
 
 	if (!g_Alive())
-		return;    
+		return;
 
-	agent_manager().remove_links(O);
-	m_pPhysics_support->in_NetRelcase(O);
+	if (CAgentManager* mgr = get_agent_manager())
+		mgr->remove_links(O);
 }
 
 CMovementManager* CAI_Stalker::create_movement_manager()
@@ -1525,7 +1546,8 @@ void CAI_Stalker::fill_bones_body_parts(LPCSTR bone_id, const ECriticalWoundType
 
 void CAI_Stalker::on_before_change_team()
 {
-	m_registered_in_combat_on_migration = agent_manager().member().registered_in_combat(this);
+	CAgentManager* mgr = get_agent_manager();
+	m_registered_in_combat_on_migration = mgr ? mgr->member().registered_in_combat(this) : false;
 }
 
 void CAI_Stalker::on_after_change_team()
@@ -1533,7 +1555,8 @@ void CAI_Stalker::on_after_change_team()
 	if (!m_registered_in_combat_on_migration)
 		return;
 
-	agent_manager().member().register_in_combat(this);
+	if (CAgentManager* mgr = get_agent_manager())
+		mgr->member().register_in_combat(this);
 }
 
 float CAI_Stalker::shedule_Scale()
@@ -1621,12 +1644,18 @@ bool CAI_Stalker::unlimited_ammo()
 
 void CAI_Stalker::ResetBoneProtections(LPCSTR imm_sect, LPCSTR bone_sect)
 {
-	IKinematics* pKinematics = renderable.visual->dcast_PKinematics();
+	IKinematics* pKinematics = renderable.visual ? renderable.visual->dcast_PKinematics() : nullptr;
+	if (!pKinematics)
+		return;
+
 	CInifile* ini = pKinematics->LL_UserData();
 	conditions().LoadImmunities(
 		(ini && ini->section_exist("immunities") && ini->line_exist("immunities", "immunities_sect"))
 			? ini->r_string("immunities", "immunities_sect")
 			: (imm_sect ? imm_sect : "stalker_immunities"), pSettings);
+
+	if (!m_boneHitProtection)
+		m_boneHitProtection = xr_new<SBoneProtections>();
 
 	m_boneHitProtection->reload(
 		(ini && ini->section_exist("bone_protection") && ini->line_exist("bone_protection", "bones_protection_sect"))
@@ -1819,86 +1848,182 @@ u32 CAI_Stalker::UpdateCL_Period() const
 	return perceived < (in_view ? 100.f : 70.f) ? 33 : 66;
 }
 
+void CAI_Stalker::update_look_at_actor_cache(bool update_lua_and_visibility)
+{
+	CActor* actor = Actor();
+	if (!g_Alive() || wounded() || !NPCsLookAtActor || !actor)
+	{
+		if (update_lua_and_visibility)
+			m_look_at_actor_visible.store(false, std::memory_order_relaxed);
+		m_look_at_actor_active.store(false, std::memory_order_release);
+		return;
+	}
+
+	const float distance = actor->Position().distance_to(Position());
+	const bool in_distance = _valid(distance) && distance <= NPCsLookAtActorMinDistance;
+
+	if (update_lua_and_visibility)
+	{
+		if (in_distance)
+		{
+			::luabind::functor<bool> funct;
+			auto luaObject = lua_game_object();
+			if (luaObject && ai().script_engine().functor("_G.CNPCBeforeLookAtActor", funct))
+				LookAtActorLuaResult.store(funct(luaObject, distance), std::memory_order_relaxed);
+		}
+		const bool vis = in_distance && memory().visual().visible_right_now(actor);
+		m_look_at_actor_visible.store(vis, std::memory_order_relaxed);
+	}
+
+	if (!in_distance ||
+	    !m_look_at_actor_visible.load(std::memory_order_relaxed) ||
+	    !LookAtActorLuaResult.load(std::memory_order_relaxed))
+	{
+		m_look_at_actor_active.store(false, std::memory_order_release);
+		return;
+	}
+
+	Fvector cam_pos;
+	bool have_pos = false;
+	if (actor->HUDview() && actor->cam_FirstEye())
+	{
+		cam_pos = actor->cam_FirstEye()->Position();
+		have_pos = _valid(cam_pos);
+	}
+	else if (IKinematics* actor_k = actor->Visual() ? smart_cast<IKinematics*>(actor->Visual()) : nullptr)
+	{
+		Fmatrix actorHead;
+		actor_k->Bone_GetAnimPos(actorHead, u16(actor->m_head), u8(-1), false);
+		actorHead.mulA_43(actor->XFORM());
+		cam_pos = actorHead.c;
+		have_pos = _valid(cam_pos);
+	}
+
+	if (!have_pos)
+	{
+		m_look_at_actor_active.store(false, std::memory_order_release);
+		return;
+	}
+
+	m_look_at_actor_pos_x.store(cam_pos.x, std::memory_order_relaxed);
+	m_look_at_actor_pos_y.store(cam_pos.y, std::memory_order_relaxed);
+	m_look_at_actor_pos_z.store(cam_pos.z, std::memory_order_relaxed);
+	m_look_at_actor_active.store(true, std::memory_order_release);
+}
+
 void CAI_Stalker::AdjustHeadOrientation(float targetPitch, float targetYaw, float targetRoll)
 {
-	savedOrientation.x = angle_inertion(savedOrientation.x, targetPitch, angle_difference(savedOrientation.x, targetPitch), PI_MUL_2, Device.fTimeDelta);
-	savedOrientation.y = angle_inertion(savedOrientation.y, targetYaw, angle_difference(savedOrientation.y, targetYaw), PI_MUL_2, Device.fTimeDelta);
-	savedOrientation.z = angle_inertion(savedOrientation.z, targetRoll, angle_difference(savedOrientation.z, targetRoll), PI_MUL_2, Device.fTimeDelta);
+	if (!_valid(savedOrientation))
+		savedOrientation.set(0.f, 0.f, 0.f);
+	if (!_valid(targetPitch) || !_valid(targetYaw) || !_valid(targetRoll))
+	{
+		targetPitch = 0.f;
+		targetYaw = 0.f;
+		targetRoll = 0.f;
+	}
+	const float dt = (_valid(Device.fTimeDelta) && Device.fTimeDelta > 0.f) ? Device.fTimeDelta : 0.f;
+	savedOrientation.x = angle_inertion(savedOrientation.x, targetPitch, angle_difference(savedOrientation.x, targetPitch), PI_MUL_2, dt);
+	savedOrientation.y = angle_inertion(savedOrientation.y, targetYaw, angle_difference(savedOrientation.y, targetYaw), PI_MUL_2, dt);
+	savedOrientation.z = angle_inertion(savedOrientation.z, targetRoll, angle_difference(savedOrientation.z, targetRoll), PI_MUL_2, dt);
+	if (!_valid(savedOrientation))
+		savedOrientation.set(0.f, 0.f, 0.f);
 };
 
 void CAI_Stalker::LookAtActorSoftReset(CBoneInstance* headBone)
 {
 	AdjustHeadOrientation(0.f, 0.f, 0.f);
+	if (savedOrientation.square_magnitude() <= 1e-8f)
+		return;
 	Fmatrix M;
 	M.setHPB(VPUSH(savedOrientation));
-	headBone->mTransform.mulB_43(M);
+	if (_valid(M))
+		headBone->mTransform.mulB_43(M);
 }
 
 void CAI_Stalker::LookAtActor(CBoneInstance* headBone) {
 	if (!g_Alive()) return;
-	if (!Actor()) return;
 	if (wounded()) return;
-	if (!_valid(headBone->mTransform)) return;
+	if (!_valid(headBone->mTransform) || !_valid(XFORM())) return;
+	if (!_valid(savedOrientation))
+		savedOrientation.set(0.f, 0.f, 0.f);
 
-	// soft reset if cvar is disabled
-	if (!NPCsLookAtActor)
+	// Read only thread-safe cached state populated on GameThread (no visual memory or Actor()->Visual() access here)
+	if (!NPCsLookAtActor || !m_look_at_actor_active.load(std::memory_order_acquire))
 		return LookAtActorSoftReset(headBone);
 
-	// soft reset if far enough
-	float distance = Actor()->Position().distance_to(Position());
-	if (distance > NPCsLookAtActorMinDistance)
+	const Fvector cam_pos = {
+		m_look_at_actor_pos_x.load(std::memory_order_relaxed),
+		m_look_at_actor_pos_y.load(std::memory_order_relaxed),
+		m_look_at_actor_pos_z.load(std::memory_order_relaxed)
+	};
+	if (!_valid(cam_pos))
 		return LookAtActorSoftReset(headBone);
-
-	// soft reset if can't see actor
-	if (!memory().visual().visible_right_now(Actor()))
-		return LookAtActorSoftReset(headBone);
-
-	// soft reset if lua callback returned false
-	if (!LookAtActorLuaResult)
-		return LookAtActorSoftReset(headBone);
-
-	Fmatrix actorHead;
-	smart_cast<IKinematics*>(Actor()->Visual())->Bone_GetAnimPos(actorHead, u16(Actor()->m_head), u8(-1), false);
-	actorHead.mulA_43(Actor()->XFORM());
 
 	Fmatrix myHead = headBone->mTransform;
 	myHead.mulA_43(XFORM());
 	myHead.c.mad(myHead.i, .15f);
 
-	Fvector dir, cam_pos = Actor()->HUDview() ? Actor()->cam_FirstEye()->Position() : actorHead.c;
-	dir.sub(cam_pos, myHead.c).normalize();
+	Fvector dir;
+	dir.sub(cam_pos, myHead.c);
+	if (!_valid(dir) || dir.square_magnitude() < EPS_S)
+		return LookAtActorSoftReset(headBone);
+	dir.normalize();
+
+	Fmatrix head_world = headBone->mTransform;
+	head_world.mulA_43(XFORM());
+	Fmatrix head_world_inv;
+	head_world_inv.invert(head_world);
+	if (!_valid(head_world_inv))
+		return LookAtActorSoftReset(headBone);
 
 	Fmatrix target_matrix;
 	target_matrix.identity();
 	target_matrix.k.set(dir);
 	Fvector::generate_orthonormal_basis_normalized(target_matrix.k, target_matrix.i, target_matrix.j);
 	target_matrix.j.invert();
-	target_matrix.mulA_43(Fmatrix(headBone->mTransform).mulA_43(XFORM()).invert());
+	target_matrix.mulA_43(head_world_inv);
+	if (!_valid(target_matrix))
+		return LookAtActorSoftReset(headBone);
 
-	float yaw, pitch, roll;
-	target_matrix.getHPB(pitch, yaw, roll);
+	float raw_yaw, raw_pitch, raw_roll;
+	target_matrix.getHPB(raw_pitch, raw_yaw, raw_roll);
+	if (!_valid(raw_pitch) || !_valid(raw_yaw) || !_valid(raw_roll))
+		return LookAtActorSoftReset(headBone);
 
+	// Evaluate outOfRange BEFORE clamping so cone exits actually reset the head
+	const bool outOfRange = !(raw_pitch > -0.75f && raw_pitch < 0.7f) ||
+	                        !(raw_yaw > -1.2f && raw_yaw < 1.2f) ||
+	                        !(raw_roll > -0.5f && raw_roll < 0.5f);
+
+	float pitch = raw_pitch;
+	float yaw = raw_yaw;
+	float roll = raw_roll;
 	clamp(pitch, -0.75f, 0.7f);
 	clamp(yaw, -1.0f, 1.0f);
 	clamp(roll, -0.4f, 0.4f);
 
-	bool inRange = (pitch > -0.7f && pitch < 0.65f) && (yaw > -0.9f && yaw < 0.9f) && (roll > -0.35f && roll < 0.35f);
+	const bool inRange = !outOfRange &&
+	                     (pitch > -0.7f && pitch < 0.65f) &&
+	                     (yaw > -0.9f && yaw < 0.9f) &&
+	                     (roll > -0.35f && roll < 0.35f);
 	if (inRange && dTimeNfSeen < Device.dwTimeGlobal)
 	{
 		dTimeFSeen = Device.dwTimeGlobal + 1000;
 		AdjustHeadOrientation(pitch, yaw, roll);
 	}
-
-	bool outOfRange = !(pitch > -0.75f && pitch < 0.7f) && !(yaw > -1.2f && yaw < 1.2f) && !(roll > -0.5f && roll < 0.5f);
-	if (outOfRange && dTimeFSeen < Device.dwTimeGlobal)
+	else if (outOfRange && dTimeFSeen < Device.dwTimeGlobal)
 	{
 		dTimeNfSeen = Device.dwTimeGlobal + 1000;
 		AdjustHeadOrientation(0.f, 0.f, 0.f);
 	}
 
+	if (savedOrientation.square_magnitude() <= 1e-8f)
+		return;
+
 	Fmatrix M;
 	M.setHPB(VPUSH(savedOrientation));
-	headBone->mTransform.mulB_43(M);
+	if (_valid(M))
+		headBone->mTransform.mulB_43(M);
 }
 
 #ifdef HOLDERCUSTOM_NEW
