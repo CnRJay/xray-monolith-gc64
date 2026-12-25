@@ -35,8 +35,11 @@
 #include "danger_manager.h"
 #include "danger_object.h"
 #include "../xrServerEntities/ai_sounds.h"
+#include "../xrServerEntities/script_engine.h"
 #include "../xrEngine/IGame_Persistent.h"
 #include "../xrEngine/Environment.h"
+#include <luabind/wrapper_base.hpp>
+#include <luabind/detail/object_rep.hpp>
 
 #include <cmath>
 #include <cstring>
@@ -501,20 +504,15 @@ void CALifeWorldEngine::apply_squad_formation_online(CSE_ALifeOnlineOfflineGroup
 {
 	if (!g_alife_overhaul || !g_alife_formation_spawn || !group)
 		return;
-	if (group->m_story_id != INVALID_STORY_ID)
-		return;
 	// Do not shuffle squads stationed at smart terrain jobs / camps
 	if (group->brain().movement().detail().completed())
+		return;
+	if (!is_squad_eligible_for_world_engine(group))
 		return;
 
 	const auto& members = group->squad_members();
 	if (members.size() <= 1)
 		return;
-	for (const auto& kv : members)
-	{
-		if (kv.second && kv.second->g_Alive() && kv.second->m_story_id != INVALID_STORY_ID)
-			return;
-	}
 
 	const CLevelGraph* lg = ai().get_level_graph();
 	const CGameLevelCrossTable* ct = ai().get_cross_table();
@@ -1440,21 +1438,25 @@ void CALifeWorldEngine::on_entity_distress(const CCustomMonster* monster, ALife:
 	push_event_locked(ev);
 }
 
-bool CALifeWorldEngine::can_squad_react_autonomously(const CSE_ALifeOnlineOfflineGroup* group) const
+bool CALifeWorldEngine::is_squad_eligible_for_world_engine(const CSE_ALifeOnlineOfflineGroup* group) const
 {
-	if (!g_alife_overhaul || !g_alife_event_bus || !group || group->m_bOnline)
+	if (!group)
 		return false;
 	if (group->m_story_id != INVALID_STORY_ID)
 		return false;
-	if (!group->can_switch_online() || !group->can_switch_offline())
-		return false;
 
-	{
-		xrCriticalSectionGuard guard(m_lock);
-		auto it = m_autonomy_override.find(group->ID);
-		if (it != m_autonomy_override.end() && !it->second)
-			return false;
-	}
+	// Require generic simulation squads (Anomaly/G.A.M.M.A. marks roaming squads with common = true;
+	// story, unique, trader, mechanic, and scripted-target squads omit common or define story_id/target_smart).
+	if (!pSettings || !group->s_name.size() || !pSettings->section_exist(group->s_name))
+		return false;
+	if (!READ_IF_EXISTS(pSettings, r_bool, group->s_name, "common", false))
+		return false;
+	if (pSettings->line_exist(group->s_name, "story_id") ||
+	    pSettings->line_exist(group->s_name, "target_smart"))
+		return false;
+	if (READ_IF_EXISTS(pSettings, r_bool, group->s_name, "always_arrived", false) ||
+	    READ_IF_EXISTS(pSettings, r_bool, group->s_name, "rush", false))
+		return false;
 
 	const auto& members = group->squad_members();
 	if (members.empty())
@@ -1467,9 +1469,163 @@ bool CALifeWorldEngine::can_squad_react_autonomously(const CSE_ALifeOnlineOfflin
 			continue;
 		if (m->m_story_id != INVALID_STORY_ID)
 			return false;
-		if (!m->can_switch_online() || !m->can_switch_offline())
-			return false;
 		if (smart_cast<const CSE_ALifeTrader*>(m) != nullptr)
+			return false;
+		if (m->s_name.size() && pSettings->section_exist(m->s_name))
+		{
+			if (READ_IF_EXISTS(pSettings, r_bool, m->s_name, "is_trader", false) ||
+			    pSettings->line_exist(m->s_name, "story_id") ||
+			    READ_IF_EXISTS(pSettings, r_bool, m->s_name, "unique_npc", false))
+				return false;
+		}
+	}
+
+	// Fast raw Lua state checks for dynamically registered story objects, companions, hostages,
+	// and scripted/task target overrides on sim_squad_scripted instances.
+	lua_State* L = ai().script_engine().lua();
+	if (L)
+	{
+		const int top = lua_gettop(L);
+		auto restore_and_reject = [&]() -> bool
+		{
+			lua_settop(L, top);
+			return false;
+		};
+
+		// 1. story_objects.story_id_by_object_id[group->ID / member->ID]
+		lua_getglobal(L, "story_objects");
+		if (lua_istable(L, -1))
+		{
+			lua_getfield(L, -1, "story_id_by_object_id");
+			if (lua_istable(L, -1))
+			{
+				lua_rawgeti(L, -1, static_cast<int>(group->ID));
+				if (!lua_isnil(L, -1))
+					return restore_and_reject();
+				lua_pop(L, 1);
+
+				for (const auto& kv : members)
+				{
+					if (kv.second && kv.second->g_Alive())
+					{
+						lua_rawgeti(L, -1, static_cast<int>(kv.first));
+						if (!lua_isnil(L, -1))
+							return restore_and_reject();
+						lua_pop(L, 1);
+					}
+				}
+			}
+		}
+		lua_settop(L, top);
+
+		// 2. axr_companions.companion_squads[group->ID]
+		lua_getglobal(L, "axr_companions");
+		if (lua_istable(L, -1))
+		{
+			lua_getfield(L, -1, "companion_squads");
+			if (lua_istable(L, -1))
+			{
+				lua_rawgeti(L, -1, static_cast<int>(group->ID));
+				if (lua_toboolean(L, -1))
+					return restore_and_reject();
+			}
+		}
+		lua_settop(L, top);
+
+		// 3. axr_task_manager.hostages_by_id[member->ID]
+		lua_getglobal(L, "axr_task_manager");
+		if (lua_istable(L, -1))
+		{
+			lua_getfield(L, -1, "hostages_by_id");
+			if (lua_istable(L, -1))
+			{
+				for (const auto& kv : members)
+				{
+					if (kv.second && kv.second->g_Alive())
+					{
+						lua_rawgeti(L, -1, static_cast<int>(kv.first));
+						if (lua_toboolean(L, -1))
+							return restore_and_reject();
+						lua_pop(L, 1);
+					}
+				}
+			}
+		}
+		lua_settop(L, top);
+
+		// 4. Inspect sim_squad_scripted Lua instance table directly (no metamethod calls)
+		if (const ::luabind::wrap_base* wb = dynamic_cast<const ::luabind::wrap_base*>(group))
+		{
+			const auto& self_ref = ::luabind::detail::wrap_access::ref(*wb);
+			if (self_ref.state() == L)
+			{
+				self_ref.get(L);
+				if (lua_type(L, -1) == LUA_TUSERDATA)
+				{
+					const auto* rep = static_cast<const ::luabind::detail::object_rep*>(lua_touserdata(L, -1));
+					if (rep && rep->get_lua_table().is_valid())
+					{
+						rep->get_lua_table().get(L);
+						if (lua_istable(L, -1))
+						{
+							auto raw_field_truthy = [&](const char* key) -> bool
+							{
+								lua_pushstring(L, key);
+								lua_rawget(L, -2);
+								const bool truthy = (lua_toboolean(L, -1) != 0);
+								lua_pop(L, 1);
+								return truthy;
+							};
+
+							if (raw_field_truthy("scripted_target") ||
+							    raw_field_truthy("task_target_id") ||
+							    raw_field_truthy("force_online") ||
+							    raw_field_truthy("rush_to_target") ||
+							    raw_field_truthy("disabled"))
+								return restore_and_reject();
+
+							// If script explicitly cleared self.common = false, respect it
+							lua_pushstring(L, "common");
+							lua_rawget(L, -2);
+							const bool explicitly_non_common = lua_isboolean(L, -1) && !lua_toboolean(L, -1);
+							lua_pop(L, 1);
+							if (explicitly_non_common)
+								return restore_and_reject();
+						}
+					}
+				}
+			}
+		}
+		lua_settop(L, top);
+	}
+
+	return true;
+}
+
+bool CALifeWorldEngine::can_squad_react_autonomously(const CSE_ALifeOnlineOfflineGroup* group) const
+{
+	if (!g_alife_overhaul || !g_alife_event_bus || !group || group->m_bOnline)
+		return false;
+	if (!group->can_switch_online() || !group->can_switch_offline())
+		return false;
+
+	{
+		xrCriticalSectionGuard guard(m_lock);
+		auto it = m_autonomy_override.find(group->ID);
+		if (it != m_autonomy_override.end() && !it->second)
+			return false;
+	}
+
+	if (!is_squad_eligible_for_world_engine(group))
+		return false;
+
+	const auto& members = group->squad_members();
+	for (const auto& kv : members)
+	{
+		const CSE_ALifeMonsterAbstract* m = kv.second;
+		if (!m || !m->g_Alive())
+			continue;
+		if (!m->can_switch_online() || !m->can_switch_offline())
 			return false;
 	}
 
@@ -2241,35 +2397,68 @@ void CALifeWorldEngine::load_sidecar(LPCSTR save_name_with_ext)
 	}
 
 	auto sanitize_heat = [](float v) -> float { return _valid(v) ? clampr(v, 0.f, 10.f) : 0.f; };
+	auto abort_truncated = [&](const char* section_name)
+	{
+		Msg("! [NextRay A-Life] Truncated sidecar '%s' in %s table; clearing partial state", sidecar_path, section_name);
+		{
+			xrSRWLockGuard fguard(m_field_lock);
+			std::fill(m_vertex_field.begin(), m_vertex_field.end(), ALifeWorld::SVertexField{});
+		}
+		m_has_active_heat.store(false, std::memory_order_release);
+		{
+			xrCriticalSectionGuard guard(m_lock);
+			m_entity_memory.clear();
+			m_autonomy_override.clear();
+		}
+		close_reader();
+	};
 
 	bool loaded_any_heat = false;
+	const char* truncated_section = nullptr;
 	{
 		xrSRWLockGuard fguard(m_field_lock);
 		ensure_field_sized_locked();
 		std::fill(m_vertex_field.begin(), m_vertex_field.end(), ALifeWorld::SVertexField{});
 
-		if (r->elapsed() >= static_cast<int>(sizeof(u32)))
+		if (r->elapsed() < static_cast<int>(sizeof(u32)))
+		{
+			truncated_section = "vertex_count";
+		}
+		else
 		{
 			const u32 v_count = r->r_u32();
-			const int entry_bytes = int(sizeof(u32) + 4 * sizeof(float) + sizeof(u8) + sizeof(s16) + sizeof(u64));
-			for (u32 i = 0; i < v_count && r->elapsed() >= entry_bytes; ++i)
+			const u64 entry_bytes = u64(sizeof(u32) + 4 * sizeof(float) + sizeof(u8) + sizeof(s16) + sizeof(u64));
+			const u64 remaining = r->elapsed() > 0 ? static_cast<u64>(r->elapsed()) : 0ull;
+			if (static_cast<u64>(v_count) > remaining / entry_bytes)
 			{
-				const u32 vid = r->r_u32();
-				ALifeWorld::SVertexField f;
-				f.combat_heat           = sanitize_heat(r->r_float());
-				f.stalker_death_heat    = sanitize_heat(r->r_float());
-				f.mutant_death_heat     = sanitize_heat(r->r_float());
-				f.corpse_scent          = sanitize_heat(r->r_float());
-				f.last_killer_kind      = r->r_u8();
-				f.last_victim_community = r->r_s16();
-				f.last_update_time      = r->r_u64();
-				if (vid < m_vertex_field.size() && !f.is_empty())
+				truncated_section = "vertex_field";
+			}
+			else
+			{
+				for (u32 i = 0; i < v_count; ++i)
 				{
-					m_vertex_field[vid] = f;
-					loaded_any_heat = true;
+					const u32 vid = r->r_u32();
+					ALifeWorld::SVertexField f;
+					f.combat_heat           = sanitize_heat(r->r_float());
+					f.stalker_death_heat    = sanitize_heat(r->r_float());
+					f.mutant_death_heat     = sanitize_heat(r->r_float());
+					f.corpse_scent          = sanitize_heat(r->r_float());
+					f.last_killer_kind      = r->r_u8();
+					f.last_victim_community = r->r_s16();
+					f.last_update_time      = r->r_u64();
+					if (vid < m_vertex_field.size() && !f.is_empty())
+					{
+						m_vertex_field[vid] = f;
+						loaded_any_heat = true;
+					}
 				}
 			}
 		}
+	}
+	if (truncated_section)
+	{
+		abort_truncated(truncated_section);
+		return;
 	}
 	m_has_active_heat.store(loaded_any_heat, std::memory_order_release);
 
@@ -2278,38 +2467,71 @@ void CALifeWorldEngine::load_sidecar(LPCSTR save_name_with_ext)
 		m_entity_memory.clear();
 		m_autonomy_override.clear();
 
-		if (r->elapsed() >= static_cast<int>(sizeof(u32)))
+		if (r->elapsed() < static_cast<int>(sizeof(u32)))
+		{
+			truncated_section = "memory_count";
+		}
+		else
 		{
 			const u32 m_count = r->r_u32();
-			const int mem_bytes = int(sizeof(u32) + sizeof(Fvector) + sizeof(u32) + sizeof(float) + 3 * sizeof(u8) + sizeof(u64));
-			for (u32 i = 0; i < m_count && r->elapsed() >= mem_bytes; ++i)
+			const u64 mem_bytes = u64(sizeof(u32) + sizeof(Fvector) + sizeof(u32) + sizeof(float) + 3 * sizeof(u8) + sizeof(u64));
+			const u64 remaining = r->elapsed() > 0 ? static_cast<u64>(r->elapsed()) : 0ull;
+			if (static_cast<u64>(m_count) > remaining / mem_bytes)
 			{
-				const ALife::_OBJECT_ID oid = r->r_u32();
-				ALifeWorld::STacticalMemory mem;
-				r->r_fvector3(mem.last_threat_pos);
-				mem.last_enemy_id      = r->r_u32();
-				mem.threat_level       = sanitize_heat(r->r_float());
-				mem.level_id           = r->r_u8();
-				mem.in_combat          = (r->r_u8() != 0);
-				mem.wounded            = (r->r_u8() != 0);
-				mem.recorded_game_time = r->r_u64();
-				mem.recorded_real_ms   = Device.dwTimeGlobal;
-				if (_valid(mem.last_threat_pos) && mem.threat_level > 0.f)
-					m_entity_memory[oid] = mem;
+				truncated_section = "tactical_memory";
+			}
+			else
+			{
+				for (u32 i = 0; i < m_count; ++i)
+				{
+					const ALife::_OBJECT_ID oid = r->r_u32();
+					ALifeWorld::STacticalMemory mem;
+					r->r_fvector3(mem.last_threat_pos);
+					mem.last_enemy_id      = r->r_u32();
+					mem.threat_level       = sanitize_heat(r->r_float());
+					mem.level_id           = r->r_u8();
+					mem.in_combat          = (r->r_u8() != 0);
+					mem.wounded            = (r->r_u8() != 0);
+					mem.recorded_game_time = r->r_u64();
+					mem.recorded_real_ms   = Device.dwTimeGlobal;
+					if (_valid(mem.last_threat_pos) && mem.threat_level > 0.f)
+						m_entity_memory[oid] = mem;
+				}
 			}
 		}
 
-		if (r->elapsed() >= static_cast<int>(sizeof(u32)))
+		if (!truncated_section)
 		{
-			const u32 a_count = r->r_u32();
-			const int a_bytes = int(sizeof(u32) + sizeof(u8));
-			for (u32 i = 0; i < a_count && r->elapsed() >= a_bytes; ++i)
+			if (r->elapsed() < static_cast<int>(sizeof(u32)))
 			{
-				const ALife::_OBJECT_ID sid = r->r_u32();
-				const bool enabled = (r->r_u8() != 0);
-				m_autonomy_override[sid] = enabled;
+				truncated_section = "autonomy_count";
+			}
+			else
+			{
+				const u32 a_count = r->r_u32();
+				const u64 a_bytes = u64(sizeof(u32) + sizeof(u8));
+				const u64 remaining = r->elapsed() > 0 ? static_cast<u64>(r->elapsed()) : 0ull;
+				if (static_cast<u64>(a_count) > remaining / a_bytes)
+				{
+					truncated_section = "autonomy_override";
+				}
+				else
+				{
+					for (u32 i = 0; i < a_count; ++i)
+					{
+						const ALife::_OBJECT_ID sid = r->r_u32();
+						const bool enabled = (r->r_u8() != 0);
+						m_autonomy_override[sid] = enabled;
+					}
+				}
 			}
 		}
+	}
+
+	if (truncated_section)
+	{
+		abort_truncated(truncated_section);
+		return;
 	}
 
 	close_reader();

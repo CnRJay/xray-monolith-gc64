@@ -210,6 +210,7 @@ private:
 	float compute_entity_power_uncached(const CSE_ALifeDynamicObject* obj) const;
 	static bool resolve_weapon_distant_sound(LPCSTR weapon_section, string_path& out_sound);
 	static bool is_nocturnal_mutant_section(LPCSTR section);
+	bool is_squad_eligible_for_world_engine(const CSE_ALifeOnlineOfflineGroup* group) const;
 
 public:
 	explicit CALifeWorldEngine(const CALifeSimulatorBase* alife);
