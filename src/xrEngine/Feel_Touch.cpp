@@ -99,10 +99,8 @@ void Touch::feel_touch_relcase(CObject* O)
 		feel_touch.erase_fast(I);
 		feel_touch_delete(O);
 	}
-	xr_vector<DenyTouch>::iterator Id = feel_touch_disable.begin(), IdE = feel_touch_disable.end();
-	for (; Id != IdE; ++Id) if ((*Id).O == O)
-	{
-		feel_touch_disable.erase_fast(Id);
-		break;
-	}
+	feel_touch_disable.erase(
+		std::remove_if(feel_touch_disable.begin(), feel_touch_disable.end(),
+			[O](const DenyTouch& entry) { return entry.O == O; }),
+		feel_touch_disable.end());
 }

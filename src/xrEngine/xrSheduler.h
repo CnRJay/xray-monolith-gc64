@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include "ISheduled.h"
 
 class ENGINE_API CSheduler
@@ -36,7 +37,8 @@ private:
 
 	xrSRWLock ItemsLock;
 
-	volatile ISheduled* m_current_step_obj;
+	std::atomic<ISheduled*> m_current_step_obj{ nullptr };
+	std::atomic<u32> m_step_thread_id{ 0 };
 
 	bool m_processing_now;
 	bool m_processing_nowRT;

@@ -325,6 +325,9 @@ void CObjectList::ProcessDestroyQueueImpl(Objects& queue, bool everything)
     if (queue.empty())
         return;
 
+    // Prevent object destruction from overlapping CalculateBonesThread on TBB workers.
+    xrCriticalSectionGuard bonesDestroyGuard(&Device.m_bones_destroy_cs);
+
     PROF_EVENT("CObjectList::Update/destroy_queue", PROF_CAT(GameLogic));
 
     // Amortize large live-gameplay despawn bursts to prevent 50-150ms relcase hitches.
@@ -585,6 +588,7 @@ CObject* CObjectList::Create(LPCSTR name)
 void CObjectList::Destroy(CObject* O)
 {
 	if (0 == O) return;
+	xrCriticalSectionGuard bonesDestroyGuard(&Device.m_bones_destroy_cs);
 	net_Unregister(O);
 
     Objects& crows1 = m_crows[1];

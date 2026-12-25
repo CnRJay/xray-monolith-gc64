@@ -11,6 +11,7 @@
 #include "../../Include/xrRender/Kinematics.h"
 #include <tbb/parallel_for.h>
 #include <tbb/blocked_range.h>
+#include <tbb/task_arena.h>
 
 BOOL mt_Scheduler = TRUE;
 BOOL mt_SchedulerRT = FALSE;
@@ -48,7 +49,7 @@ void XRay::Engine::PreRenderThread()
 		g_pGamePersistent->pEnvironment->eff_Rain->UpdateItems();
 	}
 
-	if (g_pGamePersistent && Device.ParticleWorkerCallback)
+	if (g_pGamePersistent && psDeviceFlags.test(mtParticles) && Device.ParticleWorkerCallback)
 	{
 		PROF_EVENT("Process Particles", PROF_CAT(VFX));
 		Device.ParticleWorkerCallback();
@@ -86,6 +87,9 @@ void XRay::Engine::CalculateBonesThread()
 	if (!psDeviceFlags.test(rsDrawDynamic)) return;
 	if (!g_pGameLevel || !g_pGameLevel->bReady) return;
 	if (!g_pGameLevel->CurrentEntity()) return;
+
+	// Serialize against CObjectList::ProcessDestroyQueueImpl / Destroy so visuals are never freed mid-bone-calc.
+	xrCriticalSectionGuard bonesDestroyGuard(&Device.m_bones_destroy_cs);
 
 	static CFrustum ViewBase;
 	ViewBase.CreateFromMatrix(Device.mFullTransform_bones, FRUSTUM_P_LRTB | FRUSTUM_P_FAR);
@@ -144,12 +148,16 @@ void XRay::Engine::CalculateBonesThread()
 
 	if (mt_ParallelBones && spatialsSnapshot.size() >= 8)
 	{
-		tbb::parallel_for(tbb::blocked_range<size_t>(0, spatialsSnapshot.size(), 4),
-			[&](const tbb::blocked_range<size_t>& r)
-			{
-				for (size_t i = r.begin(); i < r.end(); ++i)
-					spatialsSnapshot[i].pKin->CalculateBones(TRUE);
-			});
+		// Isolate arena so this thread cannot steal GameThread tasks while holding m_bones_destroy_cs.
+		tbb::this_task_arena::isolate([&]()
+		{
+			tbb::parallel_for(tbb::blocked_range<size_t>(0, spatialsSnapshot.size(), 4),
+				[&](const tbb::blocked_range<size_t>& r)
+				{
+					for (size_t i = r.begin(); i < r.end(); ++i)
+						spatialsSnapshot[i].pKin->CalculateBones(TRUE);
+				});
+		});
 	}
 	else
 	{
@@ -202,20 +210,12 @@ void XRay::Engine::GameThread()
 		Device.seqParallel.clear();
 	}
 
-	// Physics contact callbacks in seqFrameMT can enter Lua. Do before GC
+	// Physics contact callbacks in seqFrameMT can enter Lua.
 	{
 		PROF_EVENT("seqFrameMT", PROF_CAT(GameLogic));
 		Device.seqFrameMT.Process(rp_Frame);
 	}
-
-    // Time-budgeted GC64 hysteresis step (one bounded slice per frame; no-op between GC cycles).
-    static auto LuaGC = []()
-    {
-        PROF_EVENT("seqLuaGC", PROF_CAT(Script));
-        Device.LuaGCCount++;
-        if (Device.LuaGC() == 1)
-            Device.LuaGCDone = true;
-    };
-    if (psLua_ParallelGC && Device.LuaGC)
-        Device.secondary_tasks.run(LuaGC);
+	// Note: Device.LuaGC() is executed on the Main Thread at the quiescent sync point in
+	// CRenderDevice::on_idle() so GCSfinalize (__gc / ~CUIWindow) never races seqRender,
+	// decoupled Render Thread replay, or CalculateBonesThread.
 }

@@ -120,6 +120,7 @@ private:
 	shared_str NameVisual;
 
     bool m_ForceDestroy;
+	std::atomic<u8> m_crow{ 0 };
 protected:
 	// Parentness
 	CObject* Parent;
@@ -141,13 +142,17 @@ public:
 	// if (object_is_near)
 	// if (object_is_crow_always)
 #ifdef DEBUG
-    void DBGGetProps(ObjectProperties& p) const { p = Props; }
+    void DBGGetProps(ObjectProperties& p) const
+    {
+        p = Props;
+        p.crow = AmICrow() ? 1u : 0u;
+    }
 #endif
 	void MakeMeCrow();
 
-	ICF void IAmNotACrowAnyMore() { Props.crow = false; }
+	ICF void IAmNotACrowAnyMore() { m_crow.store(0, std::memory_order_release); }
 	virtual BOOL AlwaysTheCrow() { return FALSE; }
-	ICF bool AmICrow() const { return !!Props.crow; }
+	ICF bool AmICrow() const { return m_crow.load(std::memory_order_acquire) != 0; }
 
 	// Network
 	ICF BOOL Local() const { return Props.net_Local; }

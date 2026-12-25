@@ -47,7 +47,7 @@ inline void CObjectList::o_crow(CObject* O)
 
 void CObject::MakeMeCrow()
 {
-	if (Props.crow)
+	if (m_crow.load(std::memory_order_acquire))
 		return;
 
 	if (!processing_enabled())
@@ -66,7 +66,7 @@ void CObject::MakeMeCrow()
 
 	VERIFY(dwFrame_AsCrow == device_frame_id);
 
-	Props.crow = 1;
+	m_crow.store(1, std::memory_order_release);
 	g_pGameLevel->Objects.o_crow(this);
 }
 

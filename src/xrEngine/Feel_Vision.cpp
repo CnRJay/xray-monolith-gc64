@@ -186,7 +186,7 @@ void Vision::feel_vision_update(Fvector& P, float dt, float vis_threshold)
 void Vision::o_trace(Fvector& P, float dt, float vis_threshold)
 {
 	RQR.r_clear();
-	xrSRWLockGuard guard(&lock_visible, true);
+	xrSRWLockGuard guard(&lock_visible, false);
 	const u32 count = static_cast<u32>(feel_visible.size());
 	if (!count)
 		return;
