@@ -1977,4 +1977,9 @@ void CRender::deriveScopeLens()
 	if (lens_valid && !Device.m_SecondViewport.m_lens_prev_valid)
 		Device.m_SecondViewport.dlss_reset_next = true;
 	Device.m_SecondViewport.m_lens_prev_valid = lens_valid;
+
+	extern void svp_latch_rt_camera_snapshot(bool hasLens, u32 camEpoch);
+	svp_latch_rt_camera_snapshot(
+		Device.m_SecondViewport.svp_lens_root != nullptr && Device.m_SecondViewport.svp_lens_visual != nullptr,
+		Device.m_SecondViewport.svp_camera_epoch);
 }

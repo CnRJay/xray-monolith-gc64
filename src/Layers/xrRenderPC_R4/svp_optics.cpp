@@ -248,6 +248,70 @@ static float svp_calc_twilight_dim(float pupil_mm, float environment_brightness)
 	return dimming;
 }
 
+// Render-thread -> Main-thread latch for SVP fields derived during draw_scope() (avoids writing live
+// Device.m_SecondViewport.* concurrently with Main Thread FrameMove() under r__mt_decouple 1).
+namespace
+{
+	std::atomic<float> s_rt_pub_eyebox_rad{ 0.f };
+	std::atomic<float> s_rt_pub_mag{ 0.f };
+	std::atomic<float> s_rt_pub_panel_vcrop{ 1.f };
+	std::atomic<bool>  s_rt_pub_eyebox_dirty{ false };
+	std::atomic<bool>  s_rt_pub_mag_dirty{ false };
+	std::atomic<bool>  s_rt_pub_vcrop_dirty{ false };
+
+	std::atomic<bool>  s_rt_cam_has_lens{ false };
+	std::atomic<u32>   s_rt_cam_epoch{ 0 };
+}
+
+void svp_publish_eyebox_rad(float val)
+{
+	if (CRenderThread::IsOnRenderThread())
+	{
+		s_rt_pub_eyebox_rad.store(val, std::memory_order_relaxed);
+		s_rt_pub_eyebox_dirty.store(true, std::memory_order_release);
+	}
+	else
+		Device.m_SecondViewport.svp_eyebox_rad = val;
+}
+
+void svp_publish_mag(float val)
+{
+	if (CRenderThread::IsOnRenderThread())
+	{
+		s_rt_pub_mag.store(val, std::memory_order_relaxed);
+		s_rt_pub_mag_dirty.store(true, std::memory_order_release);
+	}
+	else
+		Device.m_SecondViewport.svp_mag = val;
+}
+
+void svp_publish_panel_vcrop(float val)
+{
+	if (CRenderThread::IsOnRenderThread())
+	{
+		s_rt_pub_panel_vcrop.store(val, std::memory_order_relaxed);
+		s_rt_pub_vcrop_dirty.store(true, std::memory_order_release);
+	}
+	else
+		Device.m_SecondViewport.svp_panel_vcrop = val;
+}
+
+void svp_flush_rt_published()
+{
+	if (s_rt_pub_eyebox_dirty.exchange(false, std::memory_order_acq_rel))
+		Device.m_SecondViewport.svp_eyebox_rad = s_rt_pub_eyebox_rad.load(std::memory_order_relaxed);
+	if (s_rt_pub_mag_dirty.exchange(false, std::memory_order_acq_rel))
+		Device.m_SecondViewport.svp_mag = s_rt_pub_mag.load(std::memory_order_relaxed);
+	if (s_rt_pub_vcrop_dirty.exchange(false, std::memory_order_acq_rel))
+		Device.m_SecondViewport.svp_panel_vcrop = s_rt_pub_panel_vcrop.load(std::memory_order_relaxed);
+}
+
+void svp_latch_rt_camera_snapshot(bool hasLens, u32 camEpoch)
+{
+	s_rt_cam_has_lens.store(hasLens, std::memory_order_release);
+	s_rt_cam_epoch.store(camEpoch, std::memory_order_release);
+}
+
 // aperture eyebox half angle, exit-pupil radius plus eye pupil over the interpolated eye relief
 static void svp_update_eyebox_limit(float pupil_mm)
 {
@@ -258,11 +322,11 @@ static void svp_update_eyebox_limit(float pupil_mm)
 		const float exit_radius = exit_pupil_mm * 0.0005f;
 		const float pupil_radius = pupil_mm * 0.0005f;
 		const float eye_relief = _max(svp_eye_relief_mm() * 0.001f, 0.05f);
-		Device.m_SecondViewport.svp_eyebox_rad = atanf((exit_radius + pupil_radius) / eye_relief);
+		svp_publish_eyebox_rad(atanf((exit_radius + pupil_radius) / eye_relief));
 		return;
 	}
 
-	Device.m_SecondViewport.svp_eyebox_rad = 0.f;
+	svp_publish_eyebox_rad(0.f);
 	if (ps_r__svp_eyebox > 0.f && ps_r__svp_diag)
 	{
 		static u32 s_ebg_ms = 0;
@@ -335,9 +399,10 @@ SSvpEyeSample svp_update_eye_sample(const Fmatrix& eye_view)
 		? config.tracking_accel_mm_s2 : ps_s3ds_eye_tracking_accel_mm_s2;
 	const SvpPhysicalOptics::Vec2 target =
 		SvpPhysicalOptics::LimitEyeOffset(raw, tracking_limit);
+	const u32 cam_epoch = on_rt ? s_rt_cam_epoch.load(std::memory_order_acquire) : viewport.svp_camera_epoch;
 	SvpPhysicalOptics::UpdateEyeTracking(tracking, target,
 		viewport.svp_eye_tracking_suspended.load(std::memory_order_acquire),
-		viewport.svp_camera_epoch, cur_frame, cur_dt,
+		cam_epoch, cur_frame, cur_dt,
 		tracking_speed, tracking_accel);
 	sample.residual_mm.set(sample.raw_mm.x - tracking.offset.x, sample.raw_mm.y - tracking.offset.y);
 
@@ -970,13 +1035,13 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 					const float p_r = pupil_mm * 0.0005f;
 					// full-blackout half angle for the sight anchor bound, arm = authored eye relief
 					const float eb_arm = _max(ps_s3ds_param_1.y * 0.01f, 0.05f);
-					Device.m_SecondViewport.svp_eyebox_rad = atanf((ep_r + p_r) / eb_arm);
+					svp_publish_eyebox_rad(atanf((ep_r + p_r) / eb_arm));
 				}
 				else
 				{
 					// no authored bound on this optic, drop the previous scope's so the anchor
 					// falls back to its own default instead of a stale narrow eyebox
-					Device.m_SecondViewport.svp_eyebox_rad = 0.f;
+					svp_publish_eyebox_rad(0.f);
 					if (ps_r__svp_eyebox > 0.f && ps_r__svp_diag)
 					{
 						static u32 s_ebg_ms = 0;
@@ -1004,7 +1069,7 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 				extern Fvector4 ps_s3ds_param_1;
 				st = (g_pip_scope_magnification > 0.01f) ? (g_pip_scope_magnification - 1.f) / 7.f : 0.f;
 				clamp(st, 0.f, 1.f);
-				Device.m_SecondViewport.svp_mag = _max(g_pip_scope_magnification, 0.f);
+				svp_publish_mag(_max(g_pip_scope_magnification, 0.f));
 				const float snug = 1.3f + (0.55f - 1.3f) * st;
 				float gp = shadow_g * 4.f;
 				clamp(gp, 0.f, 1.f);
@@ -1053,7 +1118,7 @@ void CRenderTarget::draw_scope(ref_shader se, std::function<void()> bind)
 					vcrop = ((float)RImplementation.TargetSVP->Width / (float)RImplementation.TargetSVP->Height)
 						/ panel_aspect;
 				RCache.set_c("svp_glass2", ps_r__svp_coating, mirage, 0.f, vcrop);
-				Device.m_SecondViewport.svp_panel_vcrop = vcrop; // pip binocular bracket mapping reads it
+				svp_publish_panel_vcrop(vcrop); // pip binocular bracket mapping reads it
 				// pip glass3: x = sharpen amount, y = field-stop onset, z = sharpen radial falloff, w = sharpen inner crisp radius
 				extern float ps_r__svp_sharpen, ps_r__svp_sharpen_falloff, ps_r__svp_sharpen_inner;
 				// pip field-stop onset, a stop at the field edge blurred by the viewing aperture
@@ -1253,11 +1318,11 @@ u32 CRenderTarget::draw_reflex(bool svp)
 				const float front = _max(view_center.z - world_radius, 0.f);
 				hybrid_front = (hybrid_front < 0.f) ? front : _min(hybrid_front, front);
 			}
-			const float near_plane = _max(vp.svp_near, EPS);
+			const float near_plane = _max(on_rt ? Device.m_rt_view.svp_near : vp.svp_near, EPS);
 			const float far_plane = _max(vp.svp_far, near_plane + EPS);
 
 			Fvector axis_delta;
-			axis_delta.sub(world_center, vp.objective.m_W.c);
+			axis_delta.sub(world_center, rt_obj.m_W.c);
 			const float axis_depth = axis_delta.dotproduct(objective_axis);
 			Fvector radial;
 			radial.mad(axis_delta, objective_axis, -axis_depth);
@@ -1449,7 +1514,7 @@ u32 CRenderTarget::draw_transparent_hud()
 		Fmatrix refW = *RImplementation.GMBase.svp_pose_of(N.pMatrix);
 		CSkeletonX* sk = fast_dynamic_cast<CSkeletonX*>(N.pVisual);
 		const bool frozen = svp_objective_hud_current() && sk && sk->SVP_BoneSnapshotReady();
-		if (!frozen && sk)
+		if (!frozen && sk && !g_rt_bone_arena.active)
 		{
 			Fmatrix bL, bNow;
 			if (RImplementation.GMBase.svp_lens_bone_of(N.pVisual, bL) && sk->SVP_LensBoneXform(bNow))
@@ -1518,8 +1583,11 @@ bool CRenderTarget::draw_hybrid_reflex()
 	const int reticle_type = reticle_valid ? static_cast<int>(reticle_value) : -1;
 	const bool camera_current = cam_frame == cur_frame
 		&& cam_session == cur_session;
+	const bool has_lens_ptrs = on_rt
+		? s_rt_cam_has_lens.load(std::memory_order_acquire)
+		: (vp.svp_lens_root != nullptr && vp.svp_lens_visual != nullptr);
 	const bool lens_current = lens_frame == cur_frame
-		&& vp.svp_lens_root != nullptr && vp.svp_lens_visual != nullptr
+		&& has_lens_ptrs
 		&& eyep_r > EPS;
 	const bool target_current = RImplementation.TargetSVP == this
 		&& RImplementation.Target == this;
@@ -1869,8 +1937,13 @@ void CRenderTarget::phase_3DSSReticle()
 					rt_objective.m_W.transform_dir(up);
 					(on_rt ? Device.m_rt_view.mView : Device.mView).transform_dir(up);
 					up.z = 0.0f;
-					up.normalize();
-					float angle = acosf(up.dotproduct({0, 1, 0})) * (up.x > 0 ? 1.0f : -1.0f);
+					float angle = 0.0f;
+					const float upLenSq = up.square_magnitude();
+					if (upLenSq > 1e-8f)
+					{
+						up.mul(1.0f / _sqrt(upLenSq));
+						angle = acosf(clampr(up.y, -1.0f, 1.0f)) * (up.x > 0 ? 1.0f : -1.0f);
+					}
 					RCache.set_c("hack_tex_angle", angle);
 				});
 				}

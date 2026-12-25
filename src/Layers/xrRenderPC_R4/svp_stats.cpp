@@ -389,11 +389,11 @@ namespace
 	{
 		if (!s.in_flight)
 			return;
-		s.in_flight = false;
 #if defined(USE_DX12)
 		auto& dev = xrDX12::CDx12Device::Instance();
 		if (!s_dx12Mapped || s_dx12Freq == 0 || dev.GetCompletedFence(xrDX12::EQueueType::Direct) < s.fence_val)
 			return;
+		s.in_flight = false;
 		const u64* basePtr = s_dx12Mapped + size_t(s.slot_index) * (MAX_PAIRS * 2);
 		for (u32 i = 0; i < SEC_COUNT; ++i)
 			s.data.sec[i].gpu_ms = 0.0;
@@ -407,7 +407,8 @@ namespace
 #else
 		D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj;
 		if (HW.pContext->GetData(s.disjoint, &dj, sizeof(dj), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
-			return; // not ready, keep the last snapshot
+			return; // not ready, keep in_flight set and keep the last snapshot
+		s.in_flight = false;
 		if (dj.Disjoint || dj.Frequency == 0)
 			return; // clock skipped this frame, drop it
 		for (u32 i = 0; i < SEC_COUNT; ++i)
@@ -522,6 +523,12 @@ namespace svp_stats
 		// the reclaimed slot is RING frames old, resolve it before overwriting its queries
 		if (s_cur->in_flight)
 			resolve_slot(*s_cur);
+		if (s_cur->in_flight)
+		{
+			// GPU has not retired this slot yet; skip recording this frame instead of overwriting in-flight queries
+			s_cur = nullptr;
+			return;
+		}
 		s_cur->pair_count = 0;
 		s_cur->overflow = false;
 		s_cur->in_flight = false;
@@ -1254,6 +1261,18 @@ namespace svp_stats
 	void release()
 	{
 #if defined(USE_DX12)
+		{
+			auto& dev = xrDX12::CDx12Device::Instance();
+			uint64_t maxFence = 0;
+			for (u32 f = 0; f < RING; ++f)
+				if (s_frames[f].fence_val > maxFence)
+					maxFence = s_frames[f].fence_val;
+			if (maxFence > 0 && dev.IsCreated() && !dev.IsDeviceRemoved() &&
+				dev.GetCompletedFence(xrDX12::EQueueType::Direct) < maxFence)
+			{
+				dev.WaitForCpu(xrDX12::EQueueType::Direct, maxFence);
+			}
+		}
 		if (s_dx12Readback)
 		{
 			if (s_dx12Mapped)

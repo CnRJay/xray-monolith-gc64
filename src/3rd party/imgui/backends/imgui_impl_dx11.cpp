@@ -44,6 +44,7 @@
 #include "imgui_impl_dx11.h"
 
 // DirectX
+#include <atomic>
 #include <stdio.h>
 #include <d3d11.h>
 #include <d3dcompiler.h>
@@ -81,6 +82,9 @@ struct VERTEX_CONSTANT_BUFFER_DX11
 
 // Backend data stored in io.BackendRendererUserData to allow support for multiple Dear ImGui contexts
 // It is STRONGLY preferred that you use docking branch with multi-viewports (== single Dear ImGui context + multiple windows) instead of multiple Dear ImGui contexts.
+static std::atomic<ImGui_ImplDX11_Data*> s_cached_dx11_bd{ nullptr };
+static std::atomic<DWORD> s_dx11_owner_tid{ 0 };
+
 static ImGui_ImplDX11_Data* ImGui_ImplDX11_GetBackendData()
 {
     return ImGui::GetCurrentContext() ? (ImGui_ImplDX11_Data*)ImGui::GetIO().BackendRendererUserData : nullptr;
@@ -91,9 +95,12 @@ static void ImGui_ImplDX11_InitMultiViewportSupport();
 static void ImGui_ImplDX11_ShutdownMultiViewportSupport();
 
 // Functions
-static void ImGui_ImplDX11_SetupRenderState(ImDrawData* draw_data, ID3D11DeviceContext* device_ctx)
+static void ImGui_ImplDX11_SetupRenderState(ImDrawData* draw_data, ID3D11DeviceContext* device_ctx, ImGui_ImplDX11_Data* bd = nullptr)
 {
-    ImGui_ImplDX11_Data* bd = ImGui_ImplDX11_GetBackendData();
+    if (!bd)
+        bd = ImGui_ImplDX11_GetBackendData();
+    if (!bd)
+        return;
 
     // Setup viewport
     D3D11_VIEWPORT vp;
@@ -156,7 +163,10 @@ void ImGui_ImplDX11_RenderDrawData(ImDrawData* draw_data)
     if (draw_data->DisplaySize.x <= 0.0f || draw_data->DisplaySize.y <= 0.0f)
         return;
 
-    ImGui_ImplDX11_Data* bd = ImGui_ImplDX11_GetBackendData();
+    const bool on_owner_thread = (GetCurrentThreadId() == s_dx11_owner_tid.load(std::memory_order_acquire));
+    ImGui_ImplDX11_Data* bd = on_owner_thread ? ImGui_ImplDX11_GetBackendData() : s_cached_dx11_bd.load(std::memory_order_acquire);
+    if (!bd || !bd->pd3dDevice || !bd->pd3dDeviceContext || !bd->pVertexShader || !bd->pPixelShader || !bd->pFontSampler)
+        return;
     ID3D11DeviceContext* device = bd->pd3dDeviceContext;
 
     // Create and grow vertex/index buffers if needed
@@ -224,8 +234,11 @@ void ImGui_ImplDX11_RenderDrawData(ImDrawData* draw_data)
         ID3D11PixelShader*          PS;
         ID3D11VertexShader*         VS;
         ID3D11GeometryShader*       GS;
-        UINT                        PSInstancesCount, VSInstancesCount, GSInstancesCount;
-        ID3D11ClassInstance         *PSInstances[256], *VSInstances[256], *GSInstances[256];   // 256 is max according to PSSetShader documentation
+        ID3D11HullShader*           HS;
+        ID3D11DomainShader*         DS;
+        ID3D11ComputeShader*        CS;
+        UINT                        PSInstancesCount, VSInstancesCount, GSInstancesCount, HSInstancesCount, DSInstancesCount, CSInstancesCount;
+        ID3D11ClassInstance         *PSInstances[256], *VSInstances[256], *GSInstances[256], *HSInstances[256], *DSInstances[256], *CSInstances[256];   // 256 is max according to PSSetShader documentation
         D3D11_PRIMITIVE_TOPOLOGY    PrimitiveTopology;
         ID3D11Buffer*               IndexBuffer, *VertexBuffer, *VSConstantBuffer;
         UINT                        IndexBufferOffset, VertexBufferStride, VertexBufferOffset;
@@ -241,11 +254,14 @@ void ImGui_ImplDX11_RenderDrawData(ImDrawData* draw_data)
     device->OMGetDepthStencilState(&old.DepthStencilState, &old.StencilRef);
     device->PSGetShaderResources(0, 1, &old.PSShaderResource);
     device->PSGetSamplers(0, 1, &old.PSSampler);
-    old.PSInstancesCount = old.VSInstancesCount = old.GSInstancesCount = 256;
+    old.PSInstancesCount = old.VSInstancesCount = old.GSInstancesCount = old.HSInstancesCount = old.DSInstancesCount = old.CSInstancesCount = 256;
     device->PSGetShader(&old.PS, old.PSInstances, &old.PSInstancesCount);
     device->VSGetShader(&old.VS, old.VSInstances, &old.VSInstancesCount);
     device->VSGetConstantBuffers(0, 1, &old.VSConstantBuffer);
     device->GSGetShader(&old.GS, old.GSInstances, &old.GSInstancesCount);
+    device->HSGetShader(&old.HS, old.HSInstances, &old.HSInstancesCount);
+    device->DSGetShader(&old.DS, old.DSInstances, &old.DSInstancesCount);
+    device->CSGetShader(&old.CS, old.CSInstances, &old.CSInstancesCount);
 
     device->IAGetPrimitiveTopology(&old.PrimitiveTopology);
     device->IAGetIndexBuffer(&old.IndexBuffer, &old.IndexBufferFormat, &old.IndexBufferOffset);
@@ -253,16 +269,18 @@ void ImGui_ImplDX11_RenderDrawData(ImDrawData* draw_data)
     device->IAGetInputLayout(&old.InputLayout);
 
     // Setup desired DX state
-    ImGui_ImplDX11_SetupRenderState(draw_data, device);
+    ImGui_ImplDX11_SetupRenderState(draw_data, device, bd);
 
-    // Setup render state structure (for callbacks and custom texture bindings)
-    ImGuiPlatformIO& platform_io = ImGui::GetPlatformIO();
+    // Setup render state structure (for callbacks and custom texture bindings).
+    // Never mutate shared GImGui->PlatformIO from a decoupled Render Thread while Main Thread runs FrameMove().
+    ImGuiPlatformIO* platform_io = on_owner_thread ? &ImGui::GetPlatformIO() : nullptr;
     ImGui_ImplDX11_RenderState render_state;
     render_state.Device = bd->pd3dDevice;
     render_state.DeviceContext = bd->pd3dDeviceContext;
     render_state.SamplerDefault = bd->pFontSampler;
     render_state.VertexConstantBuffer = bd->pVertexConstantBuffer;
-    platform_io.Renderer_RenderState = &render_state;
+    if (platform_io)
+        platform_io->Renderer_RenderState = &render_state;
 
     // Render command lists
     // (Because we merged all buffers into a single one, we maintain our own offset into them)
@@ -280,7 +298,7 @@ void ImGui_ImplDX11_RenderDrawData(ImDrawData* draw_data)
                 // User callback, registered via ImDrawList::AddCallback()
                 // (ImDrawCallback_ResetRenderState is a special callback value used by the user to request the renderer to reset render state.)
                 if (pcmd->UserCallback == ImDrawCallback_ResetRenderState)
-                    ImGui_ImplDX11_SetupRenderState(draw_data, device);
+                    ImGui_ImplDX11_SetupRenderState(draw_data, device, bd);
                 else
                     pcmd->UserCallback(draw_list, pcmd);
             }
@@ -305,7 +323,8 @@ void ImGui_ImplDX11_RenderDrawData(ImDrawData* draw_data)
         global_idx_offset += draw_list->IdxBuffer.Size;
         global_vtx_offset += draw_list->VtxBuffer.Size;
     }
-    platform_io.Renderer_RenderState = nullptr;
+    if (platform_io)
+        platform_io->Renderer_RenderState = nullptr;
 
     // Restore modified DX state
     device->RSSetScissorRects(old.ScissorRectsCount, old.ScissorRects);
@@ -320,6 +339,13 @@ void ImGui_ImplDX11_RenderDrawData(ImDrawData* draw_data)
     device->VSSetShader(old.VS, old.VSInstances, old.VSInstancesCount); if (old.VS) old.VS->Release();
     device->VSSetConstantBuffers(0, 1, &old.VSConstantBuffer); if (old.VSConstantBuffer) old.VSConstantBuffer->Release();
     device->GSSetShader(old.GS, old.GSInstances, old.GSInstancesCount); if (old.GS) old.GS->Release();
+    for (UINT i = 0; i < old.GSInstancesCount; i++) if (old.GSInstances[i]) old.GSInstances[i]->Release();
+    device->HSSetShader(old.HS, old.HSInstances, old.HSInstancesCount); if (old.HS) old.HS->Release();
+    for (UINT i = 0; i < old.HSInstancesCount; i++) if (old.HSInstances[i]) old.HSInstances[i]->Release();
+    device->DSSetShader(old.DS, old.DSInstances, old.DSInstancesCount); if (old.DS) old.DS->Release();
+    for (UINT i = 0; i < old.DSInstancesCount; i++) if (old.DSInstances[i]) old.DSInstances[i]->Release();
+    device->CSSetShader(old.CS, old.CSInstances, old.CSInstancesCount); if (old.CS) old.CS->Release();
+    for (UINT i = 0; i < old.CSInstancesCount; i++) if (old.CSInstances[i]) old.CSInstances[i]->Release();
     for (UINT i = 0; i < old.VSInstancesCount; i++) if (old.VSInstances[i]) old.VSInstances[i]->Release();
     device->IASetPrimitiveTopology(old.PrimitiveTopology);
     device->IASetIndexBuffer(old.IndexBuffer, old.IndexBufferFormat, old.IndexBufferOffset); if (old.IndexBuffer) old.IndexBuffer->Release();
@@ -606,12 +632,16 @@ bool    ImGui_ImplDX11_Init(ID3D11Device* device, ID3D11DeviceContext* device_co
     bd->pd3dDeviceContext->AddRef();
 
     ImGui_ImplDX11_InitMultiViewportSupport();
+    s_dx11_owner_tid.store(GetCurrentThreadId(), std::memory_order_release);
+    s_cached_dx11_bd.store(bd, std::memory_order_release);
 
     return true;
 }
 
 void ImGui_ImplDX11_Shutdown()
 {
+    s_cached_dx11_bd.store(nullptr, std::memory_order_release);
+    s_dx11_owner_tid.store(0, std::memory_order_release);
     ImGui_ImplDX11_Data* bd = ImGui_ImplDX11_GetBackendData();
     IM_ASSERT(bd != nullptr && "No renderer backend to shutdown, or already shutdown?");
     ImGuiIO& io = ImGui::GetIO();
