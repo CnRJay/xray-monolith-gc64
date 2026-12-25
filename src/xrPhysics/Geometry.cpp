@@ -131,6 +131,7 @@ void CODEGeom::get_local_center_bt(Fvector& center)
 	if (!geom()) //geom is not transformed
 	{
 		center.set(0.f, 0.f, 0.f);
+		return;
 	}
 	center.set(*((const Fvector*)dGeomGetPosition(geom())));
 }
