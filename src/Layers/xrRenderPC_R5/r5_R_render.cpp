@@ -500,11 +500,14 @@ void CRender::ExtractFrame()
 	m_rt_rain = false;
 
 	// Safe quiescent window: drain any deferred light/visual deletions from prior frame
-	if (!v_all_lights_dque.empty())
 	{
-		for (light* L : v_all_lights_dque)
+		xr_list<light*> pending_lights;
+		{
+			xrCriticalSectionGuard guard(&v_all_lights_dque_lock);
+			pending_lights.swap(v_all_lights_dque);
+		}
+		for (light* L : pending_lights)
 			xr_delete(L);
-		v_all_lights_dque.clear();
 	}
 	if (!m_deferredDeletes.empty())
 	{

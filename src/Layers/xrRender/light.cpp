@@ -110,6 +110,9 @@ void light::destroy(bool deffered)
 	set_active(false);
 	if (deffered)
 	{
+#if (RENDER == R_R4) || (RENDER == R_R5)
+		xrCriticalSectionGuard guard(&RImplementation.v_all_lights_dque_lock);
+#endif
 		if (std::find(RImplementation.v_all_lights_dque.begin(), RImplementation.v_all_lights_dque.end(), this) == RImplementation.v_all_lights_dque.end())
 			RImplementation.v_all_lights_dque.push_back(this);
 	}

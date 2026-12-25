@@ -244,6 +244,7 @@ public:
 	xr_task_group main_task_static, main_task_dynamic, sun_cascades_task;
 
 	xr_set<light*>  v_all_lights;
+	xrCriticalSection v_all_lights_dque_lock;
 	xr_list<light*> v_all_lights_dque;
 
 	// Persistent GPU static light shadow depth cache (TargetMain->rt_smap_cache: 2x1 atlas pages,

@@ -651,9 +651,13 @@ void CRender::FlushDeferredDeletes()
 		Models->DeleteQueue();
 		Models->DeleteQueuedDeffer();
 	}
-	for (light* L : v_all_lights_dque)
+	xr_list<light*> pending_lights;
+	{
+		xrCriticalSectionGuard guard(&v_all_lights_dque_lock);
+		pending_lights.swap(v_all_lights_dque);
+	}
+	for (light* L : pending_lights)
 		xr_delete(L);
-	v_all_lights_dque.clear();
 	FlushDeferredROS();
 }
 
@@ -745,9 +749,13 @@ void CRender::OnFrame()
 			Models->DeleteQueue();
 
 		//Lights Delete queue
-		for (light* L : v_all_lights_dque)
+		xr_list<light*> pending_lights;
+		{
+			xrCriticalSectionGuard guard(&v_all_lights_dque_lock);
+			pending_lights.swap(v_all_lights_dque);
+		}
+		for (light* L : pending_lights)
 			xr_delete(L);
-		v_all_lights_dque.clear();
 	}
 
 	if (details_reload_pending)

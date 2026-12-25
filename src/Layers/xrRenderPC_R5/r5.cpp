@@ -367,6 +367,13 @@ void CRender::FlushDeferredDeletes()
 {
 	if (Models)
 		Models->DeleteQueuedDeffer();
+	xr_list<light*> pending_lights;
+	{
+		xrCriticalSectionGuard guard(&v_all_lights_dque_lock);
+		pending_lights.swap(v_all_lights_dque);
+	}
+	for (light* L : pending_lights)
+		xr_delete(L);
 	FlushDeferredROS();
 }
 
@@ -496,9 +503,13 @@ void CRender::OnFrame()
 				Models->Delete(reinterpret_cast<dxRender_Visual*&>(v), FALSE);
 		}
 		m_deferredDeletes.clear();
-		for (light* L : v_all_lights_dque)
+		xr_list<light*> pending_lights;
+		{
+			xrCriticalSectionGuard guard(&v_all_lights_dque_lock);
+			pending_lights.swap(v_all_lights_dque);
+		}
+		for (light* L : pending_lights)
 			xr_delete(L);
-		v_all_lights_dque.clear();
 	}
 	if (Details && g_pGamePersistent)
 		g_pGamePersistent->GrassBendersUpdateAnimations();
