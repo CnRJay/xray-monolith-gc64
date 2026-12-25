@@ -102,11 +102,19 @@ void COLLIDER::frustum_query(const MODEL* m_def, const CFrustum& F)
 	if (!m_def)
 		return;
 	const_cast<MODEL*>(m_def)->syncronize();
+	r_clear();
+
+	if (m_def->status != MODEL::S_READY || !m_def->tree)
+		return;
 
 	// Get nodes
-	const AABBNoLeafNode* pNodes = ((AABBNoLeafTree*)m_def->tree->GetTree())->GetNodes();
+	const AABBNoLeafTree* T = (const AABBNoLeafTree*)m_def->tree->GetTree();
+	if (!T)
+		return;
+	const AABBNoLeafNode* pNodes = T->GetNodes();
+	if (!pNodes)
+		return;
 	const DWORD mask = F.getMask();
-	r_clear();
 
 	cform_frustum_collider BC(!!(frustum_mode&OPT_FULL_TEST), !!(frustum_mode&OPT_ONLYFIRST));
 	BC._init(this, m_def->verts, m_def->tris, &F);

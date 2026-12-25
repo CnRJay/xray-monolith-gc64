@@ -518,7 +518,7 @@ void AABBCollider::_Collide(const AABBTreeNode* node)
 	Point Center, Extents;
 	node->GetAABB()->GetCenter(Center);
 	node->GetAABB()->GetExtents(Extents);
-	if (!AABBAABBOverlap(Center, Extents)) return;
+	if (!AABBAABBOverlap(Extents, Center)) return;
 
 	if (node->IsLeaf())
 	{

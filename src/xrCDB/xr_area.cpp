@@ -99,9 +99,15 @@ void CObjectSpace::Load(LPCSTR path, LPCSTR fname, CDB::build_callback build_cal
 
 void CObjectSpace::Load(IReader* F, CDB::build_callback build_callback)
 {
+	R_ASSERT2(F->elapsed() >= int(sizeof(hdrCFORM)), "Truncated CFORM header");
 	hdrCFORM H;
 	F->r(&H, sizeof(hdrCFORM));
 	R_ASSERT(CFORM_CURRENT_VERSION == H.version);
+	R_ASSERT2(H.vertcount >= 4 && H.facecount >= 2 &&
+		H.vertcount <= u32(INT_MAX) && H.facecount <= u32(INT_MAX),
+		"Invalid CFORM vertex/face counts");
+	const u64 required_bytes = u64(H.vertcount) * sizeof(Fvector) + u64(H.facecount) * sizeof(CDB::TRI);
+	R_ASSERT2(required_bytes <= u64(F->elapsed()), "Truncated or corrupted CFORM geometry");
 	m_BoundingVolume.set(H.aabb);
 
 	g_SpatialSpace->initialize(m_BoundingVolume);

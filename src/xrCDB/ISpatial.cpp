@@ -24,38 +24,51 @@ Fvector c_spatial_offset [8] =
 	{1, 1, 1}
 };
 
+void ISpatial::OwnerReset(ISpatialOwner* ptr)
+{
+	xrSRWLockGuard guard(&owner_lock, false);
+	RawOwner = ptr;
+}
+
 ICollidable* ISpatial::dcast_Collidable()
 {
+	xrSRWLockGuard guard(&owner_lock, true);
 	return RawOwner ? RawOwner->dcast_Collidable() : nullptr;
 }
 
 CObject* ISpatial::dcast_CObject()
 {
+	xrSRWLockGuard guard(&owner_lock, true);
 	return RawOwner ? RawOwner->dcast_CObject() : nullptr;
 }
 
 IRender_Light* ISpatial::dcast_Light()
 {
+	xrSRWLockGuard guard(&owner_lock, true);
 	return RawOwner ? RawOwner->dcast_Light() : nullptr;
 }
 
 Feel::Sound* ISpatial::dcast_FeelSound()
 {
+	xrSRWLockGuard guard(&owner_lock, true);
 	return RawOwner ? RawOwner->dcast_FeelSound() : nullptr;
 }
 
-IRenderable* ISpatial::dcast_Renderable() 
+IRenderable* ISpatial::dcast_Renderable()
 {
+	xrSRWLockGuard guard(&owner_lock, true);
 	return RawOwner ? RawOwner->dcast_Renderable() : nullptr;
 }
 
 CPHObject* ISpatial::dcast_CPHObject()
 {
+	xrSRWLockGuard guard(&owner_lock, true);
 	return RawOwner ? RawOwner->dcast_CPHObject() : nullptr;
 }
 
 CGlow* ISpatial::dcast_CGlow()
 {
+	xrSRWLockGuard guard(&owner_lock, true);
 	return RawOwner ? RawOwner->dcast_CGlow() : nullptr;
 }
 
@@ -104,58 +117,45 @@ BOOL verify_sp(ISpatialShared sp, Fvector& node_center, float node_radius)
 
 void ISpatial::Register()
 {
+	R_ASSERT(spatial.space);
+	xrSRWLockGuard guard(&spatial.space->db_lock, false);
 	if (spatial.node_ptr)
-	{
-		// already registered - nothing to do
-	}
-	else 
-	{
-		// register
-		R_ASSERT(spatial.space);
-		xrSRWLockGuard guard(&spatial.space->db_lock, false);
-		spatial.space->insert(this);
-		spatial.sector = 0;
-	}
+		return; // already registered
+
+	spatial.space->insert(this);
+	xrSRWLockGuard sectorGuard(&sector_lock, false);
+	spatial.sector = nullptr;
 }
 
 void ISpatial::Unregister()
 {
+	if (!spatial.space || !spatial.node_ptr)
+		return;
+
+	xrSRWLockGuard guard(&spatial.space->db_lock, false);
 	if (spatial.node_ptr)
 	{
-		// remove
-		xrSRWLockGuard guard(&spatial.space->db_lock, false);
-        if (spatial.node_ptr)
-        {
-            spatial.space->remove(this);
-            spatial.node_ptr = nullptr;
-            spatial.sector = nullptr;
-        }
-	}
-	else
-	{
-		// already unregistered
+		spatial.space->remove(this);
+		spatial.node_ptr = nullptr;
+		xrSRWLockGuard sectorGuard(&sector_lock, false);
+		spatial.sector = nullptr;
 	}
 }
 
 void ISpatial::Move()
 {
+	if (!spatial.space || !spatial.node_ptr)
+		return;
+
+	xrSRWLockGuard guard(&spatial.space->db_lock, false);
 	if (spatial.node_ptr)
 	{
-        xrSRWLockGuard guard(&spatial.space->db_lock, false);
-        if (spatial.node_ptr)
-        {
-            //*** check if we are supposed to correct it's spatial location
-            if (spatial_inside())
-                return;		// ???
+		//*** check if we are supposed to correct it's spatial location
+		if (spatial_inside())
+			return;		// ???
 
-            spatial.space->remove(this);
-            spatial.space->insert(this);
-        }
-	}
-	else
-	{
-		//*** we are not registered yet, or already unregistered
-		//*** ignore request
+		spatial.space->remove(this);
+		spatial.space->insert(this);
 	}
 }
 
@@ -166,13 +166,16 @@ Fvector ISpatial::SectorPoint()
 
 Fvector ISpatial::OwnerSectorPoint()
 {
-    Fvector result = spatial.sphere.P;
-    ISpatialOwner* owner = RawOwner;
-    if (owner)
-    {
-        ISpatialShared ptr = owner->SpatialComponent;
-        result = owner->spatial_sector_point();
-    }
+	Fvector result = spatial.sphere.P;
+	{
+		xrSRWLockGuard guard(&owner_lock, true);
+		ISpatialOwner* owner = RawOwner;
+		if (owner)
+		{
+			ISpatialShared ptr = owner->SpatialComponent;
+			result = owner->spatial_sector_point();
+		}
+	}
 
 	// Validate that position contains no NaN or infinity values
 	if (!_finite(result.x) || !_finite(result.y) || !_finite(result.z))
@@ -181,6 +184,7 @@ Fvector ISpatial::OwnerSectorPoint()
 		VERIFY(!"Invalid spatial position detected - NaN or infinity in sector point");
 #endif
 		// Fallback to last valid position
+		xrSRWLockGuard sectorGuard(&sector_lock, true);
 		return spatial.last_sector_point;
 	}
 
@@ -191,14 +195,20 @@ void ISpatial::spatial_updatesector()
 {
 	Fvector curr_sector_point = OwnerSectorPoint();
 
-	if ((FALSE == curr_sector_point.similar(spatial.last_sector_point) || spatial.sector == nullptr))
 	{
-		PROF_EVENT("spatial_updatesector", PROF_CAT(Scene));
-		if (IRender_Sector* S = ::Render->detectSector(curr_sector_point))
-			spatial.sector = S;
+		xrSRWLockGuard sectorGuard(&sector_lock, true);
+		if (curr_sector_point.similar(spatial.last_sector_point) && spatial.sector != nullptr)
+			return;
 	}
 
-	spatial.last_sector_point = curr_sector_point;
+	PROF_EVENT("spatial_updatesector", PROF_CAT(Scene));
+	IRender_Sector* S = ::Render->detectSector(curr_sector_point);
+	{
+		xrSRWLockGuard sectorGuard(&sector_lock, false);
+		if (S)
+			spatial.sector = S;
+		spatial.last_sector_point = curr_sector_point;
+	}
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -242,15 +252,27 @@ ISpatial_DB::ISpatial_DB()
 
 ISpatial_DB::~ISpatial_DB()
 {
-	if (m_root)
+	rt_insert_object = nullptr;
+	m_root = nullptr;
+	for (ISpatial_NODE* n : nodes)
 	{
-		_node_destroy(m_root);
+		if (!n)
+			continue;
+		for (ISpatialShared& s : n->items)
+		{
+			if (s)
+			{
+				s->spatial.node_ptr = nullptr;
+				s->spatial.space = nullptr;
+			}
+		}
+		n->items.clear();
 	}
-
-	while (!nodes.empty())
-	{
-		nodes.pop_back();
-	}
+	for (ISpatial_NODE* n : nodes)
+		xr_delete(n);
+	nodes.clear();
+	stat_nodes = 0;
+	stat_objects = 0;
 }
 
 void ISpatial_DB::initialize(Fbox& BB)
@@ -347,6 +369,7 @@ void ISpatial_DB::insert(ISpatialShared S)
 		// Object inside our DB
 		rt_insert_object = S;
 		_insert(m_root, m_center, m_bounds);
+		rt_insert_object = nullptr;
 		VERIFY(S->spatial_inside());
 	}
 	else

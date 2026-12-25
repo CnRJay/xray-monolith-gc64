@@ -236,11 +236,18 @@ void COLLIDER::ray_query(const MODEL* m_def, const Fvector& r_start, const Fvect
     }
 
 	const_cast<MODEL*>(m_def)->syncronize();
+	r_clear();
+
+	if (m_def->status != MODEL::S_READY || !m_def->tree)
+		return;
 
 	// Get nodes
 	const AABBNoLeafTree* T = (const AABBNoLeafTree*)m_def->tree->GetTree();
+	if (!T)
+		return;
 	const AABBNoLeafNode* N = T->GetNodes();
-	r_clear();
+	if (!N)
+		return;
 
 	// SSE
 	// Binary dispatcher
@@ -248,7 +255,7 @@ void COLLIDER::ray_query(const MODEL* m_def, const Fvector& r_start, const Fvect
 	const bool OptFirst   = ray_mode & OPT_ONLYFIRST;
 	const bool OptNearest = ray_mode & OPT_ONLYNEAREST;
 
-	cform_ray_collider RC(CPU::ID.feature && _CPU_FEATURE_SSE, !!(ray_mode&OPT_CULL), !!(ray_mode&OPT_ONLYFIRST), !!(ray_mode&OPT_ONLYNEAREST));
+	cform_ray_collider RC((CPU::ID.feature & _CPU_FEATURE_SSE) != 0, !!(ray_mode&OPT_CULL), !!(ray_mode&OPT_ONLYFIRST), !!(ray_mode&OPT_ONLYNEAREST));
 	RC._init(this, m_def->verts, m_def->tris, r_start, r_dir, r_range);
 	RC._stab(N);
 }

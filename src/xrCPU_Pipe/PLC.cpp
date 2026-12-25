@@ -97,7 +97,8 @@ __forceinline float PLC_energy_SSE(Fvector& P, Fvector& N, light* L, float E)
 
 __forceinline int iCeil_SSE(float const x)
 {
-	return _mm_cvt_ss2si(_mm_set_ss(x));
+	const int i = _mm_cvtt_ss2si(_mm_set_ss(x));
+	return i + (x > float(i));
 }
 
 

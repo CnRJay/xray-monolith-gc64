@@ -116,6 +116,8 @@ public:
 	SpatialData spatial;
 
 private:
+	mutable xrSRWLock owner_lock;
+	mutable xrSRWLock sector_lock;
 	ISpatialOwner* RawOwner = nullptr;
 
 public:
@@ -130,7 +132,7 @@ private:
 
 public:
 	Fvector OwnerSectorPoint();
-	void OwnerReset(ISpatialOwner* ptr) { RawOwner = ptr; };
+	void OwnerReset(ISpatialOwner* ptr);
 
 	void spatial_updatesector();
 
@@ -174,7 +176,11 @@ public:
 	virtual CPHObject*		dcast_CPHObject		() { return nullptr; };
 	virtual CGlow*			dcast_CGlow			() { return nullptr; };
 
-	virtual ~ISpatialOwner() { SpatialComponent->OwnerReset(nullptr); }
+	virtual ~ISpatialOwner()
+	{
+		if (SpatialComponent)
+			SpatialComponent->OwnerReset(nullptr);
+	}
 };
 
 //////////////////////////////////////////////////////////////////////////

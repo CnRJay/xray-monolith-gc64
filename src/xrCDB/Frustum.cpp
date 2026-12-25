@@ -438,6 +438,11 @@ sPoly* CFrustum::ClipPoly(sPoly& S, sPoly& D) const
 		dest->clear();
 
 		// classify all points relative to plane #i
+		if (src->empty())
+			return 0;
+		if (src->size() >= FRUSTUM_SAFE)
+			src->resize(FRUSTUM_SAFE - 1);
+
 		float cls [FRUSTUM_SAFE];
 		for (u32 j = 0; j < src->size(); j++) cls[j] = P.classify((*src)[j]);
 
@@ -446,19 +451,20 @@ sPoly* CFrustum::ClipPoly(sPoly& S, sPoly& D) const
 		src->push_back((*src)[0]);
 		Fvector D;
 		float denum, t;
-		for (int j = 0; j < src->size() - 1; j++)
+		for (int j = 0; j < (int)src->size() - 1; j++)
 		{
 			if ((*src)[j].similar((*src)[j + 1], EPS_S)) continue;
 
 			if (negative(cls[j]))
 			{
-				dest->push_back((*src)[j]);
+				if (dest->size() < FRUSTUM_SAFE - 1)
+					dest->push_back((*src)[j]);
 				if (positive(cls[j + 1]))
 				{
 					// segment intersects plane
 					D.sub((*src)[j + 1], (*src)[j]);
 					denum = P.n.dotproduct(D);
-					if (denum != 0)
+					if (denum != 0 && dest->size() < FRUSTUM_SAFE - 1)
 					{
 						t = -cls[j] / denum; //VERIFY(t<=1.f && t>=0);
 						dest->last().mad((*src)[j], D, t);
@@ -475,7 +481,7 @@ sPoly* CFrustum::ClipPoly(sPoly& S, sPoly& D) const
 					// segment intersects plane
 					D.sub((*src)[j + 1], (*src)[j]);
 					denum = P.n.dotproduct(D);
-					if (denum != 0)
+					if (denum != 0 && dest->size() < FRUSTUM_SAFE - 1)
 					{
 						t = -cls[j] / denum; //VERIFY(t<=1.f && t>=0);
 						dest->last().mad((*src)[j], D, t);

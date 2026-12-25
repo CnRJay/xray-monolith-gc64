@@ -85,11 +85,13 @@ void MODEL::build_arrays(Fvector* V, int Vcnt, TRI* T, int Tcnt, build_callback*
 	status = S_BUILD;
 	verts_count = Vcnt;
 	verts = CALLOC(Fvector, verts_count);
+	R_ASSERT2(verts != nullptr, "xrCDB: failed to allocate vertex array");
 	CopyMemory(verts, V, verts_count*sizeof(Fvector));
 
 	// tris
 	tris_count = Tcnt;
 	tris = CALLOC(TRI, tris_count);
+	R_ASSERT2(tris != nullptr, "xrCDB: failed to allocate triangle array");
 	CopyMemory(tris, T, tris_count*sizeof(TRI));
 
 	// callback
@@ -105,8 +107,11 @@ void MODEL::build_tree()
 	if (0 == temp_tris)
 		return;
 	u32* temp_ptr = temp_tris;
+	const u32 vcnt_u32 = static_cast<u32>(verts_count);
 	for (int i = 0; i < tris_count; i++)
 	{
+		R_ASSERT2(tris[i].verts[0] < vcnt_u32 && tris[i].verts[1] < vcnt_u32 && tris[i].verts[2] < vcnt_u32,
+			"xrCDB: CFORM triangle vertex index out of bounds");
 		*temp_ptr++ = tris[i].verts[0];
 		*temp_ptr++ = tris[i].verts[1];
 		*temp_ptr++ = tris[i].verts[2];
@@ -124,11 +129,12 @@ void MODEL::build_tree()
 	// if (Memory.debug_mode) OPCC.KeepOriginal = true;
 
 	tree = CNEW(OPCODE_Model)();
-	if (!tree->Build(OPCC))
+	if (!tree || !tree->Build(OPCC))
 	{
 		// Do not free verts/tris here. build_arrays already handed them out and
-		// callers may hold pointers into them. status stays S_BUILD, so the query
-		// paths still refuse to use the tree.
+		// callers may hold pointers into them. status stays S_BUILD and tree is
+		// cleared so query paths refuse to use an unbuilt tree.
+		CDELETE(tree);
 		CFREE(temp_tris);
 		return;
 	};
@@ -141,7 +147,7 @@ void MODEL::build_tree()
 
 u32 MODEL::memory()
 {
-	if (S_BUILD == status)
+	if (S_READY != status || !tree)
 	{
 		Msg("! xrCDB: model still isn't ready");
 		return 0;

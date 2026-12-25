@@ -147,10 +147,18 @@ DWORD ttapi_Init(_processor_info* ID)
 	// Helper threads count
 	ttapi_threads_count = ttapi_workers_count - 1;
 
-	if ((ttapi_threads_handles = (LPHANDLE)malloc(sizeof(HANDLE) * ttapi_threads_count)) == NULL)
-		return 0;
+	if (ttapi_threads_count > 0)
+	{
+		if ((ttapi_threads_handles = (LPHANDLE)malloc(sizeof(HANDLE) * ttapi_threads_count)) == NULL)
+			return 0;
+		memset(ttapi_threads_handles, 0, sizeof(HANDLE) * ttapi_threads_count);
+	}
 	if ((ttapi_worker_params = (PTTAPI_WORKER_PARAMS)malloc(sizeof(TTAPI_WORKER_PARAMS) * ttapi_workers_count)) == NULL)
+	{
+		free(ttapi_threads_handles);
+		ttapi_threads_handles = NULL;
 		return 0;
+	}
 
 	// Clear params
 	memset(ttapi_worker_params, 0, sizeof(TTAPI_WORKER_PARAMS) * ttapi_workers_count);
@@ -175,7 +183,24 @@ DWORD ttapi_Init(_processor_info* ID)
 		);
 
 		if (ttapi_threads_handles[i] == NULL)
+		{
+			for (DWORD j = 0; j < i; ++j)
+			{
+				ttapi_worker_params[j].lpWorkerFunc = NULL;
+				_InterlockedExchange(&ttapi_worker_params[j].vlFlag, 0);
+			}
+			if (i > 0)
+				WaitForMultipleObjects(i, ttapi_threads_handles, TRUE, INFINITE);
+			for (DWORD j = 0; j < i; ++j)
+				CloseHandle(ttapi_threads_handles[j]);
+			free(ttapi_threads_handles);
+			ttapi_threads_handles = NULL;
+			free(ttapi_worker_params);
+			ttapi_worker_params = NULL;
+			ttapi_workers_count = 0;
+			ttapi_threads_count = 0;
 			return 0;
+		}
 
 		// Modern Thread Naming (Windows 10 Build 1607+)
 		// Falls back gracefully on older windows if not available, 
@@ -205,6 +230,9 @@ VOID ttapi_AddWorker(LPPTTAPI_WORKER_FUNC lpWorkerFunc, LPVOID lpvWorkerFuncPara
 
 VOID ttapi_RunAllWorkers()
 {
+	if (ttapi_assigned_workers == 0)
+		return;
+
 	DWORD ttapi_thread_workers = (ttapi_assigned_workers - 1);
 	//unsigned __int64 Start,Stop;
 
@@ -260,7 +288,15 @@ VOID ttapi_Done()
 	}
 
 	// Waiting threads for completion
-	WaitForMultipleObjects(ttapi_threads_count, ttapi_threads_handles, TRUE, INFINITE);
+	if (ttapi_threads_count > 0 && ttapi_threads_handles)
+	{
+		WaitForMultipleObjects(ttapi_threads_count, ttapi_threads_handles, TRUE, INFINITE);
+		for (DWORD i = 0; i < ttapi_threads_count; ++i)
+		{
+			if (ttapi_threads_handles[i])
+				CloseHandle(ttapi_threads_handles[i]);
+		}
+	}
 
 	// Freeing resources
 	free(ttapi_threads_handles);

@@ -152,6 +152,12 @@ bool Container::SetSize(udword nb)
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 bool Container::Refit()
 {
+	if (!mCurNbEntries)
+	{
+		Empty();
+		return true;
+	}
+
 #ifdef CONTAINER_STATS
 	// Subtract previous amount of bytes
 	mUsedRam -= mMaxNbEntries * sizeof(udword);
@@ -159,7 +165,6 @@ bool Container::Refit()
 
 	// Get just enough entries
 	mMaxNbEntries = mCurNbEntries;
-	if (!mMaxNbEntries) return false;
 
 	// Get just enough bytes
 	udword* NewEntries = CALLOC(udword, mMaxNbEntries);
