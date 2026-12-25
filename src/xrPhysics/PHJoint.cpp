@@ -588,7 +588,7 @@ CPHJoint::CPHJoint(CPhysicsJoint::enumType type, CPhysicsElement* first, CPhysic
 
 	SPHAxis axis, axis2, axis3;
 	axis2.set_direction(1, 0, 0);
-	axis3.direction.crossproduct(axis.direction, axis3.direction);
+	axis3.direction.crossproduct(axis.direction, axis2.direction);
 	vs_anchor = vs_first;
 
 	switch (eType)
@@ -605,9 +605,11 @@ CPHJoint::CPHJoint(CPhysicsJoint::enumType type, CPhysicsElement* first, CPhysic
 		axes.push_back(axis);
 		axes.push_back(axis2);
 		axes.push_back(axis3);
+		break;
 	case slider:
 		axes.push_back(axis);
 		axes.push_back(axis);
+		break;
 	}
 }
 
@@ -1056,11 +1058,12 @@ void CPHJoint::SetLimitsActive(int axis_num)
 		{
 		case -1:
 			dJointSetAMotorParam(m_joint1, dParamLoStop, axes[0].low);
-			dJointSetAMotorParam(m_joint1, dParamLoStop, axes[0].low);
+			dJointSetAMotorParam(m_joint1, dParamHiStop, axes[0].high);
 			dJointSetAMotorParam(m_joint1, dParamLoStop2, axes[1].low);
 			dJointSetAMotorParam(m_joint1, dParamHiStop2, axes[1].high);
+			dJointSetAMotorParam(m_joint1, dParamLoStop3, axes[2].low);
 			dJointSetAMotorParam(m_joint1, dParamHiStop3, axes[2].high);
-			dJointSetAMotorParam(m_joint1, dParamHiStop3, axes[2].high);
+			break;
 		case 0: dJointSetAMotorParam(m_joint1, dParamLoStop, axes[0].low);
 			dJointSetAMotorParam(m_joint1, dParamHiStop, axes[0].high);
 			break;
@@ -1331,9 +1334,11 @@ void CPHJoint::SetAxisSDfactorsActive(int axis_num)
 		case 0:
 			dJointSetSliderParam(m_joint, dParamStopERP, axes[0].erp);
 			dJointSetSliderParam(m_joint, dParamStopCFM, axes[0].cfm);
+			break;
 		case 1:
 			dJointSetAMotorParam(m_joint1, dParamStopERP, axes[1].erp);
 			dJointSetAMotorParam(m_joint1, dParamStopCFM, axes[1].cfm);
+			break;
 		}
 		break ;
 	}
@@ -1540,7 +1545,7 @@ void CPHJoint::GetAnchorDynamic(Fvector& anchor)
 	{
 	case hinge: dJointGetHingeAnchor(m_joint, result);
 		break;
-	case hinge2: dJointGetHingeAnchor(m_joint, result);
+	case hinge2: dJointGetHinge2Anchor(m_joint, result);
 		break;
 	case ball: ;
 	case full_control: dJointGetBallAnchor(m_joint, result);
