@@ -2174,12 +2174,6 @@ void SetActorVisibility(ALife::_OBJECT_ID who_id, float value)
     pActor->SetVisibilityFromObject(who_id, value);
 }
 
-// Legacy u16 overload kept for external callers (e.g. poltergeist.cpp in 06B)
-void SetActorVisibility(u16 who_id, float value)
-{
-    SetActorVisibility(static_cast<ALife::_OBJECT_ID>(who_id), value);
-}
-
 float GetActorVisibility()
 {
     if (!IsGameTypeSingle())
