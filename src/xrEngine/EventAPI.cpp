@@ -47,8 +47,9 @@ public:
 
 	void Signal(u64 P1, u64 P2)
 	{
-		for (u32 I = 0; I < Handlers.size(); I++)
-			Handlers[I]->OnEvent(this, P1, P2);
+		xr_vector<IEventReceiver*> snapshot = Handlers;
+		for (u32 I = 0; I < snapshot.size(); I++)
+			snapshot[I]->OnEvent(this, P1, P2);
 	}
 };
 
@@ -187,20 +188,22 @@ void CEventAPI::OnFrame()
 #ifdef DEBUG
     msRead();
 #endif
+	xr_vector<Deferred> local_deferred;
 	CS.Enter();
 	if (Events_Deferred.empty())
 	{
 		CS.Leave();
 		return;
 	}
-	for (u32 I = 0; I < Events_Deferred.size(); I++)
-	{
-		Deferred& DEF = Events_Deferred[I];
-		Signal(DEF.E, DEF.P1, DEF.P2);
-		Destroy(Events_Deferred[I].E);
-	}
-	Events_Deferred.clear();
+	local_deferred.swap(Events_Deferred);
 	CS.Leave();
+
+	for (u32 I = 0; I < local_deferred.size(); I++)
+	{
+		Deferred& DEF = local_deferred[I];
+		Signal(DEF.E, DEF.P1, DEF.P2);
+		Destroy(local_deferred[I].E);
+	}
 }
 
 BOOL CEventAPI::Peek(LPCSTR EName)

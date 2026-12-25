@@ -145,7 +145,8 @@ bool CConsole::is_mark(Console_mark type)
 
 // Log callback for console
 void ConsoleLogCallback(LPCSTR line) {
-	Console->AddLogEntry(line);
+	if (Console)
+		Console->AddLogEntry(line);
 }
 
 CConsole::CConsole()
@@ -167,9 +168,6 @@ CConsole::CConsole()
 	m_disable_tips = false;
 	Register_callbacks();
 	Device.seqResolutionChanged.Add(this);
-
-	xrLogger::AddLogCallback(ConsoleLogCallback);
-
 }
 
 void CConsole::SaveHistory()
@@ -239,6 +237,7 @@ void CConsole::Initialize()
 	extern void CCC_Register();
 	CCC_Register();
 	Debug.set_crashhandler(&DumpConsoleVariablesOnCrash);
+	xrLogger::AddLogCallback(ConsoleLogCallback);
 }
 
 CConsole::~CConsole()
@@ -305,40 +304,40 @@ void CConsole::OnFrame()
 
 void CConsole::OutFont(LPCSTR text, float& pos_y)
 {
-	float str_length = pFont->SizeOf_(text);
-	float scr_width = 1.98f * Device.fWidth_2;
-	if (str_length > scr_width) //1024.0f
-	{
-		float f = 0.0f;
-		int sz = 0;
-		int ln = 0;
-		PSTR one_line = (PSTR)_alloca((CONSOLE_BUF_SIZE + 1) * sizeof(char));
-		
-		while (text[sz] && (ln + sz < CONSOLE_BUF_SIZE - 5)) // перенос строк
-		{
-			one_line[ln + sz] = text[sz];
-			one_line[ln + sz + 1] = 0;
+	if (!text || !text[0])
+		return;
 
-			float t = pFont->SizeOf_(one_line + ln);
-			if (t > scr_width)
-			{
-				OutFont(text + sz + 1, pos_y);
-				pos_y -= LDIST;
-				pFont->OutI(-1.0f, pos_y, "%s", one_line + ln);
-				ln = sz + 1;
-				f = 0.0f;
-			}
-			else
-			{
-				f = t;
-			}
-
-			++sz;
-		}
-	}
-	else
+	const float str_length = pFont->SizeOf_(text);
+	const float scr_width = 1.98f * Device.fWidth_2;
+	if (str_length <= scr_width || scr_width <= 0.f)
 	{
 		pFont->OutI(-1.0f, pos_y, "%s", text);
+		return;
+	}
+
+	xr_vector<xr_string> lines;
+	const char* p = text;
+	while (*p)
+	{
+		xr_string cur;
+		while (*p)
+		{
+			cur.push_back(*p);
+			if (cur.size() > 1 && pFont->SizeOf_(cur.c_str()) > scr_width)
+			{
+				cur.pop_back();
+				break;
+			}
+			++p;
+		}
+		lines.push_back(std::move(cur));
+	}
+
+	for (int i = static_cast<int>(lines.size()) - 1; i >= 0; --i)
+	{
+		pFont->OutI(-1.0f, pos_y, "%s", lines[i].c_str());
+		if (i > 0)
+			pos_y -= LDIST;
 	}
 }
 

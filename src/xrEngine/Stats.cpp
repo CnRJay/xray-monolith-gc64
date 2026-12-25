@@ -228,8 +228,10 @@ void CStats::Show()
 	{
 		static float r_ps = 0;
 		static float b_ps = 0;
-		r_ps = .99f * r_ps + .01f * (clRAY.count / clRAY.result);
-		b_ps = .99f * b_ps + .01f * (clBOX.count / clBOX.result);
+		if (clRAY.result > EPS_S)
+			r_ps = .99f * r_ps + .01f * (clRAY.count / clRAY.result);
+		if (clBOX.result > EPS_S)
+			b_ps = .99f * b_ps + .01f * (clBOX.count / clBOX.result);
 
 		CSound_stats snd_stat;
 		::Sound->statistic(&snd_stat, 0);

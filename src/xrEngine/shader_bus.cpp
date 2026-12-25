@@ -103,10 +103,13 @@ static u32 g_bus_mask_hidden_live = 0;
 // mask bits a mod opened to forward and sorted meshes, and those live as of the last per-frame update
 static u32 g_bus_mask_forward = 0;
 static u32 g_bus_mask_forward_live = 0;
-// objects whose mask bits are not 0, so a freed bit leaves all of them at once
+// objects whose script mask bits are not 0, so a freed bit leaves all of them at once
 static xr_vector<IRenderable*> g_bus_mask_holders;
 // objects that hold copied mask bits for the engine, outside the object listing and the lane counts
 static xr_vector<IRenderable*> g_bus_mask_copies;
+// per-object script vs engine mask bitsets so copy_mask and set_mask never collide on list membership or lane counts
+static xr_map<IRenderable*, u32> g_bus_mask_script_bits;
+static xr_map<IRenderable*, u32> g_bus_mask_engine_bits;
 // the objects at the top of the parent chain of a held item with a live layer bit, rebuilt each per-frame update
 static xr_vector<IRenderable*> g_bus_layer_roots;
 // the engine lane that lists the objects holding live mask bits, and how many rows it filled last
@@ -986,19 +989,30 @@ void ShaderBus::object_forget(IRenderable* object)
 		[object](const bus_object_write& entry) { return entry.object == object; }), g_bus_object_writes.end());
 	g_bus_shared_values.erase(object);
 
-	// the object's mask bits leave their lanes' counts, an engine copy never entered them
-	const bool copy = object->renderable.bus_mask &&
-		std::find(g_bus_mask_copies.begin(), g_bus_mask_copies.end(), object) != g_bus_mask_copies.end();
-	if (!copy && (object->renderable.bus_mask >> mask_first_bit))
-		for (u32 bit = mask_first_bit; bit < mask_bits_end; ++bit)
-			if ((object->renderable.bus_mask & (1u << bit)) && g_bus_mask_tokens[bit])
-			{
-				lane* l = g_bus_lanes[g_bus_mask_tokens[bit] & 0xffff];
-				if (l->objects)
-					--l->objects;
-			}
-	if (object->renderable.bus_mask)
-		bus_mask_holder_drop(copy ? g_bus_mask_copies : g_bus_mask_holders, object);
+	// Drop script-owned mask bits from their lanes' counts and holder list
+	auto sb_it = g_bus_mask_script_bits.find(object);
+	if (sb_it != g_bus_mask_script_bits.end())
+	{
+		const u32 sb = sb_it->second;
+		if (sb >> mask_first_bit)
+			for (u32 bit = mask_first_bit; bit < mask_bits_end; ++bit)
+				if ((sb & (1u << bit)) && g_bus_mask_tokens[bit])
+				{
+					lane* l = g_bus_lanes[g_bus_mask_tokens[bit] & 0xffff];
+					if (l->objects)
+						--l->objects;
+				}
+		g_bus_mask_script_bits.erase(sb_it);
+		bus_mask_holder_drop(g_bus_mask_holders, object);
+	}
+	// Drop engine-copied mask bits from copies list (never entered lane counts)
+	auto eb_it = g_bus_mask_engine_bits.find(object);
+	if (eb_it != g_bus_mask_engine_bits.end())
+	{
+		g_bus_mask_engine_bits.erase(eb_it);
+		bus_mask_holder_drop(g_bus_mask_copies, object);
+	}
+	object->renderable.bus_mask = 0;
 
 	object_values*& block = object->renderable.bus_values;
 	if (!block)
@@ -1669,13 +1683,18 @@ void ShaderBus::frame_latch()
 		{
 			// a bit released since the write stays off the object
 			const int bit = bus_mask_bit(bus_token(g_bus_lanes[entry.lane]));
-			u32& bits = entry.object->renderable.bus_mask;
 			if (bit >= 0 && !(g_bus_mask_parked & (1u << bit)))
 			{
-				const u32 was = bits;
-				bits = entry.clear ? bits & ~(1u << bit) : bits | (1u << bit);
+				const u32 mask_bit = 1u << bit;
 				lane* held = g_bus_lanes[entry.lane];
-				if (bits != was)
+				auto& bit_map = entry.engine ? g_bus_mask_engine_bits : g_bus_mask_script_bits;
+				auto& other_map = entry.engine ? g_bus_mask_script_bits : g_bus_mask_engine_bits;
+				xr_vector<IRenderable*>& holders = entry.engine ? g_bus_mask_copies : g_bus_mask_holders;
+
+				auto it = bit_map.find(entry.object);
+				const u32 was = (it != bit_map.end()) ? it->second : 0u;
+				const u32 now = entry.clear ? (was & ~mask_bit) : (was | mask_bit);
+				if (now != was)
 				{
 					if (!entry.engine)
 					{
@@ -1684,12 +1703,24 @@ void ShaderBus::frame_latch()
 						else if (held->objects)
 							--held->objects;
 					}
-					xr_vector<IRenderable*>& holders = entry.engine ? g_bus_mask_copies : g_bus_mask_holders;
-					if (!was && bits)
+					if (!was && now)
+					{
+						bit_map[entry.object] = now;
 						holders.push_back(entry.object);
-					else if (was && !bits)
+					}
+					else if (was && !now)
+					{
+						bit_map.erase(it);
 						bus_mask_holder_drop(holders, entry.object);
+					}
+					else
+					{
+						it->second = now;
+					}
 				}
+				auto other_it = other_map.find(entry.object);
+				const u32 other_bits = (other_it != other_map.end()) ? other_it->second : 0u;
+				entry.object->renderable.bus_mask = now | other_bits;
 			}
 			continue;
 		}
@@ -1702,19 +1733,35 @@ void ShaderBus::frame_latch()
 	// a parked bit leaves every object that holds it and returns to the pool
 	const u32 freed = g_bus_mask_parked;
 	if (freed)
-		for (xr_vector<IRenderable*>* holders : { &g_bus_mask_holders, &g_bus_mask_copies })
-			for (u32 i = 0; i < holders->size();)
+	{
+		auto prune_mask_list = [freed](xr_vector<IRenderable*>& holders, xr_map<IRenderable*, u32>& own_map, const xr_map<IRenderable*, u32>& other_map)
+		{
+			for (u32 i = 0; i < holders.size();)
 			{
-				u32& bits = (*holders)[i]->renderable.bus_mask;
-				bits &= ~freed;
-				if (bits)
+				IRenderable* obj = holders[i];
+				auto it = own_map.find(obj);
+				u32 own_bits = (it != own_map.end()) ? (it->second & ~freed) : 0u;
+				auto other_it = other_map.find(obj);
+				const u32 other_bits = (other_it != other_map.end()) ? (other_it->second & ~freed) : 0u;
+				obj->renderable.bus_mask = own_bits | other_bits;
+				if (own_bits)
+				{
+					if (it != own_map.end())
+						it->second = own_bits;
 					++i;
+				}
 				else
 				{
-					(*holders)[i] = holders->back();
-					holders->pop_back();
+					if (it != own_map.end())
+						own_map.erase(it);
+					holders[i] = holders.back();
+					holders.pop_back();
 				}
 			}
+		};
+		prune_mask_list(g_bus_mask_holders, g_bus_mask_script_bits, g_bus_mask_engine_bits);
+		prune_mask_list(g_bus_mask_copies, g_bus_mask_engine_bits, g_bus_mask_script_bits);
+	}
 	g_bus_mask_live = 0;
 	for (u32 bit = mask_first_bit; bit < mask_bits_end; ++bit)
 	{

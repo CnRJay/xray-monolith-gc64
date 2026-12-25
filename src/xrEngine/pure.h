@@ -47,9 +47,15 @@ class CRegistrator // the registrator itself
 	// friend ENGINE_API int __cdecl _REG_Compare(const void *, const void *);
 	static int __cdecl _REG_Compare(const void* e1, const void* e2)
 	{
-		_REG_INFO* p1 = (_REG_INFO*)e1;
-		_REG_INFO* p2 = (_REG_INFO*)e2;
-		return (p2->Prio - p1->Prio);
+		const _REG_INFO* p1 = static_cast<const _REG_INFO*>(e1);
+		const _REG_INFO* p2 = static_cast<const _REG_INFO*>(e2);
+		const bool inv1 = (p1->Prio == static_cast<int>(REG_PRIORITY_INVALID));
+		const bool inv2 = (p2->Prio == static_cast<int>(REG_PRIORITY_INVALID));
+		if (inv1 || inv2)
+			return inv1 == inv2 ? 0 : (inv1 ? 1 : -1);
+		if (p1->Prio < p2->Prio) return 1;
+		if (p1->Prio > p2->Prio) return -1;
+		return 0;
 	}
 
 public:
@@ -98,8 +104,8 @@ public:
 
 	void Process(RP_FUNC* f)
 	{
-		in_process = true;
 		if (R.empty()) return;
+		in_process = true;
 		if (R[0].Prio == REG_PRIORITY_CAPTURE) f(R[0].Object);
 		else
 		{
@@ -113,7 +119,12 @@ public:
 
 	void Resort(void)
 	{
-		qsort(&*R.begin(), R.size(), sizeof(_REG_INFO), _REG_Compare);
+		if (R.empty())
+		{
+			changed = false;
+			return;
+		}
+		qsort(R.data(), R.size(), sizeof(_REG_INFO), _REG_Compare);
 		while ((R.size()) && (R[R.size() - 1].Prio == REG_PRIORITY_INVALID)) R.pop_back();
 		if (R.empty()) R.clear();
 		changed = false;

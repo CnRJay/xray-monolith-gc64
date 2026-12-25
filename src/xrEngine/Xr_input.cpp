@@ -202,42 +202,61 @@ void CInput::KeyUpdate()
 	if ((hr == DIERR_INPUTLOST) || (hr == DIERR_NOTACQUIRED))
 	{
 		hr = pKeyboard->Acquire();
-		if (hr != S_OK)
+		if (FAILED(hr))
 			return;
 
 		hr = pKeyboard->GetDeviceData(sizeof(DIDEVICEOBJECTDATA), &od[0], &dwElements, 0);
-		if (hr != S_OK)
+		if (FAILED(hr))
 			return;
+	}
+	else if (FAILED(hr))
+	{
+		return;
 	}
 
 	bool b_dik_pause_was_pressed = false;
+#ifndef _EDITOR
+	bool b_alt_tab = false;
+	bool alt_down = (KBState[DIK_RMENU] || KBState[DIK_LMENU]);
+#endif
 	for (u32 idx = 0; idx < dwElements; idx++)
 	{
-		if (od[idx].dwOfs == DIK_PAUSE)
+		const DWORD ofs = od[idx].dwOfs;
+		const bool pressed = (od[idx].dwData & 0x80) != 0;
+		if (ofs == DIK_PAUSE)
 		{
-			if (od[idx].dwData & 0x80)
+			if (pressed)
 				b_dik_pause_was_pressed = true;
 
-			if (b_dik_pause_was_pressed && !(od[idx].dwData & 0x80))
+			if (b_dik_pause_was_pressed && !pressed)
 			{
 				od[idx].uAppData = 666;
+				KBState[DIK_PAUSE] = 0;
 				continue; //skip one-frame pause key on-off switch
 			}
 		}
-		KBState[od[idx].dwOfs] = od[idx].dwData & 0x80;
+		if (ofs < COUNT_KB_BUTTONS)
+			KBState[ofs] = od[idx].dwData & 0x80;
+#ifndef _EDITOR
+		alt_down = (KBState[DIK_RMENU] || KBState[DIK_LMENU]);
+		if (!b_altF4 && pressed && ofs == DIK_F4 && alt_down)
+		{
+			b_altF4 = TRUE;
+			Engine.Event.Defer("KERNEL:disconnect");
+			Engine.Event.Defer("KERNEL:quit");
+		}
+		if (!pressed && ofs == DIK_TAB && alt_down)
+			b_alt_tab = true;
+#endif
 	}
 
 #ifndef _EDITOR
-	bool b_alt_tab = false;
-
 	if (!b_altF4 && KBState[DIK_F4] && (KBState[DIK_RMENU] || KBState[DIK_LMENU]))
 	{
 		b_altF4 = TRUE;
 		Engine.Event.Defer("KERNEL:disconnect");
 		Engine.Event.Defer("KERNEL:quit");
 	}
-
-
 #endif
 	if (b_altF4) return;
 
@@ -413,7 +432,7 @@ bool CInput::dik_to_text(int dik, bool shift, bool caps, bool ctrl, bool alt, bo
 
 BOOL CInput::iGetAsyncKeyState(int dik)
 {
-	if (dik < COUNT_KB_BUTTONS)
+	if (dik >= 0 && dik < COUNT_KB_BUTTONS)
 		return !!KBState[dik];
 	else if (dik >= MOUSE_1 && dik <= MOUSE_8)
 	{
@@ -426,6 +445,8 @@ BOOL CInput::iGetAsyncKeyState(int dik)
 
 BOOL CInput::iGetAsyncBtnState(int btn)
 {
+	if (btn < 0 || btn >= COUNT_MOUSE_BUTTONS)
+		return FALSE;
 	if ((btn == 0 || btn == 1) && !!GetSystemMetrics(SM_SWAPBUTTON))
 		btn = btn == 0 ? 1 : 0;
 	return !!mouseState[btn];
@@ -443,10 +464,14 @@ void CInput::MouseUpdate()
 	if ((hr == DIERR_INPUTLOST) || (hr == DIERR_NOTACQUIRED))
 	{
 		hr = pMouse->Acquire();
-		if (hr != S_OK) return;
+		if (FAILED(hr)) return;
 		hr = pMouse->GetDeviceData(sizeof(DIDEVICEOBJECTDATA), &od[0], &dwElements, 0);
-		if (hr != S_OK) return;
-	};
+		if (FAILED(hr)) return;
+	}
+	else if (FAILED(hr))
+	{
+		return;
+	}
 
 #ifndef _EDITOR
 	if (Device.dwPrecacheFrame)
@@ -658,12 +683,15 @@ void CInput::iCapture(IInputReceiver* p)
 
 void CInput::iRelease(IInputReceiver* p)
 {
+	if (cbStack.empty())
+		return;
+
 	if (p == cbStack.back())
 	{
-		cbStack.back()->IR_OnDeactivate();
 		cbStack.pop_back();
-		IInputReceiver* ir = cbStack.back();
-		ir->IR_OnActivate();
+		p->IR_OnDeactivate();
+		if (!cbStack.empty())
+			cbStack.back()->IR_OnActivate();
 	}
 	else
 	{
@@ -675,7 +703,8 @@ void CInput::iRelease(IInputReceiver* p)
 				xr_vector<IInputReceiver*>::iterator it = cbStack.begin();
 				std::advance(it, cnt - 1);
 				cbStack.erase(it);
-				cbStack[cnt - 1]->IR_OnReleasedBelow(p);
+				if ((cnt - 1) < cbStack.size())
+					cbStack[cnt - 1]->IR_OnReleasedBelow(p);
 				break;
 			}
 	}
@@ -687,6 +716,17 @@ void CInput::OnAppActivate(void)
 		CurrentIR()->IR_OnActivate();
 
 	SetAllAcquire(true);
+	// Drain stale buffered DirectInput events accumulated while unfocused.
+	if (pKeyboard)
+	{
+		DWORD dwItems = INFINITE;
+		pKeyboard->GetDeviceData(sizeof(DIDEVICEOBJECTDATA), nullptr, &dwItems, 0);
+	}
+	if (pMouse)
+	{
+		DWORD dwItems = INFINITE;
+		pMouse->GetDeviceData(sizeof(DIDEVICEOBJECTDATA), nullptr, &dwItems, 0);
+	}
 	ZeroMemory(mouseState, sizeof(mouseState));
 	ZeroMemory(KBState, sizeof(KBState));
 	ZeroMemory(timeStamp, sizeof(timeStamp));

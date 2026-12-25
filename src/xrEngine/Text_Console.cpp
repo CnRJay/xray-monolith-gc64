@@ -181,13 +181,10 @@ void CTextConsole::Destroy()
 	SelectObject(m_hDC_LogWnd_BackBuffer, m_hOld_BM);
 
 	if (m_hBB_BM) DeleteObject(m_hBB_BM);
-	if (m_hOld_BM) DeleteObject(m_hOld_BM);
 	if (m_hLogWndFont) DeleteObject(m_hLogWndFont);
-	if (m_hPrevFont) DeleteObject(m_hPrevFont);
-	if (m_hBackGroundBrush) DeleteObject(m_hBackGroundBrush);
 
-	ReleaseDC(m_hLogWnd, m_hDC_LogWnd_BackBuffer);
-	ReleaseDC(m_hLogWnd, m_hDC_LogWnd);
+	if (m_hDC_LogWnd_BackBuffer) DeleteDC(m_hDC_LogWnd_BackBuffer);
+	if (m_hDC_LogWnd) ReleaseDC(m_hLogWnd, m_hDC_LogWnd);
 
 	DestroyWindow(m_hLogWnd);
 	DestroyWindow(m_hConsoleWnd);
@@ -289,7 +286,7 @@ void CTextConsole::DrawLog(HDC hDC, RECT* pRect)
 		int ypos = Height - tm.tmHeight - tm.tmHeight;
 		for (u32 i = scroll_delta; i < log_line; ++i)
 		{
-			const xr_string& logLine = m_log_history.GetLooped(m_log_history.GetTail() - i);
+			const xr_string& logLine = m_log_history.GetLooped(m_log_history.GetHead() - 1 - i);
 
 			if (!logLine.size()) {
 				continue;
