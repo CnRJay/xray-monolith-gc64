@@ -42,7 +42,8 @@ bool xrServer::Process_event_reject(NET_Packet& P, const ClientID sender, const 
 		xr_string clildrenList;
 		for (const ALife::_OBJECT_ID& childID : e_parent->children)
 		{
-			clildrenList.append("! ").append(game->get_entity_from_eid(childID)->name_replace()).append("\n");
+			CSE_Abstract* ch = game->get_entity_from_eid(childID);
+			clildrenList.append("! ").append(ch ? ch->name_replace() : "<missing>").append("\n");
 		}
 		Msg("! WARNING: SV: can't find child [%s] of parent [%s]! Children list:\n%s", e_entity->name_replace(),
 		    e_parent->name_replace(), clildrenList.c_str());

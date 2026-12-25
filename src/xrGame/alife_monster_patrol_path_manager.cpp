@@ -188,6 +188,7 @@ void CALifeMonsterPatrolPathManager::navigate()
 			};
 		default: NODEFAULT;
 		};
+		return;
 	}
 
 	u32 chosen = use_randomness() ? object().get_object().randI(branching_factor) : 0;
@@ -204,6 +205,11 @@ void CALifeMonsterPatrolPathManager::navigate()
 	}
 
 	VERIFY(I != E);
+	if (I == E)
+	{
+		m_completed = true;
+		return;
+	}
 	m_previous_vertex_index = m_current_vertex_index;
 	m_current_vertex_index = (*I).vertex_id();
 }

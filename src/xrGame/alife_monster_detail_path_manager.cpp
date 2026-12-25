@@ -62,15 +62,13 @@ void CALifeMonsterDetailPathManager::target(const GameGraph::_GRAPH_ID& game_ver
 
 void CALifeMonsterDetailPathManager::target(const CALifeSmartTerrainTask& task)
 {
-	if (&task == NULL)
-	{
-		return;
-	}
 	target(task.game_vertex_id(), task.level_vertex_id(), task.position());
 }
 
 void CALifeMonsterDetailPathManager::target(const CALifeSmartTerrainTask* task)
 {
+	if (!task)
+		return;
 	//	Msg								("[%6d][%s][%s]",Device.dwTimeGlobal,object().name_replace(),*task->patrol_path_name());
 	target(*task);
 }
@@ -350,6 +348,9 @@ void CALifeMonsterDetailPathManager::follow_path(const ALife::_TIME_ID& time_del
 
 		update_distance += m_walked_distance;
 		update_distance -= distance_between;
+
+		if (speed() <= EPS_S)
+			return;
 
 		last_time_delta = update_distance * ai().alife().time_manager().normal_time_factor() / speed();
 

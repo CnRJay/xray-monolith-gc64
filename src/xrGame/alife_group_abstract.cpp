@@ -97,7 +97,10 @@ bool CSE_ALifeGroupAbstract::synchronize_location()
 	for (; I != E; ++I)
 		ai().alife().objects().object(*I)->synchronize_location();
 
-	CSE_ALifeDynamicObject& member = *ai().alife().objects().object(*I);
+	CSE_ALifeDynamicObject* rep_member = ai().alife().objects().object(m_tpMembers.front(), true);
+	if (!rep_member)
+		return (true);
+	CSE_ALifeDynamicObject& member = *rep_member;
 	object->o_Position = member.o_Position;
 	object->m_tNodeID = member.m_tNodeID;
 

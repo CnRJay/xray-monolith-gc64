@@ -110,6 +110,11 @@ CSavedGameWrapper::CSavedGameWrapper(LPCSTR saved_game_name)
 
 	u32 source_count = stream->r_u32();
 	void* source_data = xr_malloc(source_count);
+	struct SSourceDataGuard
+	{
+		void* ptr;
+		~SSourceDataGuard() { if (ptr) xr_free(ptr); }
+	} source_data_guard{ source_data };
 	rtc_decompress(source_data, source_count, stream->pointer(), stream->length() - 3 * sizeof(u32));
 	FS.r_close(stream);
 
@@ -182,7 +187,6 @@ CSavedGameWrapper::CSavedGameWrapper(LPCSTR saved_game_name)
 				}
 			}
 			F_entity_Destroy(object);
-			xr_free(source_data);
 			return;
 		}
 
@@ -258,6 +262,4 @@ CSavedGameWrapper::CSavedGameWrapper(LPCSTR saved_game_name)
 			FS.r_close(spawn);
 		F_entity_Destroy(object);
 	}
-
-	xr_free(source_data);
 }
