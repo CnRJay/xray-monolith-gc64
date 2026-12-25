@@ -50,6 +50,7 @@
 #include "imgui_impl_dx12.h"
 
 // DirectX
+#include <atomic>
 #include <d3d12.h>
 #include <dxgi1_4.h>
 #include <d3dcompiler.h>
@@ -91,6 +92,9 @@ struct ImGui_ImplDX12_Data
 
 // Backend data stored in io.BackendRendererUserData to allow support for multiple Dear ImGui contexts
 // It is STRONGLY preferred that you use docking branch with multi-viewports (== single Dear ImGui context + multiple windows) instead of multiple Dear ImGui contexts.
+static std::atomic<ImGui_ImplDX12_Data*> s_cached_dx12_bd{ nullptr };
+static std::atomic<DWORD> s_dx12_owner_tid{ 0 };
+
 static ImGui_ImplDX12_Data* ImGui_ImplDX12_GetBackendData()
 {
     return ImGui::GetCurrentContext() ? (ImGui_ImplDX12_Data*)ImGui::GetIO().BackendRendererUserData : nullptr;
@@ -111,9 +115,12 @@ struct VERTEX_CONSTANT_BUFFER_DX12
 };
 
 // Functions
-static void ImGui_ImplDX12_SetupRenderState(ImDrawData* draw_data, ID3D12GraphicsCommandList* command_list, ImGui_ImplDX12_RenderBuffers* fr)
+static void ImGui_ImplDX12_SetupRenderState(ImDrawData* draw_data, ID3D12GraphicsCommandList* command_list, ImGui_ImplDX12_RenderBuffers* fr, ImGui_ImplDX12_Data* bd = nullptr)
 {
-    ImGui_ImplDX12_Data* bd = ImGui_ImplDX12_GetBackendData();
+    if (!bd)
+        bd = ImGui_ImplDX12_GetBackendData();
+    if (!bd)
+        return;
 
     // Setup orthographic projection matrix into our constant buffer
     // Our visible imgui space lies from draw_data->DisplayPos (top left) to draw_data->DisplayPos+data_data->DisplaySize (bottom right).
@@ -184,7 +191,10 @@ void ImGui_ImplDX12_RenderDrawData(ImDrawData* draw_data, ID3D12GraphicsCommandL
         return;
 
     // FIXME: We are assuming that this only gets called once per frame!
-    ImGui_ImplDX12_Data* bd = ImGui_ImplDX12_GetBackendData();
+    const bool on_owner_thread = (GetCurrentThreadId() == s_dx12_owner_tid.load(std::memory_order_acquire));
+    ImGui_ImplDX12_Data* bd = on_owner_thread ? ImGui_ImplDX12_GetBackendData() : s_cached_dx12_bd.load(std::memory_order_acquire);
+    if (!bd || !bd->pd3dDevice || !bd->pPipelineState || !bd->pRootSignature || !bd->pFrameResources || bd->numFramesInFlight == 0)
+        return;
     bd->frameIndex = bd->frameIndex + 1;
     ImGui_ImplDX12_RenderBuffers* fr = &bd->pFrameResources[bd->frameIndex % bd->numFramesInFlight];
 
@@ -264,14 +274,16 @@ void ImGui_ImplDX12_RenderDrawData(ImDrawData* draw_data, ID3D12GraphicsCommandL
     fr->IndexBuffer->Unmap(0, &range);
 
     // Setup desired DX state
-    ImGui_ImplDX12_SetupRenderState(draw_data, command_list, fr);
+    ImGui_ImplDX12_SetupRenderState(draw_data, command_list, fr, bd);
 
-    // Setup render state structure (for callbacks and custom texture bindings)
-    ImGuiPlatformIO& platform_io = ImGui::GetPlatformIO();
+    // Setup render state structure (for callbacks and custom texture bindings).
+    // Never mutate shared GImGui->PlatformIO from a decoupled Render Thread while Main Thread runs FrameMove().
+    ImGuiPlatformIO* platform_io = on_owner_thread ? &ImGui::GetPlatformIO() : nullptr;
     ImGui_ImplDX12_RenderState render_state;
     render_state.Device = bd->pd3dDevice;
     render_state.CommandList = command_list;
-    platform_io.Renderer_RenderState = &render_state;
+    if (platform_io)
+        platform_io->Renderer_RenderState = &render_state;
 
     // Render command lists
     // (Because we merged all buffers into a single one, we maintain our own offset into them)
@@ -289,7 +301,7 @@ void ImGui_ImplDX12_RenderDrawData(ImDrawData* draw_data, ID3D12GraphicsCommandL
                 // User callback, registered via ImDrawList::AddCallback()
                 // (ImDrawCallback_ResetRenderState is a special callback value used by the user to request the renderer to reset render state.)
                 if (pcmd->UserCallback == ImDrawCallback_ResetRenderState)
-                    ImGui_ImplDX12_SetupRenderState(draw_data, command_list, fr);
+                    ImGui_ImplDX12_SetupRenderState(draw_data, command_list, fr, bd);
                 else
                     pcmd->UserCallback(draw_list, pcmd);
             }
@@ -315,7 +327,8 @@ void ImGui_ImplDX12_RenderDrawData(ImDrawData* draw_data, ID3D12GraphicsCommandL
         global_idx_offset += draw_list->IdxBuffer.Size;
         global_vtx_offset += draw_list->VtxBuffer.Size;
     }
-    platform_io.Renderer_RenderState = nullptr;
+    if (platform_io)
+        platform_io->Renderer_RenderState = nullptr;
 }
 
 static void ImGui_ImplDX12_CreateFontsTexture()
@@ -791,6 +804,9 @@ bool ImGui_ImplDX12_Init(ImGui_ImplDX12_InitInfo* init_info)
         fr->VertexBufferSize = 5000;
     }
 
+    s_dx12_owner_tid.store(GetCurrentThreadId(), std::memory_order_release);
+    s_cached_dx12_bd.store(bd, std::memory_order_release);
+
     return true;
 }
 
@@ -812,6 +828,8 @@ bool ImGui_ImplDX12_Init(ID3D12Device* device, int num_frames_in_flight, DXGI_FO
 
 void ImGui_ImplDX12_Shutdown()
 {
+    s_cached_dx12_bd.store(nullptr, std::memory_order_release);
+    s_dx12_owner_tid.store(0, std::memory_order_release);
     ImGui_ImplDX12_Data* bd = ImGui_ImplDX12_GetBackendData();
     IM_ASSERT(bd != nullptr && "No renderer backend to shutdown, or already shutdown?");
     ImGuiIO& io = ImGui::GetIO();

@@ -50,8 +50,30 @@ void dxImGuiRenderR5::Copy(IImGuiRender& _in)
 
 void dxImGuiRenderR5::Frame()
 {
-	if (m_initialized)
-		ImGui_ImplDX12_NewFrame();
+	if (!m_initialized)
+		return;
+
+	auto& dev = xrDX12::CDx12Device::Instance();
+	const bool formatMismatch = dev.IsCreated() && (dev.GetBackBufferFormat() != m_rtvFormat.load(std::memory_order_acquire));
+	if (m_pendingRebuildFormat.exchange(false, std::memory_order_acq_rel) || formatMismatch)
+	{
+		if (!CRenderThread::IsOnRenderThread())
+		{
+			Device.FlushRenderThread();
+			dev.FlushAllQueues();
+			ImGui_ImplDX12_Shutdown();
+			m_initialized = InitBackend();
+			if (!m_initialized || !ImGui_ImplDX12_CreateDeviceObjects())
+				return;
+		}
+		else
+		{
+			m_pendingRebuildFormat.store(true, std::memory_order_release);
+			return;
+		}
+	}
+
+	ImGui_ImplDX12_NewFrame();
 }
 
 void dxImGuiRenderR5::Render(ImDrawData* data)
@@ -63,10 +85,19 @@ void dxImGuiRenderR5::Render(ImDrawData* data)
 	if (!dev.IsFrameActive())
 		return;
 
-	// Rebuild ImGui DX12 PSO & font atlas if live HDR10 toggle changed backbuffer format
-	if (dev.GetBackBufferFormat() != m_rtvFormat)
+	// Rebuild ImGui DX12 PSO & font atlas if live HDR10 toggle changed backbuffer format.
+	// Never shut down / re-init the ImGui backend from the decoupled Render Thread:
+	// skip this single transition frame and rebuild safely on the Main Thread in Frame().
+	if (dev.GetBackBufferFormat() != m_rtvFormat.load(std::memory_order_acquire))
 	{
+		if (CRenderThread::IsOnRenderThread())
+		{
+			m_pendingRebuildFormat.store(true, std::memory_order_release);
+			return;
+		}
+		m_pendingRebuildFormat.store(false, std::memory_order_release);
 		const ImTextureID oldTexId = ImGui::GetIO().Fonts ? ImGui::GetIO().Fonts->TexID : 0;
+		dev.FlushAllQueues();
 		ImGui_ImplDX12_Shutdown();
 		m_initialized = InitBackend();
 		if (!m_initialized || !ImGui_ImplDX12_CreateDeviceObjects())
@@ -157,7 +188,7 @@ bool dxImGuiRenderR5::InitBackend()
 	initInfo.SrvDescriptorFreeFn = ImGuiSrvFree;
 
 	const bool ok = ImGui_ImplDX12_Init(&initInfo);
-	m_rtvFormat = ok ? initInfo.RTVFormat : DXGI_FORMAT_UNKNOWN;
+	m_rtvFormat.store(ok ? initInfo.RTVFormat : DXGI_FORMAT_UNKNOWN, std::memory_order_release);
 	return ok;
 }
 
@@ -168,18 +199,20 @@ void dxImGuiRenderR5::OnDeviceCreate(ImGuiContext* context)
 		[](void* ptr, void* /*user_data*/) { xr_free(ptr); });
 	ImGui::SetCurrentContext(context);
 
+	m_pendingRebuildFormat.store(false, std::memory_order_release);
 	m_initialized = InitBackend();
 }
 
 void dxImGuiRenderR5::OnDeviceDestroy()
 {
 	ClearCaptured();
+	m_pendingRebuildFormat.store(false, std::memory_order_release);
 	if (m_initialized)
 	{
 		xrDX12::CDx12Device::Instance().FlushAllQueues();
 		ImGui_ImplDX12_Shutdown();
 		m_initialized = false;
-		m_rtvFormat = DXGI_FORMAT_UNKNOWN;
+		m_rtvFormat.store(DXGI_FORMAT_UNKNOWN, std::memory_order_release);
 	}
 }
 
@@ -197,8 +230,9 @@ void dxImGuiRenderR5::OnDeviceResetEnd()
 {
 	if (!m_initialized)
 		return;
+	m_pendingRebuildFormat.store(false, std::memory_order_release);
 	auto& dev = xrDX12::CDx12Device::Instance();
-	if (dev.GetBackBufferFormat() != m_rtvFormat)
+	if (dev.GetBackBufferFormat() != m_rtvFormat.load(std::memory_order_acquire))
 	{
 		ImGui_ImplDX12_Shutdown();
 		m_initialized = InitBackend();
