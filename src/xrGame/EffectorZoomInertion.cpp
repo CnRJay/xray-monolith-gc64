@@ -43,6 +43,8 @@ void CEffectorZoomInertion::LoadParams(LPCSTR Section, LPCSTR Prefix)
 	m_dwDeltaTime = READ_IF_EXISTS(pSettings, r_u32, Section,
 	                               strconcat(sizeof(full_name),full_name, Prefix, "delta_time"),
 	                               pSettings->r_u32(EFFECTOR_ZOOM_SECTION, "delta_time"));
+	if (m_dwDeltaTime < 1)
+		m_dwDeltaTime = 1;
 };
 
 void CEffectorZoomInertion::Load()
@@ -113,6 +115,7 @@ BOOL CEffectorZoomInertion::ProcessCam(SCamEffectorInfo& info)
 	Fvector dir;
 	dir.sub(m_vCurrentPoint, m_vTargetPoint);
 
+	u32 delta_time = _max(m_dwDeltaTime, u32(1));
 	if (m_dwTimePassed == 0)
 	{
 		m_vLastPoint.set(m_vCurrentPoint);
@@ -120,16 +123,16 @@ BOOL CEffectorZoomInertion::ProcessCam(SCamEffectorInfo& info)
 	}
 	else
 	{
-		while (m_dwTimePassed > m_dwDeltaTime)
+		while (m_dwTimePassed > delta_time)
 		{
-			m_dwTimePassed -= m_dwDeltaTime;
+			m_dwTimePassed -= delta_time;
 
 			m_vLastPoint.set(m_vTargetPoint);
 			CalcNextPoint();
 		};
 	}
 
-	m_vCurrentPoint.lerp(m_vLastPoint, m_vTargetPoint, float(m_dwTimePassed) / m_dwDeltaTime);
+	m_vCurrentPoint.lerp(m_vLastPoint, m_vTargetPoint, float(m_dwTimePassed) / delta_time);
 
 	m_vOldCameraDir = info.d;
 

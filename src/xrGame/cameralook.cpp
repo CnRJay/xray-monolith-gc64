@@ -152,6 +152,7 @@ void CCameraLook::OnActivate(CCameraBase* old_cam)
 #include "../xrEngine/xr_input.h"
 #include "visual_memory_manager.h"
 #include "actor_memory.h"
+#include "level.h"
 
 //int cam_dik = DIK_LSHIFT;
 
@@ -165,7 +166,16 @@ void CCameraLook2::OnActivate(CCameraBase* old_cam)
 void CCameraLook2::Update(Fvector& point, Fvector&)
 {
 	int cam_dik = get_action_dik(kCAM_AUTOAIM, 0);
-	if (!m_locked_enemy)
+	CObject* locked_enemy = (m_locked_enemy_id != ALife::INVALID_OBJECT_ID)
+		? Level().Objects.net_Find(m_locked_enemy_id)
+		: NULL;
+	if (!locked_enemy || locked_enemy->getDestroy())
+	{
+		locked_enemy = NULL;
+		m_locked_enemy_id = ALife::INVALID_OBJECT_ID;
+	}
+
+	if (!locked_enemy)
 	{
 		//autoaim
 		if (pInput->iGetAsyncKeyState(cam_dik))
@@ -186,26 +196,28 @@ void CCameraLook2::Update(Fvector& point, Fvector&)
 				if (!EA || !EA->g_Alive()) continue;
 
 				float d = object_->Position().distance_to_xz(Actor()->Position());
-				if (!m_locked_enemy || d < _nearest_dst)
+				if (!locked_enemy || d < _nearest_dst)
 				{
-					m_locked_enemy = object_;
+					locked_enemy = object_;
+					m_locked_enemy_id = object_->ID();
 					_nearest_dst = d;
 				}
 			}
-			//.			if(m_locked_enemy) Msg("enemy is %s", *m_locked_enemy->cNameSect() );
+			//.			if(locked_enemy) Msg("enemy is %s", *locked_enemy->cNameSect() );
 		}
 	}
 	else
 	{
 		if (!pInput->iGetAsyncKeyState(cam_dik))
 		{
-			m_locked_enemy = NULL;
+			locked_enemy = NULL;
+			m_locked_enemy_id = ALife::INVALID_OBJECT_ID;
 			//.			Msg				("enemy is NILL");
 		}
 	}
 
-	if (m_locked_enemy)
-		UpdateAutoAim();
+	if (locked_enemy)
+		UpdateAutoAim(locked_enemy);
 
 
 	Fmatrix mR;
@@ -222,10 +234,10 @@ void CCameraLook2::Update(Fvector& point, Fvector&)
 	vPosition.set(_off);
 }
 
-void CCameraLook2::UpdateAutoAim()
+void CCameraLook2::UpdateAutoAim(CObject* locked_enemy)
 {
 	Fvector _dest_point;
-	m_locked_enemy->Center(_dest_point);
+	locked_enemy->Center(_dest_point);
 	_dest_point.y += 0.2f;
 
 	Fvector _dest_dir;

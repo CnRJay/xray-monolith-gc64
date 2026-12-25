@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../xrEngine/CameraBase.h"
+#include "alife_space.h"
 
 class CCameraLook : public CCameraBase
 {
@@ -28,12 +29,12 @@ class CCameraLook2 : public CCameraLook
 public:
 	static Fvector m_cam_offset;
 protected:
-	CObject* m_locked_enemy;
+	ALife::_OBJECT_ID m_locked_enemy_id;
 	Fvector2 m_autoaim_inertion_yaw;
 	Fvector2 m_autoaim_inertion_pitch;
-	void UpdateAutoAim();
+	void UpdateAutoAim(CObject* locked_enemy);
 public:
-	CCameraLook2(CObject* p, u32 flags = 0): CCameraLook(p, flags) { m_locked_enemy = NULL; };
+	CCameraLook2(CObject* p, u32 flags = 0): CCameraLook(p, flags) { m_locked_enemy_id = ALife::INVALID_OBJECT_ID; };
 
 	virtual ~CCameraLook2()
 	{

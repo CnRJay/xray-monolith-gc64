@@ -234,8 +234,8 @@ bool CActor::CanUseFreelook()
 	if (g_player_hud->script_anim_part == 2)
 		return false;
 
-	Estate state = character_physics_support()->movement()->ElevatorState()->State();
-	if ((state != clbNoLadder && state != clbNone && state != clbNoState) || m_holder)
+	IElevatorState* es = character_physics_support()->movement()->ElevatorState();
+	if (m_holder || (es && es->State() != clbNoLadder && es->State() != clbNone && es->State() != clbNoState))
 		return false;
 
 	if (inventory().ActiveItem())

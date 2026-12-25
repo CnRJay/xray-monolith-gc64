@@ -174,7 +174,8 @@ void CActor::PickupModeUpdate_COD(pickup_result_t pickup_result)
 
 	if (!g_Alive() || eacFirstEye != cam_active || !psDeviceFlags2.test(rsCODPickup))
 	{
-		CurrentGameUI()->UIMainIngameWnd->SetPickUpItem(nullptr);
+		if (CurrentGameUI() && CurrentGameUI()->UIMainIngameWnd)
+			CurrentGameUI()->UIMainIngameWnd->SetPickUpItem(nullptr);
 		return;
 	};
 
@@ -241,7 +242,8 @@ void CActor::PickupModeUpdate_COD(pickup_result_t pickup_result)
 			pNearestItem = NULL;
 	}
 
-	CurrentGameUI()->UIMainIngameWnd->SetPickUpItem(pNearestItem);
+	if (CurrentGameUI() && CurrentGameUI()->UIMainIngameWnd)
+		CurrentGameUI()->UIMainIngameWnd->SetPickUpItem(pNearestItem);
 
 	{
 		::luabind::functor<void> func;

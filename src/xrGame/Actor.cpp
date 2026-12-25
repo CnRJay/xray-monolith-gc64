@@ -703,11 +703,12 @@ void CActor::Hit(SHit* pHDS)
 				HDS.add_wound = true;
 
 				/* AVO: send script callback*/
+				const CGameObject* who = smart_cast<const CGameObject*>(HDS.who);
 				callback(GameObject::eHit)(
 					this->lua_game_object(),
 					HDS.damage(),
 					HDS.direction(),
-					smart_cast<const CGameObject*>(HDS.who)->lua_game_object(),
+					who ? who->lua_game_object() : 0,
 					HDS.boneID
 				);
 			}
@@ -1096,8 +1097,9 @@ void CActor::g_Physics(Fvector& _accel, float jump, float dt)
 
 				NET_Packet l_P;
 				HDS.GenHeader(GE_HIT, ID());
-				HDS.whoID = initiator->ID();
-				HDS.weaponID = initiator->ID();
+				ALife::_OBJECT_ID init_id = initiator ? initiator->ID() : ALife::INVALID_OBJECT_ID;
+				HDS.whoID = init_id;
+				HDS.weaponID = init_id;
 				HDS.Write_Packet(l_P);
 
 				u_EventSend(l_P);
@@ -1456,7 +1458,7 @@ void CActor::UpdateCL()
 	//g_pGamePersistent->actor_data.helmet = !GetOutfit()->bIsHelmetAvaliable || inventory().ItemFromSlot(HELMET_SLOT) ? 1 : 0;
 
 	// Update environment radiation value if hud is not shown
-	if (!psHUD_Flags.test(HUD_DRAW))
+	if (!psHUD_Flags.test(HUD_DRAW) && CurrentGameUI() && CurrentGameUI()->UIMainIngameWnd)
 		CurrentGameUI()->UIMainIngameWnd->get_hud_states()->UpdateZones();
 }
 
@@ -1630,7 +1632,7 @@ void CActor::detach_Vehicle(bool bForce)
 	{
 		CGameObject *GO = smart_cast<CGameObject *>(m_holder);
 		CPhysicsShellHolder *pholder = smart_cast<CPhysicsShellHolder *>(GO);
-		if (pholder)
+		if (pholder && pholder->PPhysicsShell())
 		{
 			pholder->PPhysicsShell()->SplitterHolderDeactivate();
 			if (!character_physics_support()->movement()->ActivateBoxDynamic(0))
@@ -2159,7 +2161,7 @@ void CActor::shedule_Update(u32 DT)
 	Check_for_AutoPickUp();
 };
 
-void SetActorVisibility(u16 who_id, float value)
+void SetActorVisibility(ALife::_OBJECT_ID who_id, float value)
 {
     if (!IsGameTypeSingle())
         return;
@@ -2170,6 +2172,12 @@ void SetActorVisibility(u16 who_id, float value)
         return;
 
     pActor->SetVisibilityFromObject(who_id, value);
+}
+
+// Legacy u16 overload kept for external callers (e.g. poltergeist.cpp in 06B)
+void SetActorVisibility(u16 who_id, float value)
+{
+    SetActorVisibility(static_cast<ALife::_OBJECT_ID>(who_id), value);
 }
 
 float GetActorVisibility()
@@ -2221,7 +2229,7 @@ void CActor::SetVisibilityValue(float value)
     m_visibility_tgt = value;
 }
 
-void CActor::SetVisibilityFromObject(u16 who_id, float value)
+void CActor::SetVisibilityFromObject(ALife::_OBJECT_ID who_id, float value)
 {
     clamp(value, 0.f, 1.f);
 

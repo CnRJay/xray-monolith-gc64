@@ -605,7 +605,7 @@ void CActor::g_SetAnimation(u32 mstate_rl)
 			{
 				g_player_hud->OnMovementChanged(mcCrouch);
 			}
-			else if ((mstate_rl & mcAccel) != (mstate_old & mcAccel) && !Actor()->IsZoomAimingMode())
+			else if ((mstate_rl & mcAccel) != (mstate_old & mcAccel) && !IsZoomAimingMode())
 			{
 				g_player_hud->OnMovementChanged(mcAccel);
 			}

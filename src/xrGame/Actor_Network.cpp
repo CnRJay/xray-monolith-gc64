@@ -782,7 +782,16 @@ void CActor::net_Relcase(CObject* O)
 	if (GO && m_pObjectWeLookingAt == GO)
 	{
 		m_pObjectWeLookingAt = NULL;
+		m_pUsableObject = NULL;
+		m_pInvBoxWeLookingAt = NULL;
+		m_pPersonWeLookingAt = NULL;
 	}
+	if (m_pUsableObject && smart_cast<CUsableScriptObject*>(GO) == m_pUsableObject)
+		m_pUsableObject = NULL;
+	if (m_pInvBoxWeLookingAt && smart_cast<CInventoryBox*>(GO) == m_pInvBoxWeLookingAt)
+		m_pInvBoxWeLookingAt = NULL;
+	if (m_pPersonWeLookingAt && smart_cast<CInventoryOwner*>(GO) == m_pPersonWeLookingAt)
+		m_pPersonWeLookingAt = NULL;
 	CHolderCustom* HC = smart_cast<CHolderCustom*>(GO);
 	if (HC && HC == m_pVehicleWeLookingAt)
 	{
@@ -1138,7 +1147,9 @@ void CActor::CalculateInterpolationParams()
 	if (m_bInInterpolation)
 	{
 		u32 CurTime = Level().timeServer();
-		float factor = float(CurTime - m_dwIStartTime) / (m_dwIEndTime - m_dwIStartTime);
+		float factor = (m_dwIEndTime != m_dwIStartTime)
+			? (float(CurTime - m_dwIStartTime) / (m_dwIEndTime - m_dwIStartTime))
+			: 1.0f;
 		if (factor > 1.0f) factor = 1.0f;
 
 		float c = factor;
@@ -1317,8 +1328,15 @@ void CActor::make_Interpolation()
 			case 0:
 				{
 					ResPosition.set(IPosL);
-					SpeedVector.sub(IEnd.Pos, IStart.Pos);
-					SpeedVector.div(float(m_dwIEndTime - m_dwIStartTime) / 1000.0f);
+					if (m_dwIEndTime != m_dwIStartTime)
+					{
+						SpeedVector.sub(IEnd.Pos, IStart.Pos);
+						SpeedVector.div(float(m_dwIEndTime - m_dwIStartTime) / 1000.0f);
+					}
+					else
+					{
+						SpeedVector.set(0.f, 0.f, 0.f);
+					}
 				}
 				break;
 			case 1:
@@ -1931,15 +1949,18 @@ void CActor::OnCriticalHitHealthLoss()
 		{
 			IKinematics* pKinematics = smart_cast<IKinematics*>(Visual());
 			VERIFY(pKinematics);
-			u16 ParentBone = u16(m_s16LastHittedElement);
-			while (ParentBone)
+			if (pKinematics && m_s16LastHittedElement >= 0 && m_s16LastHittedElement < pKinematics->LL_BoneCount())
 			{
-				ParentBone = pKinematics->LL_GetData(ParentBone).GetParentID();
-				if (ParentBone && ParentBone == m_head)
+				u16 ParentBone = u16(m_s16LastHittedElement);
+				while (ParentBone && ParentBone != BI_NONE)
 				{
-					SpecialHit = SKT_HEADSHOT;
-					break;
-				};
+					ParentBone = pKinematics->LL_GetData(ParentBone).GetParentID();
+					if (ParentBone && ParentBone != BI_NONE && ParentBone == m_head)
+					{
+						SpecialHit = SKT_HEADSHOT;
+						break;
+					};
+				}
 			}
 		};
 	};

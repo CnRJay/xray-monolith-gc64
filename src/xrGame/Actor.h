@@ -899,10 +899,10 @@ public:
 private:
     struct npc_visibility
     {
-        u16 id;
+        ALife::_OBJECT_ID id;
         float value;
 
-        bool operator ==(const u16& _id)
+        bool operator ==(const ALife::_OBJECT_ID& _id)
         {
             return id == _id;
         }
@@ -921,7 +921,7 @@ private:
 public:
     float GetVisibility();
     void SetVisibilityValue(float value);
-    void SetVisibilityFromObject(u16 who_id, float value);
+    void SetVisibilityFromObject(ALife::_OBJECT_ID who_id, float value);
 
 public:
     DECLARE_SCRIPT_REGISTER_FUNCTION

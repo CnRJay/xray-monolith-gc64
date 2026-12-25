@@ -556,7 +556,7 @@ void CActor::ActorUse()
 		character_physics_support()->movement()->PHReleaseObject();
 
 
-	if (m_pUsableObject && NULL == m_pObjectWeLookingAt->cast_inventory_item())
+	if (m_pUsableObject && (!m_pObjectWeLookingAt || NULL == m_pObjectWeLookingAt->cast_inventory_item()))
 	{
 		m_pUsableObject->use(this);
 	}

@@ -62,7 +62,7 @@
 #include "ai/stalker/ai_stalker.h"
 #endif
 
-void SetActorVisibility(u16 who, float value);
+void SetActorVisibility(ALife::_OBJECT_ID who, float value);
 extern int g_AI_inactive_time;
 
 #ifndef MASTER_GOLD
@@ -696,8 +696,7 @@ void CCustomMonster::eye_pp_s2()
 	u32 dwTime = Level().timeServer();
 	u32 dwDT = dwTime - eye_pp_timestamp;
 	eye_pp_timestamp = dwTime;
-	static DWORD this_thread_id = 0;
-	this_thread_id = GetCurrentThreadId();
+	const DWORD this_thread_id = GetCurrentThreadId();
 	Device.secondary_tasks.run([=]()
 	{
 		if (this_thread_id != GetCurrentThreadId()) { PROF_THREAD("X-Ray PPL Thread") }

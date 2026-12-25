@@ -332,7 +332,7 @@ void CEntityAlive::Die(CObject* who)
 	{
 		NET_Packet P;
 		u_EventGen(P, GE_ASSIGN_KILLER, ID());
-		P.w_object_id(who->ID());
+		P.w_object_id(who ? who->ID() : ALife::INVALID_OBJECT_ID);
 		u_EventSend(P);
 	}
 
@@ -758,6 +758,8 @@ void CEntityAlive::net_Relcase(CObject* object)
 {
 	inherited::net_Relcase(object);
 	conditions().remove_links(object);
+	if (CInventoryOwner* owner = smart_cast<CInventoryOwner*>(this))
+		owner->remove_links(object);
 }
 
 Fvector CEntityAlive::predict_position(const float& time_to_check) const

@@ -125,9 +125,9 @@ void CActor::OnEvent(NET_Packet& P, u16 type)
 
 			if (GO->H_Parent()->ID() != ID())
 			{
-				CActor* real_parent = smart_cast<CActor*>(GO->H_Parent());
+				CObject* real_parent = GO->H_Parent();
 				Msg("! ERROR: Actor [%d][%s] tries to drop not own item [%d][%s], his parent is [%d][%s]",
-				    ID(), Name(), GO->ID(), GO->cNameSect().c_str(), real_parent->ID(), real_parent->Name());
+				    ID(), Name(), GO->ID(), GO->cNameSect().c_str(), real_parent->ID(), real_parent->cName().c_str());
 				break;
 			}
 
@@ -325,7 +325,7 @@ void CActor::OnEvent(NET_Packet& P, u16 type)
 			}
 			VERIFY(m_holder==NULL);
 			CHolderCustom* holder = smart_cast<CHolderCustom*>(O);
-			if (!holder->Engaged()) use_Holder(holder);
+			if (holder && !holder->Engaged()) use_Holder(holder);
 		}
 		break;
 	case GEG_PLAYER_DETACH_HOLDER:
