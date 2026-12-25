@@ -341,7 +341,8 @@ namespace
 			if (!ctx->pEffectContexts[i].active)
 			{
 				ctx->pEffectContexts[i].active = true;
-				ctx->pEffectContexts[i].nextStaticResource = i * kMaxResourcesPerContext;
+				// Reserve slot 0 as the NULL resource sentinel so internalIndex > 0 is valid for every resource
+				ctx->pEffectContexts[i].nextStaticResource = i * kMaxResourcesPerContext + 1u;
 				ctx->pEffectContexts[i].nextDynamicResource = (i + 1u) * kMaxResourcesPerContext - 1u;
 				ctx->pEffectContexts[i].nextStaticUav = i * kMaxResourcesPerContext * 16u;
 				ctx->pEffectContexts[i].nextDynamicUav = (i + 1u) * kMaxResourcesPerContext * 16u - 1u;
@@ -984,15 +985,22 @@ namespace
 
 				// Transition all UAVs & SRVs first
 				uint32_t uavSpan = 0;
+				uint32_t uavFlatIdx = 0;
 				for (uint32_t i = 0; i < pipe.uavTextureCount; ++i)
 				{
-					uavSpan = std::max(uavSpan, pipe.uavTextureBindings[i].slotIndex + pipe.uavTextureBindings[i].bindCount);
-					AddBarrier(ctx, cmd, cj.uavTextures[i].internalIndex, FFX_RESOURCE_STATE_UNORDERED_ACCESS);
+					const uint32_t cnt = std::max(pipe.uavTextureBindings[i].bindCount, 1u);
+					uavSpan = std::max(uavSpan, pipe.uavTextureBindings[i].slotIndex + cnt);
+					for (uint32_t a = 0; a < cnt; ++a, ++uavFlatIdx)
+					{
+						if (cj.uavTextures[uavFlatIdx].internalIndex > 0)
+							AddBarrier(ctx, cmd, cj.uavTextures[uavFlatIdx].internalIndex, FFX_RESOURCE_STATE_UNORDERED_ACCESS);
+					}
 				}
 				for (uint32_t i = 0; i < pipe.uavBufferCount; ++i)
 				{
 					uavSpan = std::max(uavSpan, pipe.uavBufferBindings[i].slotIndex + pipe.uavBufferBindings[i].bindCount);
-					AddBarrier(ctx, cmd, cj.uavBuffers[i].internalIndex, FFX_RESOURCE_STATE_UNORDERED_ACCESS);
+					if (cj.uavBuffers[i].internalIndex > 0)
+						AddBarrier(ctx, cmd, cj.uavBuffers[i].internalIndex, FFX_RESOURCE_STATE_UNORDERED_ACCESS);
 				}
 
 				uint32_t srvSpan = 0;
