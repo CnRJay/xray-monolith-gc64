@@ -1922,7 +1922,7 @@ public:
 
 		string512 Team = "";
 		s32 TeamMoney = 0;
-		sscanf(args, "%s %i", Team, &TeamMoney);
+		sscanf(args, "%511s %i", Team, &TeamMoney);
 
 		if (!Team[0])
 		{

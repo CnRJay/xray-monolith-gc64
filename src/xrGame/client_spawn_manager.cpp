@@ -141,13 +141,14 @@ void CClientSpawnManager::callback(CObject* object)
 	if (I == m_registry.end())
 		return;
 
-	REQUESTED_REGISTRY::iterator i = (*I).second.begin();
-	REQUESTED_REGISTRY::iterator e = (*I).second.end();
+	REQUESTED_REGISTRY callbacks;
+	callbacks.swap((*I).second);
+	m_registry.erase(I);
+
+	REQUESTED_REGISTRY::iterator i = callbacks.begin();
+	REQUESTED_REGISTRY::iterator e = callbacks.end();
 	for (; i != e; ++i)
 		callback((*i).second, object);
-
-	(*I).second.clear();
-	m_registry.erase(I);
 }
 
 void CClientSpawnManager::merge_spawn_callbacks(CSpawnCallback& new_callback, CSpawnCallback& old_callback)
@@ -159,11 +160,11 @@ void CClientSpawnManager::merge_spawn_callbacks(CSpawnCallback& new_callback, CS
 const CClientSpawnManager::CSpawnCallback* CClientSpawnManager::callback(
 	ALife::_OBJECT_ID requesting_id, ALife::_OBJECT_ID requested_id) const
 {
-	REQUEST_REGISTRY::const_iterator I = m_registry.find(requested_id);
+	REQUEST_REGISTRY::const_iterator I = m_registry.find(requesting_id);
 	if (I == m_registry.end())
 		return (0);
 
-	REQUESTED_REGISTRY::const_iterator i = (*I).second.find(requesting_id);
+	REQUESTED_REGISTRY::const_iterator i = (*I).second.find(requested_id);
 	if (i == (*I).second.end())
 		return (0);
 

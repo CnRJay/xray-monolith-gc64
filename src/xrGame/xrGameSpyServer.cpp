@@ -73,7 +73,10 @@ xrGameSpyServer::EConnect xrGameSpyServer::Connect(shared_str& session_name, Gam
 
 	string4096 tMapName = "";
 	const char* SName = *session_name;
-	strncpy_s(tMapName, *session_name, strchr(SName, '/') - SName);
+	if (const char* slash = strchr(SName, '/'))
+		strncpy_s(tMapName, SName, size_t(slash - SName));
+	else
+		xr_strcpy(tMapName, SName);
 	MapName = tMapName; // = (session_name);
 
 
@@ -167,6 +170,8 @@ u32 xrGameSpyServer::OnMessage(NET_Packet& P, ClientID sender) // Non-Zero means
 	{
 	case M_GAMESPY_CDKEY_VALIDATION_CHALLENGE_RESPOND:
 		{
+			if (!CL)
+				return 0;
 			string128 ResponseStr = "";
 			u32 bytesRemain = P.r_elapsed();
 			if (bytesRemain == 0 || bytesRemain > sizeof(ResponseStr))

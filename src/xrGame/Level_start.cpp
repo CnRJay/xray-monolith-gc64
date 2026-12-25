@@ -217,9 +217,9 @@ bool CLevel::net_start3()
 	//setting players GameSpy CDKey if it comes from command line
 	if (strstr(m_caClientOptions.c_str(), "/cdkey="))
 	{
-		string64 CDKey;
+		string64 CDKey = "";
 		const char* start = strstr(m_caClientOptions.c_str(), "/cdkey=") + xr_strlen("/cdkey=");
-		sscanf(start, "%[^/]", CDKey);
+		sscanf(start, "%63[^/]", CDKey);
 		string128 cmd;
 		xr_sprintf(cmd, "cdkey %s", _strupr(CDKey));
 		Console->Execute(cmd);
@@ -273,15 +273,15 @@ bool CLevel::net_start6()
 
 	if (g_ai_space && g_ai_space->m_script_engine)
 	{
-		g_ai_space->m_script_engine->set_load_gc_paused(false, !psLua_ParallelGC);
+		g_ai_space->m_script_engine->set_load_gc_paused(false, !psLua_ParallelGC || !net_start_result_total || !Device.LuaGC);
 	}
 
 	if (net_start_result_total)
 	{
 		if (strstr(Core.Params, "-$"))
 		{
-			string256 buf, cmd, param;
-			sscanf(strstr(Core.Params, "-$") + 2, "%[^ ] %[^ ] ", cmd, param);
+			string256 buf, cmd = "", param = "";
+			sscanf(strstr(Core.Params, "-$") + 2, "%255[^ ] %255[^ ] ", cmd, param);
 			strconcat(sizeof(buf), buf, cmd, " ", param);
 			Console->Execute(buf);
 		}

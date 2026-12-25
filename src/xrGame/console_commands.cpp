@@ -2647,10 +2647,10 @@ public:
 		}
 		else
 		{
-			char name[1024];
-			float f;
-			sscanf(arguments, "%s %f", name, &f);
-			ai_dbg::set_var(name, f);
+			char name[1024] = "";
+			float f = 0.f;
+			if (sscanf(arguments, "%1023s %f", name, &f) == 2)
+				ai_dbg::set_var(name, f);
 		}
 	}
 };
@@ -2706,6 +2706,8 @@ public:
             return;
         if (!Level().CurrentControlEntity())
             return;
+        if (!args || !*args)
+            return;
 
         collide::rq_result l_rq;
         if (Level().ObjectSpace.RayPick(Device.vCameraPosition, Device.vCameraDirection, 1000.f, collide::rqtBoth, l_rq, Level().CurrentControlEntity()))
@@ -2713,7 +2715,9 @@ public:
             int count = 1;
             string256 string;
             string[0] = 0;
-            sscanf(args, "%s %d", &string, &count);
+            sscanf(args, "%255s %d", string, &count);
+            if (!string[0])
+                return;
             for (int i = 0; i < count; ++i)
             {
                 auto pParticle = Particles::Details::Create(string, FALSE);

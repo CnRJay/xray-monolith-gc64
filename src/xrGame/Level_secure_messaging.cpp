@@ -4,6 +4,8 @@
 
 void CLevel::OnSecureMessage(NET_Packet& P)
 {
+	if (P.B.count < sizeof(u16) + sizeof(u32))
+		return;
 	NET_Packet dec_packet;
 	dec_packet.B.count = P.B.count - sizeof(u16) - sizeof(u32); // - r_begin - crypt_check_sum
 	P.r(dec_packet.B.data, dec_packet.B.count);

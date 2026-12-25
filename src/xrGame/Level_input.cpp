@@ -71,7 +71,7 @@ void CLevel::IR_OnMouseWheel(int direction)
 #endif
 	/* avo: end */
 
-	if (CurrentGameUI()->IR_UIOnMouseWheel(direction)) return;
+	if (CurrentGameUI() && CurrentGameUI()->IR_UIOnMouseWheel(direction)) return;
 	if (Device.Paused()
 #ifdef DEBUG
         && !psActorFlags.test(AF_NO_CLIP)
@@ -120,7 +120,7 @@ void CLevel::IR_OnMouseMove(int dx, int dy)
     /* avo: end */
 #endif // INPUT_CALLBACKS
 
-	if (CurrentGameUI()->IR_UIOnMouseMove(dx, dy)) return;
+	if (CurrentGameUI() && CurrentGameUI()->IR_UIOnMouseMove(dx, dy)) return;
 	if (Device.Paused() && !IsDemoPlay()
 #ifdef DEBUG
         && !psActorFlags.test(AF_NO_CLIP)

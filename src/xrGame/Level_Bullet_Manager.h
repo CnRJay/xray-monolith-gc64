@@ -140,7 +140,7 @@ private:
 		Fvector normal;
 		Fvector point;
 		collide::rq_result R;
-		u16 tgt_material;
+		u32 tgt_material;
 	};
 
 	static void CalculateNewVelocity(Fvector& dest_new_vel, Fvector const& old_velocity, float ar, float life_time);
@@ -192,7 +192,7 @@ protected:
 
 	// Deffer event
 	void RegisterEvent(EventType Type, BOOL _dynamic, SBullet* bullet, const Fvector& end_point, collide::rq_result& R,
-	                   u16 target_material);
+	                   u32 target_material);
 
 	//попадание по динамическому объекту
 	void DynamicObjectHit(_event& E);

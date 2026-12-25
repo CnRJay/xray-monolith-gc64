@@ -87,9 +87,11 @@ CGamePersistent::CGamePersistent(void)
 	BOOL bDemoMode = Core.ParamsData.test(ECoreParams::demomode);
 	if (bDemoMode)
 	{
-		string256 fname;
-		LPCSTR name = strstr(Core.Params, "-demomode ") + 10;
-		sscanf(name, "%s", fname);
+		string256 fname = "";
+		LPCSTR p = strstr(Core.Params, "-demomode ");
+		R_ASSERT2(p, "Missing filename for 'demomode'");
+		LPCSTR name = p + 10;
+		sscanf(name, "%255s", fname);
 		R_ASSERT2(fname[0], "Missing filename for 'demomode'");
 		Msg("- playing in demo mode '%s'", fname);
 		pDemoFile = FS.r_open(fname);
@@ -757,7 +759,7 @@ void CGamePersistent::OnFrame()
                         VERIFY(e);
                         CSE_ALifeCreatureActor*	s_actor = smart_cast<CSE_ALifeCreatureActor*>(e);
                         VERIFY(s_actor);
-                        xr_vector<u16>::iterator it = s_actor->children.begin();
+                        xr_vector<ALife::_OBJECT_ID>::iterator it = s_actor->children.begin();
                         for (; it != s_actor->children.end(); it++)
                         {
                             CObject* obj = Level().Objects.net_Find(*it);

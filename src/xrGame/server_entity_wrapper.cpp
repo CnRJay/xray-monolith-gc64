@@ -58,8 +58,10 @@ void CServerEntityWrapper::load(IReader& stream)
 	IReader* chunk;
 
 	chunk = stream.open_chunk(0);
+	R_ASSERT2(chunk, "Missing spawn chunk (0) in CServerEntityWrapper::load");
 
 	net_packet.B.count = chunk->r_u16();
+	R_ASSERT2(net_packet.B.count <= sizeof(net_packet.B.data), "Spawn packet size exceeds NET_Packet buffer");
 	chunk->r(net_packet.B.data, net_packet.B.count);
 
 	chunk->close();
@@ -76,8 +78,10 @@ void CServerEntityWrapper::load(IReader& stream)
 	m_object->Spawn_Read(net_packet);
 
 	chunk = stream.open_chunk(1);
+	R_ASSERT2(chunk, "Missing update chunk (1) in CServerEntityWrapper::load");
 
 	net_packet.B.count = chunk->r_u16();
+	R_ASSERT2(net_packet.B.count <= sizeof(net_packet.B.data), "Update packet size exceeds NET_Packet buffer");
 	chunk->r(net_packet.B.data, net_packet.B.count);
 
 	chunk->close();

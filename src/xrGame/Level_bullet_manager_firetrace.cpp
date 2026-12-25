@@ -257,7 +257,7 @@ void CBulletManager::FireShotmark(SBullet* bullet, const Fvector& vDir, const Fv
 void CBulletManager::StaticObjectHit(CBulletManager::_event& E)
 {
 	//	Fvector hit_normal;
-	FireShotmark(&E.bullet, E.bullet.dir, E.point, E.R, E.tgt_material, E.normal);
+	FireShotmark(&E.bullet, E.bullet.dir, E.point, E.R, u16(E.tgt_material), E.normal);
 	//	ObjectHit	(&E.bullet,					E.point, E.R, E.tgt_material, hit_normal);
 }
 
@@ -296,7 +296,7 @@ void CBulletManager::DynamicObjectHit(CBulletManager::_event& E)
 
 	//визуальное обозначение попадание на объекте
 	//	Fvector			hit_normal;
-	FireShotmark(&E.bullet, E.bullet.dir, E.point, E.R, E.tgt_material, E.normal, NeedShootmark);
+	FireShotmark(&E.bullet, E.bullet.dir, E.point, E.R, u16(E.tgt_material), E.normal, NeedShootmark);
 
 	Fvector original_dir = E.bullet.dir;
 	//ObjectHit(&E.bullet, E.end_point, E.R, E.tgt_material, hit_normal);

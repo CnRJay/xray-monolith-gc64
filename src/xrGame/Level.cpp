@@ -844,7 +844,7 @@ void CLevel::ProcessSpawnEvents()
 			goto spawn;
 		}
 
-        if (hadAlifeObj)
+        if (hadAlifeObj && ai().get_alife())
         {
             auto obj = ai().alife().objects().object(obj_id, true);
             if (!obj || !obj->m_bOnline)
@@ -855,7 +855,7 @@ void CLevel::ProcessSpawnEvents()
         }
 
 		// If there is a parent of this object, check if its still in alife
-		if (parent_id != 0xffff)
+		if (parent_id != 0xffff && ai().get_alife())
 		{
 			auto parent_obj = ai().alife().objects().object(parent_id, true);
 			if (!parent_obj || !parent_obj->m_bOnline)
@@ -1271,6 +1271,9 @@ void CLevel::OnFrame()
             GameTaskManager().UpdateTasks();
 	}
 
+	// Ensure async feel_vision_update tasks complete before CObjectList::Update destroys queued objects
+	Device.secondary_tasks.wait();
+
 	// Inherited update
 	inherited::OnFrame();
 #if XRCORE_PROFILER == PROFILER_OPTICK
@@ -1530,7 +1533,7 @@ void CLevel::LuaGCDebug()
 {
     static int mem_kb = 0;
     mem_kb = lua_gc(ai().script_engine().lua(), LUA_GCCOUNT, 0);
-    Msg("[Lua] CLevel::LuaGCDebug mem_kb %llu, times performed %d", mem_kb, Device.LuaGCCount);
+    Msg("[Lua] CLevel::LuaGCDebug mem_kb %d, times performed %d", mem_kb, Device.LuaGCCount);
 }
 
 #ifdef DEBUG_PRECISE_PATH

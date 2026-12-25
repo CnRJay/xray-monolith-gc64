@@ -357,7 +357,7 @@ void CBulletManager::UpdateWorkload()
 	// in the reversed order
 	BulletVec::reverse_iterator i = m_Bullets.rbegin();
 	BulletVec::reverse_iterator e = m_Bullets.rend();
-	for (u16 j = u16(e - i); i != e; ++i, --j)
+	for (u32 j = u32(e - i); i != e; ++i, --j)
 	{
 		if (process_bullet(rq_storage, *i, u32(time_delta * g_bullet_time_factor)))
 			continue;
@@ -1273,11 +1273,11 @@ void CBulletManager::CommitEvents() // @ the start of frame
 		_event& E = m_Events[_it];
 		SBullet* bullet = &E.bullet;
 		Fvector& end_point = E.point;
-		SGameMtl* mt = GMLib.GetMaterialByIdx(E.tgt_material);
 		switch (E.Type)
 		{
 		case EVENT_HIT:
 			{
+				SGameMtl* mt = (E.tgt_material < GMLib.CountMaterial()) ? GMLib.GetMaterialByIdx(u16(E.tgt_material)) : nullptr;
 				// demonized: bullet on impact callback
 				{
 					xrCriticalSectionGuard guard(&m_Lock);
@@ -1335,8 +1335,11 @@ void CBulletManager::CommitEvents() // @ the start of frame
 
 				if (E.bullet.flags.allow_sendhit && GameID() != eGameIDSingle)
 					Game().m_WeaponUsageStatistic->OnBullet_Remove(&E.bullet);
-				m_Bullets[E.tgt_material] = m_Bullets.back();
-				m_Bullets.pop_back();
+				if (E.tgt_material < m_Bullets.size())
+				{
+					m_Bullets[E.tgt_material] = m_Bullets.back();
+					m_Bullets.pop_back();
+				}
 			}
 			break;
 		}
@@ -1353,7 +1356,7 @@ void CBulletManager::CommitEvents() // @ the start of frame
 }
 
 void CBulletManager::RegisterEvent(EventType Type, BOOL _dynamic, SBullet* bullet, const Fvector& end_point,
-                                   collide::rq_result& R, u16 tgt_material)
+                                   collide::rq_result& R, u32 tgt_material)
 {
 #if 0//def DEBUG
 	if (m_Events.size() > 1000) {
@@ -1377,7 +1380,7 @@ void CBulletManager::RegisterEvent(EventType Type, BOOL _dynamic, SBullet* bulle
 			E.R = R;
 			E.tgt_material = tgt_material;
 
-			ObjectHit(&E.hit_result, bullet, end_point, R, tgt_material, E.normal);
+			ObjectHit(&E.hit_result, bullet, end_point, R, u16(tgt_material), E.normal);
 
 			if (_dynamic)
 			{

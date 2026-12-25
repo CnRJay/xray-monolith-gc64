@@ -233,7 +233,7 @@ void CMainMenu::Activate(bool bActivate)
 		else
 		{
 			Console->Execute("stat_memory_async");
-			if (g_ai_space && ai().script_engine().is_load_gc_paused())
+			if (g_ai_space && g_ai_space->get_script_engine() && (ai().script_engine().is_load_gc_paused() || !Device.LuaGC))
 				ai().script_engine().set_load_gc_paused(false, true);
 		}
 
@@ -631,7 +631,7 @@ void CMainMenu::SwitchToMultiplayerMenu()
 
 void CMainMenu::DestroyInternal(bool bForce)
 {
-	if (m_startDialog && ((m_deactivated_frame < Device.dwFrame + 4) || bForce))
+	if (m_startDialog && ((m_deactivated_frame + 4 < Device.dwFrame) || bForce))
 		xr_delete(m_startDialog);
 }
 

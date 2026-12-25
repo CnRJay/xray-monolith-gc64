@@ -100,16 +100,20 @@ void CLevel::ClientReceive()
 				cl_Process_Spawn(*P);
 				/*/
 				//Msg("--- Client received M_SPAWN message...");
-                xrSRWLockGuard g(prefetch_lock);
-				game_events->insert(*P);
+				{
+					xrSRWLockGuard g(prefetch_lock);
+					game_events->insert(*P);
+				}
 				if (g_bDebugEvents) ProcessGameEvents();
 				//*/
 			}
 			break;
 		case M_EVENT:
             {
-                xrSRWLockGuard g(prefetch_lock);
-                game_events->insert(*P);
+                {
+                    xrSRWLockGuard g(prefetch_lock);
+                    game_events->insert(*P);
+                }
                 if (g_bDebugEvents) ProcessGameEvents();
             }
             break;
@@ -121,14 +125,16 @@ void CLevel::ClientReceive()
 					break;
 				}*/
 				NET_Packet tmpP;
-                xrSRWLockGuard g(prefetch_lock);
 				while (!P->r_eof())
 				{
 					tmpP.B.count = P->r_u8();
 					P->r(&tmpP.B.data, tmpP.B.count);
 					tmpP.timeReceive = P->timeReceive;
 
-					game_events->insert(tmpP);
+					{
+						xrSRWLockGuard g(prefetch_lock);
+						game_events->insert(tmpP);
+					}
 					if (g_bDebugEvents) ProcessGameEvents();
 				};
 			}
@@ -207,8 +213,10 @@ void CLevel::ClientReceive()
 					Msg("! WARNING: ignoring game event [%d] - game not configured...", m_type);
 					break;
 				}*/
-                xrSRWLockGuard g(prefetch_lock);
-				game_events->insert(*P);
+				{
+					xrSRWLockGuard g(prefetch_lock);
+					game_events->insert(*P);
+				}
 				if (g_bDebugEvents) ProcessGameEvents();
 			}
 			break;
@@ -299,8 +307,10 @@ void CLevel::ClientReceive()
 					break;
 				}*/
 				if (!game) break;
-                xrSRWLockGuard g(prefetch_lock);
-				game_events->insert(*P);
+				{
+					xrSRWLockGuard g(prefetch_lock);
+					game_events->insert(*P);
+				}
 				if (g_bDebugEvents) ProcessGameEvents();
 			}
 			break;
@@ -471,8 +481,10 @@ void CLevel::ClientReceive()
 			{
 				Msg("--- CL: On Update Request");
 				if (!game) break;
-                xrSRWLockGuard g(prefetch_lock);
-				game_events->insert(*P);
+				{
+					xrSRWLockGuard g(prefetch_lock);
+					game_events->insert(*P);
+				}
 				if (g_bDebugEvents) ProcessGameEvents();
 			}
 			break;
@@ -486,8 +498,10 @@ void CLevel::ClientReceive()
 			break;
 		case M_FILE_TRANSFER:
 			{
-                xrSRWLockGuard g(prefetch_lock);
-				game_events->insert(*P);
+				{
+					xrSRWLockGuard g(prefetch_lock);
+					game_events->insert(*P);
+				}
 				if (g_bDebugEvents) ProcessGameEvents();
 			}
 			break;

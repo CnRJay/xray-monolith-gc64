@@ -51,6 +51,8 @@ void xrGameSpyServer::OnCDKey_Validation(int LocalID, int res, char* errormsg)
 	ClientID ID;
 	ID.set(u32(LocalID));
 	xrGameSpyClientData* CL = (xrGameSpyClientData*)ID_to_client(ID);
+	if (!CL)
+		return;
 	if (0 != res)
 	{
 		CL->m_bCDKeyAuth = true;

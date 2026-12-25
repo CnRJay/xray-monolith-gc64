@@ -7,11 +7,18 @@
 void CLevel::ProcessCompressedUpdate(NET_Packet& P, u8 const compress_type)
 {
 	NET_Packet uncompressed_packet;
-	u16 next_size;
+	if (P.B.count < P.r_tell() + sizeof(u16))
+		return;
+	u16 next_size = 0;
 	P.r_u16(next_size);
 	Device.Statistic->netClientCompressor.Begin();
 	while (next_size)
 	{
+		if (next_size > P.B.count - P.r_tell())
+		{
+			Msg("! ERROR: Compressed update next_size (%u) exceeds remaining packet size (%u)", next_size, P.B.count - P.r_tell());
+			break;
+		}
 		if (compress_type & eto_ppmd_compression)
 		{
 			R_ASSERT(m_trained_stream);
@@ -26,16 +33,22 @@ void CLevel::ProcessCompressedUpdate(NET_Packet& P, u8 const compress_type)
 		else if (compress_type & eto_lzo_compression)
 		{
 			R_ASSERT(m_lzo_dictionary.data);
-			uncompressed_packet.B.count = sizeof(uncompressed_packet.B.data);
-			lzo_decompress_dict(
+			lzo_uint out_len = sizeof(uncompressed_packet.B.data);
+			int lzo_res = lzo_decompress_dict(
 				P.B.data + P.r_tell(),
 				next_size,
 				uncompressed_packet.B.data,
-				(lzo_uint*)&uncompressed_packet.B.count,
+				&out_len,
 				m_lzo_working_memory,
 				m_lzo_dictionary.data,
 				m_lzo_dictionary.size
 			);
+			if (lzo_res != 0 || out_len > sizeof(uncompressed_packet.B.data))
+			{
+				Msg("! ERROR: LZO decompression failed (res=%d, out_len=%zu)", lzo_res, size_t(out_len));
+				break;
+			}
+			uncompressed_packet.B.count = static_cast<u32>(out_len);
 		}
 		else
 		{
@@ -44,10 +57,14 @@ void CLevel::ProcessCompressedUpdate(NET_Packet& P, u8 const compress_type)
 
 		VERIFY2(uncompressed_packet.B.count <= sizeof(uncompressed_packet.B.data),
 		        "stack owerflow after decompressing");
+		if (uncompressed_packet.B.count > sizeof(uncompressed_packet.B.data))
+			break;
 
 		P.r_seek(P.r_tell() + next_size);
 		uncompressed_packet.r_seek(0);
 		Objects.net_Import(&uncompressed_packet);
+		if (P.B.count < P.r_tell() + sizeof(u16))
+			break;
 		P.r_u16(next_size);
 	}
 	Device.Statistic->netClientCompressor.End();
