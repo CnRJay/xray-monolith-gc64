@@ -197,7 +197,7 @@ static int meth_setoption(lua_State *L)
 static int meth_getfd(lua_State *L)
 {
     p_tcp tcp = (p_tcp) auxiliar_checkgroup(L, "tcp{any}", 1);
-    lua_pushnumber(L, (int) tcp->sock);
+    lua_pushnumber(L, tcp->sock == SOCKET_INVALID ? (lua_Number) -1 : (lua_Number) tcp->sock);
     return 1;
 }
 
@@ -205,7 +205,8 @@ static int meth_getfd(lua_State *L)
 static int meth_setfd(lua_State *L)
 {
     p_tcp tcp = (p_tcp) auxiliar_checkgroup(L, "tcp{any}", 1);
-    tcp->sock = (t_socket) luaL_checknumber(L, 2);
+    lua_Number num = luaL_checknumber(L, 2);
+    tcp->sock = (num < 0.0) ? SOCKET_INVALID : (t_socket) num;
     return 0;
 }
 

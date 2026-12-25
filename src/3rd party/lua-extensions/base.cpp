@@ -30,6 +30,7 @@ static const struct luaL_Reg R[] =
 
 //extern "C" __declspec(dllexport)
 int luaopen_lua_extensions(lua_State *L, bool IsDebug = false){
+    const int top = lua_gettop(L);
 
     open_additional_libs(L);
 
@@ -49,6 +50,7 @@ int luaopen_lua_extensions(lua_State *L, bool IsDebug = false){
     }
 
 	luaL_register(L, "lua_extensions", R);
+    lua_settop(L, top);
 	return 0;
 }
 

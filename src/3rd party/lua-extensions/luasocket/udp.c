@@ -320,14 +320,15 @@ static int meth_getfamily(lua_State *L) {
 \*-------------------------------------------------------------------------*/
 static int meth_getfd(lua_State *L) {
     p_udp udp = (p_udp) auxiliar_checkgroup(L, "udp{any}", 1);
-    lua_pushnumber(L, (int) udp->sock);
+    lua_pushnumber(L, udp->sock == SOCKET_INVALID ? (lua_Number) -1 : (lua_Number) udp->sock);
     return 1;
 }
 
 /* this is very dangerous, but can be handy for those that are brave enough */
 static int meth_setfd(lua_State *L) {
     p_udp udp = (p_udp) auxiliar_checkgroup(L, "udp{any}", 1);
-    udp->sock = (t_socket) luaL_checknumber(L, 2);
+    lua_Number num = luaL_checknumber(L, 2);
+    udp->sock = (num < 0.0) ? SOCKET_INVALID : (t_socket) num;
     return 0;
 }
 

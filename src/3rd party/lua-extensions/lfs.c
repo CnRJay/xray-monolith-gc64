@@ -241,8 +241,11 @@ static int lfs_lock_dir(lua_State *L) {
   return 1;
 }
 static int lfs_unlock_dir(lua_State *L) {
-  lfs_Lock *lock = luaL_checkudata(L, 1, LOCK_METATABLE);
-  CloseHandle(lock->fd);
+  lfs_Lock *lock = (lfs_Lock*)luaL_checkudata(L, 1, LOCK_METATABLE);
+  if (lock->fd != INVALID_HANDLE_VALUE) {
+    CloseHandle(lock->fd);
+    lock->fd = INVALID_HANDLE_VALUE;
+  }
   return 0;
 }
 #else
@@ -375,8 +378,10 @@ static int make_dir (lua_State *L) {
 	                     S_IWGRP | S_IXGRP | S_IROTH | S_IXOTH );
 #endif
 	if (fail) {
+		int en = errno;
+		umask (oldmask);
 		lua_pushnil (L);
-        lua_pushfstring (L, "%s", strerror(errno));
+        lua_pushfstring (L, "%s", strerror(en));
 		return 2;
 	}
 	umask (oldmask);
@@ -417,6 +422,8 @@ static int dir_iter (lua_State *L) {
 #ifdef _WIN32
 	if (d->hFile == 0L) { /* first entry */
 		if ((d->hFile = _findfirst (d->pattern, &c_file)) == -1L) {
+			d->hFile = 0L;
+			d->closed = 1;
 			lua_pushnil (L);
 			lua_pushstring (L, strerror (errno));
 			return 2;
@@ -428,6 +435,7 @@ static int dir_iter (lua_State *L) {
 		if (_findnext (d->hFile, &c_file) == -1L) {
 			/* no more entries => close directory */
 			_findclose (d->hFile);
+			d->hFile = 0L;
 			d->closed = 1;
 			return 0;
 		} else {
@@ -455,8 +463,9 @@ static int dir_iter (lua_State *L) {
 static int dir_close (lua_State *L) {
 	dir_data *d = (dir_data *)lua_touserdata (L, 1);
 #ifdef _WIN32
-	if (!d->closed && d->hFile) {
+	if (d && !d->closed && d->hFile != 0L && d->hFile != -1L) {
 		_findclose (d->hFile);
+		d->hFile = 0L;
 		d->closed = 1;
 	}
 #else
@@ -718,7 +727,7 @@ static int _file_info_ (lua_State *L, int (*st)(const char*, STAT_STRUCT*)) {
 #endif
 		else /* look for member */
 			for (v = 1; members[v].name; v++)
-				if (*members[v].name == *member)
+				if (strcmp (members[v].name, member) == 0)
 					break;
 		/* push member value and return */
 		members[v].push (L, &info);

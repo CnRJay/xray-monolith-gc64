@@ -5,6 +5,7 @@
 // Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language governing permissions and limitations under the License.
 
 #include "luapanda.h"
+#include <cstdio>
 #include <ctime>
 #include <list>
 #include <map>
@@ -19,15 +20,14 @@ static int pathCaseSensitivity = 1; //大小写敏感标志位（从lua同步）
 static int BPhit = 0;               //BP命中标志位
 static int stackdeep_counter = 0;   //step用的栈深度计数器
 static char hookLog[1024] = { 0 };
-const char* debug_file_path;             //debugger的文件路径
-int debug_file_path_len;
-const char* tools_file_path;             //tools的文件路径
-int tools_file_path_len;
-char config_ext[32] = "";             //后缀（从lua同步）
-const char* config_cwd = "";             //cwd(从lua同步)
-const char* config_tempfile_path = "";
+static std::string debug_file_path;      //debugger的文件路径
+static std::string tools_file_path;      //tools的文件路径
+char config_ext[32] = "";                //后缀（从lua同步）
+static std::string config_cwd;           //cwd(从lua同步)
+static std::string config_tempfile_path;
 time_t recvMsgSeconds = 0;
-const char* last_source;
+static std::string last_source;
+static bool in_print_to_vscode = false;
 int ar_current_line = 0;
 int ar_def_line = 0;
 int ar_lastdef_line = 0;
@@ -193,16 +193,24 @@ template <typename ... ARGS>
 int call_lua_function(lua_State* L, const char* lua_function_name, int retCount, ARGS... args) {
     lua_getglobal(L, LUA_DEBUGGER_NAME);
     if (!lua_istable(L, -1)) {
+        lua_pop(L, 1);
         const char* err_msg = "[C Module Error]:call_lua_function Get LUA_DEBUGGER_NAME error.\n";
-        print_to_vscode(L, err_msg, 2);
+        if (!in_print_to_vscode && strcmp(lua_function_name, "printToVSCode") != 0)
+            print_to_vscode(L, err_msg, 2);
+        else
+            fprintf(stderr, "%s", err_msg);
         return -1;
     }
 
     lua_getfield(L, -1, lua_function_name);
     if (!lua_isfunction(L, -1)) {
-        char err_msg[100];
-        snprintf(err_msg, sizeof(err_msg), "[C Module Error]:call_lua_function Get lua function '%s' error\n.", lua_function_name);
-        print_to_vscode(L, err_msg, 2);
+        lua_pop(L, 2);
+        char err_msg[128];
+        snprintf(err_msg, sizeof(err_msg), "[C Module Error]:call_lua_function Get lua function '%s' error.\n", lua_function_name);
+        if (!in_print_to_vscode && strcmp(lua_function_name, "printToVSCode") != 0)
+            print_to_vscode(L, err_msg, 2);
+        else
+            fprintf(stderr, "%s", err_msg);
         return -1;
     }
 
@@ -211,9 +219,13 @@ int call_lua_function(lua_State* L, const char* lua_function_name, int retCount,
     if (err_code) {
         char err_msg[1024];
         const char* lua_error = lua_tostring(L, -1);
-        snprintf(err_msg, sizeof(err_msg), "[C Module Error]:call_lua_function Call '%s' error. ErrorCode: %d, ErrorMessage: %s.\n", lua_function_name, err_code, lua_error);
-        print_to_vscode(L, err_msg, 2);
+        snprintf(err_msg, sizeof(err_msg), "[C Module Error]:call_lua_function Call '%s' error. ErrorCode: %d, ErrorMessage: %s.\n",
+            lua_function_name, err_code, lua_error ? lua_error : "<non-string error>");
         lua_pop(L, 1);
+        if (!in_print_to_vscode && strcmp(lua_function_name, "printToVSCode") != 0)
+            print_to_vscode(L, err_msg, 2);
+        else
+            fprintf(stderr, "%s", err_msg);
         return err_code;
     }
 
@@ -222,10 +234,17 @@ int call_lua_function(lua_State* L, const char* lua_function_name, int retCount,
 
 
 //------------Lua同步数据接口------------
+static void clear_path_cache_internal()
+{
+    for (auto* nd : getinfo_to_format_cache)
+        delete nd;
+    getinfo_to_format_cache.clear();
+}
+
 //lua层主动清除路径缓存
 extern "C" int clear_pathcache(lua_State * L)
 {
-    getinfo_to_format_cache.clear();
+    clear_path_cache_internal();
     return 0;
 }
 
@@ -239,7 +258,7 @@ extern "C" int get_libhook_state(lua_State * L)
 //lua主动调用从c获取last_source
 extern "C" int get_last_source(lua_State * L)
 {
-    lua_pushstring(L, last_source);
+    lua_pushlstring(L, last_source.c_str(), last_source.size());
     return 1;
 }
 
@@ -299,14 +318,12 @@ extern "C" int sync_file_ext(lua_State * L) {
 //debugger路径
 extern "C" int sync_debugger_path(lua_State * L) {
     debug_file_path = luaL_checkstring(L, 1);
-    debug_file_path_len = (int)strlen(debug_file_path);
     return 0;
 }
 
 //tools路径
 extern "C" int sync_tools_path(lua_State * L) {
     tools_file_path = luaL_checkstring(L, 1);
-    tools_file_path_len = (int)strlen(tools_file_path);
     return 0;
 }
 
@@ -357,9 +374,16 @@ extern "C" int lua_set_hookstate(lua_State * L) {
 }
 
 void print_to_vscode(lua_State* L, const char* msg, int level) {
+    if (in_print_to_vscode) {
+        if (msg)
+            fprintf(stderr, "%s\n", msg);
+        return;
+    }
     if (DISCONNECT != cur_run_state && level >= logLevel) {
+        in_print_to_vscode = true;
         //打印
         call_lua_function(L, "printToVSCode", 0, msg, level);
+        in_print_to_vscode = false;
     }
 }
 
@@ -386,11 +410,14 @@ const char* getPath(lua_State* L, const char* source) {
         return "";
     }
     const char* retSource = lua_tostring(L, -1);
+    if (!retSource) {
+        return "";
+    }
     //加入缓存,返回
     path_transfer_node* nd = new path_transfer_node(source, retSource);
     getinfo_to_format_cache.push_back(nd);
 
-    return retSource;
+    return nd->dst.c_str();
 }
 
 // 向 lua 中 checkRealHitBreakpoint 查询是否在缓存中，以判断是否真正命中断点
@@ -418,13 +445,13 @@ extern "C" int sync_breakpoints(lua_State * L) {
     lua_getglobal(L, LUA_DEBUGGER_NAME);     //-1 LuaPanda
     if (!lua_istable(L, -1)) {
         print_to_vscode(L, "[C Module Error] debug_ishit_bk get LUA_DEBUGGER_NAME error", 2);
-        return -1;
+        return 0;
     }
 
     lua_getfield(L, -1, "breaks");
     if (!lua_istable(L, -1)) {
         print_to_vscode(L, "[C Module Error] debug_ishit_bk get breaks error", 2);
-        return -1;
+        return 0;
     }
 
     //遍历breaks
@@ -479,7 +506,7 @@ extern "C" int sync_breakpoints(lua_State * L) {
 
                     default:
                         print_to_vscode(L, "[C Module Error] Invalid breakpoint type!", 2);
-                        return -1;
+                        return 0;
                     }
 
                     file_breakpoint_map[line] = bp;
@@ -531,7 +558,7 @@ extern "C" int sync_breakpoints(lua_State * L) {
 
                 default:
                     print_to_vscode(L, "[C Module Error] Invalid breakpoint type!", 2);
-                    return -1;
+                    return 0;
                 }
 
                 file_breakpoint_map[line] = bp;
@@ -548,7 +575,7 @@ extern "C" int sync_breakpoints(lua_State * L) {
     lua_pop(L, 1);//外部每次循环
 
     print_all_breakpoint_map(L);
-    check_hook_state(L, last_source, ar_current_line, ar_def_line, ar_lastdef_line);
+    check_hook_state(L, last_source.empty() ? nullptr : last_source.c_str(), ar_current_line, ar_def_line, ar_lastdef_line);
     return 0;
 }
 
@@ -823,13 +850,14 @@ void debug_hook_c(lua_State* L, lua_Debug* ar) {
     if (lua_getinfo(L, "Slf", ar) != 0) {
         //if in c function , return
         if (!hook_process_cfunction(L, ar)) return;
+        if (!ar->source) return;
         //if in debugger , return	
-        int source_len = (int)strlen(ar->source);
-        if (debug_file_path_len == source_len) {
-            if (!strcmp(debug_file_path, ar->source))	return;
+        size_t source_len = strlen(ar->source);
+        if (!debug_file_path.empty() && debug_file_path.size() == source_len && debug_file_path == ar->source) {
+            return;
         }
-        if (tools_file_path_len == source_len) {
-            if (!strcmp(tools_file_path, ar->source))	return;
+        if (!tools_file_path.empty() && tools_file_path.size() == source_len && tools_file_path == ar->source) {
+            return;
         }
         //slua "temp buffer"
         if (11 == source_len) {
@@ -872,7 +900,7 @@ void debug_hook_c(lua_State* L, lua_Debug* ar) {
             return;
         }
         step_process(L, ar);
-        check_hook_state(L, last_source, ar_current_line, ar_def_line, ar_lastdef_line, ar->event);
+        check_hook_state(L, last_source.c_str(), ar_current_line, ar_def_line, ar_lastdef_line, ar->event);
     }
 }
 
@@ -882,6 +910,12 @@ extern "C" int endHook(lua_State * L)
     cur_hook_state = DISCONNECT_HOOK;
     lua_sethook(L, nullptr, 0, 0);
     all_breakpoint_map.clear();
+    clear_path_cache_internal();
+    debug_file_path.clear();
+    tools_file_path.clear();
+    config_cwd.clear();
+    config_tempfile_path.clear();
+    last_source.clear();
     return 0;
 }
 

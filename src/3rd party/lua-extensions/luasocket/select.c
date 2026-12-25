@@ -66,10 +66,11 @@ static int global_select(lua_State *L) {
     t = ndirty > 0? 0.0: t;
     timeout_init(&tm, t, -1);
     timeout_markstart(&tm);
-    ret = socket_select(max_fd+1, &rset, &wset, NULL, &tm);
+    ret = socket_select(max_fd == SOCKET_INVALID ? 0 : max_fd+1, &rset, &wset, NULL, &tm);
     if (ret > 0 || ndirty > 0) {
-        return_fd(L, &rset, max_fd+1, itab, rtab, ndirty);
-        return_fd(L, &wset, max_fd+1, itab, wtab, 0);
+        t_socket nfds = max_fd == SOCKET_INVALID ? 0 : max_fd+1;
+        return_fd(L, &rset, nfds, itab, rtab, ndirty);
+        return_fd(L, &wset, nfds, itab, wtab, 0);
         make_assoc(L, rtab);
         make_assoc(L, wtab);
         return 2;
@@ -182,6 +183,17 @@ static int check_dirty(lua_State *L, int tab, int dtab, fd_set *set) {
 
 static void return_fd(lua_State *L, fd_set *set, t_socket max_fd,
         int itab, int tab, int start) {
+#ifdef _WIN32
+    u_int i;
+    (void) max_fd;
+    for (i = 0; i < set->fd_count; i++) {
+        t_socket fd = set->fd_array[i];
+        lua_pushnumber(L, ++start);
+        lua_pushnumber(L, (lua_Number) fd);
+        lua_gettable(L, itab);
+        lua_settable(L, tab);
+    }
+#else
     t_socket fd;
     for (fd = 0; fd < max_fd; fd++) {
         if (FD_ISSET(fd, set)) {
@@ -191,6 +203,7 @@ static void return_fd(lua_State *L, fd_set *set, t_socket max_fd,
             lua_settable(L, tab);
         }
     }
+#endif
 }
 
 static void make_assoc(lua_State *L, int tab) {

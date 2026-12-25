@@ -133,25 +133,33 @@ int str_trim(lua_State *L)
     const char *end;
     size_t      size;
     front = luaL_checklstring(L, 1, &size);
+    if (size == 0)
+    {
+        lua_pushlstring(L, "", 0);
+        return 1;
+    }
     end = &front[size - 1];
-    for (; size && isspace(*front); size--, front++)
+    for (; size && isspace((unsigned char)*front); size--, front++)
         ;
-    for (; size && isspace(*end); size--, end--)
+    for (; size && isspace((unsigned char)*end); size--, end--)
         ;
-    lua_pushlstring(L, front, (size_t) (end - front) + 1);
+    lua_pushlstring(L, front, size);
     return 1;
 }
 
 int str_trim_l(lua_State *L)
 {
     const char *front;
-    const char *end;
     size_t      size;
     front = luaL_checklstring(L, 1, &size);
-    end = &front[size - 1];
-    for (; size && isspace(*front); size--, front++)
+    if (size == 0)
+    {
+        lua_pushlstring(L, "", 0);
+        return 1;
+    }
+    for (; size && isspace((unsigned char)*front); size--, front++)
         ;
-    lua_pushlstring(L, front, (size_t) (end - front) + 1);
+    lua_pushlstring(L, front, size);
     return 1;
 }
 
@@ -161,10 +169,15 @@ int str_trim_r(lua_State *L)
     const char *end;
     size_t      size;
     front = luaL_checklstring(L, 1, &size);
+    if (size == 0)
+    {
+        lua_pushlstring(L, "", 0);
+        return 1;
+    }
     end = &front[size - 1];
-    for (; size && isspace(*end); size--, end--)
+    for (; size && isspace((unsigned char)*end); size--, end--)
         ;
-    lua_pushlstring(L, front, (size_t) (end - front) + 1);
+    lua_pushlstring(L, front, size);
     return 1;
 }
 
@@ -267,7 +280,8 @@ int open_math(lua_State *L)
 inline DWORD C_get_size(lua_State *L)
 {
     int i = 0;
-    lua_settop(L, 2);
+    lua_settop(L, 1);
+    lua_pushnil(L);
     while (lua_next(L, 1))
     {
         ++i;
@@ -319,11 +333,14 @@ int get_size(lua_State *L)
 
 int get_random(lua_State *L)
 {
+    luaL_checktype(L, 1, LUA_TTABLE);
     int i = C_get_size(L);
+    if (i <= 0)
+        return 0;
     int j = gen_random_in_range(1, i);
     i = 0;
-    luaL_checktype(L, 1, LUA_TTABLE);
-    lua_settop(L, 2);
+    lua_settop(L, 1);
+    lua_pushnil(L);
     while (lua_next(L, 1))
     {
         ++i;
