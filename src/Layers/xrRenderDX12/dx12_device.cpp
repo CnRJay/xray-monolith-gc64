@@ -256,6 +256,11 @@ namespace xrDX12
 			}
 
 			m_queues[i].fenceEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+			if (!m_queues[i].fenceEvent)
+			{
+				Msg("! [DX12] CreateEventW(%d) failed: err=%u", i, GetLastError());
+				return false;
+			}
 			m_queues[i].nextFenceValue.store(1, std::memory_order_relaxed);
 		}
 		return true;
@@ -442,7 +447,8 @@ namespace xrDX12
 		depthDesc.Height = m_height;
 		depthDesc.DepthOrArraySize = 1;
 		depthDesc.MipLevels = 1;
-		depthDesc.Format = m_depthFormat;
+		// Typeless R24G8 allows D24_UNORM_S8_UINT DSV and R24_UNORM_X8_TYPELESS SRV for native-res DLAA/FSR/FG
+		depthDesc.Format = DXGI_FORMAT_R24G8_TYPELESS;
 		depthDesc.SampleDesc.Count = 1;
 		depthDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
 		depthDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
@@ -472,6 +478,8 @@ namespace xrDX12
 		m_device->CreateDepthStencilView(m_depthBuffer.Get(), &dsvDesc, m_dsvHeap.GetCpuHandle(m_depthDsvSlot));
 
 		m_backBufferIndex = m_swapChain->GetCurrentBackBufferIndex();
+		if (m_backBufferIndex >= kMaxFramesInFlight || !m_backBuffers[m_backBufferIndex])
+			return false;
 		return true;
 	}
 
@@ -656,7 +664,7 @@ namespace xrDX12
 		m_pendingAsyncFence = 0;
 		m_directWaitedAsyncFence = 0;
 		m_asyncComputeOpen = false;
-		m_asyncDispatchesThisFrame = 0;
+		m_asyncDispatchesThisFrame.store(0, std::memory_order_relaxed);
 		m_lastFrameAsyncDispatches = 0;
 		m_directBarriers.ResetFrameStats();
 		m_computeBarriers.ResetFrameStats();
@@ -675,7 +683,9 @@ namespace xrDX12
 		{
 			FlushAllQueues();
 			CDx12DirectStorage::Instance().Shutdown();
-			CFsr3Manager::Instance().Shutdown();
+			// Release FSR device contexts while device & allocator are alive;
+			// defer destroying m_fgSwapChainContext + FreeLibrary until after m_backBuffers & m_swapChain are released.
+			CFsr3Manager::Instance().ReleaseDeviceResources();
 			// Release Streamline GPU feature contexts while D3D12 device is alive;
 			// defer slShutdown() / FreeLibrary until after upgraded swapchain/queues/device are released.
 			CStreamlineManager::Instance().ReleaseDeviceResources();
@@ -700,6 +710,9 @@ namespace xrDX12
 				m_swapChain->SetFullscreenState(FALSE, nullptr);
 			m_swapChain.Reset();
 		}
+
+		// Now that m_backBuffers and m_swapChain are released, safely destroy FSR FG swapchain context & unload FFX DLL
+		CFsr3Manager::Instance().Shutdown();
 
 		for (uint32_t i = 0; i < kMaxFramesInFlight; ++i)
 		{
@@ -836,7 +849,7 @@ namespace xrDX12
 
 		FlushAllQueues();
 		CFsr3Manager::Instance().PreResize();
-		CStreamlineManager::Instance().DisableFrameGeneration();
+		CStreamlineManager::Instance().DisableFrameGeneration(true);
 		CStreamlineManager::Instance().FreeViewportResources(0);
 		CStreamlineManager::Instance().FreeViewportResources(1);
 		ReleaseSwapChainResources();
@@ -854,6 +867,8 @@ namespace xrDX12
 		if (FAILED(hr))
 		{
 			Msg("! [DX12] ResizeBuffers(%ux%u) failed: hr=0x%08X", width, height, hr);
+			if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
+				MarkDeviceRemoved(m_device ? m_device->GetDeviceRemovedReason() : hr);
 			return false;
 		}
 		ApplySwapChainColorSpace();
@@ -871,7 +886,7 @@ namespace xrDX12
 		m_pendingAsyncFence = 0;
 		m_directWaitedAsyncFence = 0;
 		m_asyncComputeOpen = false;
-		m_asyncDispatchesThisFrame = 0;
+		m_asyncDispatchesThisFrame.store(0, std::memory_order_relaxed);
 		m_lastFrameAsyncDispatches = 0;
 		m_directBarriers.ResetFrameStats();
 		m_computeBarriers.ResetFrameStats();
@@ -940,13 +955,15 @@ namespace xrDX12
 
 	bool CDx12Device::BeginFrame()
 	{
-		if (!m_device || !m_swapChain || m_deviceRemoved)
+		if (!m_device || !m_swapChain || m_deviceRemoved || !m_backBuffers[0] || !m_depthBuffer)
 			return false;
 
 		if (m_frameActive.load(std::memory_order_acquire))
 			return true;
 
 		SyncHdr10State();
+		if (m_deviceRemoved || !m_backBuffers[0] || !m_depthBuffer)
+			return false;
 
 		// Submit any pending startup/load/background texture & buffer upload batch before recording the frame
 		FlushUploadBatch(false);
@@ -960,8 +977,7 @@ namespace xrDX12
 			WaitForCpu(EQueueType::AsyncCompute, waitComputeVal);
 		m_pendingAsyncFence = 0;
 		m_asyncComputeOpen = false;
-		m_lastFrameAsyncDispatches = m_asyncDispatchesThisFrame;
-		m_asyncDispatchesThisFrame = 0;
+		m_lastFrameAsyncDispatches = m_asyncDispatchesThisFrame.exchange(0, std::memory_order_relaxed);
 		m_lastFrameMtWorkerLists = m_mtWorkerListsThisFrame;
 		m_mtWorkerListsThisFrame = 0;
 		m_directBarriers.ResetFrameStats();
@@ -991,6 +1007,8 @@ namespace xrDX12
 		m_samplerHeap.ResetFrameRing(m_frameIndex);
 
 		m_backBufferIndex = m_swapChain->GetCurrentBackBufferIndex();
+		if (m_backBufferIndex >= kMaxFramesInFlight || !m_backBuffers[m_backBufferIndex])
+			return false;
 		const uint64_t targetFence = m_queues[int(EQueueType::Direct)].nextFenceValue.load(std::memory_order_acquire);
 		m_currentFrameFenceTarget.store(targetFence, std::memory_order_release);
 		m_frameFenceTargets[m_frameIndex].store(targetFence, std::memory_order_release);
@@ -1316,21 +1334,55 @@ namespace xrDX12
 		auto& wq = m_queues[int(waitingQueue)];
 		auto& sq = m_queues[int(signaledQueue)];
 		if (wq.queue && sq.fence && fenceValue > 0)
+		{
+			std::lock_guard<std::mutex> lock(wq.submitMutex);
 			wq.queue->Wait(sq.fence.Get(), fenceValue);
+		}
 	}
 
 	void CDx12Device::WaitForCpu(EQueueType queue, uint64_t fenceValue)
 	{
 		auto& q = m_queues[int(queue)];
-		if (!q.fence || fenceValue == 0)
+		if (!q.fence || fenceValue == 0 || m_deviceRemoved)
 			return;
-		if (q.fence->GetCompletedValue() >= fenceValue)
+		const uint64_t done = q.fence->GetCompletedValue();
+		if (done == UINT64_MAX)
+		{
+			MarkDeviceRemoved(m_device ? m_device->GetDeviceRemovedReason() : DXGI_ERROR_DEVICE_REMOVED);
+			return;
+		}
+		if (done >= fenceValue)
 			return;
 		std::lock_guard<std::mutex> lock(q.waitMutex);
-		if (q.fence->GetCompletedValue() < fenceValue)
+		for (;;)
 		{
-			q.fence->SetEventOnCompletion(fenceValue, q.fenceEvent);
-			WaitForSingleObject(q.fenceEvent, INFINITE);
+			const uint64_t cur = q.fence->GetCompletedValue();
+			if (cur == UINT64_MAX)
+			{
+				MarkDeviceRemoved(m_device ? m_device->GetDeviceRemovedReason() : DXGI_ERROR_DEVICE_REMOVED);
+				return;
+			}
+			if (cur >= fenceValue)
+				return;
+			if (!q.fenceEvent)
+			{
+				MarkDeviceRemoved(E_HANDLE);
+				return;
+			}
+			const HRESULT hr = q.fence->SetEventOnCompletion(fenceValue, q.fenceEvent);
+			if (FAILED(hr))
+			{
+				MarkDeviceRemoved(m_device ? m_device->GetDeviceRemovedReason() : hr);
+				return;
+			}
+			const DWORD waitRes = WaitForSingleObject(q.fenceEvent, 2000);
+			if (waitRes == WAIT_OBJECT_0)
+				return;
+			if (waitRes != WAIT_TIMEOUT)
+			{
+				MarkDeviceRemoved(m_device ? m_device->GetDeviceRemovedReason() : E_FAIL);
+				return;
+			}
 		}
 	}
 
@@ -1680,8 +1732,7 @@ namespace xrDX12
 		if (FAILED(m_copyBatchCmdLists[slot]->Close()))
 			return 0;
 		ID3D12CommandList* lists[1] = { m_copyBatchCmdLists[slot].Get() };
-		m_queues[int(EQueueType::Copy)].queue->ExecuteCommandLists(1, lists);
-		const uint64_t fenceVal = SignalQueue(EQueueType::Copy);
+		const uint64_t fenceVal = ExecuteAndSignalQueue(EQueueType::Copy, lists, 1);
 		m_copyBatchFences[slot] = fenceVal;
 		return fenceVal;
 	}
@@ -1841,6 +1892,14 @@ namespace xrDX12
 		}
 		else
 		{
+			for (uint32_t w = 0; w < kMaxWorkerCmdLists; ++w)
+			{
+				if (cmdList == m_workerCmdLists[w].Get())
+				{
+					m_workerBarriers[w].QueueAliasing(beforeRes, afterRes);
+					return;
+				}
+			}
 			D3D12_RESOURCE_BARRIER barrier{};
 			barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
 			barrier.Aliasing.pResourceBefore = beforeRes;
@@ -1854,13 +1913,14 @@ namespace xrDX12
 		if (!cmdList)
 			return;
 		const bool enhanced = IsEnhancedBarriersActive();
+		const bool allowRtSync = m_caps.supportsRaytracing11;
 		if (cmdList == m_directCmdList.Get())
 		{
-			m_directBarriers.Flush(cmdList, m_directCmdList7.Get(), enhanced, false);
+			m_directBarriers.Flush(cmdList, m_directCmdList7.Get(), enhanced, false, allowRtSync);
 		}
 		else if (cmdList == m_computeCmdList.Get())
 		{
-			m_computeBarriers.Flush(cmdList, m_computeCmdList7.Get(), enhanced, true);
+			m_computeBarriers.Flush(cmdList, m_computeCmdList7.Get(), enhanced, true, allowRtSync);
 		}
 		else
 		{
@@ -1868,7 +1928,7 @@ namespace xrDX12
 			{
 				if (cmdList == m_workerCmdLists[w].Get())
 				{
-					m_workerBarriers[w].Flush(cmdList, m_workerCmdLists7[w].Get(), enhanced, false);
+					m_workerBarriers[w].Flush(cmdList, m_workerCmdLists7[w].Get(), enhanced, false, allowRtSync);
 					return;
 				}
 			}
