@@ -562,12 +562,14 @@ void CHW::CreateDevice(HWND hwnd, bool move_window)
         create_device_flags |= D3D11_CREATE_DEVICE_DEBUG;
     }
 
-    // create device
-    ID3D11Device* device;
-    ID3D11DeviceContext* context;
+    // create device on the selected m_pAdapter (D3D11 requires D3D_DRIVER_TYPE_UNKNOWN when pAdapter != nullptr)
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* context = nullptr;
+    IDXGIAdapter* createAdapter = (Caps.bForceGPU_REF && !m_bUsePerfhud) ? nullptr : m_pAdapter;
+    D3D_DRIVER_TYPE createDriverType = createAdapter ? D3D_DRIVER_TYPE_UNKNOWN : m_DriverType;
     R_CHK(D3D11CreateDevice(
-        nullptr,
-        D3D_DRIVER_TYPE_HARDWARE,
+        createAdapter,
+        createDriverType,
         nullptr,
         create_device_flags,
         pFeatureLevels,
@@ -1197,11 +1199,16 @@ DXGI_RATIONAL CHW::selectRefresh(u32 dwWidth, u32 dwHeight, DXGI_FORMAT fmt)
 	UINT flags = 0;
 
     // Get the number of display modes available
-    m_pOutput->GetDisplayModeList(format, flags, &num, 0);
+    if (FAILED(m_pOutput->GetDisplayModeList(format, flags, &num, 0)) || num == 0)
+    {
+        refresh_rate = 1.f / CurrentFreq;
+        return res;
+    }
 
     // Get the list of display modes
     modes.resize(num);
-    m_pOutput->GetDisplayModeList(format, flags, &num, &modes.front());
+    if (FAILED(m_pOutput->GetDisplayModeList(format, flags, &num, modes.data())))
+        num = 0;
 
 	for (u32 i = 0; i < num; ++i)
 	{
@@ -1244,31 +1251,41 @@ void CHW::OnAppActivate()
         m_pSwapChain->SetFullscreenState(TRUE, m_pOutput);
 
 #ifdef USE_DX11
-        if (!Core.ParamsData.test(ECoreParams::dxgi_old)) {
-            _SHOW_REF("refCount:SECRET_P_BASE_ZB", SECRET_P_BASE_ZB);
-            _RELEASE(SECRET_P_BASE_ZB);
+        if (pContext)
+            pContext->OMSetRenderTargets(0, nullptr, nullptr);
 
-            _SHOW_REF("refCount:SECRET_P_BASE_RT", SECRET_P_BASE_RT);
-            _RELEASE(SECRET_P_BASE_RT);
-        }
+        _SHOW_REF("refCount:SECRET_P_BASE_ZB", SECRET_P_BASE_ZB);
+        _RELEASE(SECRET_P_BASE_ZB);
+
+        _SHOW_REF("refCount:SECRET_P_BASE_RT", SECRET_P_BASE_RT);
+        _RELEASE(SECRET_P_BASE_RT);
+
+        _RELEASE(secret_pBaseDepthSRV);
+        _RELEASE(secret_pBaseDepthTex);
+        CFsr3Manager::Instance().ReleaseContext();
+        CStreamlineManager::Instance().FreeViewportResources(0);
+        CStreamlineManager::Instance().FreeViewportResources(1);
 
         const auto& cd = m_ChainDesc;
 
         const UINT flags = GetSwapChainFlags();
 
-        m_pSwapChain->ResizeBuffers(
+        const HRESULT hrResize = m_pSwapChain->ResizeBuffers(
             cd.BufferCount,
             cd.Width,
             cd.Height,
             cd.Format,
             flags);
         m_bWaitableTokenHeld.store(false, std::memory_order_release);
-
-        UpdateViews();
+        if (SUCCEEDED(hrResize))
+            UpdateViews();
+        else
+            Msg("! [CHW::OnAppActivate] ResizeBuffers failed hr=0x%08x removed=0x%08x",
+                hrResize, pDevice ? pDevice->GetDeviceRemovedReason() : E_FAIL);
 #endif
 
 		if (use_reshade)
-            init_reshade();
+            use_reshade = init_reshade();
     }
 }
 
@@ -1288,27 +1305,37 @@ void CHW::OnAppDeactivate()
         m_pSwapChain->SetFullscreenState(FALSE, NULL);
 
 #ifdef USE_DX11
-        if (!Core.ParamsData.test(ECoreParams::dxgi_old)) {
-            _SHOW_REF("refCount:SECRET_P_BASE_ZB", SECRET_P_BASE_ZB);
-            _RELEASE(SECRET_P_BASE_ZB);
+        if (pContext)
+            pContext->OMSetRenderTargets(0, nullptr, nullptr);
 
-            _SHOW_REF("refCount:SECRET_P_BASE_RT", SECRET_P_BASE_RT);
-            _RELEASE(SECRET_P_BASE_RT);
-        }
+        _SHOW_REF("refCount:SECRET_P_BASE_ZB", SECRET_P_BASE_ZB);
+        _RELEASE(SECRET_P_BASE_ZB);
+
+        _SHOW_REF("refCount:SECRET_P_BASE_RT", SECRET_P_BASE_RT);
+        _RELEASE(SECRET_P_BASE_RT);
+
+        _RELEASE(secret_pBaseDepthSRV);
+        _RELEASE(secret_pBaseDepthTex);
+        CFsr3Manager::Instance().ReleaseContext();
+        CStreamlineManager::Instance().FreeViewportResources(0);
+        CStreamlineManager::Instance().FreeViewportResources(1);
 
         const auto& cd = m_ChainDesc;
 
         const UINT flags = GetSwapChainFlags();
 
-        m_pSwapChain->ResizeBuffers(
+        const HRESULT hrResize = m_pSwapChain->ResizeBuffers(
             cd.BufferCount,
             cd.Width,
             cd.Height,
             cd.Format,
             flags);
         m_bWaitableTokenHeld.store(false, std::memory_order_release);
-
-        UpdateViews();
+        if (SUCCEEDED(hrResize))
+            UpdateViews();
+        else
+            Msg("! [CHW::OnAppDeactivate] ResizeBuffers failed hr=0x%08x removed=0x%08x",
+                hrResize, pDevice ? pDevice->GetDeviceRemovedReason() : E_FAIL);
 #endif
 
         ShowWindow(m_hWnd, SW_MINIMIZE);
@@ -1511,11 +1538,17 @@ void fill_vid_mode_list(CHW* _hw)
 	UINT flags = 0;
 
     // Get the number of display modes available
-	_hw->m_pOutput->GetDisplayModeList(format, flags, &num, 0);
-
-    // Get the list of display modes
-	modes.resize(num);
-	_hw->m_pOutput->GetDisplayModeList(format, flags, &num, &modes.front());
+	if (SUCCEEDED(_hw->m_pOutput->GetDisplayModeList(format, flags, &num, 0)) && num > 0)
+	{
+        // Get the list of display modes
+		modes.resize(num);
+		if (FAILED(_hw->m_pOutput->GetDisplayModeList(format, flags, &num, modes.data())))
+			num = 0;
+	}
+	else
+	{
+		num = 0;
+	}
 
 	for (u32 i = 0; i < num; ++i)
 	{
