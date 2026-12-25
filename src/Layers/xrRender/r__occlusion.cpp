@@ -33,6 +33,14 @@ void R_occlusion::occq_create(u32 limit)
 
 void R_occlusion::occq_destroy()
 {
+	++m_epoch;
+#if RENDER == R_R4
+	for (light* L : RImplementation.v_all_lights)
+	{
+		if (L)
+			L->vis.r4_queries.clear();
+	}
+#endif
 	while (!used.empty())
 	{
 		_RELEASE(used.back().Q);
@@ -161,21 +169,27 @@ void R_occlusion::occq_close(u32& ID)
 // Non blocking alternative to occq_get
 R_occlusion::occq_try_result R_occlusion::occq_try_get(u32 ID)
 {
+	if (!enabled)
+		return { true, occq_result(-1) };
+
+	if (ID == iInvalidHandle || ID >= used.size() || !used[ID].Q)
+		return { true, occq_result(-1) };
+
 	occq_result fragments = 0;
+	auto status = GetData(used[ID].Q, &fragments, sizeof(fragments));
 
-	if (enabled && ID != iInvalidHandle)
+	if (status == S_FALSE)
 	{
-		auto status = GetData(used[ID].Q, &fragments, sizeof(fragments));
+		return { false, fragments };
+	}
 
-		if (status == S_FALSE)
-		{
-			return { false, fragments };
-		}
-
-		if (status == S_OK)
-		{
-			if (0 == fragments) RImplementation.stats.o_culled++;
-		}
+	if (status == S_OK)
+	{
+		if (0 == fragments) RImplementation.stats.o_culled++;
+	}
+	else
+	{
+		fragments = occq_result(-1);
 	}
 	occq_close(ID);
 	return { true, fragments };

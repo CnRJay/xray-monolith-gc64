@@ -117,6 +117,8 @@ public:
 		Fmatrix s_project;
 		Fmatrix s_combine;
 		Fsphere sphere;
+		float distance;
+		bool active;
 		u32 frame;
 	} rt_snap{};
 
@@ -139,6 +141,8 @@ public:
 			rt_snap.sphere = SpatialComponent->spatial.sphere;
 		else
 			rt_snap.sphere.set(position, range);
+		rt_snap.distance = distance;
+		rt_snap.active = !!flags.bActive;
 		rt_snap.frame = frame;
 	}
 
@@ -154,6 +158,8 @@ public:
 	IC const Fmatrix& rt_s_project() const { return use_rt_snap() ? rt_snap.s_project : X.S.project; }
 	IC const Fmatrix& rt_s_combine() const { return use_rt_snap() ? rt_snap.s_combine : X.S.combine; }
 	IC const Fsphere& rt_sphere() const { return use_rt_snap() ? rt_snap.sphere : SpatialComponent->spatial.sphere; }
+	IC float rt_distance() const { return use_rt_snap() ? rt_snap.distance : distance; }
+	IC bool rt_active() const { return use_rt_snap() ? rt_snap.active : !!flags.bActive; }
 
 #if (RENDER == R_R4) || (RENDER == R_R5)
 	// Persistent GPU static shadow depth cache slot (lights_render.cpp / r5_R_render.cpp);
@@ -179,6 +185,7 @@ public:
 		u32			queryframe;		// frame queries are issued on
 		u32			query_id;		// ID of occlusion query
 		u32			query_order;	// order of occlusion query
+		u32			query_epoch = 0;// HWOCC epoch when r4_queries handles were issued
 		ID3DQuery*	Q;
 		xr_vector<std::pair<u32, R_occlusion::occq_try_result>> r4_queries;
 		float		visible_frags;

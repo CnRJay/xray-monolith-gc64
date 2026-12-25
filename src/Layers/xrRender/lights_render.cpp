@@ -532,18 +532,22 @@ void CRender::render_lights_shadowmaps(light_Package& LP)
 	// Rebuild single combined atlas until all lights fit (shared between SVP and Main)
 	bool success = false;
 	float size_factor = 1.0f;
+	static xr_vector<u32> svp_packed_sizes;
+	svp_packed_sizes.resize(LP.v_shadowed.size());
 	for (int attempt = 0; !success && attempt < 32; ++attempt)
 	{
 		success = true;
 		LP_smap_pool.initialize(o.smapsize);
-		for (light* L : LP.v_shadowed)
+		for (size_t idx = 0; idx < LP.v_shadowed.size(); ++idx)
 		{
+			light* L = LP.v_shadowed[idx];
 			SMAP_Rect R;
-			u32 req_size = _max(16u, u32(L->X.S.size * size_factor));
+			const u32 req_size = _max(16u, u32(L->X.S.size * size_factor));
 			if (LP_smap_pool.push(R, req_size))
 			{
 				L->X.S.posX = R.min.x;
 				L->X.S.posY = R.min.y;
+				svp_packed_sizes[idx] = req_size;
 			}
 			else
 			{
@@ -553,6 +557,33 @@ void CRender::render_lights_shadowmaps(light_Package& LP)
 		}
 		if (!success)
 			size_factor *= 0.8f;
+	}
+
+	if (success)
+	{
+		for (size_t idx = 0; idx < LP.v_shadowed.size(); ++idx)
+			LP.v_shadowed[idx]->X.S.size = svp_packed_sizes[idx];
+	}
+	else
+	{
+		// Extreme overflow: pack as many lights as fit at minimum tile size and drop the rest
+		// from the shared shadow atlas so no light renders out-of-bounds or overwrites another.
+		LP_smap_pool.initialize(o.smapsize);
+		size_t write_idx = 0;
+		for (size_t idx = 0; idx < LP.v_shadowed.size(); ++idx)
+		{
+			light* L = LP.v_shadowed[idx];
+			SMAP_Rect R;
+			const u32 req_size = _max(16u, u32(L->X.S.size * size_factor));
+			if (LP_smap_pool.push(R, req_size))
+			{
+				L->X.S.posX = R.min.x;
+				L->X.S.posY = R.min.y;
+				L->X.S.size = req_size;
+				LP.v_shadowed[write_idx++] = L;
+			}
+		}
+		LP.v_shadowed.resize(write_idx);
 	}
 
 	// Pre-cull static shadow geometry in parallel across all lights needing a rebuild

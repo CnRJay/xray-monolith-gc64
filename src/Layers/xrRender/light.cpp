@@ -74,6 +74,18 @@ light::~light()
 {
 	m_parent = nullptr;
 #if (RENDER == R_R4) || (RENDER == R_R5)
+	if (!vis.r4_queries.empty())
+	{
+		if (vis.query_epoch == RImplementation.HWOCC.occq_epoch())
+		{
+			for (auto& q : vis.r4_queries)
+			{
+				if (!q.second.complete)
+					RImplementation.HWOCC.occq_close(q.first);
+			}
+		}
+		vis.r4_queries.clear();
+	}
 	RImplementation.smap_cache_release(this);
 #endif
 #if (RENDER==R_R2) || (RENDER==R_R3) || (RENDER==R_R4) || (RENDER==R_R5)
@@ -114,6 +126,14 @@ void light::set_texture(LPCSTR name)
 		s_spot.destroy();
 		s_point.destroy();
 		s_volumetric.destroy();
+#if (RENDER==R_R3) || (RENDER==R_R4) || (RENDER==R_R5)
+		for (int i = 0; i < 8; ++i)
+		{
+			s_spot_msaa[i].destroy();
+			s_point_msaa[i].destroy();
+			s_volumetric_msaa[i].destroy();
+		}
+#endif
 		return;
 	}
 
@@ -287,10 +307,20 @@ void light::set_shadow(bool b)
 		}
 		else
 		{
-			// tough: delete 6 shadowed lights
+			// tough: delete 6 shadowed lights safely with respect to decoupled Render Thread
 			if (omnipart[0])
 			{
-				for (int f=0; f<6; f++)	xr_delete(omnipart[f]);
+				if (Device.IsDecoupledRenderBusy() && !CRenderThread::IsOnRenderThread())
+					Device.FlushRenderThread();
+				for (int f = 0; f < 6; f++)
+				{
+					if (omnipart[f])
+					{
+						omnipart[f]->m_parent = nullptr;
+						omnipart[f]->destroy(true);
+						omnipart[f] = nullptr;
+					}
+				}
 			}
 		}
 	}

@@ -25,6 +25,7 @@ private:
 	static const u32 iInvalidHandle = 0xFFFFFFFF;
 
 	BOOL enabled; // 
+	u32 m_epoch = 0; // incremented on occq_destroy() to invalidate stale cached query IDs
 	xr_vector<_Q> pool; // sorted (max ... min), insertions are usually at the end
 	xr_vector<_Q> used; // id's are generated from this and it is cleared from back only
 	xr_vector<u32> fids; // free id's
@@ -35,8 +36,6 @@ public:
 	typedef u32 occq_result;
 #endif	//	USE_DX10
 	struct occq_try_result { bool complete = false; occq_result fragments; };
-private:
-	void occq_close(u32& ID);
 public:
 	R_occlusion();
 	~R_occlusion();
@@ -45,8 +44,10 @@ public:
 	void occq_destroy();
 	u32 occq_begin(u32& ID); // returns 'order'
 	void occq_end(u32& ID);
+	void occq_close(u32& ID);
 	occq_try_result occq_try_get(u32 ID);
 	occq_result occq_get(u32& ID);
 	void occq_refresh();
 	void occq_stats();
+	IC u32 occq_epoch() const { return m_epoch; }
 };

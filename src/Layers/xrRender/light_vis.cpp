@@ -56,8 +56,15 @@ void light::vis_prepare()
 	if (vis.distance < sp.R)
 		return;
 
+	const u32 occq_epoch = RImplementation.HWOCC.occq_epoch();
+	if (!vis.r4_queries.empty() && vis.query_epoch != occq_epoch)
+		vis.r4_queries.clear();
+
 	if (vis.r4_queries.empty())
+	{
 		vis.queryframe = frame;
+		vis.query_epoch = occq_epoch;
+	}
 
 	if (frame != vis.queryframe)
 		return; // Queries have already been sent
@@ -112,6 +119,14 @@ void light::vis_update()
 
 	if (vis.r4_queries.empty())
 		return;
+
+	if (vis.query_epoch != RImplementation.HWOCC.occq_epoch())
+	{
+		vis.r4_queries.clear();
+		vis.visible = true;
+		vis.pending = false;
+		return;
+	}
 
 	// Non blocking vis check.
 	// Possible minor delays with light visibility changes
