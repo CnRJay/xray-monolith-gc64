@@ -120,15 +120,32 @@ float3 Grain2(float3 color, float2 texcoord) { return s3ds_simple_grain(color, t
 float3 s3ds_normal_blur(float2 pos2d, int samples)
 {
 	float3 accum = float3(0.0, 0.0, 0.0);
-	for (int i = -samples; i < samples; i++)
-		for (int j = -samples; j < samples; j++)
-			accum += gbuf_unpack_normal(s_position.Load(int3(pos2d + float2(i, j), 0), 0).xy);
+	float step_px = max(float(samples) * 0.5, 1.0);
+	int2 max_coord = max(int2(screen_res.xy) - 1, int2(0, 0));
+	[unroll]
+	for (int i = -2; i <= 2; i++)
+	{
+		[unroll]
+		for (int j = -2; j <= 2; j++)
+		{
+			int2 coord = clamp(int2(pos2d + float2(i, j) * step_px), int2(0, 0), max_coord);
+#ifdef USE_MSAA
+			accum += gbuf_unpack_normal(s_position.Load(coord, 0).xy);
+#else
+			accum += gbuf_unpack_normal(s_position.Load(int3(coord, 0)).xy);
+#endif
+		}
+	}
 	return normalize(accum + float3(0.0, 0.0, 1e-5));
 }
 
 float infrared(gbuffer_data gbd, float2 HPos, float2 Tex0)
 {
-	float3 hotness3 = s_heat.Load(int3(Tex0 * screen_res.xy, 0), 0).rgb;
+#ifdef USE_MSAA
+	float3 hotness3 = s_heat.Load(int2(Tex0 * screen_res.xy), 0).rgb;
+#else
+	float3 hotness3 = s_heat.Load(int3(Tex0 * screen_res.xy, 0)).rgb;
+#endif
 	float hotness = max(hotness3.r, max(hotness3.g, hotness3.b));
 	float depth = gbd.P.z;
 	if (depth <= SKY_EPS)
