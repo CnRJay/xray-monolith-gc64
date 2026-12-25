@@ -40,6 +40,8 @@ namespace xr_imgui
     public:
         // Interface implementations
         void OnFrame() final;
+        void FlushDeferredFrame();
+        void CancelDeferredFrame() { m_deferred_on_frame = false; }
         void OnRender() final;
         void CaptureFrame();
         void RenderCaptured();
@@ -90,6 +92,7 @@ namespace xr_imgui
         bool m_shown;
         bool m_input;
         bool firstframe;
+        bool m_deferred_on_frame = false;
         UINT32 keyboard_code_page;
         xr_vector<IReader*> ImGuiFontsPtr;
         xr_map<shared_str, ImFont*> ImFonts;

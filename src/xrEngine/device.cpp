@@ -22,6 +22,7 @@
 #include "render.h"
 #include "renderdoc_integration.h"
 #include <chrono>
+#include <process.h>
 
 // must be defined before include of FS_impl.h
 #define INCLUDE_FROM_ENGINE
@@ -406,7 +407,8 @@ namespace
 	static CHybridFramePacer g_hybridFramePacer;
 }
 
-CTimer FreezeTimer;
+static std::atomic<u64> g_freezeLastFrameQpc{ 0 };
+static std::atomic<bool> g_freezeIsLoading{ false };
 static std::atomic<DWORD> g_primaryThreadId{ 0 };
 void mt_FreezeThread(void *ptr) {
 	float freezetime = 0.f;
@@ -418,7 +420,7 @@ void mt_FreezeThread(void *ptr) {
 	{
 		PROF_EVENT(PROF_CAT(Debug));
 
-		const bool isLoading = !g_loading_events.empty();
+		const bool isLoading = g_freezeIsLoading.load(std::memory_order_acquire);
 		if (isLoading)
 		{
 			freezetime = 25000.0f;
@@ -433,7 +435,11 @@ void mt_FreezeThread(void *ptr) {
 		repeatcheck = 500.f;
 
 		START_PROFILE("Check timer", PROF_CAT(Debug));
-		const float elapsedMs = FreezeTimer.GetElapsed_sec() * 1000.f;
+		const u64 lastQpc = g_freezeLastFrameQpc.load(std::memory_order_acquire);
+		const u64 nowQpc = CPU::QPC();
+		const float elapsedMs = (lastQpc && nowQpc > lastQpc && CPU::qpc_freq)
+			? static_cast<float>(double(nowQpc - lastQpc) * 1000.0 / double(CPU::qpc_freq))
+			: 0.f;
 		if (elapsedMs < 2000.f)
 		{
 			dumpedThisFreeze = false;
@@ -457,7 +463,7 @@ void mt_FreezeThread(void *ptr) {
 		}
 		STOP_PROFILE;
 
-		Sleep(repeatcheck);
+		Sleep(static_cast<DWORD>(repeatcheck));
 	}
 }
 
@@ -555,6 +561,7 @@ void CRenderDevice::SnapshotRenderFrame()
 	m_rt_view.svp_panel_aspect = m_SecondViewport.svp_panel_aspect;
 	m_rt_view.svp_mag = m_SecondViewport.svp_mag;
 	m_rt_view.pda_3d_active = m_pda_3d_active;
+	xr_strcpy(m_rt_view.level_name, (g_pGameLevel && g_pGameLevel->name().size()) ? g_pGameLevel->name().c_str() : "");
 
 	if (g_pGamePersistent)
 	{
@@ -629,8 +636,8 @@ void CRenderDevice::SnapshotRenderFrame()
 
 void CRenderDevice::on_idle()
 {
-
-	FreezeTimer.Start();
+	g_freezeLastFrameQpc.store(CPU::QPC(), std::memory_order_release);
+	g_freezeIsLoading.store(!g_loading_events.empty(), std::memory_order_release);
 
 	if (!b_is_Ready)
 	{
@@ -746,6 +753,7 @@ void CRenderDevice::on_idle()
 			PROF_EVENT("Loading...", PROF_CAT(UI));
 			if (g_loading_events.front()())
 				g_loading_events.pop_front();
+			g_freezeIsLoading.store(!g_loading_events.empty(), std::memory_order_release);
 		}
 		PROF_EVENT("LoadDraw", PROF_CAT(UI));
 		pApp->LoadDraw();
@@ -818,6 +826,7 @@ void CRenderDevice::on_idle()
 		m_render_thread.IsRunning() &&
 		::Render && ::Render->SupportsDecoupledRender() &&
 		b_is_Active && !dwPrecacheFrame && !Paused() &&
+		!m_imgui.is_input() &&
 		g_pGameLevel && g_hud &&
 		!(g_pGamePersistent && g_pGamePersistent->OnRenderPPUI_query()) &&
 		!(g_pGamePersistent && g_pGamePersistent->m_pMainMenu && g_pGamePersistent->m_pMainMenu->CanSkipSceneRendering());
@@ -825,7 +834,10 @@ void CRenderDevice::on_idle()
 	if (can_decouple)
 	{
 		// Stage 1: FrameMove + GameThread + CalculateBones for Frame N overlap with Render Thread executing Frame N-1.
-		FrameMove();
+		// Defer ShaderBus::frame_latch() and ImGui OnFrame() until after FlushRenderThread() so Frame N-1 RT never races them.
+		m_decoupled_frame_move = true;
+		FrameMove(false);
+		m_decoupled_frame_move = false;
 
 		// FrameMove() can process eDisconnect / eStart / pause / menu / loading events that invalidate
 		// decoupled rendering mid-frame. Drain the Render Thread and let the next on_idle() tick take
@@ -833,11 +845,13 @@ void CRenderDevice::on_idle()
 		const bool still_can_decouple =
 			g_loading_events.empty() &&
 			b_is_Active && !dwPrecacheFrame && !Paused() &&
+			!m_imgui.is_input() &&
 			g_pGameLevel && g_hud &&
 			!(g_pGamePersistent && g_pGamePersistent->OnRenderPPUI_query()) &&
 			!(g_pGamePersistent && g_pGamePersistent->m_pMainMenu && g_pGamePersistent->m_pMainMenu->CanSkipSceneRendering());
 		if (!still_can_decouple)
 		{
+			m_imgui.CancelDeferredFrame();
 			FlushRenderThread();
 			if (Device.ModelDefferClear)
 				Device.ModelDefferClear();
@@ -888,18 +902,31 @@ void CRenderDevice::on_idle()
 			frame_record.frame = dwFrame;
 		}
 
+		// Sync barrier: join Frame N-1 Render Thread before mutating RCache.xforms, prev matrices,
+		// grass bender prev-positions, wind_anim_prev, ShaderBus bound state, ImGui, or Lua GC finalizers.
+		FlushRenderThread();
+
+		// Run bounded GC64 slice on Main Thread while RT, UI rendering, and CalculateBones are all quiescent.
+		if (psLua_ParallelGC && Device.LuaGC)
+		{
+			PROF_EVENT("seqLuaGC", PROF_CAT(Script));
+			Device.LuaGCCount++;
+			if (Device.LuaGC() == 1)
+				Device.LuaGCDone = true;
+		}
 		if (psLua_ParallelGC_debug && psLua_ParallelGC && Device.LuaGCDebug)
 			Device.LuaGCDebug();
 
-		// Sync barrier: join Frame N-1 Render Thread before mutating RCache.xforms, prev matrices,
-		// grass bender prev-positions, or wind_anim_prev. (PreRenderHOM already overlapped above.)
-		FlushRenderThread();
-
 		if (m_rt_needs_reset.exchange(false, std::memory_order_acq_rel))
 		{
+			m_imgui.CancelDeferredFrame();
 			Reset();
 			return;
 		}
+
+		// Latch ShaderBus at the quiescent sync boundary so Frame N-1 RT reads/readback polling never race it.
+		ShaderBus::frame_latch();
+		ShaderBus::frame_latch_late();
 
 		// Safe sync window: Render Thread is quiescent. Update Frame N camera/HUD/wind matrices
 		// and push RCache xforms without racing Frame N-1 shader/constant-buffer binds.
@@ -995,6 +1022,9 @@ void CRenderDevice::on_idle()
 		secondary_tasks.wait();
 		// Re-snapshot after ExtractFrame so SVP camera matrices[1] and latched viewport state are captured.
 		SnapshotRenderFrame();
+
+		// Run deferred ImGui OnFrame() now that Render Thread is quiescent and before CaptureFrame().
+		m_imgui.FlushDeferredFrame();
 
 		// Record all 2D UI / 3D PDA / 3D HUD Item UI / BulletManager / HUD / Console / ImGui on Main Thread.
 		m_decoupled_ui_recording = true;
@@ -1292,6 +1322,15 @@ void CRenderDevice::on_idle()
 		frame_record.frame = dwFrame;
 	}
 
+	// Run bounded GC64 slice on Main Thread after seqRender and secondary_tasks have joined so
+	// GCSfinalize (__gc / ~CUIWindow) never overlaps UI rendering or bone calculations.
+	if (psLua_ParallelGC && Device.LuaGC)
+	{
+		PROF_EVENT("seqLuaGC", PROF_CAT(Script));
+		Device.LuaGCCount++;
+		if (Device.LuaGC() == 1)
+			Device.LuaGCDone = true;
+	}
 	if (psLua_ParallelGC_debug && psLua_ParallelGC && Device.LuaGCDebug)
 	{
 		Device.LuaGCDebug();
@@ -1347,29 +1386,68 @@ void CRenderDevice::message_loop()
 	}
 }
 
-void mt_DiscordThread(void*)
-{
-	while (true)
-	{
-		if (!pApp)
-		{
-			Msg("[Discord] pApp destroyed, killing thread");
-			return;
-		}
+extern void SnapshotDiscordState(bool force = false);
 
-		//Discord
-		if (use_discord && psDeviceFlags2.test(rsDiscord))
+static std::atomic<bool> g_discord_stop{ false };
+static HANDLE g_discord_stop_event = nullptr;
+static HANDLE g_discord_thread_handle = nullptr;
+
+static unsigned __stdcall mt_DiscordThreadProc(void*)
+{
+	thread_name("X-RAY Discord thread");
+	while (!g_discord_stop.load(std::memory_order_acquire))
+	{
+		DWORD waitMs = 1000;
+		if (use_discord && discord_core && psDeviceFlags2.test(rsDiscord))
 		{
 			START_PROFILE("Discord", PROF_CAT(Network));
 			discord_core->RunCallbacks();
 			updateDiscordPresence();
 			STOP_PROFILE;
-			Sleep(int(discord_update_rate * 1000));
+			const int rateMs = static_cast<int>(discord_update_rate * 1000.f);
+			waitMs = static_cast<DWORD>(_max(rateMs, 100));
+		}
+
+		if (g_discord_stop_event)
+		{
+			if (WaitForSingleObject(g_discord_stop_event, waitMs) == WAIT_OBJECT_0)
+				break;
 		}
 		else
 		{
-			Sleep(1000); // Sleep for 1 second if Discord is not used or disabled
+			Sleep(waitMs);
 		}
+	}
+	return 0;
+}
+
+static void StartDiscordThread()
+{
+	g_discord_stop.store(false, std::memory_order_release);
+	if (!g_discord_stop_event)
+		g_discord_stop_event = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+	else
+		ResetEvent(g_discord_stop_event);
+
+	if (!g_discord_thread_handle)
+		g_discord_thread_handle = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, 0, mt_DiscordThreadProc, nullptr, 0, nullptr));
+}
+
+static void StopDiscordThread()
+{
+	g_discord_stop.store(true, std::memory_order_release);
+	if (g_discord_stop_event)
+		SetEvent(g_discord_stop_event);
+	if (g_discord_thread_handle)
+	{
+		WaitForSingleObject(g_discord_thread_handle, 5000);
+		CloseHandle(g_discord_thread_handle);
+		g_discord_thread_handle = nullptr;
+	}
+	if (g_discord_stop_event)
+	{
+		CloseHandle(g_discord_stop_event);
+		g_discord_stop_event = nullptr;
 	}
 }
 
@@ -1392,9 +1470,11 @@ void CRenderDevice::Run()
 	}
 
 	// Start extra threads
-	FreezeTimer.Start(); // on_idle has not run yet, an unset timer reads as time since boot
+	g_freezeLastFrameQpc.store(CPU::QPC(), std::memory_order_release);
+	g_freezeIsLoading.store(!g_loading_events.empty(), std::memory_order_release);
 	thread_spawn(mt_FreezeThread, "Freeze detecting thread", 0, 0);
-	thread_spawn(mt_DiscordThread, "X-RAY Discord thread", 0, 0);
+	SnapshotDiscordState(true);
+	StartDiscordThread();
 	m_render_thread.Start();
 
 	// Message cycle
@@ -1406,6 +1486,7 @@ void CRenderDevice::Run()
 
 	FlushRenderThread();
 	m_render_thread.Stop();
+	StopDiscordThread();
 
 	seqAppEnd.Process(rp_AppEnd);
 
@@ -1416,7 +1497,7 @@ void CRenderDevice::Run()
 u32 app_inactive_time = 0;
 u32 app_inactive_time_start = 0;
 
-void CRenderDevice::FrameMove()
+void CRenderDevice::FrameMove(bool bLatchShaderBus)
 {
 	PROF_EVENT("Render: Frame Move", PROF_CAT(Rendering));
 
@@ -1468,12 +1549,17 @@ void CRenderDevice::FrameMove()
 	// Frame move
 	Statistic->EngineTOTAL.Begin();
 
-	ShaderBus::frame_latch();
+	if (bLatchShaderBus)
+		ShaderBus::frame_latch();
 	
 	START_PROFILE("Process seqFrame", PROF_CAT(GameLogic));
 	Device.seqFrame.Process(rp_Frame);
-	ShaderBus::frame_latch_late();
+	if (bLatchShaderBus)
+		ShaderBus::frame_latch_late();
 	STOP_PROFILE;
+
+	// Safely publish Discord RPC state snapshot from Main Thread for mt_DiscordThread.
+	SnapshotDiscordState(false);
 	
 	g_bLoaded = TRUE;
 	
@@ -1556,6 +1642,10 @@ bool CRenderDevice::Paused()
 
 void CRenderDevice::OnWM_Activate(WPARAM wParam, LPARAM lParam)
 {
+	// Drain decoupled Render Thread before mutating b_is_Active or firing seqAppActivate/Deactivate
+	// (which tear down swapchain views, ReShade, and mutate ImGui IO on Main Thread).
+	FlushRenderThread();
+
 	u16 fActive = LOWORD(wParam);
 	BOOL fMinimized = (BOOL)HIWORD(wParam);
 	BOOL bActive = ((fActive != WA_INACTIVE) && (!fMinimized)) ? TRUE : FALSE;

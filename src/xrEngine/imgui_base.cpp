@@ -148,6 +148,11 @@ namespace xr_imgui
     void ide::OnFrame()
     {
         if (!!!Device.b_is_Active) return;
+        if (Device.m_decoupled_frame_move)
+        {
+            m_deferred_on_frame = true;
+            return;
+        }
 
         const float frametime = m_timer.GetElapsed_sec();
         m_timer.Start();
@@ -188,6 +193,14 @@ namespace xr_imgui
         {
             EnableInput(false);
         }
+    }
+
+    void ide::FlushDeferredFrame()
+    {
+        if (!m_deferred_on_frame)
+            return;
+        m_deferred_on_frame = false;
+        OnFrame();
     }
 
     void ide::OnRender()

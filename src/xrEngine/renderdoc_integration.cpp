@@ -305,19 +305,30 @@ void renderdoc_annotate_frame(const Fvector4* shader_params, u32 count)
 	if (!s_rdc_annotations || s_rdc_api->IsFrameCapturing() != 1)
 		return;
 
-	rdc_annotate("xray.frame.number", Device.dwFrame);
-	rdc_annotate("xray.frame.time", Device.fTimeGlobal);
+	const bool on_rt = CRenderThread::IsOnRenderThread();
+	const u32 frame_num = on_rt ? Device.m_rt_view.dwFrame : Device.dwFrame;
+	const float frame_time = on_rt ? Device.m_rt_view.fTimeGlobal : Device.fTimeGlobal;
+	const Fvector& cam_pos = on_rt ? Device.m_rt_view.vCameraPosition : Device.vCameraPosition;
+	const Fvector& cam_dir = on_rt ? Device.m_rt_view.vCameraDirection : Device.vCameraDirection;
+	const float fov = on_rt ? Device.m_rt_view.fFOV : Device.fFOV;
+	const float aspect = on_rt ? Device.m_rt_view.fASPECT : Device.fASPECT;
+	const u32 width = on_rt ? Device.m_rt_view.dwWidth : Device.dwWidth;
+	const u32 height = on_rt ? Device.m_rt_view.dwHeight : Device.dwHeight;
+	LPCSTR level_name = on_rt ? Device.m_rt_view.level_name : (g_pGameLevel ? g_pGameLevel->name().c_str() : "");
 
-	rdc_annotate("xray.camera.position", &Device.vCameraPosition.x, 3);
-	rdc_annotate("xray.camera.direction", &Device.vCameraDirection.x, 3);
-	rdc_annotate("xray.camera.fov", Device.fFOV);
-	rdc_annotate("xray.camera.aspect", Device.fASPECT);
+	rdc_annotate("xray.frame.number", frame_num);
+	rdc_annotate("xray.frame.time", frame_time);
 
-	rdc_annotate("xray.render.width", Device.dwWidth);
-	rdc_annotate("xray.render.height", Device.dwHeight);
+	rdc_annotate("xray.camera.position", &cam_pos.x, 3);
+	rdc_annotate("xray.camera.direction", &cam_dir.x, 3);
+	rdc_annotate("xray.camera.fov", fov);
+	rdc_annotate("xray.camera.aspect", aspect);
+
+	rdc_annotate("xray.render.width", width);
+	rdc_annotate("xray.render.height", height);
 	rdc_annotate("xray.svp", Device.m_SecondViewport.IsSVPFrame() ? 1u : 0u);
 
-	rdc_annotate("xray.level.name", g_pGameLevel ? g_pGameLevel->name().c_str() : "");
+	rdc_annotate("xray.level.name", level_name ? level_name : "");
 
 	for (u32 index = 0; index < count && shader_params; ++index)
 	{

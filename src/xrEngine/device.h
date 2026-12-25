@@ -354,7 +354,7 @@ public:
 	BOOL Begin();
 	void Clear();
 	void End();
-	void FrameMove();
+	void FrameMove(bool bLatchShaderBus = true);
 
 	void overdrawBegin();
 	void overdrawEnd();
@@ -523,6 +523,7 @@ public:
 	// Multi-threading
 	xr_task_group secondary_tasks;
 	CRenderThread m_render_thread;
+	xrCriticalSection m_bones_destroy_cs;
 
 	// Frozen environment & shader-constant snapshot published to the Render Thread at each frame sync barrier.
 	struct SRenderEnvSnapshot
@@ -660,16 +661,18 @@ public:
 		float svp_panel_aspect = 0.f;
 		float svp_mag = 0.f;
 		bool pda_3d_active = false;
+		string64 level_name{};
 	};
 	SRenderViewSnapshot m_rt_view;
 
 	void SnapshotRenderFrame();
 	void FlushRenderThread() { m_render_thread.Wait(); }
-	bool IsDecoupledRenderActive() const noexcept { return ps_r__mt_decouple != 0 && m_render_thread.IsRunning(); }
+	bool IsDecoupledRenderActive() const noexcept { return (ps_r__mt_decouple != 0 && m_render_thread.IsRunning()) || m_render_thread.IsBusy(); }
 	bool IsDecoupledRenderBusy() const noexcept { return m_render_thread.IsBusy(); }
 	IC bool IsRenderSVPActive() const noexcept { return CRenderThread::IsOnRenderThread() ? m_rt_view.svp_active : m_SecondViewport.IsSVPActive(); }
 	IC u32 GetRenderSVPSession() const noexcept { return CRenderThread::IsOnRenderThread() ? m_rt_view.svp_session : m_SecondViewport.GetSVPSession(); }
 	IC u32 GetRenderFrame() const noexcept { return CRenderThread::IsOnRenderThread() ? m_rt_view.dwFrame : dwFrame; }
+	bool m_decoupled_frame_move = false;
 	bool m_decoupled_ui_recording = false;
 	bool m_decoupled_pda_pending = false;
 	bool m_pda_3d_active = false;

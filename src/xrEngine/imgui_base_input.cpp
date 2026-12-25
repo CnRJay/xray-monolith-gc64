@@ -32,6 +32,12 @@ namespace xr_imgui
 
     void ide::InitBackend()
     {
+        if (!m_backend_data)
+        {
+            m_backend_data = xr_new<ide_backend>();
+            m_backend_data->clipboard_text_data = nullptr;
+        }
+
         ImGuiIO& io = ImGui::GetIO();
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_DockingEnable;
         io.BackendPlatformName = "imgui_impl_xray";
@@ -43,11 +49,14 @@ namespace xr_imgui
             };
         io.GetClipboardTextFn = [](void* user_data) -> const char*
             {
-                ide_backend& bd = *(ide_backend*)user_data;
-                if (bd.clipboard_text_data)
-                    xr_free(bd.clipboard_text_data);
-                os_clipboard::paste_from_clipboard(&bd.clipboard_text_data[0], 2048);
-                return bd.clipboard_text_data;
+                ide_backend* bd = static_cast<ide_backend*>(user_data);
+                if (!bd)
+                    return "";
+                if (!bd->clipboard_text_data)
+                    bd->clipboard_text_data = xr_alloc<char>(2048);
+                bd->clipboard_text_data[0] = '\0';
+                os_clipboard::paste_from_clipboard(bd->clipboard_text_data, 2048);
+                return bd->clipboard_text_data;
             };
         io.ClipboardUserData = m_backend_data;
 
@@ -56,13 +65,15 @@ namespace xr_imgui
 
     void ide::ShutdownBackend()
     {
-        ide_backend& bd = *m_backend_data;
+        if (!m_backend_data)
+            return;
 
-        if (bd.clipboard_text_data)
+        if (m_backend_data->clipboard_text_data)
         {
-            xr_free(bd.clipboard_text_data);
-            bd.clipboard_text_data = nullptr;
+            xr_free(m_backend_data->clipboard_text_data);
+            m_backend_data->clipboard_text_data = nullptr;
         }
+        xr_delete(m_backend_data);
     }
 
     void ide::OnAppActivate()
@@ -229,6 +240,11 @@ namespace xr_imgui
 
     void ide::InputChar(WPARAM param)
     {
+        if (!m_shown && !m_input)
+            return;
+        if (Device.IsDecoupledRenderBusy())
+            Device.FlushRenderThread();
+
         ImGuiIO& io = ImGui::GetIO();
         if (!io.WantTextInput) return;
 
