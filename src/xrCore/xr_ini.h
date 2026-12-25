@@ -132,7 +132,12 @@ public:
 	bool DLTX_isOverride(LPCSTR sec, LPCSTR line);
 	
 private:
-	static xr_unordered_flat_map<xr_string, Root> CachedData;
+	struct CachedIniData
+	{
+		Root data;
+		xr_unordered_flat_map<shared_str, RStringVec> parents;
+	};
+	static xr_unordered_flat_map<xr_string, CachedIniData> CachedData;
 	static xrCriticalSection CacheCS;
 
 public:
@@ -151,7 +156,7 @@ public:
 			total_bytes += file_pair.first.capacity();
 
 			// Inner map overhead
-			for (const auto& sect_pair : file_pair.second)
+			for (const auto& sect_pair : file_pair.second.data)
 			{
 				section_count++;
 				// Each section name
@@ -187,6 +192,8 @@ private:
 	xr_unordered_flat_map<shared_str, RStringVec> OverrideParentDataMap;
 	xr_unordered_flat_map<shared_str, Sect> OverrideData;
 	xr_unordered_flat_map<shared_str, Items> OverrideModifyListData;
+	// Persisted read-only direct inheritance parent map (override declarations take priority over base)
+	xr_unordered_flat_map<shared_str, RStringVec> SectionParentsMap;
 	struct EvaluationsContext
 	{
 		xr_unordered_flat_map<shared_str, Items> ResolvedCache; // "Black" Set

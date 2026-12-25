@@ -108,7 +108,7 @@ BOOL CInifile::Sect::line_exist(LPCSTR L, LPCSTR* val)
 
 // Initialize the static cache member
 BOOL dltx_use_cache = TRUE;
-xr_unordered_flat_map<xr_string, CInifile::Root> CInifile::CachedData;
+xr_unordered_flat_map<xr_string, CInifile::CachedIniData> CInifile::CachedData;
 xrCriticalSection CInifile::CacheCS;
 void CInifile::InvalidateCache(LPCSTR path) {
 	if (path && path[0])
@@ -123,7 +123,8 @@ void CInifile::InvalidateCache(LPCSTR path) {
 		xrCriticalSectionGuard g(CacheCS);
 		for (auto& p : CachedData)
 		{
-			p.second.clear();
+			p.second.data.clear();
+			p.second.parents.clear();
 		}
 		CachedData.clear();
 		CachedData.rehash(0);
@@ -216,8 +217,14 @@ CInifile::CInifile(LPCSTR szFileName,
 
 	if (bLoad)
 	{
-		// Find in cache and use it, skip initiating IReader
-		if (dltx_use_cache && IsValidFileNameForCache())
+		// Find in cache and use it, skip initiating IReader.
+		// Bypass cache when allow_include_func is set (e.g. pSettingsAuth) so filtered loads never hit unfiltered entries.
+		bool canUseCache = dltx_use_cache && IsValidFileNameForCache();
+#ifndef _EDITOR
+		if (allow_include_func)
+			canUseCache = false;
+#endif
+		if (canUseCache)
 		{
 			xr_string FileName(m_file_name);
 			toLowerCase(FileName);
@@ -228,7 +235,8 @@ CInifile::CInifile(LPCSTR szFileName,
 			{
 				if (print_dltx_warnings)
 					Msg("[DLTX] [%s] Found data in cache", m_file_name);
-                DATA = CachedDataIt->second;
+				DATA = CachedDataIt->second.data;
+				SectionParentsMap = CachedDataIt->second.parents;
 				RebuildSectionIndex();
 				return;
 			}
@@ -778,7 +786,9 @@ void CInifile::LTXLoad (
 			);
 
 			u32 SectionNameStartPos = 3;
-			xr_string SecName = xr_string(str).substr(SectionNameStartPos, strchr(str, ']') - str - SectionNameStartPos).c_str();
+			const char* closingBracket = strchr(str, ']');
+			R_ASSERT3(closingBracket, "Bad ini section found: ", str);
+			xr_string SecName = xr_string(str).substr(SectionNameStartPos, closingBracket - str - SectionNameStartPos).c_str();
 			for (auto i = SecName.begin(); i != SecName.end(); ++i)
 			{
 				*i = tolower(*i);
@@ -798,7 +808,9 @@ void CInifile::LTXLoad (
 			);
 
 			u32 SectionNameStartPos = (isModSection(str) ? 2 : 1);
-			xr_string SecName = xr_string(str).substr(SectionNameStartPos, strchr(str, ']') - str - SectionNameStartPos).c_str();
+			const char* closingBracket = strchr(str, ']');
+			R_ASSERT3(closingBracket, "Bad ini section found: ", str);
+			xr_string SecName = xr_string(str).substr(SectionNameStartPos, closingBracket - str - SectionNameStartPos).c_str();
 			for (auto i = SecName.begin(); i != SecName.end(); ++i)
 			{
 				*i = tolower(*i);
@@ -1423,16 +1435,36 @@ void CInifile::Load(IReader* F, LPCSTR path
 		}
 	}
 
+	// Preserve read-only direct inheritance parent map before clearing temporary DLTX maps
+	// (override declarations take priority over base declarations).
+	SectionParentsMap.clear();
+	SectionParentsMap.reserve(BaseParentDataMap.size() + OverrideParentDataMap.size());
+	for (auto& [k, v] : BaseParentDataMap)
+	{
+		if (!v.empty() && SectionsToDelete.find(k) == SectionsToDelete.end())
+			SectionParentsMap.emplace(k, std::move(v));
+	}
+	for (auto& [k, v] : OverrideParentDataMap)
+	{
+		if (!v.empty() && SectionsToDelete.find(k) == SectionsToDelete.end())
+			SectionParentsMap[k] = std::move(v);
+	}
+
 	// Insert all finalized sections into final container
 	InsertIntoDATA(ResolvedData);
 
-    if (dltx_use_cache && IsValidFileNameForCache())
-    {
-        xr_string FileName(m_file_name);
-        toLowerCase(FileName);
-        xrCriticalSectionGuard g(CacheCS);
-        CachedData.emplace(std::move(FileName), DATA);
-    }
+	bool canStoreCache = dltx_use_cache && IsValidFileNameForCache();
+#ifndef _EDITOR
+	if (allow_include_func)
+		canStoreCache = false;
+#endif
+	if (canStoreCache)
+	{
+		xr_string FileName(m_file_name);
+		toLowerCase(FileName);
+		xrCriticalSectionGuard g(CacheCS);
+		CachedData.emplace(std::move(FileName), CachedIniData{ DATA, SectionParentsMap });
+	}
 
 	// Handle override warnings
 	if (OverrideData.size())
@@ -1558,6 +1590,7 @@ bool CInifile::DLTX_isOverride(LPCSTR sec, LPCSTR line)
 void CInifile::save_as(IWriter& writer, bool bcheck) const
 {
 	string4096 temp, val;
+	xr_string long_val, long_line;
 	for (RootCIt r_it = DATA.begin(); r_it != DATA.end(); ++r_it)
 	{
 		const char* sname = (*r_it).Name.c_str();
@@ -1568,12 +1601,17 @@ void CInifile::save_as(IWriter& writer, bool bcheck) const
 			CopyMemory(temp + 1, sname, slen);
 			temp[1 + slen] = ']';
 			temp[2 + slen] = 0;
+			writer.w_string(temp);
 		}
 		else
 		{
-			xr_sprintf(temp, sizeof(temp), "[%s]", sname);
+			long_line.clear();
+			long_line.reserve(slen + 2);
+			long_line.push_back('[');
+			long_line.append(sname, slen);
+			long_line.push_back(']');
+			writer.w_string(long_line.c_str());
 		}
-		writer.w_string(temp);
 		if (bcheck)
 		{
 			xr_sprintf(temp, sizeof(temp), "; %d %d", (*r_it).Name._get()->intrusive_ref_count(), xr_strlen((*r_it).Name._get()->value));
@@ -1590,9 +1628,37 @@ void CInifile::save_as(IWriter& writer, bool bcheck) const
 				size_t vlen = 0;
 				if (*I.second)
 				{
-					_decorate(val, *I.second);
-					vstr = val;
-					vlen = xr_strlen(val);
+					const char* raw_val = *I.second;
+					const size_t raw_vlen = I.second.size();
+					if (raw_vlen * 2 + 1 < sizeof(val))
+					{
+						_decorate(val, raw_val);
+						vstr = val;
+						vlen = xr_strlen(val);
+					}
+					else
+					{
+						long_val.clear();
+						long_val.reserve(raw_vlen + raw_vlen / 4 + 16);
+						BOOL bInsideSTR = FALSE;
+						for (const char* s = raw_val; *s; ++s)
+						{
+							if (*s == ',')
+							{
+								long_val.push_back(',');
+								if (!bInsideSTR)
+									long_val.push_back(' ');
+							}
+							else
+							{
+								if (*s == '"')
+									bInsideSTR = !bInsideSTR;
+								long_val.push_back(*s);
+							}
+						}
+						vstr = long_val.c_str();
+						vlen = long_val.size();
+					}
 				}
 
 				const size_t pad = (klen < 32) ? (32 - klen) : 0;
@@ -1618,23 +1684,24 @@ void CInifile::save_as(IWriter& writer, bool bcheck) const
 						p += vlen;
 					}
 					*p = 0;
-				}
-				else if (vstr)
-				{
-					xr_sprintf(temp, sizeof(temp), "%8s%-32s = %-32s", " ", kstr, vstr);
+					_TrimRight(temp);
+					if (temp[0]) writer.w_string(temp);
 				}
 				else
 				{
-					xr_sprintf(temp, sizeof(temp), "%8s%-32s = ", " ", kstr);
+					long_line.clear();
+					long_line.reserve(8 + klen + pad + 3 + vlen);
+					long_line.append(8, ' ');
+					long_line.append(kstr, klen);
+					if (pad)
+						long_line.append(pad, ' ');
+					long_line.append(" = ", 3);
+					if (vlen)
+						long_line.append(vstr, vlen);
+					_TrimRight(long_line);
+					if (!long_line.empty()) writer.w_string(long_line.c_str());
 				}
 			}
-			else
-			{
-				// no name, so no value
-				temp[0] = 0;
-			}
-			_TrimRight(temp);
-			if (temp[0]) writer.w_string(temp);
 		}
 		writer.w_string(" ");
 	}
@@ -1708,12 +1775,9 @@ BOOL CInifile::section_exist(const shared_str& S) const { return section_exist(*
 // base), or nullptr if the section has none / does not exist
 const RStringVec* CInifile::get_section_parents(const shared_str& S) const
 {
-	auto ito = OverrideParentDataMap.find(S);
-	if (ito != OverrideParentDataMap.end())
-		return &ito->second;
-	auto itb = BaseParentDataMap.find(S);
-	if (itb != BaseParentDataMap.end())
-		return &itb->second;
+	auto it = SectionParentsMap.find(S);
+	if (it != SectionParentsMap.end())
+		return &it->second;
 	return nullptr;
 }
 
