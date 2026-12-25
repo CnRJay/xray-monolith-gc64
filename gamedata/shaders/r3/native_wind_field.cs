@@ -88,6 +88,8 @@ void main(uint3 dtid : SV_DispatchThreadID)
 
     // Smooth elastic spring damping against previous frame wind field
     float4 prev = tPrevField.Load(int3(pix, 0));
+    if (any(isnan(prev)) || any(isinf(prev)))
+        prev = float4(0.0f, 0.0f, 0.0f, 0.0f);
     float spring = saturate(vParams.x * 6.5f);
     float2 finalBend = lerp(prev.xy, clamp(bend, -2.5f, 2.5f), spring);
     float finalCrush = lerp(prev.z, saturate(crush), spring);
