@@ -107,8 +107,15 @@ void CWeapon::ApplySvpSightAnchor(CActor* pActor, Fmatrix& trans)
 			s_env_dir.set(cr);
 			s_env_w = w;
 			// charges only at settled aim so the raise and zoom rotate never draw the tunnel
+			static ALife::_OBJECT_ID s_prev_weapon_id = ALife::INVALID_OBJECT_ID;
 			static int s_prev_ammo = -1;
 			const int ammo = GetAmmoElapsed();
+			const ALife::_OBJECT_ID cur_weapon_id = ID();
+			if (s_prev_weapon_id != cur_weapon_id)
+			{
+				s_prev_weapon_id = cur_weapon_id;
+				s_prev_ammo = ammo;
+			}
 			const bool shot = (s_prev_ammo != -1 && ammo < s_prev_ammo);
 			s_prev_ammo = ammo;
 			extern int g_svp_crescent;

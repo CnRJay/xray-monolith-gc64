@@ -65,7 +65,8 @@ CWeaponMagazined::CWeaponMagazined(ESoundTypes eSoundType) : CWeapon()
 CWeaponMagazined::~CWeaponMagazined()
 {
 	if (m_scopeItem) {
-		g_player_hud->detach_item(m_scopeItem);
+		if (g_player_hud)
+			g_player_hud->detach_item(m_scopeItem);
 		xr_delete(m_scopeItem);
 	}
 
@@ -773,7 +774,7 @@ void CWeaponMagazined::state_Fire(float dt)
 		}
 
 		CInventoryOwner* io = smart_cast<CInventoryOwner*>(H_Parent());
-		if (NULL == io->inventory().ActiveItem())
+		if (!io || NULL == io->inventory().ActiveItem())
 		{
 			Log("current_state", GetState());
 			Log("next_state", GetNextState());
@@ -1486,23 +1487,26 @@ bool CWeaponMagazined::Attach(PIItem pIItem, bool b_send_event)
 
 bool CWeaponMagazined::DetachScope(const char* item_section_name, bool b_spawn_item)
 {
+	if (!HasValidScopeIndex() || !item_section_name)
+		return false;
+
+	const shared_str& cur_scope = m_scopes[m_cur_scope];
 	bool detached = false;
-	SCOPES_VECTOR_IT it = m_scopes.begin();
-	for (; it != m_scopes.end(); it++)
+	if (m_modular_attachments)
 	{
-		if (m_modular_attachments) {
-			if (!xr_strcmp(*it, item_section_name))
-			{
-				m_cur_scope = NULL;
-				detached = true;
-			}
-		} else {
-			LPCSTR iter_scope_name = pSettings->r_string((*it), "scope_name");
-			if (!xr_strcmp(iter_scope_name, item_section_name))
-			{
-				m_cur_scope = NULL;
-				detached = true;
-			}
+		if (!xr_strcmp(*cur_scope, item_section_name))
+		{
+			m_cur_scope = 0;
+			detached = true;
+		}
+	}
+	else
+	{
+		LPCSTR cur_scope_name = pSettings->r_string(cur_scope, "scope_name");
+		if (!xr_strcmp(cur_scope_name, item_section_name))
+		{
+			m_cur_scope = 0;
+			detached = true;
 		}
 	}
 	return detached;
@@ -2004,6 +2008,8 @@ void CWeaponMagazined::net_Import(NET_Packet& P)
 	inherited::net_Import(P);
 
 	m_iCurFireMode = P.r_u8();
+	if (m_aFireModes.empty() || m_iCurFireMode >= (int)m_aFireModes.size())
+		m_iCurFireMode = 0;
 	SetQueueSize(GetCurrentFireMode());
 }
 
@@ -2081,17 +2087,27 @@ bool CWeaponMagazined::GetBriefInfo(II_BriefInfo& info)
 		//-Alundaio
 	}
 
-	if (ae != 0 && m_magazine.size() != 0)
+	if (at_size == 0)
+	{
+		info.name = "";
+		info.icon = "";
+	}
+	else if (ae != 0 && m_magazine.size() != 0 && m_magazine.back().m_LocalAmmoType < at_size)
 	{
 		LPCSTR ammo_type = m_ammoTypes[m_magazine.back().m_LocalAmmoType].c_str();
 		info.name = CStringTable().translate(pSettings->r_string(ammo_type, "inv_name_short"));
 		info.icon = ammo_type;
 	}
-	else
+	else if (m_ammoType < at_size)
 	{
 		LPCSTR ammo_type = m_ammoTypes[m_ammoType].c_str();
 		info.name = CStringTable().translate(pSettings->r_string(ammo_type, "inv_name_short"));
 		info.icon = ammo_type;
+	}
+	else
+	{
+		info.name = "";
+		info.icon = "";
 	}
 	return true;
 }
@@ -2132,7 +2148,16 @@ bool CWeaponMagazined::install_upgrade_impl(LPCSTR section, bool test)
 			_GetItem(str, i, sItem);
 			m_aFireModes.push_back((s8)atoi(sItem));
 		}
-		m_iCurFireMode = ModesCount - 1;
+		if (ModesCount > 0)
+		{
+			m_bHasDifferentFireModes = true;
+			m_iCurFireMode = ModesCount - 1;
+		}
+		else
+		{
+			m_bHasDifferentFireModes = false;
+			m_iCurFireMode = 0;
+		}
 	}
 	result |= result2;
 
@@ -2216,7 +2241,7 @@ bool CWeaponMagazined::install_upgrade_impl(LPCSTR section, bool test)
 	// demonized: additional weapon upgrade fields
 	float tempFloat = 0.0;
 	result2 = process_if_exists_set(section, "rpm_mode_2", &CInifile::r_float, tempFloat, test);
-	if (result2 && !test)
+	if (result2 && !test && tempFloat > EPS)
 	{
 		fModeShotTime = 60.f / tempFloat;
 	}
@@ -2305,17 +2330,22 @@ bool CWeaponMagazined::install_upgrade_impl(LPCSTR section, bool test)
     }
     result |= result2;
 
+    attachable_hud_item* hi = !test ? HudItemData() : nullptr;
+
     result2 = process_if_exists_set(section, "hud_fire_point", &CInifile::r_string, str, test);
     if (result2 && !test)
     {
         int pointsCount = _GetItemCount(str);
         if (pointsCount == 3)
         {
-            for (int i = 0; i < pointsCount; ++i)
+            if (hi)
             {
-                string16 sItem;
-                _GetItem(str, i, sItem);
-                HudItemData()->m_measures.m_fire_point_offset[i] = std::atof(sItem);
+                for (int i = 0; i < pointsCount; ++i)
+                {
+                    string16 sItem;
+                    _GetItem(str, i, sItem);
+                    hi->m_measures.m_fire_point_offset[i] = std::atof(sItem);
+                }
             }
         }
         else
@@ -2331,11 +2361,14 @@ bool CWeaponMagazined::install_upgrade_impl(LPCSTR section, bool test)
         int pointsCount = _GetItemCount(str);
         if (pointsCount == 3)
         {
-            for (int i = 0; i < pointsCount; ++i)
+            if (hi)
             {
-                string16 sItem;
-                _GetItem(str, i, sItem);
-                HudItemData()->m_measures.m_fire_point2_offset[i] = std::atof(sItem);
+                for (int i = 0; i < pointsCount; ++i)
+                {
+                    string16 sItem;
+                    _GetItem(str, i, sItem);
+                    hi->m_measures.m_fire_point2_offset[i] = std::atof(sItem);
+                }
             }
         }
         else
@@ -2351,11 +2384,14 @@ bool CWeaponMagazined::install_upgrade_impl(LPCSTR section, bool test)
         int pointsCount = _GetItemCount(str);
         if (pointsCount == 3)
         {
-            for (int i = 0; i < pointsCount; ++i)
+            if (hi)
             {
-                string16 sItem;
-                _GetItem(str, i, sItem);
-                HudItemData()->m_measures.m_fire_point_silencer[i] = std::atof(sItem);
+                for (int i = 0; i < pointsCount; ++i)
+                {
+                    string16 sItem;
+                    _GetItem(str, i, sItem);
+                    hi->m_measures.m_fire_point_silencer[i] = std::atof(sItem);
+                }
             }
         }
         else

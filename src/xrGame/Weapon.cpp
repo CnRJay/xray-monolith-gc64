@@ -217,7 +217,7 @@ void CWeapon::UpdateXForm()
 	if (parent && parent->use_simplified_visual())
 		return;
 
-	if (parent->attached(this))
+	if (parent && parent->attached(this))
 		return;
 
 	IKinematics* V = smart_cast<IKinematics*>(E->Visual());
@@ -1187,68 +1187,84 @@ void CWeapon::set_mFirePointSilencer(Fvector &fire_point) {
 // Control weapon inertia on mouse movement
 // Getters
 Fvector4 CWeapon::GetInertionOffsetLRUD() {
-	return HudItemData()->m_measures.m_inertion_params.m_offset_LRUD;
+	attachable_hud_item* hi = HudItemData();
+	return hi ? hi->m_measures.m_inertion_params.m_offset_LRUD : Fvector4().set(0.f, 0.f, 0.f, 0.f);
 }
 
 Fvector4 CWeapon::GetInertionOffsetLRUDAim() {
-	return HudItemData()->m_measures.m_inertion_params.m_offset_LRUD_aim;
+	attachable_hud_item* hi = HudItemData();
+	return hi ? hi->m_measures.m_inertion_params.m_offset_LRUD_aim : Fvector4().set(0.f, 0.f, 0.f, 0.f);
 }
 
 float CWeapon::GetInertionTendtoSpeed() {
-	return HudItemData()->m_measures.m_inertion_params.m_tendto_speed;
+	attachable_hud_item* hi = HudItemData();
+	return hi ? hi->m_measures.m_inertion_params.m_tendto_speed : 0.f;
 }
 
 float CWeapon::GetInertionTendtoAimSpeed() {
-	return HudItemData()->m_measures.m_inertion_params.m_tendto_speed_aim;
+	attachable_hud_item* hi = HudItemData();
+	return hi ? hi->m_measures.m_inertion_params.m_tendto_speed_aim : 0.f;
 }
 
 float CWeapon::GetInertionTendtoRetSpeed() {
-	return HudItemData()->m_measures.m_inertion_params.m_tendto_ret_speed;
+	attachable_hud_item* hi = HudItemData();
+	return hi ? hi->m_measures.m_inertion_params.m_tendto_ret_speed : 0.f;
 }
 
 float CWeapon::GetInertionTendtoRetAimSpeed() {
-	return HudItemData()->m_measures.m_inertion_params.m_tendto_ret_speed_aim;
+	attachable_hud_item* hi = HudItemData();
+	return hi ? hi->m_measures.m_inertion_params.m_tendto_ret_speed_aim : 0.f;
 }
 
 float CWeapon::GetInertionMinAngle() {
-	return HudItemData()->m_measures.m_inertion_params.m_min_angle;
+	attachable_hud_item* hi = HudItemData();
+	return hi ? hi->m_measures.m_inertion_params.m_min_angle : 0.f;
 }
 
 float CWeapon::GetInertionMinAngleAim() {
-	return HudItemData()->m_measures.m_inertion_params.m_min_angle_aim;
+	attachable_hud_item* hi = HudItemData();
+	return hi ? hi->m_measures.m_inertion_params.m_min_angle_aim : 0.f;
 }
 
 // Setters
 void CWeapon::SetInertionOffsetLRUD(Fvector4 LRUD) {
-	HudItemData()->m_measures.m_inertion_params.m_offset_LRUD = LRUD;
+	if (attachable_hud_item* hi = HudItemData())
+		hi->m_measures.m_inertion_params.m_offset_LRUD = LRUD;
 }
 
 void CWeapon::SetInertionOffsetLRUDAim(Fvector4 LRUD) {
-	HudItemData()->m_measures.m_inertion_params.m_offset_LRUD_aim = LRUD;
+	if (attachable_hud_item* hi = HudItemData())
+		hi->m_measures.m_inertion_params.m_offset_LRUD_aim = LRUD;
 }
 
 void CWeapon::SetInertionTendtoSpeed(float val) {
-	HudItemData()->m_measures.m_inertion_params.m_tendto_speed = val;
+	if (attachable_hud_item* hi = HudItemData())
+		hi->m_measures.m_inertion_params.m_tendto_speed = val;
 }
 
 void CWeapon::SetInertionTendtoAimSpeed(float val) {
-	HudItemData()->m_measures.m_inertion_params.m_tendto_speed_aim = val;
+	if (attachable_hud_item* hi = HudItemData())
+		hi->m_measures.m_inertion_params.m_tendto_speed_aim = val;
 }
 
 void CWeapon::SetInertionTendtoRetSpeed(float val) {
-	HudItemData()->m_measures.m_inertion_params.m_tendto_ret_speed = val;
+	if (attachable_hud_item* hi = HudItemData())
+		hi->m_measures.m_inertion_params.m_tendto_ret_speed = val;
 }
 
 void CWeapon::SetInertionTendtoRetAimSpeed(float val) {
-	HudItemData()->m_measures.m_inertion_params.m_tendto_ret_speed_aim = val;
+	if (attachable_hud_item* hi = HudItemData())
+		hi->m_measures.m_inertion_params.m_tendto_ret_speed_aim = val;
 }
 
 void CWeapon::SetInertionMinAngle(float angle) {
-	HudItemData()->m_measures.m_inertion_params.m_min_angle = angle;
+	if (attachable_hud_item* hi = HudItemData())
+		hi->m_measures.m_inertion_params.m_min_angle = angle;
 }
 
 void CWeapon::SetInertionMinAngleAim(float angle) {
-	HudItemData()->m_measures.m_inertion_params.m_min_angle_aim = angle;
+	if (attachable_hud_item* hi = HudItemData())
+		hi->m_measures.m_inertion_params.m_min_angle_aim = angle;
 }
 // Private_pirate end
 
@@ -1372,18 +1388,24 @@ BOOL CWeapon::net_Spawn(CSE_Abstract* DC)
 	SetState(E->wpn_state);
 	SetNextState(E->wpn_state);
 
-    if (!m_ammoTypes[m_ammoType].c_str())
-    {
-        Msg("![%s] ERROR: CWeapon::net_Spawn: m_ammoTypes[m_ammoType] is invalid, m_ammoTypes.size %d, m_ammoType %d", Name(), m_ammoTypes.size(), m_ammoType);
-        m_ammoType = 0;
-    }
-
-	m_DefaultCartridge.Load(m_ammoTypes[m_ammoType].c_str(), m_ammoType, m_APk);
-	if (iAmmoElapsed)
+	if (!m_ammoTypes.empty())
 	{
-		m_fCurrentCartirdgeDisp = m_DefaultCartridge.param_s.kDisp;
-		for (int i = 0; i < iAmmoElapsed; ++i)
-			m_magazine.push_back(m_DefaultCartridge);
+		if (m_ammoType >= m_ammoTypes.size() || !m_ammoTypes[m_ammoType].c_str())
+		{
+			Msg("![%s] ERROR: CWeapon::net_Spawn: m_ammoTypes[m_ammoType] is invalid, m_ammoTypes.size %d, m_ammoType %d", Name(), m_ammoTypes.size(), m_ammoType);
+			m_ammoType = 0;
+		}
+
+		if (m_ammoTypes[m_ammoType].c_str())
+		{
+			m_DefaultCartridge.Load(m_ammoTypes[m_ammoType].c_str(), m_ammoType, m_APk);
+			if (iAmmoElapsed)
+			{
+				m_fCurrentCartirdgeDisp = m_DefaultCartridge.param_s.kDisp;
+				for (int i = 0; i < iAmmoElapsed; ++i)
+					m_magazine.push_back(m_DefaultCartridge);
+			}
+		}
 	}
 
 	::luabind::functor<void> funct;
@@ -2009,6 +2031,9 @@ bool CWeapon::SwitchAmmoType(u32 flags)
 	if (!(flags & CMD_START))
 		return false;
 
+	if (m_ammoTypes.empty() || !m_pInventory)
+		return false;
+
 	u8 l_newType = m_ammoType;
 	bool b1, b2;
 	do
@@ -2391,7 +2416,7 @@ void CWeapon::UpdateAddonsVisibility()
 	pWeaponVisual->CalculateBones_Invalidate();
 
 	bone_id = pWeaponVisual->LL_BoneID(wpn_scope);
-    if (ScopeAttachable())
+    if (ScopeAttachable() && bone_id != BI_NONE)
 	{
 		if (IsScopeAttached())
 		{
@@ -2411,7 +2436,7 @@ void CWeapon::UpdateAddonsVisibility()
 		//		Log("scope", pWeaponVisual->LL_GetBoneVisible		(bone_id));
 	}
 	bone_id = pWeaponVisual->LL_BoneID(wpn_silencer);
-	if (SilencerAttachable())
+	if (SilencerAttachable() && bone_id != BI_NONE)
 	{
 		if (IsSilencerAttached() && !m_bSilencerBoneHidden)
 		{
@@ -2432,7 +2457,7 @@ void CWeapon::UpdateAddonsVisibility()
 	}
 
 	bone_id = pWeaponVisual->LL_BoneID(wpn_grenade_launcher);
-	if (GrenadeLauncherAttachable())
+	if (GrenadeLauncherAttachable() && bone_id != BI_NONE)
 	{
 		if (IsGrenadeLauncherAttached())
 		{
@@ -2445,6 +2470,10 @@ void CWeapon::UpdateAddonsVisibility()
 			if (pWeaponVisual->LL_GetBoneVisible(bone_id))
 				pWeaponVisual->LL_SetBoneVisible(bone_id, FALSE, TRUE);
 		}
+	}
+	else if (GrenadeLauncherAttachable() && !IsGrenadeLauncherAttached())
+	{
+		isGrenadeLauncherActive = false;
 	}
 	if (m_eGrenadeLauncherStatus == ALife::eAddonDisabled && bone_id != BI_NONE &&
 		pWeaponVisual->LL_GetBoneVisible(bone_id))
@@ -2498,6 +2527,8 @@ bool CWeapon::IsRotatingToZoom()
 			return false;
 
 		attachable_hud_item* hi = HudItemData();
+		if (!hi)
+			return false;
 
 		u8 idx = GetCurrentHudOffsetIdx();
 		if (idx == 0) {
@@ -3286,11 +3317,15 @@ void CWeapon::UpdateHudAdditional(Fmatrix& trans)
 		float factor;
 		
 		if (idx == 4 || last_idx == 4 || idx == 8 || last_idx == 8)
-			factor = Device.fTimeDelta / m_fSafeModeRotateTime;
+		{
+			factor = (m_fSafeModeRotateTime > EPS) ? (Device.fTimeDelta / m_fSafeModeRotateTime) : 1.f;
+		}
 		else
-			factor = Device.fTimeDelta /
-			(m_zoom_params.m_fZoomRotateTime * cur_silencer_koef.zoom_rotate_time * cur_scope_koef.zoom_rotate_time
-					* cur_launcher_koef.zoom_rotate_time);
+		{
+			const float denom = m_zoom_params.m_fZoomRotateTime * cur_silencer_koef.zoom_rotate_time
+				* cur_scope_koef.zoom_rotate_time * cur_launcher_koef.zoom_rotate_time;
+			factor = (denom > EPS) ? (Device.fTimeDelta / denom) : 1.f;
+		}
 
 		InterpolateOffset(m_hud_offset[0], curr_offs, factor);
 
@@ -3313,6 +3348,8 @@ void CWeapon::UpdateHudAdditional(Fmatrix& trans)
 		else
 			m_zoom_params.m_fZoomRotationFactor -= factor;
 
+		if (!_valid(m_zoom_params.m_fZoomRotationFactor))
+			m_zoom_params.m_fZoomRotationFactor = pActor->IsZoomAimingMode() ? 1.f : 0.f;
 		clamp(m_zoom_params.m_fZoomRotationFactor, 0.f, 1.f);
 	}
 
@@ -3757,10 +3794,17 @@ void CWeapon::SetAmmoElapsed(int ammo_count)
 	{
 		if (uAmmo > m_magazine.size())
 		{
-			CCartridge l_cartridge;
-			l_cartridge.Load(m_ammoTypes[m_ammoType].c_str(), m_ammoType, m_APk);
-			while (uAmmo > m_magazine.size())
-				m_magazine.push_back(l_cartridge);
+			if (m_ammoType < m_ammoTypes.size() && m_ammoTypes[m_ammoType].c_str())
+			{
+				CCartridge l_cartridge;
+				l_cartridge.Load(m_ammoTypes[m_ammoType].c_str(), m_ammoType, m_APk);
+				while (uAmmo > m_magazine.size())
+					m_magazine.push_back(l_cartridge);
+			}
+			else
+			{
+				iAmmoElapsed = (int)m_magazine.size();
+			}
 		}
 		else
 		{
@@ -3906,7 +3950,7 @@ BOOL CWeapon::ParentMayHaveAimBullet()
 {
 	CObject* O = H_Parent();
 	CEntityAlive* EA = smart_cast<CEntityAlive*>(O);
-	return EA->cast_actor() != 0;
+	return EA && EA->cast_actor() != 0;
 }
 
 extern u32 hud_adj_mode;
@@ -4292,12 +4336,13 @@ u32 CWeapon::Cost() const
 		res += pSettings->r_u32(GetSilencerName(), "cost");
 	}
 
-	if (iAmmoElapsed)
+	if (iAmmoElapsed && m_ammoType < m_ammoTypes.size() && m_ammoTypes[m_ammoType].c_str())
 	{
 		float w = pSettings->r_float(m_ammoTypes[m_ammoType].c_str(), "cost");
 		float bs = pSettings->r_float(m_ammoTypes[m_ammoType].c_str(), "box_size");
 
-		res += iFloor(w * (iAmmoElapsed / bs));
+		if (bs > EPS)
+			res += iFloor(w * (iAmmoElapsed / bs));
 	}
 	return res;
 }
@@ -4305,6 +4350,8 @@ u32 CWeapon::Cost() const
 Fmatrix CWeapon::RayTransform()
 {
 	attachable_hud_item* hi = HudItemData();
+	if (!hi)
+		return XFORM();
 	hud_item_measures& measures = hi->m_measures;
 
 	Fmatrix matrix;
@@ -4313,7 +4360,8 @@ Fmatrix CWeapon::RayTransform()
 	{
 		// If we're in first-person, use the HUD item transform
 		matrix = hi->m_item_transform;
-		matrix.mulB_43(hi->m_model->LL_GetTransform(measures.m_fire_bone));
+		if (hi->m_model && measures.m_fire_bone != BI_NONE)
+			matrix.mulB_43(hi->m_model->LL_GetTransform(measures.m_fire_bone));
 		matrix.mulB_43(Fmatrix().translate(measures.m_fire_point_offset));
 	}
 	else
