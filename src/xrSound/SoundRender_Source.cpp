@@ -6,6 +6,9 @@
 
 CSoundRender_Source::CSoundRender_Source()
 {
+	fTimeTotal = 0.f;
+	dwBytesTotal = 0;
+	ZeroMemory(&m_wformat, sizeof(m_wformat));
 	m_fMinDist = 1.f;
 	m_fMaxDist = 300.f;
 	m_fMaxAIDist = 300.f;

@@ -58,16 +58,18 @@ void CSoundRender_Core::i_create_all_sources()
 			UNUSED(scope);
 		}
 
-		CSoundRender_Source* S = new CSoundRender_Source();
+		CSoundRender_Source* S = xr_new<CSoundRender_Source>();
 		if (!S->load(id, true))
 		{
-			delete S;
+			xr_delete(S);
 			return;
 		}
 
 		lock.Enter();
-		s_sources.insert({ id, S });
+		const bool inserted = s_sources.insert({ id, S }).second;
 		lock.Leave();
+		if (!inserted)
+			xr_delete(S);
 	};
 
 	xr_parallel_foreach(flist.begin(), flist.end(), processFile);

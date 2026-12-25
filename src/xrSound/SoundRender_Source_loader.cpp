@@ -26,9 +26,13 @@ int ov_seek_func(void* datasource, s64 offset, int whence)
 size_t ov_read_func(void* ptr, size_t size, size_t nmemb, void* datasource)
 {
 	IReader* F = (IReader*)datasource;
-	size_t exist_block = _max(0ul, iFloor(F->elapsed() / (float)size));
-	size_t read_block = _min(exist_block, nmemb);
-	F->r(ptr, (int)(read_block * size));
+	const int elapsed = F->elapsed();
+	if (elapsed <= 0 || size == 0 || nmemb == 0)
+		return 0;
+	const size_t exist_block = size_t(elapsed) / size;
+	const size_t read_block = _min(exist_block, nmemb);
+	if (read_block > 0)
+		F->r(ptr, (int)(read_block * size));
 	return read_block;
 }
 
@@ -48,17 +52,30 @@ void CSoundRender_Source::decompress(u32 line, OggVorbis_File* ovf)
 	// decompression of one cache-line
 	u32 line_size = SoundRender->cache.get_linesize();
 	char* dest = (char*)SoundRender->cache.get_dataptr(CAT, line);
-	u32 buf_offs = (line * line_size) / 2 / m_wformat.nChannels;
-	u32 left_file = dwBytesTotal - buf_offs;
-	u32 left = (u32)_min(left_file, line_size);
+	if (m_wformat.nChannels == 0)
+	{
+		Memory.mem_fill(dest, 0, line_size);
+		return;
+	}
+	const u64 byte_offs = u64(line) * u64(line_size);
+	if (byte_offs >= dwBytesTotal)
+	{
+		Memory.mem_fill(dest, 0, line_size);
+		return;
+	}
+	const u32 left_file = dwBytesTotal - u32(byte_offs);
+	const u32 left = (u32)_min(left_file, line_size);
+	const s64 pcm_offs = s64(byte_offs / (2ull * m_wformat.nChannels));
 
 	// seek
-	u32 cur_pos = u32(ov_pcm_tell(ovf));
-	if (cur_pos != buf_offs)
-		ov_pcm_seek(ovf, buf_offs);
+	const s64 cur_pos = ov_pcm_tell(ovf);
+	if (cur_pos != pcm_offs)
+		ov_pcm_seek(ovf, pcm_offs);
 
 	// decompress
 	i_decompress_fr(ovf, dest, left);
+	if (left < line_size)
+		Memory.mem_fill(dest + left, 0, line_size - left);
 }
 
 namespace
@@ -232,7 +249,7 @@ bool CSoundRender_Source::LoadWave(LPCSTR pName, bool prefetch)
 	const u8* comment0 = nullptr;
 	u32 comment0_len = 0;
 
-	OggVorbis_File ovf;
+	OggVorbis_File ovf{};
 	bool used_ovf = false;
 
 	if (!FastParseOggMetadata(static_cast<const u8*>(wave->pointer()), static_cast<size_t>(wave->length()),
@@ -240,7 +257,12 @@ bool CSoundRender_Source::LoadWave(LPCSTR pName, bool prefetch)
 	{
 		// Fallback to full libvorbisfile parse for non-standard/chained/multi-page-comment OGGs
 		ov_callbacks ovc = {ov_read_func, ov_seek_func, ov_close_func, ov_tell_func};
-		ov_open_callbacks(wave, &ovf, NULL, 0, ovc);
+		if (ov_open_callbacks(wave, &ovf, NULL, 0, ovc) < 0)
+		{
+			Msg("! Failed to open wave stream: %s", pname.c_str());
+			FS.r_close(wave);
+			return false;
+		}
 		used_ovf = true;
 
 		vorbis_info* ovi = ov_info(&ovf, -1);
@@ -253,9 +275,9 @@ bool CSoundRender_Source::LoadWave(LPCSTR pName, bool prefetch)
 		}
 		R_ASSERT3(ovi, "Invalid source info:", pname.c_str());
 
-		if (ovi->rate != 44100)
+		if (ovi->rate != 44100 || ovi->channels <= 0)
 		{
-			Msg("! Warning: Invalid source rate: %s", pname.c_str());
+			Msg("! Warning: Invalid source rate/channels: %s", pname.c_str());
 			ov_clear(&ovf);
 			FS.r_close(wave);
 			return false;
@@ -264,6 +286,13 @@ bool CSoundRender_Source::LoadWave(LPCSTR pName, bool prefetch)
 		rate = u32(ovi->rate);
 		channels = u16(ovi->channels);
 		pcm_total = ov_pcm_total(&ovf, -1);
+		if (pcm_total <= 0)
+		{
+			Msg("! Warning: Invalid source length: %s", pname.c_str());
+			ov_clear(&ovf);
+			FS.r_close(wave);
+			return false;
+		}
 
 		vorbis_comment* ovm = ov_comment(&ovf, -1);
 		if (ovm && ovm->comments)
@@ -297,7 +326,7 @@ bool CSoundRender_Source::LoadWave(LPCSTR pName, bool prefetch)
 	{
 		IReader F(const_cast<u8*>(comment0), int(comment0_len));
 		u32 vers = F.r_u32();
-		if (vers == 0x0001)
+		if (vers == 0x0001 && comment0_len >= 16)
 		{
 			m_fMinDist = F.r_float();
 			m_fMaxDist = F.r_float();
@@ -305,7 +334,7 @@ bool CSoundRender_Source::LoadWave(LPCSTR pName, bool prefetch)
 			m_uGameType = F.r_u32();
 			m_fMaxAIDist = m_fMaxDist;
 		}
-		else if (vers == 0x0002)
+		else if (vers == 0x0002 && comment0_len >= 20)
 		{
 			m_fMinDist = F.r_float();
 			m_fMaxDist = F.r_float();
@@ -313,7 +342,7 @@ bool CSoundRender_Source::LoadWave(LPCSTR pName, bool prefetch)
 			m_uGameType = F.r_u32();
 			m_fMaxAIDist = m_fMaxDist;
 		}
-		else if (vers == OGG_COMMENT_VERSION)
+		else if (vers == OGG_COMMENT_VERSION && comment0_len >= 24)
 		{
 			m_fMinDist = F.r_float();
 			m_fMaxDist = F.r_float();
@@ -325,7 +354,7 @@ bool CSoundRender_Source::LoadWave(LPCSTR pName, bool prefetch)
 		{
 			if (Core.isDebug())
 			{
-				Log("! Invalid ogg-comment version, file: ", pname.c_str());
+				Log("! Invalid ogg-comment version or truncated header, file: ", pname.c_str());
 			}
 		}
 	}
@@ -339,7 +368,8 @@ bool CSoundRender_Source::LoadWave(LPCSTR pName, bool prefetch)
 	if (prefetch && !((m_fMaxAIDist >= 0.1f) && (m_fMaxDist >= 0.1f)))
 	{
 		Msg("! Invalid max distance: %s", pname.c_str());
-		ov_clear(&ovf);
+		if (used_ovf)
+			ov_clear(&ovf);
 		FS.r_close(wave);
 		return false;
 	}
